@@ -17,7 +17,8 @@ SHARDS = ("native", "ide")
 # Slow files first, from the Ubuntu and Windows logs. Leave room in native for the starter build.
 NATIVE = ("proxy", "code_history", "starter_areas", "outside_changes", "toolbar", "subsystem_filter",
           "live_refresh", "breakpoints", "debug_menu", "mcp_extension", "starter_look", "update_unsaved",
-          "form_looks", "theme", "reader", "starter_contract", "starter_analyzer", "starter_install")
+          "form_looks", "theme", "reader", "starter_contract", "starter_analyzer", "starter_install", "mcp_modules",
+          "query_batch", "query_core")
 IDE = ("module_panel", "server_calls", "git_panel", "session_tabs", "mcp_debug", "fold_module",
        "base_changes", "import_window", "questions", "stop_on_error", "git_window", "mcp_dcs",
        "debug_measures", "show_panel", "autosave", "git_blame", "mcp_check", "git_history", "git_tree")

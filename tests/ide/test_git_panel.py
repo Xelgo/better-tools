@@ -2,13 +2,21 @@
 
 from contextlib import contextmanager
 import os
+from pathlib import Path
+import shutil
 import subprocess
+from tempfile import TemporaryDirectory
 import unittest
 
 from test_module_panel import CATALOG, COMMON, DOCUMENT, FORM, MANAGER, Tree, expect, write
 
 
 class GitPanel(Tree):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.template = Path(cls.enterClassContext(TemporaryDirectory())) / "history"
+
     def setUp(self):
         super().setUp()
         self.day = 0
@@ -47,6 +55,10 @@ class GitPanel(Tree):
 
     def history(self):
         """Two branches with a merge."""
+        if self.template.exists():
+            shutil.copytree(self.template, self.root, dirs_exist_ok=True)
+            self.day = self.merge_day
+            return
         self.commit("Начало")
         self.git("checkout", "-qb", "topic")
         self.commit("Скидки в товарах", MANAGER, "// Скидки")
@@ -54,6 +66,8 @@ class GitPanel(Tree):
         self.git("checkout", "-q", "main")
         self.commit("Правка <b>модуля</b>", COMMON, "// Правка")
         self.git("merge", "-q", "--no-ff", "-m", "Слияние", "topic")
+        type(self).merge_day = self.day
+        shutil.copytree(self.root, self.template)
 
     def test_graph_objects_and_comparison(self):
         self.history()

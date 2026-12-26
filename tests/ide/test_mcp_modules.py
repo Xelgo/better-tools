@@ -1,10 +1,8 @@
 """MCP reads and edits the modules of extensions and external objects, and shows whose module it is."""
 
 from contextlib import contextmanager
-import json
 import os
 import shutil
-import subprocess
 import threading
 import unittest
 from pathlib import Path
@@ -15,6 +13,7 @@ from test_mcp_debug import TOOLS, ZOD
 import app
 import check_forms
 from check_forms import descriptor, expect, sync_playwright, write
+from mcp_client import client
 from storage import root_key
 
 COMMON = "CommonModules/Общий/Ext/Module.bsl"
@@ -47,30 +46,11 @@ class McpArea(unittest.TestCase):
         self.addCleanup(thread.join)
         self.addCleanup(server.shutdown)
         self.origin = f"http://127.0.0.1:{server.server_port}"
-        # Register the tools and load their schemas once for this workspace.
-        self.node = self.enterContext(subprocess.Popen(
-            ["node", "--input-type=module", "-e", TOOLS, (app.WEB.parent / "mcpReader.mjs").as_uri(), self.origin,
-             server.workspace_key, json.dumps(dict(zod=ZOD.as_uri()))],
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, encoding="utf8"))
-        self.addCleanup(self.close_node)
-
-    def close_node(self):
-        self.node.stdin.close()
-        self.assertEqual(self.node.wait(timeout=40), 0)
+        self.call = self.enterContext(client(server, TOOLS, zod=ZOD.as_uri()))
 
     def attach(self, kind, path, **values):
         self.ws.change(dict(op="project", revision=self.ws.state["revision"], kind=kind, path=str(path), **values))
         return self.ws.state["projects"][-1]["id"]
-
-    def call(self, *calls):
-        """The tools of mcp.mjs with their schemas."""
-        timer = threading.Timer(40, self.node.kill)
-        timer.start()
-        try:
-            print(json.dumps(calls), file=self.node.stdin, flush=True)
-            return json.loads(self.node.stdout.readline())
-        finally:
-            timer.cancel()
 
     def ask(self, tool, project="Дополнение", **args):
         return self.call((tool, dict(projectName=project, **args)))[0]

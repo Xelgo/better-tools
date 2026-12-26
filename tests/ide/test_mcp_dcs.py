@@ -4,7 +4,6 @@ import json
 import os
 import re
 import shutil
-import subprocess
 import sys
 import threading
 import unittest
@@ -19,24 +18,22 @@ sys.path.insert(0, str(BASE / "tests"))
 sys.path.insert(0, str(IDE))
 import app
 from check_forms import descriptor, write
+from mcp_client import client
 from storage import root_key
 from test_incoming_support import OBJ, rules
 
 # The tools themselves need the SDK, which the CI does not install. The rest of the way is real.
-REQUEST = """import { readFileSync } from "node:fs";
-const { api } = await import(process.argv[1]);
+REQUEST = """const { api } = await import(process.argv[1]);
 const { editDcs, readDcs } = await import(new URL("mcpDcs.mjs", process.argv[1]));
-const answers = [];
-for (const args of JSON.parse(readFileSync(process.argv[4], "utf8"))) {
+async function invoke(args) {
   const { projectName, fqn, operations } = args;
   try {
     if (operations) args.revision ??= (await readDcs(api, { projectName, fqn })).revision;
-    answers.push(await (operations ? editDcs : readDcs)(api, args));
+    return await (operations ? editDcs : readDcs)(api, args);
   } catch (error) {
-    answers.push({ error: error.message });
+    return { error: error.message };
   }
-}
-console.log(JSON.stringify(answers));"""
+}"""
 SCHEMA = "http://v8.1c.ru/8.1/data-composition-system/"
 UNKNOWN = '<future kind="a>b" xmlns:n="urn:new">что-то   новое<n:x/></future>'
 SUM = """
@@ -195,7 +192,7 @@ class McpDcs(unittest.TestCase):
         area = self.folder / "Область"
         area.mkdir()
         self.ws = ws = app.Workspace(app.Dump(area))
-        self.server = server = app.WorkspaceServer(("127.0.0.1", 0), app.Handler)
+        server = app.WorkspaceServer(("127.0.0.1", 0), app.Handler)
         self.addCleanup(server.server_close)
         self.addCleanup(ws.close)
         server.workspace, server.writer = ws, ws.writer
@@ -205,19 +202,13 @@ class McpDcs(unittest.TestCase):
         self.addCleanup(thread.join)
         self.addCleanup(server.shutdown)
         self.attach("configuration", self.root)
+        self.call = self.enterContext(client(server, REQUEST, timeout=60))
 
     def attach(self, kind, path, **values):
         self.ws.change(dict(op="project", revision=self.ws.state["revision"], kind=kind, path=str(path), **values))
 
     def ask(self, *calls):
-        file = self.folder / "calls.json"
-        file.write_text(json.dumps([dict(projectName="Проект", fqn=FQN) | call for call in calls]), "utf-8")
-        result = subprocess.run(
-            ["node", "--input-type=module", "-e", REQUEST, (IDE / "mcpReader.mjs").as_uri(),
-             f"http://127.0.0.1:{self.server.server_port}", self.server.workspace_key, str(file)],
-            stdin=subprocess.DEVNULL, capture_output=True, encoding="utf8", timeout=60)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        return json.loads(result.stdout)
+        return self.call(*(dict(projectName="Проект", fqn=FQN) | call for call in calls))
 
     def read(self, **call):
         answer, = self.ask(call)

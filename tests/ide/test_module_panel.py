@@ -1,6 +1,7 @@
 """The module structure panel keeps its own setting, and common modules are leaves of the metadata tree."""
 
 from contextlib import contextmanager
+from functools import cache
 import os
 from pathlib import Path
 import re
@@ -42,12 +43,17 @@ class Browser(unittest.TestCase):
 
     @contextmanager
     def reader_url(self):
+        # Start the page while the reader is importing its modules. It prints the URL only once.
+        @cache
+        def url():
+            return reader.stdout.readline().strip()
+
         reader = subprocess.Popen(
             [sys.executable, "-I", "-X", "utf8", "ZCode/packages/desktop/one-c/app.py", str(self.root), "--port", "0"],
             stdout=subprocess.PIPE, text=True, cwd=ROOT,
             env=dict(os.environ, ZCODE_DATA_BASE_DIR=str(self.folder / "profile"), ONEC_NO_LSP="1"))
         try:
-            yield reader.stdout.readline().strip()
+            yield url
         finally:
             reader.terminate()
             reader.wait()
@@ -60,7 +66,7 @@ class Browser(unittest.TestCase):
         page.on("pageerror", lambda exc: errors.append(str(exc)))
         page.set_default_timeout(20000)
         try:
-            page.goto(url)
+            page.goto(url())
             wait_for_ide(page)
             yield page
             self.assertEqual(errors, [])

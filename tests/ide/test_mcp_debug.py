@@ -26,6 +26,7 @@ import debug_agent
 import test_module_panel
 from check_forms import descriptor, write
 from debug_session import DebugSession
+from mcp_client import BATCH
 from storage import root_key
 from test_debug_errors import module_id
 from test_module_panel import COMMON, MANAGER, expect, open_module
@@ -53,16 +54,6 @@ async function invoke([name, args]) {
   const parsed = inputSchema.safeParse(args);
   const reply = parsed.success ? await run(parsed.data, {}) : { refused: parsed.error.issues.map((issue) => issue.path.join()) };
   return reply.refused ? reply : reply.isError ? { error: reply.content[0].text } : reply.structuredContent;
-}
-async function batch(requests) {
-  const answers = [];
-  for (const request of requests) answers.push(await invoke(request));
-  console.log(JSON.stringify(answers));
-}
-if (calls) await batch(calls);
-else {
-  const { createInterface } = await import("node:readline");
-  for await (const line of createInterface({ input: process.stdin })) await batch(JSON.parse(line));
 }"""
 TARGET = "<id>t</id><targetType>Server</targetType><userName>Проба</userName><seanceNo>7</seanceNo>"
 OTHER = TARGET.replace("<id>t<", "<id>u<")
@@ -342,7 +333,7 @@ class Agent(Debugger):
                  ("debug_control", dict(name, action="terminate")), ("debug_control", dict(name, action="disconnect")),
                  ("debug_control", dict(name, action="over", stopId=stop, waitSeconds=0))]
         state, text, wait, consent, asked, kept, line, listed, terminate, disconnect, step = self.node(
-            TOOLS, dict(calls=calls, zod=ZOD.as_uri()))
+            TOOLS + BATCH + "await batch(calls);", dict(calls=calls, zod=ZOD.as_uri()))
         self.assertEqual((state["stops"][0]["stopId"], text["value"], text["nextOffset"]), (stop, LONG[:4000], 8000))
         self.assertEqual([row["refused"] for row in (wait, consent, line, terminate)],
                          [["waitSeconds"], ["confirm"], ["line"], ["action"]])

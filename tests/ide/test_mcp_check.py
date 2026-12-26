@@ -24,6 +24,7 @@ sys.path.insert(0, str(IDE))
 import app
 import bsl_service
 import check_forms
+from mcp_client import client
 from projects import prefix
 from storage import root_key
 
@@ -32,10 +33,8 @@ FAKE = Path(__file__).with_name("fake_analyzer.py")
 REQUEST = """const { api } = await import(process.argv[1]);
 const { checkModule, checkObject } = await import(new URL("mcpCheck.mjs", process.argv[1]));
 const defaults = { includeAll: false, offset: 0, limit: 100, waitSeconds: 10 };
-const answers = [];
-for (const args of JSON.parse(process.argv[4]))
-  answers.push(await (args.fqn ? checkObject(api, args) : checkModule(api, { ...defaults, ...args })).catch((error) => ({ error: error.message })));
-console.log(JSON.stringify(answers));"""
+const invoke = args => (args.fqn ? checkObject(api, args) : checkModule(api, { ...defaults, ...args }))
+  .catch(error => ({ error: error.message }));"""
 # The real host of Electron starts Node.js instead of the analyzer: the file "lsp" of the current folder.
 HOST = """const { createBslHost } = await import(process.argv[1]);
 const [folder, temp] = process.argv.slice(2);
@@ -68,7 +67,7 @@ class McpCheck(unittest.TestCase):
             area = self.folder / "Область"
             area.mkdir()
         self.ws = ws = app.Workspace(app.Dump(area))
-        self.server = server = app.WorkspaceServer(("127.0.0.1", 0), app.Handler)
+        server = app.WorkspaceServer(("127.0.0.1", 0), app.Handler)
         self.addCleanup(server.server_close)
         self.addCleanup(ws.close)
         server.workspace, server.writer = ws, ws.writer
@@ -80,18 +79,13 @@ class McpCheck(unittest.TestCase):
         if area != self.root:
             self.attach("configuration", self.root)
         self.name = ws.state["projects"][0]["label"]
+        self.call = self.enterContext(client(server, REQUEST))
 
     def attach(self, kind, path, **values):
         self.ws.change(dict(op="project", revision=self.ws.state["revision"], kind=kind, path=str(path), **values))
 
     def ask(self, *calls):
-        calls = [dict(projectName=self.name, modulePath=self.module) | call for call in calls]
-        result = subprocess.run(
-            ["node", "--input-type=module", "-e", REQUEST, (IDE / "mcpReader.mjs").as_uri(),
-             f"http://127.0.0.1:{self.server.server_port}", self.server.workspace_key, json.dumps(calls)],
-            stdin=subprocess.DEVNULL, capture_output=True, encoding="utf8", timeout=40)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        return json.loads(result.stdout)
+        return self.call(*(dict(projectName=self.name, modulePath=self.module) | call for call in calls))
 
     def check(self, **call):
         return self.ask(call)[0]

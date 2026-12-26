@@ -1,9 +1,7 @@
 """The open IDE follows MCP and external writes with a native watcher and without one."""
 
-import json
 import os
 import shutil
-import subprocess
 import sys
 import threading
 import time
@@ -20,12 +18,12 @@ sys.path.insert(
 import app
 import check_forms
 from check_forms import expect, sync_playwright
+from mcp_client import client
 from storage import root_key
 
 # The request transport of the MCP adapter. Its tool layer needs packages that the CI does not install.
 REQUEST = """const { api } = await import(process.argv[1]);
-const [route, path, body] = JSON.parse(process.argv[4]);
-console.log(JSON.stringify(await api(route, path, body ?? undefined)));"""
+const invoke = ([route, path, body]) => api(route, path, body ?? undefined);"""
 
 
 @unittest.skipUnless(shutil.which("node"), "The MCP adapter needs Node.js")
@@ -61,7 +59,7 @@ class LiveRefresh(unittest.TestCase):
         self.addCleanup(thread.join)
         self.addCleanup(server.shutdown)
         self.origin = f"http://127.0.0.1:{server.server_port}"
-        self.key = server.workspace_key
+        self.call = self.enterContext(client(server, REQUEST, timeout=20))
         index = self.workspace.sources.projects["main"]
         deadline = time.monotonic() + 20
         while index.native != native or index.hashes is None:
@@ -70,12 +68,7 @@ class LiveRefresh(unittest.TestCase):
             time.sleep(0.02)
 
     def mcp(self, route, path="Configuration.xml", body=None):
-        result = subprocess.run(
-            ["node", "--input-type=module", "-e", REQUEST, (app.WEB.parent / "mcpReader.mjs").as_uri(),
-             self.origin, self.key, json.dumps([route, path, body])],
-            stdin=subprocess.DEVNULL, capture_output=True, encoding="utf8", timeout=20)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        return json.loads(result.stdout)
+        return self.call((route, path, body))[0]
 
     def add_field(self, label):
         self.mcp("save", self.form, dict(

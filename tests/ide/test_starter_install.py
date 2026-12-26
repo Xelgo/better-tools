@@ -1,6 +1,7 @@
 """Installation and removal of local packages by the native starter."""
 from contextlib import contextmanager
 from hashlib import sha256
+from io import BytesIO
 import json
 import os
 import shutil
@@ -43,7 +44,9 @@ class StarterInstall(contract.Native):
     def pack(self, extra=(), change=None, kind="ide", **content):
         """An archive with its checksum. `extra` holds arguments of add(), `change` edits the central directory."""
         file = self.feed / f"better-tools-{kind}-1.2.3-{packages.TARGET}.zip"
-        with ZipFile(file, "w") as package:
+        # Avoid seeking back and forth on disk for each of the 20,002 small entries.
+        buffer = BytesIO()
+        with ZipFile(buffer, "w") as package:
             for name, data in {**CONTENT, **content}.items():
                 if data is not None:
                     add(package, name, data)
@@ -51,6 +54,7 @@ class StarterInstall(contract.Native):
                 add(package, *args)
             if change:
                 change(package.infolist()[-1])
+        file.write_bytes(buffer.getbuffer())
         return self.sign(file)
 
     def sign(self, file):
