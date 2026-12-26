@@ -30,7 +30,10 @@ _XSI_TYPE = "{http://www.w3.org/2001/XMLSchema-instance}type"
 
 
 def link_text(node):
-    if len(node) or node.tag in _TEXT or node.get(_XSI_TYPE) == "xs:string":
+    if len(node) or node.tag in _TEXT:
+        return ""
+    # A choice link's DataPath is also an xs:string, but names a metadata field.
+    if node.tag in ("Value", "value", "FillValue", "UnfilledParentValue") and node.get(_XSI_TYPE) == "xs:string":
         return ""
     return (node.text or "").strip()
 
