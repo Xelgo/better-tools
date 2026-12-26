@@ -326,7 +326,7 @@ def _form_field(key, datatype, default, profile):
             label=label,
             limit=4294967295 if key in ("FixedLeft", "FixedRight") else 9999,
         )
-    if datatype == "string" and key == "Mask":
+    if (datatype == "string" and key == "Mask") or key == "RowPictureDataPath":
         return Field("text", default="", label=label)
     if datatype in profile["enums"]:
         options = profile["enums"][datatype]

@@ -67,14 +67,17 @@ window.formPropertyGroups = (() => {
       const mainKeys = ["Name", "Title", "Type", "MainAttribute"];
       const usageKeys = ["SavedData", "View", "Edit", "FunctionalOptions", "FillCheck", "UseAlways", "Save"];
       const captions = { View:"Просмотр", Edit:"Редактирование" };
+      const list = formList.properties(t, node);
       for (const key of [...mainKeys, ...usageKeys]) {
+        if (key === usageKeys[0]) result.push(...list);
         for (const p of props.filter(p => p.key === key)) {
           result.push({ ...p, group: mainKeys.includes(key) ? "Основные" : "Использование",
             ...(p.savedFields && { display: valueOfProp(t, p).replaceAll("\n", ", ") }),
             label: captions[key] || p.label, disabled: p.disabled || (key === "MainAttribute" && otherMain) });
         }
       }
-      return result.concat(props.filter(p => !mainKeys.includes(p.key) && !usageKeys.includes(p.key)));
+      return result.concat(props.filter(p => !mainKeys.includes(p.key) && !usageKeys.includes(p.key) &&
+        !(list.length && p.key === "Settings")));
     }
     if (root) {
       const byKey = new Map(props.map((p) => [p.key, p]));
@@ -153,8 +156,16 @@ window.formPropertyGroups = (() => {
     div.append(label);
     if (p.kind === "formDetail") {
       const open = document.createElement("button");
-      open.textContent = "Открыть";
-      open.onclick = () => details(t, p).catch((e) => status(e.message, true));
+      open.textContent = p.list ? p.value : "Открыть";
+      if (p.removeAlways) {
+        open.title = "Убрать только эти поля из списка \"Использовать всегда\" — " + p.removeAlways.join(", ");
+        open.onclick = () => formElementsDraft.changeList(t, { name: node.name, removeAlways: p.removeAlways })
+          .catch(e => status(e.message, true));
+      } else if (p.list) {
+        open.title = "Открыть настройки списка";
+        open.onclick = () => formList.open(t, node, p.key);
+        div.ondblclick = () => formList.open(t, node, p.key);
+      } else open.onclick = () => details(t, p).catch((e) => status(e.message, true));
       div.append(open);
       return div;
     }
@@ -242,7 +253,7 @@ window.formPropertyGroups = (() => {
     function changed(p) {
       if (p.ids) return p.ids.some(id => changed(t.props.get(id)));
       if (p.kind === "formEvent") return !!node.changedEvents?.includes(p.key);
-      if (p.kind === "formDetail") return !!node.changedProperties?.includes(p.key);
+      if (p.kind === "formDetail") return !!node.changedProperties?.includes(p.list ? "Settings" : p.key);
       if (node.field) return !!node.field.changedProperties?.includes(p.key);
       return p.extensionChanged || valueOfProp(t, p) !== (p.baseValue ?? p.value);
     }

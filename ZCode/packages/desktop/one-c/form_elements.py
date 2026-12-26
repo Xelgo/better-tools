@@ -4,6 +4,7 @@ from hashlib import sha256
 from xml.sax.saxutils import escape
 
 import creation
+import dynamic_list
 import extension_forms
 import form_controls
 import form_rename
@@ -93,6 +94,19 @@ def data_paths(root, owner, dump=None):
         if obj_type is None or attr.findtext("MainAttribute") != "true":
             collection = bool(columns) or datatype.split(":")[-1] in ("ValueTable", "ValueTree", "DynamicList")
             add(prefix, attr, collection=collection)
+        if datatype.split(":")[-1] == "DynamicList":
+            table = attr.findtext("Settings/MainTable", "")
+            kind, _, name = table.partition(".")
+            obj = sources.get((kind, name))
+            if obj is None or obj.findtext("Properties/ObjectBelonging") == "Adopted":
+                obj = dynamic_list.source(dump, table)
+            fields, complete, implicit = dynamic_list.columns(attr, obj, dump)
+            result[prefix].update(dynamic_list.bindings(root, attr, fields, complete, implicit, dump))
+            for key, (label, title, datatype) in fields.items():
+                path = prefix + "." + key
+                result[path] = dict(kind="CheckBoxField" if datatype == "Булево" else "LabelField",
+                                    table=prefix, member=False, enum=False, title=title, dataType=datatype,
+                                    listField=label, alias=prefix + "." + label, controlName=(prefix + label)[:80])
         for col in columns:
             add(prefix + "." + col.get("name", ""), col, table=prefix)
     return result
@@ -278,7 +292,7 @@ def value_types(raw, table, name):
     return {(e.text or "").strip().split(":")[-1] for e in xml(raw).findall(path + "/Type/*") if not e.tag.endswith("Qualifiers")}
 
 
-def drop_lost_fields(raw, table, name, available):
+def drop_lost_fields(raw, table, name, available, *, lost_always=None):
     """1C refuses a form whose lists keep fields of an earlier type, so they go with the change of the type."""
     known = {p.casefold() for key, info in available.items() for p in (key, info.get("alias", key))}
     prefix = (f"{table}.{name}." if table else name + ".").casefold()
@@ -290,9 +304,15 @@ def drop_lost_fields(raw, table, name, available):
     for attr in root.findall("Attributes/Attribute"):
         if attr.get("name") != (table or name):
             continue
-        for box in attr.findall("Save") + attr.findall("UseAlways"):
-            lost = [field for field in box.findall("Field")
-                    if (path := (field.text or "").strip().casefold()).startswith(prefix) and path not in known]
+        boxes = attr.findall("UseAlways")
+        if lost_always is None:
+            boxes += attr.findall("Save")
+        for box in boxes:
+            if lost_always is not None:
+                lost = [field for field in box.findall("Field") if field.text in lost_always]
+            else:
+                lost = [field for field in box.findall("Field")
+                        if (path := (field.text or "").strip().casefold()).startswith(prefix) and path not in known]
             # A list without fields leaves no element, as the Designer writes it.
             if lost:
                 cuts.update(ids[x] for x in ([box] if len(lost) == len(box) else lost))
@@ -400,7 +420,7 @@ def project(dump, rel, raw, structure, draft, support, mode, renames=None):
                                              any(p["id"] in changes for p in n["props"])):
                         raise ValueError("Изменение запрещено правилами поддержки")
             raw = patch_xml(raw, changes, orders, removed)
-        if len(step.keys() & {"move", "purpose", "attribute", "attributeType", "removeAttribute", "renameAttribute", "renameItem", "element"}) != 1:
+        if len(step.keys() & {"move", "purpose", "attribute", "attributeType", "removeAttribute", "renameAttribute", "dynamicList", "renameItem", "element"}) != 1:
             raise ValueError("За один шаг можно выполнить только одну операцию формы")
         if b"<BaseForm" in raw:
             if "purpose" in step:
@@ -421,6 +441,21 @@ def project(dump, rel, raw, structure, draft, support, mode, renames=None):
                 # The IDE does not know all fields of a type: with the same type they all stay.
                 if value_types(before, table, name) != value_types(raw, table, name):
                     raw = drop_lost_fields(raw, table, name, available)
+        elif "dynamicList" in step:
+            spec = step["dynamicList"]
+            if not isinstance(spec, dict) or spec.keys() not in ({"name", "settings"}, {"name", "removeAlways"}) or not mode:
+                raise ValueError("Настройки списка недоступны для изменения")
+            name = creation.validate_name(spec["name"])
+            node = form_field(inspect_xml(raw)["nodes"], "0", "Attribute", name, support, mode)
+            if "removeAlways" in spec:
+                available = paths(dump, rel, raw, draft)
+                lost = available.get(name, {}).get("lostAlways")
+                if not lost or lost != spec["removeAlways"]:
+                    raise ValueError("Состав полей изменился. Проверьте список заново.")
+                raw = drop_lost_fields(raw, None, name, available, lost_always=lost)
+            else:
+                raw = dynamic_list.update(raw, xml(raw), node, spec["settings"], dump)
+            available = paths(dump, rel, raw, draft)
         elif "removeAttribute" in step or "renameAttribute" in step:
             remove = "removeAttribute" in step
             raw, name = update_attribute(raw, step["removeAttribute" if remove else "renameAttribute"], remove, support, mode)
