@@ -1,4 +1,4 @@
-"""Tab pressed before the hints of the object search arrive waits for them instead of leaving the field."""
+"""The docked module search and the Tab key while object hints are still loading."""
 
 import os
 import sys
@@ -10,6 +10,8 @@ from uuid import uuid4
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from check_forms import descriptor, expect, reader, sync_playwright, write
+from test_module_panel import Browser, COMMON, MANAGER, open_module
+from test_tab_signs import connect
 
 # Holds the answers with members until release(), which returns when the page has handled them.
 HOLD_MEMBERS = """() => {
@@ -158,6 +160,142 @@ class SearchTab(unittest.TestCase):
         expect(self.field).to_be_focused()
         self.page.evaluate("release()")
         expect(self.field).to_have_value("Справочник.Банки")
+
+
+class ModuleSearch(Browser):
+    def search(self, page, text, area="all"):
+        page.keyboard.press("ControlOrMeta+Shift+f")
+        expect(page.locator("#wsQuery")).to_be_focused()
+        page.select_option("#searchScope", area)
+        page.fill("#wsQuery", text)
+        page.press("#wsQuery", "Enter")
+        expect(page.locator("#searchStop")).to_be_hidden(timeout=20000)
+        expect(page.locator("#searchProgress")).to_contain_text("Проверено модулей")
+        return page.locator("#wsHits button")
+
+    def test_match_selection_keys_history_and_edits(self):
+        write(self.root, MANAGER, "// ЕщёКод Код_1\n// 🍏 Код код\n// Код\n")
+        with self.session() as page:
+            open_module(page, MANAGER)
+            page.keyboard.press("ControlOrMeta+Shift+f")
+            page.check("#searchWord")
+            hits = self.search(page, "Код", "object")
+            expect(hits.locator("mark")).to_have_text(["Код", "код", "Код"])
+            expect(page.locator("#wsHits summary")).to_have_count(3)
+            hits.first.press("Enter")
+            page.wait_for_function("editor.getSelection().startColumn === 7 && editor.getSelection().startLineNumber === 2")
+            expect(hits.first).to_have_attribute("aria-current", "true")
+            expect(page.locator("#searchPanel")).to_be_visible()
+            page.keyboard.press("F8")
+            expect(hits.nth(1)).to_have_attribute("aria-current", "true")
+            page.wait_for_function("editor.getSelection().startColumn === 11")
+            page.keyboard.press("Shift+F8")
+            expect(hits.first).to_have_attribute("aria-current", "true")
+            hits.last.click()
+            page.wait_for_function("editor.getSelection().startLineNumber === 3")
+            page.check("#wsCase")
+            expect(self.search(page, "Код", "open")).to_have_count(2)
+            page.select_option("#searchHistory", index=2)
+            expect(hits).to_have_count(3)
+            expect(page.locator("#wsCase")).not_to_be_checked()
+            expect(page.locator("#searchScope")).to_have_value("object")
+            hits.first.click()
+            page.wait_for_function("editor.hasTextFocus()")
+            page.keyboard.insert_text("Другой")
+            expect(page.locator("#searchStale")).to_be_visible()
+            expect(hits.locator("mark")).to_have_text(["Код", "код", "Код"])
+            page.click("#closeSearch")
+            page.keyboard.press("ControlOrMeta+Shift+f")
+            expect(hits.first).to_have_attribute("aria-current", "true")
+
+    def test_qualified_paths_and_scopes(self):
+        addon, external = self.root / "addon", self.folder / "external"
+        write(addon, "Configuration.xml", descriptor("Configuration", "Дополнение",
+              "<CommonModule>ОбщегоНазначения</CommonModule>",
+              "<ConfigurationExtensionPurpose>Customization</ConfigurationExtensionPurpose>"))
+        write(addon, "CommonModules/ОбщегоНазначения.xml", descriptor("CommonModule", "ОбщегоНазначения"))
+        write(external, "Обмен.xml", descriptor("ExternalDataProcessor", "Обмен"))
+        outer = "Обмен/Ext/ObjectModule.bsl"
+        for root, path, tag in ((self.root, COMMON, "Основной"), (addon, COMMON, "Расширение"),
+                                (external, outer, "Обработка"), (self.root, MANAGER, "Справочник"),
+                                (self.root, ".BetterTools/Копия.bsl", "Копия")):
+            write(root, path, "// Маркер " + tag)
+        with self.session() as page:
+            extension = connect(page, addon, "extension", "Дополнение")
+            processing = connect(page, external, "external", "Обмен")
+            hits = self.search(page, "Маркер")
+            expect(hits).to_have_count(4)
+            expect(page.locator("#wsHits > details")).to_have_count(3)
+            for tag, path in (("Расширение", extension + COMMON), ("Обработка", processing + outer)):
+                hits.filter(has_text=tag).click()
+                page.wait_for_function("p => active?.ready && active.path === p && editor.hasTextFocus()", arg=path)
+                expect(page.locator("#searchPanel")).to_be_visible()
+            expect(self.search(page, "Маркер", "open")).to_have_count(2)
+            expect(self.search(page, "Маркер", "project")).to_have_count(1)
+            expect(hits).to_contain_text("Обработка")
+            page.locator(".projectRow").first.click(button="right")
+            page.locator("#wsMenu").get_by_text("Найти в модулях…").click()
+            expect(page.locator("#wsQuery")).to_be_focused()
+            page.click("#searchStart")
+            expect(hits).to_have_count(2)
+
+    def test_stop_preserves_first_batch_and_ignores_late_results(self):
+        write(self.root, COMMON, "// Мишень\n" * 1001)
+        with self.session() as page:
+            # Hold the real stream after the first line, even if the browser received it all at once.
+            page.evaluate(r"""() => {
+                const fetch = window.fetch;
+                window.fetch = async (...args) => {
+                    const response = await fetch(...args);
+                    if (args[0] !== "/api/search") return response;
+                    window.fetch = fetch;
+                    const text = await response.text(), split = text.indexOf("\n") + 1;
+                    const encode = s => new TextEncoder().encode(s);
+                    window.searchSignal = args[1].signal;
+                    return new Response(new ReadableStream({start(controller) {
+                        controller.enqueue(encode(text.slice(0, split)));
+                        window.releaseSearch = () => { controller.enqueue(encode(text.slice(split))); controller.close(); };
+                    }}));
+                };
+            }""")
+            page.keyboard.press("ControlOrMeta+Shift+f")
+            page.fill("#wsQuery", "Мишень")
+            page.click("#searchStart")
+            hits = page.locator("#wsHits button")
+            expect(hits).to_have_count(1)
+            expect(page.locator("#searchProgress")).to_contain_text("Идёт поиск")
+            page.click("#searchStop")
+            self.assertTrue(page.evaluate("searchSignal.aborted"))
+            page.evaluate("releaseSearch()")
+            expect(page.locator("#searchProgress")).to_contain_text("остановлен")
+            expect(hits).to_have_count(1)
+            expect(self.search(page, "Мишень")).to_have_count(1000)
+            expect(page.locator("#searchProgress")).to_contain_text("Показаны первые 1000 совпадений")
+
+    def test_saved_keys_and_disk_change(self):
+        with self.session() as page:
+            page.click("#ideSettings")
+            for command, key in (("searchModules", "Shift+F6"), ("searchNext", "Shift+F7"),
+                                 ("searchPrevious", "Shift+F10")):
+                page.click(f'[data-binding="{command}"]')
+                page.keyboard.press(key)
+            page.click("#wsApply")
+            expect(page.locator("#wsDialog")).to_be_hidden()
+            page.keyboard.press("Shift+F6")
+            expect(page.locator("#wsQuery")).to_be_focused()
+            page.fill("#wsQuery", "ЭтоЦифра")
+            page.click("#searchStart")
+            hit = page.locator("#wsHits button")
+            expect(hit).to_have_count(1)
+            page.keyboard.press("Shift+F7")
+            page.wait_for_function("p => active?.ready && active.path === p && editor.hasTextFocus()", arg=MANAGER)
+            expect(page.locator("#searchStale")).to_be_hidden()
+            write(self.root, MANAGER, "// Правка на диске\n")
+            expect(page.locator("#searchStale")).to_be_visible(timeout=20000)
+            expect(hit).to_have_count(1)
+            page.click("#searchStart")
+            expect(page.locator("#searchProgress")).to_contain_text("Совпадений — 0")
+            expect(page.locator("#searchStale")).to_be_hidden()
 
 
 if __name__ == "__main__":

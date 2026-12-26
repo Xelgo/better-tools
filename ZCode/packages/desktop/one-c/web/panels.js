@@ -55,7 +55,7 @@ window.initPanels = function initPanels(saved) {
   const bottom = defaults.docks.bottom;
   const apps = bottom.find(area => area.active === "wsPanel");
   apps.tabs.unshift("problems");
-  const extraTabs = ["processes", "journal"];
+  const extraTabs = ["processes", "journal", "searchPanel"];
   apps.tabs.push(...extraTabs);
   defaults.docks.bottom = bottom.filter(area => !["problems", ...extraTabs].includes(area.active));
   const splits = {

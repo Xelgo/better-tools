@@ -285,6 +285,7 @@ window.watchMetadata = () => {
     if (changes.cacheRunning || changes.platformRunning) projects.processStarted();
     await projects.updateBaseStatus(changes.baseStatus);
     const changed = new Set(changes.paths);
+    for (const path of changed) moduleSearch.changed(path);
     const reset = (project) => changes.reset || changes.roots.includes(project.workspaceId);
     const retry = tabs.some(t => t.pendingMetadata && !editing(t));
     if (!manual && !changes.polling && !changes.reset && !changes.roots.length && !changed.size && !retry) {

@@ -53,12 +53,15 @@ def analyzer_environment():
     return env
 
 
-def _candidates(root, locked, forms):
-    if core:
+def _candidates(root, locked, forms, tick=None):
+    # The native inventory returns the complete list. The panel needs the first file immediately.
+    if core and not tick:
         yield from core.modules(root, set(EXCLUDED_DIRS), locked, forms)
         return
     folders = [root]
     while folders:
+        if tick:
+            tick()
         with os.scandir(folders.pop()) as entries:
             for entry in entries:
                 # Do not follow symlinks or Windows directory junctions.
@@ -72,7 +75,7 @@ def _candidates(root, locked, forms):
                     yield entry.path
 
 
-def project_files(dump, *, include_form_slots=False, skip=()):
+def project_files(dump, *, include_form_slots=False, skip=(), tick=None):
     support = dump.support
     if support.locked or support.error:
         return
@@ -80,7 +83,7 @@ def project_files(dump, *, include_form_slots=False, skip=()):
     if not root.is_dir() or root.resolve() != root:
         return
     locked = support.locked_folders(root) | set(skip)
-    for candidate in _candidates(root, locked, include_form_slots and not dump.external):
+    for candidate in _candidates(root, locked, include_form_slots and not dump.external, tick):
         module = Path(candidate).relative_to(dump.root)
         if module.name == "Form.xml":
             # 空的表单模块在平台导出中没有文件。只给模块列表补上可写槽位，搜索仍读取实际文件。
@@ -97,20 +100,63 @@ def project_files(dump, *, include_form_slots=False, skip=()):
             yield rel
 
 
-def search_code(dump, query, case_sensitive, limit, skip=()):
+def _positions(line, normalize, pattern):
+    """Map casefold expansions back to the original text and Monaco's UTF-16 columns."""
+    folded = normalize(line)
+    offsets = None
+    if len(folded) != len(line):
+        offsets = [i for i, char in enumerate(line) for _ in normalize(char)]
+    previous, column = 0, 1
+    for match in pattern.finditer(folded):
+        start, end = match.span()
+        if offsets:
+            start, end = offsets[start], offsets[end - 1] + 1
+        if start < previous:
+            continue
+        column += len(line[previous:start].encode("utf-16-le")) // 2
+        value = line[start:end]
+        yield dict(column=column, before=line[max(0, start - 70):start], match=value, after=line[end:end + 120])
+        previous = end
+        column += len(value.encode("utf-16-le")) // 2
+
+
+def search_code(dump, query, case_sensitive, limit, skip=(), *, panel=None, scope="", folder="", opened=None,
+                whole_word=False):
     normalize = (lambda s: s) if case_sensitive else str.casefold
     needle = normalize(query)
+    literal = re.escape(needle)
+    pattern = re.compile(r"(?<!\w)" + literal + r"(?!\w)" if whole_word else literal)
     matches = []
-    for rel in sorted(project_files(dump, skip=skip)):
-        source = dump.path(rel).read_text("utf-8-sig")
-        if core:
+    files = project_files(dump, skip=skip, tick=panel)
+    for rel in files if panel else sorted(files):
+        path = scope + rel
+        if panel:
+            panel()
+            if not path.startswith(folder) or opened is not None and path not in opened:
+                continue
+        try:
+            source = dump.path(rel).read_text("utf-8-sig")
+        except (OSError, UnicodeError):
+            if not panel:
+                raise
+            panel(skipped=True)
+            continue
+        if panel:
+            panel(checked=True)
+        if core and not panel:
             lines = core.code_matches(source, normalize(source), needle, limit + 1 - len(matches))
         else:
-            lines = ((i, line) for i, line in enumerate(source.splitlines(), 1) if needle in normalize(line))
+            rows = source.split("\n") if panel else source.splitlines()
+            lines = ((i, line) for i, line in enumerate(rows, 1) if needle in normalize(line))
         for number, line in lines:
-            if len(matches) == limit:
-                return dict(results=matches, truncated=True)
-            matches.append(dict(modulePath=rel, line=number, text=line))
+            positions = _positions(line, normalize, pattern) if panel else [dict(text=line)]
+            for position in positions:
+                if len(matches) == limit:
+                    return dict(results=matches, truncated=True)
+                hit = dict(modulePath=path, line=number, **position)
+                matches.append(hit)
+                if panel:
+                    panel(hit)
     return dict(results=matches, truncated=False)
 
 

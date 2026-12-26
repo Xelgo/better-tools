@@ -491,6 +491,7 @@ async function loadTab(t) {
       t.model.onDidChangeContent(() => {
         mark(t);
         if (t.mode !== "bsl") return;
+        moduleSearch.changed(t.path);
         clearTimeout(t.parseTimer);
         t.parseTimer = setTimeout(() => {
           if (tabs.includes(t)) updateMethods(t);

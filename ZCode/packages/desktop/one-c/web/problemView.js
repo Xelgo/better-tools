@@ -1,3 +1,31 @@
+window.moduleInfo = (() => {
+  function objectPath(path, project) {
+    const parts = path.slice(project.project.prefix.length).split("/");
+    if (project.project.kind === "external" || parts[0] === "Ext" || parts.length === 1) return project.cfg.path;
+    return project.project.prefix + parts[0] + "/" + parts[1].replace(/\.xml$/i, "") + ".xml";
+  }
+  function describe(path) {
+    const project = projects.forPath(path);
+    const { prefix } = project.project;
+    const parts = path.slice(prefix.length).split("/");
+    const object = objectPath(path, project);
+    const cfg = object === project.cfg.path;
+    const kind = cfg ? project.cfg.kind : project.schema.folders[parts[0]];
+    const objectName = cfg
+      ? kindNames[kind] + "." + project.cfg.label
+      : (project.schema.kinds[kind] || parts[0]) + "." + parts[1];
+    const stem = parts.at(-1).replace(/\.bsl$/i, "");
+    const form = parts.at(-2) === "Form";
+    const module = form ? "Модуль формы" : project.schema.moduleLabels[stem] || stem;
+    const start = project.project.kind === "external" ? 1 : cfg ? 0 : 2;
+    const nested = parts.slice(start, parts.indexOf("Ext", start));
+    const moduleName =
+      nested.length >= 2 ? module + " · " + nested.filter((_, i) => i % 2).join(".") : module;
+    return { path, project, object, kind, objectName, moduleName };
+  }
+  return { objectPath, describe };
+})();
+
 // The view only projects accepted reports. Selection and filters never change Monaco markers.
 window.createProblemView = function createProblemView(reports, navigate, changed) {
   const { levels, types } = problemRules;
@@ -131,30 +159,7 @@ window.createProblemView = function createProblemView(reports, navigate, changed
   function scope() {
     return filters.all ? "all" : filters.scope;
   }
-  function objectPath(path, project) {
-    const parts = path.slice(project.project.prefix.length).split("/");
-    if (project.project.kind === "external" || parts[0] === "Ext" || parts.length === 1) return project.cfg.path;
-    return project.project.prefix + parts[0] + "/" + parts[1].replace(/\.xml$/i, "") + ".xml";
-  }
-  function describe(path) {
-    const project = projects.forPath(path);
-    const { prefix } = project.project;
-    const parts = path.slice(prefix.length).split("/");
-    const object = objectPath(path, project);
-    const cfg = object === project.cfg.path;
-    const kind = cfg ? project.cfg.kind : project.schema.folders[parts[0]];
-    const objectName = cfg
-      ? kindNames[kind] + "." + project.cfg.label
-      : (project.schema.kinds[kind] || parts[0]) + "." + parts[1];
-    const stem = parts.at(-1).replace(/\.bsl$/i, "");
-    const form = parts.at(-2) === "Form";
-    const module = form ? "Модуль формы" : project.schema.moduleLabels[stem] || stem;
-    const start = project.project.kind === "external" ? 1 : cfg ? 0 : 2;
-    const nested = parts.slice(start, parts.indexOf("Ext", start));
-    const moduleName =
-      nested.length >= 2 ? module + " · " + nested.filter((_, i) => i % 2).join(".") : module;
-    return { path, project, object, kind, objectName, moduleName };
-  }
+  const { objectPath, describe } = moduleInfo;
   function inScope(report) {
     const mode = scope();
     if (mode === "all") return true;
