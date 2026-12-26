@@ -230,7 +230,7 @@ def write_session(workspace, body):
 def validate_layout(data, nested=False):
     edges = {'top', 'bottom', 'left', 'right'}
     splits = {'form', 'preview', 'fields', 'common', 'role'}
-    optional = {'visible', 'inspector'} if nested else {'visible', 'inspector', 'perspectives'}
+    optional = {'visible', 'inspector'} if nested else {'visible', 'inspector', 'perspectives', 'changedOnly'}
     if (not isinstance(data, dict) or set(data) - optional != {'version', 'docks', 'sizes', 'flipped'}
             or type(data['version']) is not int or data['version'] not in (1, 2)):
         raise ValueError('Неизвестный формат расположения панелей')
@@ -260,6 +260,8 @@ def validate_layout(data, nested=False):
     if type(data.get('inspector', True)) is not bool:
         raise ValueError('Неверная видимость структуры модуля')
     if not nested:
+        if type(data.get('changedOnly', False)) is not bool:
+            raise ValueError('Неверный отбор изменений Git')
         perspectives = data.get('perspectives', {})
         if not isinstance(perspectives, dict) or not perspectives.keys() <= {'debug', 'git'}:
             raise ValueError('Неизвестная перспектива')

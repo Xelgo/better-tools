@@ -1,9 +1,62 @@
-// Refresh only the visible rows. Opening a branch or scrolling never starts Git.
+// Opening a branch, filtering or scrolling never starts Git.
 window.gitTree = (() => {
   const colors = { light: "#884000", dark: "#ffbf73" };
   let settings = JSON.parse(document.documentElement.dataset.gitColors || "{}");
   const pending = new Set();
   let running = false, nextPoll = 0;
+  const button = $("changedOnly");
+  let folded = new WeakSet(), loading = false;
+
+  function initFilter(enabled, save) {
+    button.ariaPressed = String(!!enabled);
+    button.onclick = () => {
+      button.ariaPressed = String(!gitTree.changedOnly);
+      folded = new WeakSet();
+      paint();
+      save();
+    };
+  }
+
+  function filtering() {
+    button.hidden = !projects.nodes.some(n => n.project.gitRoot);
+    return !button.hidden && gitTree.changedOnly;
+  }
+
+  // A descriptor alone needs no branch request. A mark below it names a child
+  // group or a file under Ext. Object and manager modules use the owner's row.
+  function branches(marks) {
+    const paths = new Set();
+    for (const key of marks) {
+      if (/\/Ext\/(Object|Manager)Module\.bsl$/.test(key)) continue;
+      const ext = key.indexOf("/Ext/");
+      const end = ext < 0 ? key.lastIndexOf("/") : ext;
+      if (end > 0) paths.add(key.slice(0, end) + ".xml");
+    }
+    return paths;
+  }
+
+  async function loadBranches(nodes) {
+    if (!nodes.length || loading) return;
+    loading = true;
+    // Limit concurrent reads and repaint once per level, including nested subsystems.
+    while (nodes.length && filtering()) {
+      await Promise.allSettled(nodes.splice(-6).map(({ n, paths, path }) => {
+        paths.delete(path);
+        return bslContext.expandMetadata(n);
+      }));
+    }
+    loading = false;
+    if (filtering()) paint();
+  }
+
+  function empty() {
+    if (!filtering() || projects.nodes.some(n => n.git?.count)) return "<p>Объекты не найдены</p>";
+    const repos = projects.nodes.filter(n => n.project.gitRoot);
+    let message = "Незакоммиченных изменений нет";
+    if (repos.some(n => !n.git)) message = "Проверяем изменения Git…";
+    else if (repos.some(n => !n.git.branch)) message = "Не удалось получить изменения Git";
+    return '<p>' + message + '</p><button id="showAll">Показать всё</button>';
+  }
 
   function show() {
     for (const theme of ["light", "dark"])
@@ -42,7 +95,8 @@ window.gitTree = (() => {
         n.git = { root, stamp: changes.git?.[root], ...item, marks: new Set(item?.marks) };
         updated = true;
       }
-      if (updated) renderTreeRows(true);
+      if (updated && filtering()) paint();
+      else if (updated) renderTreeRows(true);
     } catch {
       for (const root of roots) pending.add(root);
     } finally {
@@ -50,15 +104,22 @@ window.gitTree = (() => {
     }
   }
 
-  function changed(n) {
-    if (settings.off) return false;
+  function marked(n, lazy) {
     let project = n;
     while (project.parent) project = project.parent;
     const { git } = project;
     if (!git?.count || git.root !== project.project.gitRoot) return false;
     if (n === project) return true;
     const relative = path => path.slice(project.project.prefix.length);
-    if (n.path) return git.marks.has(relative(n.path));
+    if (n.path) {
+      const path = relative(n.path);
+      if (!git.marks.has(path)) return false;
+      if (lazy && !loading && !n.children && n.kind !== "CommonModule" && path.endsWith(".xml")) {
+        const paths = git.branches ??= branches(git.marks);
+        if (paths.has(path)) lazy.push({ n, paths, path });
+      }
+      return true;
+    }
     if (n.kind === "group") {
       const base = n.parent.path ? relative(n.parent.path).slice(0, -4) + "/" : "";
       return git.marks.has(base + n.type);
@@ -69,7 +130,10 @@ window.gitTree = (() => {
 
   show();
   return {
-    colors, refresh, changed,
+    colors, refresh, initFilter, filtering, marked, loadBranches, empty,
+    changed: n => !settings.off && marked(n),
+    get changedOnly() { return button.ariaPressed === "true"; },
+    get folded() { return folded; },
     settings: () => ({ ...settings }),
     async save(next) {
       if (JSON.stringify(next) === JSON.stringify(settings)) return;

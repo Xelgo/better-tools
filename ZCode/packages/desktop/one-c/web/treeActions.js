@@ -79,6 +79,11 @@ window.installTreeActions = function installTreeActions() {
   };
   $("subsystems").onclick = () => void subsystemFilter.pick(subsystemChoice, setSubsystems);
   tree.onclick = (e) => {
+    if (e.target.id === "showAll") {
+      $("changedOnly").click();
+      $("changedOnly").focus();
+      return;
+    }
     const row = e.target.closest(".row");
     if (row && e.target.closest(".removeProject")) return projects.detach(rows[+row.dataset.i].n);
     if (row)
@@ -108,8 +113,9 @@ window.installTreeActions = function installTreeActions() {
     }
     if (!e.key.startsWith("Arrow")) return;
     e.preventDefault();
-    if (e.key === "ArrowRight" && branch(n) && !rows[focusIndex].open) return choose(n, true);
-    if (e.key === "ArrowLeft" && branch(n) && rows[focusIndex].open) return choose(n, true);
+    const expandable = !rows[focusIndex].leaf && branch(n);
+    if (e.key === "ArrowRight" && expandable && !rows[focusIndex].open) return choose(n, true);
+    if (e.key === "ArrowLeft" && expandable && rows[focusIndex].open) return choose(n, true);
     const idx =
       e.key === "ArrowLeft"
         ? rows.findIndex((r) => r.n === n.parent)
@@ -135,6 +141,10 @@ window.installTreeActions = function installTreeActions() {
   }
   $("clear").onclick = clearSearch;
   $("collapse").onclick = () => {
+    if (gitTree.filtering()) {
+      projects.nodes.forEach(n => gitTree.folded.add(n));
+      return clearSearch();
+    }
     function fold(n) {
       n.open = false;
       n.children?.forEach(fold);
