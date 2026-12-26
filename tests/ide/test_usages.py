@@ -535,14 +535,22 @@ class Usages(unittest.TestCase):
 Б = "Код, Комментарий";
 З = "ВЫБРАТЬ С.Комментарий
     |ИЗ Справочник.Склады КАК С";
-З = "SELECT P.Комментарий FROM Catalog.Товары AS P";
-З = "ВЫБРАТЬ Х.Комментарий ИЗ Данные КАК Х";''')
+З = "SELECT P.Комментарий AS Комментарий FROM Catalog.Товары AS P";
+З = "ВЫБРАТЬ Х.Комментарий ИЗ Данные КАК Х";
+З = "ВЫБРАТЬ &Комментарий ИЗ Справочник.Товары";
+З = "ВЫБРАТЬ 1 Как
+    |Комментарий ИЗ Справочник.Товары";
+З = "SELECT 1 as Комментарий FROM Data";''')
         write(root, "Reports/Продажи/Templates/Схема/Ext/Template.xml", """<DataCompositionSchema>
 <query>ВЫБРАТЬ Л.Комментарий ИЗ Справочник.Люди КАК Л</query>
 <query>ВЫБРАТЬ Х.Комментарий ИЗ Данные КАК Х</query>
-<query>ВЫБРАТЬ Т.Комментарий ИЗ Справочник.Товары КАК Т</query></DataCompositionSchema>""")
+<query>ВЫБРАТЬ Т.Комментарий ИЗ Справочник.Товары КАК Т</query>
+<query>ВЫБРАТЬ &amp;Комментарий ИЗ Справочник.Товары</query>
+<query>ВЫБРАТЬ 1 КАК Комментарий ИЗ Справочник.Товары</query></DataCompositionSchema>""")
         result = self.find(fqn="Catalog.Товары", member="Комментарий", ref=ref)
         self.assertEqual(result["groups"], {"Код": 1, "Запросы": 2, "Возможно": 4})
+        self.assertEqual([(r["line"], r.get("mentions", 1)) for r in result["results"] if r["kind"] == "запрос"],
+                         [(10, 1), (4, 1)])
         self.assertEqual([(r["line"], r["note"], r.get("mentions", 1)) for r in result["results"][3:]],
                          [(4, "совпало имя поля", 2), (6, "имя в строке", 2),
                           (11, "совпало имя поля в запросе", 1), (3, "совпало имя поля в запросе", 1)])
