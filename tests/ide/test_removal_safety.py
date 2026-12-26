@@ -1,19 +1,22 @@
 """Removal must leave unrelated, protected and partially archived sources intact."""
 
+from hashlib import sha256
 import os
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 sys.path[:0] = ["tests", "ZCode/packages/desktop/one-c"]
+from attribute_removal import review
 from check_forms import descriptor, name, project, write
 from metadata import Dump
-from object_removal import ObjectTarget
+from object_removal import ObjectTarget, archive
 from projects import Workspace
 from sources import identify
-from storage import move_verified
+from storage import move_verified, project_data
 from test_mcp_extension import support
 
 
@@ -43,6 +46,38 @@ class RemovalSafety(unittest.TestCase):
         self.assertTrue(external.is_file())
         self.assertEqual(module.read_text("utf-8-sig"), "// keep")
 
+    def test_configuration_next_to_external(self):
+        write(self.root, "Configuration.xml", descriptor("Configuration", name()))
+        ws = self.attach(self.root)
+        external = self.root.with_suffix(".xml")
+        module = self.root / "Ext/ObjectModule.bsl"
+        form = self.root / "Forms" / (name() + ".xml")
+        write(self.root, module, "// keep")
+        write(self.root, form, "<Form/>")
+        for kind in ("ExternalDataProcessor", "ExternalReport"):
+            with self.subTest(kind=kind):
+                raw = descriptor(kind, self.root.name)
+                write(self.base, external, raw)
+                with self.assertRaisesRegex(ValueError, "только из рабочей области"):
+                    ws.change(dict(op="detach", revision=1, id="main", deleteSources=True))
+                self.assertEqual(external.read_text("utf-8-sig"), raw)
+                self.assertTrue((self.root / "Configuration.xml").is_file())
+                self.assertEqual(module.read_text("utf-8-sig"), "// keep")
+                self.assertEqual(form.read_text("utf-8-sig"), "<Form/>")
+        write(self.base, external, "<Other/>")
+        ws.change(dict(op="detach", revision=1, id="main", deleteSources=True))
+        self.assertFalse((self.root / "Configuration.xml").exists())
+        self.assertEqual(external.read_text("utf-8-sig"), "<Other/>")
+
+    def test_unreadable_uuid(self):
+        write(self.root, "Configuration.xml", descriptor("Configuration", name()))
+        ws = self.attach(self.root)
+        write(self.root, "Configuration.xml", "<<<<<<<")
+        with self.assertRaisesRegex(ValueError, "UUID.*только из рабочей области"):
+            ws.change(dict(op="detach", revision=1, id="main", deleteSources=True))
+        ws.change(dict(op="detach", revision=1, id="main"))
+        self.assertEqual((self.root / "Configuration.xml").read_text("utf-8-sig"), "<<<<<<<")
+
     def test_replaced_dump(self):
         write(self.root, "Configuration.xml", descriptor("Configuration", self.root.name))
         ws = self.attach(self.root)
@@ -65,34 +100,107 @@ class RemovalSafety(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "вложенного объекта"):
             ObjectTarget(*args)
 
-    def test_interrupted_move(self):
+    def other_volume(self, folder):
+        stat = Path.stat
+
+        def volume_stat(path, **kwargs):
+            info = stat(path, **kwargs)
+            if path.is_relative_to(folder):
+                info = SimpleNamespace(**{k: getattr(info, k) for k in dir(info) if k.startswith("st_")})
+                info.st_dev += 1
+            return info
+
+        if folder.stat().st_dev == self.root.stat().st_dev:
+            self.enterContext(patch.object(Path, "stat", volume_stat))
+
+    def interrupted_move(self, collision=False):
         # The nested directory is retired before the top-level file, in either directory order.
         source = self.root / "Object"
         nested = Path("Forms/Item/Ext/Form.xml")
         write(source, nested, "<Form/>")
         held = source / "Item.xml"
         write(source, held, "keep")
-        archive = Path(self.enterContext(TemporaryDirectory(dir=os.getenv("RUNNER_TEMP")))).resolve()
-        target = archive / "Object"
-        stat, unlink = Path.stat, Path.unlink
-
-        def other_volume(path, **kwargs):
-            info = stat(path, **kwargs)
-            if path == archive:
-                return os.stat_result((*info[:2], info.st_dev + 1, *info[3:]))
-            return info
+        folder = Path(self.enterContext(TemporaryDirectory(dir=os.getenv("RUNNER_TEMP")))).resolve()
+        self.other_volume(folder)
+        target = folder / "Object"
+        unlink = Path.unlink
+        later = Path("Forms/Other/Ext/Form/Module.bsl")
+        if collision:
+            write(source, later, "// later")
+            write(source, "Forms/Live.xml", "old")
 
         def remove(path, **kwargs):
             if path == held:
                 self.assertFalse((source / nested.parent).exists())
+                if collision:
+                    write(source, "Forms/Item", "new file instead of folder")
+                    write(source, "Forms/Live.xml", "new")
                 if os.name != "nt":
-                    raise PermissionError("busy")
+                    raise PermissionError(13, "busy", str(held))
             unlink(path, **kwargs)
 
-        if archive.stat().st_dev == source.stat().st_dev:
-            self.enterContext(patch.object(Path, "stat", other_volume))
-        with held.open("rb"), patch.object(Path, "unlink", remove), self.assertRaises(PermissionError):
+        with held.open("rb"), patch.object(Path, "unlink", remove), self.assertRaises(PermissionError) as caught:
             move_verified(source, target)
+        self.assertEqual(caught.exception.filename, str(held))
         self.assertEqual((target / nested).read_text("utf-8-sig"), "<Form/>")
-        self.assertEqual((source / nested).read_text("utf-8-sig"), "<Form/>")
         self.assertEqual(held.read_text("utf-8-sig"), "keep")
+        if collision:
+            self.assertIn(str(target), str(caught.exception))
+            self.assertEqual((source / "Forms/Item").read_text("utf-8-sig"), "new file instead of folder")
+            self.assertEqual((source / "Forms/Live.xml").read_text("utf-8-sig"), "new")
+            self.assertEqual((target / "Forms/Live.xml").read_text("utf-8-sig"), "old")
+            self.assertEqual((source / later).read_text("utf-8-sig"), "// later")
+        else:
+            self.assertEqual((source / nested).read_text("utf-8-sig"), "<Form/>")
+            self.assertEqual((source / nested).stat().st_nlink, 1)
+
+    def test_interrupted_move(self):
+        self.interrupted_move()
+
+    def test_second_error_during_return(self):
+        self.interrupted_move(collision=True)
+
+    def failed_commit(self, collision=False):
+        data = project(self.root)
+        dump = Dump(self.root)
+        rel = f"Documents/{data['doc']}.xml"
+        original = dump.path(rel).read_bytes()
+        body = dict(path=rel, revision=sha256(original).hexdigest(), confirmed=True)
+        body["reviewToken"] = review(dump, body, None, ObjectTarget)["reviewToken"]
+        folder = project_data(self.root) / "Removed"
+        folder.mkdir(parents=True)
+        self.other_volume(folder)
+        module = Path(rel).with_suffix("") / "Ext/ObjectModule.bsl"
+        raw = (self.root / module).read_bytes()
+        unlink = Path.unlink
+
+        def remove(path, **kwargs):
+            if os.name != "nt" and path.is_relative_to(folder) and path.name == module.name:
+                raise PermissionError("busy")
+            unlink(path, **kwargs)
+
+        def conflict(*args):
+            backup, = folder.iterdir()
+            self.enterContext((backup / module).open("rb"))
+            if collision:
+                write(self.root, module, "// new")
+            raise ValueError("Конфигурация изменилась")
+
+        with patch.object(Path, "unlink", remove), self.assertRaisesRegex(ValueError, "Конфигурация изменилась") as caught:
+            archive(dump, body, conflict, ValueError, lambda: None)
+        self.assertEqual(dump.path(rel).read_bytes(), original)
+        backup, = folder.iterdir()
+        self.assertEqual((backup / module).read_bytes(), raw)
+        self.assertTrue((self.root / (data["path"] + ".xml")).is_file())
+        if collision:
+            self.assertIn(str(backup), str(caught.exception))
+            self.assertEqual((self.root / module).read_text("utf-8-sig"), "// new")
+        else:
+            self.assertEqual((self.root / module).read_bytes(), raw)
+            self.assertEqual((self.root / module).stat().st_nlink, 1)
+
+    def test_failed_commit_with_busy_archive(self):
+        self.failed_commit()
+
+    def test_failed_commit_keeps_new_file(self):
+        self.failed_commit(collision=True)
