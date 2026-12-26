@@ -159,8 +159,8 @@ class ServerLanguage(unittest.TestCase):
                     raise TimeoutError
                 activity.step(tr("Подключение к базе"))
 
-            def build(path, base, returned):
-                seen.append((path.name, tr("Имя")))
+            def build(path, base, returned, *, version=""):
+                seen.append((path.name, tr("Имя"), version))
                 returned(0)
                 return "ok"
 
@@ -171,10 +171,10 @@ class ServerLanguage(unittest.TestCase):
                 self.assertTrue(ready.wait(10))
                 platform.enqueue_build(Path("Да"), {"name": "Имя"})
                 with language.using("en"):
-                    platform.enqueue_build(Path("Нет"), {"name": "Имя"})
+                    platform.enqueue_build(Path("Нет"), None, version="8.3.27")
                 resume.set()
                 self.assertTrue(finished.wait(10))
-                self.assertEqual(seen, [("Да", "Имя"), ("Нет", "Name")])
+                self.assertEqual(seen, [("Да", "Имя", ""), ("Нет", "Name", "8.3.27")])
                 steps = platform.progress["process"]["steps"]
                 self.assertEqual([s["title"] for s in steps], ["Connecting to infobase", "Сборка Да", "Build Нет"])
                 rows = log.read(0)["entries"]

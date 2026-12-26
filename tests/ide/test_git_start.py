@@ -20,7 +20,7 @@ import git_publish
 from language import using
 from platform_paths import executable
 import source_git
-from storage import workspace_scope
+from storage import prepare_source, workspace_scope
 
 
 # Node 24 reads these three TypeScript modules directly, without the Electron build.
@@ -284,6 +284,49 @@ class GitStart(Repository):
         self.file.write_bytes(b"modified")
         self.assertEqual(self.tree(), 1)
         self.assertEqual(self.compare_files(head)[0]["status"], "M")
+        self.assertFalse(self.marker.exists())
+
+    def test_external_builds_stay_out_of_git_with_lfs_enabled(self):
+        self.pointer()
+        project = self.root / "Внешние"
+        marker = project / ".BetterTools/external-folder.json"
+        marker.parent.mkdir(parents=True)
+        marker.write_text('{"format": 1, "version": "8.3.27"}', encoding="utf8")
+        rules = self.repo / ".gitignore"
+        rules.write_bytes(b"**/.BetterTools/\n")
+        (marker.parent / "private.json").write_text("{}", encoding="utf8")
+        self.workspace.runtime = self.folder / "area" / ".metadata" / "BetterTools"
+        self.workspace.home = self.folder / "profile"
+        prepare_source(project, self.workspace)
+        git(self.repo, "add", "--", ".gitignore", project.relative_to(self.repo).as_posix())
+        staged_files = git(self.repo, "diff", "--cached", "--name-only", "-z").split("\0")
+        self.assertIn(marker.relative_to(self.repo).as_posix(), staged_files)
+        self.assertNotIn((marker.parent / "private.json").relative_to(self.repo).as_posix(), staged_files)
+        self.assertEqual(rules.read_bytes(), b"**/.BetterTools/\n")
+        git(self.repo, "commit", "-qm", "Папка внешних объектов")
+        head = git(self.repo, "rev-parse", "HEAD")
+        bin_folder = project / "bin"
+        bin_folder.mkdir()
+        for name in ("Загрузка.epf", "Сводка.erf"):
+            (bin_folder / name).write_bytes(b"artifact")
+        staged = "Внешние/bin/Загрузка.epf"
+        git(self.root, "add", "-f", "--", staged)
+        self.workspace.busy = lambda: False
+
+        def execute(op, **body):
+            return git_workspace.execute(self.workspace, dict(project="main", op=op, **body))
+
+        self.assertEqual(self.tree(), 0)
+        self.assertEqual(self.compare_files(head), [])
+        files = execute("files")["files"]
+        self.assertIn(marker.relative_to(self.root).as_posix(), files)
+        self.assertFalse(any(name.startswith("Внешние/bin/") for name in files))
+        with self.assertRaisesRegex(ValueError, "bin"):
+            execute("diff", path=staged)
+        with self.assertRaisesRegex(ValueError, "содержит файлы вне проекта"):
+            execute("commit", message="Случайный файл сборки", confirm=True)
+        self.file.write_bytes(b"modified")
+        self.assertEqual(self.tree(), 1)
         self.assertFalse(self.marker.exists())
 
     def test_writes_use_configured_filters(self):

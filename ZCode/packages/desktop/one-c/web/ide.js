@@ -27,6 +27,10 @@ function pathOf(n) {
   for (; n; n = n.parent) chain.unshift(n);
   return chain;
 }
+function navigatorPath(n) {
+  const path = pathOf(n);
+  return path[0]?.collection ? [path[0].collection, ...path] : path;
+}
 
 let subsystemPaths = null;
 function available(n) {
@@ -58,7 +62,8 @@ function paint(loadingBranches = false) {
     if (isInlineModule(n)) return;
     if (subsystemPaths && (n.top || isSubgroup(n) ||
       (n.parent?.project && n.kind === "group" && !n.children.length)) && !available(n)) return;
-    if (changed && !gitTree.marked(n)) return;
+    if (changed && !gitTree.marked(n) &&
+        !(n.project?.kind === "externalFolder" && n.children.some(gitTree.marked))) return;
     const hit = treeSearch.hit(n);
     const filtering = q && !match && !hit;
     if (filtering && !n.children?.length) return;
@@ -86,7 +91,7 @@ function paint(loadingBranches = false) {
     }
     if (changed) row.leaf = empty && (row.open || !gitTree.needsBranch(n));
   }
-  projects.nodes.filter(available).forEach((n) => append(n, 0, false));
+  projects.roots.filter(available).forEach((n) => append(n, 0, false));
   const index = anchor ? rows.findIndex(r => r.n === anchor) : -1;
   let top;
   if (index >= 0) {
@@ -117,6 +122,8 @@ function renderTreeRows(force = false, scrollTop) {
     const support = projects.isConfiguration(n) ? n.support : undefined;
     const version = n.kind === "Configuration" && n.parent.data.version;
     const git = n.git?.branch && n.git.root === n.project.gitRoot && n.git;
+    const sharedFolder = n.project?.kind === "externalFolder";
+    const branchLabel = git && !n.collection && (sharedFolder ? git.branch : `[${git.folder} ${git.branch}]`);
     const info = git ? tr("\nGit · {root}\nВетка · {branch}\nИзменено файлов · {count}", { root: (git.root) + "", branch: (git.branch) + "", count: (git.count) + "" }) : "";
     return (
       '<div role="treeitem" aria-level="' +
@@ -128,6 +135,8 @@ function renderTreeRows(force = false, scrollTop) {
       '" class="row ' +
       (treeSelection() === n || memberClipboard.picked(n) ? "selected " : "") +
       (depth === 0 ? "root projectRow" : depth===1 && group ? "projectSection" : "") +
+      (n.collection || sharedFolder ? " externalProjectRow" : "") +
+      (n.collection ? " externalMemberRow" : "") +
       '" style="--depth:' +
       depth +
       '" title="' +
@@ -140,7 +149,7 @@ function renderTreeRows(force = false, scrollTop) {
       (gitTree.changed(n) ? '<span class="label gitChanged">' : '<span class="label">') +
       treeSearch.labelHtml(n) +
       "</span>" +
-      (git ? '<small class="gitBranch">[' + esc(git.folder) + " " + esc(git.branch) + "]</small>" : "") +
+      (branchLabel ? '<small class="gitBranch">' + esc(branchLabel) + "</small>" : "") +
       (version ? '<small class="configVersion">' + esc(version) + "</small>" : "") +
       (n.project ? projects.detail(n) : group
         ? "<small>" + (count ?? groupCount(n)) + "</small>"
@@ -302,7 +311,7 @@ async function showInTree(n, open = false) {
   const target = treeSelection(n);
   const clear = gitTree.filtering() && !gitTree.marked(target);
   if (clear) $("changedOnly").click();
-  else for (const parent of pathOf(target)) gitTree.folded.delete(parent);
+  else for (const parent of navigatorPath(target)) gitTree.folded.delete(parent);
   locate(n);
   if (open) await choose(n);
   if (clear && (!open || !$("status").classList.contains("error"))) status(tr('Снят отбор "Только изменённые"'));
@@ -315,7 +324,7 @@ function locate(n) {
   selected = n;
   $("navigator").hidden = false;
   panelDock.refresh?.("navigator");
-  pathOf(treeSelection())
+  navigatorPath(treeSelection())
     .slice(0, -1)
     .forEach((p) => (p.open = true));
   treeSearch.update();
@@ -617,7 +626,7 @@ async function activate(t, jump = false, restoring = false) {
   if (jump) locate(selected);
   drawTabs();
   $("tools").style.visibility = "visible";
-  $("crumbs").innerHTML = pathOf(n)
+  $("crumbs").innerHTML = navigatorPath(n)
     .map((x) => "<span>" + esc(projects.metadataLabel(x)) + "</span>")
     .join(icon("chevron-right"));
   for (const id of visualFiles) $(id).hidden = mode !== id;

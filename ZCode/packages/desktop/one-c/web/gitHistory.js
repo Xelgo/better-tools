@@ -428,7 +428,7 @@ window.gitHistory = (() => {
   const OBJECT = /^(?!Ext\/)(?:[^/]+|Subsystems(?:\/[^/]+\/Subsystems)+)\/[^/]+\.xml$/;
   const PART = /\.bsl$|^(?:[^/]+\/[^/]+\/)+(?:Forms|Templates)\/[^/]+(?:\.xml$|\/Ext\/)/;
   const target = (value, path, kinds) => {
-    const external = projects.nodes.find((n) => n.workspaceId === project)?.project.kind === "external";
+    const external = projects.gitNodes.find((n) => n.workspaceId === project)?.project.kind === "external";
     return value && !external && kinds.some((kind) => kind.test(path)) ? { hash: value, path } : undefined;
   };
 
@@ -497,7 +497,7 @@ window.gitHistory = (() => {
     openPair(tr("Восстановление"), request.path, tr("рабочая копия → {value}", { value: (short(request.hash)) + "" }));
     $("gitPairEditor").hidden = true;
     $("gitPairMessage").textContent = tr("Чтение коммита…");
-    const { prefix } = projects.nodes.find((n) => n.workspaceId === project).project;
+    const { prefix } = projects.gitNodes.find((n) => n.workspaceId === project).project;
     const job = restoring = { request, project, prefix };
     try {
       const plan = job.plan = await ask("pair", "restorePlan", request);
@@ -593,7 +593,7 @@ window.gitHistory = (() => {
   }
 
   async function showInNavigator(item) {
-    const { prefix } = projects.nodes.find((n) => n.workspaceId === project).project;
+    const { prefix } = projects.gitNodes.find((n) => n.workspaceId === project).project;
     const node = await resolveFileNode(prefix + item.path).catch(() => null);
     if (node) showInTree(node);
     else status(tr("Объекта нет в навигаторе"), true);
@@ -605,7 +605,7 @@ window.gitHistory = (() => {
 
   /** `off`: the user has disconnected the project from Git, nothing may read its repository. */
   async function open(id, off = false) {
-    const node = projects.nodes.find((n) => n.workspaceId === id);
+    const node = projects.gitNodes.find((n) => n.workspaceId === id);
     const reason = !node ? tr("Откройте проект 1С") : !node.project.gitRoot ? tr("Проект ещё не подключён к Git")
       : off ? tr('Git отключён. Нажмите "Обновить", чтобы подключить.') : "";
     const same = !reason && project === id && commits.length > 0;

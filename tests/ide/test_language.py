@@ -608,6 +608,34 @@ class Workspace(browser.Browser):
                     shot(page, f"menu-{lang}-{theme}")
                     page.keyboard.press("Escape")
 
+    def test_external_folder(self):
+        folder = self.folder / "Имя"
+        marker = folder / ".BetterTools/external-folder.json"
+        marker.parent.mkdir(parents=True)
+        marker.write_text('{"format":1,"version":"8.3.27"}', "utf8")
+        with self.window() as page:
+            page.click("#addProject")
+            page.select_option("#wsKind", "externalFolder")
+            expect(page.locator("#wsPath")).to_have_attribute("placeholder", "External objects folder")
+            expect(page.locator("#wsHint")).to_contain_text("without an infobase")
+            page.fill("#wsPath", str(folder))
+            page.select_option("#wsParent", "")
+            page.click("#wsApply")
+            row = page.locator("#tree .projectRow").get_by_text(folder.name, exact=True).first
+            row.click(button="right")
+            menu = page.locator("#wsMenu")
+            expect(menu).to_contain_text("Folder settings")
+            menu.get_by_text("Create a data processor or report…", exact=True).click()
+            expect(page.locator("#wsKind option:checked")).to_have_text("External data processor")
+            page.fill("#wsName", "bin")
+            page.click("#wsApply")
+            expect(page.locator("#wsError")).to_contain_text('"bin" is reserved')
+            for theme in ("light", "dark"):
+                page.emulate_media(color_scheme=theme)
+                shot(page, "external-folder-en-" + theme)
+            self.assertFalse((folder / "bin").exists())
+            self.assertFalse((folder / ".metadata").exists())
+
     def test_external_project(self):
         workspace = self.folder / "workspace"
         workspace.mkdir()

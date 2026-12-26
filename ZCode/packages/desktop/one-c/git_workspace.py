@@ -20,8 +20,8 @@ from git_publish import create_github, creation_offer
 from object_kinds import GENERAL, LABELS, plural
 from platform_paths import executable
 from source_git import repository_address
-from sources import encode_text
-from storage import is_service_path, workspace_method
+from sources import encode_text, external_bin, git_excluded
+from storage import workspace_method
 
 WORKER = Path(__file__).resolve().parents[1] / "out/main/oneCGit.js"
 SERVICE = {"status", "fileDiff", "stage", "unstage", "commit", "push", "create", "switch"}
@@ -166,7 +166,7 @@ def tree_status(root, projects):
         elif row.startswith("# branch.oid "):
             oid = row.removeprefix("# branch.oid ")[:7]
     files = [name for _, name in status_rows(root, output)
-             if not name.endswith("/") and not is_service_path(Path(name))]
+             if not name.endswith("/") and not git_excluded(root / name)]
     result = {}
     for key, (prefix, external) in scopes.items():
         nested = tuple(other for other, obj in scopes.values() if not obj and other != prefix and other.startswith(prefix))
@@ -211,7 +211,11 @@ def file_path(root, name, *, literal=False):
                    for part in name.split("/"))):
         raise ValueError(tr("Выберите файл внутри проекта"))
     target = root / name
-    if target.resolve() != target or target.is_dir() or is_service_path(target):
+    if git_excluded(target):
+        if external_bin(target):
+            raise ValueError(tr("Файлы сборки в bin исключены из операций Git."))
+        raise ValueError(tr("Служебный файл исключён из операций Git."))
+    if target.resolve() != target or target.is_dir():
         raise ValueError(tr("Укажите файл без символических ссылок"))
     return name
 
@@ -391,7 +395,8 @@ def _execute(workspace, body, project, root, gone):
     scope = [external.name, external.stem] if external else ["."]
 
     def in_project(name):
-        return not external or name == external.name or name.startswith(external.stem + "/")
+        return ((not external or name == external.name or name.startswith(external.stem + "/"))
+                and not git_excluded(root / name))
 
     def scoped_file(name, *, literal=False):
         if not in_project(file_path(root, name, literal=literal)):
@@ -432,7 +437,7 @@ def _execute(workspace, body, project, root, gone):
         return push_info(git)
     if op == "files":
         names = git("ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", *scope, limit=STATUS_LIMIT)
-        return dict(files=[name for name in names.split("\0") if name and not is_service_path(Path(name))])
+        return dict(files=[name for name in names.split("\0") if name and in_project(name)])
     if op == "capabilities":
         branches = git("branch", "--format=%(HEAD)%(refname:short)").splitlines()
         return dict(remote=bool(git("remote")), stash=bool(git("stash", "list", "-1")),
@@ -511,13 +516,12 @@ def _execute(workspace, body, project, root, gone):
         if op == "status":
             for key in ("stagedChanges", "unstagedChanges"):
                 result[key] = [row for row in result[key] if in_project(row["workspaceRelativePath"])
-                               and not is_service_path(Path(row["workspaceRelativePath"]))
                                and not row["workspaceRelativePath"].endswith("/")]
             # The review service can omit empty or binary untracked files with zero line stats.
             changes = result["unstagedChanges"]
             seen = {row["workspaceRelativePath"] for row in changes}
             for name in git("ls-files", "--others", "--exclude-standard", "-z", "--", *scope, limit=STATUS_LIMIT).split("\0"):
-                if name and name not in seen and not name.endswith("/") and not is_service_path(Path(name)):
+                if name and name not in seen and not name.endswith("/") and in_project(name):
                     changes.append(dict(workspaceRelativePath=name, isUntracked=True, isStaged=False,
                                         added=0, removed=0))
             changes.sort(key=lambda row: row["workspaceRelativePath"])
