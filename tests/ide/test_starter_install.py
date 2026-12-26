@@ -114,6 +114,9 @@ class StarterInstall(contract.Native):
         }.items():
             (self.feed / file).touch()
             (self.feed / file).with_suffix(".zip.sha256").write_text(text, "ascii")
+        for file in ("better-tools-ide-2.0.1-other-x64.zip", name % "ide-3.0.5"):
+            (self.feed / file).touch()
+            (self.feed / file).with_suffix(".zip.sha256").write_text(good, "utf-16")
         (self.feed / (name % "ide-4.0.0")).touch()
         folder = self.feed / (name % "ide-4.0.1")
         folder.mkdir()
