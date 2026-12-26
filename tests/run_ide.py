@@ -13,15 +13,11 @@ from tempfile import TemporaryFile
 from time import monotonic
 
 TESTS = Path("tests/ide")
-SHARDS = ("native", "ide")
-# Slow files first, from the Ubuntu and Windows logs. Leave room in native for the starter build.
-NATIVE = ("proxy", "outside_changes", "code_history", "toolbar", "starter_areas", "subsystem_filter",
-          "form_looks", "debug_menu", "breakpoints", "live_refresh", "update_unsaved", "theme", "starter_contract",
-          "reader", "git_blame", "starter_look", "git_history", "mcp_extension", "starter_install", "starter_analyzer",
-          "mcp_modules", "windows_watch", "snapshot_owner")
-IDE = ("module_panel", "git_panel", "server_calls", "mcp_debug", "session_tabs", "import_window", "base_changes",
-       "fold_module", "questions", "stop_on_error", "show_panel", "debug_measures", "autosave", "git_window",
-       "form_elements", "mcp_check", "mcp_dcs", "git_tree", "tab_signs", "base_status")
+# Longest files first, by time on Ubuntu and Windows. Use size for the rest.
+SLOW = ("proxy", "module_panel", "git_panel", "outside_changes", "code_history", "mcp_debug",
+        "server_calls", "session_tabs", "toolbar", "starter_areas", "import_window", "base_changes",
+        "form_looks", "subsystem_filter", "fold_module", "breakpoints", "live_refresh", "debug_menu",
+        "questions", "debug_measures", "stop_on_error", "show_panel", "starter_contract", "autosave", "git_window")
 LIMIT = 480  # Seconds for one file. A hanging test must show its output before CI stops the job.
 SUMMARY = re.compile(rb"\n-{70}\nRan (\d+) tests? in \S+\n\n(?:OK|FAILED|NO TESTS RAN)(?: \((.*)\))?\n")
 
@@ -55,42 +51,28 @@ def write(text):
     sys.stdout.flush()
 
 
-def test_files(shard):
-    files = sorted(TESTS.glob("test_*.py"))
-    if shard == "all":
-        return files
-    if shard not in SHARDS:
-        raise ValueError(f"Unknown test shard: {shard}")
-    # Only one runner builds the starter. New starter tests always belong there.
-    native = [file for file in files if file.name.startswith("test_starter_") or file.stem.removeprefix("test_") in NATIVE]
-    return native if shard == "native" else [file for file in files if file not in native]
-
-
 def priority(file):
     name = file.stem.removeprefix("test_")
-    for order in (NATIVE, IDE):
-        if name in order:
-            return order.index(name), 0
-    return max(len(NATIVE), len(IDE)), -file.stat().st_size
+    if name in SLOW:
+        return SLOW.index(name), 0
+    return len(SLOW), -file.stat().st_size
 
 
-def main(options=(), files=None):
+def main(options=()):
     """`options` go to Python before "-m unittest". Return whether all tests have passed."""
     start, total, counts, failed = monotonic(), 0, {}, []
-    if files is None:
-        files = test_files("all")
-    files = sorted(files, key=priority)
+    files = sorted(TESTS.glob("test_*.py"), key=priority)
     with ThreadPoolExecutor(int(os.environ.get("BT_TEST_JOBS") or os.cpu_count())) as pool:
-        # Edge also uses the system proxy. Start it only after test_proxy restores the settings.
-        proxy = TESTS / "test_proxy.py"
-        edge = []
-        if os.name == "nt" and proxy in files:
-            edge = [file for file in files if file.name in ("test_starter_analyzer.py", "test_starter_look.py")]
-        pending = {file: pool.submit(run, file, options) for file in files if file not in edge}
-        if edge:
-            pending[proxy].result()
-            pending.update({file: pool.submit(run, file, options) for file in edge})
-        tasks = {task: file for file, task in pending.items()}
+        tasks = {}
+        proxy = None
+        for file in files:
+            # Edge uses the system proxy. Wait until test_proxy restores the Windows settings.
+            if proxy and file.name in ("test_starter_analyzer.py", "test_starter_look.py"):
+                proxy.result()
+            task = pool.submit(run, file, options)
+            tasks[task] = file
+            if os.name == "nt" and file.name == "test_proxy.py":
+                proxy = task
         for task in as_completed(tasks):
             file, (text, code, spent) = tasks[task], task.result()
             summary = SUMMARY.search(text)
@@ -118,4 +100,4 @@ def main(options=(), files=None):
 
 
 if __name__ == "__main__":
-    sys.exit(not main(files=test_files(os.environ.get("BT_TEST_SHARD", "all"))))
+    sys.exit(not main())
