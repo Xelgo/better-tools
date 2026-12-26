@@ -29,9 +29,11 @@ class ImportWindow(unittest.TestCase):
     def setUp(self):
         snapshots.SnapshotOwner.setUp(self)
         self.ways = []
+        self.read_bases = []
 
         def export(folder, base, *args, **options):
             self.ways.append(base.get("useStandalone", False))
+            self.read_bases.append(base.copy())
             return self.db.export(folder, base, *args, **options)
 
         bases = [self.base("Файловая", version=""), self.base("Вторая", version=""),
@@ -318,6 +320,19 @@ class ImportWindow(unittest.TestCase):
         self.assertEqual(job["state"], "done", job)
         self.assertIn("Configuration.xml", self.db.loads[0][1])
 
+    def test_unavailable_and_nonempty_folders_keep_the_form_open(self):
+        page = self.page
+        self.open_bases()
+        page.click("#wsAdd")
+        page.fill("#wsBaseName", "Новая")
+        for folder, error in ((self.folder / "Missing", "Папка недоступна"), (self.root, "Папка не пуста")):
+            page.fill("#wsFolder", str(folder))
+            page.click("#wsApply")
+            expect(page.locator("#wsError")).to_contain_text(error)
+            expect(page.locator("#wsMissingBase")).to_have_count(0)
+            expect(page.locator("#wsBaseName")).to_have_value("Новая")
+        self.assertEqual(self.ws.state["apps"], [])
+
     def test_choose_another_folder(self):
         folder = self.empty_folder()
         page = self.page
@@ -325,8 +340,10 @@ class ImportWindow(unittest.TestCase):
         page.click("#wsAdd")
         page.fill("#wsBaseName", "Новая")
         page.fill("#wsFolder", str(folder))
+        page.fill("#wsUser", "Тест")
         page.fill("#wsPassword", "secret")
         page.click("#wsApply")
+        expect(page.locator("#wsMissingBase")).to_contain_text("IDE не сохранит имя пользователя и пароль")
         other = str(self.folder / "Вторая")
         page.evaluate("path => { window.oneCChooseFolder = async () => path; }", other)
         page.locator("#wsMissingBase").get_by_text("Выбрать другую папку").click()
@@ -355,6 +372,20 @@ class ImportWindow(unittest.TestCase):
             page.locator("#wsMissingBase").get_by_text("Создать пустую базу").click()
             page.get_by_role("button", name="Остановить операцию · Создание базы").click()
             expect(page.locator("#processes")).to_have_attribute("data-state", "cancelled")
+        self.assertIn("Создание остановлено. Привязка не изменилась.", self.ws.platform.progress["message"])
+        self.assertNotIn("частично", self.ws.platform.progress["message"])
+        self.assertFalse(list(folder.iterdir()))
+        self.assertEqual(self.ws.state["apps"], [])
+
+    def test_stop_creation_during_import(self):
+        folder = self.empty_folder()
+        self.window("Файловая")
+        self.page.click("#wsApply")
+        with patch("project_setup.run", side_effect=lambda *args: self.ws.platform.active.stopped.wait(15)):
+            self.page.locator("#wsMissingBase").get_by_text("Создать пустую базу").click()
+            self.page.get_by_role("button", name="Остановить операцию · Импорт").click()
+            expect(self.page.locator("#processes")).to_have_attribute("data-state", "cancelled")
+        self.assertIn("Создание остановлено", self.ws.platform.progress["message"])
         self.assertFalse(list(folder.iterdir()))
         self.assertEqual(self.ws.state["apps"], [])
 
@@ -375,12 +406,16 @@ class ImportWindow(unittest.TestCase):
         self.assertEqual(self.ws.view()["bases"][0]["folder"], str(folder))
 
     def test_create_during_import(self):
+        self.change(self.ws, op="bind", owner=self.ws.state["projects"][0]["id"],
+                    base=self.base("Файловая", user="Тест", password="secret"))
         folder = self.empty_folder()
         self.window("Файловая")
         self.field(WORK).select_option("ibcmd")
+        self.assertTrue(self.page.is_checked("#wsKeepPassword"))
         self.page.click("#wsApply")
         prompt = self.page.locator("#wsMissingBase")
         expect(prompt).to_contain_text("ibcmd")
+        expect(prompt).to_contain_text("IDE не сохранит имя пользователя и пароль")
         with patch("project_setup.run", self.create_base):
             prompt.get_by_text("Создать пустую базу").click()
             expect(self.page.locator("#wsDialog")).to_be_hidden()
@@ -389,6 +424,9 @@ class ImportWindow(unittest.TestCase):
         self.assertEqual(job["process"]["steps"][0]["command"], "ibcmd infobase create")
         self.assertEqual(self.saved(), (True, False))
         self.assertEqual(set(self.ways), {False})
+        for base in [*self.read_bases, self.ws.state["apps"][-1]["base"]]:
+            self.assertFalse({"user", "protectedPassword", "windowsAuth"}.intersection(base))
+        self.assertEqual(self.ws.state["apps"][0]["base"]["protectedPassword"], SECRET)
         self.assertEqual((folder / "1Cv8.1CD").read_bytes(), b"new")
 
     def test_without_configuration(self):

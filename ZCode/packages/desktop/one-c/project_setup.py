@@ -1,10 +1,12 @@
 """Create new Designer projects or export an infobase without modifying it."""
 
+from concurrent.futures import Future
 from contextlib import contextmanager
 from pathlib import Path
 import re
 import subprocess
-from storage import checked, is_service_path, temporary_directory, move_verified, publish_new
+import threading
+from storage import checked, is_service_path, temporary_directory, move_verified, publish_base
 from uuid import uuid4
 from xml.sax.saxutils import escape
 
@@ -71,16 +73,31 @@ def run_local_ibcmd(exe, tmp, *args):
     run([exe, *args, f"--db-path={tmp}/db", f"--data={tmp}/data"], tmp, timeout=timeout)
 
 
+def file_base_exists(target, *, require_empty=False):
+    # A late network response must never publish a file or a binding.
+    result = Future()
+
+    def probe():
+        try:
+            if not require_empty and (target / "1Cv8.1CD").is_file():
+                result.set_result(True)
+            elif any(target.iterdir()):
+                result.set_exception(ValueError("Папка не пуста. Выберите пустую папку для новой базы."))
+            else:
+                result.set_result(False)
+        except OSError:
+            result.set_exception(ValueError("Папка недоступна. Выберите другую папку."))
+
+    threading.Thread(target=probe, daemon=True).start()
+    try:
+        return result.result(timeout=3)
+    except TimeoutError:
+        raise ValueError("Папка базы не отвечает. Проверьте подключение или выберите другую папку.") from None
+
+
 def create_file_base(folder, base, activity):
     target = Path(base["folder"])
-
-    def require_empty():
-        if not target.is_dir():
-            raise ValueError("Папка недоступна. Выберите существующую пустую папку.")
-        if any(target.iterdir()):
-            raise ValueError("Папка не пуста. Выберите пустую папку для новой базы.")
-
-    require_empty()
+    file_base_exists(target, require_empty=True)
     with temporary_directory(prefix="bt-create-") as tmp:
         db = Path(tmp) / "db"
         if base.get("useStandalone"):
@@ -89,14 +106,14 @@ def create_file_base(folder, base, activity):
         else:
             activity.step("Создание пустой базы", "1cv8 CREATEINFOBASE")
             log = Path(tmp) / "designer.log"
-            run([folder / program("1cv8"), "CREATEINFOBASE", f'File="{db}";',
+            run([folder / program("1cv8"), "CREATEINFOBASE", *arguments(dict(kind="file", folder=db), create=True),
                  "/DisableStartupDialogs", "/DisableStartupMessages", "/Out", log], tmp, log, activity.returned)
         source = db / "1Cv8.1CD"
         if not source.is_file() or not source.stat().st_size:
             raise ValueError("1С не создала файл базы 1Cv8.1CD")
-        require_empty()
+        file_base_exists(target, require_empty=True)
         activity.control.check()
-        publish_new(source, target / source.name)
+        publish_base(source, target / source.name)
         activity.done += 1
 
 

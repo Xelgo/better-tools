@@ -232,7 +232,8 @@ window.createPlatformLogin = (field, val, dialog, supportsWindowsAuth, { note, p
     const standalone = (body.application || body.base).useStandalone;
     prompt.innerHTML = '<form method="dialog"><div class="wsBar"><strong id="wsMissingTitle">' +
       'В этой папке нет базы 1С</strong></div>' + note(body.base.folder) +
-      note("Для новой базы нужна пустая папка. Базу создаст " + (standalone ? "ibcmd." : "Конфигуратор.")) +
+      note("Базу создаст " + (standalone ? "ibcmd." : "Конфигуратор.")) +
+      note("В новой базе нет пользователей. IDE не сохранит имя пользователя и пароль для этой базы.") +
       '<div class="wsFoot"><button value="create">Создать пустую базу</button>' +
       '<button value="browse">Выбрать другую папку</button><button value="cancel" autofocus>Отмена</button></div></form>';
     document.body.append(prompt);

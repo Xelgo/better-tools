@@ -129,7 +129,10 @@ def choose_path(mode):
     return dict(path=reply.stdout.decode("utf8").strip())
 
 
-def arguments(base):
+def arguments(base, *, create=False):
+    if create:
+        # The quotes belong to the connection string. Popen quotes the whole argument on Windows.
+        return [f'File="{base["folder"]}";']
     args = ["/F", base["folder"]] if base["kind"] == "file" else ["/S", base["server"] + "\\" + base["ref"]]
     if base.get("windowsAuth"):
         if os.name != "nt":
@@ -386,7 +389,9 @@ class Platform:
             return self.progress
 
     @staticmethod
-    def _cancelled(activity):
+    def _cancelled(activity, *, creating=False):
+        if creating:
+            return dict(state="cancelled", message=activity.title + " · Создание остановлено. Привязка не изменилась.")
         return {
             "state": "cancelled",
             "message": activity.title + " · Операция остановлена принудительно. "
@@ -532,7 +537,7 @@ class Platform:
             raise ValueError("Не удалось запустить объединение · " + str(exc)) from exc
         return initial
 
-    def start_transfer(self, title, total, operation, *, files_only=False, create_base=False):
+    def start_transfer(self, title, total, operation, *, files_only=False, create_base=False, import_new=False):
         def execute():
             try:
                 revision = operation(activity)
@@ -544,7 +549,8 @@ class Platform:
                 else:
                     result = dict(state="done", message=title + " · Импорт завершён", workspaceRevision=revision)
             except Exception as exc:
-                result = (self._cancelled(activity) if activity.control.stopped.is_set()
+                creating = create_base or (import_new and not activity.done)
+                result = (self._cancelled(activity, creating=creating) if activity.control.stopped.is_set()
                           else {"state": "error", "message": title + " · " + str(exc)})
             result["process"] = activity.finish(result["state"])
             self.drain_builds(result)

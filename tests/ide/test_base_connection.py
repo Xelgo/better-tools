@@ -1,5 +1,6 @@
 """The kept 1C connection belongs to each base binding. The platform session is a stand-in."""
 
+import errno
 import json
 import os
 import re
@@ -24,7 +25,7 @@ import projects
 from check_forms import expect, sync_playwright
 from platform_execution import DesignerBatch, IbcmdBatch, current_execution
 from platform_session import identity
-from storage import root_key
+from storage import publish_base, publish_copy, root_key
 
 CAPTIONS = ["Использовать автономный сервер", "Держать соединение с базой"]
 
@@ -150,6 +151,93 @@ class BaseConnection(unittest.TestCase):
         self.assertTrue(done.wait(5))
         self.assertEqual(probes, [(target, False, True)])
         self.assertEqual(ws.state["apps"], [])
+
+    def test_edit_offline_application_without_probing_its_folder(self):
+        ws = self.workspace()
+        key = self.bind(ws, "First")
+        folder = self.folder / "First"
+        folder.rename(self.folder / "Offline")
+        base = dict(kind="file", name="Новое имя", folder=str(folder), version="8.5", user="Тест")
+        with patch("projects.file_base_exists", side_effect=AssertionError("offline")):
+            self.change(ws, op="bind", owner="main", id=key, base=base)
+        self.assertEqual(ws.state["apps"][0]["base"], base)
+
+    def test_create_without_login_and_pass_one_connection_argument(self):
+        self.root = self.root.rename(self.folder / "Проект с пробелом")
+        ws = self.workspace()
+        key = self.bind(ws, "First")
+        for login in (dict(user="Тест", password="secret"), dict(windowsAuth=True)):
+            target = self.folder / ("Новая" if "user" in login else "Другая")
+            target.mkdir()
+            base = dict(kind="file", folder=str(target), name=target.name)
+
+            def launch(args, *, cwd, **options):
+                db = Path(cwd) / "db"
+                self.assertIn("Проект с пробелом", db.parts)
+                exe = "1cv8.exe" if os.name == "nt" else "1cv8"
+                self.assertEqual(args, [self.folder / exe, "CREATEINFOBASE", f'File="{db}";',
+                                        "/DisableStartupDialogs", "/DisableStartupMessages", "/Out", Path(cwd) / "designer.log"])
+                check_forms.write(db, "1Cv8.1CD", "new")
+                return process
+
+            with patch("client_auth.subprocess") as client, patch("storage.os.link", side_effect=OSError(errno.EPERM, "no links")):
+                process = client.Popen.return_value
+                process.returncode = 0
+                process.communicate.return_value = (b"", b"")
+                client.Popen.side_effect = launch
+                self.change(ws, op="bind", owner="main", id=key, base=dict(base, **login), createBase=True)
+                self.until(lambda: not ws.busy())
+                client.Popen.assert_called_once()
+            self.assertEqual(ws.platform.progress["state"], "done", ws.platform.progress)
+            self.assertEqual(ws.state["apps"][0]["base"], dict(base, version=""))
+
+    def test_creation_stops_waiting_for_a_stalled_folder(self):
+        ws = self.workspace()
+        target = self.folder / "Remote"
+        target.mkdir()
+        release = threading.Event()
+        self.addCleanup(release.set)
+        iterdir = Path.iterdir
+
+        def stalled(path):
+            if path == target:
+                release.wait(12)
+            return iterdir(path)
+
+        with patch.object(Path, "iterdir", stalled), patch("project_setup.run") as run:
+            self.change(ws, op="bind", owner="main", createBase=True,
+                        base=dict(kind="file", name="Remote", folder=str(target)))
+            self.until(lambda: not ws.busy())
+            self.assertIn("не отвечает", ws.platform.progress["message"])
+            run.assert_not_called()
+        release.set()
+        self.assertFalse(list(target.iterdir()))
+        self.assertEqual(ws.state["apps"], [])
+
+    def test_publish_without_hard_links(self):
+        source = self.folder / "source"
+        source.write_bytes(b"new")
+        folder = self.folder / "Base"
+        folder.mkdir()
+        target = folder / "1Cv8.1CD"
+        with patch("storage.os.link", side_effect=OSError(errno.EPERM, "no links")):
+            with patch("storage.shutil.copyfileobj", side_effect=OSError("full")), self.assertRaisesRegex(OSError, "full"):
+                publish_base(source, target)
+            self.assertFalse(list(folder.iterdir()))
+            publish_base(source, target)
+            source.write_bytes(b"other")
+            with self.assertRaises(FileExistsError):
+                publish_base(source, target)
+            self.assertEqual(target.read_bytes(), b"new")
+
+    @unittest.skipIf(os.name == "nt", "POSIX permissions")
+    def test_cross_volume_copy_keeps_group_access(self):
+        source = self.folder / "source"
+        source.write_bytes(b"new")
+        source.chmod(0o660)
+        target = self.folder / "1Cv8.1CD"
+        publish_copy(source, target)
+        self.assertEqual(target.stat().st_mode, source.stat().st_mode)
 
     def test_failed_creation_preserves_the_binding_and_files(self):
         ws = self.workspace()

@@ -4,7 +4,6 @@ import os
 import re
 import threading
 import templates
-from concurrent.futures import Future
 from contextlib import contextmanager, nullcontext
 from copy import deepcopy
 from pathlib import Path
@@ -33,29 +32,12 @@ from source_git import export_commit, history
 from sources import configuration_descriptor, configuration_source, directory, discover, external_source, identify, selected_source
 from platform1c import Platform, command_connection, connections, connection
 from creation import validate_name
-from project_setup import create_file_base, export_paths, export_xml
+from project_setup import create_file_base, export_paths, export_xml, file_base_exists
 from project_setup import destination, export_projects, import_generation, list_extensions, new_project, export_supplier
 from project_removal import delete_sources, removal_targets
 from reader_processes import BatchControl, OperationStopped
 from storage import checked, in_workspace, local_dir, prepare_private_dir, runtime, workspace_method
 from storage import initialize_registry, open_registry, prepare_source, profile, publish_registry, root_key, save_registry, write_json
-
-
-def file_base_exists(folder):
-    # A stalled network share must not hold either workspace lock or publish a late binding.
-    result = Future()
-
-    def probe():
-        try:
-            result.set_result((Path(folder) / "1Cv8.1CD").is_file())
-        except OSError as exc:
-            result.set_exception(exc)
-
-    threading.Thread(target=probe, daemon=True).start()
-    try:
-        return result.result(timeout=3)
-    except TimeoutError:
-        raise ValueError("Папка базы не отвечает. Проверьте подключение или выберите другую папку.") from None
 
 
 def listed_id(base):
@@ -858,7 +840,7 @@ class Workspace:
         count = len(paths)
         total = 2 * count + 1 + int(create)
         title = labels[""] if main else ", ".join(labels.values())
-        self.platform.start_transfer(f"Импорт · {base['name']} · {title}", total, import_database)
+        self.platform.start_transfer(f"Импорт · {base['name']} · {title}", total, import_database, import_new=create)
         return self.progress(self.platform)
 
     def publish_import(self, state, activity, imported, base, generations):
@@ -1024,8 +1006,16 @@ class Workspace:
         if b.get("createBase") is True:
             if not binding or b["base"]["kind"] != "file":
                 raise ValueError("Создать можно только файловую базу при привязке")
+            # Both the import and the saved application connect without a user.
+            login = {"user", "password", "passwordFrom", "protectedPassword", "windowsAuth"}
+            b = dict(b, base={k: v for k, v in b["base"].items() if k not in login})
         elif binding and b["base"]["kind"] == "file":
-            if not file_base_exists(connection(b["base"])["folder"]):
+            folder = Path(connection(b["base"])["folder"])
+            previous = None
+            if op == "bind" and b.get("id"):
+                with self.guard:
+                    previous = self.require(self.state["apps"], b["id"])["base"].get("folder")
+            if not (previous and Path(previous) == folder) and not file_base_exists(folder):
                 return dict(missingBase=True)
         with writer or nullcontext(), self.guard:
             if b.get("op") == "databaseUpdate":
