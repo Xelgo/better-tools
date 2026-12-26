@@ -956,6 +956,8 @@ class Objects(unittest.TestCase):
         expect(page.locator("#wsFields")).to_contain_text("ОбменДанными1")
         page.click("#wsCancel")
         select("Товары")
+        # Only the visible rows are drawn, and an open branch of the catalog moves the next one below them.
+        tree.evaluate("node => { node.scrollTop = node.scrollHeight; }")
         tree.get_by_text("Заказы", exact=True).first.click(modifiers=["ControlOrMeta"])
         tree.focus()
         page.keyboard.press("ControlOrMeta+c")
