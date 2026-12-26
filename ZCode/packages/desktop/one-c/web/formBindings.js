@@ -158,6 +158,9 @@ window.formBindings = (() => {
       if (options.createHandler) options.generation = client() ? selectedOption("generation") :
         row.context === contexts.serverNoContext ? "serverNoContext" : "server";
       options.handler = helper ? generated(options.generation, options.callType) : val("bindMethod");
+      if (!options.handler) throw Error(current()
+        ? 'Введите имя обработчика или нажмите "Снять привязку". Процедура останется в модуле.'
+        : "Введите имя обработчика.");
       return save(t, doc, options);
     }
     if (helper && !borrowed && !client()) return apply();
@@ -165,12 +168,25 @@ window.formBindings = (() => {
     const title = helper ? row.name : target ? "События · " + target.name : "События формы";
     projects.modal(title, (eventName ? "" : eventSelect) + (helper ? "" : handlerFields()) +
       '<div id="bindOptions"></div>', helper ? "ОК" : "Сохранить", apply);
+    // 浏览器的必填提示取决于系统语言，事件窗口自行解释如何解除绑定。
+    if (!helper) $("bindMethod").required = false;
     function changeCall() {
       if (helper) return;
+      $("wsError").textContent = "";
       const handler = current();
+      if (!eventName && borrowed)
+        $("bindEvent").selectedOptions[0].text = row.name + (handler ? " → " + handler : "");
       const defaultName = generated(selectedOption("generation"), selectedOption("callType"));
       action(info, named || handler || defaultName, row.context, row.args);
-      $("bindNotice").textContent = handler ? "Назначен обработчик " + handler : "Обработчик ещё не назначен";
+      const notice = $("bindNotice");
+      notice.textContent = handler ? "Назначен обработчик " + handler : "Обработчик ещё не назначен";
+      if (handler) {
+        const unlink = document.createElement("button");
+        unlink.type = "button";
+        unlink.textContent = "Снять привязку";
+        unlink.onclick = () => openEvent(t, doc, elementRef, row.event, "remove", selectedOption("callType"));
+        notice.append(" ", unlink);
+      }
     }
     function changeEvent() {
       $("bindOptions").innerHTML = (client() ? generationFields() : "") + (borrowed ? callFields({server: !client()}) : "");

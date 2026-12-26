@@ -358,6 +358,38 @@ class BorrowForm(McpArea):
                 page.wait_for_selector("#bindName")
                 page.click("#wsCancel")
 
+    def test_unbind_selected_event(self):
+        self.add(modulePath=MODULE)
+        for call, handler in (("before", "ДоОткрытия"), ("after", "ПослеОткрытия")):
+            state = self.ask("get_form_layout_snapshot", formPath=FQN)
+            result = self.ask("bind_form_event", formPath=FQN, event="OnOpen", handler=handler,
+                              createHandler=True, callType=call, revision=state["revision"],
+                              moduleRevision=state["moduleRevision"])
+            self.assertNotIn("error", result)
+        module = (self.ext / MODULE).read_bytes()
+        before = (self.ext / BODY).read_bytes()
+        with self.page() as page:
+            page.evaluate("path => window.openReference(path)", f"@{self.target}/{FORM}.xml")
+            page.wait_for_function("active?.mode === 'form' && active.ready")
+            page.click("#formEvents")
+            page.check('input[name="callType"][value="after"]')
+            expect(page.locator("#bindMethod")).to_have_value("ПослеОткрытия")
+            expect(page.locator("#bindEvent option:checked")).to_contain_text("ПослеОткрытия")
+            page.fill("#bindMethod", "")
+            page.click("#wsApply")
+            expect(page.locator("#wsError")).to_contain_text("Снять привязку")
+            self.assertEqual((self.ext / BODY).read_bytes(), before)
+            page.get_by_role("button", name="Снять привязку").click()
+            expect(page.locator("#wsFields")).to_contain_text("ПослеОткрытия")
+            page.click("#wsApply")
+            expect(page.locator("#wsDialog")).not_to_be_visible()
+            page.click("#formEvents")
+            page.check('input[name="callType"][value="after"]')
+            expect(page.get_by_role("button", name="Снять привязку")).not_to_be_visible()
+        events = xml(self.ext / BODY).findall("Events/Event")
+        self.assertEqual([e.text for e in events], ["ДоОткрытия"])
+        self.assertEqual((self.ext / MODULE).read_bytes(), module)
+
     def test_minimal_global_commands(self):
         group = ('<ButtonGroup name="Группа" id="4"><CommandSource>FormCommandPanelGlobalCommands</CommandSource>'
                  '</ButtonGroup>')
