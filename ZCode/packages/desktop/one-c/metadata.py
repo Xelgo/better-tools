@@ -12,6 +12,7 @@ import zlib
 import templates
 from metadata_defaults import DESCRIPTORS
 from storage import is_service_path
+from form_resources import picture_folder, picture_path, safe_file
 from object_kinds import GENERAL, LABELS, object_path, plural, tree_order
 from data_types import ENUM_NAMES, FORM_NAMES, attribute_source
 
@@ -814,6 +815,17 @@ class Dump:
                 result.append(node(label,kind,path=rel,inline=layout))
         return result
 
+    def inline_picture(self, rel, name, filename):
+        ext = Path(filename).suffix[1:].lower()
+        if ext not in PICTURE_TYPES:
+            return None
+        try:
+            path = safe_file(self.root, picture_path(rel, name, filename))
+            if path.stat().st_size <= 256 * 1024:
+                return "data:image/" + PICTURE_TYPES[ext] + ";base64," + base64.b64encode(path.read_bytes()).decode("ascii")
+        except (OSError, ValueError):
+            return None
+
     def preview_picture(self, ref):
         # 只读取导出目录中的固定资源，不展开外部压缩包。
         if self.external or not re.fullmatch(r'CommonPicture\.\w+', ref):
@@ -1004,7 +1016,7 @@ class Dump:
                 break
         return {"Version85": "light", "Taxi": "taxi"}.get(selected, default)
 
-    def form(self, rel, raw=None, *, source=...):
+    def form(self, rel, raw=None, *, source=..., picture_sources=None):
         root=xml(self.path(rel) if raw is None else raw)
         if root.tag!='Form': raise ValueError('Нет описания управляемой формы')
         reader = self
@@ -1116,6 +1128,21 @@ class Dump:
 
         color_keys = ('BackColor', 'TextColor', 'TitleTextColor', 'TitleBackColor', 'BorderColor')
 
+        def item_picture(item):
+            if item is None:
+                return ""
+            filename = item.findtext("Picture/Abs")
+            ref = item.findtext("Picture/Ref", "")
+            if filename and item.get("name"):
+                folder = picture_folder(item)
+                ref = "Items." + folder if folder else "Commands." + filename
+                if ref not in pictures and len(pictures) < 128:
+                    original = picture_sources.get(folder, folder) if picture_sources else folder
+                    pictures[ref] = reader.inline_picture(rel, original, filename)
+            elif ref and ref not in pictures and len(pictures) < 128:
+                pictures[ref] = reader.preview_picture(ref)
+            return ref
+
         def control(x,ref):
             n=x.get('name','')
             data=x.findtext('DataPath','')
@@ -1181,16 +1208,10 @@ class Dump:
                 fields['formattedTitle']=True
             if command is not None:
                 fields['commandRepresentation']=command.findtext('Representation','Auto')
-            picture=x.findtext('Picture/Ref') or (command.findtext('Picture/Ref') if command is not None else '')
-            if picture:
-                fields['picture']=picture
-                if picture not in pictures and len(pictures)<128:
-                    pictures[picture]=reader.preview_picture(picture)
-            elif reader is not self and x.findtext('Picture/Abs') and len(pictures) < 128:
-                image = reader.inline_picture(rel, n, x.findtext("Picture/Abs"))
-                if image:
-                    fields["picture"] = "Items." + n
-                    pictures[fields["picture"]] = image
+            own = item_picture(x)
+            inherited = item_picture(command)
+            if own or inherited:
+                fields.update(picture=own or inherited, ownPicture=own, commandPicture=inherited)
             for key in ('InputHint','NonselectedPictureText','EditFormat','Format','ToolTip','FooterText'):
                 if x.find(key) is not None:
                     fields[key]=localized(x,key)

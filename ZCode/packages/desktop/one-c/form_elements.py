@@ -1,6 +1,5 @@
 """Data-bound controls in a managed form. XML addresses are local to each draft step."""
 
-import re
 from hashlib import sha256
 from xml.sax.saxutils import escape
 
@@ -8,6 +7,7 @@ import creation
 import dynamic_list
 import extension_forms
 import form_controls
+import form_rename
 import managed_forms
 from data_types import attribute_source, description, form_object, read_types
 from extension_fields import standards
@@ -279,11 +279,7 @@ def update_attribute(raw, spec, remove, support, mode):
     if remove:
         return raw[:start] + raw[end:], table
     # 只修改目标起始标签的 name 和已知数据路径，保留元素名称、命名空间及其他 XML。
-    match = re.match(rb"""<[^\s>]+(?:\s+[^\s=]+\s*=\s*(?:"[^"]*"|'[^']*'))*?\s+name\s*=\s*(["'])(.*?)\1""",
-                     raw[start:end])
-    if not match:
-        raise ValueError("Не найдено имя реквизита в XML")
-    edits = [(start + match.start(2), start + match.end(2), new_name.encode())]
+    edits = [form_rename.name_edit(raw, start, end, new_name)]
     if links:
         edits.extend((a, b, links[ref]) for ref, (a, b, _, _) in _spans(raw, links).items())
     for a, b, value in sorted(edits, reverse=True):
@@ -401,7 +397,7 @@ def place(raw, spec, available):
     return raw, name
 
 
-def project(dump, rel, raw, structure, draft, support, mode):
+def project(dump, rel, raw, structure, draft, support, mode, renames=None):
     steps = structure.get("formSteps") if isinstance(structure, dict) else None
     if not isinstance(steps, list) or not steps or len(steps) > 128:
         raise ValueError("От 1 до 128 структурных изменений формы за одно сохранение")
@@ -424,7 +420,7 @@ def project(dump, rel, raw, structure, draft, support, mode):
                                              any(p["id"] in changes for p in n["props"])):
                         raise ValueError("Изменение запрещено правилами поддержки")
             raw = patch_xml(raw, changes, orders, removed)
-        if len(step.keys() & {"move", "purpose", "attribute", "attributeType", "removeAttribute", "renameAttribute", "dynamicList", "element"}) != 1:
+        if len(step.keys() & {"move", "purpose", "attribute", "attributeType", "removeAttribute", "renameAttribute", "dynamicList", "renameItem", "element"}) != 1:
             raise ValueError("За один шаг можно выполнить только одну операцию формы")
         if b"<BaseForm" in raw:
             if "purpose" in step:
@@ -464,6 +460,12 @@ def project(dump, rel, raw, structure, draft, support, mode):
             remove = "removeAttribute" in step
             raw, name = update_attribute(raw, step["removeAttribute" if remove else "renameAttribute"], remove, support, mode)
             available = paths(dump, rel, raw, draft)
+        elif "renameItem" in step:
+            spec = step["renameItem"]
+            raw, changes = form_rename.rename(dump, rel, raw, spec, support, mode)
+            if renames is not None:
+                renames.append((spec, changes))
+            name = spec["newName"]
         elif "move" in step:
             raw = move(raw, step["move"], support, mode)
             name = None

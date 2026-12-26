@@ -194,6 +194,12 @@ function paintForm(t, focus = false) {
         if (commandTitle && !(title && valueOfProp(t, title))) x.title = valueOfProp(t,commandTitle);
         x.commandRepresentation = formProp(t, command, "Representation") || x.commandRepresentation;
       }
+      const own = node.props.find(p => p.kind === "picture");
+      const inherited = command && command.props.find(p => p.kind === "picture");
+      if (own) {
+        const commandPicture = inherited ? t.changes[inherited.id] ?? x.commandPicture : x.commandPicture;
+        x.picture = (t.changes[own.id] ?? x.ownPicture) || commandPicture;
+      }
       for (const p of node.props) {
         // В 8.5 группа без Representation выше группы с явным WeakSeparation.
         const implicitGroup = look !== "taxi" && x.kind === "UsualGroup" && p.key === "Representation";
@@ -623,15 +629,19 @@ function propertyRow(t, node, p, central) {
     row.append(criterionEditor.field(t, p));
     row.onfocusin = row.onpointerenter = () => help.textContent = "Состав · Выбрать реквизиты объектов и табличных частей";
   } else if (t.mode === "form" && p.key === "Name" && node.support && t.support && t.doc.formPaths &&
-      ((node.kind === "Attribute" && node.parent === "0") ||
+      (node.orderGroup || (node.kind === "Attribute" && node.parent === "0") ||
        (node.kind === "Column" && t.byId.get(node.parent)?.props.some(field => field.canAddColumn)))) {
     const rename = document.createElement("button");
     rename.textContent = value;
     rename.title = "Переименовать";
     rename.insertAdjacentHTML("beforeend", icon("pencil"));
-    rename.onclick = () => formElementsDraft.renameAttribute(t, node);
+    rename.onclick = () => node.orderGroup ? formElementsDraft.renameItem(t) : formElementsDraft.renameAttribute(t, node);
+    if (node.extensionOrigin === "borrowed") {
+      rename.disabled = true;
+      rename.title = "Элемент можно переименовать только в основной конфигурации";
+    }
     row.append(rename);
-    row.onfocusin = row.onpointerenter = () => help.textContent = "Имя · Переименовать";
+    row.onfocusin = row.onpointerenter = () => help.textContent = "Имя · " + rename.title;
   } else if ((p.key === "Type" || qualifier) && metadataTools.editableType(t, node)) {
     const box = document.createElement("div");
     box.className = "formatProperty";
