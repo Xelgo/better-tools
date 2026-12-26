@@ -52,7 +52,7 @@ window.objectClipboard = (() => {
     const project = pathOf(n)[0];
     const path = duplicate ? container(n).path : target(n, project).path;
     const group = n.kind === "group" && !n.project && n.type !== "General" ? n.type : undefined;
-    const request = {path, paste, group};
+    const request = duplicate ? {path, duplicate:{kind:n.kind, name:n.label}} : {path, paste, group};
     const plan = await post({...request, op:"preview"});
     saved([plan.path]);
     const field = duplicate ? '<label>Имя копии<input id="treeCopyName" required maxlength="80" value="' +
@@ -112,7 +112,8 @@ window.objectClipboard = (() => {
   }
 
   async function duplicate(n) {
-    return preview(n, (await snapshot(n)).data, true);
+    saved([container(n).path, n.path || n.owner]);
+    return preview(n, null, true);
   }
   return {actions, container, duplicate};
 })();

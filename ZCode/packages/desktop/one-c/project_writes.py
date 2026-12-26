@@ -19,6 +19,7 @@ JOURNAL = "unfinished.json"
 WRITTEN = "written.json"
 CONFIG = "Configuration.xml"
 RULES = "Ext/ParentConfigurations.bin"
+PASTE_LIMIT = 128 * 1024 * 1024
 INVALID = "Не удалось проверить журнал записи."
 UNSAFE = "Файлы изменились после записи. Вернуть прежние версии автоматически нельзя."
 
@@ -435,6 +436,7 @@ def reversal(workspace, data, roots, folder, done, *, preview=False, undo=False)
     # Bound both the list offered at startup and the actual undo. A Git plan can have
     # one object and its parent descriptor on each side.
     remaining = 4 * SIZE
+    limit = PASTE_LIMIT if data.get("paste") else SIZE
     require(not data["registry"])
     for i, (number, rel, old, new, before) in enumerate(data["files"]):
         root = roots[number]
@@ -449,14 +451,14 @@ def reversal(workspace, data, roots, folder, done, *, preview=False, undo=False)
         for item, expected in ((target, new), (folder / f"{i}.copy", old)):
             if expected is not None:
                 length = checked(item).stat().st_size
-                require(length <= min(SIZE, remaining))
+                require(length <= min(limit, remaining))
                 remaining -= length
         if preview and not described(rel):
             if old is not None:
                 require(fingerprint(folder / f"{i}.copy") == old)
             pair = (None if new is None else b"", None if old is None else b"")
         else:
-            current = read(root, rel)
+            current = read(root, rel, limit)
             require(digest(current) == new)
             pair = current, copy_of(folder, i, old)
         groups[number][rel] = pair

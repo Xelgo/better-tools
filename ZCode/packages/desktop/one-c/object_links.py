@@ -20,13 +20,15 @@ for role in creation.GENERATED["ChartOfCalculationTypes"].split():
     if role.endswith(("CalculationTypes", "CalculationTypesRow")):
         _TYPES[role] = "ChartOfCalculationTypes"
 _TEXT = {"Comment", "content", "Name", "Description", "QueryText", "query", "Text", "Expression", "Title"}
-_LISTS = {"Content", "BasedOn", "Owners", "RegisterRecords", "FunctionalOptions", "RegisteredDocuments",
+_LISTS = {"Content", "BasedOn", "Owners", "RegisterRecords", "FunctionalOptions", "Characteristics",
           "Documents", "References", "Use", "ChoiceList", "ChoiceParameters", "UserVisible", "UserEnabled",
           "AvailableTypes", "BaseCalculationTypes", "InputByString", "DefaultRoles"}
 _OPTIONAL = {"ChoiceForm", "ChoiceParameterLinks", "LinkByType", "TypeLink", "FillValue", "UnfilledParentValue",
              "Numerator", "CommandName", "AuxiliaryForm", "DefaultForm", "CharacteristicExtValues"}
 _REF = re.compile(r"(?:(\w+):)?(\w+)\.(\w+)((?:\.\w+)*)")
 _XSI_TYPE = "{http://www.w3.org/2001/XMLSchema-instance}type"
+_ATTRS = {"name": "name", "ref": "ref", "from": "from", "xsi:type": _XSI_TYPE}
+_ATTRIBUTE = re.compile(r"""(\s(?:%s)\s*=\s*["'])([\w.:]+)(["'])""" % "|".join(_ATTRS))
 
 
 def link_text(node):
@@ -64,8 +66,7 @@ def rename(raw, names, parts):
         return match[1] + update(match[2]) + match[3]
 
     # Only metadata leaves and attributes. A caption can itself be "Catalog.Name".
-    pattern = r"""(\b(?:name|ref|xsi:type)=["'])([\w.:]+)(["'])"""
-    raw = re.sub(r"<[\w:.-]+\s+[^<>]+>", lambda tag: re.sub(pattern, change, tag[0]), raw.decode()).encode()
+    raw = re.sub(r"<[\w:.-]+\s+[^<>]+>", lambda tag: _ATTRIBUTE.sub(change, tag[0]), raw.decode()).encode()
     edits = {}
 
     def visit(node, path):
@@ -105,6 +106,17 @@ class Links:
                 check.objects[item.tag, item.text.casefold()] = [item.text]
         self.exists = cache(self._exists)
         self.nested = owner != "Configuration.xml"
+        if not self.nested:
+            # Only a new document can register a new register. Paste never edits existing documents.
+            objects = [tree.root[0] for rel, tree in check.trees.items() if rel.count("/") == 1]
+            recorded = {item.text for obj in objects if obj.tag == "Document"
+                        for item in obj.findall("Properties/RegisterRecords/Item")}
+            for obj in objects:
+                if (obj.tag in ("AccumulationRegister", "AccountingRegister", "CalculationRegister")
+                        or obj.findtext("Properties/WriteMode") == "RecorderSubordinate"):
+                    name = obj.tag + "." + obj.findtext("Properties/Name")
+                    if name not in recorded:
+                        self.blocked.add(name + " — добавьте документ-регистратор")
 
     def _exists(self, kind, name, tail):
         check = self.check
@@ -125,7 +137,7 @@ class Links:
 
     def clean(self, rel, raw):
         root = xml(raw)
-        edits, types = {}, {}
+        edits, required = {}, {}
 
         def missing(value, stack):
             ref = reference(value)
@@ -134,9 +146,15 @@ class Links:
             node, key = stack[-1]
             label = value.removeprefix("cfg:")
             self.missing.add(label)
+            if root.tag == "Form" and value.startswith("style:") and node.tag.endswith(("Color", "Font", "Border")):
+                edits[key] = b""
+                return
             for i in reversed(range(len(stack))):
                 prop, path = stack[i]
                 tag = prop.tag
+                if tag == "Item" and i >= 2 and stack[i - 2][0].tag == "CommandInterface":
+                    edits[path] = b""
+                    return
                 if tag in _LISTS and i + 1 < len(stack):
                     edits[stack[i + 1][1]] = b""
                     return
@@ -153,9 +171,9 @@ class Links:
                 if tag == "object" and root.tag == "Rights" or tag == "Item" and root.tag == "ExchangePlanContent":
                     edits[path] = b""
                     return
-            if node.tag in ("Type", "TypeSet") and len(stack) > 1:
+            if len(stack) > 1 and (node.tag in ("Type", "TypeSet") or stack[-2][0].tag == "RegisteredDocuments"):
                 parent, pos = stack[-2]
-                types.setdefault((parent, pos), {})[key] = label
+                required.setdefault((parent, pos), {})[key] = label
                 edits[key] = b""
             else:
                 self.blocked.add(label)
@@ -164,7 +182,7 @@ class Links:
             stack.append((node, path))
             if value := link_text(node):
                 missing(value, stack)
-            for key in ("name", "ref", _XSI_TYPE):
+            for key in _ATTRS.values():
                 if node.get(key) and node.tag != "GeneratedType":
                     missing(node.get(key), stack)
             for child, key in indexed(node, path):
@@ -172,8 +190,9 @@ class Links:
             stack.pop()
 
         visit(root, "0", [])
-        for (parent, pos), removed in types.items():
-            if not any(c.tag in ("Type", "TypeSet") and path not in removed for c, path in indexed(parent, pos)):
+        for (parent, pos), removed in required.items():
+            tags = ("Item",) if parent.tag == "RegisteredDocuments" else ("Type", "TypeSet")
+            if not any(c.tag in tags and path not in removed for c, path in indexed(parent, pos)):
                 if parent.tag == "CommandParameterType":
                     edits[pos] = b"<CommandParameterType/>"
                 else:

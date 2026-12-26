@@ -3,7 +3,6 @@ import hmac
 import json
 import os
 import secrets
-import socket
 import stat
 import tempfile
 import time
@@ -60,7 +59,8 @@ def _key():
             key = _protect(stream.read(4097), False)
         if len(key) != 32:
             raise ValueError
-        return hmac.digest(key, os.fsencode(home) + b"\0" + socket.gethostname().encode(), "sha256")
+        # The local key file survives network changes that rename the computer.
+        return hmac.digest(key, os.fsencode(home) + b"\0" + str(info.st_ino).encode(), "sha256")
     except (ValueError, OSError):
         raise ValueError("Не удалось открыть личный ключ буфера обмена.") from None
 

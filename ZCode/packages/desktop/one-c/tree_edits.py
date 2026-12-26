@@ -82,7 +82,7 @@ def clone_object(dump, cfg, body):
 
     kind, old = body["kind"], validate_name(body.get("copyFrom"))
     source = [dict(kind=kind, name=old)]
-    data = collect(dump, CONFIG, source)
+    data = collect(dump, CONFIG, source, local=True)
     path = checked(dump.root / object_path(kind, old))
     if hashlib.sha256(path.read_bytes()).hexdigest() != body.get("sourceRevision"):
         raise ValueError("Проверьте версию исходного объекта")
@@ -93,7 +93,7 @@ def clone_object(dump, cfg, body):
     extra = {Path(rel[len(file) - 3:]): value for rel, (_, value) in writes.items() if rel not in (file, CONFIG)}
 
     def verify():
-        if collect(dump, CONFIG, source) != data:
+        if collect(dump, CONFIG, source, local=True) != data:
             raise ValueError("Исходный объект изменился во время копирования")
 
     return writes[file][1], extra, verify
