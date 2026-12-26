@@ -7,12 +7,14 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
+from uuid import uuid4
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[1]),
                 str(Path(__file__).resolve().parents[2] / "ZCode/packages/desktop/one-c")]
 from check_forms import descriptor, write
 import app
 import metadata
+import predefined
 import rights
 
 
@@ -88,3 +90,25 @@ class Cards(unittest.TestCase):
         attrs = '<StandardAttributes><StandardAttribute name="Ref"/></StandardAttributes>'
         write(self.root, path, descriptor("Catalog", "Товары", properties=attrs))
         self.assertEqual(rights.fields(self.dump, path), ["Catalog.Товары.StandardAttribute.Ref"])
+
+    def test_one_folder_level(self):
+        self.configuration("<Catalog>Товары</Catalog>")
+        path = "Catalogs/Товары/Ext/Predefined.xml"
+        settings = ("<Hierarchical>true</Hierarchical><LimitLevelCount>true</LimitLevelCount>"
+                    "<LevelCount>1</LevelCount><HierarchyType>HierarchyFoldersAndItems</HierarchyType>")
+        write(self.root, "Catalogs/Товары.xml", descriptor("Catalog", "Товары", properties=settings))
+        folder = dict(id=str(uuid4()), name="Группа", code="1", description="Группа", folder=True, parent="")
+        item = dict(id=str(uuid4()), name="Товар", code="2", description="Товар", folder=False, parent=folder["id"])
+        model = predefined.Predefined(self.dump, path)
+        model.patch([folder, item])
+        model.patch([dict(folder, description="Одежда"), item])
+        self.assertEqual(model.rows[0]["description"], "Одежда")
+        self.assertEqual(model.rows[1]["parent"], folder["id"])
+        with self.assertRaisesRegex(ValueError, "глубин"):
+            predefined.Predefined(self.dump, path).patch([folder, dict(item, folder=True)])
+        with self.assertRaisesRegex(ValueError, "Цикл"):
+            predefined.Predefined(self.dump, path).patch([dict(folder, parent=folder["id"])])
+        write(self.root, "Catalogs/Товары.xml", descriptor("Catalog", "Товары", properties=settings.replace(
+            "HierarchyFoldersAndItems", "HierarchyOfItems")))
+        with self.assertRaisesRegex(ValueError, "глубин"):
+            predefined.Predefined(self.dump, path).patch([dict(folder, folder=False), item])

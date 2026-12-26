@@ -1759,7 +1759,7 @@ Workspace владеет постоянным подключением. Выбр
 
 ## Designer predefined data
 
-Catalogs and charts of characteristic types, accounts and calculation types expose a predefined data leaf even without Ext/Predefined.xml. Open it from the navigator or object editor. Show a searchable tree with name, code and description. Retain matching ancestors. Allow adding, editing, moving and deleting rows with confirmation for subtree removal. Respect the owner's hierarchy and field constraints. Keep existing UUIDs, type details and other specialized XML content.
+Catalogs and charts of characteristic types, accounts and calculation types expose a predefined data leaf even without Ext/Predefined.xml. Open it from the navigator or object editor. Show a searchable tree with name, code and description. Retain matching ancestors. Allow adding, editing, moving and deleting rows with confirmation for subtree removal. Respect the owner's hierarchy and field constraints. In a folder hierarchy only folders count towards the level limit. Keep existing UUIDs, type details and other specialized XML content.
 
     owner + optional file → reader projection and combined revision → scoped tab draft
     edits → tab history → explicit save → reader checks support, both revisions and tree

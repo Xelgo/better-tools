@@ -280,10 +280,14 @@ class Predefined:
                         or self.rules["folders"] and not by_id[parent]["folder"]):
                     raise ValueError("Неверный родитель элемента")
                 seen = {key}
+                depth = 0 if self.rules["folders"] and not row["folder"] else 1
                 ancestor = parent
                 while ancestor:
-                    if ancestor in seen or len(seen) >= (self.rules["levels"] or 128):
-                        raise ValueError("Цикл или превышение глубины иерархии")
+                    if ancestor in seen:
+                        raise ValueError("Цикл в иерархии")
+                    depth += 1
+                    if depth > (self.rules["levels"] or 128):
+                        raise ValueError("Превышена глубина иерархии")
                     seen.add(ancestor)
                     ancestor = by_id[ancestor]["parent"]
                 parent_node = items[parent.lower()]
