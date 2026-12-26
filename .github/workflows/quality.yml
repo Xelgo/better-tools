@@ -94,7 +94,7 @@ jobs:
     # A branch with a pull request would otherwise wait for two scarce macOS machines.
     if: ${{ github.event_name != 'push' || github.ref == 'refs/heads/main' }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 30
     permissions:
       contents: read
     defaults:

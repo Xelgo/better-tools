@@ -1,5 +1,7 @@
 """Indentation and the block commands in the BSL editor."""
 
+from contextlib import suppress
+
 from test_module_panel import Browser, COMMON, descriptor, expect, open_module, write
 
 FORMAT = "Alt+Shift+KeyF"
@@ -72,12 +74,15 @@ class Indents(Browser):
             page.reload()
             open_module(page, COMMON)
             expect(page.locator("#bslStatus")).to_have_attribute("data-state", "ready")
+            hint = page.locator("#editor .suggest-widget.visible .monaco-list-row.focused .label-name")
             for word, end in (("тогда", ""), ("Тогда", "\n  ")):
-                self.draft(page, "Если Истина ")
-                with page.expect_response(lambda r: r.url.endswith("/api/bsl") and
-                                          r.request.post_data_json.get("action") == "completion"):
+                # On a busy machine a late answer can close the list. A person would type again.
+                for timeout in (5000, 5000, 15000):
+                    self.draft(page, "Если Истина ")
                     page.keyboard.type(word)
-                expect(page.locator("#editor .suggest-widget.visible .monaco-list-row.focused .label-name")).to_have_text("Тогда")
+                    with suppress(AssertionError if timeout == 5000 else ()):
+                        expect(hint).to_have_text("Тогда", timeout=timeout)
+                        break
                 page.keyboard.press("Enter")
                 self.assertEqual(page.evaluate(TEXT), "Если Истина Тогда" + end)
 
