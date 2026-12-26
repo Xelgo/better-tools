@@ -5,6 +5,7 @@ from hashlib import sha256
 from xml.sax.saxutils import escape
 
 import creation
+import dynamic_list
 import extension_forms
 import form_controls
 import managed_forms
@@ -93,6 +94,16 @@ def data_paths(root, owner, dump=None):
         if obj_type is None or attr.findtext("MainAttribute") != "true":
             collection = bool(columns) or datatype.split(":")[-1] in ("ValueTable", "ValueTree", "DynamicList")
             add(prefix, attr, collection=collection)
+        if datatype.split(":")[-1] == "DynamicList":
+            table = attr.findtext("Settings/MainTable", "")
+            obj = sources.get(tuple(table.partition(".")[::2]))
+            if obj is None or obj.findtext("Properties/ObjectBelonging") == "Adopted":
+                obj = dynamic_list.source(dump, table)
+            for key, (label, title, datatype) in dynamic_list.columns(attr, obj).items():
+                path = prefix + "." + key
+                result[path] = dict(kind="CheckBoxField" if datatype == "Булево" else "LabelField",
+                                    table=prefix, member=False, enum=False, title=title, dataType=datatype,
+                                    listField=label, alias=prefix + "." + label, controlName=(prefix + label)[:80])
         for col in columns:
             add(prefix + "." + col.get("name", ""), col, table=prefix)
     return result
@@ -404,7 +415,7 @@ def project(dump, rel, raw, structure, draft, support, mode):
                                              any(p["id"] in changes for p in n["props"])):
                         raise ValueError("Изменение запрещено правилами поддержки")
             raw = patch_xml(raw, changes, orders, removed)
-        if len(step.keys() & {"move", "purpose", "attribute", "attributeType", "removeAttribute", "renameAttribute", "element"}) != 1:
+        if len(step.keys() & {"move", "purpose", "attribute", "attributeType", "removeAttribute", "renameAttribute", "dynamicList", "element"}) != 1:
             raise ValueError("За один шаг можно выполнить только одну операцию формы")
         if b"<BaseForm" in raw:
             if "purpose" in step:
@@ -425,6 +436,14 @@ def project(dump, rel, raw, structure, draft, support, mode):
                 # The IDE does not know all fields of a type: with the same type they all stay.
                 if value_types(before, table, name) != value_types(raw, table, name):
                     raw = drop_lost_fields(raw, table, name, available)
+        elif "dynamicList" in step:
+            spec = step["dynamicList"]
+            if not isinstance(spec, dict) or spec.keys() != {"name", "settings"} or not mode:
+                raise ValueError("Настройки списка недоступны для изменения")
+            name = creation.validate_name(spec["name"])
+            node = form_field(inspect_xml(raw)["nodes"], "0", "Attribute", name, support, mode)
+            raw = dynamic_list.update(raw, xml(raw), node, spec["settings"], dump)
+            available = paths(dump, rel, raw, draft)
         elif "removeAttribute" in step or "renameAttribute" in step:
             remove = "removeAttribute" in step
             raw, name = update_attribute(raw, step["removeAttribute" if remove else "renameAttribute"], remove, support, mode)

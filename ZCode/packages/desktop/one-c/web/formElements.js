@@ -59,7 +59,7 @@ window.formElementsDraft = (() => {
     if (active !== t || !t.ready || t.saving || !t.support || t.previewing)
       throw Error("Форма занята или недоступна для изменения");
     const before = snapshot(t);
-    const { purpose, move, attribute, attributeType, removeAttribute, renameAttribute } = operation;
+    const { purpose, move, attribute, attributeType, removeAttribute, renameAttribute, dynamicList } = operation;
     const step = { changes: before.changes, orders: t.orders, removed: t.removed, ...operation };
     const structure = { formSteps: [...(t.structure?.formSteps || []), step] };
     const card = tabs.find((tab) => tab.mode === "object" && tab.n === owner(t));
@@ -85,7 +85,7 @@ window.formElementsDraft = (() => {
     let selected;
     if (move) selected = move.names.map(name => controls.get(name));
     else if (operation.element?.dataPaths) selected = doc.addedElement.names.map(name => controls.get(name));
-    else if (attribute || attributeType || renameAttribute || removeAttribute) {
+    else if (attribute || attributeType || renameAttribute || removeAttribute || dynamicList) {
       const table = (attribute || attributeType || renameAttribute)?.table;
       const root = doc.nodes.find(n => n.kind === "Attribute" && n.parent === "0" && n.name === (table || doc.addedElement));
       selected = [table ? doc.nodes.find(n => n.parent === root?.id && n.kind === "Column" && n.name === doc.addedElement)
@@ -109,7 +109,7 @@ window.formElementsDraft = (() => {
     };
     // The first ChildItems section shifts the XML positions of all attributes.
     if (node.kind === "Column") after.openFields.add(doc.nodes.find(n => n.id === node.parent).name);
-    if ((attribute || attributeType) && formAttributeSource(t, node)) after.openFields.add(node.name);
+    if (dynamicList || ((attribute || attributeType) && formAttributeSource(t, node))) after.openFields.add(node.name);
     if (renameAttribute && !renameAttribute.table && after.openFields.delete(renameAttribute.name))
       after.openFields.add(node.name);
     // Вложенные пути прежнего типа убрал сервер. Отметка самого реквизита остаётся только у сохраняемого типа.
@@ -134,6 +134,10 @@ window.formElementsDraft = (() => {
     else if (operation.element?.dataPaths) status("Добавлено элементов — " + selected.length + " · " + ideSettings.saveHint());
     else if (renameAttribute) status("Новое имя «" + node.name + "» · Проверьте обращения в модуле · " + ideSettings.saveHint());
     else if (removeAttribute) status("Удалено с формы «" + removeAttribute.name + "» · Отменить — Ctrl+Z");
+    else if (dynamicList) {
+      const warning = formList.warning(t, node.name);
+      status(warning || "Настройки списка изменены · " + ideSettings.saveHint(), !!warning);
+    }
     else if (attributeType) {
       const missing = doc.nodes.flatMap(n => n.props)
         .filter(p => p.key === "DataPath" && p.value.startsWith(node.name + ".") &&
@@ -439,5 +443,6 @@ window.formElementsDraft = (() => {
   });
   return { open, restore, drop, move, paths, selectedPaths, changeAttribute, renameAttribute,
     removeAttribute: (t, removeAttribute) => change(t, { removeAttribute }),
+    changeList: (t, dynamicList) => change(t, { dynamicList }),
     changePurpose: (t, purpose) => change(t, { purpose }) };
 })();

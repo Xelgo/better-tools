@@ -293,6 +293,23 @@
 .dataRow .formActionLink:hover { text-decoration: underline; }
 .dataRow .formActionLink svg { flex-shrink: 0; }
 
+#wsDialog:has(#listSettings) {width: min(94vw, 690px)}
+#listSettings .wsField {grid-template-columns: 145px minmax(0, 1fr)}
+#listManualOptions .wsInput {flex-wrap: wrap; margin: 12px 0 6px}
+#listManualOptions button {color: var(--accent)}
+#listQuery {
+  width: 100%;
+  height: min(34vh, 260px);
+  resize: vertical;
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  font: 14px/1.5 monospace;
+  padding: 9px;
+  tab-size: 4;
+}
+#palette [data-key="MissingPaths"] button {color: light-dark(#ac3427, #ff9788)}
 #palette .eventProperty {
   grid-template-columns: minmax(0, 42%) minmax(0, 1fr);
 }

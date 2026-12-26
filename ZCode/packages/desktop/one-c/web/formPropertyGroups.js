@@ -74,7 +74,9 @@ window.formPropertyGroups = (() => {
             label: captions[key] || p.label, disabled: p.disabled || (key === "MainAttribute" && otherMain) });
         }
       }
-      return result.concat(props.filter(p => !mainKeys.includes(p.key) && !usageKeys.includes(p.key)));
+      const list = formList.properties(t, node);
+      return result.concat(list, props.filter(p => !mainKeys.includes(p.key) && !usageKeys.includes(p.key) &&
+        !(list.length && p.key === "Settings")));
     }
     if (root) {
       const byKey = new Map(props.map((p) => [p.key, p]));
@@ -153,8 +155,12 @@ window.formPropertyGroups = (() => {
     div.append(label);
     if (p.kind === "formDetail") {
       const open = document.createElement("button");
-      open.textContent = "Открыть";
-      open.onclick = () => details(t, p).catch((e) => status(e.message, true));
+      open.textContent = p.list ? p.value : "Открыть";
+      if (p.list) {
+        open.title = "Открыть настройки списка";
+        open.onclick = () => formList.open(t, node, p.key);
+        div.ondblclick = () => formList.open(t, node, p.key);
+      } else open.onclick = () => details(t, p).catch((e) => status(e.message, true));
       div.append(open);
       return div;
     }
@@ -242,7 +248,7 @@ window.formPropertyGroups = (() => {
     function changed(p) {
       if (p.ids) return p.ids.some(id => changed(t.props.get(id)));
       if (p.kind === "formEvent") return !!node.changedEvents?.includes(p.key);
-      if (p.kind === "formDetail") return !!node.changedProperties?.includes(p.key);
+      if (p.kind === "formDetail") return !!node.changedProperties?.includes(p.list ? "Settings" : p.key);
       if (node.field) return !!node.field.changedProperties?.includes(p.key);
       return p.extensionChanged || valueOfProp(t, p) !== (p.baseValue ?? p.value);
     }

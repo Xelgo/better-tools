@@ -1062,12 +1062,14 @@ class Dump:
         def list_source(attr):
             # 动态列表可以引用其他对象。列标题和数字精度来自主表，不能从控件名称推断。
             name = attr.get('name', '')
+            import dynamic_list
+            data = dynamic_list.settings(attr)
+            kind, _, source = data["table"].partition('.')
+            list_sources[name] = dict(kind=kind, source=source, settings=data)
             settings = attr.find('Settings')
             if settings is None:
                 return
-            kind, _, source = settings.findtext('MainTable', '').partition('.')
             obj = reader.preview_object(source, kind)
-            list_sources[name] = dict(kind=kind, source=source)
             if obj is not None:
                 for props in obj.findall('ChildObjects/Attribute/Properties'):
                     key = name + '.' + props.findtext('Name', '')
@@ -1082,7 +1084,7 @@ class Dump:
                     column_titles[name + '.' + path] = title
 
         for attr in attributes.values():
-            if attr.findtext('Type/Type') == 'cfg:DynamicList':
+            if attr.findtext('Type/Type', '').split(':')[-1] == 'DynamicList':
                 list_source(attr)
             for column in attr.findall('Columns/Column'):
                 key = attr.get('name', '') + '.' + column.get('name', '')
