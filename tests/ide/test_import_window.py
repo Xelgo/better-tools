@@ -587,14 +587,14 @@ class ImportWindow(unittest.TestCase):
             page.evaluate('status("Проект подключён")')
             if job["chainId"] == "poll":
                 page.evaluate("value => projects.progress(value)", job)
-            route.fulfill(json=job)
+            route.fulfill(json=dict(job, message=job["message"] + "\n" + job["chainId"]))
 
         page.route("**/api/workspace", reply)
         for chain in ("launch", "poll"):
             job["chainId"] = chain
             row.click(button="right")
             self.item("Запустить Конфигуратор").click()
-            expect(page.locator(f'[data-chain="{chain}"]')).to_have_attribute("data-state", "done")
+            expect(page.locator("#wsProgress")).to_have_attribute("title", job["message"] + "\n" + chain)
             self.assertEqual(page.text_content("#status"), "Проект подключён")
             page.evaluate("value => projects.progress(value)", job)
             self.assertEqual(page.text_content("#status"), "Проект подключён")
