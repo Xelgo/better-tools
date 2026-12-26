@@ -1,6 +1,9 @@
 """1C launcher entries, native path selection and allow-listed platform commands."""
 
 from contextlib import ExitStack, contextmanager, nullcontext
+from hashlib import file_digest
+import json
+from itertools import chain
 import os
 import re
 import socket
@@ -16,7 +19,8 @@ HIDDEN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 # The isolated native path picker runs this file without sibling imports.
 if __name__ != "__main__":
-    from storage import temporary_directory, in_workspace, move_verified, project_data, process_env, replace_file
+    from storage import (atomic_write, checked, external_build_records, in_workspace, move_verified, process_env, project_data, project_lock,
+                         publish_base, replace_file, temporary_directory, write_json)
     from platform_paths import installed, available, bases_file, program
     import client_auth
     from ide_settings import validate_profile
@@ -281,22 +285,30 @@ class Platform:
 
     def import_processor(self, source, destination, version=""):
         from metadata import EXTERNAL_FORMATS, external_object
+        from sources import external_bin
         from standalone import command_output
 
+        if external_bin(source):
+            raise ValueError("Файлы из bin общей папки уже собраны и недоступны для повторного импорта")
         # 高版本导出的 XML 可能无法由绑定应用的低版本平台重新加载。
-        folder = self.version_folder(version) if version else next(
-            (p for p in self.versions.values() if available(p / program("ibcmd"))), None
-        )
-        if not folder or not available(folder / program("ibcmd")):
-            raise ValueError("Для импорта .epf и .erf нужна платформа 1С с ibcmd. Можно выбрать XML-выгрузку.")
-        destination.mkdir(parents=True, exist_ok=True)
+        preferred = next((p for p in self.versions.values() if available(p / program("ibcmd"))
+                          and available(p / program("1cv8"))), None) if not version else None
+        folder = preferred or self.version_folder(version)
+        designer = folder / program("1cv8")
+        if not available(designer):
+            raise ValueError("Для импорта .epf и .erf нужен установленный Конфигуратор")
         with temporary_directory(prefix="bt-epf-") as temp, temporary_directory(prefix="bt-import-") as staging:
             db = Path(temp) / "db"
             log = Path(temp) / "designer.log"
             output = Path(staging) / (source.stem + ".xml")
+            ibcmd = folder / program("ibcmd")
+            # CREATEINFOBASE разбирает строку подключения отдельно и не принимает путь с пробелами из argv.
+            create = ([ibcmd, "infobase", "create", f"--db-path={db}", f"--data={temp}/data"] if available(ibcmd) else
+                      [designer, "CREATEINFOBASE", "File=db;", "/DisableStartupDialogs", "/DisableStartupMessages",
+                       "/Out", log])
             for args in (
-                [folder / program("ibcmd"), "infobase", "create", f"--db-path={db}", f"--data={temp}/data"],
-                [folder / program("1cv8"), "DESIGNER", "/F", db, "/DisableStartupDialogs", "/DisableStartupMessages",
+                create,
+                [designer, "DESIGNER", "/F", db, "/DisableStartupDialogs", "/DisableStartupMessages",
                  "/DumpExternalDataProcessorOrReportToFiles", output, source, "/Out", log],
             ):
                 try:
@@ -787,9 +799,9 @@ class Platform:
         result["process"] = activity.finish(result["state"])
         self.drain_builds(result)
 
-    def enqueue_build(self, source, base):
+    def enqueue_build(self, source, base, **options):
         with self.guard:
-            self.pending[source] = base
+            self.pending[source] = base, options
             if not self.busy():
                 self.update_ticket = None
                 self.chain_id = uuid4().hex
@@ -843,16 +855,17 @@ class Platform:
                     self._finish(summary)
                     return
                 source = next(iter(self.pending))
-                base = self.pending.pop(source)
-                title = f"{base['name']} · Сборка {source.name}"
-                activity = self._activity(base["name"], 1, process, build=True, **published)
+                base, options = self.pending.pop(source)
+                name = base["name"] if base else source.stem
+                title = f"{name} · Сборка {source.name}"
+                activity = self._activity(name, 1, process, build=True, **published)
                 activity.step("Сборка " + source.name, "1cv8 DESIGNER /LoadExternalDataProcessorOrReportFromFiles")
             try:
-                output = activity.control.run(self.build_external, source, base, activity.returned)
+                output = activity.control.run(self.build_external, source, base, activity.returned, **options)
                 process = activity.finish("done")
                 if output:
                     self._event("info", "Сборка завершена · " + source.name)
-                    results[source] = dict(state="done", message=f"{base['name']} · Собрано · {output}")
+                    results[source] = dict(state="done", message=f"{name} · Собрано · {output}")
             except reader_processes.OperationStopped:
                 process = activity.finish("cancelled")
                 results[source] = self._cancelled(activity)
@@ -863,22 +876,41 @@ class Platform:
                     if source not in self.pending:
                         results[source] = dict(state="error", message=f"{title} · {exc}")
 
-    def build_external(self, source, base, on_return=None):
+    def build_external(self, source, base, on_return=None, *, root=None, version="", bound=False):
         from metadata import EXTERNAL_FORMATS, external_object
+        from sources import external_folder, external_member, external_tree
 
-        base = command_connection(base, {"command": "build"})
-        folder = self.platform_folder(base)
+        if bound and not base:
+            raise ValueError("Назначьте приложение по умолчанию для базовой конфигурации")
+        if base:
+            base = command_connection(base, {"command": "build"})
+            folder, connection_args = self.platform_folder(base), arguments(base)
+        else:
+            folder, connection_args = self.version_folder(version), []
+        if not available(folder / program("1cv8")):
+            raise ValueError("Не найден Конфигуратор выбранной платформы")
         if source.resolve(strict=True) != source or source.with_suffix("").resolve() != source.with_suffix(""):
             raise ValueError("Изменился путь исходников")
-        suffix = EXTERNAL_FORMATS[external_object(source).tag]
-        target = project_data(source) / "bin"
-        if target.resolve() != target or target == source.with_suffix(""):
+        if root:
+            external_folder(root)
+            external_member(root, source)
+            subtree = source.with_suffix("")
+            if subtree.exists() and not subtree.is_dir():
+                raise ValueError("Ожидается каталог исходников · " + subtree.name)
+            for _ in external_tree(subtree):
+                pass
+        obj = external_object(source)
+        suffix = EXTERNAL_FORMATS[obj.tag]
+        target = checked((root or project_data(source)) / "bin")
+        if target == source.with_suffix(""):
             raise ValueError("Недопустимый каталог bin")
+        if root and any(p.name.casefold() == "bin" and p.name != "bin" for p in root.iterdir()):
+            raise ValueError("Зарезервированное имя bin уже занято")
         destination = target / (source.stem + suffix)
         with temporary_directory(prefix="bt-build-") as tmp:
             output = Path(tmp) / destination.name
             log = Path(tmp) / "build.log"
-            args = [folder / program("1cv8"), "DESIGNER", *arguments(base),
+            args = [folder / program("1cv8"), "DESIGNER", *connection_args,
                     "/DisableStartupDialogs", "/DisableStartupMessages",
                     "/LoadExternalDataProcessorOrReportFromFiles", source, output, "/Out", log]
             try:
@@ -890,18 +922,85 @@ class Platform:
             if process.returncode or not output.is_file() or not output.stat().st_size:
                 details = client_auth.redact(base, log.read_text("utf-8-sig", errors="replace"))[-2500:] if log.is_file() else ""
                 check_windows_login(args, details)
-                raise ValueError(f"1С не создала {destination.name} · код {process.returncode} {details}")
+                hint = " Для типов конфигурации выберите базовую конфигурацию в настройках папки." if not base else ""
+                raise ValueError(f"1С не создала {destination.name} · код {process.returncode} {details}{hint}")
             with self.guard:
                 # 新保存已排队时丢弃旧产物，保留上次成功的文件。
                 if source in self.pending:
                     return None
-                target.mkdir(parents=True, exist_ok=True)
-                if target.resolve() != target or destination.is_symlink():
-                    raise ValueError("Недопустимая ссылка в bin")
                 if self.active:
                     self.active.commit()
-                replace_file(output, destination)
+                if root:
+                    with project_lock(root):
+                        external_member(root, source)
+                        if external_object(source).get("uuid") != obj.get("uuid"):
+                            raise ValueError("Исходный объект изменился во время сборки")
+                        self.publish_external(output, destination, source, obj.get("uuid", ""))
+                else:
+                    checked(target).mkdir(parents=True, exist_ok=True)
+                    replace_file(output, checked(destination))
                 return destination
+
+    @staticmethod
+    def publish_external(output, destination, source, uuid):
+        def digest(path):
+            with path.open("rb") as stream:
+                return file_digest(stream, "sha256").hexdigest()
+
+        records = external_build_records(source)
+        active = next(records)
+        previous = ""
+        destination = checked(destination)
+        exists = destination.exists()
+        if exists:
+            if destination.is_file():
+                actual = digest(destination)
+                for record in chain((active,), records):
+                    try:
+                        data = json.loads(record.read_text("utf-8"))
+                    except (OSError, ValueError):
+                        continue
+                    if (isinstance(data, dict) and data.get("source") == str(source) and data.get("uuid") == uuid
+                            and data.get("destination") == str(destination) and isinstance(data.get("digests"), list)
+                            and actual in data["digests"]):
+                        previous = actual
+                        break
+            if not previous:
+                raise ValueError(f"Файл {destination.name} уже существует и не принадлежит этой сборке")
+        target = destination.parent
+        saved = active.read_bytes() if active.is_file() else None
+        try:
+            checked(target).mkdir()
+            created = True
+        except FileExistsError:
+            if not checked(target).is_dir():
+                raise
+            created = False
+        try:
+            published = digest(output)
+            # Запись обеих контрольных сумм позволяет восстановить владение при прерванной публикации.
+            write_json(active, dict(source=str(source), uuid=uuid, destination=str(destination),
+                                    digests=[x for x in (previous, published) if x]))
+            if exists:
+                if digest(checked(destination)) != previous:
+                    raise ValueError(f"Файл {destination.name} изменился во время публикации")
+                replace_file(output, destination)
+            else:
+                publish_base(output, destination)
+        except BaseException:
+            try:
+                if saved is None:
+                    checked(active).unlink(missing_ok=True)
+                else:
+                    atomic_write(active, saved)
+            except (OSError, ValueError):
+                pass
+            if created:
+                try:
+                    checked(target).rmdir()
+                except (OSError, ValueError):
+                    pass
+            raise
 
     def close(self):
         with self.guard:

@@ -238,12 +238,11 @@ def exercise(root, pw, platform_version):
             page.click("#wsAssistant")
 
         page.locator("#projectAssistant").screenshot(path=".tools/assistant.png")
-        for i, (kind, name) in enumerate([("configuration", "Склад"), ("extension", "Скидки"),
-                                          ("processor", "Обработка"), ("report", "Отчет")]):
+        for i, (kind, name) in enumerate([("configuration", "Склад"), ("extension", "Скидки")]):
             if i:
                 assistant()
             choice = page.locator(f'[data-create="{kind}"]:visible')
-            symbol = ["Workspace", "Extension", "ExternalDataProcessor", "ExternalReport"][i]
+            symbol = ["Workspace", "Extension"][i]
             expect(choice.locator(f"svg.{symbol} use")).to_have_count(1)
             choice.click()
             page.fill("#wsName", name)
@@ -259,7 +258,7 @@ def exercise(root, pw, platform_version):
             project = state()["projects"][-1]
             assert project["label"] == name and project["owner"] == ("main" if i else "")
             path = Path(project["path"])
-            obj = xml(path if i >= 2 else path / "Configuration.xml")[0]
+            obj = xml(path / "Configuration.xml")[0]
             assert obj.findtext("Properties/Name") == name
             assert obj.findtext("Properties/Synonym/item/content") == "Заказы & скидки"
             assert obj.findtext("Properties/Comment") == "Проверка"
@@ -271,7 +270,7 @@ def exercise(root, pw, platform_version):
         page.click("#wsApply")
         expect(page.locator("#wsError")).not_to_be_empty()
         page.click("#wsCancel")
-        assert len(state()["projects"]) == 4
+        assert len(state()["projects"]) == 2
         assistant()
         page.click("#wsDatabaseImport:visible")
         expect(page.locator("#wsEngine")).to_be_disabled()
