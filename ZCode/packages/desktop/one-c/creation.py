@@ -5,6 +5,7 @@ from copy import deepcopy
 import hashlib
 import templates
 import tree_edits
+import member_clipboard
 import managed_forms
 import attribute_removal
 import filter_criterion
@@ -134,7 +135,7 @@ TYPED = set(
 )
 
 
-def internal(kind, name, table=False):
+def internal(kind, name, table=False, *, seed=None):
     parts = [f"<xr:ThisNode>{uuid4()}</xr:ThisNode>"] if kind == "ExchangePlan" and not table else []
     if kind in NESTED_TYPES and not table:
         kind, categories = NESTED_TYPES[kind]
@@ -151,9 +152,11 @@ def internal(kind, name, table=False):
             prefix = "ExternalDataSourceCubeDimensionsTablesManager"
         if role == "Recalcs":
             prefix = "RecalculationsManager"
+        type_id = uuid5(seed, role + ".TypeId") if seed else uuid4()
+        value_id = uuid5(seed, role + ".ValueId") if seed else uuid4()
         parts.append(
             f'<xr:GeneratedType name="{prefix}.{name}" category="{role}">'
-            f"<xr:TypeId>{uuid4()}</xr:TypeId><xr:ValueId>{uuid4()}</xr:ValueId></xr:GeneratedType>"
+            f"<xr:TypeId>{type_id}</xr:TypeId><xr:ValueId>{value_id}</xr:ValueId></xr:GeneratedType>"
         )
     return "<InternalInfo>" + "".join(parts) + "</InternalInfo>" if parts else ""
 
@@ -601,7 +604,7 @@ def create(dump, body, conflict, release=None):
     )
 
 
-def project(dump, raw, draft, data, mode, rel="", verify=False):
+def project(dump, raw, draft, data, mode, rel="", verify=False, cleared=None):
     if not isinstance(draft, dict) or not isinstance(draft.get("attributeSteps", []), list):
         raise ValueError("Некорректная структура изменений")
     if "treeOrder" in draft:
@@ -615,7 +618,7 @@ def project(dump, raw, draft, data, mode, rel="", verify=False):
             raw = project_fields(dump, raw, step["draft"], data, mode, rel)
         target = attribute_removal.Target(dump, rel, raw, step, data, mode)
         raw = target.remove(dump, step, verify)
-    return project_fields(dump, raw, draft, data, mode, rel)
+    return project_fields(dump, raw, draft, data, mode, rel, cleared)
 
 
 def patch_subsystem(raw, owner, cfg, prop, refs):
@@ -679,24 +682,45 @@ def patch_type_state(raw, root, ref, mode, updates):
     return insert(raw, path, formatted(state, path.count(".") + 1), container="InternalInfo") if state else raw
 
 
-def attribute_order(raw, draft):
-    # 预览和属性修改使用位置 ID。最后才按 1С 的顺序把新增属性移到表格部分和表单前。
-    if not any(isinstance(item, dict) and item.get("kind") == "Attribute" and item.get("parent") == "0.0"
-               for item in draft.get("add", [])):
+def child_position(parent, children, kind):
+    if parent == "Configuration":
+        order = list(KINDS)
+    elif parent == "Document":
+        order = ["Attribute", "Form", "TabularSection", "Template", "Command"]
+    else:
+        # The register groups in the navigator have a different order.
+        fields = ("Resource", "Attribute", "Dimension") if parent in REGISTERS else CHILDREN.get(parent, ())
+        order = [*fields, "Form", "Template", "Command"]
+    if kind in order:
+        later = set(order[order.index(kind) + 1:])
+        return next((i for i, child in enumerate(children) if child.tag in later), None)
+
+
+def attribute_order(raw, draft, original):
+    # Keep positional IDs until all draft edits have been applied. Move only new members.
+    if not (draft.get("add") or draft.get("attributeSteps")):
         return raw
     owner = xml(raw)[0]
-    if owner.tag not in SECTIONS:
+    if owner.tag not in SECTIONS | REGISTERS | {"Enum"}:
         return raw
+    existing = {child.get("uuid") for child in xml(original)[0].findall("ChildObjects/*")}
     children = list(indexed(owner, "0.0", "ChildObjects"))
     slots = [ref for _, ref in children]
-    ordered = [ref for _, ref in sorted(children, key=lambda pair: pair[0].tag != "Attribute")]
-    moves = {src: dst for src, dst in zip(ordered, slots) if src != dst}
+    new = {child for child, _ in children if child.tag in CHILDREN[owner.tag] and child.get("uuid")
+           and child.get("uuid") not in existing}
+    ordered = [child for child, _ in children if child not in new]
+    for child, _ in children:
+        if child in new:
+            pos = child_position(owner.tag, ordered, child.tag)
+            ordered.insert(len(ordered) if pos is None else pos, child)
+    refs = dict(children)
+    moves = {src: dst for src, dst in zip(map(refs.get, ordered), slots) if src != dst}
     if not moves:
         return raw
     return _apply_order(raw, [{"id": ref, "orderGroup": "ChildObjects"} for ref in moves], moves)
 
 
-def project_fields(dump, raw, draft, data, mode, rel):
+def project_fields(dump, raw, draft, data, mode, rel, cleared=None):
     """Append in the preview so existing positional property IDs remain valid."""
     if not isinstance(draft, dict):
         raise ValueError("Некорректная структура изменений")
@@ -706,8 +730,14 @@ def project_fields(dump, raw, draft, data, mode, rel):
         raise ValueError("Некорректная структура изменений")
     # 按添加顺序复制，这样尚未保存的新字段也能作为后续复制的源。
     if len(additions) > 1 and any(isinstance(a, dict) and "copyFrom" in a for a in additions):
-        for item in additions:
-            raw = project_fields(dump, raw, {"add": [item]}, data, mode, rel)
+        start = 0
+        for i, item in enumerate(additions):
+            if isinstance(item, dict) and "copyFrom" in item:
+                raw = project_fields(dump, raw, {"add": additions[start:i]}, data, mode, rel, cleared)
+                raw = project_fields(dump, raw, {"add": [item]}, data, mode, rel, cleared)
+                start = i + 1
+        if start < len(additions):
+            raw = project_fields(dump, raw, {"add": additions[start:]}, data, mode, rel, cleared)
         additions = []
     nodes = inspect_xml(raw)["nodes"]
     root = xml(raw)
@@ -742,6 +772,8 @@ def project_fields(dump, raw, draft, data, mode, rel):
                 parents[f"{base}.{i}"] = item
     pending = {}
     initial_properties = {}
+    pastes = []
+    errors = []
     for spec in additions:
         if not isinstance(spec, dict):
             raise ValueError("Неверное описание поля")
@@ -751,7 +783,10 @@ def project_fields(dump, raw, draft, data, mode, rel):
         if parent is None or ref not in writable or kind not in EMBEDDED.get(parent.tag, []):
             raise ValueError("Нельзя добавить такое поле в выбранный объект")
         children, base = container(parent, ref)
-        name = validate_name(spec.get("name"))
+        pasted = None
+        if "paste" in spec:
+            member_clipboard.check_owner(dump, rel, owner)
+            pasted = member_clipboard.unpack(spec, owner)
         reserved = {"ссылка", "пометкаудаления", "версияданных"} if parent.tag in SECTIONS else set()
         if parent.tag == "TabularSection":
             reserved.add("номерстроки")
@@ -763,6 +798,12 @@ def project_fields(dump, raw, draft, data, mode, rel):
             reserved.update(
                 ("код", "наименование", "родитель", "владелец", "этогруппа", "предопределенный")
             )
+        if pasted:
+            reserved.update(member_clipboard.standard_names(parent.tag))
+            reserved.update(member_clipboard.base_names(dump, rel, owner, parent))
+            name = member_clipboard.free_name(pasted["name"], children, reserved)
+        else:
+            name = validate_name(spec.get("name"))
         if name.casefold() in reserved or any(
             e.findtext("Properties/Name", "").casefold() == name.casefold() for e in children
         ):
@@ -771,7 +812,10 @@ def project_fields(dump, raw, draft, data, mode, rel):
         token = spec.get("token")
         uid = uuid5(NAMESPACE_OID, f"{owner.get('uuid')}:{base}:{kind}:{name}:{token}") if token else None
         copying = "copyFrom" in spec
-        if copying:
+        if pasted:
+            content = member_clipboard.render(pasted, kind, name, uid, owner, cfg, root.get("version", "2.20"),
+                                              parent.tag == "TabularSection", internal, errors)
+        elif copying:
             source = next((e for e in children if e.tag == kind and
                            e.findtext("Properties/Name") == spec["copyFrom"]), None)
             if source is None or not uid:
@@ -785,18 +829,24 @@ def project_fields(dump, raw, draft, data, mode, rel):
             entry = deepcopy(source)
             entry.find("Properties/Name").text = name
         else:
-            entry = xml(('<root xmlns:v8="v8" xmlns:xr="xr" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">'
+            entry = xml(('<root xmlns:app="app" xmlns:v8="v8" xmlns:xr="xr" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">'
                      + content + "</root>").encode())[0]
         item_id = f"{base}.{len(children)}"
         children.append(entry)
+        if pasted:
+            pastes.append((pasted, parent, entry, item_id, token))
         if spec.get("properties"):
             initial_properties[item_id] = spec["properties"]
         if kind in EMBEDDED:
             parents[item_id] = entry
             writable.add(item_id)
         pending.setdefault(base, []).append(content if copying else formatted(content, base.count(".") + 1))
+    if errors:
+        raise ValueError("\n".join(errors))
     for base, items in pending.items():
         raw = insert(raw, base, ("\r\n" + "\t" * (base.count(".") + 1)).join(items))
+    if pastes:
+        raw = member_clipboard.resolve_links(raw, dump, cfg, owner, pastes, cleared)
     if initial_properties:
         changes = {}
         for entry in inspect_xml(raw)["nodes"]:
