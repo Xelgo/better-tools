@@ -1089,6 +1089,11 @@ class Workspace:
     @workspace_method
     def change(self, b, *, writer=None):
         op = b.get("op")
+        if op == "fileBase":
+            folder = b["folder"]
+            base = connection(dict(kind="file", folder=folder, name=Path(folder).name or "Файловая база"))
+            file_base_exists(Path(base["folder"]), for_import=True)
+            return base
         if op in ("listExtensions", "cancelExtensionList"):
             return self.extension_list(b)
         binding = op == "bind" or (op == "databaseImport" and b.get("bind", True) and b.get("importConfiguration", True))

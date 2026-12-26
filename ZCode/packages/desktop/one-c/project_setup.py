@@ -74,7 +74,7 @@ def run_local_ibcmd(exe, tmp, *args):
     run([exe, *args, f"--db-path={tmp}/db", f"--data={tmp}/data"], tmp, timeout=timeout)
 
 
-def file_base_exists(target, *, require_empty=False):
+def file_base_exists(target, *, require_empty=False, for_import=False):
     # A late network response must never publish a file or a binding.
     result = Future()
 
@@ -82,6 +82,8 @@ def file_base_exists(target, *, require_empty=False):
         try:
             if not require_empty and (target / "1Cv8.1CD").is_file():
                 result.set_result(True)
+            elif for_import:
+                result.set_exception(ValueError("В папке нет файла 1Cv8.1CD. Выберите папку файловой базы."))
             elif any(target.iterdir()):
                 result.set_exception(ValueError("Папка не пуста. Выберите пустую папку для новой базы."))
             else:

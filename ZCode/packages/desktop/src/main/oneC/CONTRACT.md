@@ -57,6 +57,9 @@ workspace main frame can invoke one-c:choose-folder. Electron owns the directory
 parents it to that window. Return the selected path or an empty string on cancellation. The
 renderer only updates the field that initiated the request while its dialog remains open.
 Browser sessions and file pickers keep using POST /api/browse.
+For a picked or pasted infobase folder, POST /api/workspace with op fileBase checks the
+absolute path for 1Cv8.1CD and returns a file connection without changing the launcher
+or workspace. The assistant passes it to listExtensions and databaseImport as usual.
 
 panelList in showPanel.js is the only list of panels. The page sends the quick panels with
 oneCPanelsMenu.update([{ id, title, reason, icon }]). A non-empty reason disables the item.

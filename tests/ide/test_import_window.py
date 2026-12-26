@@ -108,6 +108,77 @@ class ImportWindow(unittest.TestCase):
                 self.page.screenshot(path=str(Path(folder) / f"import-{name}-{size[0]}-{theme}.png"))
         self.page.set_viewport_size(dict(width=770, height=509))
 
+    def test_folder_in_empty_workspace(self):
+        self.change(self.ws, op="detach", id="main")
+        self.enterContext(patch("projects.connections", return_value=[]))
+        base = self.base("База без регистрации")
+        page = self.page
+        page.goto(self.url)
+        page.locator("#projectAssistant").get_by_text("Импорт конфигурации и расширений").click()
+        expect(page.locator("#wsApply")).to_be_disabled()
+        page.evaluate("path => { window.oneCChooseFolder = async () => path; }", base["folder"])
+        page.get_by_role("button", name="Выбрать папку файловой базы").click()
+        expect(page.locator("#wsLabel")).to_have_value(base["name"])
+        expect(self.field(BIND)).to_be_checked()
+        self.field(WAY).select_option("ibcmd")
+        self.shots("folder")
+        page.click("#wsConnection summary")
+        page.fill("#wsUser", "Тест")
+        page.fill("#wsPassword", "secret")
+        request, standalone = self.submit()
+        self.assertTrue(standalone)
+        self.assertEqual(request["base"]["folder"], base["folder"])
+        self.assertEqual(self.saved(), (True, False))
+        application, = self.ws.state["apps"]
+        key = application["id"]
+        self.assertEqual(self.ws.state["defaults"][application["owner"]], key)
+        self.assertEqual(application["base"]["folder"], base["folder"])
+        self.assertEqual(application["base"]["protectedPassword"], SECRET)
+        self.assertEqual(self.ws.view()["bases"], [])
+        with patch("client_auth.spawn") as spawn, patch("platform1c.available", return_value=True), \
+                patch("debug_session.DebugSession") as session:
+            session.return_value.start.return_value = ""
+            for command in ("launch", "debug"):
+                self.change(self.ws, op="run", command=command, id=key, debugSettings={})
+                args, saved = spawn.call_args.args
+                self.assertEqual(args[2:4], ["/F", base["folder"]])
+                self.assertEqual("/Debug" in args, command == "debug")
+                self.assertEqual(saved["user"], "Тест")
+
+    def test_folder_without_base_and_pasted_path(self):
+        page = self.page
+        self.window("Серверная")
+        page.click("#wsReadExtensions")
+        expect(page.locator("#wsAllExtensions")).to_be_visible()
+        with patch("app.choose_path", return_value={"path": ""}) as picker:
+            with page.expect_response("**/api/browse"):
+                page.click("#wsBaseFolder")
+            picker.assert_called_once_with("folder")
+        expect(page.locator("#wsLabel")).to_have_value("Серверная")
+        empty = self.folder / "Пустая"
+        empty.mkdir()
+        for folder in (empty, self.root):
+            with patch("app.choose_path", return_value={"path": str(folder)}):
+                page.click("#wsBaseFolder")
+                expect(page.locator("#wsBase")).to_have_value(str(folder))
+                expect(page.locator("#wsError")).to_contain_text("1Cv8.1CD")
+            expect(page.locator("#wsAllExtensions")).to_have_count(0)
+            expect(page.locator("#wsApply")).to_be_disabled()
+            expect(page.locator("#wsReadExtensions")).to_be_disabled()
+        self.assertEqual(self.ws.state["apps"], [])
+        self.shots("missing-file")
+        # The path is also a prefix of a listed base. Enter must use the exact folder.
+        base = self.base("Файл")
+        page.fill("#wsBase", base["folder"])
+        page.press("#wsBase", "Enter")
+        expect(page.locator("#wsLabel")).to_have_value(base["name"])
+        expect(page.locator("#wsError")).to_be_empty()
+        expect(self.field(WAY)).to_have_value("designer")
+        page.click("#wsReadExtensions")
+        expect(page.locator("#wsAllExtensions")).to_be_visible()
+        self.assertFalse(self.submit()[1])
+        self.assertEqual(self.ws.state["apps"][0]["base"]["folder"], base["folder"])
+
     def test_file_base(self):
         for number, (way, work, keep, expected, hint) in enumerate((
             ("designer", None, False, (False, False), "Конфигуратор, "),

@@ -419,7 +419,7 @@ window.projects = (() => {
     openCommand: (id, command) => operation(data.apps.find((app) => app.id === id), command),
   });
   const assistant = window.createProjectAssistant({
-    state: () => data, post, change, modal, field, select, note, val, projectNode, loginFields, loginControls, bindBrowse, details,
+    state: () => data, post, change, modal, field, select, note, val, projectNode, loginFields, loginControls, bindBrowse, browse, details,
   });
   const connectGit = window.createGitConnection({
     modal, field, select, val, post, nodes, busy,
