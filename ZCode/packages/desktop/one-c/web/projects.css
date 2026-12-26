@@ -444,6 +444,7 @@
   overflow-wrap: anywhere;
 }
 #wsMenu,
+#wsMissingBase,
 #wsOwnerDialog,
 #wsDialog {
   background: var(--bg);
@@ -473,16 +474,28 @@
   border-bottom: 1px solid var(--line);
   margin: 4px;
 }
+#wsMissingBase,
 #wsOwnerDialog,
 #wsDialog {
   width: min(94vw, 535px);
   max-height: 92vh;
   padding: 0;
 }
+#wsMissingBase::backdrop,
 #wsOwnerDialog::backdrop,
 #wsDialog::backdrop {
   background: #081e3544;
 }
+#wsMissingBase p {
+  margin: var(--ui-inset);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+}
+#wsMissingBase .wsFoot {
+  flex-wrap: wrap;
+}
+#wsMissingBase .wsBar,
 #wsDialog .wsBar {
   padding: var(--ui-inset);
 }
@@ -536,6 +549,7 @@
   border: 1px solid var(--line);
   color: var(--fg);
 }
+#wsMissingBase .wsFoot button:first-child,
 #wsOwnerDialog .wsFoot button:first-child,
 #wsApply {
   background: #1768b7;
@@ -575,13 +589,47 @@
   }
 }
 
-#wsHits button {
-  display: block;
-  width: 100%;
-  text-align: left;
-  white-space: normal;
-  overflow-wrap: anywhere;
-  height: auto;
-  padding: 5px;
-  margin-top: 4px;
+#moduleSearch, #searchSummary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  padding: 4px 8px;
 }
+#moduleSearch { overflow: auto; max-height: 45%; }
+#moduleSearch :is(input[type=search], select) {
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 4px;
+  background: var(--bg);
+}
+#wsQuery { flex: 1 1 12em; min-width: 7em; }
+#searchHistory { width: 7em; }
+#moduleSearch label { display: flex; align-items: center; white-space: nowrap; }
+#moduleSearch button { color: var(--accent); background: var(--active); padding: 5px 10px; }
+#searchSummary { font-size: var(--caption); color: var(--muted); border-bottom: 1px solid var(--line); }
+#searchStale { color: var(--tree-rose); }
+#wsHits { flex: 1; overflow: auto; scrollbar-width: thin; }
+#wsHits details { padding-left: 15px; }
+#wsHits > details { padding-left: 0; }
+#wsHits > details > summary { font-weight: 600; background: var(--sidebg); }
+#wsHits summary {
+  cursor: pointer;
+  padding: 3px 8px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#wsHits summary svg { margin-right: 5px; }
+#wsHits button {
+  width: 100%;
+  border-radius: 0;
+  padding: 4px 10px;
+  color: var(--fg);
+  font-family: monospace;
+}
+#wsHits button span { white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+#wsHits small { min-width: 5em; color: var(--muted); text-align: right; }
+#wsHits summary:hover { background: var(--hover); }
+#wsHits button[aria-current] { background: var(--active); box-shadow: inset 3px 0 var(--accent); }
+#wsHits mark { background: var(--color-find-highlight); color: var(--fg); font-weight: bold; }

@@ -131,10 +131,37 @@ body.dark {
 #gitRefList button:has(.gitCurrent) > span {
   font-weight: 600;
 }
+.gitTrack,
 .gitCurrent {
   margin-left: auto;
   flex: none;
+}
+.gitCurrent {
   color: var(--accent);
+}
+#gitAmendMessage {
+  width: 100%;
+  resize: vertical;
+}
+#wsMenu button:disabled[aria-description] {
+  opacity: 1;
+  color: var(--muted);
+}
+#wsMenu button:disabled[aria-description] small {
+  color: var(--fg);
+  white-space: normal;
+}
+#wsMenu:has([aria-description]) {
+  max-width: calc(100vw - 12px);
+}
+#gitPendingText {
+  overflow-wrap: anywhere;
+  max-height: 5em;
+  overflow: auto;
+}
+#wsDialog:has(#gitRevision, #gitNewName, #gitAmendMessage) #wsError {
+  max-height: 25vh;
+  overflow: auto;
 }
 #gitRefList button:hover,
 .gitCommitRow:hover,
@@ -332,11 +359,11 @@ body.dark {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.gitItem :is([data-history], [data-locate]) {
+.gitItem :is([data-restore], [data-history], [data-locate]) {
   color: var(--muted);
   opacity: 0;
 }
-.gitItem:is(:hover, :focus-within) :is([data-history], [data-locate]) {
+.gitItem:is(:hover, :focus-within) :is([data-restore], [data-history], [data-locate]) {
   opacity: 1;
 }
 .gitItem svg {
@@ -380,6 +407,20 @@ body.dark {
 }
 #gitPairSides {
   flex: 1;
+}
+#gitRestorePlan {
+  padding: 6px 8px;
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+}
+#gitRestorePlan[hidden] {
+  display: none;
+}
+#gitRestoreText {
+  flex: 1 1 26em;
+}
+#gitRestoreFile {
+  max-width: 24em;
 }
 #gitPairMessage:empty {
   display: none;

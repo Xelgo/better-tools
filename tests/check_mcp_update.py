@@ -41,6 +41,8 @@ def exercise(root, version):
                 }
             )
 
+        (root / "unused").mkdir()
+        (root / "unused" / "1Cv8.1CD").touch()
         app = bind(base)["apps"][0]["id"]
         bind(
             dict(base, name="Other", folder=str(root / "unused"), user="private-login")

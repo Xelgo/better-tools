@@ -185,6 +185,7 @@ class DebugMenu(unittest.TestCase):
             # A new title of the command keeps its icon.
             expect(page.locator("#dbgMeasure")).to_have_text("Завершить замер")
             expect(page.locator("#dbgMeasure svg")).to_have_count(1)
+            self.assign(page, "searchNext", "Backspace")
             self.assign(page, "dbgStep", "F8")
             self.assign(page, "dbgDisableAll", "Shift+F8")
             self.assign(page, "dbgMeasure", "Control+F8")
@@ -221,6 +222,7 @@ class DebugMenu(unittest.TestCase):
                 name = "Вне" if outside else "Прямо"
                 with self.session(self.area(name + "1", outside)) as page:
                     self.settings(page, dict(bindings={}, profiles=[PROFILE], selected=0, lastLaunched=0))
+                    self.assign(page, "searchNext", "Backspace")
                     self.assign(page, "dbgStep", "F8")
                     self.assign(page, "dbgIn", "Backspace")
                     self.section(page, "interface")
@@ -269,6 +271,7 @@ class DebugMenu(unittest.TestCase):
 
     def test_bad_files_change_nothing(self):
         with self.session(self.area("Проект")) as page:
+            self.assign(page, "searchNext", "Backspace")
             self.assign(page, "dbgStep", "F8")
             before = self.export(page)
             good = json.loads(before)

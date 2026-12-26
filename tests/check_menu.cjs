@@ -23,6 +23,7 @@ async function pressAlt(win) {
 async function checkFolderPicker(desktop, page, win, tmp) {
   const folder = path.join(tmp, "Выгрузка XML");
   await fs.mkdir(folder);
+  await fs.writeFile(path.join(folder, "1Cv8.1CD"), "");
   await page.evaluate(folder => projects.post({
     op: "bind", owner: "main", base: { kind: "file", name: "Тест", folder },
   }), folder);

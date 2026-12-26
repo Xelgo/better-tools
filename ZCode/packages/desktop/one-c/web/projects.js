@@ -190,9 +190,11 @@ window.projects = (() => {
     window.bslDiagnostics?.forgetProject(id);
     tabBar.forgetProject(id, reopening);
   }
-  async function change(body) {
+  async function change(body, chooseFolder) {
     const previousCount = data.projects.length;
+    const revision = data.revision;
     const result = await post(body);
+    if (result.missingBase) return offerCreation({ revision, ...body }, chooseFolder);
     if (body.op === "databaseImport" || body.op === "databaseExport") {
       processes.show(true);
       progress(result);
@@ -312,9 +314,7 @@ window.projects = (() => {
         const input = b.previousElementSibling;
         const active = () => dialog.open && b.isConnected && b.dataset.browse === mode;
         try {
-          const path = mode === "folder" && window.oneCChooseFolder
-            ? await window.oneCChooseFolder()
-            : (await post({ mode }, "browse")).path;
+          const path = await browse(mode);
           if (path && active()) {
             input.value = path;
             input.dispatchEvent(new Event("input", { bubbles: true }));
@@ -372,8 +372,9 @@ window.projects = (() => {
     );
   }
   const note = (s) => "<p>" + esc(s) + "</p>";
-  const { loginFields, loginControls } = window.createPlatformLogin(field, val, dialog, () => data?.windowsAuthSupported);
-  const mainActions = window.mainProjectActions({ modal, post, note, select, field, val, dialog, alertError });
+  const { loginFields, loginControls, browse, offerCreation } = window.createPlatformLogin(
+    field, val, dialog, () => data?.windowsAuthSupported, { note, post, progress });
+  const mainActions = window.mainProjectActions({ modal, post, note, select, val });
   const baseStatus = window.createBaseStatus({ modal, projects: () => data.projects });
   const {menuAt, contextSettings, ...extensions} = window.workspaceActions({
     nodes, byId, currentRevision: () => data.revision, isConfiguration, linkedExtension, forPath, post, busy,
@@ -540,6 +541,9 @@ window.projects = (() => {
             version: val("Version"),
             ...login.values(),
           },
+        }, path => {
+          $("wsFolder").value = path;
+          login.resetSecret();
         }),
     );
     const login = loginControls(() => { $("wsError").textContent = ""; });
@@ -572,14 +576,16 @@ window.projects = (() => {
     if (base.kind === "server" || !match) return bind(null, base);
     let bound;
     try {
-      bound = await change({ op: "bind", owner: project.workspaceId, base });
+      bound = await change({ op: "bind", owner: project.workspaceId, base }, folder => {
+        if (project === owner) bind(null, { ...base, folder });
+      });
     } catch (e) {
       if (project !== owner) return alertError(e);
       bind(null, base);
       $("wsError").textContent = e.message;
       return;
     }
-    if (owner === project && bound.owner === project.workspaceId) return after?.(bound);
+    if (owner === project && bound?.owner === project.workspaceId) return after?.(bound);
   }
   function apps() {
     $("wsAdd").disabled = !owner;
@@ -763,6 +769,7 @@ window.projects = (() => {
     }
     progress(await api("progress"));
     await baseStatus.update();
+    void offerUnfinished().catch(alertError);
   }
   return {
     init, post,

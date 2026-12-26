@@ -367,6 +367,7 @@ async function createEditor() {
   syntaxHelp.install(editor);
   queryEditor.install(editor);
   formatEditor.install(editor);
+  bslIndents.install(editor);
   codeFolding.install(editor);
   gitBlame.install(editor);
   editor.onDidChangeModel(bslContext.clearPreview);

@@ -4,6 +4,7 @@ from tempfile import TemporaryDirectory
 from uuid import uuid4
 from xml.etree import ElementTree as ET
 from check_forms import descriptor, expect, name, project, reader, sync_playwright, write
+from clean_dump import launch
 from app import Dump, document, revision, save
 from metadata import xml
 from extension_forms import borrowed_form_xml, form_attribute_paths, form_dependencies
@@ -140,7 +141,7 @@ def check_palette(folder, all_fields=False):
           '</Properties></Attribute><Form>'))
     saved = {key: (base / key).read_bytes() for key in (layout, document_file, path)}
     with reader(base) as url, sync_playwright() as pw:
-        browser = pw.chromium.launch(channel="msedge")
+        browser = launch(pw)
         page = browser.new_page(viewport={"width": 1580, "height": 900})
         errors = []
         page.on("pageerror", lambda exc: errors.append(str(exc)))
