@@ -25,6 +25,9 @@ def check(page, url):
     Справочники.Валюты.ЭтоЦифра();
     ЗаполнениеДокументов.Заполнить(ЭтотОбъект, ДанныеЗаполнения);
 КонецПроцедуры
+Процедура Сверить(Знач ОбщегоНазначения)
+    ОбщегоНазначения.СообщитьПользователю("Пример");
+КонецПроцедуры
 """
     source = page.evaluate("""text => {
         editor.focus();
@@ -118,6 +121,11 @@ def check(page, url):
     follow(4, 26, "КодыВалют")
     landed("КодыВалют")
     assert page.evaluate("active.path") == "Catalogs/Валюты/Ext/ManagerModule.bsl"
+    back()
+    page.evaluate("jumpLine(12, 7)")
+    page.keyboard.press("F12")
+    landed("ОбщегоНазначения")
+    assert page.evaluate("editor.getPosition().column") == code.splitlines()[10].index("ОбщегоНазначения") + 1
     assert not errors, errors
     print("BSL definition links OK")
 
