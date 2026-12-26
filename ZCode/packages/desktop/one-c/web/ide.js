@@ -459,12 +459,12 @@ function getDraft(n, mode) {
   }
   return t;
 }
-async function show(n, mode = n.kind === "bsl" ? "bsl" : "xml", background = false, ref) {
+async function show(n, mode = n.kind === "bsl" ? "bsl" : "xml", background = false, ref, page = null) {
   const t = getDraft(n, mode);
   if (!t) return;
   if (mode === "object") {
     t.ref = ref;
-    t.objectPage = null;
+    t.objectPage = page;
     t.propQuery = "";
     t.outlineQuery = "";
     t.panelClosed = false;

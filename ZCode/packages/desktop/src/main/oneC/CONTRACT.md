@@ -279,6 +279,10 @@ Drafts stay in the renderer. The local service accepts explicit same-origin save
 
 The creation wizard requests the reader's Designer kind catalog and configuration revision. Only explicit creation can register a top-level object. Structural previews and ordinary saves share the reader's validation and generation path. Draft additions and type changes belong to the object tab until saved.
 
+The navigator command "Добавить в состав…" opens the content tab of the selected subsystem
+or filter criterion, or the composition editor of an exchange plan. It preserves the selected
+project and nested path. Creating a child remains a separate command.
+
 The initial root identifies the local workspace. The reader resolves linked project IDs, owns application settings and routes all document access to registered dumps. The UI presents sibling roots in one navigator. Application commands are explicit and scoped to the chosen configuration or a linked extension. Unbinding never deletes a database. The reader accepts no arbitrary executable or command line.
 
 The role editor requests projected permissions and sends explicit draft deltas. Only the reader may resolve Roles/<name>/Ext/Rights.xml and commit on behalf of its owning descriptor. Never change a database or support policy while editing a role.

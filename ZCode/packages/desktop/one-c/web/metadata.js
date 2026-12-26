@@ -235,6 +235,10 @@ window.metadataTools = (() => {
       const table = n.kind === "TabularSection";
       const nested = {URLTemplate: "Method", HTTPService: "URLTemplate", WebService: "Operation", Operation: "Parameter"}[n.kind];
       action(table ? "Добавить колонку…" : nested ? "Добавить · " + title(nested) + "…" : "Добавить в состав…", "list-plus", async () => {
+        if (n.kind === "Subsystem" || n.kind === "FilterCriterion")
+          return show(n, "object", false, undefined, "Состав");
+        const composition = n.children?.find(c => c.kind === "exchange");
+        if (composition) return choose(composition);
         await show(root, "object", false, n.ref);
         if (active?.n === root && active.ready) open(active, table ? "ColumnAttribute" : nested || n.type);
       });
