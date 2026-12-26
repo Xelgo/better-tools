@@ -663,8 +663,7 @@ window.projects = (() => {
     }, listed);
   }
   async function run(app, command, params = {}) {
-    const result = await post({ op: "run", id: app.id, command, ...params });
-    progress(result);
+    return processes.run({ op: "run", id: app.id, command, ...params });
   }
   function launch(app, cmd = "launch") {
     run(app, cmd).catch((e) => {

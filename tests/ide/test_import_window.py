@@ -572,8 +572,36 @@ class ImportWindow(unittest.TestCase):
         server.drag_to(page.locator('[data-panel="wsPanel"]'))
         expect(page.locator("#wsApps")).to_be_visible()
         expect(page.locator("#status")).to_contain_text("уже привязана")
+        # The next poll still contains the completed Configurator launch.
+        page.evaluate("value => projects.progress(value)", self.ws.platform.chain())
+        self.assertEqual(page.text_content("#status"), "База уже привязана к проекту.")
         self.assertEqual(len(self.ws.state["apps"]), 2)
         expect(page.locator("#wsDialog")).to_be_hidden()
+
+    def test_late_command_status(self):
+        page = self.page
+        row = self.open_bases()
+        job = dict(chainId="launch", state="done", message="Команда запуска передана платформе")
+
+        def reply(route):
+            page.evaluate('status("Проект подключён")')
+            if job["chainId"] == "poll":
+                page.evaluate("value => projects.progress(value)", job)
+            route.fulfill(json=job)
+
+        page.route("**/api/workspace", reply)
+        for chain in ("launch", "poll"):
+            job["chainId"] = chain
+            row.click(button="right")
+            self.item("Запустить Конфигуратор").click()
+            expect(page.locator(f'[data-chain="{chain}"]')).to_have_attribute("data-state", "done")
+            self.assertEqual(page.text_content("#status"), "Проект подключён")
+            page.evaluate("value => projects.progress(value)", job)
+            self.assertEqual(page.text_content("#status"), "Проект подключён")
+        page.evaluate("value => projects.progress(value)", dict(job, chainId="next"))
+        self.assertEqual(page.text_content("#status"), job["message"])
+        page.evaluate("value => projects.progress(value)", dict(job, chainId="next", state="error"))
+        self.assertTrue(page.locator("#status").evaluate("el => el.classList.contains('error')"))
 
     def test_export_window(self):
         self.change(self.ws, op="bind", owner=self.ws.state["projects"][0]["id"], base=self.base("Файловая"))
