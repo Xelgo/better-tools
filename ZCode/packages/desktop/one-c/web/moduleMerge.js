@@ -9,6 +9,22 @@
     /^\s*#\s*(?:Если|If|Иначе|Else|КонецЕсли|EndIf|Вставка|Удаление|Insert|Delete)(?=\s|$)/i;
   const endMethod =
     /^\s*(?:КонецПроцедуры|EndProcedure|КонецФункции|EndFunction)\s*;?\s*(?:\/\/.*)?$/i;
+  const inlineVariable = /^&\s*[\p{L}_][\p{L}\d_]*\s+(?:Перем|Var)\s/iu;
+
+  // An annotation left outside a recognised method may hide a whole declaration.
+  // Only directives on module variables are safe to leave behind.
+  function detached(lines, from, to) {
+    let variable = false;
+    for (let i = to - 1; i >= from; i--) {
+      const line = lines[i].trimStart();
+      if (!line || line.startsWith("//")) continue;
+      if (line.startsWith("&")) {
+        if (inlineVariable.test(line)) continue;
+        if (!variable || !bslDirective.test(line)) return true;
+      } else variable = bslVarStart.test(line);
+    }
+    return false;
+  }
 
   // A routine moves with its annotations. Never detach it from a conditional
   // compilation branch or insert it after executable module initialization.
@@ -32,17 +48,22 @@
       for (let i = start - 1; i >= cursor; i--) {
         const line = lines[i].trimStart();
         if (!line) continue;
-        if (!line.startsWith("&") && !line.startsWith("//")) break;
+        if (line.startsWith("&")) {
+          if (inlineVariable.test(line)) break;
+          if (/(?:Процедура|Функция|Procedure|Function)\s/i.test(bslCodeLine(line))) unsafe();
+        } else if (!line.startsWith("//")) break;
         // Only a directive binds the intervening blank lines to the method.
         if (i === start - 1 || line.startsWith("&")) start = i;
       }
-      if (lines.slice(cursor, start).some((line) => guarded.test(line))) unsafe();
+      if (detached(lines, cursor, start) || lines.slice(cursor, start).some((line) => guarded.test(line)))
+        unsafe();
       while (end < lines.length && !endMethod.test(lines[end])) end++;
       if (end === lines.length) unsafe();
       names.add(key);
       methods.push({ key, text: lines.slice(start, end + 1).join("\n") });
       cursor = insert = end + 1;
     }
+    if (detached(lines, cursor, lines.length)) unsafe();
     if (!methods.length) {
       while (
         insert < lines.length &&

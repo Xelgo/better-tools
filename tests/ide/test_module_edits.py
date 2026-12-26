@@ -9,6 +9,7 @@ class ModuleEdits(Browser):
         with self.session() as page:
             for other in (
                 "&НаКлиенте " + method,
+                "&НаКлиенте Процедура А() КонецПроцедуры\n" + method,
                 "Процедура А()\nКонецПроцедуры\n&AtServer Async Function B()\nEndFunction",
                 "&НаКлиенте\n#Область Методы\n" + method + "\n#КонецОбласти",
                 '&Вместо(\n"Б")\n' + method,

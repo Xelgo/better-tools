@@ -19,29 +19,34 @@ window.moduleEvents = (() => {
     return { line: start + 1, column: 2 };
   }
 
+  function insertionLine(lines) {
+    const ending = (s) => /^\s*(КонецПроцедуры|КонецФункции|EndProcedure|EndFunction)(?:\s|;|$)/i.test(s);
+    const statement = (s) => !/^\s*(?:$|\/\/|#|(?:Перем|Var)\s+.*;)/i.test(s);
+    const first = lines.findIndex(ending);
+    const last = lines.findLastIndex(ending);
+    const body = lines.findIndex((s, i) => i > last && statement(s));
+    let line = last >= 0 ? last + 2 : body < 0 ? lines.length + 1 : body + 1;
+    const stack = [];
+    for (let i = 0; i < lines.length; i++) {
+      if (/^\s*#\s*(?:Если|If)(?=\s|$)/i.test(lines[i])) stack.push(i);
+      if (!/^\s*#\s*(?:КонецЕсли|EndIf)(?=[\s/]|$)/i.test(lines[i])) continue;
+      const start = stack.pop();
+      if (start === undefined) continue;
+      // Keep a common module guard, including its alternative branch.
+      if (last < 0 && start < body && body < i) line = start + 1;
+      if (start < last && last < i && (body > i || (body < 0 && first < start)))
+        line = i + 2;
+    }
+    return line;
+  }
+
   function insertMethod(instance, model, code) {
     const lines = model.getLinesContent();
     const eol = model.getEOL();
     const region = lines.findIndex((s) =>
       /^\s*#\s*(?:Область\s+ОбработчикиСобытий|Region\s+EventHandlers)/i.test(s),
     );
-    let line = region >= 0 ? region + 2 : 0;
-    if (!line) {
-      for (let i = lines.length - 1; i >= 0; i--) {
-        if (
-          /^\s*(КонецПроцедуры|КонецФункции|EndProcedure|EndFunction)(?:\s|;|$)/i.test(lines[i])
-        ) {
-          line = i + 2;
-          break;
-        }
-      }
-    }
-    if (!line) {
-      const firstStatement = lines.findIndex(
-        (s) => !/^(\s*|\s*\/\/.*|\s*#.*|\s*(Перем|Var)\s+.*;.*)$/i.test(s),
-      );
-      line = firstStatement < 0 ? lines.length + 1 : firstStatement + 1;
-    }
+    const line = region >= 0 ? region + 2 : insertionLine(lines);
     const last = lines.length;
     const end = line > last;
     const row = end ? last : line,

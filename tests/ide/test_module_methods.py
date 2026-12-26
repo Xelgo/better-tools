@@ -103,6 +103,9 @@ class ModuleMethods(unittest.TestCase):
             f"#Область Пустая\r\n\r\n{text}\r\n\r\n#КонецОбласти\r\n\r\n// Тело", result
         )
         self.assertEqual(shown(result, lines), text.split("\r\n"))
+        result, lines = change(RAW, "add", "Новая", new)
+        self.assertIn(f"#КонецЕсли\r\n\r\n{text}\r\n\r\n#КонецОбласти", result)
+        self.assertEqual(shown(result, lines), text.split("\r\n"))
         for place, message in (
             (dict(region="ОписаниеПеременных", after="Second"), "одно место"),
             (dict(region="Внутри"), "не найдена"),
