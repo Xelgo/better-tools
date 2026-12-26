@@ -20,18 +20,14 @@ class SubscriptionSources(Browser):
             "EventSubscription", SUBSCRIPTION,
             properties=f"<Source><v8:TypeSet>{SOURCE}</v8:TypeSet></Source><Event>OnWrite</Event><Handler/>"))
 
-    def test_defined_type_and_window_size(self):
+    def open(self, page):
+        page.fill("#filter", SUBSCRIPTION)
+        page.locator("#tree").get_by_text(SUBSCRIPTION, exact=True).first.click()
+        return page.locator('#palette [title="Выбрать источники"]'), page.locator("#metadataDialog")
+
+    def test_event_of_defined_type(self):
         with self.session() as page:
-            page.fill("#filter", SUBSCRIPTION)
-            page.locator("#tree").get_by_text(SUBSCRIPTION, exact=True).first.click()
-            edit = page.locator('#palette [title="Выбрать источники"]')
-            dialog = page.locator("#metadataDialog")
-            for _ in range(3):
-                edit.click()
-                expect(dialog).to_be_visible()
-                self.assertNotIn("adoptedType", dialog.get_attribute("class") or "")
-                page.click("#metadataCancel")
-                expect(dialog).to_be_hidden()
+            edit, dialog = self.open(page)
             edit.click()
             dialog.get_by_role("checkbox", name="ДокументОбъект", exact=True).check()
             page.click("#metadataDone")
@@ -41,6 +37,16 @@ class SubscriptionSources(Browser):
         self.assertIn(SOURCE, text)
         self.assertIn("cfg:DocumentObject", text)
         self.assertIn("<Event>OnWrite</Event>", text)
+
+    def test_window_size(self):
+        with self.session() as page:
+            edit, dialog = self.open(page)
+            for _ in range(3):
+                edit.click()
+                expect(dialog).to_be_visible()
+                self.assertNotIn("adoptedType", dialog.get_attribute("class") or "")
+                page.click("#metadataCancel")
+                expect(dialog).to_be_hidden()
 
 
 if __name__ == "__main__":
