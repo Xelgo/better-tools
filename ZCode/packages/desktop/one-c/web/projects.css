@@ -589,7 +589,7 @@
   }
 }
 
-#moduleSearch, #searchSummary {
+#moduleSearch, #searchSummary, #usageStatus {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -607,29 +607,31 @@
 #searchHistory { width: 7em; }
 #moduleSearch label { display: flex; align-items: center; white-space: nowrap; }
 #moduleSearch button { color: var(--accent); background: var(--active); padding: 5px 10px; }
-#searchSummary { font-size: var(--caption); color: var(--muted); border-bottom: 1px solid var(--line); }
-#searchStale { color: var(--tree-rose); }
-#wsHits { flex: 1; overflow: auto; scrollbar-width: thin; }
-#wsHits details { padding-left: 15px; }
-#wsHits > details { padding-left: 0; }
-#wsHits > details > summary { font-weight: 600; background: var(--sidebg); }
-#wsHits summary {
+#searchSummary, #usageStatus { font-size: var(--caption); color: var(--muted); border-bottom: 1px solid var(--line); }
+#searchStale, #usageStale { color: var(--tree-rose); }
+.searchResults { flex: 1; overflow: auto; scrollbar-width: thin; }
+.searchResults details { padding-left: 15px; }
+.searchResults > details { padding-left: 0; }
+.searchResults > details > summary { font-weight: 600; background: var(--sidebg); }
+.searchResults summary {
   cursor: pointer;
   padding: 3px 8px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-#wsHits summary svg { margin-right: 5px; }
-#wsHits button {
+.searchResults summary svg { margin-right: 5px; }
+.searchResults button {
   width: 100%;
   border-radius: 0;
   padding: 4px 10px;
   color: var(--fg);
   font-family: monospace;
 }
-#wsHits button span { white-space: pre; overflow: hidden; text-overflow: ellipsis; }
-#wsHits small { min-width: 5em; color: var(--muted); text-align: right; }
-#wsHits summary:hover { background: var(--hover); }
-#wsHits button[aria-current] { background: var(--active); box-shadow: inset 3px 0 var(--accent); }
-#wsHits mark { background: var(--color-find-highlight); color: var(--fg); font-weight: bold; }
+.searchResults button span { white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+.searchResults small { min-width: 5em; color: var(--muted); text-align: right; }
+.searchResults summary:hover { background: var(--hover); }
+.searchResults button[aria-current] { background: var(--active); box-shadow: inset 3px 0 var(--accent); }
+.searchResults mark { background: var(--color-find-highlight); color: var(--fg); font-weight: bold; }
+#usageTarget { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#usageList button span:first-of-type { color: var(--muted); flex-shrink: 0; max-width: 55%; }

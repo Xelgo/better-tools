@@ -367,6 +367,10 @@ async function createEditor() {
   syntaxHelp.install(editor);
   queryEditor.install(editor);
   formatEditor.install(editor);
+  editor.addAction({
+    id: "one-c.usages", label: "Найти использования", contextMenuGroupId: "navigation",
+    contextMenuOrder: 1.5, precondition: "editorLangId == bsl", run: () => usageSearch.start(),
+  });
   bslIndents.install(editor);
   codeFolding.install(editor);
   gitBlame.install(editor);

@@ -3,8 +3,9 @@ window.moduleSearch = (() => {
   const panel = $("searchPanel"), form = $("moduleSearch"), query = $("wsQuery");
   const scope = $("searchScope"), history = $("searchHistory"), list = $("wsHits");
   const progress = $("searchProgress"), stop = $("searchStop");
-  const groups = new Map(), recent = [];
-  let request, snapshot, current, git = {};
+  const results = searchResults.create(panel, list, "search", includes);
+  const recent = [];
+  let request, snapshot;
 
   function open(project) {
     if (project) {
@@ -46,31 +47,8 @@ window.moduleSearch = (() => {
   }
 
   function includes(path) {
-    return snapshot && /\.bsl$/i.test(path) && path.startsWith(snapshot.folder) &&
-      snapshot.projects.includes(projects.forPath(path)?.cfg?.path) &&
+    return /\.bsl$/i.test(path) && path.startsWith(snapshot.folder) &&
       (!snapshot.opened || snapshot.opened.includes(path));
-  }
-
-  function drafts() {
-    $("searchDraft").hidden = !tabs.some(t => t.dirty && includes(t.path));
-  }
-
-  function changed(path) {
-    if (includes(path)) $("searchStale").hidden = false;
-  }
-
-  function sync(changes) {
-    const before = git;
-    git = changes.git;
-    if (!snapshot) return;
-    for (const path of changes.paths) changed(path);
-    for (const address of snapshot.projects) {
-      const p = projects.forPath(address);
-      const root = p?.project.gitRoot;
-      // tree_stamps reports HEAD, index and logs/HEAD. Staging alone does not affect the search.
-      const checkout = root && before[root] && git[root] && before[root].split(" ")[0] !== git[root].split(" ")[0];
-      if (changes.reset || changes.roots.includes(p?.workspaceId) || checkout) $("searchStale").hidden = false;
-    }
   }
 
   function remember(body) {
@@ -98,85 +76,11 @@ window.moduleSearch = (() => {
     form.requestSubmit();
   };
 
-  function group(parent, key, label, glyph) {
-    if (!groups.has(key)) {
-      const branch = document.createElement("details"), heading = document.createElement("summary");
-      branch.open = true;
-      branch.dataset.key = key;
-      heading.innerHTML = glyph + esc(label);
-      heading.title = key;
-      branch.append(heading);
-      const next = [...parent.children].find(child => child.dataset.key > key);
-      parent.insertBefore(branch, next || null);
-      groups.set(key, branch);
-    }
-    return groups.get(key);
-  }
-
-  function projectGroup(p) {
-    return group(list, p.workspaceId, p.label, nodeIcon(p.type, "projectIcon"));
-  }
-
   function append(hit) {
-    const path = hit.modulePath;
-    if (!projects.forPath(path)?.cfg) return;
-    let module = groups.get(path);
-    if (!module) {
-      const info = moduleInfo.describe(path), p = info.project;
-      const project = projectGroup(p);
-      const object = group(project, info.object, info.objectName, nodeIcon({ kind: info.kind || "Object" }));
-      module = group(object, path, info.moduleName, nodeIcon("bsl"));
-    }
-    const button = document.createElement("button");
-    const pos = hit.line + ":" + hit.column;
-    button.title = path + " · " + pos;
-    button.innerHTML = "<small>" + pos + "</small><span>" + esc(hit.before.trimStart()) +
-      "<mark>" + esc(hit.match) + "</mark>" + esc(hit.after) + "</span>";
-    button.onclick = () => navigate(button, hit);
-    module.append(button);
+    results.append(hit, "<span>" + esc(hit.before.trimStart()) + "<mark>" + esc(hit.match) +
+      "</mark>" + esc(hit.after) + "</span>");
   }
 
-  async function navigate(button, hit) {
-    current?.removeAttribute("aria-current");
-    current = button;
-    current.setAttribute("aria-current", "true");
-    for (let group = button.parentElement; group !== list; group = group.parentElement) group.open = true;
-    button.scrollIntoView({ block: "nearest" });
-    const path = hit.modulePath;
-    try {
-      const node = await resolveFileNode(path);
-      if (current !== button) return;
-      const project = projects.forPath(path);
-      if (!project?.cfg) return status("Проект отключён", true);
-      const tab = await show(node || { kind: "bsl", label: path, path, workspaceId: project.workspaceId }, "bsl");
-      if (current !== button || !tab || active !== tab) return;
-      if (!tab.ready || tab.revision?.startsWith("missing:")) {
-        changed(path);
-        return status("Не удалось открыть файл модуля. Повторите поиск.", true);
-      }
-      jumpLine(hit.line, hit.column);
-      const range = new monaco.Range(hit.line, hit.column, hit.line, hit.column + hit.match.length);
-      if (tab.model.getValueInRange(range) === hit.match) {
-        editor.setSelection(range);
-        editor.revealRangeInCenter(range);
-      } else if (!tab.dirty) changed(path);
-    } catch (error) {
-      status(error.message, true);
-    }
-  }
-  function move(step) {
-    const buttons = [...list.querySelectorAll("button")];
-    const start = current ? buttons.indexOf(current) : step > 0 ? -1 : 0;
-    buttons.at((start + step) % buttons.length)?.click();
-  }
-  $("searchNext").onclick = () => move(1);
-  $("searchPrevious").onclick = () => move(-1);
-  list.onkeydown = event => {
-    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-    event.preventDefault();
-    const rows = [...list.querySelectorAll("summary, button")].filter(row => row.getClientRects().length);
-    rows[rows.indexOf(event.target) + (event.key === "ArrowDown" ? 1 : -1)]?.focus();
-  };
   $("closeSearch").onclick = () => panelDock.show(panel.id, false);
   stop.onclick = () => request?.abort();
 
@@ -219,11 +123,7 @@ window.moduleSearch = (() => {
     request?.abort();
     const job = new AbortController();
     request = job;
-    current = null;
-    groups.clear();
-    list.replaceChildren();
-    list.scrollTop = 0;
-    $("searchNext").disabled = $("searchPrevious").disabled = $("searchStale").hidden = true;
+    results.reset(snapshot.projects);
     progress.textContent = "Идёт поиск…";
     stop.hidden = false;
     let count = 0;
@@ -231,17 +131,15 @@ window.moduleSearch = (() => {
     function incomplete(p) {
       if (!p) return;
       failed.push(p.label);
-      projectGroup(p).firstElementChild.append(" — Не удалось проверить полностью");
+      results.projectGroup(p).firstElementChild.append(" — Не удалось проверить полностью");
     }
     try {
       remember(snapshot);
-      drafts();
       if (scope.value === "all") for (const p of projects.nodes) if (p.error) incomplete(p);
       await read(snapshot, job.signal, batch => {
         if (batch.failed) incomplete(projects.forPath(batch.failed));
         for (const hit of batch.results) append(hit);
         count += batch.results.length;
-        $("searchNext").disabled = $("searchPrevious").disabled = !count;
         const found = batch.truncated ? "Показаны первые 1000 совпадений" : "Совпадений — " + count;
         progress.textContent = [!batch.done && "Идёт поиск…", found, "Проверено модулей — " + batch.checked,
           batch.unavailable && "Без исходного текста — " + batch.unavailable,
@@ -258,5 +156,6 @@ window.moduleSearch = (() => {
       }
     }
   };
+  const { changed, drafts, sync } = results;
   return { open, changed, drafts, sync };
 })();

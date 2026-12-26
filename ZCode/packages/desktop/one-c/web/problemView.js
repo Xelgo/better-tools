@@ -13,7 +13,7 @@ window.moduleInfo = (() => {
     const kind = cfg ? project.cfg.kind : project.schema.folders[parts[0]];
     const objectName = cfg
       ? kindNames[kind] + "." + project.cfg.label
-      : (project.schema.kinds[kind] || parts[0]) + "." + parts[1];
+      : (project.schema.kinds[kind] || parts[0]) + "." + parts[1].replace(/\.xml$/i, "");
     const stem = parts.at(-1).replace(/\.bsl$/i, "");
     const form = parts.at(-2) === "Form";
     const module = form ? "Модуль формы" : project.schema.moduleLabels[stem] || stem;

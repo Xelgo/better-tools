@@ -309,6 +309,7 @@ function reveal() {
 const tabBar=window.createTabBar(closeOwners);
 function drawTabs(){
   tabBar.draw();
+  usageSearch.drafts();
   moduleSearch.drafts();
 }
 function closeOwners(owners, next, reopening = false){

@@ -109,7 +109,7 @@ export async function listProjects(api) {
 async function moduleDocument(api, prefix, path) {
   const known = (await api("modules", prefix + "Configuration.xml")).includes(path);
   const doc = await api("document", prefix + path);
-  if (!known && (!doc.missing || !doc.support)) throw Error("Модуль недоступен");
+  if (!known && !doc.missing) throw Error("Модуль недоступен");
   return doc;
 }
 
@@ -122,12 +122,12 @@ export async function listModules(api, { projectName, nameFilter, limit, offset 
 
 export async function readModule(api, { projectName, modulePath, startLine, endLine }) {
   const { prefix, kind } = await findProject(api, projectName);
-  const { text, revision } = await moduleDocument(api, prefix, modulePath);
+  const { text, revision, support } = await moduleDocument(api, prefix, modulePath);
   const source = text
     .split(/\r?\n/)
     .slice(startLine - 1, endLine)
     .join("\n");
-  return { modulePath, project: kind, revision, source };
+  return { modulePath, project: kind, revision, source, ...(!support && { readOnly: true }) };
 }
 
 async function save(api, { projectName, modulePath, revision }, change) {
