@@ -28,5 +28,14 @@ window.ideClipboard = (() => {
     return JSON.parse(await blob.text());
   }
 
-  return {copy, read};
+  function clipboardError(error) {
+    if (error.name === "NotAllowedError")
+      throw Error("В настройках браузера разрешите сайту доступ к буферу обмена.");
+    throw error;
+  }
+
+  return {
+    copy: (mime, snapshot) => copy(mime, snapshot).catch(clipboardError),
+    read: (mime, message) => read(mime, message).catch(clipboardError),
+  };
 })();
