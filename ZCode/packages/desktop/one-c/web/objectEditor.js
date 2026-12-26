@@ -299,6 +299,15 @@ function objectMain(t, parent) {
   fields(left, tr("Прочее"), "DataLockFields DataLockControlMode FullTextSearch DataHistory UpdateDataHistoryImmediatelyAfterWrite ExecuteAfterWriteDataHistoryVersionProcessing IncludeHelpInContents");
   const help = t.n.children?.find(n => n.kind === "xml" && n.label === "Справка");
   if (help) objectLink(left, tr("Справочная информация"), tr("Открыть"), () => choose(help), "book-open");
+  if (t.n.kind === "ExternalReport") {
+    const main = t.doc.nodes[0].props.find(p => p.key === "MainDataCompositionSchema")?.value?.split(".").at(-1);
+    const templates = t.n.children?.find(n => n.type === "Template")?.children || [];
+    const schema = main && templates.find(n => n.label === main);
+    const group = objectGroup(right, tr("Основная схема компоновки данных"));
+    if (schema) objectLink(group, schema.label, tr("Открыть"), () => choose(schema), schema);
+    else if (main) objectNote(group, main);
+    else objectLink(group, tr("Создать схему…"), "", () => metadataTools.addMainSchema(t), "plus").disabled = !t.support;
+  }
   if (t.n.kind === "Catalog" || t.n.kind === "ChartOfCharacteristicTypes") {
     fields(right, tr("Код и наименование"), "CodeType CodeLength CodeAllowedLength CodeSeries DescriptionLength Autonumbering CheckUnique");
     fields(right, tr("Иерархия"), "Hierarchical HierarchyType LimitLevelCount LevelCount FoldersOnTop Owners SubordinationUse");

@@ -314,7 +314,10 @@ def catalog(dump):
         kinds=creatable_kinds(version),
         xmlVersion=version,
         conversionTargets=[v for v in VERSIONS if v != version] if convertible else [],
-        templateTypes={k: tr(v) for k, v in templates.TYPES.items() if not dump.external or k == "SpreadsheetDocument"},
+        templateTypes=({k: tr(v) for k, v in templates.TYPES.items()} if not dump.external else
+                       {"SpreadsheetDocument": tr(templates.TYPES["SpreadsheetDocument"]),
+                        **({"DataCompositionSchema": tr("Основная схема компоновки данных")}
+                           if cfg.tag == "ExternalReport" else {})}),
         templateFiles=templates.FILES,
         subsystemKinds=[dict(kind=k, label=tr(LABELS[k]), general=k in GENERAL) for k in SUBSYSTEM_KINDS],
         folders={plural(kind): kind for kind in KINDS},
