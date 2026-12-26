@@ -106,6 +106,6 @@ def publish(dump, rel, raw, updated, changes, support, resources=()):
             raise project_writes.Changed("Правила поддержки или исходники изменены на диске.")
 
     verify(None)
-    project_writes.commit(writes, uuid4().hex, source=dump.root, parent=rel, held=True,
+    project_writes.commit(writes, uuid4().hex, source=dump.root, held=True,
                           title="Изменение подсистем объекта", guard=(verify, verify))
     return affected
