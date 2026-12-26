@@ -418,7 +418,7 @@ window.debugTools = (() => {
   }
 
   function sendPoints() {
-    if (!state.session || !ready) return;
+    if (!state.session || !ready || tracker.hasUnread()) return;
     const wire = tracker.wire(),
       text = JSON.stringify(wire);
     if (text === sent) return;
@@ -522,7 +522,9 @@ window.debugTools = (() => {
     if (added) points.push(added);
     else if (!condition) tracker.remove(old);
     pointsChanged();
-    if (state.session && added && !tracker.baseLine(added))
+    if (added && projects.forPath(path)?.project.kind === "external")
+      status("Отладчик пока не останавливается во внешних обработках и отчётах", true);
+    else if (state.session && added && !tracker.baseLine(added))
       status("Этой строки ещё нет в базе. Точка сработает после обновления базы и нового запуска отладки.", true);
     if (condition) {
       panel("points");
@@ -830,7 +832,7 @@ window.debugTools = (() => {
   return {
     init, launchDialog, quickOptions, started, startOrContinue, editorCommand, moduleReady, basesUpdated,
     attach: tracker.attach, saved: tracker.saved, replaced: tracker.replaced, sourcesChanged: tracker.sourcesChanged,
-    syncPoints, pointsSeen: () => seen ?? "",
+    syncPoints, pointsSeen: () => seen ?? "", flushed: () => saving,
     connected: () => !!state.session,
     editorFocused: () => active?.mode === "bsl" && editor.hasTextFocus(),
   };
