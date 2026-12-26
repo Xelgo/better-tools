@@ -476,6 +476,17 @@
             <div class="problemColumns"><span>Описание</span><span>Положение</span><span>Код проверки</span></div>
             <div id="problemList"></div>
           </div>
+          <div id="usages" class="wsColumn" role="region" aria-label="Использования" hidden>
+            <div class="problemTools">
+              <strong>Использования</strong>
+              <span id="usageTarget" class="fill"></span>
+              <button id="usageStop" hidden>Остановить</button>
+              <button id="usageRepeat" disabled>Повторить</button>
+              <button id="usageClose" title="Закрыть" data-icon="x"></button>
+            </div>
+            <div id="usageStatus" role="status">Выберите метод или объект и нажмите "Найти использования".</div>
+            <div id="usageList"></div>
+          </div>
           <div id="wsPanel" class="wsColumn" hidden>
             <div class="wsBar"><strong>Приложения</strong><span id="wsOwner"></span>
               <div class="fill"></div>
@@ -1291,6 +1302,7 @@
     <script src="serverCalls.js"></script>
     <script src="problemRules.js"></script>
     <script src="subsystemFilter.js"></script>
+    <script src="usages.js"></script>
     <script src="problemView.js"></script>
     <script src="diagnostics.js"></script>
     <script src="oneCColors.js"></script>

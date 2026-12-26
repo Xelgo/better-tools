@@ -470,6 +470,35 @@ class Usages(unittest.TestCase):
         found = self.find(modulePath=path, method="Удаленный")
         self.assertFalse(found["declared"])
 
+    def test_ide_addresses_and_scope(self):
+        projects = {p["label"]: p["id"] for p in self.workspace.state["projects"]}
+        other, extension = projects["Чужой"], projects["Доработка"]
+        rows = self.find(projectId=other, **TARGETS["goods"])["results"]
+        self.assertEqual([(r["path"], r["column"]) for r in rows],
+                         [(f"@{other}/CommonModules/Другой/Ext/Module.bsl", len("Справочники.") + 1)])
+        rows = self.find(projectId=extension, **TARGETS["goods"])["results"]
+        self.assertTrue(any(r["path"].startswith(f"@{extension}/") for r in rows))
+        self.assertTrue(any(r["path"].startswith("Documents/") for r in rows))
+        self.assertFalse(any(r["path"].startswith(f"@{other}/") for r in rows))
+        module = TARGETS["common"]["modulePath"]
+        path = self.base / "Доработка" / module
+        path.write_text("Процедура ТолькоЗдесь()\nКонецПроцедуры\nТолькоЗдесь();", encoding="utf-8-sig")
+        (self.base / "Основная/CommonModules/Другой/Ext/Module.bsl").write_text(
+            "Общий.ТолькоЗдесь();", encoding="utf-8-sig")
+        rows = self.find(projectId=extension, modulePath=module, method="ТолькоЗдесь")["results"]
+        self.assertEqual([r["path"] for r in rows], [f"@{extension}/{module}"])
+
+    def test_nested_project_and_service_data(self):
+        root = self.base / "Основная"
+        for directory in (root / "Другая", root / ".metadata/BetterTools"):
+            directory.mkdir(parents=True, exist_ok=True)
+            (directory / "Configuration.xml").write_text(MAIN["Configuration.xml"], encoding="utf-8-sig")
+            (directory / "Test.bsl").write_text("Справочники.Товары.Найти(1)", encoding="utf-8-sig")
+        self.workspace.change(dict(op="project", revision=self.workspace.state["revision"], kind="configuration",
+                                   label="Другая", path=str(root / "Другая")))
+        found = self.find(projectId="main", limit=1000, **TARGETS["goods"])
+        self.assertFalse(any("Test.bsl" in row["path"] for row in found["results"]))
+
     def test_pages(self):
         full = self.find(limit=1000, **TARGETS["common"])
         key, offset, rows = str(uuid4()), 0, []

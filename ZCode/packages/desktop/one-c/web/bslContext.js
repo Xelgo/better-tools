@@ -258,22 +258,53 @@ window.bslContext = (() => {
       return {uri:model.uri,range:new monaco.Range(lineNumber,column,lineNumber,column+hit[2].length)};
     }
   }
+  function variableAt(model, line, name) {
+    const {moduleScope, routines} = bslOutline(model);
+    const local = routines.find(scope => scope.line <= line && line < scope.end);
+    const outer = moduleScope.variables.get(name);
+    return local?.variables.get(name) || (local && outer?.kind === "Присваивание" ? undefined : outer);
+  }
+  async function metadataAt(tab, chain, literal) {
+    const [first, name, ...fields] = chain;
+    if (!name && !literal) return group("CommonModule", tab.n).find(n => key(n.label) === first);
+    const collection = Object.keys(bslCollections).find(c => key(c) === first);
+    const type = literal ? Object.keys(queryModel.types).find(k =>
+      [key(k), key(queryModel.types[k])].includes(first.replace(/(?:ссылка|объект|менеджер|ref|object|manager)$/, "")))
+      : bslCollections[collection];
+    let obj = type && group(type, tab.n).find(n => key(n.label) === name);
+    if (!literal && ["объект", "object", "этотобъект", "thisobject"].includes(first)) {
+      obj = pathOf(tab.n).find(n => n.top);
+      fields.unshift(name);
+    }
+    if (!obj || !fields.length) return obj;
+    for (const source of [obj, originalObject(obj)]) {
+      if (!source) continue;
+      await expandMetadata(source);
+      const field = fields.reduce((node, id) => children(node).find(n => key(n.label) === id), source);
+      if (field) return field;
+    }
+  }
   async function definition(model,pos,token) {
     const word=model.getWordAtPosition(pos);
     if (!word) return [];
-    const before=model.getLineContent(pos.lineNumber).slice(0,word.startColumn-1);
-    if (!bslCodePrefix(before)) return [];
+    const line=model.getLineContent(pos.lineNumber);
+    const before=line.slice(0,word.startColumn-1);
+    const literal=!bslCodePrefix(before);
+    if (literal && (before.replace(/"[^"]*"/g, "").includes("//") ||
+        bslLiteral.capture(model,monaco.Range.fromPositions(pos)).mode !== "literal")) return [];
     const member = before.trimEnd().endsWith(".");
-    if (!member) {
+    if (!literal && !member) {
       const local = localDefinitions(model,word.word);
       if (local.length) return local;
     }
     const chain=receiver(before);
     const tab=models.get(model);
-    if (chain.length===1 && (["этотобъект","thisobject"].includes(chain[0]) ||
+    const call = /^\s*\(/.test(line.slice(word.endColumn-1));
+    if (!literal && call && chain.length===1 && (["этотобъект","thisobject"].includes(chain[0]) ||
         (tab?.formTab && ["этаформа","thisform"].includes(chain[0]))))
       return localDefinitions(model,word.word);
-    const owner=methodOwner(chain,tab?.n);
+    const shadow = !literal && variableAt(model, pos.lineNumber, chain[0] || key(word.word));
+    const owner=!literal && !shadow && methodOwner(chain,tab?.n);
     const version=model.getVersionId();
     const project=tab && projects.forPath(tab.path);
     const server=tab && serverFor(tab.path);
@@ -281,7 +312,22 @@ window.bslContext = (() => {
       (tab && (projects.forPath(tab.path)!==project || server!==serverFor(tab.path))) ||
       model.isDisposed() || model.getVersionId()!==version;
     try {
+      if (tab && !shadow && (!member || chain.length) && (!call || literal)) {
+        const node = await metadataAt(tab, [...chain, key(word.word)], literal);
+        if (stale()) return [];
+        if (node) {
+          clearPreview();
+          const target = monaco.editor.createModel(pathOf(node).filter(n => n.top || n.owner)
+            .map(n => n.label).join("."), "plaintext");
+          preview = {node, model:target};
+          return [{uri:target.uri, range:target.getFullModelRange()}];
+        }
+      }
+      if (literal) return [];
+      if (!member && shadow && group("CommonModule",tab?.n).some(n => key(n.label) === key(word.word)))
+        return [{uri:model.uri, range:new monaco.Range(shadow.line,shadow.column,shadow.line,shadow.column+shadow.name.length)}];
       if (!owner) {
+        if (token.usages) return [];
         const variable = member ? chain[0] : key(word.word);
         const expression = variable && chain.length <= 1 &&
           lastAssignment(model, pos.lineNumber, before, variable);
@@ -315,9 +361,28 @@ window.bslContext = (() => {
       return [];
     }
   }
+  async function usageTarget() {
+    const model = editor.getModel(), pos = editor.getPosition();
+    const [place] = await definition(model, pos, {usages:true});
+    if (!place || editor.getModel() !== model) return;
+    const target = monaco.editor.getModel(place.uri);
+    if (!target) return;
+    if (target === preview?.model && preview.node) return preview.node;
+    const module = target === preview?.model ? preview.module : models.get(target)?.n;
+    const method = module && model.getWordAtPosition(pos)?.word;
+    if (method && (target !== model || localDefinitions(model,method).length)) return {module,method};
+  }
   async function openDefinition(source,uri,selection) {
     const target=monaco.editor.getModel(uri);
     if (source!==editor || !target || target===source.getModel() || !selection) return false;
+    if (target === preview?.model && preview.node) {
+      const node = preview.node;
+      const owner = node.owner ? pathOf(node).find(n => n.path === node.owner) : node;
+      locate(node);
+      await show(owner, "object", false, node.ref);
+      reveal();
+      return true;
+    }
     if (target === preview?.model && preview.help) {
       await syntaxHelp.open(preview.help.text, preview.help.version, preview.help.kind);
       return true;
@@ -628,5 +693,5 @@ window.bslContext = (() => {
       signatures:answer.signatures.map(s=>({label:s.label,documentation:markup(s.documentation),
         parameters:(s.parameters||[]).map(p=>({label:p.label,documentation:markup(p.documentation)}))}))}};
   }
-  return {get installing() { return installing; },details,actionLabel,attach,attachExpression,complete,hover,signature,group,children,standard,expandMetadata,exportsOf,definition,openDefinition,clearPreview,rpc,resetProject,ensureStarted,showServer,engineName};
+  return {get installing() { return installing; },details,actionLabel,attach,attachExpression,complete,hover,signature,group,children,standard,expandMetadata,exportsOf,definition,usageTarget,openDefinition,clearPreview,rpc,resetProject,ensureStarted,showServer,engineName};
 })();

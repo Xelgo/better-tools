@@ -7,6 +7,47 @@
   border-top: 1px solid var(--line);
   font-size: var(--control);
 }
+#usageTarget, #usageList span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+#usageStatus, #usageList summary {
+  padding: 5px 10px;
+  color: var(--muted);
+}
+#usageList {
+  overflow: auto;
+  scrollbar-width: thin;
+}
+#usageList summary {
+  cursor: pointer;
+  color: var(--accent);
+  background: var(--sidebg);
+  font-weight: 600;
+}
+#usageList button {
+  display: grid;
+  width: 100%;
+  min-width: 660px;
+  grid-template-columns: 28% 16% 5em 15% 1fr;
+  text-align: left;
+  padding: 4px 10px;
+  gap: 8px;
+}
+#usageList button.current, #usageList button:focus-visible {
+  background: var(--active);
+}
+#usageList span:nth-child(3) {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+#usageList span:nth-child(4) {
+  color: var(--muted);
+}
+#usageList span:last-child {
+  font-family: monospace;
+}
 #toggleProblems {
   height: 100%;
   gap: 5px;

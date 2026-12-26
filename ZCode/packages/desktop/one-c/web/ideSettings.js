@@ -33,7 +33,7 @@ window.ideSettings = (() => {
   ];
   const inTree = id => id.startsWith("tree");
   const folding = id => ["fold", "unfold", "foldAll", "unfoldAll"].includes(id);
-  const editorOnly = id => id === "point" || id === "watch" || folding(id);
+  const editorOnly = id => id === "point" || id === "watch" || id === "definition" || folding(id);
   const overlaps = (id, other) => !(inTree(id) && editorOnly(other) || inTree(other) && editorOnly(id));
   // Minus and plus are stored as KeyboardEvent.code: the main row and the numeric pad are different keys.
   const signs = { Minus: ["-", "-"], Equal: ["+", "="], NumpadSubtract: ["Num -", "numsub"], NumpadAdd: ["Num +", "numadd"] };
@@ -53,6 +53,8 @@ window.ideSettings = (() => {
     ["dbgOut", "Шаг из", "Shift+F11"],
     ["point", "Установить или снять точку останова", "F9"],
     ["watch", "Добавить выражение в табло", "Shift+F9"],
+    ["definition", "Перейти к определению в модуле", "F12"],
+    ["findUsages", "Найти использования", "Shift+F12"],
     ["fold", "Свернуть блок под курсором", ""],
     ["unfold", "Развернуть блок под курсором", ""],
     ["foldAll", "Свернуть всё в модуле", "Ctrl+NumpadSubtract"],
@@ -143,11 +145,20 @@ window.ideSettings = (() => {
         bindings[id] === defaults[id] && key === defaults[id].replace("Ctrl+", "Meta+")) ||
       // A browser on Windows and Linux keeps Ctrl+T for its tabs, so the previous default still works.
       commands.find(([id]) => id === "locate" && bindings[id] === defaults[id] && key === "Ctrl+Alt+T");
-    if (!command) return;
+    const module = active?.mode === "bsl" && editor?.hasTextFocus();
+    if (!command) {
+      // Do not let Monaco run the old shortcut after the user has cleared or changed it.
+      if (module && (key === "F12" || key === "Shift+F12")) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+      return;
+    }
     const [id] = command;
-    if (editorOnly(id) && !(folding(id) ? editor?.hasTextFocus() : debugTools.editorFocused())) return;
+    if ((id === "definition" || id === "findUsages" && !navigator) && !module) return;
+    if (editorOnly(id) && id !== "definition" && !(folding(id) ? editor?.hasTextFocus() : debugTools.editorFocused())) return;
     altUsed = e.altKey;
-    if (inTree(id)) {
+    if (inTree(id) || navigator && id === "findUsages") {
       if (!e.repeat) window.runTreeCommand(id);
       e.preventDefault();
       e.stopPropagation();
@@ -162,6 +173,8 @@ window.ideSettings = (() => {
   function run(id) {
     const button = commands.find(([other]) => other === id)?.[3];
     if (id === "debug") debugTools.startOrContinue();
+    else if (id === "definition") editor.getAction("editor.action.revealDefinition").run();
+    else if (id === "findUsages") usageSearch.start();
     else if (id === "update") projects.updateDefault();
     else if (id === "codeBack" || id === "codeForward") codeHistory.go(id === "codeBack" ? -1 : 1);
     else if (id === "searchTree") {

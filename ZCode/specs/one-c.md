@@ -753,7 +753,11 @@ For borrowed objects, resolve exported manager and common module methods first i
 
 Verify F12 and Ctrl+click from an unsaved form module with an omitted manager module, a partially extended common module, and a local export shadowing an inherited one.
 
-In the desktop editor, Ctrl over a resolved procedure or function call underlines its name and shows a hand pointer. Releasing Ctrl removes the link. Ctrl+click and F12 go to the declaration, including from another definition. Resolve local names and explicit self references in the current draft. For common modules and metadata managers, resolve exported methods in the named module using the same metadata as completion. Never fall back to an unrelated local method for an unknown receiver. Ignore strings and comments.
+In the desktop editor, Ctrl over a resolved procedure or function call underlines its name and shows a hand pointer. Releasing Ctrl removes the link. Ctrl+click and F12 go to the declaration, including from another definition. Resolve local names and explicit self references in the current draft. For common modules and metadata managers, resolve exported methods in the named module using the same metadata as completion. Never fall back to an unrelated local method for an unknown receiver. Ignore strings and comments for method calls.
+
+F12 and Ctrl+click (Cmd+click on macOS) on metadata names open the object card and reveal the node in the navigator. Resolve manager collections, common modules, query tables and quoted types. Select a trailing attribute or enum value in the card. Respect local variables, parameters and the module's project context.
+
+Shift+F12 and "Найти использования" in the editor and navigator use /api/usages. Methods, objects, attributes and forms share the same cancellable scan of the selected configuration and linked projects. The "Использования" panel groups saved locations by code, queries, forms, metadata and rights. Show progress, unread files and truncation. Click or Enter opens the source without closing the list. Repeat starts a fresh search. Both function keys are configurable.
 
     hover → Monaco definition provider → current draft or local reader → link only
     click / F12 → same provider → activate existing or new tab → reveal declaration
