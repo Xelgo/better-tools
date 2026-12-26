@@ -5,6 +5,7 @@ import re
 from collections import defaultdict
 from hashlib import sha256
 from pathlib import Path
+from xml.etree.ElementTree import ParseError
 from xml.sax.saxutils import escape
 
 from metadata import LABELS, object_path, xml
@@ -100,10 +101,11 @@ def fields(dump, rel):
             if el.tag == "Subsystem":
                 nested = path[:-4] + "/" + object_path("Subsystem", title)
                 try:
-                    child = xml(dump.path(nested))[0]
-                except FileNotFoundError:
+                    child = xml(dump.path(nested)).find("Subsystem")
+                except (FileNotFoundError, ParseError, LookupError, ValueError):
                     continue
-                collect(child, key, nested)
+                if child is not None and child.findtext("Properties/Name") == title:
+                    collect(child, key, nested)
             else:
                 collect(el, key, path)
 

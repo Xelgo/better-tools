@@ -95,7 +95,8 @@ class Cards(unittest.TestCase):
         role = self.role("<Subsystem>Учёт</Subsystem>")
         path = "Subsystems/Учёт.xml"
         write(self.root, path, descriptor("Subsystem", "Учёт",
-              "<Subsystem>НетФайла</Subsystem><Subsystem>Склад</Subsystem>"))
+              "<Subsystem>НетФайла</Subsystem><Subsystem>Сбой</Subsystem><Subsystem>Склад</Subsystem>"))
+        write(self.root, "Subsystems/Учёт/Subsystems/Сбой.xml", "<MetaDataObject>")
         child = "Subsystems/Учёт/Subsystems/Склад"
         write(self.root, child + ".xml", descriptor("Subsystem", "Склад", "<Subsystem>Приёмка</Subsystem>"))
         write(self.root, child + "/Subsystems/Приёмка.xml", descriptor("Subsystem", "Приёмка"))
