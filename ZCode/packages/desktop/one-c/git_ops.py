@@ -121,7 +121,7 @@ class Operations:
                     and not self.git("rev-list", "-1", "--merges", replay, "--")):
                 return ""
             paths = self.paths("diff", self.head, target)
-            paths.extend(self.paths("log", "--format=", "--no-show-signature", replay))
+            paths.extend(self.paths("log", "--diff-filter=d", "--format=", "--no-show-signature", replay))
         else:
             paths = self.paths("diff", self.head, target)
         return self.overwrite_reason(paths, target=target)
@@ -148,7 +148,8 @@ class Operations:
         scope = ()
         if not ignore_case and sum(len(p) + 3 for p in changed) < 8000:
             folders = {self.top / parent for p in changed for parent in ancestors(p)}
-            if all(not folder.is_symlink() and folder.is_dir() for folder in folders):
+            # Git does not look for a path inside a nested repository.
+            if all(not folder.is_symlink() and folder.is_dir() and not (folder / ".git").exists() for folder in folders):
                 scope = changed
         others = self.listing("ls-files", "--others", "-z", "--", *scope)
         if others:

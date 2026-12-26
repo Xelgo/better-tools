@@ -232,6 +232,7 @@ class Operations(Repository):
             self.call("pull", remote="origin", branch="topic")
         self.assertEqual(git(self.repo, "rev-parse", "FETCH_HEAD"), self.base)
         self.assertEqual(git(self.repo, "rev-parse", "HEAD"), self.base)
+        self.assertEqual(git(self.repo, "for-each-ref", "refs/worktree"), "")
         self.assertEqual(self.file.read_bytes(), b"keep")
         git(self.repo, "pull", "--ff-only", "origin", "topic")
         self.assertEqual(self.file.read_bytes(), b"topic")
@@ -254,6 +255,7 @@ class Operations(Repository):
             self.call("pull", remote="origin", branch="topic")
         self.assertEqual(git(self.repo, "rev-parse", "FETCH_HEAD"), self.base)
         self.assertEqual(git(self.repo, "rev-parse", "HEAD"), other)
+        self.assertEqual(git(self.repo, "for-each-ref", "refs/worktree"), "")
         self.assertEqual(self.file.read_text(), "topic\n")
         git(self.repo, "switch", "-qc", "control", self.base)
         git(self.repo, "pull", "--ff-only", "origin", "topic")
@@ -299,12 +301,30 @@ class Operations(Repository):
         self.untrack_note()
         git(self.repo, "switch", "-q", "main")
         self.untrack_note()
-        git(self.repo, "switch", "-qc", "control")
-        git(self.repo, "merge", "--no-edit", "topic")
-        self.assertEqual(self.file.read_bytes(), b"keep")
+        for op, args in (("merge", ("--no-edit",)), ("rebase", ())):
+            with self.subTest(op=op):
+                git(self.repo, "switch", "-qC", "control", "main")
+                git(self.repo, op, *args, "topic")
+                self.assertEqual(self.file.read_bytes(), b"keep")
+                git(self.repo, "switch", "-qC", "checked", "main")
+                self.call(op, ref="topic")
+                self.assertEqual(self.file.read_bytes(), b"keep")
+
+    def test_ignored_folder_with_its_own_repository(self):
+        git(self.repo, "switch", "-qc", "topic")
+        write(self.root, "build/x", "topic")
+        self.commit("Файл в папке")
         git(self.repo, "switch", "-q", "main")
-        self.call("merge", ref="topic")
-        self.assertEqual(self.file.read_bytes(), b"keep")
+        (self.repo / ".git/info/exclude").write_text("build/\n")
+        write(self.root, "build/x", "keep")
+        git(self.root / "build", "init", "-q")
+        git(self.repo, "config", "core.ignorecase", "false")
+        for op in ("merge", "rebase"):
+            with self.assertRaisesRegex(ValueError, "cf/build"):
+                self.call(op, ref="topic")
+        with self.assertRaisesRegex(ValueError, "cf/build"):
+            self.action("switch", ref="refs/heads/topic")
+        self.assertEqual((self.root / "build/x").read_text(encoding="utf-8-sig"), "keep")
 
     def test_rebase_checks_file_only_in_intermediate_commit(self):
         git(self.repo, "switch", "-qc", "topic")

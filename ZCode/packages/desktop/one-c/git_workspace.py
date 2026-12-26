@@ -586,8 +586,11 @@ def _execute(workspace, body, project, root, gone):
             branch = name_arg(body["branch"])
             git("check-ref-format", "--branch", branch)
             ref = "refs/worktree/pull"
-            git("fetch", "--no-write-fetch-head", remote, f"+refs/heads/{branch}:{ref}")
-            git("merge", "--ff-only", checked_target(ref))
+            try:
+                git("fetch", "--no-write-fetch-head", remote, f"+refs/heads/{branch}:{ref}")
+                git("merge", "--ff-only", checked_target(ref))
+            finally:
+                git("update-ref", "-d", ref)
     elif op == "reset":
         git("reset", "--mixed", revision(body["ref"]))
     elif op == "merge":
