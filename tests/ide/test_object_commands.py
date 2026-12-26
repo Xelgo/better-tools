@@ -69,9 +69,9 @@ class ObjectCommands(Browser):
             source = page.locator("#helpSource")
             source.fill("Черновик")
             pending = []
-            page.route("**/api/save", pending.append)
-            with page.expect_request("**/api/save"):
-                page.keyboard.press("ControlOrMeta+s")
+            page.route("**/api/save", lambda route: pending.append(route))
+            page.keyboard.press("ControlOrMeta+s")
+            expect(page.locator("#wsForm")).to_have_js_property("inert", True)
             page.keyboard.press("Escape")
             pending[0].fulfill(status=409, json={"error": "Файл изменился на диске"})
             error = page.locator("#wsError")
