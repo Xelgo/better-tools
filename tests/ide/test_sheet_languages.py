@@ -161,3 +161,15 @@ class SheetLanguages(McpArea):
                 raw = (self.folder / name / "Templates/Печать/Ext/Template.xml").read_bytes()
                 self.check_language(raw)
                 self.assertEqual(xml(raw).findtext(".//tl/item/lang"), "en")
+
+        # The same objects must still accept the MCP operations after the wizard saved a sheet.
+        for kind, name in (("ExternalReport", "Продажи"), ("ExternalDataProcessor", "Обмен")):
+            form = self.ask("create_metadata", name, fqn=f"{kind}.{name}.Form.Карточка")
+            self.assertNotIn("error", form)
+            self.assertTrue((self.folder / name / "Forms/Карточка/Ext/Form.xml").is_file())
+        schema = "ExternalReport.Продажи.Template.Схема"
+        result = self.ask("create_external_report_dcs", "Продажи", fqn=schema)
+        self.assertNotIn("error", result)
+        report = xml(self.folder / "Продажи.xml")[0]
+        self.assertEqual(report.findtext("Properties/MainDataCompositionSchema"), schema)
+        self.assertEqual([item.text for item in report.findall("ChildObjects/Template")], ["Печать", "Схема"])
