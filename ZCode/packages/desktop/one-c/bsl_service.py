@@ -53,7 +53,7 @@ def analyzer_environment():
     return env
 
 
-def _candidates(root, locked, forms, tick=None):
+def _candidates(root, locked, forms, tick=None, descend=None):
     # The native inventory returns the complete list. The panel needs the first file immediately.
     if core and not tick:
         yield from core.modules(root, set(EXCLUDED_DIRS), locked, forms)
@@ -62,20 +62,28 @@ def _candidates(root, locked, forms, tick=None):
     while folders:
         if tick:
             tick()
-        with os.scandir(folders.pop()) as entries:
-            for entry in entries:
-                # Do not follow symlinks or Windows directory junctions.
-                if entry.is_symlink() or (os.name == 'nt' and
-                        entry.stat(follow_symlinks=False).st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT):
-                    continue
-                if entry.is_dir(follow_symlinks=False):
-                    if entry.name.lower() not in EXCLUDED_DIRS and entry.path not in locked:
-                        folders.append(entry.path)
-                elif (entry.name.lower().endswith('.bsl') or (forms and entry.name == 'Form.xml')) and entry.is_file():
-                    yield entry.path
+        folder = folders.pop()
+        try:
+            with os.scandir(folder) as entries:
+                for entry in entries:
+                    # Do not follow symlinks or Windows directory junctions.
+                    if entry.is_symlink() or (os.name == 'nt' and
+                            entry.stat(follow_symlinks=False).st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+                        continue
+                    name = entry.name.lower()
+                    if entry.is_dir(follow_symlinks=False):
+                        if name not in EXCLUDED_DIRS and entry.path not in locked and (not descend or descend(entry.path)):
+                            folders.append(entry.path)
+                    elif (name.endswith('.bsl') or (forms and entry.name == 'Form.xml')
+                          or (tick and name.endswith('module.bin'))) and entry.is_file():
+                        yield entry.path
+        except OSError:
+            if not tick or folder == root:
+                raise
+            tick(skipped=True)
 
 
-def project_files(dump, *, include_form_slots=False, skip=(), tick=None):
+def project_files(dump, *, include_form_slots=False, skip=()):
     support = dump.support
     if support.locked or support.error:
         return
@@ -83,7 +91,7 @@ def project_files(dump, *, include_form_slots=False, skip=(), tick=None):
     if not root.is_dir() or root.resolve() != root:
         return
     locked = support.locked_folders(root) | set(skip)
-    for candidate in _candidates(root, locked, include_form_slots and not dump.external, tick):
+    for candidate in _candidates(root, locked, include_form_slots and not dump.external):
         module = Path(candidate).relative_to(dump.root)
         if module.name == "Form.xml":
             # 空的表单模块在平台导出中没有文件。只给模块列表补上可写槽位，搜索仍读取实际文件。
@@ -97,6 +105,34 @@ def project_files(dump, *, include_form_slots=False, skip=(), tick=None):
                 continue
         rel = module.as_posix()
         if dump.permission(rel, support=support)[0]:
+            yield rel
+
+
+def _panel_files(dump, skip, panel, scope, folder, opened):
+    # Narrow the walk without trusting paths from the browser or bypassing directory exclusions.
+    root = dump.source_root
+    if not root.is_dir() or root.resolve() != root:
+        raise ValueError("Каталог проекта недоступен")
+
+    def descend(path):
+        prefix = scope + Path(path).relative_to(dump.root).as_posix() + "/"
+        if opened is not None:
+            return any(p.startswith(prefix) for p in opened)
+        return prefix.startswith(folder) or folder.startswith(prefix)
+
+    restrict = descend if folder or opened is not None else None
+    for candidate in _candidates(root, set(skip), False, panel, restrict):
+        panel()
+        module = Path(candidate).relative_to(dump.root)
+        binary = module.suffix.lower() == ".bin"
+        rel = (module.with_suffix(".bsl") if binary else module).as_posix()
+        path = scope + rel
+        if not path.startswith(folder) or opened is not None and path not in opened:
+            continue
+        if binary:
+            if "Ext" in module.parts and not (dump.root / rel).is_file():
+                panel(unavailable=True)
+        else:
             yield rel
 
 
@@ -125,18 +161,19 @@ def search_code(dump, query, case_sensitive, limit, skip=(), *, panel=None, scop
     normalize = (lambda s: s) if case_sensitive else str.casefold
     needle = normalize(query)
     literal = re.escape(needle)
-    pattern = re.compile(r"(?<!\w)" + literal + r"(?!\w)" if whole_word else literal)
+    if whole_word:
+        if re.match(r"\w", query[0]):
+            literal = r"(?<!\w)" + literal
+        if re.match(r"\w", query[-1]):
+            literal += r"(?!\w)"
+    pattern = re.compile(literal)
     matches = []
-    files = project_files(dump, skip=skip, tick=panel)
-    for rel in files if panel else sorted(files):
+    files = _panel_files(dump, skip, panel, scope, folder, opened) if panel else sorted(project_files(dump, skip=skip))
+    for rel in files:
         path = scope + rel
-        if panel:
-            panel()
-            if not path.startswith(folder) or opened is not None and path not in opened:
-                continue
         try:
             source = dump.path(rel).read_text("utf-8-sig")
-        except (OSError, UnicodeError):
+        except (OSError, ValueError):
             if not panel:
                 raise
             panel(skipped=True)

@@ -11,7 +11,11 @@ from uuid import uuid4
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from check_forms import descriptor, expect, reader, sync_playwright, write
 from test_module_panel import Browser, COMMON, MANAGER, open_module
+from test_git_tree import git, start
+from test_questions import supported
 from test_tab_signs import connect
+from bsl_service import search_code
+from metadata import Dump
 
 # Holds the answers with members until release(), which returns when the page has handled them.
 HOLD_MEMBERS = """() => {
@@ -162,6 +166,31 @@ class SearchTab(unittest.TestCase):
         expect(self.field).to_have_value("Справочник.Банки")
 
 
+class PanelFiles(unittest.TestCase):
+    def test_unreadable_folder_and_narrow_scopes(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            write(root, MANAGER, "// Цель")
+            write(root, COMMON, "// Цель")
+            scan = os.scandir
+            missed = []
+
+            def visit(path):
+                if Path(path) == root / "CommonModules":
+                    raise PermissionError
+                return scan(path)
+
+            def panel(*args, **flags):
+                if flags.get("skipped"):
+                    missed.append(True)
+
+            with patch("os.scandir", visit):
+                for options in (dict(folder="Catalogs/Валюты/"), dict(opened={MANAGER}), {}):
+                    result = search_code(Dump(root), "Цель", False, 10, panel=panel, **options)
+                    self.assertEqual([hit["modulePath"] for hit in result["results"]], [MANAGER])
+                    self.assertEqual(len(missed), 0 if options else 1)
+
+
 class ModuleSearch(Browser):
     def search(self, page, text, area="all"):
         page.keyboard.press("ControlOrMeta+Shift+f")
@@ -202,11 +231,104 @@ class ModuleSearch(Browser):
             hits.first.click()
             page.wait_for_function("editor.hasTextFocus()")
             page.keyboard.insert_text("Другой")
-            expect(page.locator("#searchStale")).to_be_visible()
+            expect(page.locator("#searchDraft")).to_be_visible()
+            expect(page.locator("#searchStale")).to_be_hidden()
+            self.search(page, "Код", "object")
             expect(hits.locator("mark")).to_have_text(["Код", "код", "Код"])
+            hits.first.click()
+            page.wait_for_function("editor.hasTextFocus()")
+            expect(page.locator("#searchDraft")).to_be_visible()
+            expect(page.locator("#searchStale")).to_be_hidden()
+            page.evaluate("saveActive()")
+            expect(page.locator("#searchDraft")).to_be_hidden()
+            expect(page.locator("#searchStale")).to_be_visible()
             page.click("#closeSearch")
             page.keyboard.press("ControlOrMeta+Shift+f")
             expect(hits.first).to_have_attribute("aria-current", "true")
+
+    def test_read_only_search_and_modules_without_source(self):
+        supported(self.root)
+        rules = self.root / "Ext/ParentConfigurations.bin"
+        rules.write_bytes(rules.read_bytes().replace(b"{6,0,1,", b"{6,1,1,", 1))
+        write(self.root, "Ext/SessionModule.bin", "ЭтоЦифра")
+        write(self.root, "Ext/Template.bin", "ЭтоЦифра")
+        (self.root / MANAGER).with_suffix(".bin").write_bytes(b"")
+        (self.root / COMMON).write_bytes(b"\xff")
+        with self.session() as page:
+            hits = self.search(page, "ЭтоЦифра")
+            expect(hits).to_have_count(1)
+            expect(page.locator("#searchProgress")).to_contain_text("Без исходного текста — 1")
+            expect(page.locator("#searchProgress")).to_contain_text("Не удалось прочитать — 1")
+            hits.click()
+            page.wait_for_function("p => active?.ready && active.path === p && active.support === 0", arg=MANAGER)
+            self.assertEqual(page.evaluate('projects.post({query: "ЭтоЦифра"}, "search")'),
+                             {"results": [], "truncated": False})
+
+    def test_word_edges_keyboard_and_invalid_scope(self):
+        write(self.root, COMMON, "Модуль.Метод(Отказ)\nИнойМетод(Тест)\nМодуль.Методика()\n")
+        with self.session() as page:
+            page.keyboard.press("ControlOrMeta+Shift+f")
+            page.check("#searchWord")
+            for query in ("Метод(", ".Метод", "Модуль.Метод"):
+                hits = self.search(page, query)
+                expect(hits.locator("mark")).to_have_text([query])
+            page.select_option("#searchScope", "open")
+            page.click("#searchStart")
+            expect(page.locator("#searchError")).to_have_text("Откройте модуль")
+            expect(hits).to_have_count(1)
+            module = page.locator("#wsHits summary").last
+            module.press("ArrowDown")
+            expect(hits).to_be_focused()
+            page.keyboard.press("ArrowUp")
+            expect(module).to_be_focused()
+            hits.click()
+            page.wait_for_function("editor.hasTextFocus() && !editor.getSelection().isEmpty()")
+            page.evaluate("editor.setSelection(new monaco.Range(1, 1, 1, 7))")
+            page.keyboard.press("ControlOrMeta+Shift+f")
+            expect(page.locator("#wsQuery")).to_have_value("Модуль")
+
+    def test_project_failure_and_shared_limit(self):
+        external = self.folder / "external"
+        write(external, "Обмен.xml", descriptor("ExternalDataProcessor", "Обмен"))
+        write(external, "Обмен/Ext/ObjectModule.bsl", "// Маркер обмена\n" * 3)
+        write(self.root, COMMON, "// Маркер проекта\n" * 999)
+        with self.session() as page:
+            connect(page, external, "external", "Обмен")
+            hits = self.search(page, "Маркер")
+            expect(hits).to_have_count(1000)
+            expect(hits.filter(has_text="обмена")).to_have_count(1)
+            expect(page.locator("#searchProgress")).to_contain_text("Показаны первые 1000")
+            # The page still has the project, the server has already detached it.
+            page.evaluate('projects.post({op: "detach", id: "main"})')
+            expect(self.search(page, "Маркер")).to_have_count(3)
+            expect(page.locator("#wsHits > details > summary").filter(has_text="src")).to_contain_text("Не удалось")
+            expect(page.locator("#searchProgress")).to_contain_text("Совпадений — 3")
+            expect(page.locator("#searchProgress")).to_contain_text("Не удалось проверить полностью — src")
+
+    def test_removed_file(self):
+        with self.session() as page:
+            hit = self.search(page, "ЭтоЦифра")
+            (self.root / MANAGER).rename(self.folder / "removed")
+            hit.click()
+            expect(page.locator("#status")).to_contain_text("Не удалось открыть файл модуля")
+            expect(page.locator("#searchStale")).to_be_visible()
+
+    def test_bulk_notifications_and_checkout(self):
+        start(self.root)
+        with self.session() as page:
+            expect(page.locator("#tree .gitBranch")).to_have_text("[src main]", timeout=15000)
+            stale = page.locator("#searchStale")
+            with page.expect_response("**/api/source-changes?**"):
+                self.search(page, "ЭтоЦифра")
+            git(self.root, "checkout", "-qb", "other")
+            expect(stale).to_be_visible(timeout=15000)
+            for event in (dict(roots=["main"]), dict(reset=True)):
+                self.search(page, "ЭтоЦифра")
+                expect(stale).to_be_hidden()
+                page.evaluate('moduleSearch.sync({roots: ["other"], paths: [], git: {}})')
+                expect(stale).to_be_hidden()
+                page.evaluate("event => moduleSearch.sync({roots: [], paths: [], git: {}, ...event})", event)
+                expect(stale).to_be_visible()
 
     def test_qualified_paths_and_scopes(self):
         addon, external = self.root / "addon", self.folder / "external"
@@ -238,6 +360,14 @@ class ModuleSearch(Browser):
             expect(page.locator("#wsQuery")).to_be_focused()
             page.click("#searchStart")
             expect(hits).to_have_count(2)
+            self.search(page, "Обработка")
+            page.evaluate("""async prefix => {
+                await projects.post({op: "detach", id: projects.forPath(prefix).workspaceId});
+                $("wsRefresh").click();
+            }""", processing)
+            page.wait_for_function("prefix => !projects.forPath(prefix)", arg=processing)
+            hits.filter(has_text="Обработка").first.click()
+            expect(page.locator("#status")).to_have_text("Проект отключён")
 
     def test_stop_preserves_first_batch_and_ignores_late_results(self):
         write(self.root, COMMON, "// Мишень\n" * 1001)

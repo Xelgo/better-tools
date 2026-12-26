@@ -4,12 +4,17 @@ window.moduleSearch = (() => {
   const scope = $("searchScope"), history = $("searchHistory"), list = $("wsHits");
   const progress = $("searchProgress"), stop = $("searchStop");
   const groups = new Map(), recent = [];
-  let request, snapshot, current;
+  let request, snapshot, current, git = {};
 
   function open(project) {
     if (project) {
       projects.focus(project);
       scope.value = "project";
+    } else if (editor?.hasTextFocus()) {
+      const selection = editor.getSelection();
+      if (!selection.isEmpty() && selection.startLineNumber === selection.endLineNumber &&
+          selection.endColumn - selection.startColumn <= query.maxLength)
+        query.value = editor.getModel().getValueInRange(selection);
     }
     panelDock.show(panel.id);
     query.focus();
@@ -35,15 +40,37 @@ window.moduleSearch = (() => {
           folder = object === project.cfg.path ? project.project.prefix + "Ext/" : object.slice(0, -4) + "/";
       }
     }
-    if (!targets.length) throw Error("Нет доступных проектов");
+    if (!targets.length && (area !== "all" || !projects.nodes.length)) throw Error("Нет доступных проектов");
     return { query: query.value, caseSensitive: $("wsCase").checked, wholeWord: $("searchWord").checked,
       limit: 1000, projects: targets.map(p => p.cfg.path), folder, opened };
   }
 
+  function includes(path) {
+    return snapshot && /\.bsl$/i.test(path) && path.startsWith(snapshot.folder) &&
+      snapshot.projects.includes(projects.forPath(path)?.cfg?.path) &&
+      (!snapshot.opened || snapshot.opened.includes(path));
+  }
+
+  function drafts() {
+    $("searchDraft").hidden = !tabs.some(t => t.dirty && includes(t.path));
+  }
+
   function changed(path) {
-    if (!snapshot || !/\.bsl$/i.test(path) || !path.startsWith(snapshot.folder)) return;
-    if (snapshot.projects.includes(projects.forPath(path)?.cfg?.path) &&
-        (!snapshot.opened || snapshot.opened.includes(path))) $("searchStale").hidden = false;
+    if (includes(path)) $("searchStale").hidden = false;
+  }
+
+  function sync(changes) {
+    const before = git;
+    git = changes.git;
+    if (!snapshot) return;
+    for (const path of changes.paths) changed(path);
+    for (const address of snapshot.projects) {
+      const p = projects.forPath(address);
+      const root = p?.project.gitRoot;
+      // tree_stamps reports HEAD, index and logs/HEAD. Staging alone does not affect the search.
+      const checkout = root && before[root] && git[root] && before[root].split(" ")[0] !== git[root].split(" ")[0];
+      if (changes.reset || changes.roots.includes(p?.workspaceId) || checkout) $("searchStale").hidden = false;
+    }
   }
 
   function remember(body) {
@@ -86,12 +113,17 @@ window.moduleSearch = (() => {
     return groups.get(key);
   }
 
+  function projectGroup(p) {
+    return group(list, p.workspaceId, p.label, nodeIcon(p.type, "projectIcon"));
+  }
+
   function append(hit) {
     const path = hit.modulePath;
+    if (!projects.forPath(path)?.cfg) return;
     let module = groups.get(path);
     if (!module) {
       const info = moduleInfo.describe(path), p = info.project;
-      const project = group(list, p.workspaceId, p.label, nodeIcon(p.type, "projectIcon"));
+      const project = projectGroup(p);
       const object = group(project, info.object, info.objectName, nodeIcon({ kind: info.kind || "Object" }));
       module = group(object, path, info.moduleName, nodeIcon("bsl"));
     }
@@ -114,14 +146,20 @@ window.moduleSearch = (() => {
     try {
       const node = await resolveFileNode(path);
       if (current !== button) return;
-      const tab = await show(node || { kind: "bsl", label: path, path, workspaceId: projects.forPath(path).workspaceId }, "bsl");
-      if (current !== button || !tab?.ready || active !== tab) return;
+      const project = projects.forPath(path);
+      if (!project?.cfg) return status("Проект отключён", true);
+      const tab = await show(node || { kind: "bsl", label: path, path, workspaceId: project.workspaceId }, "bsl");
+      if (current !== button || !tab || active !== tab) return;
+      if (!tab.ready || tab.revision?.startsWith("missing:")) {
+        changed(path);
+        return status("Не удалось открыть файл модуля. Повторите поиск.", true);
+      }
       jumpLine(hit.line, hit.column);
       const range = new monaco.Range(hit.line, hit.column, hit.line, hit.column + hit.match.length);
       if (tab.model.getValueInRange(range) === hit.match) {
         editor.setSelection(range);
         editor.revealRangeInCenter(range);
-      } else changed(path);
+      } else if (!tab.dirty) changed(path);
     } catch (error) {
       status(error.message, true);
     }
@@ -133,6 +171,12 @@ window.moduleSearch = (() => {
   }
   $("searchNext").onclick = () => move(1);
   $("searchPrevious").onclick = () => move(-1);
+  list.onkeydown = event => {
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    event.preventDefault();
+    const rows = [...list.querySelectorAll("summary, button")].filter(row => row.getClientRects().length);
+    rows[rows.indexOf(event.target) + (event.key === "ArrowDown" ? 1 : -1)]?.focus();
+  };
   $("closeSearch").onclick = () => panelDock.show(panel.id, false);
   stop.onclick = () => request?.abort();
 
@@ -163,10 +207,19 @@ window.moduleSearch = (() => {
 
   form.onsubmit = async event => {
     event.preventDefault();
+    const warning = $("searchError");
+    try {
+      snapshot = options();
+    } catch (error) {
+      warning.textContent = error.message;
+      warning.hidden = false;
+      return;
+    }
+    warning.hidden = true;
     request?.abort();
     const job = new AbortController();
     request = job;
-    current = snapshot = null;
+    current = null;
     groups.clear();
     list.replaceChildren();
     list.scrollTop = 0;
@@ -174,17 +227,26 @@ window.moduleSearch = (() => {
     progress.textContent = "Идёт поиск…";
     stop.hidden = false;
     let count = 0;
+    const failed = [];
+    function incomplete(p) {
+      if (!p) return;
+      failed.push(p.label);
+      projectGroup(p).firstElementChild.append(" — Не удалось проверить полностью");
+    }
     try {
-      snapshot = options();
       remember(snapshot);
-      for (const tab of tabs) if (tab.dirty) changed(tab.path);
+      drafts();
+      if (scope.value === "all") for (const p of projects.nodes) if (p.error) incomplete(p);
       await read(snapshot, job.signal, batch => {
+        if (batch.failed) incomplete(projects.forPath(batch.failed));
         for (const hit of batch.results) append(hit);
         count += batch.results.length;
         $("searchNext").disabled = $("searchPrevious").disabled = !count;
         const found = batch.truncated ? "Показаны первые 1000 совпадений" : "Совпадений — " + count;
         progress.textContent = [!batch.done && "Идёт поиск…", found, "Проверено модулей — " + batch.checked,
-          batch.skipped && "Не удалось прочитать — " + batch.skipped].filter(Boolean).join(" · ");
+          batch.unavailable && "Без исходного текста — " + batch.unavailable,
+          batch.skipped && "Не удалось прочитать — " + batch.skipped,
+          failed.length && "Не удалось проверить полностью — " + failed.join(", ")].filter(Boolean).join(" · ");
       });
     } catch (error) {
       if (job === request) progress.textContent = error.message;
@@ -196,5 +258,5 @@ window.moduleSearch = (() => {
       }
     }
   };
-  return { open, changed };
+  return { open, changed, drafts, sync };
 })();

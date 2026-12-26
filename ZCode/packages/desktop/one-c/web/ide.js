@@ -309,6 +309,7 @@ function reveal() {
 const tabBar=window.createTabBar(closeOwners);
 function drawTabs(){
   tabBar.draw();
+  moduleSearch.drafts();
 }
 function closeOwners(owners, next, reopening = false){
   const removing = new Set(owners);
@@ -491,7 +492,6 @@ async function loadTab(t) {
       t.model.onDidChangeContent(() => {
         mark(t);
         if (t.mode !== "bsl") return;
-        moduleSearch.changed(t.path);
         clearTimeout(t.parseTimer);
         t.parseTimer = setTimeout(() => {
           if (tabs.includes(t)) updateMethods(t);

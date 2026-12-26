@@ -757,13 +757,14 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cross-Origin-Resource-Policy", "same-origin")
         self.end_headers()
         pending = []
-        scanned = missed = count = 0
+        scanned = missed = unavailable_count = count = 0
         last = time.monotonic()
 
-        def publish(hit=None, *, checked=False, skipped=False, **end):
-            nonlocal scanned, missed, last, count
+        def publish(hit=None, *, checked=False, skipped=False, unavailable=False, **end):
+            nonlocal scanned, missed, unavailable_count, last, count
             scanned += checked
             missed += skipped
+            unavailable_count += unavailable
             if hit:
                 pending.append(hit)
                 count += 1
@@ -772,7 +773,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if self.gone():
                 raise ConnectionAbortedError
-            packet = dict(results=pending, checked=scanned, skipped=missed, **end)
+            packet = dict(results=pending, checked=scanned, skipped=missed, unavailable=unavailable_count, **end)
             self.wfile.write((json.dumps(packet, ensure_ascii=False) + "\n").encode())
             pending.clear()
             last = now
@@ -780,21 +781,25 @@ class Handler(BaseHTTPRequestHandler):
         try:
             truncated = False
             for address in dict.fromkeys(projects):
-                dump, _, scope = workspace.resolve(address)
-                result = search_code(dump, query, body.get("caseSensitive"), limit - count, workspace.nested(dump),
-                                     panel=publish, scope=scope, folder=folder, opened=opened,
-                                     whole_word=body.get("wholeWord"))
-                if result["truncated"]:
-                    truncated = True
+                before = missed
+                try:
+                    dump, _, scope = workspace.resolve(address)
+                    result = search_code(dump, query, body.get("caseSensitive"), limit - count, workspace.nested(dump),
+                                         panel=publish, scope=scope, folder=folder, opened=opened,
+                                         whole_word=body.get("wholeWord"))
+                except ConnectionError:
+                    raise
+                except (OSError, ValueError, ET.ParseError):
+                    publish(failed=address)
+                    continue
+                if missed > before:
+                    publish(failed=address)
+                truncated = result["truncated"]
+                if truncated:
                     break
             publish(done=True, truncated=truncated)
         except ConnectionError:
             pass  # The page stopped the search or started a new one.
-        except (OSError, ValueError, ET.ParseError) as exc:
-            try:
-                publish(error=str(exc))
-            except ConnectionError:
-                pass
 
     def do_POST(self):
         upload = (self.path in ("/api/create", "/api/save", "/api/bsl")
