@@ -243,11 +243,12 @@ def prepare(dump, data, target, requested=None):
     if obj.find("ChildObjects") is None or not dump.permission(target, raw)[0]:
         raise ValueError("Состав объекта нельзя изменить по правилам поддержки.")
     names, parts, chosen = allocate(dump, data, target, raw, obj, requested)
-    seed, ids, units = uuid4(), {}, []
+    seed, ids, units, sources = uuid4(), {}, [], {}
     for item, new in zip(data["items"], chosen):
         kind = item["kind"]
         file = child_path(data["owner"], kind, item["name"])
         dst = child_path(target, kind, new)
+        sources[dst] = item["name"]
         files = validate_files(item, file, current["version"], seed, ids)
         units.append((file, dst, files, kind, new))
     if not top and data["ownerId"]:
@@ -268,7 +269,7 @@ def prepare(dump, data, target, requested=None):
     without_commands = updated
     for dst in commands:
         updated = add_command(updated, output[dst])
-    links = object_links.Links(dump, {**output, target: updated}, target)
+    links = object_links.Links(dump, {**output, target: updated}, target, sources)
     for path, content in output.items():
         if path.endswith(".xml"):
             output[path] = links.clean(path, content)

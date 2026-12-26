@@ -98,7 +98,7 @@ def apply(raw, edits, whole=True):
 
 
 class Links:
-    def __init__(self, dump, files, owner):
+    def __init__(self, dump, files, owner, sources):
         self.check = check = Check(dump)
         self.missing, self.blocked = set(), set()
         self.removed_columns, self.journal_edits = [], {}
@@ -124,7 +124,7 @@ class Links:
                         or obj.findtext("Properties/WriteMode") == "RecorderSubordinate"):
                     name = obj.findtext("Properties/Name")
                     if (obj.tag + "." + name).casefold() not in recorded:
-                        self.blocked.add(f'Скопируйте регистр "{name}" вместе с документом, который делает по нему движения.')
+                        self.blocked.add(f'Скопируйте регистр "{sources[rel]}" вместе с документом, который делает по нему движения.')
 
     def journal(self, rel, obj):
         """Prune the staged tree first so other objects cannot retain links to a removed column."""

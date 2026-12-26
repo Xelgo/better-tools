@@ -57,7 +57,8 @@ window.objectClipboard = (() => {
     saved([plan.path]);
     const blocked = plan.blocked.length > 0;
     const field = duplicate && !blocked ? '<label>Имя копии<input id="treeCopyName" required maxlength="80" value="' +
-      esc(plan.names[0]) + '"></label>' : '<div style="overflow-wrap:anywhere"><b>' + esc(plan.names.join(", ")) + "</b></div>";
+      esc(plan.names[0]) + '"></label>' : '<div style="overflow-wrap:anywhere"><b>' +
+      esc(duplicate ? n.label : plan.names.join(", ")) + "</b></div>";
     const missing = [...new Set([...plan.missing, ...plan.blocked])];
     const warning = blocked ? "Вставка невозможна." :
       "В проекте нет этих объектов. При вставке IDE уберёт ссылки на них.";
@@ -67,7 +68,7 @@ window.objectClipboard = (() => {
     const details = missing.length ? '<p class="warning">' + warning + '</p><ul class="wsUnsaved">' +
       missing.map(value => "<li>" + esc(value) + "</li>").join("") + "</ul>" : "";
     const button = missing.length ? "Вставить без них" : duplicate ? "Скопировать" : "Вставить";
-    projects.modal((duplicate ? "Скопировать" : "Вставить") + " · " + project.label, field + columns + details + note,
+    projects.modal((duplicate ? "Скопировать" : "Вставить") + " · " + project.label, field + columns + details + (blocked ? "" : note),
       blocked ? "" : button, async () => {
         if (blocked) return false;
         if (duplicate) request.name = $("treeCopyName").value.trim();
