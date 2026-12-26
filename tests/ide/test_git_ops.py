@@ -255,6 +255,9 @@ class Operations(Repository):
         self.assertEqual(git(self.repo, "rev-parse", "FETCH_HEAD"), self.base)
         self.assertEqual(git(self.repo, "rev-parse", "HEAD"), other)
         self.assertEqual(self.file.read_text(), "topic\n")
+        git(self.repo, "switch", "-qc", "control", self.base)
+        git(self.repo, "pull", "--ff-only", "origin", "topic")
+        self.assertEqual(git(self.repo, "rev-parse", "HEAD"), other)
 
     def untrack_note(self):
         (self.repo / ".git/info/exclude").write_text("note.txt\n")
@@ -289,6 +292,20 @@ class Operations(Repository):
         self.assertEqual(git(self.repo, "rev-parse", "HEAD^2"), other)
         self.assertEqual(self.file.read_bytes(), b"keep")
 
+    def test_merge_when_both_branches_stopped_tracking_file(self):
+        self.change("tracked")
+        git(self.repo, "switch", "-qc", "topic")
+        write(self.root, "other.txt", "new")
+        self.untrack_note()
+        git(self.repo, "switch", "-q", "main")
+        self.untrack_note()
+        git(self.repo, "switch", "-qc", "control")
+        git(self.repo, "merge", "--no-edit", "topic")
+        self.assertEqual(self.file.read_bytes(), b"keep")
+        git(self.repo, "switch", "-q", "main")
+        self.call("merge", ref="topic")
+        self.assertEqual(self.file.read_bytes(), b"keep")
+
     def test_rebase_checks_file_only_in_intermediate_commit(self):
         git(self.repo, "switch", "-qc", "topic")
         write(self.root, "other.txt", "new")
@@ -318,6 +335,13 @@ class Operations(Repository):
         self.add_remote()
         for op in ("switch", "merge", "rebase", "pull"):
             with self.subTest(op=op):
+                git(self.repo, "switch", "-qc", "control-" + op, before)
+                if op == "pull":
+                    git(self.repo, "pull", "--ff-only", "origin", "topic")
+                else:
+                    git(self.repo, op, "topic")
+                self.assertEqual(git(self.repo, "rev-parse", "HEAD"), after)
+                self.assertEqual(settings.read_bytes(), b'{"new":true}')
                 git(self.repo, "switch", "-qc", "check-" + op, before)
                 if op == "switch":
                     self.panel_switch()
@@ -358,6 +382,14 @@ class Operations(Repository):
         self.assertEqual(local.read_bytes(), b"keep")
         git(self.repo, "switch", "topic")
         self.assertTrue((local / "x").is_file())
+        git(self.repo, "switch", "main")
+        local.mkdir()
+        (local / "x").write_bytes(b"keep")
+        with self.assertRaisesRegex(ValueError, r"cf/\.BetterTools/x"):
+            self.panel_switch()
+        self.assertEqual((local / "x").read_bytes(), b"keep")
+        git(self.repo, "switch", "topic")
+        self.assertEqual((local / "x").read_text(encoding="utf-8-sig"), "topic")
 
     def test_switch_to_branch_tracking_dump_indexes(self):
         names = ("ConfigDumpInfo.xml", "DumpFilesIndex.txt")

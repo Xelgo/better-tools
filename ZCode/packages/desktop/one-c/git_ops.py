@@ -1,6 +1,7 @@
 """Write operations from Git history, under the same workspace writer as the index."""
 
 from contextlib import contextmanager
+from functools import cached_property
 from hashlib import sha256
 import os
 from pathlib import Path
@@ -59,7 +60,10 @@ class Operations:
         self.workspace = workspace
         self.head = self.git("rev-parse", "--revs-only", "HEAD").strip()
         self.branch = self.git("branch", "--show-current").strip()
-        self.changes = self.status()
+
+    @cached_property
+    def changes(self):
+        return self.status()
 
     def status(self):
         rows = self.listing("--no-optional-locks", "status", "--porcelain", "--no-renames", "-z",
@@ -102,33 +106,62 @@ class Operations:
             raise ValueError(STALE)
         return matches
 
-    def branch_overwrite_reason(self, target):
+    def branch_overwrite_reason(self, target, op="switch"):
         self.replace_dump_indexes = False
-        paths = (self.paths("diff", self.head, target) if self.head else
-                 self.listing("ls-tree", "-r", "--name-only", "-z", target, "--").split("\0"))
-        return self.overwrite_reason(paths, allow_dump_indexes=True)
+        if not self.head:
+            paths = self.listing("ls-tree", "-r", "--name-only", "-z", target, "--").split("\0")
+        elif op in ("merge", "pull"):
+            bases = self.git("merge-base", "--all", self.head, target, diff=True).splitlines()
+            base = bases[0] if len(bases) == 1 else self.head
+            # A deletion on both sides leaves an ignored copy on disk.
+            paths = self.paths("diff", "--diff-filter=d", base, target)
+        elif op == "rebase":
+            replay = f"{target}..{self.head}"
+            if (not self.git("rev-list", "-1", f"{self.head}..{target}", "--")
+                    and not self.git("rev-list", "-1", "--merges", replay, "--")):
+                return ""
+            paths = self.paths("diff", self.head, target)
+            paths.extend(self.paths("log", "--format=", "--no-show-signature", replay))
+        else:
+            paths = self.paths("diff", self.head, target)
+        return self.overwrite_reason(paths, target=target)
 
-    def overwrite_reason(self, paths, *, allow_dump_indexes=False):
+    def overwrite_reason(self, paths, *, target=None):
         # Without exclusions Git lists both ignored and untracked files. A file may
         # replace a directory or the other way round, including after a rename.
         ignore_case = self.git("config", "--bool", "--default=false", "core.ignorecase").strip() == "true"
 
         def key(name):
-            return Path(normalize("NFC", name).casefold() if ignore_case else name)
+            name = name.rstrip("/")
+            return normalize("NFC", name).casefold() if ignore_case else name
+
+        def ancestors(path):
+            while "/" in path:
+                path = path.rsplit("/", 1)[0]
+                yield path
 
         changed = {key(name) for name in paths if name}
-        blocked = {p.as_posix() for p in changed if is_service_path(p)}
-        others = self.listing("ls-files", "--others", "-z")
+        if not changed:
+            return ""
+        blocked = set() if target else {p for p in changed if is_service_path(Path(p))}
+        # Keep the command short. A literal pathspec misses case variants and files in place of directories.
+        scope = ()
+        if not ignore_case and sum(len(p) + 3 for p in changed) < 8000:
+            folders = {self.top / parent for p in changed for parent in ancestors(p)}
+            if all(not folder.is_symlink() and folder.is_dir() for folder in folders):
+                scope = changed
+        others = self.listing("ls-files", "--others", "-z", "--", *scope)
         if others:
-            parents = {parent for path in changed for parent in path.parents}
+            parents = {parent for path in changed for parent in ancestors(path)}
             for name in others.rstrip("\0").split("\0"):
                 path = key(name)
-                # 旧分支可能跟踪项目向导忽略的两个索引，只有同名文件才允许替换。
-                if (allow_dump_indexes and path in changed and name not in self.changes
-                        and Path(name).name in ("ConfigDumpInfo.xml", "DumpFilesIndex.txt")):
-                    self.replace_dump_indexes = True
-                    continue
-                if path in changed or path in parents or not changed.isdisjoint(path.parents):
+                if target and path in changed:
+                    if name.endswith("/") and self.git("ls-tree", "-z", target, "--", name[:-1]).startswith("160000 "):
+                        continue
+                    if Path(name).name in ("ConfigDumpInfo.xml", "DumpFilesIndex.txt") and name not in self.changes:
+                        self.replace_dump_indexes = True
+                        continue
+                if path in changed or path in parents or not changed.isdisjoint(ancestors(path)):
                     blocked.add(name)
         return "Git может заменить или удалить файлы · " + ", ".join(sorted(blocked)) if blocked else ""
 

@@ -380,7 +380,7 @@ def execute(workspace, body, *, gone=None):
         directory = (root / common).resolve(strict=True)
         with _fetch_guard:
             lock = _fetch_locks.setdefault(directory, Lock())
-        # fetch 和 pull 都写 FETCH_HEAD，各工作树还共享远程引用。先释放表锁，再取仓库锁，只有 pull 最后取 writer。
+        # Worktrees share remote refs. Take the repository lock first, then the writer only for pull.
         with lock, workspace.writer if body["op"] == "pull" else nullcontext():
             if state["revision"] != workspace.state["revision"] or root.resolve(strict=True) != root:
                 raise ValueError("Состав проектов изменился. Обновите рабочую область.")
@@ -415,7 +415,7 @@ def _execute(workspace, body, project, root, gone):
 
     def checked_target(ref):
         commit = revision(ref)
-        reason = git_ops.Operations(workspace, git, in_project).branch_overwrite_reason(commit)
+        reason = git_ops.Operations(workspace, git, in_project).branch_overwrite_reason(commit, op)
         if reason:
             raise ValueError(reason)
         return commit
@@ -585,8 +585,9 @@ def _execute(workspace, body, project, root, gone):
         else:
             branch = name_arg(body["branch"])
             git("check-ref-format", "--branch", branch)
-            git("fetch", remote, branch)
-            git("merge", "--ff-only", checked_target("FETCH_HEAD"))
+            ref = "refs/worktree/pull"
+            git("fetch", "--no-write-fetch-head", remote, f"+refs/heads/{branch}:{ref}")
+            git("merge", "--ff-only", checked_target(ref))
     elif op == "reset":
         git("reset", "--mixed", revision(body["ref"]))
     elif op == "merge":
