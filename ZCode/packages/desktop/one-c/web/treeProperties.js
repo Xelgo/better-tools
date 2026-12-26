@@ -51,7 +51,7 @@ window.treeProperties = (() => {
       const row = rows[index], item = $("indexList").children[index];
       if (!data.support || !row || !item || item.querySelector("input")) return;
       const input = document.createElement("input");
-      input.value = row.name;
+      input.defaultValue = row.name;
       input.maxLength = 80;
       input.setAttribute("aria-label", "Имя индекса");
       item.replaceChildren(input);
@@ -235,7 +235,7 @@ window.treeProperties = (() => {
           input.setAttribute("aria-label", j ? "Значения характеристик" : "Виды характеристик");
           input.setAttribute("list","charSources");
           input.placeholder = "Выберите источник или введите путь к табличной части";
-          input.value = localized(row[key] || "");
+          input.defaultValue = localized(row[key] || "");
           cell.append(input);
           const fields = [];
           for (const [name,label] of Object.entries(fieldNames).slice(5*j,5*j+5)) {
@@ -304,8 +304,27 @@ window.treeProperties = (() => {
       '<textarea id="helpSource" spellcheck="false" aria-label="Текст справки"></textarea>';
     const text = $("helpSource");
     text.value = data.text;
-    text.oninput = () => { data.text = text.value; };
+    const source = data.text, shown = text.value;
+    text.oninput = () => { data.text = text.value === shown ? source : text.value; };
   }
+  function dirty() {
+    return $("wsDialog").open && !!$("propertyEditor")?.dirty?.();
+  }
+  function warning() {
+    const save = ideSettings.hint("save") || '"ОК"';
+    return "Изменения не записаны. " + save + " сохранит, ещё раз Esc закроет без записи.";
+  }
+  document.addEventListener("keydown", e => {
+    if (e.key !== "Escape" || e.isComposing || e.defaultPrevented || !dirty()) return;
+    // A second dialog cancel after a failed save may no longer be cancelable.
+    if ($("wsForm").inert) return e.preventDefault();
+    const error = $("wsError"), message = warning();
+    if (!e.repeat && error.textContent === message) return;
+    e.preventDefault();
+    error.textContent = message;
+    const host = $("propertyEditor");
+    if (!host.contains(e.target)) host.querySelector("textarea,button:enabled")?.focus();
+  });
   async function open(n, kind) {
     const project = projects.forPath(n.path), request = treeRequest;
     const data = await api("tree-property/"+kind,n.path);
@@ -329,6 +348,11 @@ window.treeProperties = (() => {
       $("wsError").textContent = "Только просмотр. Изменение запрещено правилами поддержки.";
       return;
     }
+    host.dirty = () => {
+      // 索引名和特征来源在失焦后才写入 data。
+      const input = host.querySelector("#indexList input:focus, input[data-source]:focus");
+      return input?.value !== input?.defaultValue || original !== JSON.stringify(data);
+    };
     const prefix = kind === "Indexes" ? "index" : "characteristic";
     if (!host.contains(document.activeElement)) (edit ? $(prefix+"Add") : $("helpSource")).focus();
     host.onkeydown = e => {
@@ -349,8 +373,9 @@ window.treeProperties = (() => {
       if (!e.repeat) run();
     };
     host.onclick = host.onchange = host.oninput = () => {
+      if ($("wsError").textContent === warning()) $("wsError").textContent = "";
       $("wsTitle").textContent = title + (original === JSON.stringify(data) ? "" : " *");
     };
   }
-  return {open};
+  return {open, dirty};
 })();

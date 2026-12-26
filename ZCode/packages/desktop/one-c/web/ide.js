@@ -673,7 +673,7 @@ function locateActive() {
 }
 $("locate").onclick = locateActive;
 window.addEventListener("beforeunload", (e) => {
-  if (ideLanguage.hasDrafts() || $("replaceProgress") || projects.busy() || supportEditor.dirty() || tabs.some((t) => (t.dirty && !ideLanguage.kept(t)) || t.saving)) {
+  if (ideLanguage.hasDrafts() || $("replaceProgress") || projects.busy() || supportEditor.dirty() || treeProperties.dirty() || tabs.some((t) => (t.dirty && !ideLanguage.kept(t)) || t.saving)) {
     e.preventDefault();
     e.returnValue = false;
     ideLanguage.cancelReload();

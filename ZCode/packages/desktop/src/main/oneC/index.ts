@@ -233,7 +233,7 @@ export async function showOneCWindow(root?: OneCWorkspace["root"], refreshMenu?:
       type: "warning",
       title: workspaceBrand.name,
       message: tr("Остались несохранённые изменения"),
-      detail: tr("Вернитесь в редактор и нажмите {key} на каждой изменённой вкладке.", { key: save || tr('"Сохранить"') }),
+      detail: tr("Вернитесь в редактор и нажмите {key} в каждом окне и на каждой вкладке с изменениями.", { key: save || tr('"Сохранить"') }),
       buttons: [tr("Вернуться в редактор"), tr("Отбросить изменения")],
       defaultId: 0,
       cancelId: 0,

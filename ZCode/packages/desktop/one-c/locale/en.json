@@ -262,7 +262,7 @@
   "Ввод по строке ссылается на реквизит с нулевой длиной": "Input by string references a zero-length attribute",
   "Вводится на основании": "Generated based on",
   "Ведущее": "Master",
-  "Вернитесь в редактор и нажмите {key} на каждой изменённой вкладке.": "Return to the editor and press {key} in each modified tab.",
+  "Вернитесь в редактор и нажмите {key} в каждом окне и на каждой вкладке с изменениями.": "Return to the editor and press {key} in every window and tab with unsaved changes.",
   "Вернуться в редактор": "Return to editor",
   "Версии XML основной формы и расширения различаются. Сначала приведите проекты к одной версии.": "Base form and extension XML versions differ. Align project versions first.",
   "Версия": "Version",
