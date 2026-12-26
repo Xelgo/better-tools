@@ -53,33 +53,46 @@ def analyzer_environment():
     return env
 
 
-def _candidates(root, locked, forms):
-    if core:
+def _candidates(root, locked, forms, tick=None, descend=None):
+    # The native inventory returns the complete list. The panel needs the first file immediately.
+    if core and not tick:
         yield from core.modules(root, set(EXCLUDED_DIRS), locked, forms)
         return
     folders = [root]
     while folders:
-        with os.scandir(folders.pop()) as entries:
-            for entry in entries:
-                # Do not follow symlinks or Windows directory junctions.
-                if entry.is_symlink() or (os.name == 'nt' and
-                        entry.stat(follow_symlinks=False).st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT):
-                    continue
-                if entry.is_dir(follow_symlinks=False):
-                    if entry.name.lower() not in EXCLUDED_DIRS and entry.path not in locked:
-                        folders.append(entry.path)
-                elif (entry.name.lower().endswith('.bsl') or (forms and entry.name == 'Form.xml')) and entry.is_file():
-                    yield entry.path
+        if tick:
+            tick()
+        folder = folders.pop()
+        try:
+            with os.scandir(folder) as entries:
+                for entry in entries:
+                    # Do not follow symlinks or Windows directory junctions.
+                    if entry.is_symlink() or (os.name == 'nt' and
+                            entry.stat(follow_symlinks=False).st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+                        continue
+                    name = entry.name.lower()
+                    if entry.is_dir(follow_symlinks=False):
+                        if name not in EXCLUDED_DIRS and entry.path not in locked and (not descend or descend(entry.path)):
+                            folders.append(entry.path)
+                    elif (name.endswith('.bsl') or (forms and entry.name == 'Form.xml')
+                          or (tick and name.endswith('module.bin'))) and entry.is_file():
+                        yield entry.path
+        except OSError:
+            if not tick or folder == root:
+                raise
+            tick(skipped=True)
 
 
-def project_files(dump, *, include_form_slots=False, skip=()):
+def project_files(dump, *, include_form_slots=False, include_locked=False, skip=()):
     support = dump.support
-    if support.locked or support.error:
+    if not include_locked and (support.locked or support.error):
         return
     root = dump.source_root
     if not root.is_dir() or root.resolve() != root:
         return
-    locked = support.locked_folders(root) | set(skip)
+    locked = set(skip)
+    if not include_locked:
+        locked.update(support.locked_folders(root))
     for candidate in _candidates(root, locked, include_form_slots and not dump.external):
         module = Path(candidate).relative_to(dump.root)
         if module.name == "Form.xml":
@@ -93,25 +106,121 @@ def project_files(dump, *, include_form_slots=False, skip=()):
             if path.exists() or path.resolve() != path or not descriptor.is_file():
                 continue
         rel = module.as_posix()
-        if dump.permission(rel, support=support)[0]:
+        if include_locked or dump.permission(rel, support=support)[0]:
             yield rel
 
 
-def search_code(dump, query, case_sensitive, limit, skip=()):
+def _search_files(dump, skip, panel, scope, folder, opened):
+    # Narrow the walk without trusting paths from the browser or bypassing directory exclusions.
+    root = dump.source_root
+    if dump.external and not root.exists() and dump.path(dump.external).is_file():
+        return
+    if not root.is_dir() or root.resolve() != root:
+        raise ValueError("Каталог проекта недоступен")
+
+    def descend(path):
+        prefix = scope + Path(path).relative_to(dump.root).as_posix() + "/"
+        if opened is not None:
+            return any(p.startswith(prefix) for p in opened)
+        return prefix.startswith(folder) or folder.startswith(prefix)
+
+    restrict = descend if folder or opened is not None else None
+    for candidate in _candidates(root, set(skip), False, panel, restrict):
+        if panel:
+            panel()
+        module = Path(candidate).relative_to(dump.root)
+        binary = module.suffix.lower() == ".bin"
+        rel = (module.with_suffix(".bsl") if binary else module).as_posix()
+        path = scope + rel
+        if not path.startswith(folder) or opened is not None and path not in opened:
+            continue
+        if binary:
+            if "Ext" in module.parts and not (dump.root / rel).is_file():
+                panel(unavailable=True)
+        else:
+            yield rel
+
+
+def _positions(line, normalize, pattern):
+    """Map casefold expansions back to the original text and Monaco's UTF-16 columns."""
+    folded = normalize(line)
+    offsets = None
+    if len(folded) != len(line):
+        offsets = [i for i, char in enumerate(line) for _ in normalize(char)]
+    previous, column = 0, 1
+    for match in pattern.finditer(folded):
+        start, end = match.span()
+        if offsets:
+            start, end = offsets[start], offsets[end - 1] + 1
+        if start < previous:
+            continue
+        column += len(line[previous:start].encode("utf-16-le")) // 2
+        value = line[start:end]
+        yield dict(column=column, before=line[max(0, start - 70):start], match=value, after=line[end:end + 120])
+        previous = end
+        column += len(value.encode("utf-16-le")) // 2
+
+
+def search_code(dump, query, case_sensitive, limit, skip=(), *, panel=None, scope="", folder="", opened=None,
+                whole_word=False):
     normalize = (lambda s: s) if case_sensitive else str.casefold
     needle = normalize(query)
-    matches = []
-    for rel in sorted(project_files(dump, skip=skip)):
-        source = dump.path(rel).read_text("utf-8-sig")
-        if core:
+    literal = re.escape(needle)
+    if whole_word:
+        if re.match(r"\w", query[0]):
+            literal = r"(?<!\w)" + literal
+        if re.match(r"\w", query[-1]):
+            literal += r"(?!\w)"
+    pattern = re.compile(literal)
+    matches, locked, unread = [], [], []
+
+    def result(truncated):
+        rows = matches + locked
+        response = dict(results=rows[:limit], truncated=truncated or len(rows) > limit)
+        if unread:
+            response.update(unread=unread[:20], unreadTotal=len(unread))
+        return response
+
+    files = _search_files(dump, skip, panel, scope, folder, opened)
+    if not panel:
+        files = sorted(files)
+        support = dump.support
+    for rel in files:
+        path = scope + rel
+        try:
+            source = dump.path(rel).read_text("utf-8-sig")
+        except (OSError, ValueError):
+            if panel:
+                panel(skipped=True)
+            else:
+                unread.append(rel)
+            continue
+        if panel:
+            panel(checked=True)
+        if core and not panel:
             lines = core.code_matches(source, normalize(source), needle, limit + 1 - len(matches))
         else:
-            lines = ((i, line) for i, line in enumerate(source.splitlines(), 1) if needle in normalize(line))
+            rows = source.split("\n") if panel else source.splitlines()
+            lines = ((i, line) for i, line in enumerate(rows, 1) if needle in normalize(line))
+        read_only = None
         for number, line in lines:
-            if len(matches) == limit:
-                return dict(results=matches, truncated=True)
-            matches.append(dict(modulePath=rel, line=number, text=line))
-    return dict(results=matches, truncated=False)
+            if not panel and read_only is None:
+                read_only = not dump.permission(rel, support=support)[0]
+            if read_only and len(locked) > limit:
+                break
+            positions = _positions(line, normalize, pattern) if panel else [dict(text=line)]
+            for position in positions:
+                if len(matches) == limit:
+                    return result(True)
+                hit = dict(modulePath=path, line=number, **position)
+                if read_only:
+                    hit["readOnly"] = True
+                    locked.append(hit)
+                else:
+                    matches.append(hit)
+                if panel:
+                    panel(hit)
+    return result(False)
 
 
 class LanguageServer:
@@ -605,7 +714,8 @@ class LanguageServer:
         uri = document.as_uri()
         if self.external_root and action in ('close','checkFile'):
             self._refresh_external()
-        if action in ('diagnostic','checkFile') and not self.dump.permission(path.relative_to(self.dump.root))[0]:
+        if (action == 'diagnostic' or action == 'checkFile' and not body.get('saved')) and not self.dump.permission(
+                path.relative_to(self.dump.root))[0]:
             return dict(skipped=True,items=[])
         # Serialize the open/change/request/close sequence per file. A project
         # check must not hold up completion in an unrelated editor.

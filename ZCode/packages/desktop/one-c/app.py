@@ -1,7 +1,7 @@
 """Local editor for 1C Designer XML exports. Python 3.11+."""
 import argparse
 import codecs
-from contextlib import nullcontext
+from contextlib import ExitStack, nullcontext
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from socketserver import TCPServer
@@ -16,6 +16,7 @@ import socket
 import sys
 import tempfile
 import threading
+import time
 from urllib.parse import urlsplit, parse_qs, unquote
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -36,6 +37,7 @@ import managed_forms
 import form_commands
 import form_controls
 import form_elements
+import form_resources
 import extension_forms
 import extension_fields
 from extension_borrow import form_stamp
@@ -55,7 +57,7 @@ import standalone
 import stop_rules
 from projects import Workspace, qualify
 from sources import configuration_descriptor, encode_text
-from storage import (checked, project_data, publication_dir, publish_new, remember_source, root_key, temporary_directory,
+from storage import (checked, project_data, project_lock, publication_dir, publish_new, remember_source, root_key, temporary_directory,
                      workspace_scope, write_json)
 import syntax_help
 from platform1c import choose_path
@@ -67,6 +69,8 @@ from reader_core import SEARCH_WASM
 import reader_processes
 import ide_settings
 import git_history
+import git_restore
+import project_writes
 import git_workspace
 import workspace_mcp
 
@@ -313,6 +317,8 @@ def document(dump, rel, raw):
                 doc['documentPurpose'] = managed_forms.document_purpose(raw, rel.split("/")[1])
             source = extension_forms.describe(dump, rel, raw, doc)
             doc['layout'] = dump.form(rel, raw, source=source)
+            if b"Abs>" in raw and form_resources.valid_form(rel):
+                doc["pictureStamps"] = form_resources.picture_stamps(dump.root, rel, raw)
             extension_fields.annotate(dump, source, raw, doc)
             if not dump.external:
                 doc['bindingInfo'] = form_commands.describe(dump, rel, raw, revision, source)
@@ -620,10 +626,14 @@ def save(dump, body, preview=False):
     elif 'picture' in body:
         result['picture'] = pictures.publish(dump, rel, raw, updated, body['picture'], data, commit, Conflict, conflict)
     else:
-        commit(dump, rel, path, raw, updated, data, conflict)
-        if "layout" in result:
-            # document() 在提交前验证 XML，提交后文件标识已经改变。
-            result["stamp"] = metadata_stamp(dump, rel)
+        resources = nullcontext()
+        if "layout" in result and b"Abs>" in raw and raw != updated and form_resources.valid_form(rel):
+            resources = form_resources.replace_pictures(dump.root, rel, raw, updated, body.get("pictureStamps"), Conflict)
+        with resources:
+            commit(dump, rel, path, raw, updated, data, conflict)
+    if "nodes" in result:
+        # Atomic replacement changes the file identity after document() has validated the XML.
+        result["stamp"] = metadata_stamp(dump, rel)
     return result
 
 
@@ -688,7 +698,8 @@ class Handler(BaseHTTPRequestHandler):
         if path=='/api/metadata':
             return creation.catalog(dump)
         if path=='/api/modules':
-            return sorted(project_files(dump, include_form_slots=True, skip=self.server.workspace.nested(dump)))
+            return sorted(project_files(dump, include_form_slots=True, include_locked=True,
+                                        skip=self.server.workspace.nested(dump)))
         if path=='/api/subscription-modules':
             return subscriptions.modules(dump, rel)
         if path=='/api/job-modules':
@@ -738,6 +749,14 @@ class Handler(BaseHTTPRequestHandler):
             return document(dump,rel,dump.path(rel).read_bytes())
         raise ValueError('Нет такого запроса')
 
+    def start_stream(self):
+        self.send_response(200)
+        self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+        self.end_headers()
+
     def check_objects(self, dump, targets):
         if not isinstance(targets, list) or not all(isinstance(name, str) for name in targets):
             raise ValueError("Укажите список объектов.")
@@ -748,18 +767,70 @@ class Handler(BaseHTTPRequestHandler):
 
         # 仅在请求期间保留索引。逐个发送结果，断开连接后不再检查下一个对象。
         try:
-            self.send_response(200)
-            self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
-            self.send_header("Cache-Control", "no-store")
-            self.send_header("X-Content-Type-Options", "nosniff")
-            self.send_header("Cross-Origin-Resource-Policy", "same-origin")
-            self.end_headers()
+            self.start_stream()
             for result in object_check.scan(dump, targets, source_revision):
                 self.wfile.write((json.dumps(result, ensure_ascii=False) + "\n").encode())
                 if self.gone():
                     break
         except (ConnectionResetError, BrokenPipeError, ConnectionAbortedError):
             pass
+
+    def search_panel(self, body, query, limit):
+        workspace = self.server.workspace
+        projects = body["projects"]
+        opened = body.get("opened")
+        folder = body.get("folder", "")
+        if (not isinstance(projects, list) or not all(isinstance(p, str) for p in projects)
+                or not isinstance(folder, str) or len(query) > 512
+                or opened is not None and (not isinstance(opened, list) or not all(isinstance(p, str) for p in opened))):
+            raise ValueError("Проверьте область поиска и длину строки (до 512 знаков)")
+        if opened is not None:
+            opened = set(opened)
+        self.start_stream()
+        pending = []
+        scanned = missed = unavailable_count = count = 0
+        last = time.monotonic()
+
+        def publish(hit=None, *, checked=False, skipped=False, unavailable=False, **end):
+            nonlocal scanned, missed, unavailable_count, last, count
+            scanned += checked
+            missed += skipped
+            unavailable_count += unavailable
+            if hit:
+                pending.append(hit)
+                count += 1
+            now = time.monotonic()
+            if not end and not (hit and count == 1) and len(pending) < 40 and now - last < 0.1:
+                return
+            if self.gone():
+                raise ConnectionAbortedError
+            packet = dict(results=pending, checked=scanned, skipped=missed, unavailable=unavailable_count, **end)
+            self.wfile.write((json.dumps(packet, ensure_ascii=False) + "\n").encode())
+            pending.clear()
+            last = now
+
+        try:
+            truncated = False
+            for address in dict.fromkeys(projects):
+                before = missed
+                try:
+                    dump, _, scope = workspace.resolve(address)
+                    result = search_code(dump, query, body.get("caseSensitive"), limit - count, workspace.nested(dump),
+                                         panel=publish, scope=scope, folder=folder, opened=opened,
+                                         whole_word=body.get("wholeWord"))
+                except ConnectionError:
+                    raise
+                except (OSError, ValueError, ET.ParseError):
+                    publish(failed=address)
+                    continue
+                if missed > before:
+                    publish(failed=address)
+                truncated = result["truncated"]
+                if truncated:
+                    break
+            publish(done=True, truncated=truncated)
+        except ConnectionError:
+            pass  # The page stopped the search or started a new one.
 
     def do_POST(self):
         upload = (self.path in ("/api/create", "/api/save", "/api/bsl")
@@ -791,14 +862,17 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if self.path == '/api/git-history':
                 # Reading the history never holds the lock of the editor.
+                read = git_restore.plan if body.get("op") in ("restorePlan", "restorePair") else git_history.execute
                 try:
-                    result = git_history.execute(workspace, body, self.gone)
+                    result = read(workspace, body, self.gone)
                 except git_workspace.Cancelled:
                     return
                 self.reply(result)
                 return
             if self.path == '/api/git':
-                if body.get("op") == "blame":
+                # Amend takes the writer itself after it has checked the remote branches.
+                if body.get("op") in ("blame", "historyOptions") or (
+                        body.get("op") == "historyAction" and body.get("action") == "amend"):
                     try:
                         self.reply(git_workspace.execute(workspace, body, gone=self.gone))
                     except git_workspace.Cancelled:
@@ -808,8 +882,9 @@ class Handler(BaseHTTPRequestHandler):
                     transfer = workspace.git_transfer
                     self.reply(transfer.poll(body) if transfer else {})
                     return
+                write = git_restore if body.get("op") in ("restoreCommit", "undoRestore") else git_workspace
                 with self.server.writer:
-                    result = git_workspace.execute(workspace, body)
+                    result = write.execute(workspace, body)
                 self.reply(result)
                 return
             if self.path == '/api/debug':
@@ -875,11 +950,14 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply(qualify(payload, scope))
                 return
             if self.path=='/api/search':
-                dump, _, _ = workspace.resolve(body.get('path', 'Configuration.xml'))
                 query = body.get("query")
                 limit = body.get("limit", 100)
                 if not isinstance(query, str) or not query or type(limit) is not int or not 1 <= limit <= 1000:
                     raise ValueError("Укажите строку поиска и лимит от 1 до 1000")
+                if "projects" in body:
+                    self.search_panel(body, query, limit)
+                    return
+                dump, _, _ = workspace.resolve(body.get('path', 'Configuration.xml'))
                 self.reply(search_code(dump, query, body.get("caseSensitive"), limit, workspace.nested(dump)))
                 return
             if self.path == '/api/usages':
@@ -912,11 +990,20 @@ class Handler(BaseHTTPRequestHandler):
                 except (RuntimeError, OSError) as exc:
                     self.failure(exc, 503, 'Сервер BSL не ответил')
                 return
+            if self.path == '/api/workspace' and body.get('op') == 'unfinishedWrites':
+                self.reply(dict(writes=project_writes.unfinished(workspace)))
+                return
             # 取消不写入项目，不能在合并写锁后面等待。
             if self.path == '/api/workspace' and body.get('op') in ('stopOperation', 'listExtensions', 'cancelExtensionList'):
                 self.reply(workspace.change(body))
                 return
-            with self.server.writer:
+            if self.path == '/api/workspace' and body.get('op') != 'finishWrite':
+                payload = workspace.change(body, writer=self.server.writer)
+                if not payload.get("missingBase") and not body.get("createBase"):
+                    workspace.events.completed(self.path, body, payload)
+                self.reply(payload)
+                return
+            with self.server.writer, ExitStack() as locks:
                 if self.path in ('/api/metadata-stamps', '/api/common-modules'):
                     paths = body.get("paths")
                     if not isinstance(paths, list) or len(paths) > 128:
@@ -927,8 +1014,8 @@ class Handler(BaseHTTPRequestHandler):
                         stamp = metadata_stamp(dump, rel)
                         payload[address] = stamp if self.path == '/api/metadata-stamps' else dict(
                             subscriptions.execution(dump, rel), stamp=stamp)
-                elif self.path == '/api/workspace':
-                    payload=workspace.change(body)
+                elif self.path == '/api/workspace' and body.get('op') == 'finishWrite':
+                    payload = project_writes.finish(workspace, body)
                 elif self.path == '/api/session':
                     payload=write_session(workspace, body)
                 elif self.path == '/api/pins':
@@ -954,6 +1041,8 @@ class Handler(BaseHTTPRequestHandler):
                     address=body['path'] if self.path in ('/api/save','/api/preview') else body.get('path','Configuration.xml')
                     dump,body['path'],scope=workspace.resolve(address)
                     project=scope[1:-1] if scope else 'main'
+                    if not dump.external and self.path in ('/api/save', '/api/create', '/api/remove-object', '/api/support'):
+                        locks.enter_context(project_lock(dump.root))
                     if self.path!='/api/preview' and workspace.busy(project):
                         raise Conflict('Платформа читает файлы этого проекта. Повторите сохранение после завершения обновления.')
                     if self.path in ('/api/create', '/api/remove-object') or (

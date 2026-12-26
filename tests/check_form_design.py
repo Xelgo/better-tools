@@ -4,6 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from check_forms import descriptor, expect, name, project, reader, sync_playwright, write
+from clean_dump import launch
 from app import Conflict, Dump, revision, save
 from metadata import xml
 from form_commands import handler_source
@@ -153,7 +154,7 @@ def attribute_ui(browser, root):
         p.keyboard.press("F12")
         expect(p.locator('#palette [data-key="DataPath"]')).to_contain_text(new_name)
         assert p.evaluate("active.mode") == "form"
-        p.keyboard.press("Control+s")
+        p.keyboard.press("ControlOrMeta+s")
         p.wait_for_function("!active.dirty && !active.saving")
         opened()
         field(member).click(button="right")
@@ -307,7 +308,7 @@ def ui(browser, root, data=None):
 if __name__ == "__main__":
     with TemporaryDirectory() as temp, sync_playwright() as pw:
         model(Path(temp) / "model")
-        browser = pw.chromium.launch(channel="msedge")
+        browser = launch(pw)
         attribute_ui(browser, Path(temp) / "attrs" / "project")
         ui(browser, Path(temp) / "ui")
         browser.close()

@@ -80,6 +80,7 @@ window.formElementsDraft = (() => {
     )
       throw Error("Форма изменилась. Повторите действие.");
     step.previewRevision = doc.previewRevision;
+    doc.pictureStamps = before.doc.pictureStamps;
     // 跨组移动后所有位置地址都可能变化。使用表单内唯一的元素名称恢复选择。
     const controls = new Map(doc.nodes.filter(n => n.orderGroup).map(n => [n.name, n]));
     let selected;

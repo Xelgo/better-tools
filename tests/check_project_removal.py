@@ -8,6 +8,7 @@ from contextlib import contextmanager
 
 sys.path[:0] = [".tools", "ZCode/packages/desktop/one-c"]
 from playwright.sync_api import sync_playwright, expect
+from clean_dump import launch
 from metadata import Dump
 from projects import Workspace
 from unittest.mock import patch
@@ -69,14 +70,16 @@ def confirm():
 
 
 with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
-    base = Path(tmp)
+    base = Path(tmp).resolve()
     profile, area, cfg, ext = [base / key for key in ("profile", "area", "cf", "ext")]
     descriptor(cfg, "Торговля")
     descriptor(ext, "Скидки", True)
-    browser = pw.chromium.launch(channel="msedge")
+    browser = launch(pw)
     with workspace(area) as page:
         post("project", path=str(cfg))
         key = post("project", path=str(ext), kind="extension", owner="main")["projects"][1]["id"]
+        (base / "db").mkdir()
+        (base / "db" / "1Cv8.1CD").touch()
         post("bind", owner="main", base={"kind": "file", "folder": str(base / "db"), "name": "Test"})
         page.reload()
         remove()
@@ -171,7 +174,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         confirm()
         assert not external.exists() and not module.exists() and original.read_bytes() == b"original"
         expect(page.locator(".tab")).to_have_count(0)
-        page.keyboard.press("Control+Shift+t")
+        page.keyboard.press("ControlOrMeta+Shift+t")
         expect(page.locator(".tab")).to_have_count(0)
     browser.close()
     rollback = base / "rollback"

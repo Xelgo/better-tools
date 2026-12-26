@@ -16,7 +16,8 @@ sys.path.insert(
 )
 import app
 import usages
-from check_forms import descriptor
+from check_forms import descriptor, write
+from properties import inspect_xml
 
 # [[key kind]] marks an expected row of the target with this key. The marks are not written to files.
 MARK = re.compile(r"\[\[(\w+) ([^]]+)]]")
@@ -69,7 +70,7 @@ MAIN = {
 КонецФункции
 
 Процедура Скрытый()
-    Посчитать = 1; Структура.Посчитать = 2; Текст = "Посчитать(1) Общий.Посчитать(2)";
+    Посчитать = 1; Структура.Посчитать = 2; Текст = "Посчитать(1) Общий.Посчитать(2)"; [[common возможно]] [[module возможно]]
     О = Новый ОписаниеОповещения("Посчитать", ЭтотОбъект); [[common обработчик оповещения]]
 КонецПроцедуры
 
@@ -95,11 +96,11 @@ MAIN = {
         (3);
     Модуль.Посчитать(1); [[common возможно]]
     Модуль.Скрытый();
-    Структура.Общий.Посчитать(1); [[common возможно]] [[module возможно]]
-    ПолучитьМодуль(1).Посчитать(1); [[common возможно]]
+    Структура.Общий.Посчитать(1); [[module возможно]]
+    ПолучитьМодуль(1).Посчитать(1);
     Известить("А"); [[global вызов]] [[everyone вызов]]
     ФоновыеЗадания.Выполнить("Общий.Посчитать", Параметры); [[common фоновое задание]] [[module имя в строке]]
-    Длительные.Запустить(Ид, "Общий.Посчитать"); [[common имя в строке]] [[module имя в строке]]
+    Длительные.Запустить(Ид, "Общий.Посчитать"); [[common возможно]] [[module имя в строке]]
     О = Новый ОписаниеОповещения("Посчитать", Общий, Новый Структура("А, Б", 1, 2)); [[common обработчик оповещения]] [[module код]]
     О = Новый ОписаниеОповещения("Посчитать", Другой);
     О = Новый ОписаниеОповещения("Посчитать", Модуль); [[common возможно]]
@@ -115,14 +116,14 @@ MAIN = {
 КонецПроцедуры
 
 Процедура Скрывает(Знач Общий, Б) Экспорт
-    Общий.Посчитать(1); [[common возможно]] [[module возможно]]
+    Общий.Посчитать(1); [[module возможно]]
 КонецПроцедуры
 
 Процедура СвояПеременная()
     Если Общий = 1 Тогда Б = 1; КонецЕсли; [[module код]]
     Общий.Посчитать(1); [[common вызов]] [[module код]]
     Для Каждого Справочники Из Список Цикл
-        Справочники.Товары.Найти(1); [[manager возможно]] [[goods возможно]]
+        Справочники.Товары.Найти(1); [[goods возможно]]
     КонецЦикла;
 КонецПроцедуры
 
@@ -131,7 +132,7 @@ Function English(Value) Export
 
 Procedure Shadow()
     Общий = Неопределено;
-    Общий.Посчитать(1); [[common возможно]] [[module возможно]]
+    Общий.Посчитать(1); [[module возможно]]
 EndProcedure
 
 Процедура Ссылки()
@@ -239,6 +240,9 @@ EndProcedure
     Команда.Действие = "Посчитать"; [[common возможно]]
     Вызвать("Посчитать", "Скрытый");
     Сообщить("Известить"); Сообщить("Менеджер"); А = "Посчитать, Менеджеры";
+    А = "Другое
+        |Посчитать
+        |Ещё";
     Если РолиДоступны("Менеджер") Или РолиДоступны("Другая, Менеджер") Тогда КонецЕсли; [[role код]]
     Если РолиДоступны("Другая,
         |Менеджер") Тогда КонецЕсли; [[role код]]
@@ -259,7 +263,7 @@ EndProcedure
 Процедура Проверить()
     Общий.Посчитать(1); [[common возможно]] [[module возможно]]
     Общий.Рассчитать(); [[object возможно]] [[module возможно]]
-    Документы.Заказ.Рассчитать(); [[object возможно]]
+    Документы.Заказ.Рассчитать();
 КонецПроцедуры
 """,
     "Documents/Счет/Ext/ManagerModule.bsl": "Общий.Посчитать(1); [[common вызов]] [[module код]]",
@@ -452,14 +456,136 @@ class Usages(unittest.TestCase):
         self.assertEqual(places["Общий", "Доработка", 2], "Расш_Посчитать")
         self.assertEqual(places["Другой", "", 9], "Вызовы")
         self.assertEqual({v for k, v in places.items() if k[0] == "Другой"},
-                         {"Вызовы", "Скрывает", "СвояПеременная", "English", "Shadow", "<тело модуля>"})
+                         {"Вызовы", "СвояПеременная", "English", "<тело модуля>"})
+        self.assertEqual([r["mentions"] for r in rows if "/Другой/" in r["path"]
+                          and r.get("note") == "неизвестен тип значения" and "mentions" in r], [5])
         call = next(r for r in rows if r["line"] == 4 and "project" not in r)
         self.assertEqual(call["text"], "Возврат ПОСЧИТАТЬ(А - 1);")
-        self.assertEqual([r["line"] for r in rows if "note" in r], [11])
-        self.assertEqual([r["mentions"] for r in rows if "Строки" in r["path"]], [2])
+        self.assertEqual([r["line"] for r in rows if "#Удаление" in r.get("note", "")], [11])
+        self.assertEqual([r["mentions"] for r in rows if "Строки" in r["path"]], [4])
         rows = self.find(limit=1000, **TARGETS["goods"])["results"]
         self.assertEqual({r["element"] for r in rows if r["kind"] == "тип реквизита"}, {"Товар"})
         self.assertEqual([r["mentions"] for r in rows if r["kind"] == "права роли"], [2])
+
+    def test_strings_and_private_form_handlers(self):
+        root = self.base / "Основная"
+        module = TARGETS["form"]["modulePath"]
+        write(root, module, "Процедура Подключаемый_Выбор(Команда)\nКонецПроцедуры")
+        caller = "CommonModules/Другой/Ext/Module.bsl"
+        write(root, caller, '''Процедура Настроить(Команда, Поле)
+    Команда.Действие = "Подключаемый_Выбор";
+    Поле.УстановитьДействие("Нажатие", "Подключаемый_Выбор");
+    Выполнить("Общий.Посчитать(1)");
+    Итог = Вычислить("Общий.Посчитать()");
+    Текст = "Итог =
+        |Общий . Посчитать(2)";
+    Выполнить("Итог = Общий.
+        |Посчитать(3)");
+    // Выполнить("Общий.Посчитать(4)");
+    Сходное = "ДругойОбщий.Посчитать(5)";
+КонецПроцедуры''')
+        handlers = self.find(modulePath=module, method="Подключаемый_Выбор")
+        self.assertEqual(handlers["groups"], {"Возможно": 2})
+        self.assertEqual([(r["line"], r["note"]) for r in handlers["results"]],
+                         [(2, "обработчик назначен в коде"), (3, "обработчик назначен в коде")])
+        rows = self.find(kind="возможно", **TARGETS["common"])["results"]
+        self.assertEqual([(r["line"], r["note"]) for r in rows if r["path"] == caller],
+                         [(4, "код в Выполнить"), (5, "код в Вычислить"), (7, "имя в строке"), (9, "код в Выполнить")])
+
+    def test_short_form_and_composition_fields(self):
+        root = self.base / "Основная"
+        write(root, "Documents/Заказ.xml", descriptor("Document", "Заказ",
+              attribute("ИтоговаяСумма", "xs:decimal") + "<Form>ФормаВыбора</Form>"))
+        write(root, "Documents/Заказ/Forms/ФормаВыбора.xml", descriptor("Form", "ФормаВыбора"))
+        write(root, "CommonModules/Другой/Ext/Module.bsl", '''Ф = Документы.Заказ.ПолучитьФорму("ФормаВыбора");
+М = Метаданные.Документы.Заказ.Формы.ФормаВыбора;
+ОткрытьФорму("Документ.Заказ.Форма.ФормаВыбора");
+ОткрытьФорму("Документ.Заказ.ФормаВыбора");
+ОткрытьФорму("Документ.Счет.ФормаВыбора");''')
+        forms = self.find(fqn="Document.Заказ", member="ФормаВыбора")
+        self.assertEqual([(r["line"], r.get("note")) for r in forms["results"]],
+                         [(3, None), (1, "короткое имя формы"), (2, "короткое имя формы"), (4, "короткое имя формы")])
+        write(root, "Reports/Продажи/Templates/Схема/Ext/Template.xml", """<DataCompositionSchema>
+<dataSet><field><dataPath>ИтоговаяСумма</dataPath>
+<field>ИтоговаяСумма</field></field></dataSet>
+<calculatedField><expression>ИтоговаяСумма * 2</expression>
+<title><content>ИтоговаяСумма</content></title></calculatedField></DataCompositionSchema>""")
+        write(root, "Documents/Заказ/Forms/Форма/Ext/Form.xml", """<Form xmlns:dcsset="settings"><Settings>
+<dcsset:field>ИтоговаяСумма</dcsset:field></Settings></Form>""")
+        nodes = inspect_xml((root / "Documents/Заказ.xml").read_bytes())["nodes"]
+        ref = next(n["id"] for n in nodes if n["kind"] == "Attribute")
+        fields = self.find(fqn="Document.Заказ", member="ИтоговаяСумма", ref=ref)
+        self.assertEqual(fields["groups"], {"Возможно": 2})
+        self.assertEqual([(r["line"], r.get("mentions", 1)) for r in fields["results"]], [(2, 1), (2, 3)])
+        self.assertEqual({r["note"] for r in fields["results"]}, {"совпало имя поля"})
+
+    def test_attribute_owners_and_unknown_values(self):
+        root = self.base / "Основная"
+        write(root, "Catalogs/Товары.xml", descriptor("Catalog", "Товары", attribute("Комментарий", "xs:string")))
+        nodes = inspect_xml((root / "Catalogs/Товары.xml").read_bytes())["nodes"]
+        ref = next(n["id"] for n in nodes if n["kind"] == "Attribute")
+        write(root, "Catalogs/Товары/Ext/ObjectModule.bsl", "Комментарий = ЭтотОбъект.Комментарий;")
+        write(root, "Catalogs/Склады/Ext/ObjectModule.bsl", "ЭтотОбъект.Комментарий = 1;")
+        write(root, "CommonModules/Другой/Ext/Module.bsl", '''Комментарий = НСтр("ru = 'Введите комментарий'");
+Сообщить("Комментарий");
+Метаданные.Справочники.Склады.Реквизиты.Комментарий;
+Значение.Комментарий;
+Другое.Комментарий;
+А = "Комментарий";
+Б = "Код, Комментарий";
+З = "ВЫБРАТЬ С.Комментарий
+    |ИЗ Справочник.Склады КАК С";
+З = "SELECT P.Комментарий FROM Catalog.Товары AS P";
+З = "ВЫБРАТЬ Х.Комментарий ИЗ Данные КАК Х";''')
+        write(root, "Reports/Продажи/Templates/Схема/Ext/Template.xml", """<DataCompositionSchema>
+<query>ВЫБРАТЬ Л.Комментарий ИЗ Справочник.Люди КАК Л</query>
+<query>ВЫБРАТЬ Х.Комментарий ИЗ Данные КАК Х</query>
+<query>ВЫБРАТЬ Т.Комментарий ИЗ Справочник.Товары КАК Т</query></DataCompositionSchema>""")
+        result = self.find(fqn="Catalog.Товары", member="Комментарий", ref=ref)
+        self.assertEqual(result["groups"], {"Код": 1, "Запросы": 2, "Возможно": 4})
+        self.assertEqual([(r["line"], r["note"], r.get("mentions", 1)) for r in result["results"][3:]],
+                         [(4, "совпало имя поля", 2), (6, "имя в строке", 2),
+                          (11, "совпало имя поля в запросе", 1), (3, "совпало имя поля в запросе", 1)])
+
+    def test_external_descriptor_and_unreadable_link(self):
+        folder = self.base / "Обработки"
+        write(folder, "Обмен.xml", descriptor("ExternalDataProcessor", "Обмен",
+              attribute("Товар", "cfg:CatalogRef.Товары")))
+        self.workspace.change(dict(op="project", revision=self.workspace.state["revision"], kind="external",
+                                   owner="main", path=str(folder / "Обмен.xml")))
+        found = self.find(**TARGETS["goods"])
+        self.assertNotIn("unread", found)
+        self.assertTrue(any(r["path"] == "Обмен.xml" for r in found["results"]))
+        write(self.base, "Доработка/Configuration.xml", "<broken>")
+        found = self.find(**TARGETS["goods"])
+        self.assertEqual(found["unread"], ["Доработка"])
+        self.assertTrue(any(r["path"] == "Обмен.xml" for r in found["results"]))
+        write(folder, "Обмен", "Не каталог")
+        found = self.find(**TARGETS["goods"])
+        self.assertEqual(found["unread"], ["Доработка", "Обмен"])
+        self.assertTrue(found["total"])
+
+    def test_external_form(self):
+        folder = self.base / "Обработки"
+        write(folder, "Обмен.xml", descriptor("ExternalDataProcessor", "Обмен", "<Form>Загрузка</Form>"))
+        write(folder, "Обмен/Forms/Загрузка.xml", descriptor("Form", "Загрузка"))
+        form = "Обмен/Forms/Загрузка/Ext/Form"
+        write(folder, form + ".xml", '<Form><Commands><Command name="Старт"><Action>Загрузить</Action></Command></Commands></Form>')
+        module = form + "/Module.bsl"
+        write(folder, module, '''Процедура Загрузить(Команда)
+КонецПроцедуры
+Процедура Начать()
+    Загрузить(Неопределено);
+    О = Новый ОписаниеОповещения("Загрузить", ЭтаФорма);
+КонецПроцедуры''')
+        state = self.workspace.change(dict(op="project", revision=self.workspace.state["revision"], kind="external",
+                                           owner="main", path=str(folder / "Обмен.xml")))
+        project = state["projects"][-1]["id"]
+        found = self.find(projectId=project, modulePath=module, method="Загрузить")
+        self.assertEqual(found["kinds"], {"вызов": 1, "обработчик оповещения": 1, "обработчик формы": 1})
+        self.assertEqual(found["groups"], {"Код": 2, "Формы": 1})
+        with self.assertRaisesRegex(ValueError, "Во внешних обработках"):
+            self.find(projectId=project, fqn="ExternalDataProcessor.Обмен")
 
     def test_flags_of_a_method(self):
         path = TARGETS["object"]["modulePath"]
@@ -469,6 +595,35 @@ class Usages(unittest.TestCase):
         # Callers of a deleted method are still worth finding.
         found = self.find(modulePath=path, method="Удаленный")
         self.assertFalse(found["declared"])
+
+    def test_ide_addresses_and_scope(self):
+        projects = {p["label"]: p["id"] for p in self.workspace.state["projects"]}
+        other, extension = projects["Чужой"], projects["Доработка"]
+        rows = self.find(projectId=other, **TARGETS["goods"])["results"]
+        self.assertEqual([(r["path"], r["column"]) for r in rows],
+                         [(f"@{other}/CommonModules/Другой/Ext/Module.bsl", len("Справочники.") + 1)])
+        rows = self.find(projectId=extension, **TARGETS["goods"])["results"]
+        self.assertTrue(any(r["path"].startswith(f"@{extension}/") for r in rows))
+        self.assertTrue(any(r["path"].startswith("Documents/") for r in rows))
+        self.assertFalse(any(r["path"].startswith(f"@{other}/") for r in rows))
+        module = TARGETS["common"]["modulePath"]
+        path = self.base / "Доработка" / module
+        path.write_text("Процедура ТолькоЗдесь()\nКонецПроцедуры\nТолькоЗдесь();", encoding="utf-8-sig")
+        (self.base / "Основная/CommonModules/Другой/Ext/Module.bsl").write_text(
+            "Общий.ТолькоЗдесь();", encoding="utf-8-sig")
+        rows = self.find(projectId=extension, modulePath=module, method="ТолькоЗдесь")["results"]
+        self.assertEqual([r["path"] for r in rows], [f"@{extension}/{module}"])
+
+    def test_nested_project_and_service_data(self):
+        root = self.base / "Основная"
+        for directory in (root / "Другая", root / ".metadata/BetterTools"):
+            directory.mkdir(parents=True, exist_ok=True)
+            (directory / "Configuration.xml").write_text(MAIN["Configuration.xml"], encoding="utf-8-sig")
+            (directory / "Test.bsl").write_text("Справочники.Товары.Найти(1)", encoding="utf-8-sig")
+        self.workspace.change(dict(op="project", revision=self.workspace.state["revision"], kind="configuration",
+                                   label="Другая", path=str(root / "Другая")))
+        found = self.find(projectId="main", limit=1000, **TARGETS["goods"])
+        self.assertFalse(any("Test.bsl" in row["path"] for row in found["results"]))
 
     def test_pages(self):
         full = self.find(limit=1000, **TARGETS["common"])

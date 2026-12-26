@@ -17,14 +17,14 @@ from xml.etree import ElementTree as ET
 from form_resources import picture_paths, safe_file, valid_form
 from metadata import EXTRAS, GENERAL, LABELS, MODULES, object_path, plural, xml
 from merge_support import ComparedDump, DatabaseRules, RULES, link_choices
+from project_writes import STALE, commit
 from properties import _LABELS, _spans
 from reader_core import core
 from sources import METADATA_DIRS, configuration_descriptor, inventory
-from storage import atomic_write, checked, project_data, remember_source
+from storage import checked
 
 DIR_LABEL = {plural(k): v for k, v in LABELS.items()}
 GENERAL_DIRS = {plural(k) for k in GENERAL}
-STALE = "Исходники или правила поддержки изменились. Повторите сравнение."
 CONFIG = "Configuration.xml"
 DESCRIPTION = "configuration-description"
 UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
@@ -880,7 +880,7 @@ class Comparison:
             activity.step("Запись файлов проекта и резервных копий")
         # 仅提交阶段与文档读写互斥，等待平台和扫描目录不占用 HTTP 写锁。
         with writer if writer is not None else nullcontext():
-            commit(writes, self.token, activity, update_identities, identities)
+            commit(writes, self.token, activity, update_identities, identities, title=self.title)
         return len(writes)
 
 
@@ -976,36 +976,3 @@ def validate_structure(root, writes):
             rest = path.with_suffix("").rglob("*") if new is None else ()
             if left := next((p for p in rest if p.is_file() and exists(p)), None):
                 raise ValueError(f"Остались файлы объекта · {path.name} · {left.relative_to(root).as_posix()}")
-
-
-def commit(writes, token, activity=None, update_identities=None, identities=None):
-    completed = []
-    try:
-        for path, (old, new) in writes.items():
-            if activity:
-                activity.control.check()
-            if old is not None:
-                root = next(p for p in path.parents if (p / CONFIG).is_file())
-                remember_source(root, path, old)
-                backup = project_data(root) / "merge" / token / path.relative_to(root)
-                atomic_write(backup, old)
-        for path, (old, new) in writes.items():
-            if activity:
-                activity.control.check()
-            if (checked(path).read_bytes() if path.exists() else None) != old:
-                raise ValueError(STALE)
-            if new is None:
-                path.unlink()
-            else:
-                atomic_write(path, new)
-            completed.append(path)
-        if update_identities and identities:
-            update_identities(identities)
-    except Exception:
-        for path in reversed(completed):
-            old, new = writes[path]
-            if old is None:
-                checked(path).unlink()
-            else:
-                atomic_write(path, old)
-        raise

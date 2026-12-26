@@ -255,6 +255,7 @@ function treeMenu(n) {
     for (const c of n.children || [])
       if (c.kind === "bsl" || c === layout) action(c.label, c, () => choose(c));
   }
+  if (usageSearch.target(n)) action("Найти использования", "search", () => usageSearch.start(n), "findUsages");
   const extra = [];
   if (window.objectCheck?.available(n))
     extra.push(command(objectCheck.title, "list-checks", () => objectCheck.run(n)));

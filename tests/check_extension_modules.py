@@ -4,6 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from check_metadata_scenarios import expect, reader, sync_playwright, xml
+from clean_dump import launch
 from check_extension_borrow import describe, descriptor, files
 from check_extension_types import fixture
 
@@ -108,7 +109,7 @@ def check(page, base, url):
     page.click("#wsApply")
     text = opened(OBJECT)
     assert '&Вместо("Сумма")' in text and "Возврат ПродолжитьВызов(А, Б);" in text and "&После" in text, text
-    page.keyboard.press("Control+s")
+    page.keyboard.press("ControlOrMeta+s")
     page.wait_for_function("!active.dirty && !active.saving")
     assert (target / OBJECT).read_text("utf-8-sig") == text
 
@@ -147,7 +148,7 @@ if __name__ == "__main__":
         setup(root)
         snapshot = files(root)
         with reader(root) as url:
-            browser = pw.chromium.launch(channel="msedge")
+            browser = launch(pw)
             check(browser.new_page(viewport={"width": 1480, "height": 950}), base, url)
             browser.close()
         assert files(root) == snapshot

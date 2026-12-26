@@ -1,11 +1,11 @@
 """Temporary, file-only object reference review and removal scenarios."""
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import tempfile
 
 from check_metadata_scenarios import APP, MCP, expect, reader, sync_playwright
+from clean_dump import launch, scenario_copy
 
 os.environ["ONEC_NO_LSP"] = "1"
 
@@ -26,7 +26,8 @@ def exercise(c,root,page,url):
     raw=desc.read_bytes()
     tag=("<v8:Type>cfg:CatalogRef."+name+"</v8:Type>").encode()
     assert raw.count(tag)==2
-    original=raw.replace(tag,tag+b"<v8:Type>xs:boolean</v8:Type>",1)
+    start = raw.index(tag, raw.index("<Name>Товар</Name>".encode()))
+    original = raw[:start] + b"<v8:Type>xs:boolean</v8:Type>" + raw[start:]
     desc.write_bytes(original)
     rights=root/"Roles/Чтение/Ext/Rights.xml"
     rights.parent.mkdir(parents=True)
@@ -84,17 +85,13 @@ def exercise(c,root,page,url):
 
 if __name__=='__main__':
     with tempfile.TemporaryDirectory(prefix="bt-object-") as tmp:
-        root=Path(tmp)/"source"
-        root.mkdir()
-        shutil.copyfile("E:/ForZCode/cf/Configuration.xml",root/"Configuration.xml")
-        (root/"Documents").mkdir()
-        shutil.copyfile("E:/ForZCode/cf/Documents/СчетНаОплатуПокупателю.xml",root/"Documents/СчетНаОплатуПокупателю.xml")
+        root = scenario_copy(Path(tmp) / "src", "Documents/СчетНаОплатуПокупателю.xml")
         with reader(root) as url,sync_playwright() as pw,subprocess.Popen(
             ["node",APP/"mcp.mjs",url],stdin=subprocess.PIPE,stdout=subprocess.PIPE,encoding="utf8"
         ) as proc:
             try:
                 client=MCP(proc)
-                browser=pw.chromium.launch(channel="msedge")
+                browser=launch(pw)
                 page=browser.new_page(viewport={"width":1590,"height":950})
                 errors=[]
                 page.on("pageerror",lambda e: errors.append(str(e)))

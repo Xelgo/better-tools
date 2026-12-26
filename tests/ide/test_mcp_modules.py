@@ -118,6 +118,21 @@ class McpModules(McpArea):
     def revision(self, project="Дополнение", path=COMMON):
         return self.ask("read_module_source", project, modulePath=path)["revision"]
 
+    def test_usages_in_external_module_and_schema(self):
+        root = self.external()
+        write(root, OUTER, method("Выгрузить") + method("Начать", 'Выгрузить();\nВыполнить("Выгрузить()");\n'))
+        first = self.ask("find_usages", "Обмен", modulePath=OUTER, method="Выгрузить", limit=1)
+        self.assertEqual(first["groups"], {"Код": 1, "Возможно": 1})
+        second = self.ask("find_usages", "Обмен", searchId=first["searchId"], offset=first["nextOffset"])
+        self.assertEqual(second["results"][0]["note"], "код в Выполнить")
+        write(self.extension, "Catalogs/Товары.xml", descriptor("Catalog", "Товары",
+              '<Attribute><Properties><Name>Артикул</Name></Properties></Attribute>'))
+        write(self.extension, "Reports/Остатки/Templates/Схема/Ext/Template.xml",
+              '<DataCompositionSchema><field><dataPath>Артикул</dataPath></field></DataCompositionSchema>')
+        field = self.ask("find_usages", fqn="Catalog.Товары.Attribute.Артикул")
+        self.assertEqual(field["groups"], {"Возможно": 1})
+        self.assertEqual(field["results"][0]["note"], "совпало имя поля")
+
     def test_same_path_in_configuration_and_extension(self):
         for project, kind, name in (("Учёт", "configuration", "Основной"), ("Дополнение", "extension", "Свой")):
             with self.subTest(project):
@@ -169,8 +184,52 @@ class McpModules(McpArea):
 
     def test_module_closed_by_support_rules(self):
         with patch.object(app.Dump, "permission", lambda *args, **kwargs: (0, "")):
-            for project in ("Учёт", "Дополнение"):
-                self.assertEqual(self.ask("read_module_source", project, modulePath=COMMON)["error"], "Модуль недоступен")
+            found = self.ask("search_in_code", query="свой")
+            self.assertEqual(found, dict(project="extension", truncated=False, results=[
+                dict(modulePath=COMMON, line=1, text="Процедура Свой() Экспорт", readOnly=True)]))
+            path = found["results"][0]["modulePath"]
+            self.assertIn(path, self.ask("list_modules")["objects"])
+            doc = self.ask("read_module_source", modulePath=path)
+            self.assertTrue(doc["readOnly"])
+            self.assertEqual(doc["source"], method("Свой"))
+            self.assertEqual(self.ask("get_module_structure", modulePath=path)["methods"][0]["name"], "Свой")
+            for tool, args in (("write_module_source", dict(source="")),
+                               ("edit_module_method", dict(action="delete", name="Свой"))):
+                reply = self.ask(tool, modulePath=path, revision=doc["revision"], **args)
+                self.assertIn("правилам поддержки", reply["error"])
+            self.assertTrue(self.ask("read_module_source", modulePath=EMPTY)["readOnly"])
+        writable = self.ask("search_in_code", query="свой")
+        self.assertEqual(writable["results"], [dict(modulePath=COMMON, line=1, text="Процедура Свой() Экспорт")])
+
+    def test_read_usage_paths_in_linked_projects(self):
+        outer = self.external()
+        for root, path in ((self.extension, COMMON), (outer, OUTER)):
+            write(root, path, method("Вызов", "Общий.Основной();\n"))
+        with patch.object(app.Dump, "permission", lambda *args, **kwargs: (0, "")):
+            rows = self.ask("find_usages", "Учёт", modulePath=COMMON, method="Основной")["results"]
+            self.assertEqual({(r["project"], r["path"]) for r in rows}, {("Дополнение", COMMON), ("Обмен", OUTER)})
+            for row in rows:
+                doc = self.ask("read_module_source", row["project"], modulePath=row["path"])
+                self.assertEqual(doc["source"].splitlines()[row["line"] - 1], row["text"])
+
+    def test_writable_matches_before_locked_at_limit(self):
+        other = "CommonModules/Ядро/Ext/Module.bsl"
+        write(self.extension, other, method("Свой"))
+        with patch.object(app.Dump, "permission", lambda _, rel, **kwargs: (rel == other, "")):
+            found = self.ask("search_in_code", query="Свой", limit=1)
+            self.assertTrue(found["truncated"])
+            self.assertEqual([r["modulePath"] for r in found["results"]], [other])
+
+    def test_unreadable_module_and_external_without_modules(self):
+        write(self.folder, "БезМодуля.xml", descriptor("ExternalDataProcessor", "БезМодуля"))
+        self.attach("external", self.folder / "БезМодуля.xml", owner="main")
+        self.assertEqual(self.ask("search_in_code", "БезМодуля", query="Свой")["results"], [])
+        broken = "CommonModules/А/Ext/Module.bsl"
+        write(self.extension, broken, "")
+        (self.extension / broken).write_bytes(b"\xfe")
+        result = self.ask("search_in_code", query="Свой")
+        self.assertEqual(result["unread"], [broken])
+        self.assertEqual(result["results"][0]["modulePath"], COMMON)
 
     def test_external_object(self):
         root = self.external()
@@ -258,6 +317,7 @@ class McpModules(McpArea):
         alone = self.folder / "Отдельное"
         write(alone, "Configuration.xml", descriptor("Configuration", "Отдельное", "", PURPOSE))
         self.attach("extension", alone)
+        write(self.folder / "База", "1Cv8.1CD", "")
         self.ws.change(dict(op="bind", revision=self.ws.state["revision"], owner="main",
                             base=dict(kind="file", folder=str(self.folder / "База"), name="Рабочая")))
         main, *others = self.call(("list_projects", {}))[0]["projects"]

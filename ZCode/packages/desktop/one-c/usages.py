@@ -9,7 +9,7 @@ import re
 import threading
 import time
 
-from attribute_removal import _FOLD, files
+from attribute_removal import Target, _FOLD, files
 from metadata import NAME, xml
 from module_methods import ENDINGS, ENDS, TOKEN, line_end, line_start
 from module_slots import events
@@ -22,7 +22,13 @@ KEEP, WAIT, CHUNK, TEXT = 4, 20, 48, 300
 SLOW = 0.0001  # Seconds per file. Threads help a slow disk and only wait for each other on cached files.
 POSSIBLE, OWN, BODY = "возможно", "свой состав", "<тело модуля>"
 # A string equal to the name and a member of an unknown value. They are possible uses, one row for a file.
-LITERAL, MEMBER = "строка", "поле"
+LITERAL, MEMBER, QUERY_FIELD = "строка", "поле", "поле запроса"
+REASONS = {LITERAL: "имя в строке", MEMBER: "неизвестен тип значения", "действие": "обработчик назначен в коде",
+           QUERY_FIELD: "совпало имя поля в запросе",
+           "форма по имени": "короткое имя формы", "по имени": "совпало имя поля", "строка кода": "имя в строке",
+           "Выполнить": "код в Выполнить", "Вычислить": "код в Вычислить"}
+EXCLUDED = ("Поиск не учитывает несохранённые правки, защищённые модули без текста, "
+            "обычные формы (Form.bin) и имена, собранные из частей.")
 _LOCK = threading.Lock()
 _SEARCHES = OrderedDict()
 
@@ -42,6 +48,7 @@ EVENT_HANDLER = words("ДобавитьОбработчик AddHandler Удал�
 MESSAGES = words("Сообщить Message Предупреждение DoMessageBox")
 TRANSLATE = words("НСтр NStr")
 JOBS, EXECUTE = words("ФоновыеЗадания BackgroundJobs"), words("Выполнить Execute")
+EVALUATE = words("Вычислить Eval")
 OVERRIDE = words("Вместо Перед После ИзменениеИКонтроль Around Before After ChangeAndValidate")
 RECORDS = words("Движения RegisterRecords")
 FORM_PARTS = words("Элементы Items Команды Commands Параметры Parameters")
@@ -53,6 +60,7 @@ HEAD = re.compile(r'^[^\S\n]*(?:&\w+(?:[^\S\n]*\([^)\n]*\))?\s*)*(?:(?:Асин�
 END = re.compile(r"(?<!\w)(?:" + "|".join(sorted(ENDS)) + r")(?!\w)", re.I)
 QUERY = re.compile(r"(?<!\w)(?:ВЫБРАТЬ|SELECT|УНИЧТОЖИТЬ|DROP)(?!\w)"
                    r"|(?:(?<!\w)(?:ИЗ|FROM|СОЕДИНЕНИЕ|JOIN|ССЫЛКА|REFS|КАК|AS)\s|(?:ЗНАЧЕНИЕ|VALUE|ТИП|TYPE)\s*\()\s*\Z", re.I)
+TABLE = re.compile(r"\b(?:ИЗ|FROM|СОЕДИНЕНИЕ|JOIN)\s+(\w+)\s*\.\s*(\w+)(?:\s+(?:КАК|AS)\s+(\w+))?", re.I)
 TAG = re.compile(r"""<!--.*?-->|<[?!](?!\[)[^>]*>|<(/?)(?:[\w.-]+:)?([\w.-]+)((?:[^<>"']|"[^"]*"|'[^']*')*)>""", re.S)
 DELETED = re.compile(r"#[^\S\n]*(?:Удаление|Delete)\b.*?(?:#[^\S\n]*(?:КонецУдаления|EndDelete)\b|\Z)", re.I | re.S)
 FORM_ATTRIBUTE = re.compile(r"""<Attribute\s[^>]*?\bname=["']([^"']+)""")
@@ -105,6 +113,7 @@ PLURAL = {kind: frozenset((identifier(LABELS[kind]).casefold(), plural(kind).cas
           for kind in KINDS}
 MANAGERS = frozenset().union(*PLURAL.values())
 KIND_BY_NAME = {name.casefold(): kind for kind, names in SINGULAR.items() for name in names}
+OWNER_KIND = {**KIND_BY_NAME, **{name: kind for kind, names in PLURAL.items() for name in names}}
 # Kinds before a name in XML that make it another object or its part.
 OTHER = re.compile(r"(?<!\w)(?:" + "|".join([k for k in KINDS if k not in FIELDS]) + "|(?:Standard|Addressing)?Attribute|Dimension"
                    "|Resource|TabularSection|EnumValue|Form|Command|Template)(?:" + SUFFIXES + r")?\.\Z")
@@ -270,10 +279,26 @@ class Code:
                 break
         return "\n".join(reversed(parts))
 
+    def tail(self, token, pos):
+        parts = [self.text[pos:token.end()]]
+        if not token["close"]:
+            for line in self.forward(token.end()):
+                if not line.group().startswith("|"):
+                    break
+                parts.append(line.group()[1:])
+                if line["close"]:
+                    break
+        return "\n".join(parts)
+
 
 def commented(line):
     """A query comment in a literal or an XML element, not two slashes of a quoted value."""
     return any(not line.count('"', 0, m.start()) % 2 for m in re.finditer("//", line.replace("&quot;", '"')))
+
+
+def listed_name(text, token, match):
+    return (re.search(r'["|,;]\s*\Z', text[token.start():match.start()])
+            and re.match(r'\s*(?:[",;]|\Z)', text[match.end():token.end()]))
 
 
 def is_expression(rel, tag):
@@ -285,7 +310,7 @@ class Method:
 
     def __init__(self, dump, rel, name, commons, code=None):
         path = dump.path(rel)
-        if dump.external or path.suffix.lower() != ".bsl" or not path.is_file():
+        if path.suffix.lower() != ".bsl" or not path.is_file():
             raise ValueError("Модуль не найден. Возьмите modulePath из list_modules.")
         if not isinstance(name, str) or not NAME.fullmatch(name):
             raise ValueError("Укажите имя метода в method.")
@@ -312,6 +337,8 @@ class Method:
         self.qualified = {self.common + "." + self.key} if self.common else set()
         if self.manager:
             self.qualified = {".".join((word, self.manager[1], self.key)) for word in self.manager[0]}
+        self.in_string = re.compile(r"(?<!\w)(?:" + "|".join(re.escape(q).replace(r"\.", r"\s*\.\s*")
+                                    for q in self.qualified) + r")\Z", re.I) if self.qualified else None
         self.expression = re.compile(r"(?<![\w.])" + re.escape(self.common or "") + r"\s*\.\s*\Z", re.I) if self.common else None
 
     def describe(self):
@@ -344,6 +371,8 @@ class Method:
         return None
 
     def result(self, owner, kind):
+        if owner is None and self.exported and kind == "вызов":
+            return MEMBER
         return kind if owner else POSSIBLE if owner is None and self.exported else None
 
     def code(self, code, rel, match, same):
@@ -352,6 +381,8 @@ class Method:
             return None
         if token.group()[0] in '"|':
             return self.string(code, token, match, same)
+        if not same and not self.exported:
+            return None
         pos = token.start()
         if code.next(token.end()) != "(":
             if not self.handler(code, pos):
@@ -378,13 +409,22 @@ class Method:
 
     def string(self, code, token, match, same):
         literal = token.group()
-        if literal[0] != '"' or not token["close"]:
-            return None
-        value = re.sub(r"\s", "", literal[1:-1]).casefold()
-        function, names, number = code.call(token.start())
+        whole = literal[0] == '"' and token["close"]
+        value = re.sub(r"\s", "", literal[1:-1]).casefold() if whole else ""
+        start = token.start()
+        if literal[0] == "|":
+            start = next((t.start() for t in code.back(start) if t.group()[0] != "|"), start)
+        function, names, number = code.call(start)
+        if not names and function in EXECUTE | EVALUATE:
+            return "Выполнить" if function in EXECUTE else "Вычислить"
         if value in self.qualified:
-            return "фоновое задание" if function in EXECUTE and names and names[-1] in JOBS else "имя в строке"
+            return "фоновое задание" if function in EXECUTE and names and names[-1] in JOBS else "строка кода"
         if value != self.key:
+            if self.in_string and self.in_string.search(code.lead(token, match.end())) or (
+                    (same or self.everywhere) and re.match(r"\s*\(", code.text[match.end():token.end()])):
+                return "строка кода"
+            if (same or self.exported or self.form) and function not in MESSAGES | TRANSLATE and listed_name(code.text, token, match):
+                return LITERAL
             return None
         if function in OVERRIDE and next((t.group() for t in code.back(token.start())
                                           if t.group() not in "(" and t.group().casefold() != function), "") == "&":
@@ -400,7 +440,7 @@ class Method:
         action = (next(before, token).group() == "=" and next(before, token).group().casefold() in ACTION
                   and next(before, token).group() == ".")
         if self.form and (action or function in SET_ACTION and number == 1):
-            return "обработчик формы" if same else POSSIBLE
+            return "обработчик формы" if same else "действие"
         if function in MESSAGES and not names:
             return None
         return LITERAL if same or self.exported or self.form else None
@@ -433,6 +473,8 @@ class Object:
     """References to one top-level metadata object."""
 
     def __init__(self, dump, fqn, objects, dumps, commons):
+        if dump.external:
+            raise ValueError("Во внешних обработках и отчётах можно искать использования методов.")
         kind, dot, name = fqn.partition(".") if isinstance(fqn, str) else ("", "", "")
         kind = KIND_BY_NAME.get(kind.casefold().replace("ё", "е"))
         name = objects.get((kind, name.casefold()))
@@ -490,7 +532,7 @@ class Object:
                 token.group()[0] == '"' or not code.chain(token.start())[0])
             return call.code(code, rel, match, False) if alone and not self.own(rel) else None
         kind = self.place(code, rel, match)
-        return OWN if kind and kind not in (POSSIBLE, LITERAL, MEMBER) and self.own(rel) else kind
+        return OWN if kind and kind != POSSIBLE and kind not in REASONS and self.own(rel) else kind
 
     def collection(self, code, pos, names):
         """Whether names lead to the global collection of the kind."""
@@ -545,19 +587,20 @@ class Object:
         whole = token.group()[0] == '"' and token["close"]
         if typed:
             if slashes:
-                return None if QUERY.search(lead) else POSSIBLE
+                return None if QUERY.search(lead) else "строка кода"
             if typed["type"] or typed["extra"]:
                 return "тип в коде"
             lead = lead[:typed.start()]
             if QUERY.search(lead):
                 return "запрос"
-            return "имя в строке" if not lead.strip() and re.fullmatch(r'[\w.]*"', text[match.end():token.end()]) else POSSIBLE
+            return "имя в строке" if not lead.strip() and re.fullmatch(r'[\w.]*"', text[match.end():token.end()]) else "строка кода"
         value = token.group()[1:-1].strip().casefold()
         if whole and self.kind in ("CommonModule", "Subsystem") and re.fullmatch(re.escape(self.key) + r"\.[\w.]+", value):
             return "имя в строке"
+        if self.kind == "CommonModule" and re.match(r"\s*\.\s*\w+", text[match.end():token.end()]):
+            return "строка кода"
         # Names of roles are often listed in one string, in other lists there are names of fields.
-        listed = (self.kind == "Role" and re.search(r'["|,;]\s*\Z', text[token.start():match.start()])
-                  and re.match(r'\s*(?:[",;]|\Z)', text[match.end():token.end()]))
+        listed = self.kind == "Role" and listed_name(text, token, match)
         field = self.kind in FIELDS
         if not field and not listed and (not whole or value != self.key) or field and slashes and QUERY.search(lead):
             return None
@@ -624,6 +667,119 @@ class Object:
         return "тип реквизита" if tag in TYPES else "общий реквизит" if parts[0] == "CommonAttributes" else "свойство"
 
 
+class Member:
+    """An owned form or a field of an object. Reuse the field identity and paths from the removal check."""
+
+    def __init__(self, dump, owner, body):
+        self.owner = owner
+        self.rel = owner.rel
+        self.field = None
+        raw = dump.path(self.rel).read_bytes()
+        if "ref" in body:
+            data = dump.support
+            mode, _ = dump.permission(self.rel, raw, data)
+            field = Target(dump, self.rel, raw, {"ref": body["ref"]}, data, mode, search=True)
+            self.field = field
+            self.fqn, name, uid = field.fqn, field.name, field.uid
+        else:
+            name = body["member"]
+            if not any((e.text or "").strip() == name for e in xml(raw)[0].findall("ChildObjects/Form")):
+                raise ValueError("Форма не найдена. Обновите дерево.")
+            self.fqn = owner.fqn + ".Form." + name
+            self.rel = owner.rel[:-4] + "/" + object_path("Form", name)
+            uid = xml(dump.path(self.rel))[0].get("uuid")
+        if name != body.get("member"):
+            raise ValueError("Состав объекта изменился. Обновите дерево.")
+        self.words = [name, uid] if uid else [name]
+        self.qualified = re.compile(r"(?<![\w.])(?:" + "|".join(SINGULAR[owner.kind]) + r")\." +
+                                    re.escape(owner.name) + r"\.(?:(Форма|Form)\.)?\Z", re.I)
+
+    def describe(self):
+        return dict(target=self.fqn)
+
+    def adopted(self, rel):
+        return False
+
+    def owns(self, kind, name):
+        return OWNER_KIND.get(kind.casefold()) == self.owner.kind and name.casefold() == self.owner.key
+
+    def query(self, before, after):
+        """Resolve a simple table or alias within this statement. An unknown source proves nothing."""
+        before = before.rsplit(";", 1)[-1]
+        alias = re.search(r"(\w+)\s*\.\s*\Z", before)
+        statement = before + self.field.name + after.split(";", 1)[0]
+        sources = [(kind, name) for kind, name, label in TABLE.findall(statement)
+                   if not alias or (label or name).casefold() == alias[1].casefold()]
+        if len(sources) != 1 or sources[0][0].casefold() not in KIND_BY_NAME:
+            return QUERY_FIELD
+        return "запрос" if self.owns(*sources[0]) else None
+
+    def other(self, rel, names):
+        if names and names[0] in METADATA:
+            names = names[1:]
+        if len(names) >= 2 and names[0] in OWNER_KIND:
+            return not self.owns(*names[:2])
+        return (names and names[0] in SELF | {"объект", "object", "запись"} and not self.owner.own(rel)
+                and rel.endswith(("/Ext/ObjectModule.bsl", "/Ext/Form/Module.bsl", "/Ext/Form.xml")))
+
+    def string(self, code, token, match):
+        lead = code.lead(token, match.start())
+        if commented(lead.split("\n")[-1]):
+            return None
+        if not self.field:
+            if form := self.qualified.search(lead):
+                return "имя в строке" if form[1] else "форма по имени"
+            if token.group()[1:-1].strip().casefold() == self.words[0].casefold():
+                return "форма по имени"
+            return None
+        function, names, _ = code.call(token.start())
+        if not names and function in MESSAGES | TRANSLATE:
+            return None
+        if QUERY.search(lead):
+            return self.query(lead, code.tail(token, match.end()))
+        return LITERAL
+
+    def code(self, code, rel, match, same):
+        token = code.token(match.start())
+        if not token:
+            return None
+        if token.group()[0] in '"|':
+            return self.string(code, token, match)
+        names, _ = code.chain(match.start())
+        if self.other(rel, names):
+            return None
+        if not self.field:
+            return "форма по имени" if names and names[-1] in ("формы", "forms") else None
+        if code.next(match.end()) == "(" or not names and not self.owner.own(rel):
+            return None
+        kind = self.field.classify(rel, code.text, match)
+        return "по имени" if kind == "По имени" else "код"
+
+    def markup(self, rel, text, match, stack, extends):
+        tags = {tag for tag, _ in stack}
+        if "BaseForm" in tags or stack[-1][0] == "Name":
+            return None
+        if match.group().casefold() != self.words[0].casefold():
+            return "UUID" if rel != self.rel else None
+        if not self.field:
+            form = self.qualified.search(text, max(0, match.start() - 256), match.start())
+            if not form or not form[1]:
+                return None
+        elif tags & QUERIES:
+            before = text[text.rfind(">", 0, match.start()) + 1:match.start()]
+            if commented(before.split("\n")[-1]):
+                return None
+            return self.query(before, text[match.end():text.find("<", match.end())])
+        elif self.field.classify(rel, text, match) == "По имени":
+            path = re.search(r"([\w.]+)\.\Z", text[max(0, match.start() - 512):match.start()])
+            if path and self.other(rel, path[1].casefold().split(".")):
+                return None
+            return None if stack[-1][0] in TEXTS + ("title", "Title") else "по имени"
+        if rel.endswith("/Ext/Rights.xml"):
+            return "права роли"
+        return "форма" if rel.endswith("/Ext/Form.xml") else "свойство"
+
+
 def places(text, matches):
     """Open elements as [tag, name] around each match. A match in a comment has none."""
     stack, tags = [], TAG.finditer(text)
@@ -649,9 +805,22 @@ def opened(tag):
     return [tag[2], key[1] if key else ""]
 
 
+def category(kind, rel):
+    if kind == POSSIBLE:
+        return "Возможно"
+    if kind == "запрос":
+        return "Запросы"
+    if rel.endswith("/Ext/Rights.xml"):
+        return "Права"
+    if rel.endswith("/Ext/Form.xml"):
+        return "Формы"
+    return "Код" if rel.lower().endswith(".bsl") else "Метаданные"
+
+
 class Search:
-    def __init__(self, target, dumps, root, unread):
-        self.target, self.dumps, self.root, self.unread = target, dumps, root, unread
+    def __init__(self, target, dumps, scopes, unread, workspace):
+        self.target, self.dumps, self.scopes, self.unread = target, dumps, scopes, unread
+        self.nested = {dump: workspace.nested(dump) for dump, _, _ in dumps}
         self.rows, self.error = [], ""
         self.kind, self.shown = None, False
         self.files = self.scanned = self.reading = 0
@@ -675,11 +844,22 @@ class Search:
             jobs = []
             for order, (dump, project, extends) in enumerate(self.dumps):
                 names = []
-                for rel, _ in files(dump):
-                    if rel != "ConfigDumpInfo.xml":
-                        names.append(rel)
-                    if self.over():
-                        raise ValueError("Поиск остановлен.")
+                nested = self.nested[dump]
+                try:
+                    if dump.external and not dump.source_root.exists():
+                        dump.path(dump.external).stat()
+                        names.append(dump.external)
+                    else:
+                        for rel, _ in (files(dump, nested) if nested else files(dump)):
+                            if rel != "ConfigDumpInfo.xml":
+                                names.append(rel)
+                            if self.over():
+                                raise ValueError("Поиск остановлен.")
+                except (OSError, ValueError):
+                    if not order or self.over():
+                        raise
+                    self.unread.append(project)
+                    continue
                 jobs += [(order, dump, project, extends, names[i:i + CHUNK]) for i in range(0, len(names), CHUNK)]
                 self.files += len(names)
             jobs = iter(jobs)
@@ -732,8 +912,11 @@ class Search:
                 line += text.count("\n", offset, pos)
                 offset = pos
                 # A role lists every attribute of the object and a string may be a common word. One row says it all.
-                key = kind if kind in ("права роли", LITERAL, MEMBER) else (line, kind)
-                kind = POSSIBLE if kind in (LITERAL, MEMBER) else kind
+                key = kind if kind in ("права роли", LITERAL, MEMBER, "по имени", QUERY_FIELD) else (line, kind)
+                if kind in REASONS:
+                    note, kind = REASONS[kind], POSSIBLE
+                if kind == POSSIBLE and not note:
+                    note = "неизвестен тип значения" if method else "совпало имя в XML"
                 if key in seen:
                     seen[key]["mentions"] = seen[key].get("mentions", 1) + 1
                     continue
@@ -741,7 +924,10 @@ class Search:
                 left = max(start, pos - TEXT // 2)
                 right = min(line_end(text, pos), left + TEXT)
                 source = text[left:right].strip()
-                row = dict(kind=kind, path=rel, line=line, text="…" * (left > start) + source + "…" * (right < line_end(text, pos)))
+                row = dict(kind=kind, group=category(kind, rel), path=self.scopes.get(dump, "") + rel, line=line,
+                           match=match.group(),
+                           column=len(text[start:pos].encode("utf-16-le")) // 2 + 1,
+                           text="…" * (left > start) + source + "…" * (right < line_end(text, pos)))
                 if project:
                     row["project"] = project
                 if method:
@@ -818,47 +1004,59 @@ class Search:
                 yield match, kind, ".".join(name for _, name in stack[2:] if name), ""
 
 
-def group(workspace):
-    """The main configuration with everything that belongs to it. Other configurations are not searched."""
-    main, _, _ = workspace.resolve("Configuration.xml")
-    result, unread = [(main, "", True)], []
+def group(workspace, project_id):
+    """Start with the selected project and include only its configuration and linked projects."""
+    source = workspace.require(workspace.state["projects"], project_id or "main")
+    owner = source["owner"] or source["id"]
+    main = workspace.resolve(prefix(source["id"]) + "Configuration.xml")[0]
+    objects = registered(main)
+    commons = {name for kind, name in objects if kind == "CommonModule"}
+    result, unread = [(main, source["label"] if project_id else "", True)], []
+    scopes = {main: prefix(source["id"])} if project_id else {}
     for project in list(workspace.state["projects"]):
-        if project.get("owner") != "main":
+        if project == source or (project.get("owner") or project["id"]) != owner:
             continue
         try:
             dump = workspace.resolve(prefix(project["id"]) + "Configuration.xml")[0]
-            result.append((dump, project["label"], project["kind"] == "extension"))
-        except (OSError, ValueError, SyntaxError):
+            commons.update(name for kind, name in registered(dump) if kind == "CommonModule")
+            result.append((dump, project["label"], not dump.external))
+            if project_id:
+                scopes[dump] = prefix(project["id"])
+        except (OSError, ValueError, SyntaxError, IndexError):
             unread.append(project["label"])
-    return result, unread
+    return result, scopes, unread, objects, commons
 
 
-def registered(dumps):
+def registered(dump):
     result = {}
-    for dump, _, configuration in dumps:
-        if configuration:
-            for item in xml(dump.path("Configuration.xml"))[0].findall("ChildObjects/*"):
-                name = (item.text or "").strip()
-                result.setdefault((item.tag, name.casefold()), name)
+    if not dump.external:
+        for item in xml(dump.path("Configuration.xml"))[0].findall("ChildObjects/*"):
+            name = (item.text or "").strip()
+            result[item.tag, name.casefold()] = name
     return result
 
 
 def requested(body):
     """What a request asks to find, without the case of letters."""
-    return [str(body[k]).casefold() if body.get(k) is not None else "" for k in ("fqn", "modulePath", "method")]
+    return [str(body[k]).casefold() if body.get(k) is not None else ""
+            for k in ("fqn", "modulePath", "method", "member", "ref")]
 
 
 def start(workspace, body, key):
-    dumps, unread = group(workspace)
+    project_id = body.get("projectId")
+    dumps, scopes, unread, objects, commons = group(workspace, project_id)
     main = dumps[0][0]
-    commons = {name for kind, name in registered(dumps) if kind == "CommonModule"}
     if body.get("fqn") is not None:
         if body.get("method") is not None:
             raise ValueError("Укажите либо fqn объекта, либо modulePath и method.")
-        target = Object(main, body["fqn"], registered(dumps[:1]), [dump for dump, _, extends in dumps if extends], commons)
+        target = Object(main, body["fqn"], objects, [dump for dump, _, extends in dumps if extends], commons)
+        if "member" in body:
+            target = Member(main, target, body)
     else:
         target = Method(main, body["modulePath"], body.get("method"), commons)
-    search = Search(target, dumps, main.root, unread)
+    search = Search(target, dumps, scopes, unread, workspace)
+    search.project_id = project_id or "main"
+    search.entry = prefix(search.project_id) + "Configuration.xml"
     search.requested = requested(body)
     with _LOCK:
         while len(_SEARCHES) >= KEEP:
@@ -892,7 +1090,9 @@ def request(workspace, body):
         search = start(workspace, body, key)
     elif any(requested(body)) and requested(body) != search.requested:
         raise ValueError("Этот searchId относится к поиску другого объекта или метода. Начните новый поиск без searchId.")
-    if search.root != workspace.resolve("Configuration.xml")[0].root:
+    elif body.get("projectId") and body["projectId"] != search.project_id:
+        raise ValueError("Поиск относится к другому проекту.")
+    if search.dumps[0][0] is not workspace.resolve(search.entry)[0]:
         raise ValueError("Поиск относится к другому проекту.")
     kind = body.get("kind")
     if kind is None and (offset or not search.shown):
@@ -916,7 +1116,8 @@ def request(workspace, body):
         raise ValueError(f'Группы "{kind}" в результате нет. Есть: {", ".join(kinds) or "ничего не найдено"}.')
     rows = [row for row in search.rows if kind is None or row["kind"] == kind]
     more, search.shown = offset + limit < len(rows), True
-    result.update(state="done", files=search.files, kinds=kinds, total=len(rows),
+    result.update(state="done", files=search.files, kinds=kinds, total=len(rows), excluded=EXCLUDED,
+                  groups=Counter(row["group"] for row in rows),
                   results=rows[offset:offset + limit], hasMore=more, nextOffset=offset + limit if more else None)
     if search.unread:
         result.update(unread=search.unread[:20], unreadTotal=len(search.unread))

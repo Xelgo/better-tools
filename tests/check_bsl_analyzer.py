@@ -8,10 +8,10 @@ import tempfile
 
 sys.path[:0] = [".tools", "ZCode/packages/desktop/one-c"]
 from playwright.sync_api import expect, sync_playwright
+from clean_dump import launch, scenario_source
 from storage import root_key, write_json
 from metadata import xml
 
-source = Path(sys.argv[1] if len(sys.argv) > 1 else r"E:\ForZCode\cf")
 module = "Documents/СчетНаОплатуПокупателю/Ext/ObjectModule.bsl"
 draft = "Процедура Тест()\n    А = ;\nКонецПроцедуры\n"
 completion = "Процедура Тест()\n    Зап = Новый Запрос;\n    Зап.Устан"
@@ -117,7 +117,7 @@ def run(browser, base, reopen, missing=False):
         expect(page.locator("#wsDialog")).to_be_visible()
         expect(page.locator("#wsDialog")).not_to_contain_text("Движок BSL")
         page.click("#wsCancel")
-        page.keyboard.press("Control+Shift+m")
+        page.keyboard.press("ControlOrMeta+Shift+m")
         page.click("#checkProject")
         expect(page.locator("#projectProgress")).to_contain_text("Проверено", timeout=60000)
         expect(page.locator("#projectProgress")).not_to_contain_text("Сбоев")
@@ -140,7 +140,8 @@ def run(browser, base, reopen, missing=False):
 
 
 with tempfile.TemporaryDirectory() as folder, sync_playwright() as pw:
-    base = Path(folder)
+    base = Path(folder).resolve()
+    source = scenario_source(base / "example")
     for name in ["first", "second"]:
         root = base / name
         for rel in ("Configuration.xml", "Documents/СчетНаОплатуПокупателю.xml", module,
@@ -149,7 +150,7 @@ with tempfile.TemporaryDirectory() as folder, sync_playwright() as pw:
             shutil.copyfile(source / rel, root / rel)
         (root / module).write_text("// Исходник\n", encoding="utf-8-sig")
     write_json(base / "profile/one-c/preferences" / (root_key(base / "first") + ".json"), {"bslEngine": "java"})
-    browser = pw.chromium.launch(channel="msedge")
+    browser = launch(pw)
     for reopen, missing in [(False, False), (True, True), (True, False)]:
         run(browser, base, reopen, missing)
         assert (base / "first" / module).read_text(encoding="utf-8-sig") == "// Исходник\n"

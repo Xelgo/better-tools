@@ -194,6 +194,12 @@ function paintForm(t, focus = false) {
         if (commandTitle && !(title && valueOfProp(t, title))) x.title = valueOfProp(t,commandTitle);
         x.commandRepresentation = formProp(t, command, "Representation") || x.commandRepresentation;
       }
+      const own = node.props.find(p => p.kind === "picture");
+      const inherited = command && command.props.find(p => p.kind === "picture");
+      if (own) {
+        const commandPicture = inherited ? t.changes[inherited.id] ?? x.commandPicture : x.commandPicture;
+        x.picture = (t.changes[own.id] ?? x.ownPicture) || commandPicture;
+      }
       for (const p of node.props) {
         // В 8.5 группа без Representation выше группы с явным WeakSeparation.
         const implicitGroup = look !== "taxi" && x.kind === "UsualGroup" && p.key === "Representation";
@@ -521,7 +527,8 @@ function paintPalette(t) {
     subject.textContent = t.title;
     subject.title = t.path;
     paintModuleStructure(t, arranged, q);
-    help.textContent = "Ctrl+клик или F12 · Перейти к определению";
+    const click = /Mac/.test(navigator.platform) ? "Cmd+клик" : "Ctrl+клик";
+    help.textContent = [click, ideSettings.hint("definition")].filter(Boolean).join(" или ") + " · Перейти к определению";
     return;
   }
   $("foldMethods").hidden = true;

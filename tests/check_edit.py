@@ -42,7 +42,7 @@ def exercise(pw, root, url):
     center.locator('[data-key="NumberAllowedLength"] select').select_option('Variable')
     center.locator('[data-key="Autonumbering"] input').uncheck()
     expect(page.locator('#palette [data-key="Autonumbering"] input')).not_to_be_checked()
-    page.keyboard.press('Control+s')
+    page.keyboard.press('ControlOrMeta+s')
     expect(page.locator('.tab.active.dirty')).to_have_count(0)
     raw_doc=(root/'Documents'/f'{doc}.xml').read_text(encoding='utf-8-sig')
     assert '<NumberAllowedLength>Variable</NumberAllowedLength>' in raw_doc
@@ -126,7 +126,7 @@ def exercise(pw, root, url):
     assert field.input_value()!='Проверка <A> & Б'
     change('Comment','Проверка <A> & Б')
     def save():
-        page.keyboard.press('Control+s')
+        page.keyboard.press('ControlOrMeta+s')
         expect(page.locator('#save')).to_be_disabled()
         expect(page.locator('.tab.active.dirty')).to_have_count(0)
     save()
@@ -160,7 +160,7 @@ def exercise(pw, root, url):
     bsl=root/'Catalogs/Валюты/Ext/ObjectModule.bsl'
     raw=bsl.read_bytes()
     page.locator('#editor .view-lines').click(position={'x':24,'y':20})
-    page.keyboard.press('Control+Home')
+    page.keyboard.press('Meta+ArrowUp' if sys.platform == 'darwin' else 'Control+Home')
     page.keyboard.insert_text('// проверка')
     page.keyboard.press('Enter')
     save()
@@ -226,7 +226,7 @@ def exercise(pw, root, url):
     page.wait_for_function("h=>editor.getModel()?.getLineContent(editor.getPosition().lineNumber).includes(h)", arg=handler)
     expect(page.locator('.tab.active')).to_contain_text(form_name)
     expect(page.locator('#formModule')).to_have_attribute('aria-selected','true')
-    page.keyboard.press('Control+Home')
+    page.keyboard.press('Meta+ArrowUp' if sys.platform == 'darwin' else 'Control+Home')
     page.keyboard.insert_text('// тест модуля формы\n')
     page.click('#formDesign')
     expect(page.locator('.tab.active.dirty')).to_have_count(1)
