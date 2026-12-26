@@ -1,0 +1,132 @@
+"""The form wizard places the chosen fields of a list and a document in the chosen order."""
+
+import unittest
+
+from test_module_panel import Browser, descriptor, expect, write
+from app import Dump
+from managed_forms import wizard_fields
+from metadata import xml
+
+GOODS, ORDER = "Catalogs/Товары.xml", "Documents/Заказ.xml"
+
+
+def field(name, kind="xs:string"):
+    return (f'<Attribute uuid="{name}"><Properties><Name>{name}</Name><Type><Type>{kind}</Type></Type></Properties>'
+            "</Attribute>")
+
+
+def section(name, *columns):
+    return (f'<TabularSection uuid="{name}"><Properties><Name>{name}</Name></Properties>'
+            f'<ChildObjects>{"".join(map(field, columns))}</ChildObjects></TabularSection>')
+
+
+class FormWizard(Browser):
+    def setUp(self):
+        super().setUp()
+        self.root = self.folder / "wizard"
+        write(self.root, "Configuration.xml", descriptor(
+            "Configuration", "Склад", "<Catalog>Товары</Catalog><Document>Заказ</Document><Document>Большой</Document>"))
+        write(self.root, GOODS, descriptor("Catalog", "Товары", field("Артикул") + field("Файл", "v8:ValueStorage")
+              + section("Состав", "Часть"), "<CodeLength>9</CodeLength><DescriptionLength>25</DescriptionLength>"))
+        write(self.root, ORDER, descriptor("Document", "Заказ", field("Склад") + field("Комментарий")
+              + section("Позиции", "Товар", "Цена"), "<NumberLength>9</NumberLength>"))
+        write(self.root, "Documents/Большой.xml", descriptor("Document", "Большой", "".join(
+            field(f"Поле{i}") for i in range(130)) + section("Позиции", "Товар"), "<NumberLength>9</NumberLength>"))
+
+    def wizard(self, page, path, purpose):
+        page.evaluate("async path => openReference(path)", path)
+        page.wait_for_function("path => active?.path === path && active.ready", arg=path)
+        page.locator("#objectTabs").get_by_role("tab", name="Формы", exact=True).click()
+        page.locator("#ownerForms").get_by_role("button", name="Создать форму…").click()
+        page.check(f'#metadataPurpose input[value="{purpose}"]')
+        return page.locator("#metadataFields")
+
+    def move(self, box, name, direction):
+        box.get_by_role("button", name=f"Переместить {direction} · {name}", exact=True).click()
+
+    def create(self, page, name):
+        page.fill("#metadataName", name)
+        page.click("#metadataDone")
+        page.wait_for_function("name => active?.mode === 'form' && active.ready && active.n.label === name", arg=name)
+
+    def form(self, path, name):
+        return (self.root / path[:-4] / "Forms" / name / "Ext/Form.xml").read_bytes()
+
+    def same_as_mcp(self, page, path, purpose, fields, name):
+        """The tools send the same request, so both forms must have the same markup."""
+        document = page.request.get(page.url + "api/document", params={"path": path}).json()
+        response = page.request.post(
+            page.url + "api/create", headers={"Origin": page.url.rstrip("/"), "X-1C-Editor": "1"},
+            data=dict(path=path, revision=document["revision"], kind="Form", name="ИзMCP", formType=purpose, formFields=fields))
+        self.assertTrue(response.ok, response.text())
+        self.assertEqual(self.form(path, name), self.form(path, "ИзMCP"))
+
+    def test_list_columns(self):
+        with self.session() as page:
+            box = self.wizard(page, GOODS, "LIST")
+            # A tabular section is not a column, and a value storage cannot be shown.
+            expect(box.locator("label")).to_have_text(["Код", "Наименование", "Артикул"])
+            expect(box.locator("input:checked")).to_have_count(3)
+            self.move(box, "Артикул", "вверх")
+            self.move(box, "Артикул", "вверх")
+            box.get_by_label("Наименование", exact=True).uncheck()
+            self.create(page, "Список")
+            table = xml(self.form(GOODS, "Список")).find("ChildItems/Table")
+            self.assertEqual([column.findtext("DataPath") for column in table.find("ChildItems")],
+                             ["Список.Артикул", "Список.Code"])
+            self.same_as_mcp(page, GOODS, "LIST", ["Артикул", "Код"], "Список")
+
+    def test_document_header_and_table(self):
+        with self.session() as page:
+            box = self.wizard(page, ORDER, "OBJECT")
+            expect(box.locator("label")).to_have_text(["Номер", "Дата", "Склад", "Комментарий", "Позиции"])
+            expect(box.locator("input:checked")).to_have_count(5)
+            self.move(box, "Номер", "вниз")
+            box.get_by_label("Комментарий", exact=True).uncheck()
+            self.create(page, "Карточка")
+            items = xml(self.form(ORDER, "Карточка")).find("ChildItems")
+            self.assertEqual([item.findtext("DataPath") for item in items],
+                             ["Объект.Date", "Объект.Number", "Объект.Склад", "Объект.Позиции"])
+            self.assertEqual([column.findtext("DataPath") for column in items.find("Table/ChildItems")],
+                             ["Объект.Позиции." + name for name in ("LineNumber", "Товар", "Цена")])
+            self.same_as_mcp(page, ORDER, "OBJECT", ["Дата", "Номер", "Склад", "Позиции"], "Карточка")
+
+    def test_empty_choice(self):
+        with self.session() as page:
+            box = self.wizard(page, ORDER, "LIST")
+            expect(box).to_be_hidden()
+            page.check('#metadataPurpose input[value="OBJECT"]')
+            box.get_by_role("button", name="Снять все", exact=True).click()
+            expect(box.locator("input:checked")).to_have_count(0)
+            self.create(page, "Пустая")
+            self.assertIsNone(xml(self.form(ORDER, "Пустая")).find("ChildItems"))
+            # An element form of a catalog starts empty as before.
+            box = self.wizard(page, GOODS, "OBJECT")
+            expect(box.locator("label")).to_have_count(5)
+            expect(box.locator("input:checked")).to_have_count(0)
+
+    def test_document_above_the_limit(self):
+        with self.session() as page:
+            box = self.wizard(page, "Documents/Большой.xml", "OBJECT")
+            expect(box.locator("input")).to_have_count(133)
+            expect(box.locator("input:checked")).to_have_count(128)
+            expect(box.get_by_label("Позиции", exact=True)).to_be_checked()
+
+    def test_list_of_a_borrowed_catalog(self):
+        """The extension does not repeat the length of the code, the main configuration knows it."""
+        ext = self.folder / "extension"
+        uuid = "11111111-2222-3333-4444-555555555555"
+        write(self.root, GOODS, f'<MetaDataObject version="2.20"><Catalog uuid="{uuid}"><Properties><Name>Товары</Name>'
+              "<CodeLength>0</CodeLength></Properties><ChildObjects/></Catalog></MetaDataObject>")
+        write(ext, "Configuration.xml", descriptor("Configuration", "Дополнение", "<Catalog>Товары</Catalog>"))
+        write(ext, GOODS, descriptor("Catalog", "Товары", field("Доп_Марка"),
+              "<ObjectBelonging>Adopted</ObjectBelonging>"
+              f"<ExtendedConfigurationObject>{uuid}</ExtendedConfigurationObject>"))
+        dump = Dump(ext)
+        dump.base_dump = Dump(self.root)
+        owner = xml((ext / GOODS).read_bytes())[0]
+        self.assertEqual(wizard_fields(owner, dump)["LIST"], ["Наименование", "Доп_Марка"])
+
+
+if __name__ == "__main__":
+    unittest.main()

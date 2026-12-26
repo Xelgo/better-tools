@@ -2262,7 +2262,9 @@ place a table with the standard row number and its metadata columns in declarati
 order. Reject unknown or duplicate bindings and names of individual table columns
 before publishing the form or updating the default-form reference.
 `setAsDefault` assigns `DefaultObjectForm`. Omitting `formFields` keeps the
-existing empty object layout. Verify the MCP snapshot, source XML, and default
+existing empty object layout. The wizard sends the same `formFields`, in the order
+set by the user: list columns of a catalog, header fields and tabular sections of a
+document. Both start selected, up to the limit of 128. Value storages are not offered. Verify the MCP snapshot, source XML, and default
 reference in a standalone project and in an extension outside the active workspace.
 
 ### Managed form command bindings
