@@ -84,7 +84,7 @@ def check_image(data, ext):
     else:
         valid = True  # SVG was parsed by image_type.
     if not valid:
-        raise ValueError("Повреждённое изображение " + ext.upper())
+        raise ValueError(tr("Повреждённое изображение {format}", {"format": ext.upper()}))
 
 
 def resource(dump, rel):

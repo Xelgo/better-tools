@@ -37,6 +37,22 @@ from properties import _STANDARD_NAMES, inspect_xml, translate_properties
 
 
 class ServerLanguage(unittest.TestCase):
+    def test_attribute_rename_in_interrupted_writes(self):
+        from project_writes import operation_title
+
+        title = "Переименование реквизита Document.Заказ.Attribute.Цена"
+        with language.using("en"):
+            self.assertEqual(operation_title(title), "Rename attribute Document.Заказ.Attribute.Цена")
+            self.assertEqual(operation_title("Цена"), "Цена")
+        self.assertEqual(operation_title(title), title)
+
+    def test_damaged_picture(self):
+        from pictures import check_image
+
+        for lang, message in (("ru", "Повреждённое изображение PNG"), ("en", "Corrupt PNG image")):
+            with language.using(lang), self.assertRaisesRegex(ValueError, message):
+                check_image(b"", "png")
+
     def test_forms_and_context(self):
         numbers = [0, 1, 2, 5, 11, 12, 14, 21, 22, 111]
         with ThreadPoolExecutor(1) as pool:
@@ -280,6 +296,23 @@ class ServerLanguage(unittest.TestCase):
 class ReaderWindows(browser.Browser):
     window = ui.Workspace.window
     ready = ui.Workspace.ready
+
+    def test_definition_and_clipboard_messages(self):
+        with self.window() as page:
+            browser.open_module(page, browser.COMMON)
+            page.evaluate("""() => {
+                editor.setValue("Unknown.Price");
+                jumpLine(1, 10);
+                return bslContext.goToDefinition();
+            }""")
+            ui.expect(page.locator("#status")).to_contain_text("Definition not found")
+            ui.shot(page, "definition")
+            message = page.evaluate("""async () => {
+                const read = async () => { throw new DOMException("Denied", "NotAllowedError"); };
+                Object.defineProperty(navigator, "clipboard", {value: {read}});
+                return ideClipboard.read("text/plain").catch(error => error.message);
+            }""")
+            self.assertEqual(message, "Allow this site to access the clipboard in your browser settings.")
 
     def test_changed_only(self):
         from test_git_tree import start

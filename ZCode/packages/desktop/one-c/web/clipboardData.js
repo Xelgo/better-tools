@@ -30,7 +30,7 @@ window.ideClipboard = (() => {
 
   function clipboardError(error) {
     if (error.name === "NotAllowedError")
-      throw Error("В настройках браузера разрешите сайту доступ к буферу обмена.");
+      throw Error(tr("В настройках браузера разрешите сайту доступ к буферу обмена."));
     throw error;
   }
 

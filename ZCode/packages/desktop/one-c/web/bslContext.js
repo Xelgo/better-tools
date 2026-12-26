@@ -409,7 +409,7 @@ window.bslContext = (() => {
     const model = editor.getModel();
     const [place] = await definition(model, editor.getPosition(), {});
     if (editor.getModel() !== model) return;
-    if (!place) return status("Определение не найдено", true);
+    if (!place) return status(tr("Определение не найдено"), true);
     if (place.uri === model.uri) jumpLine(place.range.startLineNumber, place.range.startColumn);
     else await openDefinition(editor, place.uri, place.range);
   }

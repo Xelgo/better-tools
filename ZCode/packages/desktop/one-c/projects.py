@@ -1077,7 +1077,7 @@ class Workspace:
 
         def on_result(result):
             if result["state"] == "cancelled":
-                result = dict(result, message="Импорт ИБ остановлен. Проект и приложение не зарегистрированы.")
+                result = dict(result, message=tr("Импорт ИБ остановлен. Проект и приложение не зарегистрированы."))
             import_ticket["outcome"] = result
 
         count = len(paths)
@@ -1121,7 +1121,7 @@ class Workspace:
                         with suppress(OSError):
                             file.unlink(missing_ok=True)
                     raise
-                self.events.add("warning", "Проекты", "Проект импортирован. Не удалось обновить наблюдателей.", str(exc))
+                self.events.add("warning", tr("Проекты"), tr("Проект импортирован. Не удалось обновить наблюдателей."), str(exc))
             return state["revision"]
 
     def export_attachment(self, state, app, body):

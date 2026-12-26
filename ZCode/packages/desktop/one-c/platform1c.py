@@ -565,7 +565,8 @@ class Platform:
 
     def dump_configuration(self, folder, base, output, extension, activity):
         flags = configuration_dump_flags(output, extension=extension, autonomous=base.get("useStandalone", False))
-        title = "Выгрузка расширения · " + extension if extension else "Выгрузка основной конфигурации"
+        title = (tr("Выгрузка расширения · {name}", {"name": extension}) if extension
+                 else tr("Выгрузка основной конфигурации"))
         self._plan_step(folder, base, arguments(base), title, flags, None, activity)
 
     def start_transfer(self, title, total, operation, *, files_only=False, create_base=False, import_new=False,
