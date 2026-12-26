@@ -21,6 +21,8 @@ def reader(root, engine):
     popen = subprocess.Popen
 
     def probe(args, **kwargs):
+        if isinstance(args, str) or Path(args[0]).name not in ("1cv8.exe", "ibcmd.exe"):
+            return popen(args, **kwargs)
         assert kwargs["stdin"] == subprocess.DEVNULL
         worker = popen([sys.executable, "-c", "import time; time.sleep(60)"], **kwargs)
         print(Path(args[0]).name, worker.pid, flush=True)

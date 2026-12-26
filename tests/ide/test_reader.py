@@ -5,6 +5,7 @@ import os
 import sys
 import threading
 import unittest
+from contextlib import nullcontext
 from http.client import HTTPConnection
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -31,6 +32,20 @@ def name():
 
 
 class Reader(unittest.TestCase):
+    def test_xml_export_with_noncanonical_temp_path(self):
+        from check_xml_conversion import sample
+        from xml_conversion import convert
+
+        source = self.root / "source"
+        sample(source)
+        original = (source / "Configuration.xml").read_bytes()
+        output = self.root / "converted"
+        # The system temp path can have a short Windows name. Use an alias on every OS.
+        with patch("xml_conversion.temporary_directory", return_value=nullcontext(source / "..")):
+            convert(source, "2.21", output=output)
+        self.assertEqual(ElementTree.parse(output / "Configuration.xml").getroot().get("version"), "2.21")
+        self.assertEqual((source / "Configuration.xml").read_bytes(), original)
+
     def test_managed_form_round_trip(self):
         with TemporaryDirectory() as folder:
             check_form_design.model(Path(folder).resolve() / "model")

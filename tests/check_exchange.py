@@ -106,9 +106,10 @@ def exercise(root):
             page.click("#save")
             expect(page.locator("#status")).to_contain_text("Сохранено")
             assert ExchangeContent(dump, rel).members == {"Constant.Предел": "Allow"}
+            # Make the tab dirty before the watcher can reload the external edit.
+            lower.locator('[data-ref="Constant.Предел"]').get_by_role("checkbox").click()
             external = target.read_bytes() + b"\n"
             target.write_bytes(external)
-            lower.locator('[data-ref="Constant.Предел"]').get_by_role("checkbox").click()
             page.click("#save")
             expect(page.locator("#status")).to_contain_text("измен")
             assert target.read_bytes() == external

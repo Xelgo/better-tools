@@ -28,6 +28,13 @@ def exercise(page, url, root):
     result = dialog.locator('#formatResult')
     expect(dialog).to_be_visible()
 
+    # The close event releases the editor target before the next dialog opens.
+    dialog.evaluate("d => d.addEventListener('close', () => d.dataset.closed = 'yes')")
+
+    def closed():
+        expect(dialog).to_have_attribute('data-closed', 'yes')
+        dialog.evaluate("d => delete d.dataset.closed")
+
     def tab(name):
         dialog.get_by_role("tab", name=name).click()
 
@@ -70,6 +77,7 @@ def exercise(page, url, root):
     expect(page.locator('#formatHelpDialog')).to_be_visible()
     page.keyboard.press('Escape')
     page.keyboard.press('Escape')
+    closed()
     assert page.evaluate('editor.getValue()') == before
 
     page.evaluate("editor.focus()")
@@ -101,6 +109,7 @@ def exercise(page, url, root):
     tab('Число')
     assert dialog.evaluate('(el) => el.scrollWidth <= el.clientWidth')
     page.click('#formatCancel')
+    closed()
     page.set_viewport_size({'width': 1550, 'height': 970})
     page.emulate_media(color_scheme='dark')
     page.evaluate("editor.focus()")
@@ -115,6 +124,7 @@ def exercise(page, url, root):
     assert 'BF=Нет' in draft and 'X=1' in draft
     dialog.screenshot(path='.tools/format-dark.png')
     page.keyboard.press('ControlOrMeta+Enter')
+    closed()
     after = page.evaluate('editor.getValue()')
     assert after == '"' + draft.replace('"', '""') + '"' + before
     page.evaluate("()=>{editor.setPosition({lineNumber:1,column:6});editor.getAction('one-c.format').run()}")
@@ -126,6 +136,7 @@ def exercise(page, url, root):
     page.fill('#formatDate', '2002-08-20T15:33:09')
     expect(result).to_have_text('20 августа 2002 г. 15:33:09')
     page.click('#formatApply')
+    closed()
     assert page.evaluate('editor.getValue()') == '"' + text.input_value() + '"' + before
     page.keyboard.press('ControlOrMeta+z')
     assert page.evaluate('editor.getValue()') == after
@@ -138,6 +149,7 @@ def exercise(page, url, root):
     page.click('#formatApply')
     expect(dialog).to_be_visible()
     page.click('#formatCancel')
+    closed()
     assert page.evaluate('editor.getValue()') == '//' + before
     tree.get_by_text('Реквизиты', exact=True).first.click()
     tree.get_by_text('ЗагружаетсяИзИнтернета', exact=True).first.click()

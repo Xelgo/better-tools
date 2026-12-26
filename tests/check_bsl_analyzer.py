@@ -117,7 +117,7 @@ def run(browser, base, reopen, missing=False):
         expect(page.locator("#wsDialog")).to_be_visible()
         expect(page.locator("#wsDialog")).not_to_contain_text("Движок BSL")
         page.click("#wsCancel")
-        page.keyboard.press("ControlOrMeta+Shift+m")
+        page.keyboard.press("Control+Shift+m")
         page.click("#checkProject")
         expect(page.locator("#projectProgress")).to_contain_text("Проверено", timeout=60000)
         expect(page.locator("#projectProgress")).not_to_contain_text("Сбоев")

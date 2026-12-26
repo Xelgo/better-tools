@@ -233,6 +233,7 @@ def browser_check(root):
             page.wait_for_function('active?.ready && active.mode==="bsl"')
             assert page.evaluate('editor.getOption(monaco.editor.EditorOption.readOnly)')
             # Startup probes the project even when the first module is locked.
+            page.evaluate("() => bslContext.ensureStarted()")
             assert all(r["action"] == "status" and r["path"] == "Configuration.xml" for r in calls), calls
             calls.clear()
             expect(page.locator('#tree .row:has(.Configuration) .supportIcon.rule0 .padlock')).to_be_visible()
@@ -326,7 +327,7 @@ def browser_check(root):
             expect(page.locator('#save')).to_be_disabled()
             assert (root/(base+'.xml')).read_bytes()==before
             assert page.evaluate('p=>walkTree(card.n.children,n=>n.path===p).support===1',form+'.xml')
-            assert not calls
+            assert not calls, calls
             open_support(page)
             page.wait_for_selector('#supportRows select')
             expect(page.locator('#supportSave')).to_be_disabled()
@@ -393,7 +394,7 @@ def browser_check(root):
             page.click('#supportCancel')
             page.click('#toggleProblems')
             expect(page.locator('#checkProject')).to_be_disabled()
-            assert not calls
+            assert not calls, calls
             assert not errors,errors
             browser.close()
     finally:

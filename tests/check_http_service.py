@@ -133,8 +133,14 @@ def exercise(page, root, url):
     page.click('#palette [data-key="Handler"] button')
     page.wait_for_function("() => active.mode === 'bsl' && editor.getPosition().lineNumber > 3")
     assert page.evaluate("editor.getValue()") == code
+    # The metadata refresh may replace the save message before Playwright reads it.
+    page.evaluate("""() => {
+        window.messages = [];
+        new MutationObserver(() => messages.push($('status').textContent))
+            .observe($('status'), {childList: true});
+    }""")
     page.click("#save")
-    expect(page.locator("#status")).to_contain_text("свойства")
+    page.wait_for_function("messages.some(text => text.includes('Сохраните также свойства сервиса'))")
     row("Чтение").click()
     expect(field("Handler")).to_have_value(GENERATED)
     assert before == path.read_bytes()

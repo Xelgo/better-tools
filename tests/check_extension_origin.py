@@ -163,6 +163,7 @@ def exercise(folder):
         post(reject=True, op="original", path=prefix + path, ref="", kind="Catalog", name=owner)
         page.reload()
         expect(page.locator(".projectRow")).to_have_count(3)
+        page.wait_for_function("active?.ready")
         select(path, owner)
         expect(marker).to_be_visible()
         selected.locator(".label").click(button="right")

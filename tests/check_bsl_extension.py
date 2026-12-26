@@ -260,8 +260,8 @@ if __name__ == "__main__":
         browser = launch(pw)
         for borrowed in (False, True):
             with TemporaryDirectory() as tmp:
-                check(browser, Path(tmp), borrowed)
+                check(browser, Path(tmp).resolve(), borrowed)
         os.environ["ONEC_NO_LSP"] = "1"
         with TemporaryDirectory() as tmp:
-            navigation(browser, Path(tmp))
+            navigation(browser, Path(tmp).resolve())
         browser.close()

@@ -102,6 +102,7 @@ def exercise(base):
             p.set_input_files("#templateFile", upload(replacement))
             assert export() == replacement
             p.click("#templateCancel")
+            expect(p.locator("#templateFile")).to_have_value("")
             assert file.read_bytes() == data
             open_template(kind)
             p.set_input_files("#templateFile", upload(replacement))

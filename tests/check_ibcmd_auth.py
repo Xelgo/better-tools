@@ -175,9 +175,11 @@ def server_login(ws, root):
         command = path.read_text("utf-8-sig")
         assert r"/S test.invalid:2541\Test /N Tester" in command
         assert '/WA- /P "' + secret.replace('"', '""') + '"' in command
+        # The password probe stays in the test runner's Windows job.
+        kwargs.pop("creationflags", None)
         return popen([sys.executable, "-c", "pass"], **kwargs)
 
-    with patch("subprocess.Popen", probe):
+    with patch.object(ws.platform, "platform_folder", return_value=root), patch("subprocess.Popen", probe):
         for action in ("launch", "debug", "designer", "update", "import", "build"):
             command = command_connection(restored, {"command": action})
             assert ibcmd_auth.password_bytes(command).decode() == secret

@@ -74,7 +74,7 @@ def check(browser, root, disabled, block_script=False):
         assert (error['startLineNumber'], error['startColumn']) == (2, 8), error
         assert any(m['severity'] == 4 for m in report)
         page.wait_for_selector('#editor .squiggly-error')
-        page.keyboard.press('ControlOrMeta+Shift+m')
+        page.keyboard.press('Control+Shift+m')
         expect(page.locator('#problemList')).to_contain_text('ParseError')
         expect(page.locator('#problemList')).to_contain_text('Критические')
         expect(page.locator('#problemList')).to_contain_text('Документ.СчетНаОплатуПокупателю')
