@@ -405,7 +405,7 @@ tool(
 );
 tool(
   "modify_metadata",
-  "Сохранить свойства объекта или поля по FQN. Для движений передайте RegisterRecords массивом ссылок.",
+  "Сохранить свойства объекта или поля по FQN. Для движений передайте RegisterRecords массивом ссылок. Для EventSubscription передайте Source как строку или массив строк. Каждый новый источник начинается с обязательного префикса cfg:, например cfg:DocumentObject.ТД_ОперацияПроката для документа или cfg:DocumentObject для общего типа.",
   edit,
   (args, project) => change(args, false, project),
   changedProject,
