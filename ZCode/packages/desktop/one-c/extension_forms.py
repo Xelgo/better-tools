@@ -32,8 +32,10 @@ def form_attribute_paths(source: Path) -> set[str]:
     """Logical object paths. The caller resolves only real metadata members."""
     root = xml(source)
     main = _main(root)
-    if main is None:
-        return set()
+    return _attribute_paths(root, main) if main is not None else set()
+
+
+def _attribute_paths(root, main, *, virtual=False):
     name = main.get("name", "")
     paths = set()
     for e in root.iter():
@@ -57,10 +59,44 @@ def form_attribute_paths(source: Path) -> set[str]:
         if query and owner:
             # 限于动态列表主表自己的别名，连接的表可能有同名字段。
             query = re.sub(r'//[^\n]*|"(?:[^"]|"")*"', " ", query)
-            aliases = re.findall(r"\b\w+\." + re.escape(owner) + r"\s+(?:КАК|AS)\s+(\w+)", query, re.I)
+            table = re.escape(owner)
+            if virtual:
+                # В запросе имя виртуальной таблицы может быть русским, а в XML оно английское.
+                table = re.escape(owner.partition(".")[0]) + r"\.\w+(?:\s*\([^)]*\))?"
+            aliases = re.findall(r"\b\w+\." + table + r"\s+(?:КАК|AS)\s+(\w+)", query, re.I)
             for alias in aliases or [owner]:
                 paths.update(re.findall(r"\b" + re.escape(alias) + r"\.(\w+)", query, re.I))
     return {path for path in paths if all(segment.isidentifier() for segment in path.split("."))}
+
+
+REGISTER_TABLES = {
+    "AccumulationRegister": {"Balance", "Turnovers", "BalanceAndTurnovers"},
+    "AccountingRegister": {"Balance", "Turnovers", "BalanceAndTurnovers", "DrCrTurnovers", "RecordsWithExtDimensions"},
+    "InformationRegister": {"SliceFirst", "SliceLast"},
+}
+
+
+def _list_table(value):
+    kind, _, tail = value.partition(".")
+    name, dot, table = tail.partition(".")
+    if kind.isidentifier() and name.isidentifier() and (not dot or table in REGISTER_TABLES.get(kind, ())):
+        return kind, name, table
+
+
+def list_field_paths(base):
+    """Only lists included in the borrowed layout, including a single selected attribute."""
+    for attr in base.findall("Attributes/Attribute"):
+        table = _list_table(attr.findtext("Settings/MainTable", ""))
+        if not table or attr.findtext("Type/Type") != "cfg:DynamicList":
+            continue
+        kind, name, virtual = table
+        if not virtual and attr.findtext("MainAttribute") == "true":
+            continue  # The ordinary main table follows the form's Form/All mode.
+        paths = _attribute_paths(base, attr, virtual=bool(virtual))
+        for field in attr.findall("Settings/Field/field"):
+            if field.text:
+                paths.add(field.text.removeprefix(attr.get("name", "") + "."))
+        yield kind, name, virtual, {tuple(p.casefold().split(".")) for p in paths}
 
 
 def form_dependencies(raw: bytes, declared: set[tuple[str, str]] | None = None) -> set[tuple[str, str]]:
@@ -86,10 +122,8 @@ def form_dependencies(raw: bytes, declared: set[tuple[str, str]] | None = None) 
             kind, _, name = value[4:].partition(".")
             if kind in ALL_GROUPS and name.isidentifier():
                 result.add((ALL_GROUPS[kind], name))
-        elif node.tag == "MainTable":
-            kind, _, name = value.partition(".")
-            if kind.isidentifier() and name.isidentifier():
-                result.add((kind, name))
+        elif node.tag == "MainTable" and (table := _list_table(value)):
+            result.add(table[:2])
     return result
 
 

@@ -66,6 +66,82 @@ class BorrowForm(McpArea):
         self.assertTrue(result.get("created"), result)
         return xml(self.ext / BODY)
 
+    def register_form(self, *lists, main=False):
+        config = "Configuration.xml"
+        write(self.src, config, self.text(self.src, config).replace(
+            "</ChildObjects>", "<AccumulationRegister>Запасы</AccumulationRegister></ChildObjects>"))
+        fields = descriptor("Dimension", "Место", "<Type><v8:Type>cfg:CatalogRef.Краски</v8:Type></Type>")
+        fields += "".join(descriptor("Resource", name, BOOLEAN) for name in ("Вес", "Цена", "ЦенаОборот", "Запас"))
+        describe(self.src, "AccumulationRegisters/Запасы.xml", descriptor("AccumulationRegister", "Запасы", children=fields))
+        primary = "<MainAttribute>true</MainAttribute>"
+        attrs = "" if main else ('<Attribute name="Объект" id="1"><Type><v8:Type>cfg:CatalogObject.Краски</v8:Type>'
+                                 f'</Type>{primary}</Attribute>')
+        items = ""
+        for i, (name, table, field, settings) in enumerate(lists, 2):
+            items += (f'<Table name="Строки{i}" id="{i}"><DataPath>{name}</DataPath><ChildItems>'
+                      f'<LabelField name="Поле{i}" id="{100+i}"><DataPath>{name}.{field}</DataPath>'
+                      '</LabelField></ChildItems></Table>')
+            attrs += (f'<Attribute name="{name}" id="{i}"><Type><v8:Type>cfg:DynamicList</v8:Type></Type>'
+                      f'{primary if main else ""}<Settings>{settings}<MainTable>{table}</MainTable></Settings></Attribute>')
+        write(self.src, BODY, f'<Form xmlns:v8="v8" version="2.21"><AutoCommandBar name="Панель" id="-1"/>'
+              f'<ChildItems>{items}</ChildItems><Attributes>{attrs}</Attributes></Form>')
+
+    def test_virtual_main_table(self):
+        query = "<QueryText>ВЫБРАТЬ А.ВесОборот ИЗ РегистрНакопления.Запасы.Обороты() КАК А</QueryText>"
+        self.register_form(("Список", "AccumulationRegister.Запасы.Turnovers", "Место", query), main=True)
+        self.add(fqn=FQN, mainAttribute="All")
+        register = xml(self.ext / "AccumulationRegisters/Запасы.xml")[0]
+        self.assertEqual([p.text for p in register.findall("ChildObjects/*/Properties/Name")], ["Вес", "Место"])
+        self.assertEqual(self.ask("borrow_metadata", fqn=FQN)["files"], [])
+
+    def test_accounting_list_and_unknown_table(self):
+        self.register_form(("Итоги", "AccountingRegister.Счета.BalanceAndTurnovers", "СуммаOpeningBalanceDr", ""),
+                           ("Проводки", "AccountingRegister.Счета.DrCrTurnovers", "ИтогОборот", ""),
+                           ("Прочее", "AccountingRegister.Прочее.Unknown", "Итог", ""))
+        config = "Configuration.xml"
+        write(self.src, config, self.text(self.src, config).replace(
+            "</ChildObjects>", "<AccountingRegister>Счета</AccountingRegister></ChildObjects>"))
+        path = "AccountingRegisters/Счета.xml"
+        describe(self.src, path, descriptor("AccountingRegister", "Счета", "<Correspondence>true</Correspondence>",
+                                            descriptor("Resource", "Сумма") + descriptor("Resource", "Итог")))
+        self.add(fqn=FQN)
+        register = xml(self.ext / path)[0]
+        self.assertEqual(register.findtext("Properties/Correspondence"), "true")
+        self.assertEqual([p.text for p in register.findall("ChildObjects/Resource/Properties/Name")], ["Сумма", "Итог"])
+        self.assertFalse((self.ext / "AccountingRegisters/Прочее.xml").exists())
+
+    def test_additional_lists_in_layout(self):
+        self.register_form(
+            ("Остатки", "AccumulationRegister.Запасы.Balance", "Место", "<Field><field>ВесBalance</field></Field>"),
+            ("Обороты", "AccumulationRegister.Запасы.Turnovers", "ЦенаОборот", ""),
+            ("Цены", "InformationRegister.Цены", "Виден", ""))
+        before = files(self.src)
+        self.add(modulePath=MODULE)
+        self.assertFalse((self.ext / "AccumulationRegisters").exists())
+        with self.page() as page:
+            page.evaluate("path => window.openReference(path)", f"@{self.target}/{FORM}.xml")
+            page.get_by_role("button", name="Добавить разметку").click()
+            page.wait_for_function("active?.doc?.extensionForm && !active.doc.extensionForm.minimal")
+        register = xml(self.ext / "AccumulationRegisters/Запасы.xml")[0]
+        self.assertCountEqual([p.text for p in register.findall("ChildObjects/*/Properties/Name")],
+                              ["Место", "Вес", "ЦенаОборот"])
+        info = xml(self.ext / "InformationRegisters/Цены.xml")[0]
+        self.assertEqual([p.text for p in info.findall("ChildObjects/Resource/Properties/Name")], ["Виден"])
+        self.assertEqual(files(self.src), before)
+
+    def test_select_one_additional_list(self):
+        self.register_form(("Срез", "InformationRegister.Цены.SliceLast", "Виден", ""),
+                           ("Остатки", "AccumulationRegister.Запасы.Balance", "ВесОстаток", ""))
+        self.add(fqn=FQN, mainAttribute="Layout")
+        with self.page() as page:
+            page.evaluate("path => window.openReference(path)", f"@{self.target}/{FORM}.xml")
+            page.locator("#formData [data-field]").get_by_text("Срез", exact=True).click(button="right")
+            page.locator("#context").get_by_text("Заимствовать", exact=True).click()
+            page.locator("#formData .inheritedField").filter(has_text="Срез").wait_for(state="detached")
+        self.assertFalse((self.ext / "AccumulationRegisters").exists())
+        info = xml(self.ext / "InformationRegisters/Цены.xml")[0]
+        self.assertEqual([p.text for p in info.findall("ChildObjects/Resource/Properties/Name")], ["Виден"])
+
     def test_tool_enums(self):
         names = self.call(("get_server_status", {}))[0]["tools"]
         self.assertIn("borrow_metadata", names)

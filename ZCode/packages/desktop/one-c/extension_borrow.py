@@ -82,6 +82,18 @@ def references(obj):
                 yield pair
 
 
+def register_paths(obj, paths):
+    """Resolve generated columns such as ВесОстаток only when no actual field has that name."""
+    fields = {object_name(c).casefold(): c.tag for c in obj.findall("ChildObjects/*") if c.tag in FIELDS}
+    for name, *tail in paths:
+        if name not in fields:
+            resource = re.sub(r"(?:(?:начальный|конечный)?остаток|оборот|приход|расход|"
+                              r"(?:opening|closing)?balance|turnover|receipt|expense)(?:дт|кт|dr|cr)?$", "", name)
+            if fields.get(resource) == "Resource":
+                name = resource
+        yield (name, *tail)
+
+
 class Descriptor:
     """Source indices and verbatim property spans preserve namespaces and type qualifiers."""
 
@@ -295,7 +307,7 @@ class BorrowPlan:
                 self.dependency(*pair)
         return ref
 
-    def form_owner(self, rel, doc):
+    def form_owner(self, rel, doc, virtual):
         # Справочник мог уже попасть в расширение как тип ссылки без свойств владельца.
         # Связанные поля формы требуют свойств, определяющих стандартные реквизиты.
         raw = self.current(rel)
@@ -303,6 +315,8 @@ class BorrowPlan:
         required = doc.owner_properties()
         if parent.tag in ("Document", "Task", "BusinessProcess"):
             required.update({"NumberType", "NumberLength", "NumberAllowedLength"})
+        if virtual == "DrCrTurnovers":
+            required.add("Correspondence")
         props = parent.find("Properties")
         missing = required.difference(c.tag for c in props)
         if not missing:
@@ -319,9 +333,11 @@ class BorrowPlan:
                 if pair:
                     self.dependency(*pair)
 
-    def form_fields(self, rel, paths, all_members):
+    def form_fields(self, rel, paths, all_members, *, virtual=""):
         doc = self.descriptor(rel)
-        self.form_owner(rel, doc)
+        self.form_owner(rel, doc, virtual)
+        if virtual and doc.obj.tag != "InformationRegister":
+            paths = set(register_paths(doc.obj, paths))
         for obj, ref in indexed(doc.obj, "0.0", "ChildObjects"):
             if obj.tag not in FIELDS or obj.tag == "EnumValue":
                 continue
@@ -340,10 +356,10 @@ class BorrowPlan:
                 for kind, dependency in references(obj):
                     self.form_fields(self.dependency(kind, dependency), remaining, False)
 
-    def enum_values(self, projected):
+    def enum_values(self, base):
         # 设计期引用精确到枚举值，仅加入实际使用的值，保留源顺序。
         values = {}
-        for node in xml(projected).find("BaseForm").iter("Value"):
+        for node in base.iter("Value"):
             if node.get("{http://www.w3.org/2001/XMLSchema-instance}type") != "xr:DesignTimeRef":
                 continue
             match = re.fullmatch(r"Enum\.(\w+)\.EnumValue\.(\w+)", node.text or "")
@@ -359,12 +375,13 @@ class BorrowPlan:
                 raise ValueError("Не найдены значения перечисления " + name + ": " + ", ".join(sorted(pending)))
 
     def form_links(self, body, projected):
-        from extension_forms import form_dependencies
+        from extension_forms import form_dependencies, list_field_paths
         from form_resources import picture_paths, safe_file
 
         missing = []
+        base = xml(projected).find("BaseForm")
         try:
-            self.enum_values(projected)
+            self.enum_values(base)
         except ValueError as error:
             missing.append(str(error))
         for kind, name in sorted(form_dependencies(projected, self.names)):
@@ -382,6 +399,8 @@ class BorrowPlan:
                 self.files[item] = self.input(item)
         if missing:
             raise ValueError("Не удалось добавить в расширение\n" + "\n".join(missing))
+        for kind, name, virtual, paths in list_field_paths(base):
+            self.form_fields(self.dependency(kind, name), paths, False, virtual=virtual)
 
     def form(self, rel, mode, attribute, updating=False, *, minimal=False):
         from extension_forms import borrowed_form_xml, form_attribute_paths, refresh
