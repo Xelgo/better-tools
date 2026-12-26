@@ -16,6 +16,7 @@ from bsl_host import ElectronHost
 from event_log import EventLog
 import language
 from language import tr
+from metadata import Dump
 from platform1c import Platform
 from properties import _STANDARD_NAMES, inspect_xml, translate_properties
 
@@ -57,6 +58,15 @@ class ServerLanguage(unittest.TestCase):
             self.assertEqual(props[1]["choices"], {"true": "Yes"})
             self.assertEqual(props[2]["choices"], {"Russian": "Russian", "English": "English"})
         self.assertEqual(inspect_xml(raw), original)
+
+    def test_cached_support_error_follows_the_request(self):
+        with TemporaryDirectory() as folder:
+            dump = Dump(folder)
+            dump.support_path.parent.mkdir()
+            dump.support_path.write_bytes(b"invalid")
+            with language.using("en"):
+                self.assertTrue(dump.support.error.startswith("Read-only."))
+            self.assertTrue(dump.support.error.startswith("Только чтение."))
 
     def test_queue_and_history(self):
         with TemporaryDirectory() as folder:

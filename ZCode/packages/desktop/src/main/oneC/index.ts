@@ -274,6 +274,7 @@ export async function showOneCWindow(root?: OneCWorkspace["root"], refreshMenu?:
     reader.stdin,
     join(app.getAppPath(), "one-c"),
     join(folder, ".metadata", "BetterTools", "tmp"),
+    translator,
   );
   const fail = (message?: unknown) => {
     analyzers.close();

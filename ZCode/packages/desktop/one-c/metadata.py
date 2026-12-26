@@ -1,5 +1,5 @@
 """Read a hierarchical Designer XML export. No writes into the configuration."""
-from language import tr
+from language import current as ui_language, tr
 from pathlib import Path
 import xml.etree.ElementTree as ET
 from collections import defaultdict
@@ -366,7 +366,7 @@ class Dump:
                 if stamp and index.is_file():
                     stat=index.stat()
                     stamp+=stat.st_mtime_ns,stat.st_size,stat.st_ino
-                if stamp==self._stamp:
+                if stamp==self._stamp and (not self._support.error or self._error_language == ui_language.get()):
                     return self._support
                 data=Support(file.read_bytes() if stamp else None)
                 if data.rules and index.resolve()==index:
@@ -375,6 +375,7 @@ class Dump:
                 return data
             except (OSError,ValueError,csv.Error) as exc:
                 data=Support()
+                self._error_language = ui_language.get()
                 data.error=tr("Только чтение. {str}", {'str': (str(exc))})
                 self._support,self._stamp=data,stamp if isinstance(exc,(ValueError,csv.Error)) else None
                 return data

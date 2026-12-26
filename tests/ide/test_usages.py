@@ -15,6 +15,7 @@ sys.path.insert(
     0, str(Path(__file__).resolve().parents[2] / "ZCode/packages/desktop/one-c")
 )
 import app
+import language
 import usages
 from check_forms import descriptor, write
 from properties import inspect_xml
@@ -448,6 +449,15 @@ class Usages(unittest.TestCase):
                 self.assertFalse(found["hasMore"])
                 kinds = [r["kind"] for r in found["results"]]
                 self.assertEqual(kinds, sorted(kinds, key=lambda k: (k == "возможно", k == "свой состав", k)))
+
+    def test_english_notes_keep_the_original_search_keys(self):
+        rows = self.find(limit=1000, **TARGETS["common"])["results"]
+        with language.using("en"):
+            translated = self.find(limit=1000, **TARGETS["common"])["results"]
+        keys = ("path", "group", "kind", "line", "text")
+        self.assertEqual([[row[k] for k in keys] for row in translated],
+                         [[row[k] for k in keys] for row in rows])
+        self.assertIn("unknown value type", [row["note"] for row in translated])
 
     def test_context_of_a_row(self):
         rows = self.find(limit=1000, **TARGETS["common"])["results"]

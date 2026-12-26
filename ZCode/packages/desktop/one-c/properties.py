@@ -996,8 +996,8 @@ def translate_properties(nodes):
     """Only the outgoing document. Checks, copying and sparse XML edits use the original projection."""
     if current.get() != "en":
         return
-    words = dictionary("")
-    lookup = words.get
+    lookup = dictionary("").get
+    form = bool(nodes and nodes[0]["kind"] == "Form")
     references = configuration.STORAGES.keys() | configuration.FORMS.keys() | {
         "DefaultLanguage", "DefaultStyle", "DefaultReportAppearanceTemplate",
     }
@@ -1008,21 +1008,29 @@ def translate_properties(nodes):
         if standard:
             node["name"] = lookup(node["name"], node["name"])
         for prop in node["props"]:
-            key, label = prop["key"], prop["label"]
-            if label:
-                if key == "Default" and label == "Изменение":
-                    prop["label"] = tr("Изменение", {}, "editing")
-                elif " (" in label and label not in words:
-                    title, _, suffix = label.partition(" (")
-                    prop["label"] = lookup(title, title) + " (" + suffix
-                else:
-                    prop["label"] = lookup(label, label)
+            label = prop["label"]
+            if "language" in prop:
+                title, _, suffix = label.rpartition(" (")
+                prop["label"] = lookup(title, title) + " (" + suffix
+            else:
+                prop["label"] = lookup(label, label)
+            # A large form has many thousands of simple fields. Only its enums need another lookup.
+            if form and "display" not in prop:
+                if "choices" in prop:
+                    source = prop["choices"]
+                    ident = id(source)
+                    if ident not in choices:
+                        choices[ident] = {k: lookup(v, v) for k, v in source.items()}
+                    prop["choices"] = choices[ident]
+                continue
+            key = prop["key"]
             # Group names identify sections in the page. In particular "Тип данных" controls editing.
             if "placeholder" in prop:
                 prop["placeholder"] = tr(prop["placeholder"])
             if standard and key == "Name":
                 prop["display"] = node["name"]
             elif standard and node.get("implicit") and key == "Default":
+                prop["label"] = tr("Изменение", {}, "editing")
                 prop["display"] = tr(prop["value"])
             elif "display" in prop and key not in references:
                 value = prop["display"]
@@ -1045,10 +1053,7 @@ def translate_properties(nodes):
             elif key == "InputByString":
                 prop["choices"] = {k: ", ".join(map(tr, v.split(", "))) for k, v in source.items()}
             else:
-                ident = id(source)
-                if ident not in choices:
-                    choices[ident] = {k: lookup(v, v) for k, v in source.items()}
-                prop["choices"] = choices[ident]
+                prop["choices"] = {k: lookup(v, v) for k, v in source.items()}
 
 
 def _spans(raw, wanted, whole=False):

@@ -1,4 +1,3 @@
-import { translator } from "./language.js";
 import { spawn, type ChildProcessByStdio } from "node:child_process";
 import { availableParallelism } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
@@ -7,7 +6,12 @@ import type { Readable, Writable } from "node:stream";
 type Analyzer = ChildProcessByStdio<Writable, Readable, null>;
 
 // The private reader pipes carry ASCII frames. LSP content stays opaque here.
-export function createBslHost(output: Writable, cwd: string, temp: string) {
+export function createBslHost(
+  output: Writable,
+  cwd: string,
+  temp: string,
+  translator: typeof import("./language.js").translator,
+) {
   const children = new Map<string, Analyzer>();
   let closed = false;
 

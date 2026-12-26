@@ -1,5 +1,5 @@
 """Where a method is called and where a metadata object is used, by saved files of a configuration and its extensions."""
-from language import localized, tr
+from language import current as ui_language, localized, tr
 from bisect import bisect_right
 from codecs import BOM_UTF8
 from collections import Counter, OrderedDict
@@ -28,7 +28,7 @@ REASONS = {LITERAL: "имя в строке", MEMBER: "неизвестен ти
            QUERY_FIELD: "совпало имя поля в запросе",
            "форма по имени": "короткое имя формы", "по имени": "совпало имя поля", "строка кода": "имя в строке",
            "Выполнить": "код в Выполнить", "Вычислить": "код в Вычислить"}
-EXCLUDED = ("Поиск не учитывает несохранённые правки, защищённые модули без текста, "
+EXCLUDED = tr.mark("Поиск не учитывает несохранённые правки, защищённые модули без текста, "
             "обычные формы (Form.bin) и имена, собранные из частей.")
 _LOCK = threading.Lock()
 _SEARCHES = OrderedDict()
@@ -917,7 +917,7 @@ class Search:
                 if kind in REASONS:
                     note, kind = REASONS[kind], POSSIBLE
                 if kind == POSSIBLE and not note:
-                    note = tr("неизвестен тип значения") if method else tr("совпало имя в XML")
+                    note = tr.mark("неизвестен тип значения") if method else tr.mark("совпало имя в XML")
                 if key in seen:
                     seen[key]["mentions"] = seen[key].get("mentions", 1) + 1
                     continue
@@ -933,8 +933,9 @@ class Search:
                     row["project"] = project
                 if method:
                     row["method" if found == self.code else "element"] = method
-                if note:
-                    row["note"] = note
+                # Grouping, paging and MCP use the original kind. The page shows the note first.
+                if note or ui_language.get() == "en":
+                    row["note"] = tr(note or kind)
                 seen[key] = row
                 result.append(((kind == POSSIBLE, kind == OWN, kind, order, rel, line), row))
         return result
@@ -981,9 +982,9 @@ class Search:
                 if kind == "расширение":
                     # The annotation stands before the declaration it belongs to.
                     i = next((n for n, head in enumerate(code.heads) if head[2] > match.start()), None)
-                method = code.heads[i][1] if i is not None else BODY
+                method = code.heads[i][1] if i is not None else tr(BODY)
                 if code.deleted(match.start()):
-                    yield match, POSSIBLE, method, tr("в блоке #Удаление, не выполняется")
+                    yield match, POSSIBLE, method, tr.mark("в блоке #Удаление, не выполняется")
                 else:
                     yield match, kind, method, ""
 

@@ -38,9 +38,10 @@ for (const args of JSON.parse(process.argv[4]))
 console.log(JSON.stringify(answers));"""
 # The real host of Electron starts Node.js instead of the analyzer: the file "lsp" of the current folder.
 HOST = """const { createBslHost } = await import(process.argv[1]);
+const { translator } = await import(new URL("language.ts", process.argv[1]));
 const [folder, temp] = process.argv.slice(2);
 const output = { on() {}, write(line) { process.stdout.write(line); return true; } };
-createBslHost(output, folder, temp).receive(
+createBslHost(output, folder, temp, translator).receive(
   "1 start " + Buffer.from(JSON.stringify(["override", process.execPath])).toString("base64"));"""
 
 
