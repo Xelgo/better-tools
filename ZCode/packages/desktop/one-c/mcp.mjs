@@ -852,6 +852,17 @@ tool(
   false,
 );
 tool(
+  "find_definition",
+  'Находит объявление вызываемого метода по позиции в сохранённом BSL. Возьмите projectName из list_projects, modulePath из list_modules. Укажите line и column на символе имени метода. Нумерация с 1, колонка в единицах UTF-16. state="found" возвращает definition с именем проекта (project), путём модуля (modulePath) и строкой объявления (line). state="not_found" означает, что цель не определена, state="ambiguous" возвращает доступные места объявления в candidates. Комментарии, строки и динамические вызовы не разрешаются.',
+  {
+    modulePath,
+    line: z.int().positive(),
+    column: z.int().positive(),
+  },
+  ({ modulePath, line, column }, project) => api("bsl-definition", project.prefix + modulePath, { line, column }),
+  findProject,
+);
+tool(
   "find_usages",
   "Где в сохранённых файлах проекта и связанных проектов используется объект, реквизит, табличная часть, форма (fqn) или метод (modulePath, method). Для чтения BSL передайте project и path из результата в projectName и modulePath. Группы панели в groups, виды мест в kinds. Для вида \"возможно\" причина в note. Повторы в mentions. Ограничения поиска в excluded, непрочитанные проекты и файлы в unread. Пустой ответ не доказывает, что код не нужен. kind оставляет один вид. Для следующей страницы или при state=running повторите с searchId и offset=nextOffset.",
   {
