@@ -4,6 +4,7 @@ import base64
 import json
 import os
 from pathlib import Path
+import re
 import sys
 from tempfile import TemporaryDirectory
 import unittest
@@ -98,6 +99,11 @@ class Objects(unittest.TestCase):
         items = [dict(kind=k, name="Тест" + k) for k in creation.KINDS]
         for item in items:
             creation.create(source, dict(item, revision=project_writes.digest((self.src / CONFIG).read_bytes())), ValueError)
+        registers = ("AccumulationRegister", "AccountingRegister", "CalculationRegister")
+        moves = "".join(f'<xr:Item xsi:type="xr:MDObjectRef">{k}.Тест{k}</xr:Item>' for k in registers)
+        doc = self.src / "Documents/ТестDocument.xml"
+        doc.write_bytes(re.sub(rb"<RegisterRecords\s*/>", f"<RegisterRecords>{moves}</RegisterRecords>".encode(),
+                               doc.read_bytes()))
         ws = self.area(source)
         data = self.copy(ws, items)
         for dest, suffix in ((source, "1"), (configuration(self.dst, version="2.21"), "")):
@@ -144,6 +150,123 @@ class Objects(unittest.TestCase):
         self.assertEqual(xml(self.src / target).findtext(".//Command/Properties/Name"), "Печать")
         execute(ws, dict(op="undo", path=target, token=result["token"]))
         self.assertEqual((self.src / target).read_bytes(), before)
+
+    def test_characteristics(self):
+        chart, table = "ChartOfCharacteristicTypes.Свойства", "Catalog.Товары.TabularSection.ДопРеквизиты"
+        props = (f'<Characteristics><xr:Characteristic><xr:CharacteristicTypes from="{chart}">'
+                 f'<xr:KeyField>{chart}.StandardAttribute.Ref</xr:KeyField></xr:CharacteristicTypes>'
+                 f'<xr:CharacteristicValues from="{table}"><xr:ObjectField>{table}.StandardAttribute.Ref</xr:ObjectField>'
+                 f'<xr:TypeField>{table}.Attribute.Свойство</xr:TypeField><xr:ValueField>{table}.Attribute.Значение</xr:ValueField>'
+                 '</xr:CharacteristicValues></xr:Characteristic></Characteristics>')
+        children = (f'<TabularSection uuid="{uuid4()}"><Properties><Name>ДопРеквизиты</Name></Properties>'
+                    f'<ChildObjects>{field("Свойство")}{field("Значение")}</ChildObjects></TabularSection>')
+        items = [ITEMS[1], dict(kind="ChartOfCharacteristicTypes", name="Свойства")]
+        ws = self.area(configuration(self.src, [(i["kind"], i["name"]) for i in items]))
+        write(self.src, CAT, descriptor("Catalog", "Товары", children, props))
+        write(self.src, object_path(*chart.split(".")), descriptor(*chart.split(".")))
+        self.paste(ws, self.copy(ws, items))
+        new = xml(self.src / "Catalogs/Товары1.xml")
+        self.assertEqual(new.find(".//CharacteristicTypes").get("from"), chart + "1")
+        self.assertEqual(new.find(".//CharacteristicValues").get("from"), table.replace("Товары", "Товары1"))
+        self.assertEqual(new.findtext(".//ObjectField"), new.find(".//CharacteristicValues").get("from") + ".StandardAttribute.Ref")
+        other = self.area(configuration(self.dst))
+        result = self.paste(other, self.copy(ws, items[:1]))
+        self.assertIn(chart, result["missing"])
+        self.assertEqual(len(xml(self.dst / CAT).find(".//Characteristics")), 0)
+
+    def test_extension_of_source(self):
+        ws = self.area(configuration(self.src, [("CommonModule", "Обмен"), ("CommonModule", "доп_Обмен")]))
+        for name in ("Обмен", "доп_Обмен"):
+            write(self.src, object_path("CommonModule", name), descriptor("CommonModule", name))
+        props = "<ConfigurationExtensionPurpose>Patch</ConfigurationExtensionPurpose><NamePrefix>Доп_</NamePrefix>"
+        configuration(self.dst, [("CommonModule", "Доп_Обмен1")], props)
+        write(self.dst, "CommonModules/Доп_Обмен1.xml", descriptor("CommonModule", "Доп_Обмен1"))
+        ws.change(dict(op="project", revision=ws.state["revision"], kind="extension", owner="main", path=str(self.dst)))
+        path = prefix(ws.state["projects"][-1]["id"]) + CONFIG
+        data = self.copy(ws, ITEMS[:1])
+        self.assertEqual(self.paste(ws, data, path)["names"], ["Доп_Обмен2"])
+        with self.assertRaisesRegex(ValueError, "уже существует"):
+            execute(ws, dict(op="preview", paste=data, path=path, name="Доп_Обмен"))
+
+    def test_journal_needs_a_document(self):
+        rel = "DocumentJournals/Журнал.xml"
+        ws = self.area(configuration(self.src, [("DocumentJournal", "Журнал"), ("Document", "Заказ")]))
+        write(self.src, "Documents/Заказ.xml", descriptor("Document", "Заказ"))
+        docs = "".join(f'<xr:Item xsi:type="xr:MDObjectRef">Document.{name}</xr:Item>' for name in ("Заказ", "Чек"))
+        write(self.src, rel, descriptor("DocumentJournal", "Журнал", properties=f"<RegisteredDocuments>{docs}</RegisteredDocuments>"))
+        data = self.copy(ws, [dict(kind="DocumentJournal", name="Журнал")])
+        target = self.area(configuration(self.dst))
+        body = dict(path=CONFIG, paste=data)
+        plan = execute(target, dict(body, op="preview"))
+        self.assertCountEqual(plan["blocked"], ["Document.Заказ", "Document.Чек"])
+        with self.assertRaisesRegex(ValueError, "Document.Заказ"):
+            execute(target, dict(body, op="paste", digest=plan["digest"]))
+        self.assertFalse((self.dst / rel).exists())
+        self.assertEqual(self.paste(ws, data)["missing"], ["Document.Чек"])
+        new = xml(self.src / "DocumentJournals/Журнал1.xml")
+        self.assertEqual([e.text for e in new.findall(".//RegisteredDocuments/Item")], ["Document.Заказ"])
+
+    def test_register_needs_a_recorder(self):
+        ws = self.area(configuration(self.src, [("AccumulationRegister", "Остатки")]))
+        write(self.src, "AccumulationRegisters/Остатки.xml", descriptor("AccumulationRegister", "Остатки"))
+        data = self.copy(ws, [dict(kind="AccumulationRegister", name="Остатки")])
+        plan = execute(ws, dict(path=CONFIG, op="preview", paste=data))
+        self.assertIn("Остатки", " ".join(plan["blocked"]))
+
+    def test_form_and_template_links(self):
+        ws = self.area(sample(self.src))
+        write(self.src, FORM, '<Form xmlns:xr="xr"><ChildItems><InputField name="Поле" id="1">'
+              '<TextColor>style:Акцент</TextColor><BackColor>style:FormBackColor</BackColor>'
+              '<Font ref="style:Шрифт" kind="StyleItem"/><UserVisible><xr:Common>true</xr:Common>'
+              '<xr:Value name="Role.Чтение">false</xr:Value></UserVisible></InputField></ChildItems>'
+              '<CommandInterface><CommandBar><Item><Command>CommonCommand.Печать</Command></Item>'
+              '<Item><Command>Catalog.Товары.StandardCommand.OpenList</Command></Item></CommandBar></CommandInterface></Form>')
+        template = TEMPLATE.replace(".bin", ".xml")
+        write(self.src, template, '<DataCompositionSchema xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">'
+              '<parameter><value xsi:type="cfg:CatalogRef.Товары"/></parameter><query>Catalog.Товары</query></DataCompositionSchema>')
+        result = self.paste(ws, self.copy(ws, ITEMS[1:]))
+        self.assertCountEqual(result["missing"], ["Role.Чтение", "style:Акцент", "style:Шрифт", "CommonCommand.Печать"])
+        new = xml(self.src / FORM.replace("Товары", "Товары1"))
+        self.assertEqual([n.tag for n in new.find(".//InputField")], ["BackColor", "UserVisible"])
+        self.assertEqual([n.text for n in new.iter("Command")], ["Catalog.Товары1.StandardCommand.OpenList"])
+        content = (self.src / template.replace("Товары", "Товары1")).read_text("utf-8-sig")
+        self.assertIn('xsi:type="cfg:CatalogRef.Товары1"', content)
+        self.assertIn("<query>Catalog.Товары</query>", content)
+
+    def test_large_duplicate(self):
+        ws = self.area(sample(self.src))
+        file = self.src / TEMPLATE
+        with file.open("r+b") as stream:
+            stream.truncate(30 * 1024 * 1024)
+        with self.assertRaisesRegex(ValueError, "24 МБ"):
+            self.copy(ws, ITEMS[1:])
+        body = dict(path=CONFIG, duplicate=ITEMS[1])
+        plan = execute(ws, dict(body, op="preview"))
+        with file.open("r+b") as stream:
+            stream.truncate(65 * 1024 * 1024)
+        with self.assertRaisesRegex(ValueError, "изменился"):
+            execute(ws, dict(body, op="paste", digest=plan["digest"]))
+        plan = execute(ws, dict(body, op="preview"))
+        result = execute(ws, dict(body, op="paste", digest=plan["digest"]))
+        new = self.src / TEMPLATE.replace("Товары", "Товары1")
+        self.assertEqual(new.stat().st_size, file.stat().st_size)
+        execute(ws, dict(path=CONFIG, op="undo", token=result["token"]))
+        self.assertFalse(new.exists())
+        with file.open("r+b") as stream:
+            stream.truncate(128 * 1024 * 1024)
+        with self.assertRaisesRegex(ValueError, "128 МБ"):
+            execute(ws, dict(body, op="preview"))
+
+    def test_long_exported_names(self):
+        name = "Вариант" * 13
+        ws = self.area(configuration(self.src, [("Enum", name)]))
+        member = f'<EnumValue uuid="{uuid4()}"><Properties><Name>{name}</Name></Properties></EnumValue>'
+        write(self.src, object_path("Enum", name), descriptor("Enum", name, member))
+        target = self.area(configuration(self.dst))
+        data = self.copy(ws, [dict(kind="Enum", name=name)])
+        self.assertEqual(self.paste(target, data)["names"], [name])
+        with self.assertRaises(ValueError):
+            execute(ws, dict(path=CONFIG, op="preview", paste=data, name="К" + name))
 
     def test_extension_and_workspace(self):
         source = self.area(sample(self.src))
@@ -230,6 +353,9 @@ class Objects(unittest.TestCase):
         configuration(self.dst, props=mode.replace("_27", "_26"))
         with self.assertRaisesRegex(ValueError, "совместимости"):
             execute(target, request)
+        for newer in ("Version8_5_1", "DontUse"):
+            configuration(self.dst, props=mode.replace("Version8_3_27", newer))
+            self.assertEqual(execute(target, request)["blocked"], [])
         configuration(self.dst, props=mode)
         config = self.dst / CONFIG
         config.chmod(0o444)
@@ -280,6 +406,8 @@ class Objects(unittest.TestCase):
         with ThreadPoolExecutor(8) as pool:
             values = list(pool.map(lambda _: clipboard_data.pack("objects", {}), range(24)))
         self.assertEqual(len(set(values)), 1)
+        with patch("socket.gethostname", return_value="new-network"):
+            self.assertEqual(clipboard_data.unpack("objects", values[0]), {})
         if os.name != "nt":
             self.assertEqual((storage.profile() / "clipboard.key").stat().st_mode & 0o777, 0o600)
         with patch.dict(os.environ, ZCODE_DATA_BASE_DIR=str(self.folder / "other")), self.assertRaisesRegex(ValueError, "профиле"):
@@ -351,10 +479,14 @@ class Objects(unittest.TestCase):
         page.locator("#context").get_by_role("menuitem", name="Отменить вставку").click()
         expect(tree.get_by_text("Товары1", exact=True)).to_have_count(0)
         select("Обмен")
+        requests = []
+        page.on("request", lambda req: requests.append(req.post_data_json) if req.url.endswith("/api/objects") else None)
         page.keyboard.press("F9")
         page.fill("#treeCopyName", "ОбменДанными")
         page.click("#wsApply")
         expect(tree.get_by_text("ОбменДанными", exact=True)).to_be_visible()
+        self.assertEqual(requests[0]["op"], "preview")
+        self.assertTrue(all("paste" not in req and req["duplicate"] == ITEMS[0] for req in requests))
         select("Обмен")
         tree.get_by_text("ОбменДанными", exact=True).first.click(modifiers=["ControlOrMeta"])
         tree.focus()
