@@ -78,7 +78,7 @@ window.ideLanguage = (() => {
   const stored = () => document.documentElement.dataset.language && sessionStorage.getItem(key);
   const hasDrafts = () => !pending.size && !!stored();
   const busy = () => $("replaceProgress") || projects.busy() || supportEditor.dirty() || treeProperties.dirty() ||
-    tabs.some(tab => tab.saving || (tab.dirty && tab.mode !== "bsl"));
+    tabs.some(tab => tab.saving || tab.replacedDraft || (tab.dirty && tab.mode !== "bsl"));
 
   async function change(language) {
     const result = await projects.post({ language }, "language");
