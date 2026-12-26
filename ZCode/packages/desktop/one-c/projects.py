@@ -1245,6 +1245,12 @@ class Workspace:
         op = b.get("op")
         if op == "mcpImportInfobase":
             return self.import_infobase(b, writer)
+        if op == "fileBase":
+            folder = b["folder"]
+            base = connection(dict(kind="file", folder=folder, name=Path(folder).name or "Файловая база"))
+            if not file_base_exists(Path(base["folder"]), existing_only=True):
+                raise ValueError("В папке нет файла 1Cv8.1CD. Выберите папку файловой базы.")
+            return base
         if op in ("listExtensions", "cancelExtensionList"):
             return self.extension_list(b)
         binding = op == "bind" or (op == "databaseImport" and b.get("bind", True) and b.get("importConfiguration", True))

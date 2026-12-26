@@ -1,5 +1,5 @@
 // Dialog drafts live here. Only the reader can create sources or register projects.
-window.createProjectAssistant = ({ state, post, change, modal, field, select, note, val, projectNode, loginFields, loginControls, bindBrowse, details }) => {
+window.createProjectAssistant = ({ state, post, change, modal, field, select, note, val, projectNode, loginFields, loginControls, bindBrowse, browse, details }) => {
   const templates = {
     configuration: ["Новую конфигурацию", "Новая конфигурация", "Конфигурация"],
     extension: ["Новое расширение конфигурации", "Новое расширение", "Расширение"],
@@ -429,7 +429,7 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
       if (!bases.some((b) => same(b, base))) bases.push(base);
     let entry = app?.base, loading = null, rows = [], choose;
     const base = () => {
-      if (!entry) throw Error("Выберите информационную базу из списка");
+      if (!entry) throw Error("Выберите базу из списка или укажите её папку.");
       return { ...entry, version: val("Version"), useStandalone: engine() === "ibcmd", ...login.values() };
     };
     const engine = () => $("wsEngine")?.value;
@@ -440,11 +440,11 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
         (app.base.kind === "file" ? select("Выполнить через", "Engine", engines,
           app.base.useStandalone ? "ibcmd" : "designer") : "") +
         note("Для каждого объекта выберите новую или пустую папку. Проекты в рабочую область не добавятся.")
-      : '<div class="wsField"><label for="wsBase">Информационная база</label><div class="wsInput wsBasePicker">' +
-        '<input id="wsBase" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="wsBaseOptions" autocomplete="off" placeholder="Название или адрес базы">' +
+      : '<div class="wsField"><label for="wsBase">Информационная база</label><div class="wsInput"><div class="wsInput wsBasePicker">' +
+        '<input id="wsBase" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="wsBaseOptions" autocomplete="off" placeholder="Название, адрес или путь к папке базы">' +
         '<button id="wsShowBases" type="button" aria-label="Показать список баз">' + icon("chevron-down") + '</button>' +
-        '<div id="wsBaseOptions" role="listbox" aria-label="Информационные базы" hidden></div></div></div>' +
-        (bases.length ? "" : note("Добавьте базу в список запуска 1С и обновите рабочую область.")) +
+        '<div id="wsBaseOptions" role="listbox" aria-label="Информационные базы" hidden></div></div>' +
+        '<button id="wsBaseFolder" type="button" title="Выбрать папку файловой базы">' + icon("folder-open") + '</button></div></div>' +
         field("Папка для проектов", "Path", state().workspacePath, "folder") +
         select("Забрать из базы через", "Engine", engines) +
         '<p id="wsEngineHint" role="status" hidden>Для серверной базы доступен только Конфигуратор: ' +
@@ -584,7 +584,7 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
         $("wsAllExtensions").indeterminate = count > 0 && count < rows.length;
       }
       if (!app) showWork();
-      $("wsImportCount").textContent = !entry ? "Выберите информационную базу из списка."
+      $("wsImportCount").textContent = !entry ? "Выберите базу из списка или укажите её папку."
         : !app && !val("Path") ? "Укажите папку для проектов."
         : !chosen.length ? "Выберите основную конфигурацию или хотя бы одно расширение."
         : app && chosen.some((r) => !r.input.value.trim()) ? "Укажите папку XML для каждого выбранного объекта."
@@ -642,7 +642,7 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
     };
     main.onchange = configuration.input.oninput = box.oninput = changed;
     if (!app) {
-      choose = window.createBasePicker(bases, selectBase);
+      choose = window.createBasePicker(bases, selectBase, browse, post);
       if (importApp) choose(importApp.base);
       else selectBase(null);
       $("wsVersion").onchange = clear;
