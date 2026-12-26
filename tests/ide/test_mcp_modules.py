@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import threading
 import unittest
 from pathlib import Path
@@ -13,6 +14,7 @@ from unittest.mock import patch
 
 from test_mcp_debug import TOOLS, ZOD
 import app
+import bsl_service
 import check_forms
 from check_forms import descriptor, expect, sync_playwright, write
 from storage import root_key
@@ -42,6 +44,7 @@ class McpArea(unittest.TestCase):
         self.addCleanup(server.server_close)
         server.workspace, server.writer = ws, ws.writer
         server.workspace_key, server.mcp_enabled = root_key(area), True
+        server.modules.timeout = 3  # A busy runner may take longer to answer a tab query.
         thread = threading.Thread(target=server.serve_forever, args=(0.02,))
         thread.start()
         self.addCleanup(thread.join)
@@ -74,7 +77,7 @@ class McpArea(unittest.TestCase):
         with sync_playwright() as pw:
             browser = pw.chromium.launch()
             try:
-                page = browser.new_page(viewport={"width": 1500, "height": 900})
+                page = browser.new_context(viewport={"width": 1500, "height": 900}).new_page()
                 page.set_default_timeout(20000)
                 page.goto(self.origin)
                 # With several projects no document opens by itself.
@@ -92,7 +95,7 @@ class McpModules(McpArea):
     def setUp(self):
         super().setUp()
         self.main = self.folder / "Учёт"
-        check_forms.project(self.main, extra="<CommonModule>Общий</CommonModule>")
+        self.data = check_forms.project(self.main, extra="<CommonModule>Общий</CommonModule>")
         write(self.main, "CommonModules/Общий.xml", descriptor("CommonModule", "Общий"))
         write(self.main, COMMON, method("Основной"))
         self.attach("configuration", self.main)
@@ -332,17 +335,311 @@ class McpModules(McpArea):
         # The base belongs to the configuration, the name of an extension does not start an update.
         self.assertIn("проект конфигурации", self.ask("update_database", confirm=True)["error"])
 
-    def test_draft_in_the_editor_is_kept(self):
+    def test_check_after_edit(self):
+        """Neither the old tab nor the old analyzer buffer after a refresh can prevent a disk check."""
+        fake = Path(__file__).with_name("fake_analyzer.py")
+        self.enterContext(patch.dict(os.environ, ONEC_NO_LSP="", ONEC_BSL_ANALYZER=sys.executable))
+        self.enterContext(patch.object(bsl_service, "command",
+                                       lambda exe: [str(exe), "-X", "utf8", str(fake), str(self.folder)]))
+        path = f"@{self.ws.state['projects'][-1]['id']}/{COMMON}"
+        file = self.extension / COMMON
+        file.write_bytes(method("Свой", "// ВНИМАНИЕ\n").replace("\n", "\r\n").encode("utf-8-sig"))
+        args = dict(projectName="Дополнение", modulePath=COMMON)
+        with self.page() as page:
+            self.open_module(page, path)
+            marker = "code => monaco.editor.getModelMarkers({resource:active.model.uri}).some(m => m.code === code)"
+            page.wait_for_function(marker, arg="ВНИМАНИЕ")
+            self.assertFalse(page.evaluate("active.dirty || false"))
+            self.hold_read(page)
+            page.evaluate("""() => {
+                const rpc = bslContext.rpc;
+                const gate = Promise.withResolvers();
+                window.resumeDiagnostics = gate.resolve;
+                bslContext.rpc = async body => {
+                    if (body.action === 'diagnostic') await gate.promise;
+                    return rpc(body);
+                };
+            }""")
+            code = "DeprecatedPlatformApi"
+            edit = dict(args, action="replace", name="Свой", source=method("Свой", f"// {code}\n"), revision=self.revision())
+            saved, *checks = self.call(("edit_module_method", edit), *[("check_module", args)] * 5)
+            self.assertEqual([item.get("state") for item in checks], ["checked"] * 5)
+            for item in checks:
+                self.assertEqual(item["revision"], saved["revision"])
+                self.assertEqual(item["tabs"][0]["state"], "pending")
+                self.assertEqual([d["code"] for d in item["diagnostics"]], [code])
+            page.evaluate("resumeRead()")
+            page.wait_for_function("code => active.model.getValue().includes(code) && !active.dirty", arg=code)
+            result = self.ask("check_module", modulePath=COMMON)
+            self.assertEqual(result["state"], "checked")
+            self.assertEqual(result["tabs"][0]["state"], "current")
+            page.evaluate("resumeDiagnostics()")
+            page.wait_for_function(marker, arg=code)
+            self.assertIn(b"\r\n", file.read_bytes())
+            page.evaluate("editor.setValue('// ВНИМАНИЕ')")
+            page.wait_for_function(marker, arg="ВНИМАНИЕ")
+            result = self.ask("check_module", modulePath=COMMON)
+            self.assertEqual(result["tabs"][0]["state"], "edited")
+            self.assertEqual(result["diagnostics"], checks[0]["diagnostics"])
+            self.assertTrue(page.evaluate(marker, "ВНИМАНИЕ"))
+            page.evaluate("() => { bslContext.rpc = async () => ({}); }")
+            result = self.ask("check_module", modulePath=COMMON)
+            self.assertEqual(result["tabs"][0]["state"], "unknown")
+            self.assertEqual(result["state"], "checked")
+
+    def hold_read(self, page):
+        page.evaluate("""() => {
+            const read = window.fetch, gate = Promise.withResolvers();
+            window.resumeRead = gate.resolve;
+            window.fetch = async (...args) => {
+                const response = await read(...args);
+                if (response.url.includes('/api/document?')) {
+                    window.readPending = true;
+                    await gate.promise;
+                }
+                return response;
+            };
+        }""")
+
+    def test_draft_is_one_undo_away(self):
         with self.page() as page:
             self.open_module(page, f"@{self.ws.state['projects'][-1]['id']}/{COMMON}")
-            page.evaluate("editor.executeEdits('test', [{range: new monaco.Range(1, 1, 1, 1), text: '// Черновик\\n'}])")
+            page.evaluate("editor.setValue('// Черновик')")
+            page.wait_for_function("active.dirty")
+            page.evaluate("setAutosave(600)")
+            self.ask("write_module_source", modulePath=COMMON, revision=self.revision(), source=method("Агент"))
+            key = "⌘Z" if sys.platform == "darwin" else "Ctrl+Z"
+            expect(page.locator("#status")).to_contain_text(key, timeout=8000)
+            self.assertEqual(page.evaluate("active.model.getValue(1)"), method("Агент"))
+            page.evaluate("autosave()")
+            self.assertFalse(page.evaluate("active.dirty"))
+            page.evaluate("editor.focus()")
+            page.keyboard.press("ControlOrMeta+z")
+            page.wait_for_function("active.dirty && editor.getValue() === '// Черновик'")
+            self.assertEqual(self.text(self.extension), method("Агент"))
+            page.evaluate("saveActive()")
+            self.assertEqual(self.text(self.extension), "// Черновик")
+            # Saving exactly the user's draft does not create an edit to undo.
+            page.evaluate("editor.setValue('// Общая правка')")
+            self.ask("write_module_source", modulePath=COMMON, revision=self.revision(), source="// Общая правка")
+            page.wait_for_function("!active.dirty && !active.model.canUndo()")
+            expect(page.locator("#status")).not_to_contain_text(key)
+
+    def test_two_windows_and_background_tab(self):
+        path = f"@{self.ws.state['projects'][-1]['id']}/{COMMON}"
+        second = method("Второй", "Б = 1;\n")
+        write(self.extension, COMMON, method("Свой") + second)
+        with self.page() as first:
+            other = first.context.new_page()
+            other.goto(self.origin)
+            other.wait_for_selector("#tree .row")
+            for page in (first, other):
+                self.open_module(page, path)
+            first.evaluate("editor.executeEdits('test', [{ range:new monaco.Range(4, 5, 4, 6), text:'2' }])")
+            self.open_module(first, COMMON)
+            first.evaluate("Object.defineProperty(document, 'hidden', {value:true})")
+            for number in (1, 2):
+                source = method("Свой", f"А = {number};\n")
+                self.ask("edit_module_method", modulePath=COMMON, action="replace", name="Свой",
+                         revision=self.revision(), source=source)
+                other.wait_for_function("s => !active.dirty && active.model.getValue(1) === s", arg=source + second)
+                first.wait_for_function("""([path, s]) => tabs.some(t => t !== active && t.path === path &&
+                    t.dirty && t.model.getValue(1) === s)""", arg=[path, source + second.replace("1", "2")])
+            result = self.ask("check_module", modulePath=COMMON)
+            self.assertIn("отключён", result["message"])
+            self.assertEqual([t["state"] for t in result["tabs"]], ["current", "edited"])
+            first.evaluate("autosave()")
+            self.assertEqual(self.text(self.extension), source + second.replace("1", "2"))
+
+    def test_repeated_replacement_in_background(self):
+        path = f"@{self.ws.state['projects'][-1]['id']}/{COMMON}"
+        with self.page() as page:
+            self.open_module(page, path)
+            page.evaluate("jumpLine(2)")
+            page.keyboard.type("// Черновик")
+            draft = page.evaluate("editor.getValue()")
+            self.open_module(page, COMMON)
+            for number in range(3):
+                source = method("Свой", f"А = {number};\n")
+                self.ask("edit_module_method", modulePath=COMMON, name="Свой", action="replace",
+                         revision=self.revision(), source=source)
+                page.wait_for_function("""([path, s]) => tabs.some(t => t.path === path && !t.dirty &&
+                    t.model.getValue(1) === s)""", arg=[path, source])
+            self.open_module(page, path)
+            key = "⌘Z" if sys.platform == "darwin" else "Ctrl+Z"
+            expect(page.locator("#status")).to_contain_text(key)
+            page.evaluate("editor.focus()")
+            page.keyboard.press("ControlOrMeta+z")
+            self.assertEqual(page.evaluate("editor.getValue()"), draft)
+            self.assertTrue(page.evaluate("active.dirty"))
+            expect(page.locator("#status")).not_to_contain_text(key)
+            self.assertEqual(self.text(self.extension), source)
+
+    def test_new_methods_keep_their_order(self):
+        path = f"@{self.ws.state['projects'][-1]['id']}/{COMMON}"
+        # Without the last line end both insertions get the same position in the editor.
+        cases = [("", "Процедура А()\nКонецПроцедуры\n\nПроцедура Б()\nКонецПроцедуры"), ("// А\n", "// А\n// Б\n\n// В")]
+        for before, after in cases:
+            write(self.extension, COMMON, before)
+            with self.page() as page, self.subTest(before):
+                self.open_module(page, path)
+                self.assertEqual(page.evaluate("active.model.getValue(1)"), before)
+                self.ask("write_module_source", modulePath=COMMON, revision=self.revision(), source=after)
+                page.wait_for_function("s => active.model.getValue(1).length === s.length", arg=after)
+                self.assertEqual(page.evaluate("active.model.getValue(1)"), after)
+                self.assertFalse(page.evaluate("active.dirty"))
+
+    def test_closing_asks_about_a_replaced_draft(self):
+        path = f"@{self.ws.state['projects'][-1]['id']}/{COMMON}"
+        with self.page() as page:
+            self.open_module(page, path)
+            page.evaluate("editor.setValue('// Черновик')")
             page.wait_for_function("active.dirty")
             self.ask("write_module_source", modulePath=COMMON, revision=self.revision(), source=method("Агент"))
-            page.click("#save")
-            expect(page.locator("#status")).to_contain_text("изменён", timeout=8000)
-            self.assertTrue(page.evaluate("active.dirty"))
-            self.assertIn("// Черновик", page.evaluate("active.model.getValue()"))
-            self.assertEqual(self.text(self.extension), method("Агент"))
+            page.wait_for_function("s => !active.dirty && active.model.getValue(1) === s", arg=method("Агент"))
+            self.assertTrue(page.evaluate("!dispatchEvent(new Event('beforeunload', { cancelable: true }))"))
+            page.locator("#tabs [role=tab][aria-selected=true] .tabClose").click()
+            question = page.locator("dialog[open]")
+            expect(question).to_contain_text("черновик заменён MCP")
+            question.get_by_role("button", name="Отмена", exact=True).click()
+            # The window closes first, and gives the focus back to the tab when it is removed.
+            expect(page.locator("dialog.question")).to_have_count(0)
+            page.evaluate("editor.focus()")
+            page.keyboard.press("ControlOrMeta+z")
+            page.wait_for_function("active.dirty && editor.getValue() === '// Черновик'")
+            page.evaluate("saveActive()")
+            self.assertTrue(page.evaluate("dispatchEvent(new Event('beforeunload', { cancelable: true }))"))
+
+    def test_external_reload_after_replacement(self):
+        with self.page() as page:
+            self.open_module(page, COMMON)
+            page.evaluate("editor.setValue('// Черновик')")
+            self.ask("write_module_source", "Учёт", modulePath=COMMON, revision=self.revision("Учёт"),
+                     source=method("Агент"))
+            page.wait_for_function("!active.dirty && editor.getValue().includes('Агент')")
+            write(self.main, COMMON, method("ДругаяПрограмма"))
+            page.wait_for_function("!active.dirty && editor.getValue().includes('ДругаяПрограмма')")
+            self.assertTrue(page.evaluate("active.model.canUndo()"))
+            page.evaluate("editor.focus()")
+            page.keyboard.press("ControlOrMeta+z")
+            self.assertEqual(page.evaluate("editor.getValue()"), "// Черновик")
+            self.assertEqual(self.text(self.main), method("ДругаяПрограмма"))
+
+    def test_restored_tab_not_loaded(self):
+        path = f"@{self.ws.state['projects'][-1]['id']}/{COMMON}"
+        with self.page() as page:
+            self.open_module(page, path)
+            self.open_module(page, COMMON)
+            page.evaluate("flushTabs()")
+            page.reload()
+            page.wait_for_function("path => active?.ready && tabs.some(t => t.path === path && !t.ready)", arg=path)
+            self.assertEqual(self.ask("check_module", modulePath=COMMON)["tabs"], [])
+            self.open_module(page, path)
+            self.assertEqual(self.ask("check_module", modulePath=COMMON)["tabs"][0]["state"], "current")
+
+    def test_generated_form_handler(self):
+        form = f"Document.{self.data['doc']}.Form.{self.data['form']}"
+        path = self.data["path"] + "/Ext/Form/Module.bsl"
+        state = self.ask("get_form_layout_snapshot", "Учёт", formPath=form)
+        with self.page() as page:
+            self.open_module(page, path)
+            page.evaluate("editor.setValue('// Черновик')")
+            result = self.ask("bind_form_command", "Учёт", formPath=form, revision=state["revision"],
+                              moduleRevision=state["moduleRevision"], command="Проверка", handler="Проверка",
+                              createHandler=True)
+            self.assertNotIn("error", result)
+            page.wait_for_function("active.model.getValue().includes('Процедура Проверка(')")
+            self.assertEqual(page.evaluate("active.model.getValue(1)"), self.text(self.main, path))
+            # The next handler is created by the form editor, without an MCP event.
+            page.click("#formDesign")
+            page.click("#formEvents")
+            page.select_option("#bindEvent", "OnCreateAtServer")
+            page.click("#wsApply")
+            expect(page.locator("#wsApply")).not_to_be_visible()
+            page.wait_for_function("active.mode === 'bsl' && editor.getValue().includes('ПриСозданииНаСервере(')")
+            page.evaluate("editor.focus()")
+            page.keyboard.press("ControlOrMeta+z")
+            self.assertEqual(page.evaluate("editor.getValue()"), "// Черновик")
+            self.assertIn("ПриСозданииНаСервере(", self.text(self.main, path))
+
+    def test_open_during_write(self):
+        path = f"@{self.ws.state['projects'][-1]['id']}/{COMMON}"
+        with self.page() as page:
+            page.evaluate("Object.defineProperty(document, 'hidden', {value:true})")
+            self.hold_read(page)
+            page.evaluate("path => { void window.openReference(path); }", path)
+            page.wait_for_function("window.readPending")
+            for name in ("Первый", "Второй"):
+                self.ask("write_module_source", modulePath=COMMON, revision=self.revision(), source=method(name))
+            page.evaluate("resumeRead()")
+            page.wait_for_function("text => active?.ready && active.model.getValue(1) === text && !active.dirty",
+                                   arg=method("Второй"))
+
+    def test_view_and_breakpoint(self):
+        source = "".join(method(f"Тест{i}", f"Значение = {i};\n") for i in range(70))
+        write(self.main, COMMON, source)
+        with self.page() as page:
+            self.open_module(page, COMMON)
+            page.evaluate("panelDock.show('dbgPoints')")
+            page.evaluate("jumpLine(122, 5)")
+            page.keyboard.press("F9")
+            page.wait_for_selector('#dbgPoints [data-point="122"]')
+            page.evaluate("editor.getAction('editor.fold').run({selectionLines:[114]})")
+            page.wait_for_function("editor.getVisibleRanges().some(r => r.endLineNumber === 115)")
+            place = "[editor.getPosition().lineNumber, editor.getPosition().column, editor.getVisibleRanges()[0].startLineNumber]"
+            page.wait_for_timeout(300)
+            line, column, top = page.evaluate(place)
+            self.ask("write_module_source", "Учёт", modulePath=COMMON, revision=self.revision("Учёт"),
+                     source="// Заголовок\n" + source + "// Конец\n")
+            page.wait_for_selector('#dbgPoints [data-point="123"]')
+            page.wait_for_function("editor.getVisibleRanges().some(r => r.endLineNumber === 116)")
+            self.assertEqual(page.evaluate(place), [line + 1, column, top + 1])
+
+    def test_points_between_changed_methods(self):
+        path = self.data["path"] + "/Ext/Form/Module.bsl"
+        source = (method("Первый", "А = 1;\n") + method("Второй", "Б = 2;\n") + method("Свернуть", "В = 3;\n")
+                  + "&НаКлиенте\n" + method("Сумма", "Первый();\nИтог = 42;\n") + method("Последний", "Г = 4;\n"))
+        write(self.main, path, source)
+        changed = source.replace("А = 1;", "А = ПолучитьЗначениеПоУмолчанию();\n// Один\n// Два").replace("Г = 4;", "Г = 5;")
+        with self.page() as first:
+            second = first.context.new_page()
+            second.goto(self.origin)
+            second.wait_for_selector("#tree .row")
+            for page in (first, second):
+                self.open_module(page, path)
+                page.evaluate("panelDock.show('dbgPoints')")
+                for line in (12, 13):
+                    if page == first:
+                        page.evaluate("n => jumpLine(n)", line)
+                        page.keyboard.press("F9")
+                    page.wait_for_selector(f'#dbgPoints [data-point="{line}"]')
+                page.evaluate("jumpLine(12, 4)")
+                page.evaluate("editor.getAction('editor.fold').run({selectionLines:[6]})")
+                page.wait_for_function("editor.getVisibleRanges().some(r => r.endLineNumber === 7)")
+                page.evaluate("""() => {
+                    [window.bookmark] = active.model.deltaDecorations([], [{
+                        range: new monaco.Range(13, 3, 13, 3), options: {stickiness: 1}
+                    }]);
+                }""")
+            first.evaluate(r"""editor.executeEdits('test', [{range:new monaco.Range(5, 1, 5, 1), text:'// Моя\n'}])""")
+            first.evaluate("jumpLine(13, 4)")
+            self.ask("write_module_source", "Учёт", modulePath=path, revision=self.revision("Учёт", path), source=changed)
+            for page, extra in ((second, 0), (first, 1)):
+                page.wait_for_function("editor.getValue().includes('Г = 5;')")
+                points = page.locator("#dbgPoints [data-point]").evaluate_all("rows => rows.map(r => +r.dataset.point)")
+                self.assertEqual(sorted(points), [14 + extra, 15 + extra])
+                self.assertEqual(page.evaluate("active.model.getDecorationRange(bookmark).startLineNumber"), 15 + extra)
+                self.assertEqual(page.evaluate("editor.getPosition().lineNumber"), 14 + extra)
+                self.assertEqual(page.evaluate("editor.getPosition().column"), 4)
+                self.assertEqual(page.evaluate("!!active.dirty"), bool(extra))
+                self.assertEqual(page.evaluate("editor.getValue().includes('// Моя')"), bool(extra))
+                page.wait_for_function("n => editor.getVisibleRanges().some(r => r.endLineNumber === n)", arg=9 + extra)
+                page.wait_for_function("""n => active.model.getLineDecorations(n).some(
+                    d => d.options.inlineClassName === 'serverCall')""", arg=14 + extra)
+                page.evaluate("debugTools.flushed()")
+            saved = first.request.get(self.origin + "/api/breakpoints").json()["points"]
+            self.assertEqual(sorted((p["line"], p["code"]) for p in saved), [(14, "Первый();"), (15, "Итог = 42;")])
+            self.assertEqual(self.text(self.main, path), changed)
 
     def follow(self):
         """The open modules of an extension and of an external object show what the agent writes."""

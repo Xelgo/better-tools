@@ -166,9 +166,13 @@ class McpCheck(unittest.TestCase):
         self.write("ОШИБКА")
         self.check()
         self.assertEqual(self.draft("ВНИМАНИЕ"), ["ВНИМАНИЕ"])
-        self.refused(self.check(), "draft")
+        self.assertEqual(self.codes(self.check()), ["ОШИБКА"])
+        self.assertEqual(self.language.versions[(self.root / self.module).as_uri()][1], "ВНИМАНИЕ")
+        with patch.object(bsl_service.LanguageServer, "_diagnose", side_effect=TimeoutError()):
+            self.refused(self.check(), "failed")
         self.assertEqual(self.language.versions[(self.root / self.module).as_uri()][1], "ВНИМАНИЕ")
         self.assertEqual(self.draft("ВНИМАНИЕ"), ["ВНИМАНИЕ"])
+        self.assertEqual(sum(row["method"] == "initialize" for row in self.log()), 1)
 
     def test_open_tab_without_changes(self):
         self.serve()

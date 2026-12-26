@@ -7,7 +7,7 @@ from xml.dom import minidom
 from xml.etree.ElementTree import ParseError
 
 from data_types import ALL_GROUPS
-from metadata import Dump, xml, localized, type_summary
+from metadata import Dump, indexed, xml, localized, type_summary
 from properties import inspect_xml
 
 
@@ -281,8 +281,11 @@ def _merge(form, working):
 def empty_snapshot(base):
     if base is None:
         return False
-    parts = _children(base)
-    return [p.tagName for p in parts] == ["AutoCommandBar", "Attributes"] and not any(_children(p) for p in parts)
+    if isinstance(base, minidom.Element):
+        parts = [(p.tagName, len(_children(p))) for p in _children(base)]
+    else:
+        parts = [(p.tag, len(p)) for p in base]
+    return parts == [("AutoCommandBar", 0), ("Attributes", 0)]
 
 
 def borrowed_form_xml(source: Path, mode: str = "", existing: bytes | None = None, form_attribute: str = "",
@@ -440,6 +443,47 @@ def check_items(raw, removed, moved):
                 raise ValueError(f'Элемент "{item.get("name")}" принадлежит основной форме. Удалять и перемещать его нельзя.')
 
 
+def _inherit_properties(host, props):
+    # Explicit local settings win. Keep translations separate.
+    def key(p):
+        return p["key"], p.get("language")
+
+    local = {key(p) for p in host["props"] if not p.get("implicit")}
+    added = [p for p in props if p["key"] not in ("Name", "ID", "Event") and key(p) not in local]
+    replaced = {key(p) for p in added}
+    host["props"] = [p for p in host["props"] if key(p) not in replaced]
+    host["props"].extend(dict(p, inheritedLink=True) for p in added)
+
+
+def _source_controls(nodes, fields):
+    """Keep the extension's XML addresses intact, including when both forms use id=1."""
+    bar = next((n for n in nodes if n["parent"] == "0" and n["kind"] == "AutoCommandBar"), None)
+    parents = {"0": nodes[0]}
+    controls = []
+    for node in fields:
+        if node["id"] == "0":
+            host = nodes[0]
+        elif node["parent"] == "0" and node["kind"] == "AutoCommandBar" and bar:
+            host = bar
+        elif node["parent"] in parents and node["group"] in ("Элементы", "Командная панель"):
+            host = None
+        else:
+            continue
+        for prop in node["props"]:
+            prop.update(id="source-" + prop["id"], kind="readonly")
+            if prop.get("choices"):
+                prop["display"] = prop.pop("choices").get(prop["value"], prop["value"])
+        if host:
+            _inherit_properties(host, node["props"])
+        else:
+            host = dict(id="source-" + node["id"], name=node["name"], kind=node["kind"], group=node["group"],
+                        parent=parents[node["parent"]]["id"], props=node["props"], support=0, extensionOrigin="source")
+            controls.append(host)
+        parents[node["id"]] = host
+    start = nodes.index(bar) + 1 if bar else 1
+    nodes[start:start] = controls
+
+
 def describe(dump, rel, raw, doc):
     if b"<BaseForm" not in raw:
         return
@@ -449,9 +493,6 @@ def describe(dump, rel, raw, doc):
         return
     doc.pop("documentPurpose", None)
     source = original(dump, rel)
-    fields = inspect_xml(source[1])["nodes"] if source else []
-    doc["baseFormAttributes"] = base_attributes(dump, rel, root, source, fields)
-    doc["baseFormMembers"] = _inherited_members(root, fields, {"Command": "Commands", "Parameter": "Parameters"})
     inherited = borrowed_items(root)
     for node in doc["nodes"]:
         item = root
@@ -464,8 +505,14 @@ def describe(dump, rel, raw, doc):
     if source is not None or hasattr(dump, "project_prefix") or adopted(dump, rel):
         from extension_form_merge import describe_changes
         doc["extensionForm"] = describe_changes(raw, source[1] if source else None, doc["nodes"])
-        if fields:
-            _project_links(doc["nodes"], fields, base)
+    minimal = doc.get("extensionForm", {}).get("minimal", False)
+    fields = inspect_xml(source[1], explicit=minimal)["nodes"] if source else []
+    doc["baseFormAttributes"] = base_attributes(dump, rel, root, source, fields)
+    doc["baseFormMembers"] = _inherited_members(root, fields, {"Command": "Commands", "Parameter": "Parameters"})
+    if minimal:
+        _source_controls(doc["nodes"], fields)
+    elif fields:
+        _project_links(doc["nodes"], fields, base)
     return source
 
 
@@ -556,9 +603,24 @@ class Objects:
 class Preview(Objects):
     """Resolve display-only assets and metadata through a verified source, preserving local edits."""
 
-    def __init__(self, dump, source, root):
+    def __init__(self, dump, source, root, minimal=False):
         super().__init__(dump, source[0])
-        _overlay(root, xml(source[1]))
+        original_root = xml(source[1])
+        _overlay(root, original_root)
+        if minimal:
+            self.original = original_root
+            for child in original_root:
+                if child.tag not in ("ChildItems", "Events") and root.find(child.tag) is None:
+                    root.append(child)
+            bar = root.find("AutoCommandBar")
+            if bar is not None:
+                for prop in original_root.findall("AutoCommandBar/*"):
+                    if prop.tag != "ChildItems" and bar.find(prop.tag) is None:
+                        bar.append(prop)
+
+    def source_controls(self, layout, control):
+        for key, path in (("children", ("ChildItems",)), ("bar", ("AutoCommandBar", "ChildItems"))):
+            layout[key][:0] = [control(item, ref) for item, ref in indexed(self.original, "source-0", *path)]
 
     def preview_properties(self, ref, kind):
         obj = self.preview_object(ref, kind)
