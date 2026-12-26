@@ -250,6 +250,8 @@ window.workspaceActions = ({
     const p = n?.project;
     if (p?.externalFolder) return projectSettings(byId.get(p.externalFolder), data, owner, buttons);
     const kind = p?.kind || "configuration";
+    const folderSettings = kind === "externalFolder";
+    const savedApplication = p?.buildApplicationId || "";
     const owners = data.projects
       .filter((x) => x.kind === "configuration")
       .map((x) => [x.id, x.label + " · " + x.path]);
@@ -265,8 +267,8 @@ window.workspaceActions = ({
         field(tr("Название"), "Label", p?.label, "", tr("По имени папки")) +
         select(tr("Конфигурация"), "Parent", [["", tr("Без конфигурации")], ...owners],
           p ? p.owner : owner?.workspaceId || owners[0]?.[0] || "") +
-        (kind === "externalFolder" ? select(tr("Платформа 1С"), "Version",
-          [...new Set([p.version, ...data.versions])].map(v => [v, v]), p.version) : "") +
+        (folderSettings ? select(tr("Приложение сборки"), "BuildApplication", [], "") +
+          select(tr("Платформа 1С"), "Version", [...new Set([p.version, ...data.versions])].map(v => [v, v]), p.version) : "") +
         '<p id="wsHint"></p>',
       p ? tr("Сохранить") : tr("Подключить"),
       async () => {
@@ -280,7 +282,8 @@ window.workspaceActions = ({
             path: val("Path"),
             label: val("Label"),
             owner: val("Kind") !== "configuration" ? val("Parent") : "",
-            ...(p?.kind === "externalFolder" ? { version: val("Version") } : {}),
+            ...(folderSettings ? { version: val("Version") } : {}),
+            ...(folderSettings && val("BuildApplication") !== savedApplication ? { applicationId: val("BuildApplication") } : {}),
           });
         } finally {
           if (importing) $("wsApply").textContent = tr("Подключить");
@@ -291,6 +294,24 @@ window.workspaceActions = ({
     if (!p) $("wsFields").append(buttons());
     $("wsPath").readOnly = !!p;
     $("wsParent").disabled = !owners.length;
+    if (folderSettings) {
+      const input = $("wsBuildApplication");
+      function applications(selected) {
+        const parent = val("Parent");
+        const items = data.apps.filter(app => app.owner === parent);
+        const available = new Set(items.map(app => app.id));
+        if (selected && !available.has(selected)) selected = savedApplication;
+        input.replaceChildren(new Option(tr("По умолчанию"), ""), ...items.map(app => new Option(app.base.name, app.id)));
+        if (selected && !available.has(selected)) {
+          const unavailable = new Option(tr("Недоступное приложение сборки"), selected);
+          unavailable.disabled = true;
+          input.add(unavailable);
+        }
+        input.value = selected;
+      }
+      applications(savedApplication);
+      $("wsParent").addEventListener("change", () => applications(input.value));
+    }
     $("wsKind").onchange = () => {
       const external = val("Kind") === "external", extension = val("Kind") === "extension",
         folder = val("Kind") === "externalFolder";

@@ -1395,6 +1395,15 @@ class Workspace:
                     raise ValueError(tr("Неверный вид проекта или конфигурация"))
                 if owner and (kind == "configuration" or self.require(projects, owner)["kind"] != "configuration"):
                     raise ValueError(tr("Выберите основную конфигурацию для привязки"))
+                if "applicationId" in b:
+                    selected = b["applicationId"]
+                    if (not item or item["kind"] != EXTERNAL_FOLDER or not isinstance(selected, str)
+                            or (selected and not any(app["owner"] == owner and app["id"] == selected for app in apps))):
+                        raise ValueError(tr("Выберите приложение сборки этой конфигурации"))
+                    if selected:
+                        item["buildApplicationId"] = selected
+                    else:
+                        item.pop("buildApplicationId", None)
                 if item:
                     if item.get("externalFolder"):
                         raise ValueError(tr("Настройки платформы и конфигурации принадлежат общей папке"))
@@ -1403,7 +1412,6 @@ class Workspace:
                     if kind != item["kind"] or not path.is_absolute() or (path != root and path.resolve() != root):
                         raise ValueError(tr("Нельзя менять папку или вид подключённого проекта"))
                     if item["owner"] != owner:
-                        item.pop("buildApplicationId", None)
                         for app in apps:
                             app["updates"] = [x for x in app["updates"] if x != item["id"]]
                 else:

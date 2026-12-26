@@ -511,6 +511,7 @@
   "Выберите подходящий вид объекта для вставки {name}": "Select a compatible object type to paste {name}",
   "Выберите поле отбора видов": "Select type filter field",
   "Выберите последний коммит": "Select the latest commit",
+  "Выберите приложение сборки этой конфигурации": "Select a build application for this configuration",
   "Выберите проекты этой конфигурации": "Select projects for this configuration",
   "Выберите расположение вне другой папки внешних объектов": "Select a location outside other external object folders",
   "Выберите расположение вне исходников подключённых проектов": "Select a location outside the connected project sources",
