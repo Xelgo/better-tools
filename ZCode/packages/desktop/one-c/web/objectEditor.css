@@ -292,6 +292,9 @@
 button.objectLink {color: var(--accent)}
 .objectLink span {margin-right: auto}
 .objectLink small {font-size: var(--caption); max-width: 55%; color: var(--muted)}
+.objectSubsystems, .objectSubsystems ul {list-style: none; margin: 0; padding-inline-start: 16px}
+.objectSubsystems li > div {display: flex; align-items: center; gap: 4px}
+.objectSubsystems .objectLink {min-width: 0}
 #objectModes {display: flex; min-width: 0; flex: none; background: var(--sidebg)}
 #objectTabs {min-width: 0; flex: 1; scrollbar-width: none; padding: 0; gap: 0}
 #objectTabs button {padding: 6px 10px; border-right: 1px solid var(--line)}
