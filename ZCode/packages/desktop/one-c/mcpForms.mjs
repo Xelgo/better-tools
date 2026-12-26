@@ -1,7 +1,7 @@
 // Tools of managed forms for MCP. They are registered in the order of mcp.mjs.
 import { z } from "zod";
 import { api } from "./mcpReader.mjs";
-import { changedObjectProject, changedProject, objectProject } from "./mcpModules.mjs";
+import { changedObjectProject, changedProject, languageHint, objectProject } from "./mcpModules.mjs";
 import { registerFormRenameTool } from "./mcpFormRename.mjs";
 import "./web/formCommon.js";
 
@@ -145,7 +145,7 @@ export function registerFormTools(tool, { fqn, properties, fieldNames, resolve, 
     if (bindCommand.createHandler && bindCommand.handler === undefined)
       bindCommand.handler = globalThis.formHandler.generated(bindingInfo, bindCommand);
     const doc = await api("save", file, { revision, bindCommand });
-    return { formPath, revision: doc.revision, ...bindings(doc, project) };
+    return { formPath, revision: doc.revision, ...bindings(doc, project), ...languageHint(project.name, doc) };
   }
   tool(
     "form_command_tooltip",
@@ -218,7 +218,7 @@ export function registerFormTools(tool, { fqn, properties, fieldNames, resolve, 
         for (const id of prop.ids) patch[id] = String(value);
       }
       const saved = await api("save", file, { revision, changes: patch, pictureStamps: doc.pictureStamps });
-      return { revision: saved.revision, updated: selected.length };
+      return { revision: saved.revision, updated: selected.length, ...languageHint(project.name, saved) };
     },
     changedProject,
   );
@@ -264,7 +264,7 @@ export function registerFormTools(tool, { fqn, properties, fieldNames, resolve, 
         changes: {},
         structure: { formSteps: [step] },
       });
-      return { revision: saved.revision, name: saved.addedElement, dataPath: element.dataPath };
+      return { revision: saved.revision, name: saved.addedElement, dataPath: element.dataPath, ...languageHint(project.name, saved) };
     },
     changedObjectProject,
   );

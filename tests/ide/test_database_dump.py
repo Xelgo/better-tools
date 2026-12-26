@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "ZCode/packages/desktop/one-c")]
 
 from check_forms import descriptor, write
+from language import using
 from metadata import Dump
 from process_log import PlatformFailure
 from projects import Workspace
@@ -86,6 +87,14 @@ class DatabaseDump(unittest.TestCase):
         self.assertEqual(out, project_data(Path(project["path"]), self.ws) / "bin" / f"{app}.{extension}")
         self.assertEqual(out.read_bytes(), content)
         return out
+
+    def test_dump_step_language(self):
+        for lang, main, addon in (("ru", "Выгрузка основной конфигурации", "Выгрузка расширения"),
+                                  ("en", "Dumping the main configuration", "Dumping extension")):
+            with using(lang):
+                for project, title in ((self.main, main), (self.addon, addon + " · NativeExtension")):
+                    result = self.finish(self.start(project, applicationId=self.app))
+                    self.assertEqual(result["steps"][0]["title"], title)
 
     def test_uses_bound_database_and_native_extension_name(self):
         self.verify(self.main, self.app, "cf", b"Selected")

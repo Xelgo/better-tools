@@ -213,7 +213,7 @@ window.metadataTools = (() => {
     return result;
   }
   function canCreate(n) {
-    if (["ExternalDataProcessor", "ExternalReport"].includes(configuration?.kind)) return false;
+    if (["ExternalDataProcessor", "ExternalReport"].includes(configuration?.kind)) return n === configuration;
     return (
       n.top ||
       (n.kind === "group" &&
@@ -233,9 +233,14 @@ window.metadataTools = (() => {
           if (active?.n === root && active.ready) open(active, kind);
         });
       }
+      if (root === configuration) return;
       const table = n.kind === "TabularSection";
       const nested = {URLTemplate: "Method", HTTPService: "URLTemplate", WebService: "Operation", Operation: "Parameter"}[n.kind];
       action(table ? tr("Добавить колонку…") : nested ? tr("Добавить · {value}…", { value: (title(nested)) + "" }) : tr("Добавить в состав…"), "list-plus", async () => {
+        if (n.kind === "Subsystem" || n.kind === "FilterCriterion")
+          return show(n, "object", false, undefined, "Состав");
+        const composition = n.children?.find(c => c.kind === "exchange");
+        if (composition) return choose(composition);
         await show(root, "object", false, n.ref);
         if (active?.n === root && active.ready) open(active, table ? "ColumnAttribute" : nested || n.type);
       });
@@ -311,11 +316,11 @@ window.metadataTools = (() => {
     dialog.showModal();
     editor.focus();
   }
-  function open(t, preferred, editing, prop, focusType, columnParent) {
+  function open(t, preferred, editing, prop, focusType, columnParent, templateType = "SpreadsheetDocument") {
     if (t?.saving || t?.previewing) return;
     const formAttribute = t?.mode === "form";
     if (t) projects.focus(t.n);
-    const revision = t
+    let revision = t
       ? null
       : api("metadata",configuration.path).then(
           (data) => data.revision,
@@ -340,8 +345,9 @@ window.metadataTools = (() => {
     if (!t && !available.includes(preferred)) preferred = "Document";
     field("Form").reset();
     const template = field("Template"), upload = field("TemplateFile");
-    options(template, Object.entries(schema.templateTypes), "SpreadsheetDocument");
-    template.onchange = () => {
+    options(template, Object.entries(schema.templateTypes), templateType);
+    template.onchange = () => update();
+    const showUpload = () => {
       upload.value = "";
       const file = schema.templateFiles[template.value];
       showField("TemplateFile", !template.disabled && !!file);
@@ -361,10 +367,31 @@ window.metadataTools = (() => {
       nested.includes(kind.value) ? selectedNode : t?.doc.nodes[0];
     const separate = () => t && !editing && descriptors(t.n.kind).includes(kind.value);
     const cubeDimension = () => t?.n.kind === "Cube" && actual() === "Dimension";
+    // The first schema of an external report becomes its main one, the server also writes the property.
+    const mainSchema = () => t?.n.kind === "ExternalReport" && !editing && kind.value === "Template" &&
+      template.value === "DataCompositionSchema";
     let manual = false,
       suggested = "",
       busy = false;
     const prefix = t ? "" : schema.prefix;
+    const project = projects.forPath(configuration.path);
+    async function borrowType(node) {
+      if (busy || field("Done").disabled) return false;
+      busy = field("Form").inert = true;
+      field("Error").textContent = "";
+      try {
+        await projects.borrowType(node, project.workspaceId);
+        if (!projects.objects(node.kind, project).some(n => n.label === node.label))
+          throw Error(tr("Не удалось обновить список типов"));
+        if (!t) revision = project.schema.revision;
+        return true;
+      } catch (err) {
+        field("Error").textContent = err.message;
+        return false;
+      } finally {
+        busy = field("Form").inert = false;
+      }
+    }
     const suggest = () => {
       if (manual) return;
       const raw = name.value.startsWith(prefix) ? name.value.slice(prefix.length) : name.value;
@@ -409,15 +436,16 @@ window.metadataTools = (() => {
           ? tr("Изменения останутся в черновике до сохранения объекта.")
           : tr("Объект будет записан в выгрузку и открыт для настройки.");
       if (!editing && (!name.value || name.value === suggested)) {
-        const base =
+        const main = mainSchema();
+        const base = main ? "ОсновнаяСхемаКомпоновкиДанных" :
           prefix + (columnParent || kind.value === "ColumnAttribute" ? "Колонка" : sourceTitle(kind.value).replace(/[^а-яёa-z0-9]/gi, ""));
         const used = new Set(
           (separate() ? (t.n.children.find(g => g.type === k)?.children || []).map(n => n.label)
             : t ? t.doc.nodes.map((n) => n.name) : objects(k).map((n) => n.label)).map((s) => s.toLowerCase()),
         );
-        let i = 1;
-        while (used.has((base + i).toLowerCase())) i++;
-        suggested = name.value = base + i;
+        let i = main ? 0 : 1;
+        while (used.has((base + (i || "")).toLowerCase())) i++;
+        suggested = name.value = base + (i || "");
         suggest();
       }
       const ref = cubeDimension() || t?.n.kind === "Recalculation";
@@ -439,9 +467,13 @@ window.metadataTools = (() => {
       const objectOnly = formAttribute && editing && formProp(t, editing, "MainAttribute") === "true";
       editor = hasType ? dataTypeEditor(schema, initial, {
         numeric, focusType, formAttribute, objectOnly, adopted: prop?.adopted,
+        extension: !locked && project.project.kind === "extension" && project.project.owner ? project : null,
+        external: project.project.kind === "external" ? project.project : null,
+        borrowType,
       }) : null;
       showField("Template", ["Template","CommonTemplate"].includes(k));
-      template.onchange();
+      showUpload();
+      if (!editing && !formAttribute) for (const key of ["Synonym", "Comment"]) showField(key, !mainSchema());
       const property = key => t?.doc.nodes[0].props.find(p => p.key === key);
       let purposes = schema.formPurposes[t?.n.kind] || [];
       if (t?.n.kind === "Table") {
@@ -459,8 +491,10 @@ window.metadataTools = (() => {
         const purpose = box.querySelector(":checked").value;
         field("Default").checked = false;
         const fields = field("Fields");
-        fields.hidden = !(form && t?.n.kind === "Catalog" && purpose === "OBJECT" && schema.catalogFormFields);
-        if (!fields.hidden) catalogFormFields.render(fields, t.doc.catalogFields, t.doc);
+        const names = form && t.doc.formFields?.[purpose];
+        fields.hidden = !names;
+        // An element form keeps its empty start. A list and a document start with all their fields.
+        if (names) catalogFormFields.render(fields, names, t.doc, t.n.kind === "Document" || purpose === "LIST");
         showField("Default", form && !["CUSTOM","RECORD_SET"].includes(purpose));
         if (form && t.n.kind === "Document" && (!name.value || name.value === suggested)) {
           const base = {OBJECT:"ФормаДокумента",LIST:"ФормаСписка",CHOICE:"ФормаВыбора",CUSTOM:"Форма"}[purpose];
@@ -517,7 +551,8 @@ window.metadataTools = (() => {
           if (t.dirty || t.saving) throw Error(tr("Сначала сохраните изменения владельца."));
           t.saving = true;
           try {
-            const result = await post("create", { ...spec, path: t.path, revision: t.revision }, file);
+            const request = mainSchema() ? { name: spec.name, externalMainDcs: true } : spec;
+            const result = await post("create", { ...request, path: t.path, revision: t.revision }, file);
             if (result.item.kind === "Subsystem") window.refreshSubsystems(projects.forPath(t.path).cfg.path);
             dialog.close();
             const doc = await api("document", t.path);
@@ -566,35 +601,68 @@ window.metadataTools = (() => {
       name.select();
     }
   }
-  function movements(t, group, prop) {
-    if (!t.support) return;
-    const selected = (prop.items || []).map((x) => x.name);
+  function documentLinks(t, group, prop) {
+    const selected = prop.items.map(item => item.name);
+    const registers = prop.key === "RegisterRecords";
+    const key = registers ? "registers" : "basedOn";
     const picker = document.createElement("div");
     picker.className = "registerPicker";
-    picker.innerHTML =
-      `<input list="registerOptions" placeholder="${esc(tr("Найти регистр"))}" aria-label="${esc(tr("Регистр"))}"><datalist id="registerOptions"></datalist><button>${esc(tr("Добавить"))}</button>`;
+    picker.innerHTML = `<input list="registerOptions"><datalist id="registerOptions"></datalist><button>${esc(tr("Добавить"))}</button>`;
     const [input, list, button] = picker.children;
-    const sections = projects.forPath(t.path).children;
-    for (const folder of sections.filter((g) => g.type?.endsWith("Register"))) {
-      for (const n of folder.children) {
-        const ref = n.kind + "." + n.label;
-        if (!selected.includes(ref)) list.append(new Option(title(n.kind) + " · " + n.label, ref));
+    input.placeholder = registers ? tr("Найти регистр") : tr("Найти основание");
+    input.setAttribute("aria-label", registers ? tr("Регистр") : tr("Основание"));
+    const choices = document.createElement("div");
+    const project = projects.forPath(t.path);
+    const options = [];
+    for (const kind of schema.documentLinks[prop.key]) {
+      for (const n of projects.objects(kind, project)) {
+        const ref = kind + "." + n.label;
+        const alias = queryModel.types[kind] + "." + n.label;
+        const label = document.documentElement.lang === "en" ? ref : alias;
+        options.push({ ref, label, alias, name: n.label });
+        if (!selected.includes(ref)) list.append(new Option(label, ref));
       }
     }
-    button.onclick = async () => {
-      if (t.saving || t.previewing) return;
-      button.disabled = true;
+    async function change(refs, removed) {
+      if (t.saving || t.previewing || active !== t || !group.isConnected) return;
       try {
-        t.previewing = preview(t, { ...t.structure, registers: [...selected, input.value] });
+        const draft = { ...t.structure, [key]: refs };
+        if (removed) draft[key + "Duplicates"] = [...(draft[key + "Duplicates"] || []), removed];
+        t.previewing = preview(t, draft);
         await t.previewing;
       } catch (e) {
         status(e.message, true);
       } finally {
         t.previewing = null;
-        button.disabled = false;
       }
+    }
+    function add(ref) {
+      if (selected.includes(ref)) return status(tr("Связь уже есть"), true);
+      return change([...selected, ref]);
+    }
+    input.oninput = () => choices.replaceChildren();
+    button.onclick = () => {
+      const query = normalized(input.value);
+      const matches = options.filter(o => [o.name, o.ref, o.alias].some(v => normalized(v) === query));
+      if (matches.length === 1) return add(matches[0].ref);
+      choices.replaceChildren();
+      if (!matches.length) return status(tr("Выберите объект из списка"), true);
+      objectNote(choices, tr("Уточните вид объекта"));
+      for (const { ref, label } of matches) {
+        const choice = document.createElement("button");
+        choice.textContent = label;
+        choice.disabled = selected.includes(ref);
+        choice.onclick = () => add(ref);
+        choices.append(choice);
+      }
+      choices.querySelector("button:enabled")?.focus();
     };
-    group.append(picker);
+    group.append(picker, choices);
+    return index => {
+      const ref = selected[index], refs = selected.filter((_, i) => i !== index);
+      const occurrence = selected.slice(0, index).filter(name => name === ref).length;
+      return change(refs, refs.includes(ref) ? [ref, occurrence] : null);
+    };
   }
   return {
     init,
@@ -606,6 +674,7 @@ window.metadataTools = (() => {
     descriptors,
     addButton,
     add: (t, k) => open(t, k),
+    addMainSchema: t => open(t, "Template", null, null, null, null, "DataCompositionSchema"),
     addFormColumn: (t, parent) => open(t, "Attribute", null, null, null, parent),
     additions,
     created,
@@ -630,7 +699,7 @@ window.metadataTools = (() => {
     editCriterion: (t, criterionContent) => preview(t, { ...t.structure, criterionContent }),
     removeAttribute: (t,structure) => preview(t,structure,null,null,true),
     editForms: (t, forms) => preview(t, { ...t.structure, forms }),
-    movements,
+    documentLinks,
     editableType,
     changeType,
     chooseSources,

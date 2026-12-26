@@ -63,10 +63,32 @@ def exercise(tmp):
     reject(**server, generation="client")
     bind(**server, generation="server")
     assert f"&НаСервере\nПроцедура {server['handler']}(Отказ, СтандартнаяОбработка)" in (src / module).read_text("utf-8-sig")
+    invalid = name()
+    write(src, module, (src / module).read_text("utf-8-sig") +
+          f"\n&НаСервере\nАсинх Процедура {invalid}(Отказ, СтандартнаяОбработка)\nКонецПроцедуры\n")
+    assert all(m["name"] != invalid for m in doc()["bindingInfo"]["methods"])
+    reject(event="OnCreateAtServer", handler=invalid, createHandler=True)
     table_event = dict(event="OnGetDataAtServer", elementRef=ref(table), handler=name())
     result = bind(**table_event, generation="serverNoContext", createHandler=True)
     assert dict(name=table_event["handler"], context="НаСервереБезКонтекста", count=3) in result["bindingInfo"]["methods"]
     assert bind(**table_event)["revision"] == result["revision"]
+    legacy, empty = name(), name()
+    write(src, module, (src / module).read_text("utf-8-sig") +
+          f"\n&AtClient\nAsync Procedure {legacy}(Item, Data, StandardProcessing)\nEndProcedure\n"
+          f"\n&НаКлиенте\nПроцедура {empty}()\nКонецПроцедуры\n")
+    write(src, path, (src / path).read_text("utf-8-sig").replace(
+        f"<Action>{command}</Action>", f"<Action>{empty}</Action>"))
+    unchanged = (src / module).read_bytes()
+    for event in ("StartChoice", "ChoiceProcessing"):
+        bind(event=event, elementRef=ref(field), handler=legacy)
+        reject(event=event, elementRef=ref(field), handler=method)
+    reject(command=name(), button=name(), handler=empty)
+    bind(command=command, button=name(), handler=empty, createHandler=True)
+    assert xml(src / path).findtext("Commands/Command/Action") == empty
+    assert (src / module).read_bytes() == unchanged
+    fresh = name()
+    bind(event="StartChoice", elementRef=ref(field), handler=fresh, createHandler=True)
+    assert f"{fresh}(Элемент, ДанныеВыбора, ВыборДобавлением, СтандартнаяОбработка)" in (src / module).read_text("utf-8-sig")
     original = files(src)
     borrow(base, ext, desc, dict(name=sample["form"], kind="Form"))
     dump = ext
@@ -125,7 +147,10 @@ def exercise(tmp):
     # Async declarations also occupy a method name; do not create a duplicate sync handler.
     asynchronous = prefix + name()
     write(addon, module, text + f"\n&НаКлиенте\nАсинх Процедура {asynchronous}(Отказ)\nКонецПроцедуры")
-    reject(event="OnOpen", handler=asynchronous, createHandler=True)
+    unchanged = (addon / module).read_bytes()
+    bind(event="OnOpen", handler=asynchronous, createHandler=True, callType="instead")
+    assert xml(addon / path).findtext("Events/Event") == asynchronous
+    assert (addon / module).read_bytes() == unchanged
 
 
 def bridge(src):

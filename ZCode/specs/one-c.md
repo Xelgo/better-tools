@@ -185,7 +185,7 @@ IDE читает настройки Git с указанием источника
 
 При копировании объектов переводятся предупреждения и подпись адреса публикации. Сам адрес и имена объектов сохраняются. Если после просмотра сменить язык, контрольная сумма для вставки останется прежней. При восстановлении прерванной вставки IDE переводит название операции для окна и сохраняет исходную запись в журнале.
 
-Меню Electron переключается сразу. Перед перезагрузкой окна IDE сохраняет черновики модулей в `sessionStorage`. Если началось сохранение, IDE просит дождаться его завершения. При отмене перезагрузки правки остаются во вкладках. При следующей попытке закрыть окно IDE снова предупреждает о несохранённых правках.
+Меню Electron переключается сразу. Перед перезагрузкой окна IDE сохраняет черновики модулей в `sessionStorage`. Если началось сохранение, IDE просит дождаться его завершения. Пока во вкладке можно вернуть заменённый агентом черновик, IDE откладывает перезагрузку. При отмене перезагрузки правки остаются во вкладках. При следующей попытке закрыть окно IDE снова предупреждает о несохранённых правках.
 
 IDE восстанавливает каждый черновик один раз и удаляет его из хранилища после успешного восстановления. Если модуль не открылся, текст можно скопировать из окна "Не удалось восстановить правки". Повторная загрузка страницы по F5 оставляет такой черновик в списке и открывает сохранённую версию модуля. Кнопка "Удалить черновик" удаляет выбранный текст после подтверждения. Пока в списке есть черновики, их можно открыть кнопкой "Черновики" в строке состояния. При закрытии окна IDE предупреждает о них.
 
@@ -215,7 +215,11 @@ IDE восстанавливает каждый черновик один раз
 
 Конфигуратор не выгружает узел `StandardAttributes`, если у всех стандартных реквизитов объекта значения по умолчанию. Тогда их состав для данных объекта и формы даёт `standard_attributes.py` по виду и свойствам объекта. Такие реквизиты доступны только для чтения, в дерево метаданных, сравнение и поиск не попадают. В `DataPath` формы записывается английское имя: `Объект.Number`.
 
-При записи состава движений документа ссылки следуют порядку UUID регистров в выгрузке. Для новой формы и макета читатель формирует XML с пространствами имён своей версии. Пустой модуль формы доступен как виртуальный узел до первой записи кода. Первая запись пустого модуля BSL использует CRLF, у непустых файлов сохраняется исходный формат строк.
+Вкладки документа "Движения" и "Ввод на основании" принимают имя объекта и полное имя на русском или английском языке. При совпадении имён пользователь выбирает вид объекта. В расширении список ограничен объектами расширения. Для новых ссылок редактор использует английское имя вида и проверяет состав конфигурации. Добавить дубль нельзя.
+
+Кнопка "Убрать связь" и клавиша Delete убирают одну ссылку. Переход по остальным ссылкам, отмена и повтор правок остаются доступны. Проверить сохранение и повторное добавление без дублей, в том числе у заимствованного документа с собственными регистрами расширения.
+
+При записи документа редактор сохраняет исходные байты и порядок оставшихся элементов RegisterRecords и BasedOn, включая дубли, UUID и ссылки на объекты без файла или вне состава конфигурации. Новые регистры добавляет в конец списка в порядке UUID. Для новой формы и макета читатель формирует XML с пространствами имён своей версии. Пустой модуль формы доступен как виртуальный узел до первой записи кода. Первая запись пустого модуля BSL использует CRLF, у непустых файлов сохраняется исходный формат строк.
 
 Если «Ввод по строке» содержит только стандартные реквизиты текущего объекта, в карточке можно выбрать их состав и порядок. MCP принимает эти ссылки массивом. Отключение стандартного поля нулевой длиной исключает его из такого списка. Произвольный состав, дополнительные атрибуты и неизвестные ссылки остаются без изменений.
 
@@ -278,6 +282,8 @@ MCP `set_common_picture` загружает одно изображение в �
 Проверить на временной выгрузке выбор трёх уровней, открытие модуля, добавление, отмену и повтор, сохранение списка URI и типов, повторное открытие и импорт в отдельную базу.
 
 ## Подписки на события
+
+Поле "Имя процедуры" задаёт имя в подписи, в модуле и в ссылке подписки. По умолчанию подставляется имя подписки. Поиск в журнале событий сохраняет своё значение.
 
 В карточке и панели свойств «Источник» можно изменить быстрым выбором или через общий редактор типов. В диалоге доступны поиск по типу и имени, раскрытие типов до объектов текущего проекта и независимые флажки. Уже выбранные объекты видны при открытии. Поиск сохраняет выбор за пределами видимого списка. Можно подтвердить пустой набор. Сохранённые ссылки, отсутствующие в списке доступных источников, показаны под исходными именами и удаляются только при явном снятии выбора или замене набора быстрым выбором. Подтверждение исходного набора, «Отмена» и Escape оставляют черновик без изменений.
 
@@ -655,7 +661,7 @@ Scope Electron's single-instance lock to the canonical workspace directory via Z
 
     Запрошенные FQN регистров → читатель выбранного проекта → сохранённые RegisterRecords документов → recorders
 
-Читатель проверяет только документы, перечисленные в `Configuration.xml` выбранного проекта, и пропускает отсутствующие дескрипторы. За один запрос он читает каждый такой дескриптор один раз. Список вычисляется в памяти при каждом запросе, без записи свойств, индексов и кешей. После изменения движений следующий запрос показывает новое состояние. Проверить пакет регистров, удаление и возврат связи, несколько регистраторов, пустой список, изоляцию расширения от основной конфигурации и прямое открытие выгрузки.
+Читатель проверяет только документы, перечисленные в `Configuration.xml` выбранного проекта, и пропускает отсутствующие дескрипторы. За один запрос он читает каждый такой дескриптор один раз. Список вычисляется при каждом запросе, на диск ничего не пишется. Читатель помнит движения документов в памяти и заново читает только дескрипторы, у которых изменились время, размер или номер файла. Раздел **Регистраторы** карточки регистра берёт список из того же чтения при открытии раздела, а не карточки. У независимого регистра сведений раздела нет. После изменения движений следующий запрос показывает новое состояние. Проверить пакет регистров, удаление и возврат связи, несколько регистраторов, пустой список, изоляцию расширения от основной конфигурации и прямое открытие выгрузки.
 
 Для самой формы палитра показывает все переводы заголовка и даёт править их отдельно. Палитра и `form_element_properties` объединяют свойства по ключу и языку. Для каждого языка определять `mixed` отдельно. MCP возвращает `language` для переводов на другие языки и меняет только свойства без этой отметки. Если у элементов есть общий перевод только на другом языке, при записи сообщать, что общего русского перевода нет.
 
@@ -867,7 +873,9 @@ Start observing the sheet viewport after the editor has initialized its tab stat
 
 New sheet tabs fit the widest grid to the available editor width, including the row headers and area rail. Recalculate after window, tree and panel size changes. Whole-sheet mode fits both axes without changing proportions. A manually chosen percentage stays fixed for that tab. Resizing or switching tabs preserves the scroll position in sheet coordinates and never changes the document. Check the narrow ПФ_MXL_АктОПринятииКУчетуОС with the tree open and closed, plus wide ОС-14 and a manual zoom across tab switches.
 
-Opening a SpreadsheetDocument template (including a common template) or its content opens a desktop sheet backed by Ext/Template.xml. Leave other template types on their existing paths. Keep raw XML accessible. Use the actual sparse row and cell indices, each row's columnsID, one-based format and zero-based font/line references. Respect the merged rectangles and named areas. Show parameters, localized text, dimensions, typography, borders, headers, row area labels and navigation. The sheet is printable content on a light canvas in either IDE theme.
+New spreadsheet templates use the configuration's default language ID and name. An extension can supply its own language or use its base. The external report and processor wizard offers a spreadsheet template using the linked configuration. The IDE and MCP share the writer. Read and write the current sheet language, preserving other translations and the original languageSettings bytes. Repair old IDE sheets only when saving a change. Leave sheets with "#" and no language settings neutral. Without a current or default language, read and update an existing "ru" cell variant or use "#" for text. Use the sheet language for number formats, falling back to "ru" for a neutral sheet.
+
+Opening a SpreadsheetDocument template (including a common template) or its content opens a desktop sheet backed by Ext/Template.xml. Leave other template types on their existing paths. Keep raw XML accessible. Use the actual sparse row and cell indices, each row's columnsID, one-based format and zero-based font/line references. Inherit fonts from the sheet, column and row. If no layer specifies a font, display and edit from regular Arial 8. Font zero is an explicit choice. Respect the merged rectangles and named areas. Show parameters, localized text, dimensions, typography, borders, headers, row area labels and navigation. The sheet is printable content on a light canvas in either IDE theme.
 
     select template → reader projects XML → requesting tab renders the draft
     edit → one undoable change in that tab → explicit save → permissions and revision check
@@ -994,9 +1002,11 @@ In the desktop editor, Ctrl over a resolved procedure or function call underline
 
 MCP `find_definition` resolves a method call from `projectName`, `modulePath`, `line` and `column` in the saved source. Lines and UTF-16 columns start at 1 as in the editor. The position is on a character of the method name. A valid position without a resolvable call returns `state: "not_found"`. Invalid coordinates or an unreadable source return a tool error. The lookup uses the method tokens and scope rules of `/api/usages` and the IDE's project context. Look in the source module for local and explicit self calls. For qualified calls, use the named common module or metadata manager in the source project, its base configuration or its explicitly visible extensions, in that order. Borrowed objects can fall back to the base when they do not declare the export. A shadowed receiver has no static target. If multiple declarations in the same scope or multiple equally visible receiver objects match, return `state: "ambiguous"` with their declaration locations. A single match returns `state: "found"` and `definition` with `project`, project-relative `modulePath`, and the 1-based declaration `line`. The lookup reads saved files without starting the language server or changing workspace state.
 
-F12 and Ctrl+click (Cmd+click on macOS) on metadata names open the object card and reveal the node in the navigator. Resolve manager collections, common modules, query tables and quoted types. Select a trailing attribute or enum value in the card. Respect local variables, parameters and the module's project context.
+F12 and Ctrl+click (Cmd+click on macOS) on metadata names open the object card and reveal the node in the navigator. Resolve manager collections, common modules, query tables and quoted types. Select a trailing attribute or enum value in the card. Respect local variables, parameters and the module's project context. Inside a direct For Each loop over a known tabular section, resolve a row field to its column. A member after a dot needs a matching help owner. An unresolved receiver must never open a same-named article.
 
 Shift+F12 and "Найти использования" in the editor and navigator use /api/usages. Methods, objects, attributes, tabular sections and forms share the same cancellable scan of saved files in the selected configuration and linked projects. Include local calls and XML handlers of external modules. The panel and MCP find_usages share group totals and reasons for possible uses, including names in dynamic code, short form names, fields in composition settings and handlers assigned by other modules. Group repeated uncertain calls and field names by file and reason, count mentions and collapse "Возможно" after the certain results. Exclude references to a different owner. A query field with an unresolved source is a possible use.
+
+For attribute searches, keep unresolved references through another field in code and form data paths as possible uses. Exclude direct columns of another object's tabular section, including those of linked external processors and reports. Skip query parameters and aliases declared with КАК or AS across line breaks. A keyword inside a comment does not declare an alias.
 
 Show progress and pages of 1000 matches. Distinguish platform events and missing declarations from empty results. Keep the next page available after cancellation or failure. Scan the descriptor of an external project even without a module folder. Report unread projects and files and explain the limits of an empty search (drafts, protected modules without text, Form.bin and assembled names). Mark results stale after source changes or checkout. Click or Enter opens the source without closing the list. Repeat starts a fresh search. Both function keys are configurable.
 
@@ -1170,6 +1180,8 @@ Verify existing and newly attached projects, dirty drafts, project scans, late r
 
 При вводе идентификатора в BSL первыми среди совпадений по началу имени идут видимые переменные текущего черновика. Учитываются Перем / Var, параметры, присваивания и переменные циклов. Локальные имена имеют приоритет над общими модулями, полями, шаблонами и остальными предложениями. Регистр ввода не влияет на доступность имени. Слияние с анализатором сохраняет приоритет, написание и единственную запись для переменной. Присваивания после курсора и локальные имена других методов такого приоритета не получают. После точки действуют правила дополнения членов. Проверить выбор клавишей Enter с разными именами и префиксами при работающем и отключённом анализаторе.
 
+In a document object module, offer Движения and RegisterRecords. After either name and a dot, complete register names from this document's RegisterRecords, including those inherited by an adopted document. Reuse the loaded metadata branch and filter by the typed prefix.
+
 For a variable assigned directly from a metadata manager selection, local completion after a dot offers selection methods, standard properties and the object's fields from the current project. Resolve the nearest assignment before the cursor in the same method or module body. Ignore strings and comments, stop at reassignment and keep query result selections separate. Merge with analyzer items by name only while the draft revision remains current. Verify automatic dot completion in a loop and Ctrl+Space with a partial word, with and without the analyzer.
 
     Monaco model and revision → reader → open or change → completion / signature / hover
@@ -1181,7 +1193,7 @@ Keep the query and format builders off the BSL toolbar. Open the query builder f
 
 ## Синтакс-помощник
 
-Окно открывается кнопкой с книгой, по Ctrl+F1 и через «Найти в Синтакс-помощнике» в редакторе BSL. Передавать выделенный текст или слово под курсором. Для Ctrl+клика и F12 приоритет у определения в коде. Для известного символа платформы открывать статью, для одноимённых методов давать выбор с указанием владельца. Учитывать ближайшее прямое присваивание через Новый / New. Наведение не открывает окно.
+Окно открывается кнопкой с книгой, по Ctrl+F1 и через «Найти в Синтакс-помощнике» в редакторе BSL. Передавать выделенный текст или слово под курсором. Для Ctrl+клика и F12 приоритет у определения в коде. Для известного символа платформы открывать статью, для глобального свойства брать типы из его описания в справке. После точки искать только среди членов известного типа. Если подошли несколько статей, показывать их вместе с владельцами. Учитывать ближайшее прямое присваивание через Новый / New. Наведение не открывает окно.
 
     Платформа проекта → локальный reader POST /api/syntax-help → оглавление выбранной версии
     Команда редактора → syntaxHelp → запрос и раздел → статья по ID → внутренние ссылки
@@ -1377,7 +1389,11 @@ Exercise the desktop page on a disposable dump. Cancel, create a document, add a
 
 На вкладке «Реквизиты» щелчок выбирает строку и открывает её свойства в редакторе формы. Поля объекта доступны здесь для просмотра. «Перейти к реквизиту» (F12) открывает поле в его объекте, для самостоятельного реквизита показывает связанный элемент формы. Контекстное меню также предлагает добавление реквизита и колонки таблицы или дерева значений, изменение (F2), удаление (Alt+Shift+Del) и свойства (Alt+Enter). Нельзя удалить основной реквизит, поле объекта или используемый путь.
 
+Команда "Добавить колонку реквизита" у табличной части объекта создаёт колонку только на форме. Редактор хранит её в Columns/AdditionalColumns основного или другого объектного реквизита. Атрибут table задаёт полный путь к табличной части. Колонка видна рядом с полями этой части, имя уникально внутри неё. Проверить вывод на форму, переименование с обновлением пути, запрет удаления привязанной колонки и удаление последней свободной колонки вместе с пустой группой.
+
 Свойства реквизита объединяют имя, заголовок, тип и признак основного реквизита. При наличии основного реквизита остальные нельзя одновременно назначить основными. Переименование обновляет пути к данным, поля «Использовать всегда» и «Сохранение» в XML формы. Смена типа убирает из этих списков вложенные поля, которых нет у нового типа, и отметку самого реквизита, если новый тип не сохраняется. Отмена возвращает и тип, и списки. Текст модуля остаётся без изменений. Проверить сохранение нового имени вместе с привязкой элемента.
+
+При смене имени реквизита или колонки обновлять все свойства типа LFEDataPath из form_schema.json, включая ReportResult, DetailsData и VariantAppearance. Сохранять индексы, "~" и XML-сущности вне имени. Обновлять AdditionalColumns/@table и значения left, right и value типа Field в условном оформлении. Для CurrentData и ТекущиеДанные учитывать источник таблицы. Строковые значения, выбор элементов оформления и BaseForm оставлять без изменений. При удалении указывать имя ближайшего владельца оставшейся ссылки, свойство и путь. Ограничивать 80 знаками только новое имя реквизита, колонки или элемента.
 
     выбор → вкладка формы → свойства строки
     изменение состава или типа → formSteps → проверка XML → черновик вкладки → дерево, пути и предпросмотр
@@ -1706,6 +1722,8 @@ Update → локальный индекс → сравнение с подтв�
         → мастер закрывается, открывается вкладка «Процессы»
         → выгрузка только отмеченных проектов, проверка файлов
         → Workspace публикует проекты одной ревизией → навигатор перечитывает состав
+
+Мастер импорта ищет базы по части названия или адреса. В полном пути к папке или файлу 1Cv8.1CD он пропускает внешние пробелы, переносы строк и парные двойные кавычки. При сравнении путей не учитывает конечный разделитель, в путях Windows и UNC также регистр. При совпадении Enter выбирает базу из списка с её версией и сохранённым входом. Иначе рядом с совпадениями мастер предлагает проверить введённую папку через fileBase. Выбор стрелками или мышью имеет приоритет.
 
 При импорте из информационной базы до запуска показывать ошибки ввода в мастере. Выгрузка и расчёт контрольных сумм идут без общей блокировки рабочей области. После запуска показывать этапы, коды и ошибки во вкладке «Процессы». При ошибке не менять состав проектов. После успеха обновлять дерево без перезагрузки окна и без переключения активной вкладки пользователя.
 
@@ -2244,13 +2262,16 @@ place a table with the standard row number and its metadata columns in declarati
 order. Reject unknown or duplicate bindings and names of individual table columns
 before publishing the form or updating the default-form reference.
 `setAsDefault` assigns `DefaultObjectForm`. Omitting `formFields` keeps the
-existing empty object layout. Verify the MCP snapshot, source XML, and default
+existing empty object layout. The wizard sends the same `formFields`, in the order
+set by the user: list columns of a catalog, header fields and tabular sections of a
+document. Both start selected, up to the limit of 128. Value storages are not offered. Verify the MCP snapshot, source XML, and default
 reference in a standalone project and in an extension outside the active workspace.
 
 ### Managed form command bindings
 
 Expose Привязать команду in the form toolbar and from the selected button or command.
-Select or create a button, a form command and a one-parameter client procedure. Show the current
+Select or create a button, a form command and a one-parameter client procedure.
+Keep an existing parameterless client action when placing its command button. Show the current
 binding, warn about shared commands, and offer explicit creation of a missing handler. Rebinding
 does not remove old procedures. Double-click the command to navigate to its procedure.
 
@@ -2279,7 +2300,9 @@ Test creation, rebind, stale writes, module navigation, import, apply and export
 
 Support commands before placement, dragging a command to the form to create its button,
 and assigning a form event to a compatible procedure or generating its stub. Use the
-form event signatures from cc-1c-skills for 8.3.27, filtered by main attribute.
+form event signatures from cc-1c-skills filtered by main attribute. Both event pickers and the
+reader accept existing client async procedures and all signature variants available for the form
+version. Reject async server handlers. Generate only the current variant. Keep the module intact when reusing a handler.
 Expose both revisions to MCP. No automatic handler creation without explicit intent.
 Dragging between sibling items in the tree or preview edits the current order draft.
 Drop one or more sibling controls onto the center of a group, page or form root
@@ -2322,6 +2345,8 @@ control. Use the versioned cc-1c-skills catalog, distinguish dynamic lists and t
 sections, and show only compatible module procedures. Jump to existing handlers or create,
 change and remove the XML binding without deleting code. Scope element bindings by ref
 and form revision. Do not attach table control events to the metadata descriptor.
+
+В пустом модуле общей команды и команды объекта кнопка "Вставить обработчик команды" добавляет в черновик процедуру `ОбработкаКоманды(ПараметрКоманды, ПараметрыВыполненияКоманды)` с директивой `&НаКлиенте`. Вставка отменяется одним действием. При открытии код не меняется. В непустом модуле, при запрете редактирования и у заимствованных команд (`extensionOrigin` родителя модуля равен `borrowed`) кнопка скрыта.
 
 Provide Добавить обработчик события from the Monaco context menu and Ctrl+Alt+E on
 supported object and manager modules. Choose signatures by owner and module type. Jump
@@ -2369,6 +2394,7 @@ diagnostics. Never invent XML event bindings for object or manager procedures.
 
 ### Копирование элементов формы
 - В дереве элементов и на предпросмотре Ctrl+C и Ctrl+V (⌘C и ⌘V на macOS) и контекстное меню работают с выделением. Текстовые поля и модуль используют обычный буфер.
+- Если браузер вернул NotAllowedError при чтении или записи, IDE подсказывает, как разрешить сайту доступ к буферу. Выделение и черновик сохраняются. Правило действует для элементов формы, реквизитов и объектов.
 - У реквизитов и элементов формы общий ключ сеанса. Подпись включает вид данных. Для обоих видов действует предел 32 МБ. Снимок элемента содержит локальные картинки даже после удаления оригинала. В буфере также есть текст с именами. Вставка в другую форму или проект создаёт один шаг formSteps с новыми именами и идентификаторами. При совпадении имени добавляется номер. Копии выделены.
 - Копия выделенной группы появляется рядом с ней. Внутренние ссылки ведут к копиям. На той же форме редактор сохраняет исходную запись пути, если реквизит остался на форме. Для колонок должен совпадать путь таблицы. Если состав динамического списка известен, редактор проверяет и наличие колонки.
 - При вставке в другую форму редактор проверяет ссылки на объекты проекта. Из списка удаляет только записи с отсутствующими ссылками. Ссылки по GUID сохраняет. У существующего объекта сохраняет EmptyRef и короткие имена предопределённых элементов.

@@ -23,6 +23,7 @@ RULES = "Ext/ParentConfigurations.bin"
 PASTE_LIMIT = 128 * 1024 * 1024
 PASTE_TITLE = tr.mark("Вставка объектов")
 SUBSYSTEM_TITLE = tr.mark("Изменение подсистем объекта")
+ATTRIBUTE_TITLE = tr.mark("Переименование реквизита {fqn}")
 INVALID = tr.mark("Не удалось проверить журнал записи.")
 UNSAFE = tr.mark("Файлы изменились после записи. Вернуть прежние версии автоматически нельзя.")
 
@@ -483,6 +484,17 @@ def reversal(workspace, data, roots, folder, done, *, preview=False, undo=False)
     return writes, modes
 
 
+def operation_title(title):
+    if title in (PASTE_TITLE, tr.mark("Отмена. Вставка объектов"),
+                 SUBSYSTEM_TITLE, tr.mark("Отмена. Изменение подсистем объекта")):
+        return tr(title)
+    # MCP leaves a Russian title in the journal, even in an English workspace.
+    prefix = ATTRIBUTE_TITLE.partition("{")[0]
+    if title.startswith(prefix):
+        return tr(ATTRIBUTE_TITLE, {"fqn": title[len(prefix):]})
+    return title
+
+
 def recover(workspace, project, folder, *, preview=False, undo=False, paste=False):
     from git_restore import publication_guard
     name = WRITTEN if undo else JOURNAL
@@ -505,11 +517,7 @@ def recover(workspace, project, folder, *, preview=False, undo=False, paste=Fals
             locks.close()
         writes, modes = reversal(workspace, data, roots, folder, done, preview=preview, undo=undo)
         if preview and writes:
-            title = data["title"]
-            if title in (PASTE_TITLE, tr.mark("Отмена. Вставка объектов"),
-                         SUBSYSTEM_TITLE, tr.mark("Отмена. Изменение подсистем объекта")):
-                title = tr(title)
-            return dict(title=title, done=len(writes), total=len(data["files"]))
+            return dict(title=operation_title(data["title"]), done=len(writes), total=len(data["files"]))
         if preview:
             locks.enter_context(locked(roots))
             if not (folder / name).is_file():

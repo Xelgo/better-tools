@@ -1,21 +1,55 @@
 window.catalogFormFields = (() => {
-  function render(box, names, owner) {
+  const LIMIT = 128; // The reader accepts no more fields in one request.
+
+  function render(box, names, owner, checked = false) {
     const fields = new Map(owner.nodes.filter(n => n.parent === owner.nodes[0].id)
       .map(n => [n.name, n.kind]));
     const title = document.createElement("legend");
     title.textContent = tr("Поля формы");
     box.replaceChildren(title);
-    for (const name of names) {
+    // Tabular sections go last, so the attributes beyond the limit stay unchecked instead of them.
+    const sections = names.filter(name => fields.get(name) === "TabularSection").length;
+    const plain = names.length - sections;
+    names.forEach((name, i) => {
+      const row = document.createElement("div");
+      row.className = "formField";
       const label = document.createElement("label");
       const input = document.createElement("input");
       input.type = "checkbox";
       input.value = name;
+      input.checked = checked && (i < plain ? i < LIMIT - sections : i - plain < LIMIT);
       label.append(input);
       label.insertAdjacentHTML("beforeend", nodeIcon(fields.get(name) || "StandardAttribute"));
       label.append(name);
-      box.append(label);
+      row.append(label, mover(row, name, -1), mover(row, name, 1));
+      box.append(row);
+    });
+    if (checked && names.length) {
+      const clear = document.createElement("button");
+      clear.type = "button";
+      clear.textContent = tr("Снять все");
+      clear.onclick = () => {
+        for (const input of box.querySelectorAll("input:checked")) input.checked = false;
+      };
+      title.append(clear);
     }
     if (!names.length) box.append(tr("Нет доступных полей."));
+  }
+
+  function mover(row, name, step) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.title = step < 0 ? tr("Переместить вверх") : tr("Переместить вниз");
+    button.setAttribute("aria-label", button.title + " · " + name);
+    button.innerHTML = icon(step < 0 ? "arrow-up" : "arrow-down");
+    button.onclick = () => {
+      const other = step < 0 ? row.previousElementSibling : row.nextElementSibling;
+      if (!other?.matches(".formField")) return;
+      if (step < 0) other.before(row);
+      else other.after(row);
+      button.focus();
+    };
+    return button;
   }
 
   function selected(box) {

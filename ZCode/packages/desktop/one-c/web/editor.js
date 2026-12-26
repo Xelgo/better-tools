@@ -27,12 +27,12 @@ function rememberVariable(scope, name, line, column, kind) {
   if (!scope.variables.has(key)) scope.variables.set(key, { name, line, column, kind });
 }
 
-function readBslParameters(text, line, scope) {
+function readBslParameters(text, line, scope, offset = 0) {
   const code = bslCodeLine(text);
   const end = code.indexOf(")");
   const params = end < 0 ? code : code.slice(0, end);
   for (const match of params.matchAll(/(?:^|[(,])\s*(?:(?:Знач|Val)\s+)?([\p{L}_][\p{L}\d_]*)/giu)) {
-    rememberVariable(scope, match[1], line, match.index + match[0].length - match[1].length + 1, "Параметр");
+    rememberVariable(scope, match[1], line, offset + match.index + match[0].length - match[1].length + 1, "Параметр");
   }
   return end < 0;
 }
@@ -140,7 +140,7 @@ function bslOutline(model) {
       directive = "";
       routines.push(scope);
       const opening = text.indexOf("(", match[0].length);
-      if (opening >= 0) parameters = readBslParameters(text.slice(opening), line, scope);
+      if (opening >= 0) parameters = readBslParameters(text.slice(opening), line, scope, opening);
     }
     // Keep folds independent of line numbers, even for repeated sibling names.
     const parent = stack.at(-1);

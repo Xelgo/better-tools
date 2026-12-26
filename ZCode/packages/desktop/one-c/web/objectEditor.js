@@ -3,6 +3,7 @@ const objectRelations = {
   "Функциональные опции": "FunctionalOption",
   "Последовательности": "Sequence",
   "Журналы": "DocumentJournal",
+  "Регистраторы": "Document",
   "Права": "Role",
   "Обмен данными": "ExchangePlan",
 };
@@ -34,12 +35,29 @@ function objectNote(parent, text) {
   return note;
 }
 
-function objectReferences(group, items, kind) {
-  for (const item of items) {
+function objectReferences(group, items, kind, unlink) {
+  for (const [index, item] of items.entries()) {
     const action = item.target
       ? () => window.openReference(item.target).catch(e => status(e.message, true))
       : null;
-    objectLink(group, item.name, item.detail, action, { kind: kind || item.name.split(".")[0] });
+    const row = unlink ? document.createElement("div") : group;
+    objectLink(row, item.name, item.detail, action, { kind: kind || item.name.split(".")[0] });
+    if (unlink) {
+      row.className = "documentLink";
+      const remove = document.createElement("button");
+      remove.title = tr("Убрать связь");
+      remove.setAttribute("aria-label", tr("Убрать связь с {name}", { name: item.name }));
+      remove.innerHTML = icon("x");
+      remove.onclick = () => unlink(index);
+      row.onkeydown = e => {
+        if (e.key !== "Delete" || e.repeat) return;
+        e.preventDefault();
+        e.stopPropagation();
+        remove.click();
+      };
+      row.append(remove);
+      group.append(row);
+    }
   }
   if (!items.length) objectNote(group, tr("В выгрузке нет связанных объектов"));
 }
@@ -55,6 +73,7 @@ async function objectMemberships(t, parent, page) {
     if (kind==="Role") roleEditor.links(t, group, result.items);
     else objectReferences(group, result.items, kind);
     if (result.missing) objectNote(group, tr("В выгрузке отсутствует файлов: {missing}", { missing: (result.missing) + "" }));
+    if (result.damaged?.length) objectNote(group, tr("Не удалось прочитать документы: {names}", { names: result.damaged.join(", ") }));
   } catch (err) {
     loading.textContent = err.message;
   }
@@ -282,6 +301,15 @@ function objectMain(t, parent) {
   fields(left, tr("Прочее"), "DataLockFields DataLockControlMode FullTextSearch DataHistory UpdateDataHistoryImmediatelyAfterWrite ExecuteAfterWriteDataHistoryVersionProcessing IncludeHelpInContents");
   const help = t.n.children?.find(n => n.kind === "xml" && n.label === "Справка");
   if (help) objectLink(left, tr("Справочная информация"), tr("Открыть"), () => choose(help), "book-open");
+  if (t.n.kind === "ExternalReport") {
+    const main = t.doc.nodes[0].props.find(p => p.key === "MainDataCompositionSchema")?.value?.split(".").at(-1);
+    const templates = t.n.children?.find(n => n.type === "Template")?.children || [];
+    const schema = main && templates.find(n => n.label === main);
+    const group = objectGroup(right, tr("Основная схема компоновки данных"));
+    if (schema) objectLink(group, schema.label, tr("Открыть"), () => choose(schema), schema);
+    else if (main) objectNote(group, main);
+    else objectLink(group, tr("Создать схему…"), "", () => metadataTools.addMainSchema(t), "plus").disabled = !t.support;
+  }
   if (t.n.kind === "Catalog" || t.n.kind === "ChartOfCharacteristicTypes") {
     fields(right, tr("Код и наименование"), "CodeType CodeLength CodeAllowedLength CodeSeries DescriptionLength Autonumbering CheckUnique");
     fields(right, tr("Иерархия"), "Hierarchical HierarchyType LimitLevelCount LevelCount FoldersOnTop Owners SubordinationUse");
@@ -490,6 +518,9 @@ window.renderObjectEditor = function renderObjectEditor(t, moduleNode = null) {
   const dataFile = children.find(n => ["predefined", "exchange", "xdto"].includes(n.kind));
   if (dataFile) sections.push(dataFile.label);
   if (doc) sections.push(tr.mark("Движения"), tr.mark("Последовательности"), tr.mark("Журналы"));
+  // An adopted register may leave its write mode to the main configuration.
+  if (/^(Accumulation|Accounting|Calculation|Information)Register$/.test(root.kind) && prop("WriteMode")?.value !== "Independent")
+    sections.push(tr.mark("Регистраторы"));
   const members = metadataTools.members(root.kind);
   if (members.includes("Form") || related("Form").length || root.props.some(p => p.key.endsWith("Form"))) sections.push("Формы");
   if (members.includes("Command") || related("Command").length) sections.push("Команды");
@@ -586,8 +617,9 @@ window.renderObjectEditor = function renderObjectEditor(t, moduleNode = null) {
     const movements = page === "Движения";
     if (movements) objectFields(t, host, tr("Проведение"), "Posting RealTimePosting RegisterRecordsDeletion RegisterRecordsWritingOnPost SequenceFilling PostInPrivilegedMode UnpostInPrivilegedMode");
     const group = objectGroup(host, movements ? tr("Регистры") : tr("Вводится на основании"));
-    if (movements && prop("RegisterRecords")) metadataTools.movements(t,group,prop("RegisterRecords"));
-    objectReferences(group, prop(movements ? "RegisterRecords" : "BasedOn")?.items || []);
+    const links = prop(movements ? "RegisterRecords" : "BasedOn");
+    const unlink = doc && t.support && links?.items && metadataTools.documentLinks(t, group, links);
+    objectReferences(group, links?.items || [], null, unlink);
   } else if (page === "Формы") {
     objectForms(t, host, related("Form"), members.includes("Form"));
   } else if (page === "Макеты") {

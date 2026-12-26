@@ -49,6 +49,12 @@ window.formPropertyGroups = (() => {
         }))
       : [];
   }
+  function parameters(event, method) {
+    if (!method || method.context !== event.context || (method.async && event.context !== "НаКлиенте")) return;
+    if (!method.count && method.name === event.parameterless) return "";
+    return [event.args, ...(event.alternatives || [])].find(
+      args => (args ? args.split(",").length : 0) === method.count);
+  }
   function eventLabel(event) {
     return document.documentElement.lang === "en" ? event.event : event.name;
   }
@@ -184,7 +190,6 @@ window.formPropertyGroups = (() => {
     div.classList.toggle("boundEvent", bound.some(b => b.handler));
     const list = document.createElement("div");
     list.className = "eventBindings";
-    const count = event.args ? event.args.split(",").length : 0;
     const locked = node.support === 0 || t.support === 0;
     for (const [index, binding] of bound.entries()) {
       const {handler, callType} = binding;
@@ -204,13 +209,14 @@ window.formPropertyGroups = (() => {
       if (!index) label.htmlFor = select.id;
       select.setAttribute("aria-label", name + (call ? " · " + call : ""));
       select.title = (call ? call + " · " : "") + "&" + event.context + " · " +
-        (handler || event.name) + "(" + event.args + ")";
+        (handler || event.name) + "(" +
+        (parameters(event, info.methods.find(m => m.name === handler)) ?? event.args) + ")";
       label.title += "\n" + select.title;
       select.add(new Option(handler, ""));
       select.add(new Option(handler ? tr("Изменить обработчик…") : tr("Создать обработчик…"), "edit"));
       if (bound.length === 1 && call) select.add(new Option(tr("Добавить обработчик…"), "new"));
       for (const method of info.methods) {
-        if (method.context === event.context && method.count === count && method.name !== handler)
+        if (method.name !== handler && parameters(event, method) !== undefined)
           select.add(new Option(method.name, "use:" + method.name));
       }
       if (handler) select.add(new Option(tr("Снять привязку…"), "remove"));
@@ -283,5 +289,5 @@ window.formPropertyGroups = (() => {
     }
     return {changed, decorate, only: !!t.changedPropsOnly};
   }
-  return { events, eventLabel, properties, row, comparison };
+  return { events, eventLabel, parameters, properties, row, comparison };
 })();

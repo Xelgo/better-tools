@@ -8,6 +8,7 @@ window.formElementsDraft = (() => {
     const result = new Map(
       Object.entries(t.doc.formPaths || {}).filter(([, item]) => !item.member),
     );
+    for (const [path, field] of Object.entries(t.doc.mainPaths || {})) result.set(path, field);
     function members(obj, prefix, table = "") {
       for (const child of formObjectFields(obj)) {
         const key = prefix + "." + child.label;
@@ -99,7 +100,9 @@ window.formElementsDraft = (() => {
     else if (operation.element?.dataPaths || operation.element?.paste) selected = doc.addedElement.names.map(name => controls.get(name));
     else if (attribute || attributeType || renameAttribute || removeAttribute || dynamicList) {
       const table = (attribute || attributeType || renameAttribute)?.table;
-      const root = doc.nodes.find(n => n.kind === "Attribute" && n.parent === "0" && n.name === (table || doc.addedElement));
+      const root = table?.includes(".")
+        ? doc.nodes.find(n => n.kind === "AdditionalColumns" && n.name === table)
+        : doc.nodes.find(n => n.kind === "Attribute" && n.parent === "0" && n.name === (table || doc.addedElement));
       selected = [table ? doc.nodes.find(n => n.parent === root?.id && n.kind === "Column" && n.name === doc.addedElement)
         : removeAttribute && !root ? doc.nodes[0] : root];
     } else selected = [purpose ? doc.nodes[0] : controls.get(doc.addedElement)];
@@ -120,7 +123,10 @@ window.formElementsDraft = (() => {
       collapsed: before.collapsed,
     };
     // The first ChildItems section shifts the XML positions of all attributes.
-    if (node.kind === "Column") after.openFields.add(doc.nodes.find(n => n.id === node.parent).name);
+    if (node.kind === "Column") {
+      const table = doc.nodes.find(n => n.id === node.parent).name;
+      after.openFields.add(table.split(".")[0]).add(table);
+    }
     if (dynamicList || ((attribute || attributeType) && formAttributeSource(t, node))) after.openFields.add(node.name);
     if (renameAttribute && !renameAttribute.table && after.openFields.delete(renameAttribute.name))
       after.openFields.add(node.name);
@@ -171,6 +177,20 @@ window.formElementsDraft = (() => {
   }
   async function change(t, operation) {
     if (t.previewing) throw Error(tr("Подождите завершения предыдущей операции"));
+    const element = operation.element;
+    if (element && t.doc.mainPaths && !operation.borrowMain) {
+      const path = (element.dataPaths || [element.dataPath]).find(p => Object.hasOwn(t.doc.mainPaths, p));
+      if (path) {
+        const main = path.split(".")[0], doc = t.doc;
+        projects.modal(tr("Заимствовать главный реквизит"),
+          "<p>" + esc(tr('Для поля "{path}" нужен главный реквизит формы "{main}". Заимствовать его вместе с используемыми полями исходной формы и добавить поле?',
+            { path, main })) + "</p>", tr("Заимствовать и добавить"), () => {
+            if (t.doc !== doc) throw Error(tr("Форма изменилась. Повторите действие."));
+            return change(t, {...operation, borrowMain: main});
+          });
+        return;
+      }
+    }
     t.previewing = preview(t, operation);
     try {
       await t.previewing;
@@ -459,8 +479,9 @@ window.formElementsDraft = (() => {
     try {
       if (dataPaths.length) {
         const element = dataPaths.length > 1 || skipped.length ? { dataPaths } : { dataPath: dataPaths[0] };
+        const doc = t.doc;
         await change(t, { element: { ...element, ...position } });
-        if (element.dataPaths) skipped.push(...t.doc.addedElement.skipped);
+        if (element.dataPaths && t.doc !== doc) skipped.push(...t.doc.addedElement.skipped);
       }
     } catch (err) {
       if (!skipped.length) return status(err.message, true);

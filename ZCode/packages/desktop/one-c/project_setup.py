@@ -361,7 +361,7 @@ def import_external_member(platform, root, source, version):
     return target / (name + ".xml")
 
 
-def new_project(platform, body, target, *, compatibility=None, external_member=False, register=None):
+def new_project(platform, body, target, *, compatibility=None, external_member=False, register=None, base=None):
     kind, name = body["kind"], validate_name(body["name"])
     folder = platform.version_folder(body["version"])
     if kind not in ("configuration", "extension", *EXTERNAL):
@@ -419,6 +419,10 @@ def new_project(platform, body, target, *, compatibility=None, external_member=F
             if not count:
                 raise ValueError(tr("В выгрузке платформы нет свойства {key}", {'key': key}))
         file.write_text(raw, "utf-8-sig")
+        if kind == "extension" and base:
+            from extension_borrow import initialize_language
+            from metadata import Dump
+            initialize_language(base, Dump(output))
         source = identify(output, file if kind in EXTERNAL else output)
         if source["name"] != name or source["kind"] != ("external" if kind in EXTERNAL else kind):
             raise ValueError(tr("Проверьте вид и имя созданного проекта"))

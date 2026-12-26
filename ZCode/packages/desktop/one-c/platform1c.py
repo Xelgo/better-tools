@@ -1,6 +1,6 @@
 """1C launcher entries, native path selection and allow-listed platform commands."""
 
-from contextlib import ExitStack, contextmanager, nullcontext
+from contextlib import ExitStack, contextmanager, nullcontext, suppress
 from hashlib import file_digest
 import json
 from itertools import chain
@@ -124,7 +124,7 @@ def connections():
 
 
 def choose_path(mode):
-    if mode not in ("folder", "backup", "cf", "restore", "processor"):
+    if mode not in ("folder", "backup", "cf", "cfe", "restore", "processor"):
         raise ValueError(tr("Неизвестный режим выбора пути"))
     label = {"processor": tr("Внешние обработки и отчёты 1С"), "restore": tr("Выгрузка базы")}.get(
         mode, tr("Файл платформы"))
@@ -242,16 +242,14 @@ def batch(app, projects, body, autonomous=False):
             if name:
                 args.extend(["-Extension", name])
         return [(tr("Импорт в {str}", {'str': (str(path))}), args)]
-    flag = {"backup": "/DumpIB", "cf": "/DumpCfg", "restore": "/RestoreIB"}.get(cmd)
-    if not flag or path.suffix.lower() != (".cf" if cmd == "cf" else ".dt"):
+    flag = {"backup": "/DumpIB", "restore": "/RestoreIB"}.get(cmd)
+    if not flag or path.suffix.lower() != ".dt":
         raise ValueError(tr("Проверьте команду и расширение файла"))
     if cmd == "restore":
         if not path.is_file():
             raise ValueError(tr("Файл DT не найден"))
     elif path.exists() or not path.parent.is_dir():
         raise ValueError(tr("Выберите новое имя файла в существующей папке"))
-    if cmd == "cf":
-        return [(str(path), configuration_dump_flags(path, autonomous=autonomous))]
     if autonomous:
         return [(str(path), ["infobase", "dump" if cmd == "backup" else "restore", path])]
     return [(str(path), [flag, str(path)])]
@@ -565,11 +563,12 @@ class Platform:
 
     def dump_configuration(self, folder, base, output, extension, activity):
         flags = configuration_dump_flags(output, extension=extension, autonomous=base.get("useStandalone", False))
-        title = "Выгрузка расширения · " + extension if extension else "Выгрузка основной конфигурации"
-        self._plan_step(folder, base, arguments(base), title, flags, None, activity)
+        title = (tr("Выгрузка расширения · {name}", {"name": extension}) if extension
+                 else tr("Выгрузка основной конфигурации"))
+        return self._plan_step(folder, base, arguments(base), title, flags, None, activity)
 
     def start_transfer(self, title, total, operation, *, files_only=False, create_base=False, import_new=False,
-                       on_result=None):
+                       on_result=None, connection=None):
         def execute():
             try:
                 revision = operation(activity)
@@ -582,8 +581,12 @@ class Platform:
                     result = dict(state="done", message=tr("{title} · Импорт завершён", {'title': title}), workspaceRevision=revision)
             except Exception as exc:
                 creating = create_base or (import_new and not activity.done)
+                message, details = str(exc), {}
+                if connection and not activity.control.stopped.is_set():
+                    with suppress(reader_processes.OperationStopped):
+                        message, details = self._diagnosed(*connection, exc, activity)
                 result = (self._cancelled(activity, creating=creating) if activity.control.stopped.is_set()
-                          else {"state": "error", "message": title + " · " + str(exc)})
+                          else {"state": "error", "message": title + " · " + message, **details})
             result["process"] = activity.finish(result["state"])
             if on_result:
                 with self.guard:
@@ -705,8 +708,20 @@ class Platform:
             activity = self._activity(base["name"], 2 * len(plan) + 2 if update else len(plan))
         activity.control.run(self._execute, folder, base, common, plan, update, merge, activity, publish)
 
-    def _execute(self, folder, base, common, plan, update, merge, activity, publish):
+    @staticmethod
+    def _diagnosed(folder, base, exc, activity):
+        """The text of a failure and the sessions or the answer of the platform for its window."""
         from base_sessions import diagnose
+        from process_log import PlatformFailure
+
+        if not isinstance(exc, PlatformFailure):
+            return str(exc), {}
+        message, rows = diagnose(folder, base, exc, activity)
+        if rows:
+            return message, {"sessions": {"name": base["name"], "rows": rows}}
+        return message, {"platformDetails": exc.details} if exc.details else {}
+
+    def _execute(self, folder, base, common, plan, update, merge, activity, publish):
         from process_log import PlatformFailure
 
         completed = []
@@ -795,7 +810,7 @@ class Platform:
                 self.drain_builds(dict(self._cancelled(activity), process=activity.finish("cancelled")))
                 return
             try:
-                message, rows = diagnose(folder, base, exc, activity) if isinstance(exc, PlatformFailure) else (str(exc), [])
+                message, details = self._diagnosed(folder, base, exc, activity)
             except reader_processes.OperationStopped:
                 self.drain_builds(dict(self._cancelled(activity), process=activity.finish("cancelled")))
                 return
@@ -808,10 +823,7 @@ class Platform:
                 "message": base["name"] + " · " + message
                 + (tr("\nВыполнено ранее\n{join}", {'join': ("\n".join(completed))}) if completed else ""),
             }
-            if rows:
-                result["sessions"] = {"name": base["name"], "rows": rows}
-            elif isinstance(exc, PlatformFailure) and exc.details:
-                result["platformDetails"] = exc.details
+            result.update(details)
         finally:
             try:
                 if archives:
@@ -1068,7 +1080,7 @@ if __name__ == "__main__":
     elif mode == "restore":
         print(filedialog.askopenfilename(parent=root, filetypes=[(sys.argv[2], "*.dt")]) or "")
     else:
-        ext = ".cf" if mode == "cf" else ".dt"
+        ext = "." + mode if mode in ("cf", "cfe") else ".dt"
         print(
             filedialog.asksaveasfilename(
                 parent=root, defaultextension=ext, filetypes=[(sys.argv[2], "*" + ext)]
