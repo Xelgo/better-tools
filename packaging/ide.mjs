@@ -18,9 +18,16 @@ if (root && !root.startsWith("-")) {
 }
 
 function rebuildMenu() {
+  const name = app.name;
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     // The first menu on macOS belongs to the application: without it "Файл" takes its place and Cmd+Q is lost.
-    ...(process.platform === "darwin" ? [{ role: "appMenu" }] : []),
+    ...(process.platform === "darwin" ? [{ label: name, submenu: [
+      { label: `О программе ${name}`, role: "about" },
+      { type: "separator" }, { label: "Службы", role: "services" },
+      { type: "separator" }, { label: `Скрыть ${name}`, role: "hide" },
+      { label: "Скрыть остальные", role: "hideOthers" }, { label: "Показать все", role: "unhide" },
+      { type: "separator" }, { label: `Завершить ${name}`, role: "quit" },
+    ] }] : []),
     { label: "Файл", submenu: [{ label: "Закрыть окно", role: "close" }] },
     { label: "Правка", submenu: [
       { label: "Отменить", role: "undo" }, { label: "Повторить", role: "redo" },

@@ -155,6 +155,14 @@ class TransferFiles(unittest.TestCase):
             self.assertEqual(review.apply([row["id"] for row in review.rows]), 4)
         self.assertEqual(self.content(local), self.content(remote))
 
+    def test_new_reference_skips_formatting_the_whole_list(self):
+        key = ("CommonPicture", "Logo")
+        local, remote = self.tree({}), self.tree({key: OBJECTS[key]})
+        review = self.compare(local, remote)
+        with patch("metadata_merge.xml_endings", side_effect=AssertionError("formatted ChildObjects")):
+            review.apply([row["id"] for row in review.rows])
+        self.assertIn(b"<CommonPicture>Logo</CommonPicture>", (local / "Configuration.xml").read_bytes())
+
     def test_vendor_objects_stay_closed(self):
         content = {"Ext/Picture.xml": XML, "Ext/Picture/Picture.svg": b"<svg/>", "Ext/Help/ru.html": b"<html/>",
                    "Ext/Template.txt": b"text", "Ext/Template.bin": RAW}

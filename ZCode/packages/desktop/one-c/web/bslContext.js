@@ -515,6 +515,8 @@ window.bslContext = (() => {
     const isObject=/\/(ObjectModule|RecordSetModule|ValueManagerModule)\.bsl$/i.test(t.path);
     const isForm=form && ["этаформа","этотобъект","thisobject","thisform"].includes(first);
     if (form) {
+      // A debugger expression can have a source without an open tab to watch for changes.
+      if (form.mode === "form") await ensureLoaded(form);
       const doc=form.doc || await api("document",form.path);
       const attribute = chain[isForm ? 1 : 0];
       const bound = attribute && doc.nodes.find(n => n.kind === "Attribute" && n.parent === "0" && key(n.name) === attribute);
@@ -685,7 +687,9 @@ window.bslContext = (() => {
       const entry={label:item.label,kind:mapping[item.kind]??kinds.Text,detail:item.detail,
         documentation:markup(item.documentation),insertText:item.textEdit?.newText ?? item.insertText ?? item.label,
         filterText:item.filterText,sortText:item.sortText || "20_"+item.label,range};
-      if(item.insertTextFormat===2) entry.insertTextRules=monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet;
+      // Monaco always accepts a snippet on Enter, even when it is just the word already typed.
+      if (item.insertTextFormat===2 && !/^\p{L}+$/u.test(entry.insertText))
+        entry.insertTextRules=monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet;
       if(item.command?.command==="editor.action.triggerParameterHints") entry.command={id:item.command.command,title:"Параметры"};
       suggestions.set(name,entry);
     }

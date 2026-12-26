@@ -89,6 +89,11 @@ class Clipboard(unittest.TestCase):
         self.enterContext(patch.dict(os.environ, ZCODE_DATA_BASE_DIR=str(self.folder / "profile"), ONEC_NO_LSP="1"))
         self.dump = fixture(self.folder / "Основа")
 
+    def test_copy_locked_source(self):
+        from test_mcp_extension import support
+        support(self.dump.root, DOC, 0)
+        self.assertEqual(copy(self.dump, DOC, "Марка")[0]["kind"], "Attribute")
+
     def test_section_and_columns(self):
         source = self.dump.path(DOC)
         before = source.read_bytes()
@@ -357,7 +362,7 @@ class Clipboard(unittest.TestCase):
             page.fill("#filterOutline", "")
             show("Цены")
             tree.get_by_text("Измерения", exact=True).first.click(button="right")
-            mod = "Cmd+" if page.evaluate("/Mac/.test(navigator.platform)") else "Ctrl+"
+            mod = "⌘" if page.evaluate("/Mac/.test(navigator.platform)") else "Ctrl+"
             paste = page.locator("#context").get_by_role("menuitem", name="Вставить", exact=True)
             expect(paste.locator("small")).to_have_text(mod + "V")
             paste.click()

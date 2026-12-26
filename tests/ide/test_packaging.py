@@ -188,16 +188,25 @@ class Bundle(Folder):
         info = self.info(app)
         self.assertEqual(info, dict(
             CFBundleName=name, CFBundleDisplayName=name, CFBundleExecutable=name, CFBundleIconFile=macos.ICON,
+            CFBundleLocalizations=["ru"], CFBundleDevelopmentRegion="ru",
             CFBundleIdentifier="com.bettertools.ide", CFBundleVersion="1.2.3", CFBundleShortVersionString="1.2.3",
             LSMinimumSystemVersion="13.0"))
         self.assertTrue((app / "Contents/MacOS" / name).is_file())
         self.assertTrue((app / "Contents/Resources" / macos.ICON).is_file())
+        self.assertTrue((app / "Contents/Resources/ru.lproj/InfoPlist.strings").is_file())
         helpers = sorted((app / "Contents/Frameworks").iterdir())
         self.assertEqual([p.stem for p in helpers], [name + " Helper" + s for s in (" (GPU)", " (Plugin)", " (Renderer)", "")])
         for helper in helpers:
             self.assertEqual(self.info(helper)["CFBundleExecutable"], helper.stem)
             self.assertEqual(self.info(helper)["CFBundleIdentifier"], "com.bettertools.ide.helper")
             self.assertTrue((helper / "Contents/MacOS" / helper.stem).is_file())
+
+    def test_mac_application_menu(self):
+        menu = (BASE / "packaging/ide.mjs").read_text("utf8").split('label: "Файл"')[0]
+        for role, label in (("about", "О программе"), ("hide", "Скрыть"), ("quit", "Завершить")):
+            self.assertIn(f'label: `{label} ${{name}}`, role: "{role}"', menu)
+        for role in ("services", "hideOthers", "unhide"):
+            self.assertRegex(menu, rf'label: "[А-Я][^}}]+role: "{role}"')
 
     def test_icon(self):
         data = macos.icns()

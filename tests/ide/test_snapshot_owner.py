@@ -220,6 +220,7 @@ class SnapshotOwner(unittest.TestCase):
         self.load(ws, importConfiguration=False, owner="main", extensions=[dict(name=ADDON, label="Копия")])
         self.change(ws, op="updates", id=key, updates=targets)
         self.assertEqual(self.update(ws, key), ("review", []))
+        self.assertCountEqual(ws.platform.review.view()["updateProjects"], targets)
         self.assertEqual({row["file"] for row in ws.platform.review.rows}, {MODULE})
         self.assertEqual(self.database(name=ADDON), REMOTE)
 

@@ -3,6 +3,7 @@
 import re
 from collections import defaultdict
 
+from breakpoints import check_condition
 from metadata import Dump, Support, object_path, xml
 
 PROPERTIES = {
@@ -46,6 +47,7 @@ class Modules:
         for row in rows:
             if not row["enabled"]:
                 continue
+            check_condition(row["condition"])
             path = row["path"]
             prefix = path.partition("/")[0] + "/" if path.startswith("@") else ""
             if prefix not in self.roots:

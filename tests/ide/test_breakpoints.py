@@ -188,6 +188,9 @@ class Breakpoints(test_module_panel.Browser):
                 write(folder, path, f"Процедура Тест({parameter})\n    Возврат;\nКонецПроцедуры")
                 open_module(page, connect(page, folder, kind, name) + path)
                 self.point(page, 2)
+                if kind == "external":
+                    expect(page.locator("#status")).to_have_text(
+                        "Отладчик пока не останавливается во внешних обработках и отчётах")
                 open_module(page, COMMON)
                 page.evaluate("panelDock.show('dbgPoints')")
                 page.locator("#dbgPoints [data-condition]").last.click()
@@ -195,6 +198,87 @@ class Breakpoints(test_module_panel.Browser):
                 self.assertIn(parameter, names)
                 self.assertNotIn("Текст", names)
                 page.keyboard.press("Escape")
+
+    def test_close_during_point_save(self):
+        with self.session() as page:
+            open_module(page, COMMON)
+            page.evaluate("flushTabs()")
+            pending = []
+            page.route("**/api/breakpoints", pending.append, times=1)
+            self.point(page, 3, CONDITION)
+            self.wait(page, lambda: len(pending), 1)
+            page.evaluate("window.savedAtClose = flushTabs().then(() => debugTools.pointsSeen()); void 0")
+            pending[0].continue_()
+            self.assertEqual(page.evaluate("savedAtClose"), 2)
+            self.assertEqual(self.stored(page), [[3, CONDITION, True]])
+
+    def test_value_menu_after_agent_step(self):
+        target = dict(id="t", kind="ManagedClient", user="", number="1", connected=True)
+        stop = dict(id="first", error="", frames=[dict(path=COMMON, name="Первый", line=3)])
+
+        def debug(route):
+            body = route.request.post_data_json
+            if body["op"] == "evaluate":
+                value = dict(name="Номер", type="Число", value="1" if body["stop"] == "first" else "2",
+                             expandable=False, collection="", path=[])
+                return route.fulfill(json=dict(values=[value]))
+            route.fulfill(json=dict(session="s1", targets=[target], stops={"t": stop}, version=0))
+
+        with self.session() as page:
+            open_module(page, COMMON)
+            page.route("**/api/debug", debug)
+            page.evaluate("debugTools.started(debugTools.quickOptions(null).debugSettings)")
+            page.evaluate("panelDock.show('dbgLocals')")
+            menu = page.get_by_role("menuitem", name="Установить новое значение в виде выражения…")
+            page.click("#dbgLocals [data-value-menu]")
+            expect(menu).to_be_enabled()
+            stop.update(id="next", frames=[dict(path=COMMON, name="Второй", line=7)])
+            expect(page.locator("#dbgLocals [data-value-row]")).to_contain_text("2")
+            menu.click()
+            expect(page.locator("#status")).to_have_text("Остановка уже неактуальна")
+            expect(page.locator("#dbgNewValue")).to_have_count(0)
+            page.click("#dbgLocals [data-value-menu]")
+            menu.click()
+            expect(page.locator("#dbgNewValue")).to_be_visible()
+
+    def test_agent_point_in_unread_module(self):
+        sent = []
+
+        def debug(route):
+            body = route.request.post_data_json
+            if body["op"] == "points":
+                sent.append([p["id"] for p in body["points"]])
+            state = dict(session="s1", targets=[], stops={}, version=0)
+            if not body.get("session"):
+                state["settings"] = dict(points=[])
+            route.fulfill(json=state)
+
+        with self.session() as page:
+            open_module(page, COMMON)
+            page.route("**/api/debug", debug)
+            page.evaluate("debugTools.started(debugTools.quickOptions(null).debugSettings)")
+            lines = self.source(MANAGER).splitlines()
+            point = dict(id="a", path=MANAGER, line=6, code=lines[5].strip(),
+                         condition="", enabled=True)
+            pending = []
+            page.route("**/api/document?path=Catalogs**", pending.append)
+            edit = dict(by="agent", id="a", point=point, size=len(lines))
+            page.evaluate("edit => debugTools.syncPoints({revision: 1, edits: [edit]})", edit)
+            self.wait(page, lambda: len(pending), 1)
+            pending[0].continue_()
+            expect(page.locator("#dbgPoints [data-point='6']")).to_have_count(1)
+            self.wait(page, lambda: sent[-1:], [["a"]])
+            self.assertEqual(sent, [["a"]])
+            # A module that cannot be read must not hold back the points of the others.
+            page.unroute("**/api/document?path=Catalogs**")
+            page.route("**/api/document?path=CommonModules**", lambda route: route.fulfill(
+                status=500, json=dict(error="Нет доступа")))
+            edits = [dict(by="agent", id=key, point=dict(point, id=key, path=path, line=line, code=code), size=size)
+                     for key, path, line, code, size in (
+                         ("b", "CommonModules/Недоступный/Ext/Module.bsl", 2, "Возврат;", 3),
+                         ("c", COMMON, 3, self.source(COMMON).splitlines()[2].strip(), len(self.source(COMMON).splitlines())))]
+            page.evaluate("edits => debugTools.syncPoints({revision: 2, edits})", edits)
+            self.wait(page, lambda: sorted(sent[-1]), ["a", "c"])
 
     def test_edit_save_and_reload(self):
         with self.session() as page:

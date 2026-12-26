@@ -1,5 +1,7 @@
 """Indentation and the block commands in the BSL editor."""
 
+from contextlib import suppress
+
 from test_module_panel import Browser, COMMON, descriptor, expect, open_module, write
 
 FORMAT = "Alt+Shift+KeyF"
@@ -58,6 +60,32 @@ class Indents(Browser):
                 self.assertEqual(page.evaluate(TEXT), code + '\n  | конец";')
                 self.assertEqual(page.evaluate("editor.getPosition().column"), 4)
 
+    def test_enter_with_analyzer_keyword(self):
+        def analyzer(route):
+            action = route.request.post_data_json["action"]
+            if action == "status":
+                return route.fulfill(json=dict(state="ready"))
+            if action == "completion":
+                return route.fulfill(json=dict(result=[dict(label="Тогда", kind=14, insertTextFormat=2)]))
+            route.fulfill(json={})
+
+        with self.session() as page:
+            page.route("**/api/bsl", analyzer)
+            page.reload()
+            open_module(page, COMMON)
+            expect(page.locator("#bslStatus")).to_have_attribute("data-state", "ready")
+            hint = page.locator("#editor .suggest-widget.visible .monaco-list-row.focused .label-name")
+            for word, end in (("тогда", ""), ("Тогда", "\n  ")):
+                # On a busy machine a late answer can close the list. A person would type again.
+                for timeout in (5000, 5000, 15000):
+                    self.draft(page, "Если Истина ")
+                    page.keyboard.type(word)
+                    with suppress(AssertionError if timeout == 5000 else ()):
+                        expect(hint).to_have_text("Тогда", timeout=timeout)
+                        break
+                page.keyboard.press("Enter")
+                self.assertEqual(page.evaluate(TEXT), "Если Истина Тогда" + end)
+
     def test_enter_with_suggestions(self):
         with self.session() as page:
             open_module(page, COMMON)
@@ -72,6 +100,11 @@ class Indents(Browser):
             expect(popup).to_have_count(0)
             page.keyboard.press("Enter")
             self.assertEqual(page.evaluate(TEXT), condition + "\n    ")
+            self.draft(page, "Если Истина ")
+            page.keyboard.type("Тогда")
+            expect(popup.locator(".monaco-list-row.focused .label-name")).to_have_text("Тогда")
+            page.keyboard.press("Enter")
+            self.assertEqual(page.evaluate(TEXT), "Если Истина Тогда\n  ")
             self.draft(page, "  Пока А ")
             page.keyboard.type("Цикл")
             page.keyboard.press("Control+Space")

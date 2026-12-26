@@ -42,9 +42,9 @@ def has_call(expression):
         dot or name.casefold() not in OPERATORS | HARMLESS for dot, name in CALL.findall(code))
 
 
-def require_consent(expression, body):
+def require_consent(expression, body, *, stored=False):
     if has_call(expression) and body.get("confirm") is not True:
-        raise ValueError(CONSENT)
+        raise ValueError(f"{CONSENT}\n{expression}" if stored else CONSENT)
 
 
 def cut(text, size):
@@ -138,7 +138,8 @@ def state(workspace, session, known=(), targets=False):
     for uid, stop in paused:
         target = found.get(uid, {})
         row = dict(stopId=stop["id"], target=target.get("kind", ""), user=target.get("user", ""),
-                   **place(workspace, session, stop["frames"], 0), depth=len(stop["frames"]))
+                   number=target.get("number", ""), depth=len(stop["frames"]),
+                   **place(workspace, session, stop["frames"], 0))
         if stop["error"]:
             row["error"] = cut(stop["error"], BRIEF)
         stops.append(row)
@@ -300,6 +301,8 @@ def points(workspace, body):
             if "condition" in change:
                 change["condition"] = change["condition"].strip()
                 require_consent(change["condition"], body)
+            elif change.get("enabled") is True and found and not found[0]["enabled"]:
+                require_consent(found[0]["condition"], body, stored=True)
             if not found:
                 change = dict(dict(path=path, condition="", enabled=True), **change)
             changes = [dict(change, id=found[0]["id"] if found else str(uuid4()), line=line, code=code)]
@@ -343,7 +346,7 @@ def send(workspace, session, ids):
         try:
             session.command(dict(op="points", agent=True, session=session.http.uid, version=session.version, points=rows))
         except ValueError as exc:
-            warning = f"Изменение сохранено, но 1С его не получила: {cut(str(exc), BRIEF)}"
+            warning = f"Изменение сохранено, но 1С его не получила. IDE повторит отправку. {cut(str(exc), BRIEF)}"
     return warning
 
 

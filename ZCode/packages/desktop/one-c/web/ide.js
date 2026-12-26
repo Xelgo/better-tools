@@ -347,6 +347,7 @@ function closeOwners(owners, next, reopening = false){
   }
   for(const t of closed){
     clearTimeout(t.parseTimer);
+    clearTimeout(t.previewTimer);
     cancelAnimationFrame(t.frame);
     t.dcsFrame?.remove();
     t.model?.dispose();
@@ -672,7 +673,7 @@ function locateActive() {
 }
 $("locate").onclick = locateActive;
 window.addEventListener("beforeunload", (e) => {
-  if ($("replaceProgress") || projects.busy() || supportEditor.dirty() || tabs.some((t) => t.dirty || t.saving)) {
+  if ($("replaceProgress") || projects.busy() || supportEditor.dirty() || treeProperties.dirty() || tabs.some((t) => t.dirty || t.saving)) {
     e.preventDefault();
     e.returnValue = false;
   }

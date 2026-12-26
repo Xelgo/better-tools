@@ -203,12 +203,12 @@ export async function showOneCWindow(root?: OneCWorkspace["root"], refreshMenu?:
     });
   });
   win.webContents.on("will-prevent-unload", (event) => {
+    const save = debugMenuText("keys", "save", 40) ?? (process.platform === "darwin" ? "⌘S" : "Ctrl+S");
     const choice = dialog.showMessageBoxSync(win, {
       type: "warning",
       title: workspaceBrand.name,
       message: "Остались несохранённые изменения",
-      detail:
-        "Чтобы сохранить правки, вернитесь в редактор и нажмите Ctrl+S в изменённых вкладках.",
+      detail: `Вернитесь в редактор и нажмите ${save || '"Сохранить"'} в каждом окне и на каждой вкладке с изменениями.`,
       buttons: ["Вернуться в редактор", "Отбросить изменения"],
       defaultId: 0,
       cancelId: 0,

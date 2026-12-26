@@ -89,7 +89,7 @@ window.subscriptions = (() => {
         });
       const search = $("eventSearch"), list = $("moduleEventList");
       const summary = () => $("eventSignature").textContent = "Выбрано источников — " + checked.size +
-        ". Удерживайте Ctrl для выбора нескольких строк.";
+        ". Удерживайте " + ideSettings.modifier + " для выбора нескольких строк.";
       search.oninput = () => {
         const query = search.value.trim().toLowerCase();
         const fragment = document.createDocumentFragment();

@@ -1,21 +1,16 @@
 """Snapshots of Designer members for a single running editor."""
-import hmac
-import json
-import secrets
-from functools import lru_cache
-from xml.etree.ElementTree import ParseError
 from xml.sax.saxutils import escape
 from uuid import uuid5
 
+import clipboard_data
 from data_types import GROUPS, adopted_types, description, read_types
-from metadata import PREDEFINED, indexed, object_path, type_summary, validate_name, xml
+from metadata import indexed, object_path, type_summary, validate_name, xml
 from properties import _LABELS, _STANDARD_NAMES, _spans
-from standard_attributes import DEFAULTS, defaults
+from standard_attributes import DEFAULTS
 from xml_schema import REGISTERS, SECTIONS, initial_xml
 
 _OWNERS = SECTIONS | REGISTERS | {"Enum"}
 _FIELDS = {"Attribute", "Dimension", "Resource"}
-_KEY = secrets.token_bytes(32)
 
 
 def check_owner(dump, rel, owner):
@@ -76,24 +71,16 @@ def copy_members(dump, rel, raw, refs):
         record["owner"] = owner.tag + "." + owner.findtext("Properties/Name")
         record["table"] = tables.get(ref)
         # Bind the complete snapshot to this server, including non-editable property XML.
-        payload = json.dumps(record, ensure_ascii=False)
-        signature = _signature(payload)
-        items.append(dict(kind=record["kind"], paste=signature + payload))
+        items.append(dict(kind=record["kind"], paste=clipboard_data.pack("member", record)))
     if errors:
         raise ValueError("Не удалось прочитать типы полей. Снимите с них выделение: " + ", ".join(errors))
     return dict(items=items, text="\n".join(lines))
 
 
-def _signature(payload):
-    return hmac.digest(_KEY, payload.encode(), "sha256").hex()
-
-
 def unpack(spec, owner):
-    value = spec["paste"]
-    if (set(spec) != {"paste", "kind", "parent", "token"} or not spec["token"] or not isinstance(value, str)
-            or not hmac.compare_digest(value[:64].encode(), _signature(value[64:]).encode())):
+    if set(spec) != {"paste", "kind", "parent", "token"} or not spec["token"]:
         raise ValueError("Данные буфера изменились. Скопируйте элементы заново.")
-    source = json.loads(value[64:])
+    source = clipboard_data.unpack("member", spec["paste"])
     if source["kind"] != spec["kind"] and not (
             source["kind"] == "Attribute" and owner.tag in REGISTERS and spec["kind"] in ("Dimension", "Resource")):
         raise ValueError("В эту группу нельзя вставить выбранный элемент")
@@ -183,35 +170,7 @@ def resolve_links(raw, dump, cfg, owner, pastes, cleared):
     target = owner.tag + "." + owner.findtext("Properties/Name")
     resets, paths = {}, {}
 
-    @lru_cache(maxsize=None)
-    def children(key):
-        kind, name = key.split(".")
-        if key == target:
-            obj = owner
-        elif not any(e.tag == kind and e.text == name for e in cfg.findall("ChildObjects/*")):
-            return set()
-        else:
-            obj = xml(dump.path(object_path(kind, name)))[0]
-        found = set()
-
-        def collect(parent, prefix):
-            for attr in defaults(parent):
-                found.add(prefix + "StandardAttribute." + attr)
-            for child in parent.findall("ChildObjects/*"):
-                label = child.findtext("Properties/Name") or child.text
-                if label:
-                    path = prefix + child.tag + "." + label
-                    found.add(path)
-                    if child.tag == "TabularSection":
-                        collect(child, path + ".")
-
-        collect(obj, "")
-        return found
-
-    @lru_cache(maxsize=None)
-    def predefined(kind, name):
-        path = object_path(kind, name)[:-4] + "/Ext/Predefined.xml"
-        return {e.text for e in xml(dump.path(path)).findall(".//Item/Name")}
+    exists = clipboard_data.link_checker(dump, cfg, owner)
 
     def resolve(value, source, table):
         parts = value.split(".")
@@ -223,14 +182,8 @@ def resolve_links(raw, dump, cfg, owner, pastes, cleared):
             old = source["name"] if source["kind"] == "TabularSection" else source["table"]
             if old and parts[2:4] == ["TabularSection", old]:
                 tail = (f"TabularSection.{table}." if table else "") + ".".join(parts[4:])
-        kind, name = key.split(".")
-        if not tail:
-            return key if any(e.tag == kind and e.text == name for e in cfg.findall("ChildObjects/*")) else None
-        if tail in children(key):
-            return key + "." + tail
-        tag, _, item = tail.partition(".")
-        if kind in PREDEFINED and tag in ("PredefinedItem", "Predefined", "PredefinedData") and item in predefined(kind, name):
-            return key + "." + tail
+        result = key + "." + tail if tail else key
+        return result if exists(result) else None
 
     def check(field, ref, source, table, token):
         label = (table + "." if table else "") + field.findtext("Properties/Name")
@@ -243,10 +196,7 @@ def resolve_links(raw, dump, cfg, owner, pastes, cleared):
                     value = (node.text or "").strip()
                     if not value:
                         continue
-                    try:
-                        result = resolve(value, source, table)
-                    except (OSError, ValueError, ParseError):
-                        result = None
+                    result = resolve(value, source, table)
                     if result is None:
                         resets[key] = '<FillValue xsi:nil="true"/>' if prop.tag == "FillValue" else f"<{prop.tag}/>"
                         break

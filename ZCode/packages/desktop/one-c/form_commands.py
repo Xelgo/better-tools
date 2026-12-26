@@ -1,10 +1,12 @@
 """Bindings in managed form XML and its own client module."""
 import re
+from codecs import BOM_UTF8
 from pathlib import Path
 from xml.sax.saxutils import escape
 
 from creation import owner_chain, validate_name
 from metadata import xml
+from module_methods import Module, insertion
 from properties import _spans
 from form_events import CALL_TYPES, available, target as event_target, describe_events
 from extension_forms import borrowed_items, original
@@ -107,7 +109,20 @@ def handler_source(source, name, create, context, args, generation=None, *, empt
     block = nl.join(["&" + context, f"Процедура {name}({args})", "\t" + call, "КонецПроцедуры", ""])
     if helper:
         block += nl.join(["", "&" + helper_context, f"Процедура {helper}()", "\t", "КонецПроцедуры", ""])
-    return (source or b"\xef\xbb\xbf") + ((nl * 2 if text else "") + block).encode()
+    try:
+        parsed = Module(text)
+        pos = insertion(parsed, None, None) if parsed.body else len(text)
+    except ValueError:
+        # Keep appending when the module has no reliable method boundaries.
+        pos = len(text)
+    if pos:
+        block = nl * 2 + block
+    if text.startswith(nl * 2, pos):
+        block = block.removesuffix(nl)
+    elif text and not pos:
+        block += nl
+    bom = BOM_UTF8 if not source or source.startswith(BOM_UTF8) else b""
+    return bom + (text[:pos] + block + text[pos:]).encode()
 
 
 def event_slot(root, item, event, handler, call_type):
