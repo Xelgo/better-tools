@@ -263,8 +263,9 @@ class JointStops(Debugger):
         first = TARGET.replace("Server", kind)
         self.other = OTHER.replace("Server", "ManagedClient").replace(">7<", ">8<")
         self.fake.targets = [first, self.other]
-        self.post("/api/debug", op="configure", session=self.session1c.http.uid,
-                  settings=dict(types=["ManagedClient", "JobFileMode"]))
+        result = self.post("/api/debug", op="configure", session=self.session1c.http.uid,
+                           settings=dict(types=["ManagedClient", "JobFileMode"], users=[], errors=False, filters=[]))
+        self.assertEqual(result["error"], "")
         self.fake.stop(6 if kind == "JobFileMode" else 96, target=first)
         self.fake.stop(96 if bp else 9, target=self.other, bp=bp, suspended=suspended, error=error)
         self.wait(lambda: len(self.session1c.stops), 2)
