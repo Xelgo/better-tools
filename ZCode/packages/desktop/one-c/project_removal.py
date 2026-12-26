@@ -3,8 +3,9 @@
 import os
 from pathlib import Path
 import stat
+from xml.etree import ElementTree as ET
 
-from sources import METADATA_DIRS, identify, linked
+from sources import METADATA_DIRS, external_descriptor, identify, linked
 from storage import load_registry
 
 
@@ -56,6 +57,14 @@ def source_paths(project, workspace):
     else:
         if not (path / "Configuration.xml").is_file():
             raise ValueError("Не найден каталог выгрузки конфигурации")
+        # 同名外部处理或报表也使用此目录中的模块和表单。
+        try:
+            external_descriptor(path.with_name(path.name + ".xml"))
+        except (ValueError, ET.ParseError, LookupError):
+            pass
+        else:
+            raise ValueError("В этой папке есть файлы внешней обработки или отчёта. "
+                             "Удалите проект только из рабочей области.")
         entries = list(path.iterdir())
         targets = [p for p in entries if (p.is_dir() and p.name.lower() in METADATA_DIRS)
                    or (p.is_file() and p.name.lower() in ("configuration.xml", "configdumpinfo.xml"))]
@@ -78,8 +87,13 @@ def removal_targets(state, project, registry):
             raise ValueError("Нельзя удалять исходники по ссылке")
         targets.append((target, target.lstat(), target == root))
     # 注册后，同一路径下的项目可能已被替换。
-    if project.get("sourceUuid") and project["sourceUuid"] != identify(root.parent, root)["uuid"]:
-        raise ValueError("UUID проекта изменился. Удалите проект только из рабочей области.")
+    if project.get("sourceUuid"):
+        try:
+            current = identify(root.parent, root)["uuid"]
+        except ET.ParseError:
+            raise ValueError("Не удалось прочитать UUID проекта. Удалите проект только из рабочей области.") from None
+        if project["sourceUuid"] != current:
+            raise ValueError("UUID проекта изменился. Удалите проект только из рабочей области.")
     return targets
 
 

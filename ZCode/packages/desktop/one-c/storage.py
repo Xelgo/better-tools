@@ -269,6 +269,10 @@ def publish_base(source, target):
         if exc.errno not in (errno.EPERM, errno.EACCES, errno.ENOTSUP, errno.ENOSYS, errno.EXDEV, errno.EINVAL):
             raise
     # Some volumes do not support hard links. Never open an existing base for writing.
+    copy_exclusive(source, target)
+
+
+def copy_exclusive(source, target):
     with source.open("rb") as data:
         created = None
         try:
@@ -294,6 +298,29 @@ def replace_file(source, target):
         os.replace(stage, target)
     finally:
         stage.unlink(missing_ok=True)
+
+
+def restore_files(removed, backup, error, *, recursive=False):
+    # 逐项恢复，保留备份。直接排他创建，避免临时文件被占用时留下硬链接。
+    failed = False
+    for path, saved in removed:
+        try:
+            checked(path)
+            if checked(saved).is_dir():
+                path.mkdir(exist_ok=True)
+                if recursive:
+                    removed.extend((path / child.name, child) for child in saved.iterdir())
+            else:
+                copy_exclusive(saved, path)
+                shutil.copystat(saved, path)
+        except (OSError, ValueError):
+            failed = True
+    if failed:
+        message = f"Не все файлы удалось вернуть. Копия сохранена в {backup}"
+        if isinstance(error, OSError) and error.strerror:
+            error.strerror += "\n" + message
+        else:
+            error.args = (f"{error}\n{message}",)
 
 
 def move_verified(source, target, *, on_verified=None):
@@ -343,17 +370,9 @@ def move_verified(source, target, *, on_verified=None):
             else:
                 checked(path).rmdir()
             removed.append(path)
-    except BaseException:
+    except BaseException as error:
         # 文件占用可能中断删除。先恢复父目录，不覆盖期间新建的文件。
-        for path in reversed(removed):
-            if checked(path).exists():
-                continue
-            if path in files:
-                saved = checked(target / path.relative_to(source))
-                publish_base(saved, path)
-                shutil.copystat(saved, path)
-            else:
-                path.mkdir()
+        restore_files([(p, target / p.relative_to(source)) for p in reversed(removed)], target, error)
         raise
 
 

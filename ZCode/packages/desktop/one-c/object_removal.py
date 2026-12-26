@@ -12,7 +12,7 @@ from attribute_removal import Target, _FOLD
 from metadata import xml, object_path, LABELS
 from properties import _spans
 from sources import linked
-from storage import MAX_DIFF_BYTES, TEXT_SOURCES, checked, move_verified, project_data, remember_source
+from storage import MAX_DIFF_BYTES, TEXT_SOURCES, checked, move_verified, project_data, remember_source, restore_files
 
 
 def asset_digest(folder, *, remember_root=None):
@@ -208,10 +208,9 @@ def archive(dump, body, commit, conflict, release):
                 move_verified(source, saved)
                 moved.append((source, saved))
         commit(dump, target.rel, target.cfg, target.raw, updated, data, "Конфигурация изменилась. Повторите проверку.")
-    except BaseException:
-        for source, saved in reversed(moved):
-            if not source.exists():
-                move_verified(saved, source)
+    except BaseException as error:
+        # 配置写入失败后，目录中有文件被占用也要恢复对象描述。
+        restore_files(moved, backup, error, recursive=True)
         raise
     return dict(removed=target.fqn, backup=str(backup),
                 revision=sha256(updated).hexdigest())
