@@ -5,6 +5,7 @@ from copy import deepcopy
 import hashlib
 import templates
 import tree_edits
+import member_clipboard
 import managed_forms
 import attribute_removal
 import filter_criterion
@@ -134,7 +135,7 @@ TYPED = set(
 )
 
 
-def internal(kind, name, table=False):
+def internal(kind, name, table=False, *, seed=None):
     parts = [f"<xr:ThisNode>{uuid4()}</xr:ThisNode>"] if kind == "ExchangePlan" and not table else []
     if kind in NESTED_TYPES and not table:
         kind, categories = NESTED_TYPES[kind]
@@ -151,9 +152,11 @@ def internal(kind, name, table=False):
             prefix = "ExternalDataSourceCubeDimensionsTablesManager"
         if role == "Recalcs":
             prefix = "RecalculationsManager"
+        type_id = uuid5(seed, role + ".TypeId") if seed else uuid4()
+        value_id = uuid5(seed, role + ".ValueId") if seed else uuid4()
         parts.append(
             f'<xr:GeneratedType name="{prefix}.{name}" category="{role}">'
-            f"<xr:TypeId>{uuid4()}</xr:TypeId><xr:ValueId>{uuid4()}</xr:ValueId></xr:GeneratedType>"
+            f"<xr:TypeId>{type_id}</xr:TypeId><xr:ValueId>{value_id}</xr:ValueId></xr:GeneratedType>"
         )
     return "<InternalInfo>" + "".join(parts) + "</InternalInfo>" if parts else ""
 
@@ -672,15 +675,23 @@ def patch_type_state(raw, root, ref, mode, updates):
 
 def attribute_order(raw, draft):
     # 预览和属性修改使用位置 ID。最后才按 1С 的顺序把新增属性移到表格部分和表单前。
-    if not any(isinstance(item, dict) and item.get("kind") == "Attribute" and item.get("parent") == "0.0"
-               for item in draft.get("add", [])):
+    additions = [a for a in draft.get("add", []) if isinstance(a, dict) and a.get("parent") == "0.0"]
+    pasted = any("paste" in a for a in additions)
+    if not pasted and not any(a.get("kind") == "Attribute" for a in additions):
         return raw
     owner = xml(raw)[0]
-    if owner.tag not in SECTIONS:
+    if pasted:
+        from extension_borrow import sort_key
+        def rank(pair):
+            return sort_key(owner.tag, pair[0].tag)
+    elif owner.tag in SECTIONS:
+        def rank(pair):
+            return pair[0].tag != "Attribute"
+    else:
         return raw
     children = list(indexed(owner, "0.0", "ChildObjects"))
     slots = [ref for _, ref in children]
-    ordered = [ref for _, ref in sorted(children, key=lambda pair: pair[0].tag != "Attribute")]
+    ordered = [ref for _, ref in sorted(children, key=rank)]
     moves = {src: dst for src, dst in zip(ordered, slots) if src != dst}
     if not moves:
         return raw
@@ -742,7 +753,10 @@ def project_fields(dump, raw, draft, data, mode, rel):
         if parent is None or ref not in writable or kind not in EMBEDDED.get(parent.tag, []):
             raise ValueError("Нельзя добавить такое поле в выбранный объект")
         children, base = container(parent, ref)
-        name = validate_name(spec.get("name"))
+        pasted = None
+        if "paste" in spec:
+            member_clipboard.check_owner(dump, rel, owner)
+            pasted = member_clipboard.unpack(spec, owner)
         reserved = {"ссылка", "пометкаудаления", "версияданных"} if parent.tag in SECTIONS else set()
         if parent.tag == "TabularSection":
             reserved.add("номерстроки")
@@ -754,6 +768,11 @@ def project_fields(dump, raw, draft, data, mode, rel):
             reserved.update(
                 ("код", "наименование", "родитель", "владелец", "этогруппа", "предопределенный")
             )
+        if pasted:
+            reserved.update(member_clipboard.base_names(dump, rel, owner, parent))
+            name = member_clipboard.free_name(pasted["name"], children, reserved)
+        else:
+            name = validate_name(spec.get("name"))
         if name.casefold() in reserved or any(
             e.findtext("Properties/Name", "").casefold() == name.casefold() for e in children
         ):
@@ -762,7 +781,10 @@ def project_fields(dump, raw, draft, data, mode, rel):
         token = spec.get("token")
         uid = uuid5(NAMESPACE_OID, f"{owner.get('uuid')}:{base}:{kind}:{name}:{token}") if token else None
         copying = "copyFrom" in spec
-        if copying:
+        if pasted:
+            content = member_clipboard.render(pasted, kind, name, uid, owner, cfg, root.get("version", "2.20"),
+                                              parent.tag == "TabularSection", internal)
+        elif copying:
             source = next((e for e in children if e.tag == kind and
                            e.findtext("Properties/Name") == spec["copyFrom"]), None)
             if source is None or not uid:

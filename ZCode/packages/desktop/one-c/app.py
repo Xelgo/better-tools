@@ -31,6 +31,7 @@ import scheduled_jobs
 import xdto
 import rights
 import creation
+import member_clipboard
 import xml_conversion
 import managed_forms
 import form_commands
@@ -546,10 +547,17 @@ def save(dump, body, preview=False):
     raw = path.read_bytes()
     data=dump.support
     mode,_=dump.permission(rel,raw,data)
-    if not mode:
-        raise ValueError(data.error or 'Объект не редактируется по правилам поддержки')
     if body.get('revision') != revision(raw):
         raise Conflict(conflict)
+    if preview and "copyMembers" in body:
+        creation.owner_chain(dump, rel)
+        if body.get("structure"):
+            raw = creation.project(dump, raw, body["structure"], data, mode, rel)
+        if body.get("changes"):
+            raw = attribute_removal.checked_patch(raw, body["changes"], {}, data, mode)
+        return member_clipboard.copy_members(dump, rel, raw, body["copyMembers"])
+    if not mode:
+        raise ValueError(data.error or 'Объект не редактируется по правилам поддержки')
     if 'bindCommand' in body:
         if preview or set(body) - {"path", "revision", "bindCommand"}:
             raise ValueError("Сначала сохраните форму")

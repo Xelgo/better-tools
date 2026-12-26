@@ -120,8 +120,9 @@ window.metadataTools = (() => {
     if (editing) {
       for (const p of editing.props) if (p.group === "Тип данных") delete changes[p.id];
     }
-    const selected = added
-      ? doc.nodes.find((n) => n.parent === added.parent && n.kind === added.kind && n.name === added.name)
+    const selected = added?.paste
+      ? doc.nodes.findLast(n => n.parent === added.parent && n.kind === added.kind)
+      : added ? doc.nodes.find((n) => n.parent === added.parent && n.kind === added.kind && n.name === added.name)
       : editing;
     const after = {
       structure,
@@ -578,6 +579,9 @@ window.metadataTools = (() => {
     addFormColumn: (t, parent) => open(t, "Attribute", null, null, null, parent),
     additions,
     created,
+    paste(t, items) {
+      return preview(t, {...t.structure, add:[...(t.structure?.add || []), ...items]}, items.at(-1));
+    },
     duplicate(t, spec) {
       return preview(t, {...t.structure, add:[...(t.structure?.add || []),spec]}, spec);
     },

@@ -17,6 +17,7 @@ window.installTreeActions = function installTreeActions() {
     if (n.project) return projects.menu(n,e);
     if (n.kind === "group" && !metadataTools.canCreate(n) && !metadataTools.additions(n).length) return;
     const request = ++treeRequest;
+    if (!memberClipboard.picked(n)) memberClipboard.pick(e,n);
     selected = n;
     try {
       if (n.kind!=="Configuration" && (branch(n) || ["CommonModule", "CommonForm"].includes(n.kind)) && !n.children) await expand(n);
@@ -78,11 +79,12 @@ window.installTreeActions = function installTreeActions() {
     const row = e.target.closest(".row");
     if (row && e.target.closest(".removeProject")) return projects.detach(rows[+row.dataset.i].n);
     if (row)
-      choose(rows[+row.dataset.i].n, !!e.target.closest(".arrow"), !!e.target.closest(".source"));
+      choose(memberClipboard.pick(e, rows[+row.dataset.i].n), !!e.target.closest(".arrow"), !!e.target.closest(".source"));
   };
   tree.onkeydown = (e) => {
     if (!rows.length || e.target.closest("button")) return;
     const current = treeSelection();
+    if (memberClipboard.key(e,current)) return;
     const focusIndex = Math.max(
       0,
       rows.findIndex((r) => r.n === current),
@@ -204,6 +206,8 @@ function treeMenu(n) {
   const layout = isForm(n) && n.children?.find(c => c.kind === "xml" && isInlineModule(c));
   if (code && projects.borrowTargets(code).length)
     action("Добавить модуль в расширение", "file-plus", () => projects.borrow(code));
+  for (const [label,glyph,run,disabled] of memberClipboard.actions(n))
+    action(label, glyph, run, null, disabled);
   if (classic) action("Скопировать", "copy-plus", () => treeOperations.copy(n, owner), "treeCopy",
     !(file ? configuration : table ? owner : n.parent.parent).support || n.extensionOrigin === "borrowed");
   const remove = attributeRemoval.formAction(n);
