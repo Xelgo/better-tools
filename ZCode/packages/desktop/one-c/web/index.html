@@ -647,8 +647,10 @@
                 <input id="gitSearch" type="search" placeholder="Сообщение или хеш" aria-label="Сообщение или хеш">
                 <input id="gitAuthor" type="search" list="gitAuthors" placeholder="Автор" aria-label="Автор">
                 <datalist id="gitAuthors"></datalist>
-                <label>с <input id="gitSince" type="date" aria-label="С даты"></label>
-                <label>по <input id="gitUntil" type="date" aria-label="По дату"></label>
+                <label>с <input id="gitSinceText" placeholder="дд.мм.гггг" size="10" maxlength="10" aria-label="С даты"></label>
+                <input id="gitSince" type="date" aria-label="Выбрать начальную дату">
+                <label>по <input id="gitUntilText" placeholder="дд.мм.гггг" size="10" maxlength="10" aria-label="По дату"></label>
+                <input id="gitUntil" type="date" aria-label="Выбрать конечную дату">
                 <input id="gitHistoryPath" type="search" placeholder="Путь в репозитории" aria-label="Путь в репозитории">
                 <span id="gitChips"></span>
                 <button id="gitResetFilter" hidden>Сбросить отбор</button>
@@ -1203,7 +1205,7 @@
           <dl id="formatReference"></dl>
           <p>В полях ввода платформа игнорирует ЧН и ДП. Для ДЛФ подходят Д, В и ДВ. В ДФ используйте числовые месяцы и дни.</p>
           <p>Пример использует региональные данные браузера. Язык по умолчанию — русский. Настройки базы могут отличаться.</p>
-          <p>Ctrl+Enter применяет строку в черновике. Esc закрывает окно без изменений.</p>
+          <p><span id="formatApplyKey">Ctrl+Enter</span> применяет строку в черновике. Esc закрывает окно без изменений.</p>
         </div>
       </dialog>
     </dialog>
@@ -1411,6 +1413,8 @@
     <script src="formElementKinds.js"></script>
     <script src="formList.js"></script>
     <script src="formElements.js"></script>
+    <script src="clipboardData.js"></script>
+    <script src="formClipboard.js"></script>
     <script src="formRemoval.js"></script>
     <script src="formPanels.js"></script>
     <script src="objectEditor.js"></script>

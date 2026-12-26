@@ -29,14 +29,7 @@ window.memberClipboard = (() => {
     return n;
   }
 
-  let writing;
-  async function copy(n, owner) {
-    writing = write(n,owner);
-    try { await writing; }
-    finally { writing = null; }
-  }
-
-  async function write(n, owner) {
+  async function snapshot(n, owner) {
     const list = [];
     walkTree(owner.children || [], item => {
       if (picked(n) ? multi.has(item) : item === n) list.push(item);
@@ -54,20 +47,11 @@ window.memberClipboard = (() => {
     const {text, items} = await metadataTools.post("preview", {
       path, revision:t?.revision || doc.revision, structure:t?.structure, changes:t?.changes, copyMembers:refs,
     });
-    await navigator.clipboard.write([new ClipboardItem({
-      "text/plain": new Blob([text], {type:"text/plain"}),
-      [mime]: new Blob([JSON.stringify(items)], {type:mime.slice(4)}),
-    })]);
-    status("Скопировано элементов — " + items.length);
+    return {text, data:items, count:items.length};
   }
 
   async function read() {
-    if (writing) await writing;
-    const data = (await navigator.clipboard.read()).find(item => item.types.includes(mime));
-    if (!data) throw Error("Скопируйте реквизит, табличную часть или значение в IDE.");
-    const blob = await data.getType(mime);
-    if (blob.size > 32 * 1024 * 1024) throw Error("В буфере больше 32 МБ.");
-    const items = JSON.parse(await blob.text());
+    const items = await ideClipboard.read(mime, "Скопируйте реквизит, табличную часть или значение в IDE.");
     if (!Array.isArray(items) || !items.length ||
         items.some(item => !kinds.includes(item?.kind) || typeof item.paste !== "string"))
       throw Error("Скопируйте элементы заново.");
@@ -107,9 +91,8 @@ window.memberClipboard = (() => {
         !(member(n) || n === owner || n.kind === "group" && kinds.includes(n.type))) return [];
     const locked = !owner.support || pathOf(n.parent).some(p => p.kind === "TabularSection" && !p.support);
     const items = [];
-    const mod = /Mac/.test(navigator.platform) ? "Cmd+" : "Ctrl+";
-    if (member(n)) items.push(["Копировать","copy",() => copy(n,owner),false,mod+"C"]);
-    items.push(["Вставить","clipboard-paste",() => paste(n,owner,tab),locked,mod+"V"]);
+    if (member(n)) items.push(["Копировать","copy",() => ideClipboard.copy(mime, snapshot(n,owner)),false,ideSettings.commandKey("Ctrl+C")]);
+    items.push(["Вставить","clipboard-paste",() => paste(n,owner,tab),locked,ideSettings.commandKey("Ctrl+V")]);
     return items;
   }
 

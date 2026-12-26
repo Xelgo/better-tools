@@ -125,7 +125,7 @@ class TabSigns(Browser):
             expect(recent.last.locator(".baseFormMark")).to_be_visible()
             expect(recent.last.locator(".tabExtension")).to_be_visible()
 
-    def test_form_waits_for_branch_without_resizing(self):
+    def test_form_icon_before_loading_its_branch(self):
         with self.session() as page:
             page.evaluate("path => openReference(path)", FORM_PATH + ".xml")
             open_module(page, COMMON)
@@ -134,7 +134,8 @@ class TabSigns(Browser):
             page.reload()
             wait_for_ide(page)
             tab = page.locator("#tabs .tab").filter(has_text=FORM)
-            expect(tab.locator(".tabSigns:empty")).to_have_count(1)
+            expect(tab.locator(".tabType.Form use")).to_have_attribute("href", "vendor/lucide-static/sprite.svg#panel-top")
+            expect(tab.locator(".supportIcon")).to_have_count(0)
             width = tab.locator("span").bounding_box()["width"]
             doc = f"Documents/{DOCUMENT}.xml"
             self.assertNotIn(doc, paths)
@@ -143,6 +144,32 @@ class TabSigns(Browser):
             self.assertEqual(tab.locator("span").bounding_box()["width"], width)
             self.assertEqual(paths.count(doc), 1)
             self.assertFalse(any(FORM in path for path in paths))
+
+    def test_restored_borrowed_form_waits_for_origin(self):
+        addon = self.folder / "addon"
+        adopted = "<ObjectBelonging>Adopted</ObjectBelonging>"
+        write(addon, "Configuration.xml", descriptor("Configuration", "Правки", f"<Document>{DOCUMENT}</Document>",
+              "<ConfigurationExtensionPurpose>Patch</ConfigurationExtensionPurpose>"))
+        doc = f"Documents/{DOCUMENT}.xml"
+        write(addon, doc, descriptor("Document", DOCUMENT, f"<Form>{FORM}</Form>", adopted))
+        write(addon, FORM_PATH + ".xml", descriptor("Form", FORM, properties=adopted))
+        write(addon, FORM_PATH + "/Ext/Form.xml", '<Form version="2.20"><ChildItems/></Form>')
+        with self.session() as page:
+            prefix = connect(page, addon, "extension", "Правки")
+            page.evaluate("path => openReference(path)", prefix + FORM_PATH + ".xml")
+            open_module(page, COMMON)
+            page.evaluate("flushTabs()")
+            page.reload()
+            wait_for_ide(page)
+            tab = page.locator("#tabs .tab").filter(has_text=FORM)
+            expect(tab.locator(".Form + .tabExtension")).to_be_visible()
+            for attr in ("title", "aria-label"):
+                self.assertNotIn("Свой объект расширения", tab.get_attribute(attr))
+                self.assertNotIn("Заимствовано", tab.get_attribute(attr))
+            page.evaluate("async path => { await expand(await resolveFileNode(path)); }", prefix + doc)
+            expect(tab.locator(".baseFormMark")).to_be_visible()
+            for attr in ("title", "aria-label"):
+                self.assertIn("Заимствовано из основной конфигурации", tab.get_attribute(attr))
 
     def test_command_template_and_external_objects(self):
         write(self.root, "Configuration.xml", descriptor("Configuration", "Пример",
@@ -161,12 +188,19 @@ class TabSigns(Browser):
             expect(tab.locator(".CommonTemplate + .rule2")).to_be_visible()
             for kind, name in (("ExternalDataProcessor", "Загрузка"), ("ExternalReport", "Остатки")):
                 root = self.folder / name
-                write(root, name + ".xml", descriptor(kind, name))
+                write(root, name + ".xml", descriptor(kind, name, "<Form>Карточка</Form>"))
+                form = name + "/Forms/Карточка"
+                write(root, form + ".xml", descriptor("Form", "Карточка"))
+                write(root, form + "/Ext/Form.xml", '<Form version="2.20"><ChildItems/></Form>')
                 module = name + "/Ext/ObjectModule.bsl"
                 write(root, module, "// Текст")
-                open_module(page, connect(page, root, "external", name) + module)
+                prefix = connect(page, root, "external", name)
+                open_module(page, prefix + module)
                 expect(tab.locator("." + kind)).to_be_visible()
                 expect(tab.locator(".supportIcon, .tabExtension")).to_have_count(0)
+                page.evaluate("path => openReference(path)", prefix + form + ".xml")
+                expect(tab.locator(".tabSigns .Form")).to_be_visible()
+                expect(tab.locator(".tabSigns")).to_have_css("width", "16px")
             expect(page.locator("#gitDiffTab .supportIcon, #gitDiffTab .tabExtension")).to_have_count(0)
 
     def test_long_name(self):

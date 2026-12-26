@@ -23,7 +23,15 @@ body.dark {
 }
 #gitFilters input[type="date"] {
   flex: none;
+  width: 28px;
+  padding: 4px;
   color-scheme: light;
+}
+#gitFilters input::-webkit-datetime-edit {
+  display: none;
+}
+#gitFilters input:invalid {
+  border-color: var(--dirty);
 }
 .dark #gitFilters input[type="date"] {
   color-scheme: dark;

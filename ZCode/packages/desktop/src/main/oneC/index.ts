@@ -22,10 +22,12 @@ export function prepareLanguage(folder?: string) {
   language = savedLanguage(folder, app.getPreferredSystemLanguages()[0] ?? "");
 }
 
-export function t(text: string): string {
-  if (language !== "en") return text;
-  words ??= JSON.parse(readFileSync(join(app.getAppPath(), "one-c", "locale", "en.json"), "utf8"));
-  return words?.[text] ?? text;
+export function t(text: string, values?: Record<string, string>): string {
+  if (language === "en") {
+    words ??= JSON.parse(readFileSync(join(app.getAppPath(), "one-c", "locale", "en.json"), "utf8"));
+    text = words?.[text] ?? text;
+  }
+  return values ? text.replace(/\{(\w+)\}/g, (_, name) => values[name]) : text;
 }
 
 let current: BrowserWindow | undefined;
@@ -228,12 +230,12 @@ export async function showOneCWindow(root?: OneCWorkspace["root"], refreshMenu?:
     });
   });
   win.webContents.on("will-prevent-unload", (event) => {
+    const save = debugMenuText("keys", "save", 40) ?? (process.platform === "darwin" ? "⌘S" : "Ctrl+S");
     const choice = dialog.showMessageBoxSync(win, {
       type: "warning",
       title: workspaceBrand.name,
       message: t("Остались несохранённые изменения"),
-      detail:
-        t("Чтобы сохранить правки, вернитесь в редактор и нажмите Ctrl+S в изменённых вкладках."),
+      detail: t("Вернитесь в редактор и нажмите {key} на каждой изменённой вкладке.", { key: save || t('"Сохранить"') }),
       buttons: [t("Вернуться в редактор"), t("Отбросить изменения")],
       defaultId: 0,
       cancelId: 0,

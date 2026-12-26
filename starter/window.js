@@ -8,6 +8,11 @@ function t(key, values) {
 const $ = (selector) => document.querySelector(selector);
 const list = $("#list");
 const search = $("#search");
+if (/Mac/.test(navigator.platform)) {
+  $("#folder").title = t("Открыть папку в Finder");
+  search.title = t("Поиск по имени или пути (⌘F)");
+  $("#create").title = t("Создать рабочую область (⌘N)");
+}
 const edit = $("#edit");
 const deletion = $("#deletion");
 const deleteFolder = $("#deleteFolder");

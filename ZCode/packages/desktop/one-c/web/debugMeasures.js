@@ -17,7 +17,7 @@ window.createDebugMeasures = ({ body, request, navigate, label, serverTypes, emp
       row.tabIndex = id === cursor ? 0 : -1;
     }
     $("dbgCompare").disabled = selected.size !== 2;
-    $("dbgChosen").textContent = selected.size ? "Выбрано " + selected.size : "Ctrl или Shift для выбора";
+    $("dbgChosen").textContent = selected.size ? "Выбрано " + selected.size : ideSettings.modifier + " или Shift для выбора";
   }
 
   function choose(id, e) {

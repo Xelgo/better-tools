@@ -199,6 +199,10 @@ self.createTreeSearch = function createTreeSearch() {
   const hit = (n) => memberHits ? memberHits.get(n) : hits?.[n.searchId];
   return {
     link,
+    showShortcut() {
+      if (document.activeElement !== filter)
+        shortcut.textContent = ideSettings.hint("searchTree")?.replace(/^Ctrl\+P$/, "Ctrl P") || "";
+    },
     update,
     hints,
     hit,
@@ -307,7 +311,7 @@ function createTreeHints(update, shortcut, members, ranks) {
 
   filter.onfocus = () => { shortcut.textContent = "Ctrl Space"; };
   filter.onblur = () => {
-    shortcut.textContent = "Ctrl P";
+    treeSearch.showShortcut();
     close();
   };
   list.onmousedown = (e) => e.preventDefault();

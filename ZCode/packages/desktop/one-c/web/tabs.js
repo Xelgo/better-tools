@@ -21,6 +21,7 @@ window.createTabBar = function createTabBar(closeOwners) {
     const path = t.n.path;
     const node = project.byPath.get(path);
     if (!node) {
+      if (t.mode === "form") return t.n;
       // A restored module can have a loaded owner before its branch is requested.
       const ext = path.lastIndexOf("/Ext/");
       return ext < 0 ? undefined : project.byPath.get(path.slice(0, ext) + ".xml");
@@ -34,7 +35,8 @@ window.createTabBar = function createTabBar(closeOwners) {
     const n = project?.cfg && tabNode(t, project);
     const extension = project?.project.kind === "extension";
     const support = n && projects.isConfiguration(n) ? n.support : undefined;
-    const origin = extension && n && (projects.adopted(n) ? "Заимствовано из основной конфигурации" : "Свой объект расширения");
+    const origin = extension && n && !n.deferred && n.extensionOrigin !== "unknown" &&
+      (projects.adopted(n) ? "Заимствовано из основной конфигурации" : "Свой объект расширения");
     const owner = extension && projects.ownerLabel(project);
     const lines = [t.title, projects.displayPath(t.path), project && projects.projectTitle(project),
       extension && (owner ? "Основная конфигурация " + owner : "Без привязки к конфигурации"),
@@ -47,7 +49,8 @@ window.createTabBar = function createTabBar(closeOwners) {
     }
     const image = n ? projects.metadataIcon(n, n, "tabType") : "";
     const badge = extension && n ? icon("puzzle", "tabExtension", "tree-purple") : supportEditor.badge(support);
-    return '<i class="tabSigns" aria-hidden="true">' + image + badge + "</i>";
+    const pending = n?.deferred && projects.isConfiguration(n) ? " pendingSupport" : "";
+    return '<i class="tabSigns' + pending + '" aria-hidden="true">' + image + badge + "</i>";
   }
   function refreshSigns(project) {
     if (!tabs.length && list.hidden) return;
@@ -368,7 +371,7 @@ window.createTabBar = function createTabBar(closeOwners) {
       if (project?.gitRoot)
         add("history", "Показать историю", "history", () => gitTools.showHistory(project.id, t.path.slice(project.prefix.length)));
       menu.append(document.createElement("hr"));
-      add("close", "Закрыть вкладку", "x", () => close([t]), saving(t), "Ctrl+W");
+      add("close", "Закрыть вкладку", "x", () => close([t]), saving(t), ideSettings.commandKey("Ctrl+W"));
       function group(id, name, glyph, targets) {
         add(
           id,
@@ -416,7 +419,7 @@ window.createTabBar = function createTabBar(closeOwners) {
       "rotate-ccw",
       restore,
       !recent.length,
-      "Ctrl+Shift+T",
+      ideSettings.commandKey("Ctrl+Shift+T"),
     );
     actions.setAttribute("aria-expanded", "true");
     place(menu, x, y);

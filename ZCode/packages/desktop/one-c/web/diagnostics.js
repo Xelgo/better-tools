@@ -181,7 +181,6 @@ window.bslDiagnostics = (() => {
   function showProblems(show) {
     panel.hidden = !show;
     panelDock.refresh?.(panel.id);
-    $("toggleProblems").setAttribute("aria-expanded", String(!panel.hidden));
     refresh();
   }
   $("closeProblems").onclick = () => showProblems(false);

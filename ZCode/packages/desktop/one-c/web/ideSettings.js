@@ -42,8 +42,13 @@ window.ideSettings = (() => {
   const recentKey = /(Minus|Equal|NumpadSubtract|NumpadAdd|ArrowLeft|ArrowRight)$/;
   // Option with the arrows moves the cursor by words on macOS.
   const mac = /Mac/.test(navigator.platform);
+  // In a Mac browser Command opens, closes and restores the browser's own tabs.
+  const showCommand = key => mac && (window.oneCDebugMenu || !["Ctrl+T", "Ctrl+W", "Ctrl+Shift+T"].includes(key));
+  const commandKey = key => showCommand(key) ? key.replace("Ctrl+Shift+", "⇧⌘").replace("Ctrl+", "⌘") : key;
   const displayKey = key => key?.replace(/Insert$/, "Ins").replace(/Delete$/, "Del").replace(/Arrow(Up|Down|Left|Right)$/, "$1")
-    .replace(signKey, name => signs[name][0]);
+    .replace(signKey, name => signs[name][0])
+    .replace(/^(Ctrl\+)?(Alt\+)?(Shift\+)?Meta\+/, (prefix, ctrl, alt, shift) =>
+      mac ? (ctrl ? "⌃" : "") + (alt ? "⌥" : "") + (shift ? "⇧" : "") + "⌘" : prefix);
   const commands = [
     ["debug", t("Запустить или продолжить отладку"), "F5", "wsDebug"],
     ["update", t("Обновить"), "F7", "wsUpdate"],
@@ -141,11 +146,16 @@ window.ideSettings = (() => {
     altUsed = false;
   }
 
-  function commandAlias(id, key) {
-    // keyName and saved bindings put Meta after Shift.
-    return ["save", "locate", "toggleProblems", "searchModules", "replaceModules"].includes(id) && bindings[id] === defaults[id] &&
-      key === defaults[id].replace(/^Ctrl\+(Shift\+)?/, "$1Meta+");
+  const aliases = ["save", "locate", "toggleProblems", "searchModules", "replaceModules"];
+  if (mac) aliases.push("searchTree", "sidebar");
+  function commandAlias(id, keys = bindings) {
+    if (keys[id] !== defaults[id] || !aliases.includes(id)) return;
+    // An explicit binding takes precedence over a default alias.
+    const key = defaults[id].replace(/^Ctrl\+(Shift\+)?/, "$1Meta+");
+    if (!Object.values(keys).includes(key)) return key;
   }
+
+  const hint = (id, keys = bindings) => displayKey((showCommand(keys[id]) && commandAlias(id, keys)) || keys[id]);
 
   function dispatch(e) {
     if (e.key === "Alt" && !e.repeat) altUsed = false;
@@ -157,7 +167,7 @@ window.ideSettings = (() => {
     const key = keyName(e, navigator);
     if (!key) return;
     const command = commands.find(([id]) => bindings[id] === key && (inTree(id) ? navigator : !editorOnly(id) || !navigator)) ||
-      commands.find(([id]) => commandAlias(id, key)) ||
+      commands.find(([id]) => commandAlias(id) === key) ||
       // A browser on Windows and Linux keeps Ctrl+T for its tabs, so the previous default still works.
       commands.find(([id]) => id === "locate" && bindings[id] === defaults[id] && key === "Ctrl+Alt+T");
     const module = active?.mode === "bsl" && editor?.hasTextFocus();
@@ -234,23 +244,29 @@ window.ideSettings = (() => {
       if (!(id in kept) && conflict(id, bindings[id], kept)) bindings[id] = "";
     }
     for (const [id, title, , button] of commands) {
-      if (button) $(button).title = title + (bindings[id] ? " (" + displayKey(bindings[id]) + ")" : "");
+      if (button) $(button).title = title + (bindings[id] ? " (" + hint(id) + ")" : "");
       if (id === "searchNext" || id === "searchPrevious") $(id.replace("search", "usage")).title = $(id).title;
     }
-    $("closeProblems").title = t("Закрыть") + (bindings.toggleProblems ? " (" + displayKey(bindings.toggleProblems) + ")" : "");
-    const keys = {};
+    $("closeProblems").title = t("Закрыть") + (bindings.toggleProblems ? " (" + hint("toggleProblems") + ")" : "");
+    $("find").title = t("Найти ({key})", { key: commandKey("Ctrl+F") });
+    if (mac) $("preSearch").nextElementSibling.textContent = "⌘F";
+    treeSearch.showShortcut();
+    $("formatApplyKey").textContent = commandKey("Ctrl+Enter");
+    $("formatApply").title = t("Применить ({key})", { key: commandKey("Ctrl+Enter") });
+    $("queryRevert").title = t("Отменить последнее изменение текста ({key})", { key: commandKey("Ctrl+Z") });
+    const keys = { save: hint("save") };
     for (const button of $("dbgMenu").querySelectorAll("button")) {
       const id = ["dbgStart", "dbgContinue"].includes(button.id) ? "debug" : button.id;
       button.querySelector("kbd")?.remove();
       if (!bindings[id]) continue;
       keys[button.id] = bindings[id].replace(signKey, name => signs[name][1]).replace("Arrow", "");
       const kbd = document.createElement("kbd");
-      kbd.textContent = displayKey(bindings[id]);
+      kbd.textContent = hint(id);
       button.append(kbd);
     }
     window.oneCDebugMenu?.look({ keys });
     for (const button of document.querySelectorAll("[data-points-command]")) {
-      const key = displayKey(bindings[button.dataset.pointsCommand]);
+      const key = hint(button.dataset.pointsCommand);
       button.title = button.getAttribute("aria-label") + (key ? " (" + key + ")" : "");
     }
     buttonBar.keysChanged();
@@ -411,14 +427,14 @@ window.ideSettings = (() => {
       commands.map(([id, title]) => (id === "treeAdd" ? `<div class="ideSectionHead"><strong>${t("Дерево метаданных")}</strong></div>` : "") +
         `<div class="ideBinding"><span>${title}</span>
         <button type="button" data-binding="${id}" aria-label="${t("Назначить · {name}", { name: title })}"></button>
-        <button type="button" data-reset="${id}" title="${t("По умолчанию · {key}", { key: displayKey(defaults[id]) || t("Без назначения") })}"
+        <button type="button" data-reset="${id}" title="${t("По умолчанию · {key}", { key: hint(id, defaults) || t("Без назначения") })}"
           aria-label="${t("Сбросить · {name}", { name: title })}">${icon("rotate-ccw")}</button></div>`).join("");
     const error = $("wsError");
     for (const button of host.querySelectorAll("[data-binding]")) {
       const id = button.dataset.binding;
       const reset = host.querySelector('[data-reset="' + id + '"]');
       function finish() {
-        button.textContent = displayKey(keys[id]) || t("Назначить");
+        button.textContent = hint(id, keys) || t("Назначить");
         button.setAttribute("aria-pressed", "false");
         reset.disabled = keys[id] === defaults[id];
         error.textContent = "";
@@ -453,6 +469,8 @@ window.ideSettings = (() => {
         }
         keys[id] = key;
         finish();
+        for (const other of host.querySelectorAll('[data-binding][aria-pressed="false"]'))
+          other.textContent = hint(other.dataset.binding, keys) || "Назначить";
       }
       reset.onclick = () => assign(defaults[id]);
     }
@@ -767,12 +785,12 @@ window.ideSettings = (() => {
   }
 
   return {
-    init, open, dispatch, run, released, key: id => bindings[id], hint: id => displayKey(bindings[id]),
+    init, open, dispatch, run, released, key: id => bindings[id], hint, commandKey, modifier: mac ? "⌘" : "Ctrl",
     matches(event, id) {
       const key = keyName(event, inTree(id));
-      return !!key && (bindings[id] === key || commandAlias(id, key));
+      return !!key && (bindings[id] === key || commandAlias(id) === key);
     },
-    saveHint: () => displayKey(bindings.save) || t("Сохранить"),
+    saveHint: () => hint("save") || t("Сохранить"),
     profile, profilePicker, profileSummary,
     launched(index) {
       if (saved.profiles[index]) saved.lastLaunched = index;

@@ -7,7 +7,7 @@ from pathlib import Path
 from uuid import uuid4
 from xml.etree import ElementTree as ET
 
-from storage import checked, move_verified, project_data
+from storage import checked, move_verified, project_data, publish_copy, temporary_directory
 
 
 _FORM = re.compile(r"(?:(?:\w+/\w+/)+Forms|\w+/Forms|CommonForms)/\w+/Ext/Form\.xml")
@@ -114,12 +114,13 @@ def move_resource(old, new):
 
 
 @contextmanager
-def replace_pictures(root, rel, raw, updated, stamps, conflict, renames=()):
+def replace_pictures(root, rel, raw, updated, stamps, conflict, renames=(), copied=None):
     # Файлы, на которые по-прежнему ссылается BaseForm или команда, остаются в проекте.
     sources = picture_sources(renames)
     retained = {item.casefold() for item in _editor_pictures(rel, ET.fromstring(updated), sources)}
     backup = project_data(root) / "Removed" / uuid4().hex
     moved = []
+    published = []
     cleanup = set()
     try:
         for item in _editor_pictures(rel, ET.fromstring(raw), {}):
@@ -148,8 +149,29 @@ def replace_pictures(root, rel, raw, updated, stamps, conflict, renames=()):
                 moved.append((old, target))
                 if old in cleanup:
                     cleanup.add(target)
+        if copied:
+            links = set(picture_links(ET.fromstring(updated)))
+            with temporary_directory() as folder:
+                stage = Path(folder) / "picture"
+                for (name, filename), content in copied.items():
+                    if (name, filename) not in links:
+                        continue
+                    item = picture_path(rel, name, filename)
+                    path = safe_file(root, item)
+                    if path.exists():
+                        saved = backup / "pictures" / item
+                        move_verified(path, saved)
+                        moved.append((path, saved))
+                    stage.write_bytes(content)
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    publish_copy(stage, path)
+                    published.append(path)
         yield
     except BaseException:
+        for path in reversed(published):
+            path.unlink()
+            with suppress(OSError):
+                path.parent.rmdir()
         for path, saved in reversed(moved):
             move_resource(saved, path)
         raise
