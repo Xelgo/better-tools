@@ -168,6 +168,80 @@ class Operations(Repository):
         with self.assertRaises(ValueError):
             self.action("revert")
 
+    def ignored_topic(self, *names):
+        git(self.repo, "switch", "-qc", "topic")
+        for name in names:
+            (self.root / name).write_bytes(b"topic")
+        other = self.commit("Файлы в ветке")
+        git(self.repo, "switch", "-q", "main")
+        (self.repo / ".git/info/exclude").write_text("\n".join(names) + "\n")
+        for name in names:
+            (self.root / name).write_bytes(b"keep")
+        return other
+
+    def panel_switch(self):
+        # The desktop worker is absent in CI. Run its switch command in the same project.
+        run = git_workspace.run
+
+        def switch(root, args, *data, **options):
+            if options.get("worker"):
+                run(root, ["switch", "--no-guess", "--", "topic"])
+                return "{}"
+            return run(root, args, *data, **options)
+
+        with patch.object(git_workspace, "run", switch):
+            self.call("switch", branch="topic")
+
+    def test_panel_switch_keeps_ignored_file(self):
+        self.ignored_topic("note.txt", "ConfigDumpInfo.xml")
+        with self.file.open("rb"), self.assertRaisesRegex(ValueError, "Git может заменить.*cf/note.txt") as error:
+            self.panel_switch()
+        self.assertNotIn("ConfigDumpInfo.xml", str(error.exception))
+        self.assertEqual(self.file.read_bytes(), b"keep")
+        self.assertEqual(git(self.repo, "branch", "--show-current"), "main")
+
+    def check_diverged(self, op):
+        self.ignored_topic("note.txt")
+        write(self.root, "local.txt", "local")
+        head = self.commit("Своя правка")
+        with self.assertRaisesRegex(ValueError, "cf/note.txt"):
+            self.call(op, ref="topic")
+        self.assertEqual(self.file.read_bytes(), b"keep")
+        self.assertEqual(git(self.repo, "rev-parse", "HEAD"), head)
+
+    def test_diverged_merge_keeps_ignored_file(self):
+        self.check_diverged("merge")
+
+    def test_diverged_rebase_keeps_ignored_file(self):
+        self.check_diverged("rebase")
+
+    def test_pull_checks_fetched_files_before_fast_forward(self):
+        other = self.ignored_topic("note.txt")
+        server = str(self.folder / "server")
+        git(self.repo, "clone", "--bare", "-q", ".", server)
+        git(self.repo, "remote", "add", "origin", server)
+        with self.assertRaisesRegex(ValueError, "cf/note.txt"):
+            self.call("pull", remote="origin", branch="topic")
+        self.assertEqual(git(self.repo, "rev-parse", "FETCH_HEAD"), other)
+        self.assertEqual(git(self.repo, "rev-parse", "HEAD"), self.base)
+        self.assertEqual(self.file.read_bytes(), b"keep")
+        self.file.rename(self.folder / "saved")
+        self.call("pull", remote="origin", branch="topic")
+        self.assertEqual(git(self.repo, "rev-parse", "HEAD"), other)
+
+    def test_switch_to_branch_tracking_dump_indexes(self):
+        names = ("ConfigDumpInfo.xml", "DumpFilesIndex.txt")
+        other = self.ignored_topic(*names)
+        self.workspace.runtime = self.root / ".metadata/BetterTools"
+        self.panel_switch()
+        self.assertEqual(git(self.repo, "rev-parse", "HEAD"), other)
+        git(self.repo, "switch", "-q", "main")
+        for name in names:
+            (self.root / name).write_bytes(b"keep")
+        self.action("switch", other, "refs/heads/topic")
+        for name in names:
+            self.assertEqual((self.root / name).read_bytes(), b"topic")
+
     def test_untracked_file_and_ignored_descendant(self):
         directory = self.root / "foo"
         write(directory, "a", "tracked")

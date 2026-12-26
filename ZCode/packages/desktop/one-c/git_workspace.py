@@ -394,6 +394,13 @@ def execute(workspace, body, *, gone=None):
     def revision(ref):
         return git("rev-parse", "--verify", "--end-of-options", name_arg(ref) + "^{commit}").strip()
 
+    def checked_target(ref):
+        commit = revision(ref)
+        reason = git_ops.Operations(workspace, git, in_project).branch_overwrite_reason(commit)
+        if reason:
+            raise ValueError(reason)
+        return commit
+
     if op in git_ops.OPS:
         return git_ops.Operations(workspace, git, in_project).execute(body)
     if op not in READ and op not in ("ours", "theirs", "stage", "stageProject", "unstage", "unstageProject"):
@@ -452,8 +459,10 @@ def execute(workspace, body, *, gone=None):
         raise ValueError("Файл не найден")
     if op in ("create", "switch"):
         git("check-ref-format", "--branch", name_arg(body["branch"]))
-        if op == "switch" and (warning := git_ops.check_switch(git)):
-            return warning
+        if op == "switch":
+            if warning := git_ops.check_switch(git):
+                return warning
+            checked_target("refs/heads/" + body["branch"])
     if op == "deleteBranch":
         branch = name_arg(body["branch"])
         git("check-ref-format", "--branch", branch)
@@ -557,15 +566,14 @@ def execute(workspace, body, *, gone=None):
         else:
             branch = name_arg(body["branch"])
             git("check-ref-format", "--branch", branch)
-            git("pull", "--ff-only", remote, branch)
-    elif op in ("merge", "rebase", "reset"):
-        commit = revision(body["ref"])
-        if op == "reset":
-            git("reset", "--mixed", commit)
-        elif op == "merge":
-            git("merge", "--no-edit", commit)
-        else:
-            git("rebase", commit)
+            git("fetch", remote, branch)
+            git("merge", "--ff-only", checked_target("FETCH_HEAD"))
+    elif op == "reset":
+        git("reset", "--mixed", revision(body["ref"]))
+    elif op == "merge":
+        git("merge", "--no-edit", checked_target(body["ref"]))
+    elif op == "rebase":
+        git("rebase", checked_target(body["ref"]))
     elif op in ("mergeAbort", "rebaseAbort", "rebaseContinue"):
         git("merge" if op == "mergeAbort" else "rebase", "--continue" if op == "rebaseContinue" else "--abort")
     else:

@@ -102,7 +102,13 @@ class Operations:
             raise ValueError(STALE)
         return matches
 
-    def overwrite_reason(self, paths):
+    def branch_overwrite_reason(self, target):
+        self.replace_dump_indexes = False
+        paths = (self.paths("diff", self.head, target) if self.head else
+                 self.listing("ls-tree", "-r", "--name-only", "-z", target, "--").split("\0"))
+        return self.overwrite_reason(paths, allow_dump_indexes=True)
+
+    def overwrite_reason(self, paths, *, allow_dump_indexes=False):
         # Without exclusions Git lists both ignored and untracked files. A file may
         # replace a directory or the other way round, including after a rename.
         ignore_case = self.git("config", "--bool", "--default=false", "core.ignorecase").strip() == "true"
@@ -117,6 +123,11 @@ class Operations:
             parents = {parent for path in changed for parent in path.parents}
             for name in others.rstrip("\0").split("\0"):
                 path = key(name)
+                # 旧分支可能跟踪项目向导忽略的两个索引，只有同名文件才允许替换。
+                if (allow_dump_indexes and path in changed and name not in self.changes
+                        and Path(name).name in ("ConfigDumpInfo.xml", "DumpFilesIndex.txt")):
+                    self.replace_dump_indexes = True
+                    continue
                 if path in changed or path in parents or not changed.isdisjoint(path.parents):
                     blocked.add(name)
         return "Git может заменить или удалить файлы · " + ", ".join(sorted(blocked)) if blocked else ""
@@ -189,8 +200,8 @@ class Operations:
         if shallow and not parents:
             single = single or "Нужна полная история"
         switch = clean or ref_reason or ("" if branch else "Выберите ветку")
-        if not switch and self.head:
-            switch = self.overwrite_reason(self.paths("diff", self.head, value))
+        if not switch:
+            switch = self.branch_overwrite_reason(value)
         if not single:
             single = self.overwrite_reason(self.paths("diff-tree", "--root", "--no-commit-id", "-r", value))
         amend = busy or attached or self.amend_reason(value, shallow)
@@ -253,7 +264,8 @@ class Operations:
         elif action == "switch":
             if warning := check_switch(self.git):
                 return warning
-            self.git("switch", "--no-guess", "--no-overwrite-ignore", "--", name)
+            flags = [] if self.replace_dump_indexes else ["--no-overwrite-ignore"]
+            self.git("switch", "--no-guess", *flags, "--", name)
         elif action == "delete":
             self.git("tag" if options["tag"] else "branch", "-d", "--", name)
         elif action == "amend":
