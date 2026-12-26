@@ -42,7 +42,9 @@ window.ideSettings = (() => {
   const recentKey = /(Minus|Equal|NumpadSubtract|NumpadAdd|ArrowLeft|ArrowRight)$/;
   // Option with the arrows moves the cursor by words on macOS.
   const mac = /Mac/.test(navigator.platform);
-  const commandKey = key => mac ? key.replace("Ctrl+Shift+", "⇧⌘").replace("Ctrl+", "⌘") : key;
+  // In a Mac browser Command opens, closes and restores the browser's own tabs.
+  const showCommand = key => mac && (window.oneCDebugMenu || !["Ctrl+T", "Ctrl+W", "Ctrl+Shift+T"].includes(key));
+  const commandKey = key => showCommand(key) ? key.replace("Ctrl+Shift+", "⇧⌘").replace("Ctrl+", "⌘") : key;
   const displayKey = key => key?.replace(/Insert$/, "Ins").replace(/Delete$/, "Del").replace(/Arrow(Up|Down|Left|Right)$/, "$1")
     .replace(signKey, name => signs[name][0])
     .replace(/^(Ctrl\+)?(Alt\+)?(Shift\+)?Meta\+/, (prefix, ctrl, alt, shift) =>
@@ -153,7 +155,7 @@ window.ideSettings = (() => {
     if (!Object.values(keys).includes(key)) return key;
   }
 
-  const hint = (id, keys = bindings) => displayKey((mac && commandAlias(id, keys)) || keys[id]);
+  const hint = (id, keys = bindings) => displayKey((showCommand(keys[id]) && commandAlias(id, keys)) || keys[id]);
 
   function dispatch(e) {
     if (e.key === "Alt" && !e.repeat) altUsed = false;

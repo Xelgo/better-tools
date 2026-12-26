@@ -17,7 +17,7 @@ PROBLEMS = "⇧⌘M" if sys.platform == "darwin" else "Ctrl+Shift+M"
 SETS = {
     "development": [f"Сохранить ({MOD}S)", f"Отменить ({UNDO})", f"Повторить ({REDO})", LINE, "Обновить базу (F7)",
                     "Запустить отладку (F5)", "Запустить без отладки", LINE, f"Поиск по метаданным ({MOD}P)",
-                    f"Показать в дереве ({MOD}T)", f"Проблемы ({PROBLEMS})", f"Синтакс-помощник ({HELP})"],
+                    "Показать в дереве (Ctrl+T)", f"Проблемы ({PROBLEMS})", f"Синтакс-помощник ({HELP})"],
     "debug": ["Продолжить (F5)", "Шаг через (F10)", "Шаг в (F11)", "Шаг из (Shift+F11)", "Идти до курсора", "Завершить", LINE,
               "Точка останова (F9)", "Остановка по ошибке", "Добавить в табло (Shift+F9)", "Замер", LINE,
               f"Сохранить ({MOD}S)", "Обновить базу (F7)"],
@@ -95,6 +95,26 @@ class Toolbar(Browser):
                     for glyph in page.locator("#toolbar use").evaluate_all("all => all.map(u => u.href.baseVal.split('#')[1])"):
                         self.assertIn(f'id="{glyph}"', sprite)
             self.assertFalse(list((self.root / ".BetterTools").glob("*/toolbar.json")))
+
+    def test_mac_tab_shortcuts(self):
+        with self.session() as page:
+            page.add_init_script("Object.defineProperty(navigator, 'platform', {value:'MacIntel'})")
+            for desktop in (False, True):
+                if desktop:
+                    page.add_init_script("window.oneCDebugMenu = {onCommand() {}, update() {}, look() {}}")
+                page.reload()
+                open_module(page, COMMON)
+                mod = "⌘" if desktop else "Ctrl+"
+                expect(self.tool(page, "locate").locator("kbd")).to_have_text(mod + "T")
+                page.click("#tabActions")
+                expect(page.locator('#tabMenu [data-command="close"] kbd')).to_have_text(mod + "W")
+                expect(page.locator('#tabMenu [data-command="restore"] kbd')).to_have_text("⇧⌘T" if desktop else "Ctrl+Shift+T")
+                page.keyboard.press("Escape")
+                key = "Meta" if desktop else "Control"
+                page.keyboard.press(key + "+w")
+                expect(page.locator("#tabs .tab")).to_have_count(0)
+                page.keyboard.press(key + "+Shift+t")
+                expect(page.locator("#tabs .tab.active")).to_be_visible()
 
     def test_search_and_sidebar_keys(self):
         with self.session() as page:

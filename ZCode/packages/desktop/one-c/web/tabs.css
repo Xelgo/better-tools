@@ -86,7 +86,7 @@
 }
 /* A restored form has its icon before the branch supplies the support badge. */
 .tabSigns:empty,
-.tabSigns:has(> :is(.Form, .CommonForm):only-child) {
+.tabSigns.pendingSupport {
   width: 36px;
 }
 .tabExtension {

@@ -58,6 +58,29 @@ class Indents(Browser):
                 self.assertEqual(page.evaluate(TEXT), code + '\n  | конец";')
                 self.assertEqual(page.evaluate("editor.getPosition().column"), 4)
 
+    def test_enter_with_analyzer_keyword(self):
+        def analyzer(route):
+            action = route.request.post_data_json["action"]
+            if action == "status":
+                return route.fulfill(json=dict(state="ready"))
+            if action == "completion":
+                return route.fulfill(json=dict(result=[dict(label="Тогда", kind=14, insertTextFormat=2)]))
+            route.fulfill(json={})
+
+        with self.session() as page:
+            page.route("**/api/bsl", analyzer)
+            page.reload()
+            open_module(page, COMMON)
+            expect(page.locator("#bslStatus")).to_have_attribute("data-state", "ready")
+            for word, end in (("тогда", ""), ("Тогда", "\n  ")):
+                self.draft(page, "Если Истина ")
+                with page.expect_response(lambda r: r.url.endswith("/api/bsl") and
+                                          r.request.post_data_json.get("action") == "completion"):
+                    page.keyboard.type(word)
+                expect(page.locator("#editor .suggest-widget.visible .monaco-list-row.focused .label-name")).to_have_text("Тогда")
+                page.keyboard.press("Enter")
+                self.assertEqual(page.evaluate(TEXT), "Если Истина Тогда" + end)
+
     def test_enter_with_suggestions(self):
         with self.session() as page:
             open_module(page, COMMON)

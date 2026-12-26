@@ -203,7 +203,9 @@ class Bundle(Folder):
 
     def test_mac_application_menu(self):
         menu = (BASE / "packaging/ide.mjs").read_text("utf8").split('label: "Файл"')[0]
-        for role in ("about", "services", "hide", "hideOthers", "unhide", "quit"):
+        for role, label in (("about", "О программе"), ("hide", "Скрыть"), ("quit", "Завершить")):
+            self.assertIn(f'label: `{label} ${{name}}`, role: "{role}"', menu)
+        for role in ("services", "hideOthers", "unhide"):
             self.assertRegex(menu, rf'label: "[А-Я][^}}]+role: "{role}"')
 
     def test_icon(self):

@@ -509,6 +509,8 @@ class CopyItems(unittest.TestCase):
         preview = page.locator(f"#preview [data-control='{page.evaluate('active.ref')}']").first
         preview.click(button="right")
         menu = page.locator("#context")
+        mod = "⌘" if sys.platform == "darwin" else "Ctrl+"
+        expect(menu.locator("small")).to_have_text([mod + "C", mod + "V"])
         menu.get_by_text("Копировать", exact=True).click()
         expect(page.locator("#status")).to_contain_text("Скопировано элементов — 1")
         part("Состав").click(button="right")

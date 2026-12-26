@@ -35,7 +35,8 @@ window.createTabBar = function createTabBar(closeOwners) {
     const n = project?.cfg && tabNode(t, project);
     const extension = project?.project.kind === "extension";
     const support = n && projects.isConfiguration(n) ? n.support : undefined;
-    const origin = extension && n && (projects.adopted(n) ? "Заимствовано из основной конфигурации" : "Свой объект расширения");
+    const origin = extension && n && !n.deferred && n.extensionOrigin !== "unknown" &&
+      (projects.adopted(n) ? "Заимствовано из основной конфигурации" : "Свой объект расширения");
     const owner = extension && projects.ownerLabel(project);
     const lines = [t.title, projects.displayPath(t.path), project && projects.projectTitle(project),
       extension && (owner ? "Основная конфигурация " + owner : "Без привязки к конфигурации"),
@@ -48,7 +49,8 @@ window.createTabBar = function createTabBar(closeOwners) {
     }
     const image = n ? projects.metadataIcon(n, n, "tabType") : "";
     const badge = extension && n ? icon("puzzle", "tabExtension", "tree-purple") : supportEditor.badge(support);
-    return '<i class="tabSigns" aria-hidden="true">' + image + badge + "</i>";
+    const pending = n?.deferred && projects.isConfiguration(n) ? " pendingSupport" : "";
+    return '<i class="tabSigns' + pending + '" aria-hidden="true">' + image + badge + "</i>";
   }
   function refreshSigns(project) {
     if (!tabs.length && list.hidden) return;
