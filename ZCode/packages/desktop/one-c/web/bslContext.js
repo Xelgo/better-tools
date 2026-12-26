@@ -361,6 +361,13 @@ window.bslContext = (() => {
       return [];
     }
   }
+  async function goToDefinition() {
+    const model = editor.getModel();
+    const [place] = await definition(model, editor.getPosition(), {});
+    if (!place || editor.getModel() !== model) return;
+    if (place.uri === model.uri) jumpLine(place.range.startLineNumber, place.range.startColumn);
+    else await openDefinition(editor, place.uri, place.range);
+  }
   async function usageTarget() {
     const model = editor.getModel(), pos = editor.getPosition();
     const [place] = await definition(model, pos, {usages:true});
@@ -693,5 +700,5 @@ window.bslContext = (() => {
       signatures:answer.signatures.map(s=>({label:s.label,documentation:markup(s.documentation),
         parameters:(s.parameters||[]).map(p=>({label:p.label,documentation:markup(p.documentation)}))}))}};
   }
-  return {get installing() { return installing; },details,actionLabel,attach,attachExpression,complete,hover,signature,group,children,standard,expandMetadata,exportsOf,definition,usageTarget,openDefinition,clearPreview,rpc,resetProject,ensureStarted,showServer,engineName};
+  return {get installing() { return installing; },details,actionLabel,attach,attachExpression,complete,hover,signature,group,children,standard,expandMetadata,exportsOf,definition,goToDefinition,usageTarget,openDefinition,clearPreview,rpc,resetProject,ensureStarted,showServer,engineName};
 })();

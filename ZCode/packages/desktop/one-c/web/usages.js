@@ -12,7 +12,7 @@ window.usageSearch = (() => {
     if (!owner?.path) return;
     const body = {projectId:owner.workspaceId, fqn:owner.kind + "." + owner.label};
     if (node === owner) return body;
-    if (node.kind === "Form") return {...body, member:node.label, form:node.label};
+    if (node.kind === "Form") return {...body, member:node.label};
     if (node.ref && ["Attribute", "TabularSection"].includes(node.kind))
       return {...body, member:node.label, ref:node.ref};
   }

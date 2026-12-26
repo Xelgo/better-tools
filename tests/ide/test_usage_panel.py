@@ -50,7 +50,7 @@ class UsagePanel(Browser):
         page.wait_for_function("""([path, name]) => active?.mode === "object" && active.ready &&
             active.path === path && (!name || active.byId.get(active.ref)?.name === name) &&
             selected === (name ? walkTree(active.n.children, n => n.ref === active.ref) : active.n) &&
-            rows.some(row => row.n === selected)""", arg=[path, name])
+            rows.some(row => row.n === selected)""", arg=[path, name], timeout=5000)
 
     def test_definition(self):
         with self.session() as page:
@@ -133,6 +133,31 @@ class UsagePanel(Browser):
             page.click("#usageClose")
             expect(page.locator("#usages")).to_be_hidden()
 
+    def test_extension_and_its_configuration(self):
+        addon = self.folder / "addon"
+        write(addon, "Configuration.xml", descriptor("Configuration", "Дополнение",
+              "<CommonModule>Проверка</CommonModule>",
+              "<ConfigurationExtensionPurpose>Customization</ConfigurationExtensionPurpose>"))
+        write(addon, "CommonModules/Проверка.xml", descriptor("CommonModule", "Проверка"))
+        module = "CommonModules/Проверка/Ext/Module.bsl"
+        write(addon, module, "Процедура Проверить()\n    Справочники.Валюты;\nКонецПроцедуры")
+        with self.session() as page:
+            page.evaluate("body => projects.post(body)", dict(op="project", kind="extension", path=str(addon),
+                                                              label="Дополнение", owner="main"))
+            page.reload()
+            page.wait_for_function("projects.nodes.length === 2")
+            prefix = page.evaluate("projects.nodes[1].project.prefix")
+            open_module(page, prefix + module)
+            self.at(page, 2, "Валюты")
+            page.keyboard.press("F12")
+            self.card(page, CATALOG)
+            page.focus("#tree")
+            page.keyboard.press("Shift+F12")
+            page.locator("#usageList button").filter(has_text="Дополнение").click()
+            page.wait_for_function("path => active.path === path && active.ready && editor.getPosition()?.lineNumber === 2",
+                                   arg=prefix + module)
+            expect(page.locator("#usages")).to_be_visible()
+
     def test_menu_shortcuts_progress_and_stop(self):
         with self.session() as page:
             page.evaluate("""() => projects.post({settings:{bindings:{definition:"F6", findUsages:"Shift+F6"},
@@ -143,6 +168,8 @@ class UsagePanel(Browser):
             self.at(page, 3, "Валюты")
             page.keyboard.press("Shift+F12")
             expect(page.locator("#usages")).to_be_hidden()
+            expect(page.locator("#propHelp")).to_contain_text("F6")
+            page.keyboard.press("F12")
             page.keyboard.press("Shift+F6")
             expect(page.locator("#usageList summary")).to_have_count(4)
             self.assertEqual({s.split(" · ")[0] for s in page.locator("#usageList summary").all_text_contents()},

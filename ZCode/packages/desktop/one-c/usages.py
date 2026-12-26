@@ -640,7 +640,7 @@ class Member:
             self.field = field
             self.fqn, name, uid = field.fqn, field.name, field.uid
         else:
-            name = body["form"]
+            name = body["member"]
             if not any((e.text or "").strip() == name for e in xml(raw)[0].findall("ChildObjects/Form")):
                 raise ValueError("Форма не найдена. Обновите дерево.")
             self.fqn = owner.fqn + ".Form." + name
@@ -923,7 +923,7 @@ def registered(dumps):
 def requested(body):
     """What a request asks to find, without the case of letters."""
     return [str(body[k]).casefold() if body.get(k) is not None else ""
-            for k in ("fqn", "modulePath", "method", "projectId", "member", "ref", "form")]
+            for k in ("fqn", "modulePath", "method", "projectId", "member", "ref")]
 
 
 def start(workspace, body, key):

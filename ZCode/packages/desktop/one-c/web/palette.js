@@ -521,7 +521,8 @@ function paintPalette(t) {
     subject.textContent = t.title;
     subject.title = t.path;
     paintModuleStructure(t, arranged, q);
-    help.textContent = "Ctrl+клик или F12 · Перейти к определению";
+    const click = /Mac/.test(navigator.platform) ? "Cmd+клик" : "Ctrl+клик";
+    help.textContent = [click, ideSettings.hint("definition")].filter(Boolean).join(" или ") + " · Перейти к определению";
     return;
   }
   $("foldMethods").hidden = true;

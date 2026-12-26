@@ -155,6 +155,8 @@ window.ideSettings = (() => {
       return;
     }
     const [id] = command;
+    // Keep Monaco's built-in navigation and choice of definitions on the default key.
+    if (id === "definition" && key === defaults.definition) return;
     if ((id === "definition" || id === "findUsages" && !navigator) && !module) return;
     if (editorOnly(id) && id !== "definition" && !(folding(id) ? editor?.hasTextFocus() : debugTools.editorFocused())) return;
     altUsed = e.altKey;
@@ -173,7 +175,7 @@ window.ideSettings = (() => {
   function run(id) {
     const button = commands.find(([other]) => other === id)?.[3];
     if (id === "debug") debugTools.startOrContinue();
-    else if (id === "definition") editor.getAction("editor.action.revealDefinition").run();
+    else if (id === "definition") bslContext.goToDefinition();
     else if (id === "findUsages") usageSearch.start();
     else if (id === "update") projects.updateDefault();
     else if (id === "codeBack" || id === "codeForward") codeHistory.go(id === "codeBack" ? -1 : 1);
@@ -684,6 +686,7 @@ window.ideSettings = (() => {
       if (!checkedEditor(draft.editor)) delete draft.editor;
       const { toolbar: buttons, serverCalls: calls, gitColors, ...settings } = draft;
       apply(await projects.post({ settings: { ...settings, bindings: Object.fromEntries(own) } }, "ide-settings"));
+      if (active?.ready && active.mode === "bsl" && !$("inspector").hidden) paintPalette(active);
       if (buttons) await buttonBar.replace(buttons).catch(error => {
         throw Error("Настройки сохранены, кроме кнопок панели. " + error.message);
       });
