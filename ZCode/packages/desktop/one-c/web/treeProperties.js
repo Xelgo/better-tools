@@ -304,7 +304,8 @@ window.treeProperties = (() => {
       '<textarea id="helpSource" spellcheck="false" aria-label="Текст справки"></textarea>';
     const text = $("helpSource");
     text.value = data.text;
-    text.oninput = () => { data.text = text.value; };
+    const source = data.text, shown = text.value;
+    text.oninput = () => { data.text = text.value === shown ? source : text.value; };
   }
   function dirty() {
     return $("wsDialog").open && !!$("propertyEditor")?.dirty?.();
@@ -313,17 +314,17 @@ window.treeProperties = (() => {
     const save = ideSettings.hint("save") || '"ОК"';
     return "Изменения не записаны. " + save + " сохранит, ещё раз Esc закроет без записи.";
   }
-  function guardEscape(e) {
-    if (!dirty() || $("wsForm").inert) return;
+  document.addEventListener("keydown", e => {
+    if (e.key !== "Escape" || e.isComposing || e.defaultPrevented || !dirty()) return;
+    // A second dialog cancel after a failed save may no longer be cancelable.
+    if ($("wsForm").inert) return e.preventDefault();
     const error = $("wsError"), message = warning();
     if (!e.repeat && error.textContent === message) return;
     e.preventDefault();
     error.textContent = message;
-    // 让编辑区接收保存快捷键，并识别按住 Esc 产生的重复按键。
-    if (e.type === "cancel") $("propertyEditor").querySelector("textarea,button:enabled")?.focus();
-  }
-  // 保存失败后焦点可能已离开编辑区，Esc 仍会触发对话框的 cancel。
-  $("wsDialog").addEventListener("cancel", guardEscape);
+    const host = $("propertyEditor");
+    if (!host.contains(e.target)) host.querySelector("textarea,button:enabled")?.focus();
+  });
   async function open(n, kind) {
     const project = projects.forPath(n.path), request = treeRequest;
     const data = await api("tree-property/"+kind,n.path);
@@ -356,7 +357,6 @@ window.treeProperties = (() => {
     if (!host.contains(document.activeElement)) (edit ? $(prefix+"Add") : $("helpSource")).focus();
     host.onkeydown = e => {
       if (e.isComposing || e.defaultPrevented) return;
-      if (e.key === "Escape") return guardEscape(e);
       const matches = id => ideSettings.matches(e,id);
       let run;
       if (matches("save")) run = () => { e.target.blur(); $("wsApply").click(); };
