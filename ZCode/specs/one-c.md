@@ -745,6 +745,14 @@ Check nested and repeated region names, a declaration list spanning lines, an
 exported variable, local declarations, keyboard toggling, collapse/expand all,
 and navigation to the exact identifier in an unsaved buffer.
 
+## Отступы в модулях BSL
+
+Если в списке выбрана подсказка, Enter принимает её. Иначе Enter начинает новую строку. После начала блока или ветки отступ на один уровень глубже, чем у первой строки условия или цикла. Внутри строкового литерала Enter продолжает его со знака `|`. При вводе ветки или конца блока редактор выравнивает ключевое слово по открывающему. Учитывать русские и английские ключевые слова, табуляцию и пробелы в файле. При вставке нескольких строк отступы не менять.
+
+"Форматировать" (Alt+Shift+F) меняет только отступы выделенных строк. Без выделения предложить текущий метод или весь модуль, вне метода запросить подтверждение для модуля. Директивы препроцессора остаются на месте и не добавляют отступ. Методы и аннотации начинаются от левого края. Комментарии выравниваются по коду. Строки одного оператора, включая строки с `|`, сдвигаются на столько же, на сколько его первая строка. Сохранять текст комментариев и строковых литералов. Повторная команда не меняет результат. Одна отмена возвращает исходный текст.
+
+Команда "Добавить/убрать перенос строки" ставит или снимает `|` после отступа. Обе команды доступны в контекстном меню и настройках клавиш. Проверка в `tests/ide/test_indents.py`.
+
 ## BSL definition navigation
 
 For borrowed objects, resolve exported manager and common module methods first in the extension, then in the matching object of its linked configuration. An omitted module file or an extension module with other exports must not hide the original method. Use open drafts in both projects. Completion follows the same order, with one entry per name. Never search an unrelated configuration or inherit methods for an extension's own object.
