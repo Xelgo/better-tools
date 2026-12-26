@@ -15,13 +15,13 @@ from time import monotonic
 TESTS = Path("tests/ide")
 SHARDS = ("native", "ide")
 # Slow files first, from the Ubuntu and Windows logs. Leave room in native for the starter build.
-NATIVE = ("proxy", "code_history", "starter_areas", "outside_changes", "toolbar", "subsystem_filter",
-          "live_refresh", "breakpoints", "debug_menu", "mcp_extension", "starter_look", "update_unsaved",
-          "form_looks", "theme", "reader", "starter_contract", "starter_analyzer", "starter_install", "mcp_modules",
-          "query_batch", "query_core")
-IDE = ("module_panel", "server_calls", "git_panel", "session_tabs", "mcp_debug", "fold_module",
-       "base_changes", "import_window", "questions", "stop_on_error", "git_window", "mcp_dcs",
-       "debug_measures", "show_panel", "autosave", "git_blame", "mcp_check", "git_history", "git_tree")
+NATIVE = ("proxy", "outside_changes", "code_history", "toolbar", "starter_areas", "subsystem_filter",
+          "form_looks", "debug_menu", "breakpoints", "live_refresh", "update_unsaved", "theme", "starter_contract",
+          "reader", "git_blame", "starter_look", "git_history", "mcp_extension", "starter_install", "starter_analyzer",
+          "mcp_modules", "windows_watch", "snapshot_owner")
+IDE = ("module_panel", "git_panel", "server_calls", "mcp_debug", "session_tabs", "import_window", "base_changes",
+       "fold_module", "questions", "stop_on_error", "show_panel", "debug_measures", "autosave", "git_window",
+       "form_elements", "mcp_check", "mcp_dcs", "git_tree", "tab_signs", "base_status")
 LIMIT = 480  # Seconds for one file. A hanging test must show its output before CI stops the job.
 SUMMARY = re.compile(rb"\n-{70}\nRan (\d+) tests? in \S+\n\n(?:OK|FAILED|NO TESTS RAN)(?: \((.*)\))?\n")
 
