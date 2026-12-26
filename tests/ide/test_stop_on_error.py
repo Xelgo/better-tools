@@ -148,6 +148,7 @@ class Session(Rules):
 
     def test_accepted_rules_survive_target_errors(self):
         self.debug()
+        self.stop(3)
         for command, kind, rules in (
             ("getDbgTargets", "Server", dict(errors=True, filters=[])),
             ("attachDetachDbgTargets", "ManagedClient", dict(errors=False, filters=[rule(FIRST)])),
@@ -159,6 +160,16 @@ class Session(Rules):
                 self.assertEqual(self.stored(), rules)
                 self.assertEqual(reply["session"], self.session1c.http.uid)
                 self.assertEqual({key: self.session1c.settings[key] for key in rules}, rules)
+        with self.session1c.lock:
+            self.assertIn("t", self.session1c.connected)
+            self.fake.refused.clear()
+            self.fake.log.clear()
+            self.session1c.discover()
+            self.assertIn("attachDetachDbgTargets", self.fake.log)
+            self.assertNotIn("t", self.session1c.connected)
+            self.assertNotIn("t", self.session1c.stops)
+            self.session1c.discover()
+            self.assertEqual(self.fake.log.count("attachDetachDbgTargets"), 1)
 
     def test_file(self):
         self.assertEqual(self.stored(), OFF)
