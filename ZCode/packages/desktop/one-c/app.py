@@ -64,7 +64,7 @@ from storage import (checked, project_data, project_lock, publication_dir, publi
                      workspace_scope, write_json)
 import syntax_help
 from platform1c import choose_path
-from properties import inspect_xml
+from properties import configuration_changes, inspect_xml
 from base_changes import PAGE
 from bsl_service import project_files, search_code
 from bsl_host import ElectronHost
@@ -588,6 +588,8 @@ def save(dump, body, preview=False):
         return member_clipboard.copy_members(dump, rel, raw, body["copyMembers"])
     if not mode:
         raise ValueError(data.error or 'Объект не редактируется по правилам поддержки')
+    if 'configurationProperties' in body:
+        body = dict(body, changes=configuration_changes(raw, body['configurationProperties']))
     if preview and path.suffix.lower() == ".bsl" and set(body) == {"path", "revision"}:
         return document(dump, rel, raw)
     if 'bindCommand' in body:
@@ -1126,6 +1128,14 @@ class Handler(BaseHTTPRequestHandler):
                     payload={'saved': True}
                 else:
                     address=body['path'] if self.path in ('/api/save','/api/preview') else body.get('path','Configuration.xml')
+                    if 'configurationProperties' in body or 'configurationProject' in body:
+                        if (self.path != '/api/save' or address != 'Configuration.xml'
+                                or set(body) != {'path', 'revision', 'configurationProject', 'configurationProperties'}):
+                            raise ValueError('Требуется запись свойств основной конфигурации')
+                        # 名称与写入在同一工作区写锁内检查，避免在检查之后切换项目。
+                        projects = [p for p in workspace.state['projects'] if p['label'] == body['configurationProject']]
+                        if len(projects) != 1 or projects[0]['id'] != 'main' or projects[0]['kind'] != 'configuration':
+                            raise ValueError('Укажите однозначное имя основной конфигурации из list_projects в projectName')
                     dump,body['path'],scope=workspace.resolve(address)
                     project=scope[1:-1] if scope else 'main'
                     module_preview = self.path == '/api/preview' and body["path"].lower().endswith(".bsl")
