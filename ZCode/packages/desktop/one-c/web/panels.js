@@ -168,11 +168,12 @@ window.initPanels = function initPanels(saved) {
   const selected = area => !$(area.active).hidden ? area.active : area.tabs.find(id => !$(id).hidden);
   const tabs = new Map();
   let saving = Promise.resolve();
+  gitTree.initFilter(saved?.changedOnly, save);
 
   function save() {
     layout.visible = visible();
     const {development, ...perspectives} = layouts;
-    const body = JSON.stringify({...development, perspectives});
+    const body = JSON.stringify({...development, perspectives, changedOnly: gitTree.changedOnly || undefined});
     saving = saving.then(async () => {
       const response = await fetch("/api/layout", {
         method: "POST", keepalive: true, body,

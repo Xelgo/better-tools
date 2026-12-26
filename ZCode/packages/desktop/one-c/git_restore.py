@@ -90,12 +90,12 @@ def boundary(root, path):
     raise ValueError("Файл вне проекта")
 
 
-def present_files(root, file, folder, *, except_paths=None):
+def present_files(root, file, folder, *, except_paths=None, limit=None):
     """The files of the object on the disk. Another repository or project inside belongs to somebody else."""
     boundary(root, root / file)
     names = [file] if (root / file).exists() else []
     queue = [checked(root / folder)] if folder and (root / folder).is_dir() else []
-    size = 0
+    size = (root / file).stat().st_size if limit is not None and names else 0
     while queue:
         with os.scandir(queue.pop()) as entries:
             for entry in entries:
@@ -112,11 +112,13 @@ def present_files(root, file, folder, *, except_paths=None):
                 else:
                     names.append(rel)
                     size += entry.stat().st_size
-        if len(names) > MAX_FILES or size > SIZE:
+        if len(names) > MAX_FILES or limit is None and size > SIZE:
             raise ValueError("Объект слишком большой для восстановления")
+    if limit is not None and size > limit:
+        raise ValueError(f"Объект занимает больше {limit // (1024 * 1024)} МБ.")
     if except_paths is not None:
         return {rel: fingerprint(root / rel) for rel in names if rel not in except_paths}
-    found, left = {}, SIZE
+    found, left = {}, SIZE if limit is None else limit
     for rel in names:
         found[rel] = read(root, rel, left)
         if found[rel] is None:
@@ -279,7 +281,7 @@ def check_support(dump, writes, parent):
             raise ValueError("Объект или его часть на замке поддержки, восстановить нельзя: " + rel)
 
 
-def check(workspace, project, dump, writes, parent, *, showing_pair=False):
+def check(workspace, project, dump, writes, parent, *, showing_pair=False, limit=None):
     """What has to be true for the restoring as well as for its undoing."""
     paths = {dump.root / rel: pair for rel, pair in writes.items()}
     for other in workspace.nested(dump):
@@ -293,11 +295,11 @@ def check(workspace, project, dump, writes, parent, *, showing_pair=False):
     check_support(dump, writes, parent)
     check_adoption(dump, writes)
     if not showing_pair:
-        check_unique(dump.root, writes)
+        check_unique(dump.root, writes, limit)
     validate_structure(dump.root, paths)
 
 
-def check_unique(root, writes):
+def check_unique(root, writes, limit=None):
     """A subsystem can change parents. Look beyond the directory of the restored descriptor."""
     returned, groups = set(), {}
     for rel, (old, new) in writes.items():
@@ -313,7 +315,7 @@ def check_unique(root, writes):
     for folder, ids in groups.items():
         for path in descriptions(checked(root / folder)):
             rel = path.relative_to(root).as_posix()
-            raw = writes[rel][1] if rel in writes else read(root, rel)
+            raw = writes[rel][1] if rel in writes else read(root, rel, limit)
             if not raw:
                 continue
             lower = raw.lower()

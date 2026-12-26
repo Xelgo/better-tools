@@ -1,5 +1,8 @@
-function treeSelection() {
-  return selected && isInlineModule(selected) ? selected.parent : selected;
+function treeSelection(n = selected) {
+  if (n && isInlineModule(n)) return n.parent;
+  if (n?.owner && gitTree.changedOnly && !gitTree.marked(n))
+    return pathOf(n).find(p => p.path === n.owner) || n;
+  return n;
 }
 
 window.installTreeActions = function installTreeActions() {
@@ -15,7 +18,8 @@ window.installTreeActions = function installTreeActions() {
     projects.focus(n);
     window.bslDiagnostics?.selectionChanged();
     if (n.project) return projects.menu(n,e);
-    if (n.kind === "group" && !metadataTools.canCreate(n) && !metadataTools.additions(n).length) return;
+    if (n.kind === "group" && !metadataTools.canCreate(n) && !metadataTools.additions(n).length &&
+        !objectClipboard.actions(n).length) return;
     const request = ++treeRequest;
     if (!memberClipboard.picked(n)) memberClipboard.pick(e,n);
     selected = n;
@@ -79,19 +83,29 @@ window.installTreeActions = function installTreeActions() {
   };
   $("subsystems").onclick = () => void subsystemFilter.pick(subsystemChoice, setSubsystems);
   tree.onclick = (e) => {
+    if (e.target.id === "showAll") {
+      $("changedOnly").click();
+      $("changedOnly").focus();
+      return;
+    }
     const row = e.target.closest(".row");
     if (row && e.target.closest(".removeProject")) return projects.detach(rows[+row.dataset.i].n);
-    if (row)
-      choose(memberClipboard.pick(e, rows[+row.dataset.i].n), !!e.target.closest(".arrow"), !!e.target.closest(".source"));
+    if (!row) return;
+    const n = memberClipboard.pick(e, rows[+row.dataset.i].n);
+    if (objectClipboard.container(n) && (e.ctrlKey || e.metaKey || e.shiftKey)) {
+      ++treeRequest;
+      selected = n;
+      projects.focus(n);
+      paint();
+      tree.focus({preventScroll:true});
+    } else choose(n, !!e.target.closest(".arrow"), !!e.target.closest(".source"));
   };
   tree.onkeydown = (e) => {
     if (!rows.length || e.target.closest("button")) return;
     const current = treeSelection();
-    if (memberClipboard.key(e,current)) return;
-    const focusIndex = Math.max(
-      0,
-      rows.findIndex((r) => r.n === current),
-    );
+    const index = rows.findIndex(r => r.n === current);
+    if (index >= 0 && memberClipboard.key(e, current)) return;
+    const focusIndex = Math.max(0, index);
     const n = rows[focusIndex].n;
     if (e.altKey || e.ctrlKey || e.metaKey || e.isComposing || e.defaultPrevented) return;
     if (n.kind === "Configuration" && (e.key === "ContextMenu" || e.shiftKey && e.key === "F10")) {
@@ -108,8 +122,9 @@ window.installTreeActions = function installTreeActions() {
     }
     if (!e.key.startsWith("Arrow")) return;
     e.preventDefault();
-    if (e.key === "ArrowRight" && branch(n) && !rows[focusIndex].open) return choose(n, true);
-    if (e.key === "ArrowLeft" && branch(n) && rows[focusIndex].open) return choose(n, true);
+    const expandable = !rows[focusIndex].leaf && branch(n);
+    if (e.key === "ArrowRight" && expandable && !rows[focusIndex].open) return choose(n, true);
+    if (e.key === "ArrowLeft" && expandable && rows[focusIndex].open) return choose(n, true);
     const idx =
       e.key === "ArrowLeft"
         ? rows.findIndex((r) => r.n === n.parent)
@@ -135,8 +150,10 @@ window.installTreeActions = function installTreeActions() {
   }
   $("clear").onclick = clearSearch;
   $("collapse").onclick = () => {
+    const changed = gitTree.filtering();
     function fold(n) {
-      n.open = false;
+      if (changed && branch(n)) gitTree.folded.add(n);
+      if (!changed) n.open = false;
       n.children?.forEach(fold);
     }
     projects.nodes.forEach(fold);
@@ -211,8 +228,10 @@ function treeMenu(n) {
     action("Добавить модуль в расширение", "file-plus", () => projects.borrow(code));
   for (const [label,glyph,run,disabled,shortcut] of memberClipboard.actions(n))
     items.push({...command(label, glyph, run, null, disabled), shortcut});
-  if (classic) action("Создать копию…", "copy-plus", () => treeOperations.copy(n, owner), "treeCopy",
-    !(file ? configuration : table ? owner : n.parent.parent).support || n.extensionOrigin === "borrowed");
+  const container = objectClipboard.container(n);
+  if (container || member) action("Создать копию…", "copy-plus",
+    () => container ? objectClipboard.duplicate(n) : treeOperations.copy(n, owner), "treeCopy",
+    !(container || (table ? owner : n.parent.parent)).support || n.extensionOrigin === "borrowed");
   const remove = attributeRemoval.formAction(n);
   const canRemove = attributeRemoval.object(n) || attributeRemoval.available(n) || remove ||
     (table && n.support && !walkTree(n.children || [], c => c.support === 0));

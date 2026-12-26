@@ -67,7 +67,12 @@ def form_dependencies(raw: bytes, declared: set[tuple[str, str]] | None = None) 
     result = set()
     root = xml(raw)
     base = root.find('BaseForm')
-    for node in (base if base is not None else root).iter():
+    form = base if base is not None else root
+    for option in form.findall(".//FunctionalOptions/Item"):
+        kind, _, name = (option.text or "").strip().partition(".")
+        if kind == "FunctionalOption" and name.isidentifier():
+            result.add((kind, name))
+    for node in form.iter():
         value = (node.text or "").strip()
         if node.get("kind") == "StyleItem":
             value = node.get("ref", value).strip()
@@ -114,9 +119,11 @@ def _clean(node):
 
 
 def _controls(root):
-    return {(n.tagName, n.getAttribute("id")): n for part in _children(root)
-            if part.tagName in ("AutoCommandBar", "ChildItems")
-            for n in [part, *part.getElementsByTagName("*")] if n.hasAttribute("id")}
+    controls = {(n.tagName, n.getAttribute("id")): n for part in _children(root)
+                if part.tagName in ("AutoCommandBar", "ChildItems")
+                for n in [part, *part.getElementsByTagName("*")] if n.hasAttribute("id")}
+    controls[("Form", "")] = root
+    return controls
 
 
 def _linked(path, selected, tables):
@@ -126,6 +133,22 @@ def _linked(path, selected, tables):
 
 
 LINKS = {"ChoiceParameterLinks", "TypeLink", "LinkByType"}
+REPORT_PATHS = {"ReportResult", "DetailsData"}
+# These commands are still available without the dynamic list.
+FORM_COMMANDS = {"Close", "CustomizeForm", "Help"}
+
+
+def _main_list(attr):
+    return (any(_text(e) == "true" for e in _children(attr, "MainAttribute"))
+            and any(_text(e) == "cfg:DynamicList" for t in _children(attr, "Type") for e in _children(t)))
+
+
+def _project_roles(node):
+    roles = [e for e in _children(node) if e.localName == "Value" and e.getAttribute("name").startswith("Role.")]
+    for value in roles:
+        node.removeChild(value)
+    if roles and all(e.localName == "Common" and _text(e) == "true" for e in _children(node)):
+        node.parentNode.removeChild(node)
 
 
 def _project(form, mode, attribute, previous):
@@ -144,7 +167,8 @@ def _project(form, mode, attribute, previous):
         selected.add(main)
         if not attribute:
             selected.update(_text(n).partition(".")[0] for n in form.getElementsByTagName("*")
-                            if n.tagName.endswith("DataPath") and _text(n).partition(".")[0] in by_name)
+                            if (n.tagName.endswith("DataPath") or n.tagName in REPORT_PATHS)
+                            and _text(n).partition(".")[0] in by_name)
     tables = {n.getAttribute("name") for n in form.getElementsByTagName("Table")
               if any(_text(p) in selected for p in _children(n, "DataPath"))}
     main_tables = {n.getAttribute("name") for n in form.getElementsByTagName("Table")
@@ -152,19 +176,32 @@ def _project(form, mode, attribute, previous):
     index = 1000001
     for node in fields:
         if node.getAttribute("name") in selected:
+            for field in [node, *node.getElementsByTagName("Column")]:
+                for prop in _children(field):
+                    if prop.tagName in ("View", "Edit"):
+                        _project_roles(prop)
             node.setAttribute("id", str(index))
             index += 1
         else:
             attrs.removeChild(node)
     for child in _children(form):
-        if child.tagName in ("Commands", "Parameters", "CommandInterface", "Events"):
+        if (child.tagName in ("Commands", "Parameters", "CommandInterface", "Events")
+                or child.tagName in REPORT_PATHS and not _linked(child, selected, tables)):
             form.removeChild(child)
+        elif child.tagName == "CommandSet" and main and main not in selected and _main_list(by_name[main]):
+            for command in _children(child, "ExcludedCommand"):
+                if _text(command) not in FORM_COMMANDS:
+                    child.removeChild(command)
+            if not _children(child):
+                form.removeChild(child)
     for group in _children(form):
         if group.tagName not in ("AutoCommandBar", "ChildItems"):
             continue
         for node in list(group.getElementsByTagName("*")):
             tag = node.tagName
-            if tag == "CommandName":
+            if tag in ("UserVisible", "UserEnabled"):
+                _project_roles(node)
+            elif tag == "CommandName":
                 while node.firstChild:
                     node.removeChild(node.firstChild)
                 node.appendChild(form.ownerDocument.createTextNode("0"))
@@ -174,6 +211,26 @@ def _project(form, mode, attribute, previous):
             elif tag in LINKS:
                 if any(not _linked(path, selected, tables) for path in node.getElementsByTagName("xr:DataPath")):
                     node.parentNode.removeChild(node)
+
+
+def _merge_bindings(source, original, current, bindings, adding_list):
+    for path in bindings:
+        tag = path.tagName
+        before = _section(original, tag)
+        if before is not None:
+            # The root set may already exclude commands such as Close. Keep local edits.
+            if adding_list and tag == "CommandSet":
+                local = _section(current, tag)
+                if local is not None and [_text(c) for c in _children(local)] == [_text(c) for c in _children(before)]:
+                    current.replaceChild(path.cloneNode(True), local)
+                original.replaceChild(path.cloneNode(True), before)
+            continue
+        siblings = _children(source)
+        following = {n.tagName for n in siblings[siblings.index(path) + 1:]}
+        for dest in (original, current):
+            if dest is not None and _section(dest, tag) is None:
+                anchor = next((n for n in _children(dest) if n.tagName in following), None)
+                dest.insertBefore(path.cloneNode(True), anchor)
 
 
 def _merge(form, working):
@@ -207,27 +264,29 @@ def _merge(form, working):
         n.setAttribute("id", str(index))
         for section in (attrs, before):
             section.insertBefore(n.cloneNode(True), _section(section, "ConditionalAppearance"))
+    adding_list = any(_main_list(n) for n in additions)
     original = _controls(base)
     current = _controls(working)
     for key, node in _controls(form).items():
-        bindings = [p for p in _children(node) if p.tagName.endswith("DataPath")
+        bindings = [p for p in _children(node) if p.tagName.endswith("DataPath") or p.tagName in REPORT_PATHS
                     or p.tagName == "CommandSet" or p.tagName in LINKS]
         if not bindings:
             continue
         if key not in original or node.getAttribute("name") != original[key].getAttribute("name"):
             raise ValueError("Состав основной формы изменился. Проверьте заимствованные элементы.")
-        for path in bindings:
-            if _section(original[key], path.tagName):
-                continue
-            following = _children(node)[_children(node).index(path)+1:]
-            for dest in (original[key], current.get(key)):
-                if dest is not None and not _section(dest, path.tagName):
-                    anchor = next((n for n in _children(dest) if any(n.tagName == f.tagName for f in following)), None)
-                    dest.insertBefore(path.cloneNode(True), anchor)
+        _merge_bindings(node, original[key], current.get(key), bindings, node is form and adding_list)
     return True
 
 
-def borrowed_form_xml(source: Path, mode: str = "", existing: bytes | None = None, form_attribute: str = "") -> bytes:
+def empty_snapshot(base):
+    if base is None:
+        return False
+    parts = _children(base)
+    return [p.tagName for p in parts] == ["AutoCommandBar", "Attributes"] and not any(_children(p) for p in parts)
+
+
+def borrowed_form_xml(source: Path, mode: str = "", existing: bytes | None = None, form_attribute: str = "",
+                      *, minimal=False) -> bytes:
     if mode not in ("", "Form", "All"):
         raise ValueError("Неизвестный режим заимствования формы")
     raw = source.read_bytes()
@@ -241,10 +300,23 @@ def borrowed_form_xml(source: Path, mode: str = "", existing: bytes | None = Non
     previous = set()
     if dest is not None:
         base = _section(dest, "BaseForm")
+        if empty_snapshot(base):
+            # First merge the missing controls with local edits, then add the requested bindings.
+            existing = refresh(source, existing)
+            dest = minidom.parseString(existing).documentElement
+            base = _section(dest, "BaseForm")
         attrs = _section(base, "Attributes") if base else None
         if attrs:
             previous.update(n.getAttribute("name") for n in _children(attrs, "Attribute"))
-    _project(form, mode, form_attribute, previous)
+    if minimal:
+        bar = _section(form, "AutoCommandBar")
+        form = form.cloneNode(False)
+        empty = form.appendChild(doc.createElement("AutoCommandBar"))
+        empty.setAttribute("name", bar.getAttribute("name") if bar else "ФормаКоманднаяПанель")
+        empty.setAttribute("id", "-1")
+        form.appendChild(doc.createElement("Attributes"))
+    else:
+        _project(form, mode, form_attribute, previous)
     if dest is not None:
         if not _merge(form, dest):
             return existing

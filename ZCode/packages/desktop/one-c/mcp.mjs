@@ -392,8 +392,14 @@ tool(
 );
 tool(
   "borrow_metadata",
-  "Добавить в расширение projectName объект связанной конфигурации: fqn объекта, реквизита, табличной части или формы (Catalog.Товары.Attribute.Артикул) либо modulePath модуля. Нужно до правки объекта, до добавления в него своих реквизитов и для типа CatalogRef.Имя. Для перехвата метода добавьте модуль, затем через edit_module_method свой метод с &Перед, &После, &Вместо или &ИзменениеИКонтроль, имя начните с namePrefix. Форма включает поля, которые она использует. Повтор ничего не меняет.",
-  { projectName: z.string(), fqn: fqn.optional(), modulePath: modulePath.optional() },
+  "Добавить в расширение projectName объект связанной конфигурации. Для перехвата метода достаточно modulePath. Разметка и реквизиты формы не нужны. Через edit_module_method добавьте метод с &Перед, &После, &Вместо или &ИзменениеИКонтроль, имя начните с namePrefix. Для правки интерфейса укажите mainAttribute=Form (разметка и используемые поля) или All (все поля объекта). По fqn можно добавить объект, реквизит, табличную часть или форму (для формы по умолчанию Form). Ответ содержит число изменённых файлов fileCount, их пути files и имена добавленных объектов objects.",
+  {
+    projectName: z.string(),
+    fqn: fqn.optional(),
+    modulePath: modulePath.optional(),
+    mainAttribute: z.string().regex(/^(?:Layout|Form|All)?$/).optional()
+      .describe("Form — используемые поля, All — все поля объекта. Для формы по fqn доступен Layout — разметка без реквизитов."),
+  },
   (args) => borrowMetadata(api, resolve, args),
   false,
 );

@@ -8,9 +8,11 @@ window.memberClipboard = (() => {
   const picked = n => multi.has(selected) && multi.has(n);
 
   function pick(e, n) {
-    const previous = selected;
-    if (!member(n) || !member(previous) || n.owner !== previous.owner ||
-        !(e.ctrlKey || e.metaKey || e.shiftKey)) {
+    const previous = treeSelection();
+    const container = objectClipboard.container(n);
+    const compatible = container ? container === objectClipboard.container(previous) :
+      member(n) && member(previous) && n.owner === previous.owner;
+    if (!compatible || !(e.ctrlKey || e.metaKey || e.shiftKey)) {
       multi.clear();
       return n;
     }
@@ -86,6 +88,11 @@ window.memberClipboard = (() => {
 
   function actions(n, tab) {
     const owner = ownerOf(n);
+    if (!tab) {
+      const fallback = owner === n && owner && metadataTools.members(n.kind).some(k => kinds.includes(k));
+      const objects = objectClipboard.actions(n, picked(n) ? multi : null, fallback ? () => paste(n,owner) : null);
+      if (objects.length) return objects;
+    }
     if (!owner || !metadataTools.members(owner.kind).some(k => kinds.includes(k)) ||
         ["Cube","Recalculation","Sequence"].includes(owner.kind) ||
         !(member(n) || n === owner || n.kind === "group" && kinds.includes(n.type))) return [];

@@ -22,8 +22,15 @@ NAME = re.compile(r"(?:[^\W\d]|_)[\w]{0,79}")
 
 
 def validate_name(value):
-    if not isinstance(value, str) or not NAME.fullmatch(value):
+    if isinstance(value, str) and len(value) > 80:
         raise ValueError("Имя должно начинаться с буквы или _ и содержать до 80 букв, цифр или _")
+    return existing_name(value)
+
+
+def existing_name(value):
+    """An identifier already in an export may exceed the wizard's 80 characters."""
+    if not isinstance(value, str) or not re.fullmatch(r"[^\W\d]\w*", value):
+        raise ValueError("Имя должно начинаться с буквы или _ и состоять из букв, цифр и _.")
     if re.fullmatch(r"CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9]", value, re.IGNORECASE):
         raise ValueError("Имя зарезервировано системой")
     return value

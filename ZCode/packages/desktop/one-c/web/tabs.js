@@ -365,7 +365,7 @@ window.createTabBar = function createTabBar(closeOwners) {
         pinTab(t),
       );
       add("locate", "Показать в дереве", "locate-fixed", async () => {
-        locate(t.n.deferred ? await resolveFileNode(t.n.path).catch(() => null) : t.n);
+        showInTree(t.n.deferred ? await resolveFileNode(t.n.path).catch(() => null) : t.n);
       }, t.n === configuration);
       const project = t.path && projects.forPath(t.path)?.project;
       if (project?.gitRoot)
