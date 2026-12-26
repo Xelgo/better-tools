@@ -41,14 +41,14 @@ function groupCount(n) {
   const items = n.type === "Document" ? n.children.filter(c => c.kind === "Document") : n.children;
   return subsystemPaths && (n.parent?.project || isSubgroup(n)) ? items.filter(available).length : items.length;
 }
-function paint() {
+function paint(loadingBranches = false) {
   window.bslDiagnostics?.selectionChanged();
   const q = treeSearch.query;
   const changed = gitTree.filtering();
   const first = Math.floor(tree.scrollTop / rowHeight);
   const anchor = changed && first > 0 && rows[first]?.n;
   const oldLength = rows.length;
-  const bottom = anchor && tree.scrollHeight - tree.scrollTop <= tree.clientHeight + 1;
+  const bottom = loadingBranches && anchor && tree.scrollHeight - tree.scrollTop <= tree.clientHeight + 1;
   rows = [];
   const drafts = new Map(tabs.filter(t => t.mode === "object" && Object.keys(t.orders).length)
     .map(t => [t.path, t]));
@@ -81,7 +81,7 @@ function paint() {
       rows.length = pos + 1;
       row.open = false;
     }
-    if (changed) row.leaf = empty;
+    if (changed) row.leaf = empty && (row.open || !gitTree.needsBranch(n));
   }
   projects.nodes.filter(available).forEach((n) => append(n, 0, false));
   const index = anchor ? rows.findIndex(r => r.n === anchor) : -1;
@@ -291,7 +291,13 @@ async function choose(n, arrow = false, raw = false) {
 // Tab activation also calls locate. Only an explicit request may clear the Git filter.
 async function showInTree(n, open = false) {
   if (!n) return;
-  const target = isInlineModule(n) ? n.parent : n;
+  const project = pathOf(n)[0];
+  if (gitTree.filtering() && project.project?.gitRoot && !project.git) {
+    const request = ++treeRequest;
+    await (project.firstGit ??= Promise.withResolvers()).promise;
+    if (request !== treeRequest) return;
+  }
+  const target = treeSelection(n);
   const clear = gitTree.filtering() && !gitTree.marked(target);
   if (clear) $("changedOnly").click();
   else for (const parent of pathOf(target)) gitTree.folded.delete(parent);

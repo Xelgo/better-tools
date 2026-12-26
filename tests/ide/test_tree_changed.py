@@ -202,13 +202,18 @@ class ChangedTree(Tree):
 
     def test_links_and_findings_reveal_hidden_object(self):
         start(self.root)
-        write(self.root, COMMON, "// Правка")
+        write(self.root, COMMON, f"А = Справочники.{CATALOG};")
         with self.session() as page:
+            open_module(page, COMMON)
             expect(page.locator("#tree .gitBranch")).to_be_visible(timeout=15000)
-            for action in ("objectCheck.navigate({path})", "openFormSource({path})",
-                           "relatedDocuments(active, '').open(0)"):
+            button = self.toggle(page)
+            for action in ("bslContext.goToDefinition()", "objectCheck.navigate({path})",
+                           "openFormSource({path})", "relatedDocuments(active, '').open(0)"):
                 with self.subTest(action):
-                    button = self.toggle(page)
+                    if button.get_attribute("aria-pressed") == "false":
+                        self.toggle(page)
+                    if action == "bslContext.goToDefinition()":
+                        page.evaluate("jumpLine(1, 17)")
                     page.evaluate("path => " + action, f"Catalogs/{CATALOG}.xml")
                     expect(button).to_have_attribute("aria-pressed", "false")
                     expect(page.locator("#tree .selected .label")).to_have_text(CATALOG)

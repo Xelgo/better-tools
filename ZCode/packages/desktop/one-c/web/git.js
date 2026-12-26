@@ -39,6 +39,13 @@ window.gitTree = (() => {
     return paths;
   }
 
+  function needsBranch(n) {
+    if (n.children || !n.path?.endsWith(".xml") || n.kind === "CommonModule") return false;
+    const { git, project } = pathOf(n)[0];
+    const paths = git.branches ??= branches(git.marks);
+    return paths.has(n.path.slice(project.prefix.length));
+  }
+
   async function loadBranches(first, last) {
     const progress = $("branchLoading");
     if (!progress.hidden || button.hidden || !tree.clientHeight) return;
@@ -47,17 +54,19 @@ window.gitTree = (() => {
     const visible = rows.slice(first, last);
     if (first && last >= rows.length) visible.reverse();
     for (const { n, open } of visible) {
-      if (!open || n.children || !n.path?.endsWith(".xml") || n.kind === "CommonModule") continue;
-      const { git, project } = pathOf(n)[0];
-      const paths = git.branches ??= branches(git.marks);
-      if (paths.delete(n.path.slice(project.prefix.length))) batch.push(n);
+      if (open && needsBranch(n)) batch.push(n);
       if (batch.length === 6) break;
     }
     if (!batch.length) return;
     progress.hidden = false;
-    await Promise.allSettled(batch.map(n => bslContext.expandMetadata(n)));
+    const results = await Promise.allSettled(batch.map(n => bslContext.expandMetadata(n)));
     progress.hidden = true;
-    if (filtering()) paint();
+    for (const [i, result] of results.entries()) {
+      if (result.status !== "rejected") continue;
+      folded.add(batch[i]);
+      status(result.reason.message, true);
+    }
+    if (filtering()) paint(true);
   }
 
   function empty() {
@@ -99,17 +108,24 @@ window.gitTree = (() => {
     running = true;
     try {
       const result = await projects.post({ roots: [...roots] }, "git-tree");
-      let updated = false;
+      let updated = false, failed = false;
       for (const n of nodes) {
         const root = n.project.gitRoot, item = result[n.workspaceId];
         if (item === undefined) {
           if (roots.has(root)) pending.add(root);
           continue;
         }
-        if (!item && n.git?.root === root && n.git.branch) continue;
+        if (!item && n.git?.root === root && n.git.branch) {
+          n.git.stamp = changes.git?.[root];
+          if (!n.git.failed) failed = true;
+          n.git.failed = true;
+          continue;
+        }
         n.git = { root, stamp: changes.git?.[root], ...item, marks: new Set(item?.marks) };
+        n.firstGit?.resolve();
         updated = true;
       }
+      if (failed) status("Не удалось получить изменения Git. Показаны прежние метки.", true);
       if (updated && filtering()) paint();
       else if (updated) renderTreeRows(true);
     } catch {
@@ -137,7 +153,7 @@ window.gitTree = (() => {
 
   show();
   return {
-    colors, refresh, initFilter, filtering, marked, loadBranches, empty, unfold,
+    colors, refresh, initFilter, filtering, marked, needsBranch, loadBranches, empty, unfold,
     changed: n => !settings.off && marked(n),
     get changedOnly() { return button.ariaPressed === "true"; },
     get folded() { return folded; },

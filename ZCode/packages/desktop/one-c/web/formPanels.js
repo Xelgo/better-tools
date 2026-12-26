@@ -35,8 +35,7 @@ async function openFormSource(target) {
     const member = walkTree(owner.children, n => n.ref === target.ref && n.label === target.label);
     target = member || owner;
   }
-  locate(target);
-  await choose(target);
+  await showInTree(target, true);
 }
 window.formDataPathAction = function (t, [name, ...parts]) {
   const attr = t.doc.nodes.find(n => n.kind === "Attribute" && n.parent === "0" && n.name === name)

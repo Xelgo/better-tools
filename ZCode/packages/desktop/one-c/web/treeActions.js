@@ -1,5 +1,8 @@
-function treeSelection() {
-  return selected && isInlineModule(selected) ? selected.parent : selected;
+function treeSelection(n = selected) {
+  if (n && isInlineModule(n)) return n.parent;
+  if (n?.owner && gitTree.changedOnly && !gitTree.marked(n))
+    return pathOf(n).find(p => p.path === n.owner) || n;
+  return n;
 }
 
 window.installTreeActions = function installTreeActions() {
@@ -141,7 +144,7 @@ window.installTreeActions = function installTreeActions() {
   $("collapse").onclick = () => {
     const changed = gitTree.filtering();
     function fold(n) {
-      if (changed && n.children) gitTree.folded.add(n);
+      if (changed && branch(n)) gitTree.folded.add(n);
       if (!changed) n.open = false;
       n.children?.forEach(fold);
     }
