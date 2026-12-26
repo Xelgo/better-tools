@@ -1043,7 +1043,7 @@ class Window(Debugger):
         page.evaluate("jumpLine(8)")
         page.keyboard.press("F8")
         self.wait_1c(page, (7, None))
-        self.assertEqual(self.fake.steps, ["Continue"] * 3)
+        self.wait(lambda: self.fake.steps, ["Continue"] * 3)
 
     def test_pending_run_in_panel(self):
         self.debug()
