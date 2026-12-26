@@ -217,13 +217,19 @@ class BorrowPlan:
         raw = self.current(rel)
         parent_raw = self.current(owner)
         parent = xml(parent_raw)[0]
-        registered = any((item.text or "").casefold() == name.casefold()
-                         for item in parent.findall("ChildObjects/" + kind))
+        siblings = parent.findall("ChildObjects/" + kind)
+        registered = any((item.text or "").casefold() == name.casefold() for item in siblings)
         if registered != (raw is not None):
             raise ValueError("Нарушена регистрация объекта расширения: " + name)
         if raw is not None:
             verify_adoption(xml(raw)[0], obj)
         else:
+            uid = adoption_id(obj)
+            for item in siblings:
+                previous = creation.validate_name(item.text)
+                other = self.current(Path(rel).with_name(previous + ".xml").as_posix())
+                if other and xml(other).findtext(f"{kind}/Properties/ExtendedConfigurationObject", "").lower() == uid:
+                    raise ValueError(f'Объект "{name}" уже заимствован под именем "{previous}"')
             folder = checked(self.target.root / rel[:-4])
             if folder.exists() and any(folder.iterdir()):
                 raise ValueError("Каталог объекта уже содержит файлы: " + name)
