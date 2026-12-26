@@ -235,6 +235,7 @@ window.moduleSearch = (() => {
     progress.textContent = "Идёт поиск…";
     stop.hidden = false;
     let count = 0;
+    let note = "Проверены не все модули. Замена затронет только найденные совпадения.\n";
     const failed = [];
     function incomplete(p) {
       if (!p) return;
@@ -253,6 +254,8 @@ window.moduleSearch = (() => {
         count += batch.results.length;
         $("searchNext").disabled = $("searchPrevious").disabled = !count;
         const found = batch.truncated ? "Показаны первые 1000 совпадений. Остальные не будут заменены" : "Совпадений — " + count;
+        if (batch.truncated) note = found + ".\n";
+        else if (batch.done && !failed.length && !batch.skipped) note = "";
         progress.textContent = [!batch.done && "Идёт поиск…", found, "Проверено модулей — " + batch.checked,
           batch.unavailable && "Без исходного текста — " + batch.unavailable,
           batch.skipped && "Не удалось прочитать — " + batch.skipped,
@@ -265,7 +268,7 @@ window.moduleSearch = (() => {
         if (job.signal.aborted) progress.textContent = "Поиск остановлен · Совпадений — " + count;
         stop.hidden = true;
         request = null;
-        replace.finish();
+        replace.finish(note);
       }
     }
   };

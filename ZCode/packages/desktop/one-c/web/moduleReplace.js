@@ -3,20 +3,20 @@ window.createModuleReplace = moduleGroup => {
   const toggle = $("toggleReplace"), controls = $("replaceControls"), field = $("replaceText");
   const apply = $("replaceApply"), undo = $("replaceUndo"), report = $("replaceReport");
   const rows = [], binaries = [], groups = new Map(), drafts = new Map();
-  let ready = false, decorated = false, previous = [];
+  let ready = false, decorated = false, previous = [], warning = "";
 
   function start(includes) {
     ready = decorated = false;
     rows.length = binaries.length = 0;
     groups.clear();
     drafts.clear();
-    previous = [];
-    undo.hidden = report.hidden = true;
+    undo.disabled = true;
+    report.hidden = true;
     update();
     if (controls.hidden) return;
     const texts = {};
     for (const t of tabs) {
-      if (t.mode !== "bsl" || !t.dirty || !includes(t.path)) continue;
+      if (t.mode !== "bsl" || !t.dirty || !includes(t.path) || t.revision?.startsWith("missing:")) continue;
       drafts.set(t.path, { model: t.model, version: t.model.getVersionId() });
       texts[t.path] = t.model.getValue();
     }
@@ -25,9 +25,11 @@ window.createModuleReplace = moduleGroup => {
 
   function draftNotice(includes) {
     const notice = $("searchDraft");
-    const missed = tabs.some(t => t.dirty && includes(t.path) && !drafts.has(t.path));
-    notice.hidden = !report.hidden || (!missed && !drafts.size);
-    notice.textContent = missed ? "Несохранённые правки не учтены" : "Поиск учитывает черновики";
+    const missed = tabs.filter(t => t.dirty && includes(t.path) && !drafts.has(t.path));
+    notice.hidden = !report.hidden || (!missed.length && !drafts.size);
+    notice.textContent = missed.some(t => t.revision?.startsWith("missing:"))
+      ? "Новые модули не учтены. Сохраните их и повторите поиск"
+      : missed.length ? "Несохранённые правки не учтены" : "Поиск учитывает черновики";
   }
 
   function show(value) {
@@ -146,12 +148,20 @@ window.createModuleReplace = moduleGroup => {
     return { text: lines.join("\n"), inverse };
   }
 
-  function inEditor(tab, item, reverting) {
-    const { model, revision } = tab;
-    const { draft, edits } = item;
-    if (!tab.ready || tab.saving || !tab.support || revision !== item.revision ||
-        (draft ? model !== draft.model || model.getVersionId() !== draft.version : tab.dirty))
-      throw Error("Модуль изменился или недоступен в редакторе");
+  function checkEditor(tab, draft) {
+    if (!tab || !tabs.includes(tab)) throw Error("Вкладка модуля закрыта");
+    if (!tab.ready) throw Error("Модуль ещё не загружен");
+    if (tab.saving) throw Error("Модуль сохраняется");
+    if (!tab.support) throw Error("Изменения запрещены правилами поддержки");
+    if (draft && tab.model !== draft.model) throw Error("Модуль открыт заново");
+    if (draft ? tab.model.getVersionId() !== draft.version : tab.dirty)
+      throw Error("Текст в редакторе изменился");
+  }
+
+  function inEditor(tab, { draft, edits, path }, revision, reverting) {
+    checkEditor(tab, draft);
+    const { model } = tab;
+    if (tab.revision !== revision) throw Error("Версия файла в редакторе изменилась");
     if (reverting && draft) {
       if (!model.canUndo()) throw Error("Отмена в редакторе недоступна");
       return model.undo();
@@ -164,7 +174,7 @@ window.createModuleReplace = moduleGroup => {
     model.pushStackElement();
     model.pushEditOperations(null, changes, () => null);
     model.pushStackElement();
-    return { ...item, draft: { model, version: model.getVersionId() } };
+    return { path, draft: { model, version: model.getVersionId() } };
   }
 
   // A restored tab can still hold only a locator, including a form's last module view.
@@ -178,13 +188,16 @@ window.createModuleReplace = moduleGroup => {
   }
 
   async function change(item, reverting) {
-    const { path, revision, draft, edits } = item;
+    const { path, draft, edits } = item;
     const project = projects.forPath(path);
     if (!project?.cfg || projects.replacing(project.workspaceId)) throw Error("Проект недоступен");
-    const doc = await projects.post({ path, revision }, "preview");
     const tab = await openTab(path);
-    if (tab) return inEditor(tab, item, reverting);
-    if (draft) throw Error("Черновик уже закрыт");
+    if (tab?.saving) await tab.saving;
+    // Saving an unchanged draft advances the disk revision without changing the model.
+    if (draft) checkEditor(tab, draft);
+    const revision = draft ? tab.revision : item.revision;
+    const doc = await projects.post({ path, revision }, "preview");
+    if (tab) return inEditor(tab, item, revision, reverting);
     const result = patch(doc.text, edits);
     const saved = await projects.post({ path, revision, text: result.text }, "save");
     debugTools.replaced(path, saved.text);
@@ -194,9 +207,19 @@ window.createModuleReplace = moduleGroup => {
 
   async function run(items, reverting) {
     const progress = document.createElement("dialog");
+    progress.id = "replaceProgress";
     progress.className = "question";
-    const message = document.createElement("p");
-    progress.append(message);
+    progress.setAttribute("closedby", "none");
+    progress.innerHTML = '<p></p><div class="wsFoot"><button type="button">Остановить</button></div>';
+    const message = progress.querySelector("p"), stop = progress.querySelector("button");
+    stop.onclick = () => {
+      stop.disabled = true;
+      stop.textContent = "Завершаем текущий модуль…";
+    };
+    progress.onkeydown = event => {
+      event.stopPropagation();
+      if (event.key === "Escape" || (event.key === "Enter" && event.repeat)) event.preventDefault();
+    };
     progress.oncancel = event => event.preventDefault();
     document.body.append(progress);
     progress.showModal();
@@ -205,6 +228,11 @@ window.createModuleReplace = moduleGroup => {
     try {
       for (const item of items) {
         const name = projects.displayPath(item.path);
+        if (stop.disabled) {
+          if (reverting) previous.push(item);
+          failed.push("Пропущен · " + name + " — Остановлено пользователем");
+          continue;
+        }
         message.textContent = (reverting ? "Отмена замены" : "Замена") + " · " +
           (done.length + failed.length + 1) + " из " + items.length + "\n" + name;
         try {
@@ -214,6 +242,7 @@ window.createModuleReplace = moduleGroup => {
           if (!editor) saved.add(item.path);
           done.push((editor ? "В редакторе · " : "На диске · ") + name);
         } catch (error) {
+          if (reverting) previous.push(item);
           failed.push("Пропущен · " + name + " — " + error.message);
         }
         moduleSearch.changed(item.path);
@@ -237,7 +266,7 @@ window.createModuleReplace = moduleGroup => {
     const count = items.reduce((n, m) => n + m.edits.length, 0);
     const question = (field.value ? 'Заменить отмеченный текст на "' + field.value + '"?' : "Удалить отмеченный текст?") +
       "\nСовпадений — " + count + ", модулей — " + items.length + ", проектов — " + projectsCount +
-      ".\nОткрытые модули изменятся в редакторе, закрытые сохранятся на диске.";
+      ".\n" + warning + "Открытые модули изменятся в редакторе, закрытые сохранятся на диске.";
     if (!await ask(question, { title: "Замена в модулях", yes: "Заменить", danger: true })) return;
     ready = false;
     apply.disabled = true;
@@ -250,6 +279,11 @@ window.createModuleReplace = moduleGroup => {
     start, show, drafts: draftNotice,
     add(button, hit) { rows.push({ button, hit }); },
     unavailable(paths) { binaries.push(...paths); },
-    finish() { ready = true; decorate(); },
+    finish(note) {
+      warning = note;
+      undo.disabled = false;
+      ready = true;
+      decorate();
+    },
   };
 };

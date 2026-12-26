@@ -140,8 +140,115 @@ class ReplaceAll(Browser):
             write(self.root, COMMON, "// Другая версия")
             page.click("#replaceUndo")
             self.report(page, 0, 2, undo=True)
+            report = page.locator("#replaceReport")
+            expect(report).to_contain_text(MANAGER + " — Текст в редакторе изменился")
+            expect(report).to_contain_text(COMMON + " — Модуль изменён на диске")
+            expect(page.locator("#replaceUndo")).to_be_visible()
             self.assertEqual(page.evaluate("active.model.getValue()"), "// Позже")
             self.assertEqual((self.root / COMMON).read_text("utf-8-sig"), "// Другая версия")
+
+    def test_saved_draft_after_search(self):
+        with self.session() as page:
+            open_module(page, MANAGER)
+            page.evaluate('active.model.setValue("// Черновик")')
+            self.search(page, "Черновик", "Правка")
+            page.evaluate("autosave()")
+            self.assertFalse(page.evaluate("active.dirty"))
+            self.apply(page, 1)
+            self.assertEqual(page.evaluate("active.model.getValue()"), "// Правка")
+            self.assertEqual((self.root / MANAGER).read_text("utf-8-sig"), "// Черновик")
+
+    def test_undo_after_saving_open_module(self):
+        file = self.root / COMMON
+        file.write_bytes(b"// Before\r\n// 2\n")
+        with self.session() as page:
+            open_module(page, COMMON)
+            self.search(page, "Before", "After")
+            self.apply(page, 1)
+            page.evaluate("editor.focus()")
+            page.keyboard.press("ControlOrMeta+s")
+            page.wait_for_function("!active.dirty && !active.saving")
+            self.assertEqual(file.read_bytes(), b"// After\r\n// 2\n")
+            page.click("#replaceUndo")
+            self.report(page, 1, undo=True)
+            self.assertEqual(page.evaluate("active.model.getLineContent(1)"), "// Before")
+            self.assertTrue(page.evaluate("active.dirty"))
+            self.assertEqual(file.read_bytes(), b"// After\r\n// 2\n")
+
+    def test_missing_module_is_not_searched(self):
+        (self.root / MANAGER).rename(self.folder / "moved.bsl")
+        with self.session() as page:
+            open_module(page, MANAGER)
+            page.evaluate('active.model.setValue("// Черновик")')
+            expect(self.search(page, "Черновик", "Правка")).to_have_count(0)
+            expect(page.locator("#searchDraft")).to_contain_text("Новые модули не учтены")
+
+    def test_retry_only_failed_undo_after_another_search(self):
+        for path in (COMMON, MANAGER):
+            write(self.root, path, "// Метка")
+        with self.session() as page:
+            self.search(page, "Метка", "Ответ")
+            self.apply(page, 2)
+
+            def refuse(route):
+                if route.request.post_data_json["path"] == MANAGER:
+                    route.fulfill(status=409, json={"error": "Проект занят"})
+                else:
+                    route.continue_()
+
+            page.route("**/api/save", refuse)
+            page.click("#replaceUndo")
+            self.report(page, 1, 1, undo=True)
+            expect(page.locator("#replaceReport")).to_contain_text(MANAGER + " — Проект занят")
+            expect(page.locator("#replaceUndo")).to_be_visible()
+            page.unroute("**/api/save", refuse)
+            expect(self.search(page, "Ответ", "Ещё")).to_have_count(1)
+            page.click("#replaceUndo")
+            self.report(page, 1, undo=True)
+            expect(page.locator("#replaceUndo")).to_be_hidden()
+            for path in (COMMON, MANAGER):
+                self.assertEqual((self.root / path).read_text("utf-8-sig"), "// Метка")
+
+    def test_escape_and_stop_between_modules(self):
+        paths = (COMMON, MANAGER, "Batch.bsl")
+        for path in paths:
+            write(self.root, path, "// Метка")
+        with self.session() as page:
+            self.search(page, "Метка", "Ответ")
+            unload = '() => !window.dispatchEvent(new Event("beforeunload", {cancelable: true}))'
+            self.assertFalse(page.evaluate(unload))
+            # Hold the second write, then the first undo, regardless of the order of the files.
+            page.evaluate("""() => {
+                const fetch = window.fetch;
+                let writes = 0;
+                window.fetch = async (...args) => {
+                    if (args[0] === "/api/save" && [2, 3].includes(++writes))
+                        await new Promise(resolve => window.resumeSave = resolve);
+                    return fetch(...args);
+                };
+            }""")
+            page.click("#replaceApply")
+            page.click("dialog.question .yes")
+            for undo in (False, True):
+                if undo:
+                    page.click("#replaceUndo")
+                page.wait_for_function("!!window.resumeSave")
+                progress = page.locator("dialog.question[open]")
+                page.keyboard.press("Escape")
+                page.keyboard.press("Escape")
+                expect(progress).to_be_visible()
+                self.assertTrue(page.evaluate(unload))
+                progress.get_by_text("Остановить").click()
+                expect(progress.locator("button")).to_be_disabled()
+                page.evaluate("() => { resumeSave(); delete window.resumeSave; }")
+                self.report(page, 1 if undo else 2, 1, undo=undo)
+                expect(page.locator("#replaceReport")).to_contain_text("Остановлено пользователем")
+                self.assertFalse(page.evaluate(unload))
+                self.assertEqual(sum((self.root / p).read_text("utf-8-sig") == "// Ответ" for p in paths),
+                                 1 if undo else 2)
+            page.click("#replaceUndo")
+            self.report(page, 1, undo=True)
+            self.assertTrue(all((self.root / p).read_text("utf-8-sig") == "// Метка" for p in paths))
 
     def test_restored_background_tab_changes_in_the_editor(self):
         write(self.root, COMMON, "// Фоновый")
@@ -269,7 +376,10 @@ class ReplaceAll(Browser):
             write(self.root, COMMON, "Ограничение " * 1002)
             self.search(page, "Ограничение", "")
             expect(page.locator("#searchProgress")).to_contain_text("Остальные не будут заменены")
-            self.apply(page, 1)
+            page.click("#replaceApply")
+            expect(page.locator("#questionText")).to_contain_text("Показаны первые 1000 совпадений")
+            page.click("dialog.question .yes")
+            self.report(page, 1)
             self.assertEqual((self.root / COMMON).read_text("utf-8-sig"), " " * 1000 + "Ограничение " * 2)
 
 

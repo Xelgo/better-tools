@@ -399,6 +399,11 @@ class ModuleSearch(Browser):
             page.evaluate("releaseSearch()")
             expect(page.locator("#searchProgress")).to_contain_text("остановлен")
             expect(hits).to_have_count(1)
+            page.click("#toggleReplace")
+            page.click("#replaceApply")
+            expect(page.locator("#questionText")).to_contain_text("Проверены не все модули")
+            page.keyboard.press("Escape")
+            expect(page.locator("dialog.question")).to_have_count(0)
             expect(self.search(page, "Мишень")).to_have_count(1000)
             expect(page.locator("#searchProgress")).to_contain_text("Показаны первые 1000 совпадений")
 
