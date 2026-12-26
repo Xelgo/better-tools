@@ -302,7 +302,8 @@ class Workspace(browser.Browser):
 
     def test_ambiguous_module_in_english(self):
         with self.window() as page:
-            browser.open_module(page)
+            page.evaluate("path => window.openReference(path)", browser.COMMON)
+            page.wait_for_function("active?.mode === 'bsl' && active.ready && editor.getModel() === active.model")
             message = page.evaluate(r"""() => {
                 editor.setValue("#Если Сервер Тогда");
                 try { moduleEvents.insertMethod(editor, editor.getModel(), []); }
