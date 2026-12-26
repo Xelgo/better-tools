@@ -602,6 +602,16 @@ IDE перенесёт связи на одноимённые поля ново�
 
 #### Объекты расширения через MCP
 
+Чтобы создать проект расширения, возьмите `id` проекта с `kind: "configuration"` из `list_projects` и полную версию платформы с `ibcmd` из `get_server_status`. Вызовите `create_extension_project`.
+
+```json
+{"projectId":"main","name":"Прокат","namePrefix":"ТД_","purpose":"Customization","platformVersion":"8.3.27.2130"}
+```
+
+Назначение `purpose` принимает `Patch` (исправление), `Customization` (адаптация) или `AddOn` (дополнение). Папка нового проекта по умолчанию создаётся в корне рабочей области. При прямом открытии конфигурации передайте в `parentPath` полный путь к существующей папке вне исходников. Расширение наследует режим совместимости основной конфигурации. Для генерации используется отдельная временная ИБ в служебном каталоге рабочей области.
+
+В `list_projects` поле `configuration` покажет владельца. Вызовите `get_extension_properties` с `{"projectName":"Прокат"}`, чтобы перечитать сохранённые имя, префикс, назначение и режим совместимости.
+
 Передайте имя расширения из `list_projects` в `projectName`. С ним работают `get_metadata_objects`, `get_metadata_details`, `create_metadata`, `modify_metadata`, `apply_metadata_changes` и удаление объектов и реквизитов.
 
 ```jsonl

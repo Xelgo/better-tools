@@ -9,6 +9,7 @@ import { editDcs, readDcs } from "./mcpDcs.mjs";
 import { debug } from "./mcpDebug.mjs";
 import { commonPicture, syntaxHelp } from "./mcpReference.mjs";
 import { registerDatabaseTools } from "./mcpDatabase.mjs";
+import { registerExtensionProjectTools } from "./mcpExtensionProject.mjs";
 import { registerFormTools } from "./mcpForms.mjs";
 import {
   borrowMetadata,
@@ -390,6 +391,7 @@ tool(
   (args, project) => change(args, true, project),
   changedProject,
 );
+registerExtensionProjectTools(tool, briefProperties);
 tool(
   "borrow_metadata",
   "Добавить в расширение projectName объект связанной конфигурации. Для перехвата метода достаточно modulePath. Разметка и реквизиты формы не нужны. Через edit_module_method добавьте метод с &Перед, &После, &Вместо или &ИзменениеИКонтроль, имя начните с namePrefix. Для правки интерфейса укажите mainAttribute=Form (разметка и используемые поля) или All (все поля объекта). По fqn можно добавить объект, реквизит, табличную часть или форму (для формы по умолчанию Form). Ответ содержит число изменённых файлов fileCount, их пути files и имена добавленных объектов objects.",

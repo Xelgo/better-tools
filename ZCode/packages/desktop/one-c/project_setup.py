@@ -7,15 +7,17 @@ import re
 import shutil
 import subprocess
 import threading
-from storage import checked, is_service_path, temporary_directory, move_verified, publish_base, write_json
+from storage import (checked, is_service_path, local_dir, move_verified, prepare_private_dir,
+                     publish_base, temporary_directory, write_json)
 from uuid import uuid4
 from xml.sax.saxutils import escape
 
 from process_log import PlatformFailure
 from ibcmd_auth import check_windows_login
 from creation import validate_name
+from configuration_fields import EXTENSION_PURPOSES, compatibility_modes
 from platform1c import arguments
-from platform_paths import build_number, program
+from platform_paths import available, build_number, program
 import client_auth
 import reader_processes
 from platform_execution import current_execution
@@ -265,8 +267,8 @@ def external_xml(kind, name):
 </MetaDataObject>"""
 
 
-def publish_project_tree(staging, target):
-    """Publish a new source directory without claiming files created by another writer."""
+def publish_project_tree(staging, target, *, register=None):
+    """Publish without replacing any entries. Registration disarms rollback after its durable commit."""
     published = []
     try:
         for source in external_tree(staging, include_settings=True):
@@ -279,6 +281,8 @@ def publish_project_tree(staging, target):
                     published.append((path, False))
                     with source.open("rb") as stream:
                         shutil.copyfileobj(stream, output)
+        if register:
+            register(published.clear)
     except BaseException:
         for path, folder in reversed(published):
             with suppress(OSError, ValueError):
@@ -333,7 +337,7 @@ def import_external_member(platform, root, source, version):
     return target / (name + ".xml")
 
 
-def new_project(platform, body, target, *, compatibility=None, external_member=False):
+def new_project(platform, body, target, *, compatibility=None, external_member=False, register=None):
     kind, name = body["kind"], validate_name(body["name"])
     folder = platform.version_folder(body["version"])
     if kind not in ("configuration", "extension", *EXTERNAL):
@@ -344,11 +348,23 @@ def new_project(platform, body, target, *, compatibility=None, external_member=F
                              escape(body["synonym"]) + "</v8:content></v8:item>")
     if kind == "extension":
         values["NamePrefix"] = validate_name(body["prefix"])
+        if "purpose" in body:
+            purpose = body["purpose"]
+            if not isinstance(purpose, str) or purpose not in EXTENSION_PURPOSES:
+                raise ValueError("Выберите назначение расширения: Patch, Customization или AddOn")
+            values["ConfigurationExtensionPurpose"] = purpose
         if compatibility:
-            from configuration_fields import compatibility_modes
-            if compatibility not in compatibility_modes(build_number(folder).startswith("8.5.")):
+            build = build_number(folder)
+            release = tuple(map(int, build.split(".")[:3]))
+            modes = compatibility_modes(build.startswith("8.5."))
+            if (compatibility not in modes or compatibility.startswith("Version")
+                    and tuple(map(int, compatibility[7:].split("_"))) > release):
                 raise ValueError("Режим совместимости базовой конфигурации недоступен в выбранной платформе")
             values["ConfigurationExtensionCompatibilityMode"] = compatibility
+    exe = folder / program("ibcmd")
+    if kind not in EXTERNAL and not available(exe):
+        raise ValueError(f"В платформе 1С {build_number(folder)} нет ibcmd. "
+                         "Для создания проекта выберите установленную версию с ibcmd.")
 
     with temporary_directory(prefix="bt-project-") as staging:
         output = Path(staging) / "src"
@@ -361,7 +377,6 @@ def new_project(platform, body, target, *, compatibility=None, external_member=F
             module.write_text("", "utf-8-sig")
         else:
             with temporary_directory(prefix="bt-new-") as tmp:
-                exe = folder / program("ibcmd")
                 run_local_ibcmd(exe, tmp, "infobase", "create")
                 extra = []
                 if kind == "extension":
@@ -382,7 +397,10 @@ def new_project(platform, body, target, *, compatibility=None, external_member=F
         source = identify(output, file if kind in EXTERNAL else output)
         if source["name"] != name or source["kind"] != ("external" if kind in EXTERNAL else kind):
             raise ValueError("Проверьте вид и имя созданного проекта")
-        if external_member:
+        if register:
+            prepare_private_dir(local_dir(output))
+            publish_project_tree(output, target, register=lambda commit: register(source, commit))
+        elif external_member:
             publish_project_tree(output, target)
         else:
             move_verified(output, target)

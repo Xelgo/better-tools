@@ -39,7 +39,7 @@ from project_setup import destination, export_projects, import_generation, list_
 from project_setup import EXTERNAL, create_external_folder, external_destination, import_external_member
 from project_removal import delete_sources, removal_targets
 from reader_processes import BatchControl, OperationStopped
-from storage import checked, in_workspace, local_dir, prepare_private_dir, runtime, workspace_method
+from storage import checked, in_workspace, is_service_path, local_dir, prepare_private_dir, runtime, workspace_method
 from storage import initialize_registry, open_registry, prepare_source, profile, publish_registry, root_key, save_registry, write_json
 
 
@@ -655,7 +655,7 @@ class Workspace:
             self.platform.discard_review()
             self.start_main_connection()
 
-    def save(self, state):
+    def save(self, state, *, on_commit=None):
         self.check_debugged_base(state)
         normalize_contexts(state["projects"])
         self.select_new_extensions(state)
@@ -670,6 +670,8 @@ class Workspace:
         removed = {row["id"] for row in previous + self.state["apps"]} - {
             row["id"] for row in state["projects"] + state["apps"]}
         self.state = state
+        if on_commit:
+            on_commit()
         if removed:
             self.snapshots.start()
         current = {p["id"]: p for p in state["projects"]}
@@ -819,7 +821,7 @@ class Workspace:
         projects = state["projects"]
         if body["op"] == "newProject":
             title = label(body["label"])
-            target = destination(body["path"], title)
+            target = destination(body.get("path", state["workspacePath"]), title)
             owner = body.get("owner", "")
             compatibility = None
             if owner:
@@ -832,6 +834,23 @@ class Workspace:
                     compatibility = cfg.findtext("Properties/CompatibilityMode", "").strip()
                     if extension or not compatibility:
                         raise ValueError("Не найден режим совместимости базовой конфигурации")
+            if body["kind"] == "extension":
+                name = validate_name(body["name"])
+                if is_service_path(target) or external_bin(target):
+                    raise ValueError("Выберите расположение вне служебных каталогов IDE")
+                for project in projects:
+                    if project["label"].strip().casefold() == title.casefold():
+                        raise ValueError(f"Проект с именем «{title}» уже есть в рабочей области")
+                    root = Path(project["path"])
+                    if target.is_relative_to(root):
+                        raise ValueError("Выберите расположение вне исходников подключённых проектов")
+                    if project["kind"] == "extension" and project["owner"] == owner:
+                        try:
+                            cfg, _ = configuration_descriptor(root)
+                        except (OSError, ValueError, ET.ParseError):
+                            continue  # У отключённой выгрузки доступно только имя проекта.
+                        if cfg.findtext("Properties/Name").casefold() == name.casefold():
+                            raise ValueError(f"Расширение с именем «{name}» уже подключено к этой конфигурации")
             if body["kind"] == EXTERNAL_FOLDER:
                 version = body["version"]
                 if not version:
@@ -840,9 +859,18 @@ class Workspace:
                 create_external_folder(target, version)
                 self.attach_external_folder(projects, target, title, owner)
                 return
-            source = new_project(self.platform, body, target, compatibility=compatibility)
-            self.import_projects(projects, dict(root=target, items=[dict(source, label=title, owner=owner)],
-                                               version=body["version"]))
+            def attach_new(source):
+                self.import_projects(projects, dict(root=target, items=[dict(source, label=title, owner=owner)],
+                                                   version=body["version"]))
+
+            if body["kind"] == "extension":
+                def register(source, commit):
+                    attach_new(source)
+                    self.save(state, on_commit=commit)
+
+                new_project(self.platform, body, target, compatibility=compatibility, register=register)
+            else:
+                attach_new(new_project(self.platform, body, target))
             return
 
         if body.get("id") or body.get("confirm"):
@@ -1328,7 +1356,8 @@ class Workspace:
                             defaults[key] = other["id"]
             else:
                 raise ValueError("Неизвестное действие с рабочей областью")
-            self.save(s)
+            if self.state is not s:
+                self.save(s)
             self.platform.discard_review()
             if op == "detach":
                 existing = {p["id"] for p in self.state["projects"]}
