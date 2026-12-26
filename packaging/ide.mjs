@@ -2,7 +2,7 @@ import { app, BrowserWindow, Menu, dialog } from "electron";
 import { resolve, join } from "node:path";
 import { createHash } from "node:crypto";
 import { findPython } from "../ZCode/packages/desktop/one-c/python.mjs";
-import { oneCDebugMenu, oneCPanelsMenu, oneCToolbarMenu, showOneCWindow, workspaceBrand } from "../ZCode/packages/desktop/src/main/oneC/index.ts";
+import { prepareLanguage, tr, oneCDebugMenu, oneCPanelsMenu, oneCToolbarMenu, showOneCWindow, workspaceBrand } from "../ZCode/packages/desktop/src/main/oneC/index.ts";
 
 app.setName(workspaceBrand.name);
 app.setAppUserModelId(workspaceBrand.appId);
@@ -22,30 +22,30 @@ function rebuildMenu() {
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     // The first menu on macOS belongs to the application: without it "Файл" takes its place and Cmd+Q is lost.
     ...(process.platform === "darwin" ? [{ label: name, submenu: [
-      { label: `О программе ${name}`, role: "about" },
-      { type: "separator" }, { label: "Службы", role: "services" },
-      { type: "separator" }, { label: `Скрыть ${name}`, role: "hide" },
-      { label: "Скрыть остальные", role: "hideOthers" }, { label: "Показать все", role: "unhide" },
-      { type: "separator" }, { label: `Завершить ${name}`, role: "quit" },
+      { label: tr("О программе {name}", { name }), role: "about" },
+      { type: "separator" }, { label: tr("Службы"), role: "services" },
+      { type: "separator" }, { label: tr("Скрыть {name}", { name }), role: "hide" },
+      { label: tr("Скрыть остальные"), role: "hideOthers" }, { label: tr("Показать все"), role: "unhide" },
+      { type: "separator" }, { label: tr("Завершить {name}", { name }), role: "quit" },
     ] }] : []),
-    { label: "Файл", submenu: [{ label: "Закрыть окно", role: "close" }] },
-    { label: "Правка", submenu: [
-      { label: "Отменить", role: "undo" }, { label: "Повторить", role: "redo" },
-      { type: "separator" }, { label: "Вырезать", role: "cut" }, { label: "Копировать", role: "copy" },
-      { label: "Вставить", role: "paste" }, { label: "Выделить всё", role: "selectAll" },
+    { label: tr("Файл"), submenu: [{ label: tr("Закрыть окно"), role: "close" }] },
+    { label: tr("Правка"), submenu: [
+      { label: tr("Отменить", {}, "undo"), role: "undo" }, { label: tr("Повторить", {}, "redo"), role: "redo" },
+      { type: "separator" }, { label: tr("Вырезать"), role: "cut" }, { label: tr("Копировать"), role: "copy" },
+      { label: tr("Вставить"), role: "paste" }, { label: tr("Выделить всё"), role: "selectAll" },
     ] },
-    { label: "Вид", submenu: [
-      { label: "Увеличить масштаб", role: "zoomIn" }, { label: "Уменьшить масштаб", role: "zoomOut" },
+    { label: tr("Вид"), submenu: [
+      { label: tr("Увеличить масштаб"), role: "zoomIn" }, { label: tr("Уменьшить масштаб"), role: "zoomOut" },
       // The role answers only to Ctrl+Shift+=, the hidden item adds the same key without Shift.
-      { label: "Увеличить масштаб", role: "zoomIn", accelerator: "CmdOrCtrl+=", visible: false },
-      { label: "Фактический размер", role: "resetZoom" }, { label: "На весь экран", role: "togglefullscreen" },
+      { label: tr("Увеличить масштаб"), role: "zoomIn", accelerator: "CmdOrCtrl+=", visible: false },
+      { label: tr("Фактический размер"), role: "resetZoom" }, { label: tr("На весь экран"), role: "togglefullscreen" },
     ] },
     oneCDebugMenu(),
-    { label: "Окно", submenu: [
+    { label: tr("Окно"), submenu: [
       oneCPanelsMenu(), oneCToolbarMenu(), { type: "separator" },
-      { label: "Свернуть", role: "minimize" }, { label: "Развернуть", role: "zoom" },
+      { label: tr("Свернуть"), role: "minimize" }, { label: tr("Развернуть"), role: "zoom" },
     ] },
-    { label: "Справка", submenu: [{ label: "О программе", role: "about" }] },
+    { label: tr("Справка"), submenu: [{ label: tr("О программе"), role: "about" }] },
   ]));
 }
 
@@ -59,8 +59,9 @@ if (!app.requestSingleInstanceLock()) {
   });
   app.on("window-all-closed", () => app.quit());
   app.whenReady().then(async () => {
+    prepareLanguage(root);
     rebuildMenu();
-    process.env.ONEC_PYTHON = findPython();
+    process.env.ONEC_PYTHON = findPython(process.env, process.platform, tr);
     await showOneCWindow(root, rebuildMenu);
     // The starter waits for this line, see STARTED in starter/native/src/app.rs.
     BrowserWindow.getAllWindows()[0]?.webContents.once("did-finish-load", () => console.error("Better Tools IDE: started"));

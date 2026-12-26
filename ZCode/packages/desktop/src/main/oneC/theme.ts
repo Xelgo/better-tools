@@ -6,14 +6,24 @@ export function themeChoice(value: unknown) {
 }
 
 /** The window opens before the reader starts, so its first color comes from the saved choice directly. */
-export function savedTheme(folder: string) {
+function preference(folder: string, key: string) {
   try {
     const settings = join(folder, ".BetterTools");
     const read = (...path: string[]) => JSON.parse(readFileSync(join(settings, ...path), "utf8"));
     const { storageId } = read("workspace-id.json");
     if (!/^[a-f0-9]{32}$/.test(storageId)) return "system";
-    return themeChoice(read(storageId, "theme.json").theme);
+    return read(storageId, key + ".json")[key];
   } catch {
     return "system";
   }
+}
+
+export function savedTheme(folder: string) {
+  return themeChoice(preference(folder, "theme"));
+}
+
+export function savedLanguage(folder: string | undefined, system: string) {
+  if (process.env.BETTER_TOOLS_LANGUAGE !== "1") return "ru";
+  const value = folder && preference(folder, "language");
+  return value === "ru" || value === "en" ? value : /^ru(-|$)/i.test(system) ? "ru" : "en";
 }

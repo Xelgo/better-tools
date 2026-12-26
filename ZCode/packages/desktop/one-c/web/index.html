@@ -5,6 +5,7 @@
     <title>better tools</title>
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <link rel="icon" href="brand/better-tools.svg" type="image/svg+xml" />
+    <link rel="preload" as="script" href="theme.js" />
     <link href="ide.css" rel="stylesheet" />
     <link href="projects.css" rel="stylesheet" />
     <link href="processes.css" rel="stylesheet" />
@@ -295,9 +296,9 @@
                 <button id="sheetItalic" data-icon="italic" title="Курсив"></button>
                 <button id="sheetUnderline" data-icon="underline" title="Подчёркнутый"></button>
                 <span class="sep"></span>
-                <button id="sheetLeft" data-icon="align-left" title="Слева"></button>
+                <button id="sheetLeft" data-meaning="align" data-icon="align-left" title="Слева"></button>
                 <button id="sheetCenter" data-icon="align-center" title="По центру"></button>
-                <button id="sheetRight" data-icon="align-right" title="Справа"></button>
+                <button id="sheetRight" data-meaning="align" data-icon="align-right" title="Справа"></button>
                 <button id="sheetWrap" data-icon="wrap-text" title="Переносить текст"></button>
                 <button id="sheetBorders" aria-haspopup="dialog">Границы…</button>
                 <button id="sheetMerge" data-icon="table-cells-merge" title="Объединить выделенные ячейки (Shift и щелчок)"></button>
@@ -553,7 +554,7 @@
           <div id="wsPanel" class="wsColumn" hidden>
             <div class="wsBar"><strong>Приложения</strong><span id="wsOwner"></span>
               <div class="fill"></div>
-              <button id="wsUpdate" title="Обновить" aria-label="Обновить" data-icon="database" disabled></button>
+              <button id="wsUpdate" data-meaning="update" title="Обновить" aria-label="Обновить" data-icon="database" disabled></button>
               <button id="wsLaunch" title="Запустить приложение по умолчанию" data-icon="play"></button>
               <button id="wsDebug" title="Запустить с отладкой" data-icon="bug"></button>
               <button id="wsAdd" title="Привязать базу" data-icon="plus"></button>
@@ -733,7 +734,7 @@
       <button id="dbgCursor"><span data-icon="mouse-pointer-2"></span><span>Идти до курсора</span></button>
       <hr>
       <button id="dbgMeasure"><span data-icon="timer"></span><span>Начать замер</span></button>
-      <button id="dbgDisconnect"><span data-icon="unplug"></span><span>Отключить</span></button>
+      <button id="dbgDisconnect"><span data-icon="unplug"></span><span data-meaning="detach">Отключить</span></button>
       <button id="dbgTerminate"><span data-icon="square"></span><span>Завершить</span></button>
       <hr>
       <button id="dbgShowTargets" aria-controls="dbgTargets"><span data-icon="monitor-dot"></span><span>Предметы отладки</span></button>
@@ -888,11 +889,22 @@
       <button id="toggleJournal" aria-controls="journal" aria-expanded="false" title="Журнал событий и ошибок">
         <i data-icon="logs"></i>Журнал
       </button>
+      <button id="showDrafts" aria-haspopup="dialog" hidden>Черновики</button>
       <span id="status" role="status">Локальная выгрузка</span>
       <span id="blameStatus" hidden></span>
       <div class="fill"></div>
       <button id="bslStatus" aria-haspopup="dialog" hidden></button><span id="position"></span><span id="language"></span><span>UTF-8</span>
     </footer>
+    <dialog id="languageDrafts" aria-labelledby="draftTitle">
+      <div class="wsBar"><strong id="draftTitle">Не удалось восстановить правки</strong></div>
+      <p>Скопируйте текст каждого черновика до закрытия окна. Черновики можно снова открыть в строке состояния.</p>
+      <label>Модуль<select id="draftPaths"></select></label>
+      <label>Черновик<textarea id="draftText" readonly rows="10" spellcheck="false"></textarea></label>
+      <form method="dialog" class="wsFoot">
+        <button id="deleteDraft" type="button">Удалить черновик</button>
+        <button class="yes">Закрыть</button>
+      </form>
+    </dialog>
     <dialog id="bslDialog" aria-labelledby="bslTitle">
       <div class="metadataHead">
         <strong id="bslTitle" class="fill">BSL Analyzer</strong>
@@ -901,7 +913,7 @@
       <div class="metadataInputs">
         <div id="bslReason" role="status"></div>
         <div id="bslManual">
-          <p>Для ручной установки скачайте файл <strong id="bslAsset"></strong> со страницы выпуска.</p>
+          <p><strong id="bslAsset"></strong></p>
           <a id="bslRelease" target="_blank" rel="noopener noreferrer"></a>
           <p>Можно выбрать сам файл или ZIP с ним. IDE проверит SHA-256 и установит анализатор для всех рабочих областей.</p>
           <input id="bslFile" type="file" aria-label="Файл анализатора или ZIP с ним" hidden />
@@ -1204,7 +1216,7 @@
           <dl id="formatReference"></dl>
           <p>В полях ввода платформа игнорирует ЧН и ДП. Для ДЛФ подходят Д, В и ДВ. В ДФ используйте числовые месяцы и дни.</p>
           <p>Пример использует региональные данные браузера. Язык по умолчанию — русский. Настройки базы могут отличаться.</p>
-          <p><span id="formatApplyKey">Ctrl+Enter</span> применяет строку в черновике. Esc закрывает окно без изменений.</p>
+          <p id="formatApplyHint"></p>
         </div>
       </dialog>
     </dialog>
@@ -1262,13 +1274,13 @@
           <div class="qbar"><b>Отбор записей</b></div>
           <div class="qbar qcondition">
             <select id="queryOperand" aria-label="Поле"></select>
-            <select id="queryCompare" aria-label="Оператор"><option>=</option><option>&lt;&gt;</option><option>&gt;</option><option>&lt;</option><option>&gt;=</option><option>&lt;=</option><option>ПОДОБНО</option><option>В</option><option>В ИЕРАРХИИ</option><option>МЕЖДУ</option><option>ССЫЛКА</option><option>ЕСТЬ NULL</option><option>ЕСТЬ НЕ NULL</option></select>
+            <select id="queryCompare" aria-label="Оператор"><option>=</option><option>&lt;&gt;</option><option>&gt;</option><option>&lt;</option><option>&gt;=</option><option>&lt;=</option><option translate="no">ПОДОБНО</option><option translate="no">В</option><option translate="no">В ИЕРАРХИИ</option><option translate="no">МЕЖДУ</option><option translate="no">ССЫЛКА</option><option translate="no">ЕСТЬ NULL</option><option translate="no">ЕСТЬ НЕ NULL</option></select>
             <input id="queryValue" placeholder="&amp;Параметр или выражение" aria-label="Значение отбора">
             <button id="queryAddFilter"><span data-icon="plus"></span>Добавить</button>
           </div>
           <div id="queryCriteria"></div>
-          <label>ГДЕ<textarea id="queryWhere" spellcheck="false" placeholder="Условие отбора"></textarea></label>
-          <label>ИМЕЮЩИЕ<textarea id="queryHaving" spellcheck="false" placeholder="Условие после группировки"></textarea></label>
+          <label><span translate="no">ГДЕ</span><textarea id="queryWhere" spellcheck="false" placeholder="Условие отбора"></textarea></label>
+          <label><span translate="no">ИМЕЮЩИЕ</span><textarea id="queryHaving" spellcheck="false" placeholder="Условие после группировки"></textarea></label>
         </div>
         </div>
         <div class="qpage qsingle" data-section="group" hidden><div class="qbar"><b>Поля группировки и агрегатные функции</b></div><div id="queryGroups"></div></div>
@@ -1361,6 +1373,7 @@
         </div>
       </div>
     </dialog>
+    <!--translations-->
     <script src="icons.js"></script>
     <script src="ideSettings.js"></script>
     <script src="toolbar.js"></script>

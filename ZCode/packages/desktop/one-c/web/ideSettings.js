@@ -1,35 +1,35 @@
 window.ideSettings = (() => {
   const treeCommands = [
-    ["treeAdd", "Добавить", "Insert"],
-    ["treeEdit", "Изменить", "F2"],
-    ["treeBorrow", "Добавить в расширение", "Alt+Shift+F2"],
-    ["treeCopy", "Создать копию…", "F9"],
-    ["treeDelete", "Удалить", "Delete"],
-    ["treeUp", "Переместить вверх", "Ctrl+Shift+ArrowUp"],
-    ["treeDown", "Переместить вниз", "Ctrl+Shift+ArrowDown"],
-    ["treeMore", "Дополнительно", "Alt+Shift+Enter"],
-    ["treeProperties", "Свойства", "Alt+Enter"],
-    ["treeSort", "Сортировать", ""],
-    ["treeStandard", "Стандартные реквизиты", ""],
-    ["treeCharacteristics", "Характеристики", ""],
-    ["treeIndexes", "Дополнительные индексы", ""],
-    ["treeHelp", "Справочная информация", ""],
-    ["treeReferences", "Поиск ссылок на объект", ""],
-    ["treeLinks", "Поиск ссылок в объекте", ""],
-    ["treeAttribute", "Добавить реквизит", ""],
-    ["treeColumn", "Добавить реквизит табличной части", ""],
-    ["treeSection", "Добавить табличную часть", ""],
-    ["treeForm", "Добавить форму", ""],
-    ["treeTemplate", "Добавить макет", ""],
-    ["treeCommand", "Добавить команду", ""],
-    ["treeObjectModule", "Открыть модуль объекта", ""],
-    ["treeManagerModule", "Открыть модуль менеджера", ""],
-    ["treePredefined", "Открыть предопределённые данные", ""],
-    ["treeObjectForm", "Открыть основную форму объекта", ""],
-    ["treeFolderForm", "Открыть основную форму группы", ""],
-    ["treeListForm", "Открыть основную форму списка", ""],
-    ["treeChoiceForm", "Открыть основную форму для выбора", ""],
-    ["treeFolderChoiceForm", "Открыть основную форму для выбора группы", ""],
+    ["treeAdd", tr("Добавить"), "Insert"],
+    ["treeEdit", tr("Изменить"), "F2"],
+    ["treeBorrow", tr("Добавить в расширение"), "Alt+Shift+F2"],
+    ["treeCopy", tr("Создать копию…"), "F9"],
+    ["treeDelete", tr("Удалить"), "Delete"],
+    ["treeUp", tr("Переместить вверх"), "Ctrl+Shift+ArrowUp"],
+    ["treeDown", tr("Переместить вниз"), "Ctrl+Shift+ArrowDown"],
+    ["treeMore", tr("Дополнительно"), "Alt+Shift+Enter"],
+    ["treeProperties", tr("Свойства"), "Alt+Enter"],
+    ["treeSort", tr("Сортировать"), ""],
+    ["treeStandard", tr("Стандартные реквизиты"), ""],
+    ["treeCharacteristics", tr("Характеристики"), ""],
+    ["treeIndexes", tr("Дополнительные индексы"), ""],
+    ["treeHelp", tr("Справочная информация"), ""],
+    ["treeReferences", tr("Поиск ссылок на объект"), ""],
+    ["treeLinks", tr("Поиск ссылок в объекте"), ""],
+    ["treeAttribute", tr("Добавить реквизит"), ""],
+    ["treeColumn", tr("Добавить реквизит табличной части"), ""],
+    ["treeSection", tr("Добавить табличную часть"), ""],
+    ["treeForm", tr("Добавить форму"), ""],
+    ["treeTemplate", tr("Добавить макет"), ""],
+    ["treeCommand", tr("Добавить команду"), ""],
+    ["treeObjectModule", tr("Открыть модуль объекта"), ""],
+    ["treeManagerModule", tr("Открыть модуль менеджера"), ""],
+    ["treePredefined", tr("Открыть предопределённые данные"), ""],
+    ["treeObjectForm", tr("Открыть основную форму объекта"), ""],
+    ["treeFolderForm", tr("Открыть основную форму группы"), ""],
+    ["treeListForm", tr("Открыть основную форму списка"), ""],
+    ["treeChoiceForm", tr("Открыть основную форму для выбора"), ""],
+    ["treeFolderChoiceForm", tr("Открыть основную форму для выбора группы"), ""],
   ];
   const inTree = id => id.startsWith("tree");
   const editorAction = id => ["fold", "unfold", "foldAll", "unfoldAll", "formatBlock", "togglePipe"].includes(id);
@@ -50,62 +50,62 @@ window.ideSettings = (() => {
     .replace(/^(Ctrl\+)?(Alt\+)?(Shift\+)?Meta\+/, (prefix, ctrl, alt, shift) =>
       mac ? (ctrl ? "⌃" : "") + (alt ? "⌥" : "") + (shift ? "⇧" : "") + "⌘" : prefix);
   const commands = [
-    ["debug", "Запустить или продолжить отладку", "F5", "wsDebug"],
-    ["update", "Обновить", "F7", "wsUpdate"],
-    ["launch", "Запустить без отладки", "", "wsLaunch"],
-    ["dbgStep", "Шаг через", "F10"],
-    ["dbgIn", "Шаг в", "F11"],
-    ["dbgOut", "Шаг из", "Shift+F11"],
-    ["dbgCursor", "Идти до курсора", ""],
-    ["dbgDisableAll", "Отключить все точки останова", ""],
-    ["dbgEnableAll", "Включить все точки останова", ""],
-    ["dbgRemoveAll", "Убрать все точки останова", ""],
-    ["point", "Установить или снять точку останова", "F9"],
-    ["watch", "Добавить выражение в табло", "Shift+F9"],
-    ["definition", "Перейти к определению в модуле", "F12"],
-    ["findUsages", "Найти использования", "Shift+F12"],
-    ["fold", "Свернуть блок под курсором", ""],
-    ["unfold", "Развернуть блок под курсором", ""],
-    ["foldAll", "Свернуть всё в модуле", "Ctrl+NumpadSubtract"],
-    ["unfoldAll", "Развернуть всё в модуле", "Ctrl+NumpadAdd"],
-    ["formatBlock", "Форматировать", "Alt+Shift+F"],
-    ["togglePipe", "Добавить/убрать перенос строки", ""],
-    ["dbgMeasure", "Начать или завершить замер", ""],
-    ["dbgDisconnect", "Отключить отладчик", ""],
-    ["dbgTerminate", "Завершить отладку", ""],
-    ["dbgShowErrors", "Остановка по ошибке", ""],
-    ["save", "Сохранить текущую вкладку", "Ctrl+S", "save"],
-    ["panelToggle", "Свойства или структура модуля", "F4", "panelToggle"],
-    ["toggleProblems", "Проблемы", "Ctrl+Shift+M", "toggleProblems"],
-    ["searchModules", "Найти в модулях", "Ctrl+Shift+F"],
-    ["replaceModules", "Заменить в модулях", "Ctrl+Shift+H"],
-    ["searchNext", "Следующее совпадение", "F8", "searchNext"],
-    ["searchPrevious", "Предыдущее совпадение", "Shift+F8", "searchPrevious"],
-    ["locate", "Показать в дереве", "Ctrl+T", "locate"],
-    ["codeBack", "Вернуться к предыдущему месту в коде", mac ? "Ctrl+Minus" : "Alt+ArrowLeft"],
-    ["codeForward", "Перейти к следующему месту в коде", mac ? "Ctrl+Shift+Minus" : "Alt+ArrowRight"],
-    ["searchTree", "Поиск по метаданным", "Ctrl+P"],
-    ["sidebar", "Панель метаданных", "Ctrl+B", "sidebar"],
-    ["ideSettings", "Настройки IDE", "", "ideSettings"],
-    ["gitRefresh", "Git: обновить состояние", ""],
-    ["gitFetch", "Git: получить изменения", ""],
-    ["gitPull", "Git: получить и обновить", ""],
-    ["gitPush", "Git: отправить", ""],
-    ["gitCommit", "Git: закоммитить", ""],
-    ["gitCreate", "Git: новая ветка", ""],
-    ["gitCompare", "Git: сравнить", ""],
-    ["gitStash", "Git: спрятать изменения", ""],
+    ["debug", tr("Запустить или продолжить отладку"), "F5", "wsDebug"],
+    ["update", tr("Обновить", {}, "update"), "F7", "wsUpdate"],
+    ["launch", tr("Запустить без отладки"), "", "wsLaunch"],
+    ["dbgStep", tr("Шаг через"), "F10"],
+    ["dbgIn", tr("Шаг в"), "F11"],
+    ["dbgOut", tr("Шаг из"), "Shift+F11"],
+    ["dbgCursor", tr("Идти до курсора"), ""],
+    ["dbgDisableAll", tr("Отключить все точки останова"), ""],
+    ["dbgEnableAll", tr("Включить все точки останова"), ""],
+    ["dbgRemoveAll", tr("Убрать все точки останова"), ""],
+    ["point", tr("Установить или снять точку останова"), "F9"],
+    ["watch", tr("Добавить выражение в табло"), "Shift+F9"],
+    ["definition", tr("Перейти к определению в модуле"), "F12"],
+    ["findUsages", tr("Найти использования"), "Shift+F12"],
+    ["fold", tr("Свернуть блок под курсором"), ""],
+    ["unfold", tr("Развернуть блок под курсором"), ""],
+    ["foldAll", tr("Свернуть всё в модуле"), "Ctrl+NumpadSubtract"],
+    ["unfoldAll", tr("Развернуть всё в модуле"), "Ctrl+NumpadAdd"],
+    ["formatBlock", tr("Форматировать"), "Alt+Shift+F"],
+    ["togglePipe", tr("Добавить/убрать перенос строки"), ""],
+    ["dbgMeasure", tr("Начать или завершить замер"), ""],
+    ["dbgDisconnect", tr("Отключить отладчик"), ""],
+    ["dbgTerminate", tr("Завершить отладку"), ""],
+    ["dbgShowErrors", tr("Остановка по ошибке"), ""],
+    ["save", tr("Сохранить текущую вкладку"), "Ctrl+S", "save"],
+    ["panelToggle", tr("Свойства или структура модуля"), "F4", "panelToggle"],
+    ["toggleProblems", tr("Проблемы"), "Ctrl+Shift+M", "toggleProblems"],
+    ["searchModules", tr("Найти в модулях"), "Ctrl+Shift+F"],
+    ["replaceModules", tr("Заменить в модулях"), "Ctrl+Shift+H"],
+    ["searchNext", tr("Следующее совпадение"), "F8", "searchNext"],
+    ["searchPrevious", tr("Предыдущее совпадение"), "Shift+F8", "searchPrevious"],
+    ["locate", tr("Показать в дереве"), "Ctrl+T", "locate"],
+    ["codeBack", tr("Вернуться к предыдущему месту в коде"), mac ? "Ctrl+Minus" : "Alt+ArrowLeft"],
+    ["codeForward", tr("Перейти к следующему месту в коде"), mac ? "Ctrl+Shift+Minus" : "Alt+ArrowRight"],
+    ["searchTree", tr("Поиск по метаданным"), "Ctrl+P"],
+    ["sidebar", tr("Панель метаданных"), "Ctrl+B", "sidebar"],
+    ["ideSettings", tr("Настройки IDE"), "", "ideSettings"],
+    ["gitRefresh", tr("Git: обновить состояние"), ""],
+    ["gitFetch", tr("Git: получить изменения"), ""],
+    ["gitPull", tr("Git: получить и обновить"), ""],
+    ["gitPush", tr("Git: отправить"), ""],
+    ["gitCommit", tr("Git: закоммитить"), ""],
+    ["gitCreate", tr("Git: новая ветка"), ""],
+    ["gitCompare", tr("Git: сравнить"), ""],
+    ["gitStash", tr("Git: спрятать изменения"), ""],
     ...treeCommands,
   ];
   const defaults = Object.fromEntries(commands.map(([id, , key]) => [id, key]));
   const sections = [
-    ["keys", "Горячие клавиши", "keyboard", shortcuts],
-    ["interface", "Интерфейс", "layout-dashboard", appearance],
-    ["editor", "Редактор", "code", editorSettings],
-    ["debug", "Отладка", "bug", profiles],
-    ["transfer", "Импорт и экспорт", "arrow-left-right", transfer],
+    ["keys", tr("Горячие клавиши"), "keyboard", shortcuts],
+    ["interface", tr("Интерфейс"), "layout-dashboard", appearance],
+    ["editor", tr("Редактор"), "code", editorSettings],
+    ["debug", tr("Отладка"), "bug", profiles],
+    ["transfer", tr("Импорт и экспорт"), "arrow-left-right", transfer],
   ];
-  const densities = [["compact", "Компактный"], ["medium", "Средний"], ["large", "Крупный"]];
+  const densities = [["compact", tr("Компактный")], ["medium", tr("Средний")], ["large", tr("Крупный")]];
   let saved = { bindings: {}, profiles: [], selected: 0 };
   let bindings = defaults;
   let controls;
@@ -247,13 +247,14 @@ window.ideSettings = (() => {
       if (button) $(button).title = title + (bindings[id] ? " (" + hint(id) + ")" : "");
       if (id === "searchNext" || id === "searchPrevious") $(id.replace("search", "usage")).title = $(id).title;
     }
-    $("closeProblems").title = "Закрыть" + (bindings.toggleProblems ? " (" + hint("toggleProblems") + ")" : "");
-    $("find").title = "Найти (" + commandKey("Ctrl+F") + ")";
+    $("closeProblems").title = tr("Закрыть") + (bindings.toggleProblems ? " (" + hint("toggleProblems") + ")" : "");
+    $("find").title = tr("Найти ({key})", { key: commandKey("Ctrl+F") });
     if (mac) $("preSearch").nextElementSibling.textContent = "⌘F";
     treeSearch.showShortcut();
-    $("formatApplyKey").textContent = commandKey("Ctrl+Enter");
-    $("formatApply").title = "Применить (" + commandKey("Ctrl+Enter") + ")";
-    $("queryRevert").title = "Отменить последнее изменение текста (" + commandKey("Ctrl+Z") + ")";
+    $("formatApplyHint").textContent = tr("{key} применяет строку в черновике. Esc закрывает окно без изменений.",
+      { key: commandKey("Ctrl+Enter") });
+    $("formatApply").title = tr("Применить ({key})", { key: commandKey("Ctrl+Enter") });
+    $("queryRevert").title = tr("Отменить последнее изменение текста ({key})", { key: commandKey("Ctrl+Z") });
     const keys = { save: hint("save") };
     for (const button of $("dbgMenu").querySelectorAll("button")) {
       const id = ["dbgStart", "dbgContinue"].includes(button.id) ? "debug" : button.id;
@@ -273,21 +274,28 @@ window.ideSettings = (() => {
   }
 
   let themeSaving = Promise.resolve();
-  function switchTheme() {
-    const theme = ideTheme.next();
+  function switchTheme(theme = ideTheme.next()) {
     ideTheme.set(theme);
     // Quick clicks are written in their order.
     themeSaving = themeSaving.then(() => projects.post({ theme }, "theme"))
-      .catch(error => status("Не удалось сохранить тему. " + error.message, true));
+      .catch(error => status(tr("Не удалось сохранить тему. {error}", { error: error.message }), true));
   }
 
   function appearance(host, draft) {
-    host.innerHTML = '<div class="ideSectionHead"><strong>Интерфейс</strong></div>' +
-      controls.select("Размер интерфейса", "Density",
+    host.innerHTML = `<div class="ideSectionHead"><strong>${tr("Интерфейс")}</strong></div>` +
+      (draft.language ? controls.select(tr("Тема"), "Theme", [["system", tr("Как в системе")],
+        ["light", tr("Светлая")], ["dark", tr("Тёмная")]], draft.theme) +
+        controls.select(tr("Язык интерфейса"), "Language", [["system", tr("Как в системе")],
+          ["ru", "Русский"], ["en", "English"]], draft.language) : "") +
+      controls.select(tr("Размер интерфейса"), "Density",
         densities, draft.density || "compact") +
-      '<p>Меняет отступы в диалогах и высоту строк в таблицах отладчика. Размер текста кода сохраняется.</p>' +
-      '<label class="wsCheck"><input type="checkbox" id="wsMinimap">Показывать карту кода</label>' +
-      '<p>Уменьшенный вид модуля с названиями областей справа от текста. Нажмите на карту, чтобы перейти к этому месту.</p>';
+      `<p>${tr("Меняет отступы в диалогах и высоту строк в таблицах отладчика. Размер текста кода сохраняется.")}</p>` +
+      `<label class="wsCheck"><input type="checkbox" id="wsMinimap">${tr("Показывать карту кода")}</label>` +
+      `<p>${tr("Уменьшенный вид модуля с названиями областей справа от текста. Нажмите на карту, чтобы перейти к этому месту.")}</p>`;
+    if (draft.language) {
+      $("wsLanguage").onchange = e => { draft.language = e.target.value; };
+      $("wsTheme").onchange = e => { draft.theme = e.target.value; };
+    }
     $("wsDensity").onchange = e => { draft.density = e.target.value; };
     $("wsMinimap").checked = !!draft.minimap;
     $("wsMinimap").onchange = e => {
@@ -302,27 +310,26 @@ window.ideSettings = (() => {
     const prefs = draft.editor || {}, calls = draft.serverCalls ??= serverCalls.settings();
     const git = draft.gitColors ??= gitTree.settings();
     const highlights = { serverCalls: [calls, serverCalls.colors], gitColors: [git, gitTree.colors] };
-    host.innerHTML = `<div class="ideSectionHead"><strong>Редактор</strong>
-      <button type="button" id="resetEditorSettings">Восстановить по умолчанию</button></div>
-      <label class="wsField"><span>Автосохранение модулей, секунд</span><input type="number" id="wsAutosave"
+    host.innerHTML = `<div class="ideSectionHead"><strong>${tr("Редактор")}</strong>
+      <button type="button" id="resetEditorSettings">${tr("Восстановить по умолчанию")}</button></div>
+      <label class="wsField"><span>${tr("Автосохранение модулей, секунд")}</span><input type="number" id="wsAutosave"
         min="0" max="3600" step="1"></label>
-      <p>IDE сама сохраняет изменённые модули с этим интервалом, формы и объекты только по команде.
-        При 0 автосохранение выключено.</p>
-      <div class="wsField"><label for="wsEditorFont">Семейство шрифта</label><div class="ideFont">
+      <p>${tr("IDE сама сохраняет изменённые модули с этим интервалом, формы и объекты только по команде. При 0 автосохранение выключено.")}</p>
+      <div class="wsField"><label for="wsEditorFont">${tr("Семейство шрифта")}</label><div class="ideFont">
         <input type="text" id="wsEditorFont" maxlength="80">
-        <select id="wsEditorFonts" aria-label="Выбрать шрифт из списка">${bslFonts.map(name =>
-          `<option value="${name}">${name}${hasFont(name) ? "" : " · нет в системе"}</option>`).join("")}</select></div></div>
+        <select id="wsEditorFonts" aria-label="${tr("Выбрать шрифт из списка")}">${bslFonts.map(name =>
+          `<option value="${name}">${name}${hasFont(name) ? "" : tr(" · нет в системе")}</option>`).join("")}</select></div></div>
       <p id="editorFontNote" role="status" hidden></p>
-      <label class="wsField"><span>Размер шрифта, пкс</span><input type="number" id="wsEditorFontSize"
+      <label class="wsField"><span>${tr("Размер шрифта, пкс")}</span><input type="number" id="wsEditorFontSize"
         min="10" max="36" step="1" placeholder="15"></label>` +
-      controls.select("Палитра", "EditorPalette", [["light", "Светлая"], ["dark", "Тёмная"]],
+      controls.select(tr("Палитра"), "EditorPalette", [["light", tr("Светлая")], ["dark", tr("Тёмная")]],
         document.body.classList.contains("dark") ? "dark" : "light") +
-      '<div class="ideColors">' + [...Object.entries(bslColorGroups), ["serverCalls", ["Вызовы сервера"]],
-        ["gitColors", ["Изменения Git"]]].map(([id, [label]]) =>
+      '<div class="ideColors">' + [...Object.entries(bslColorGroups), ["serverCalls", [tr("Вызовы сервера")]],
+        ["gitColors", [tr("Изменения Git")]]].map(([id, [label]]) =>
         `<label><span>${label}</span><input type="color" data-editor-color="${id}"></label>`).join("") + '</div>' +
-      '<label class="wsCheck"><input type="checkbox" id="wsServerCalls">Выделять вызовы сервера в клиентском коде</label>' +
-      '<label class="wsCheck"><input type="checkbox" id="wsGitColors">Выделять изменения Git в навигаторе</label>' +
-      `<pre id="editorColorPreview" aria-label="Предпросмотр оформления"><span data-preview="keywords">Процедура</span> <span data-preview="functions">Показать</span>(<span data-preview="variables">Имя</span>)
+      `<label class="wsCheck"><input type="checkbox" id="wsServerCalls">${tr("Выделять вызовы сервера в клиентском коде")}</label>` +
+      `<label class="wsCheck"><input type="checkbox" id="wsGitColors">${tr("Выделять изменения Git в навигаторе")}</label>` +
+      `<pre id="editorColorPreview" aria-label="${tr("Предпросмотр оформления")}"><span data-preview="keywords">Процедура</span> <span data-preview="functions">Показать</span>(<span data-preview="variables">Имя</span>)
     <span data-preview="variables">Привет</span> = <span data-preview="strings">"Привет"</span>;
     <span data-preview="functions">Сообщить</span>(<span data-preview="numbers">42</span>);
     <span data-preview="serverCalls">ЗаписатьНаСервере</span>();
@@ -332,7 +339,7 @@ window.ideSettings = (() => {
     const inputs = [...host.querySelectorAll("[data-editor-color]")];
     const preview = $("editorColorPreview"), note = $("editorFontNote"), list = $("wsEditorFonts");
     list.selectedIndex = -1;
-    family.placeholder = actingFont(bslFontOptions().fontFamily) || "Моноширинный шрифт системы";
+    family.placeholder = actingFont(bslFontOptions().fontFamily) || tr("Моноширинный шрифт системы");
     family.value = prefs.fontFamily || "";
     $("wsAutosave").value = draft.autosave || 0;
     $("wsAutosave").oninput = e => {
@@ -358,8 +365,8 @@ window.ideSettings = (() => {
       // The name stays in the settings: the workspace may be opened on another system.
       const missing = fontName.test(prefs.fontFamily || "") && !hasFont(prefs.fontFamily);
       note.hidden = !missing;
-      note.textContent = missing ? `Шрифта "${prefs.fontFamily}" в системе нет. Код выводится шрифтом ` +
-        (actingFont("monospace") || "системы") + "." : "";
+      note.textContent = missing ? tr('Шрифта "{name}" в системе нет. Код выводится шрифтом {font}.',
+        { name: prefs.fontFamily, font: actingFont("monospace") || tr("системы") }) : "";
     }
     function update() {
       if (Object.keys(prefs).length) draft.editor = prefs;
@@ -415,21 +422,20 @@ window.ideSettings = (() => {
 
   function shortcuts(host, draft) {
     const keys = draft.bindings;
-    host.innerHTML = `<div class="ideSectionHead"><strong>Горячие клавиши</strong>
-      <button type="button" id="resetBindings">Сбросить все</button></div>
-      <p>Нажмите на сочетание и введите новое. Backspace снимает назначение, Esc отменяет ввод.
-      Num - и Num + находятся на цифровом блоке.</p>` +
-      commands.map(([id, title]) => (id === "treeAdd" ? '<div class="ideSectionHead"><strong>Дерево метаданных</strong></div>' : "") +
-        `<div class="ideBinding"><span>${title}</span>
-        <button type="button" data-binding="${id}" aria-label="Назначить · ${title}"></button>
-        <button type="button" data-reset="${id}" title="По умолчанию · ${hint(id, defaults) || "Без назначения"}"
-          aria-label="Сбросить · ${title}">${icon("rotate-ccw")}</button></div>`).join("");
+    host.innerHTML = `<div class="ideSectionHead"><strong>${tr("Горячие клавиши")}</strong>
+      <button type="button" id="resetBindings">${tr("Сбросить все")}</button></div>
+      <p>${tr("Нажмите на сочетание и введите новое. Backspace снимает назначение, Esc отменяет ввод. Num - и Num + находятся на цифровом блоке.")}</p>` +
+      commands.map(([id, title]) => (id === "treeAdd" ? `<div class="ideSectionHead"><strong>${tr("Дерево метаданных")}</strong></div>` : "") +
+        `<div class="ideBinding"><span>${esc(title)}</span>
+        <button type="button" data-binding="${id}" aria-label="${tr("Назначить · {name}", { name: esc(title) })}"></button>
+        <button type="button" data-reset="${id}" title="${tr("По умолчанию · {key}", { key: hint(id, defaults) || tr("Без назначения") })}"
+          aria-label="${tr("Сбросить · {name}", { name: esc(title) })}">${icon("rotate-ccw")}</button></div>`).join("");
     const error = $("wsError");
     for (const button of host.querySelectorAll("[data-binding]")) {
       const id = button.dataset.binding;
       const reset = host.querySelector('[data-reset="' + id + '"]');
       function finish() {
-        button.textContent = hint(id, keys) || "Назначить";
+        button.textContent = hint(id, keys) || tr("Назначить");
         button.setAttribute("aria-pressed", "false");
         reset.disabled = keys[id] === defaults[id];
         error.textContent = "";
@@ -437,7 +443,7 @@ window.ideSettings = (() => {
       finish();
       button.onclick = () => {
         button.focus();
-        button.textContent = "Нажмите клавиши…";
+        button.textContent = tr("Нажмите клавиши…");
         button.setAttribute("aria-pressed", "true");
       };
       button.onblur = finish;
@@ -451,7 +457,7 @@ window.ideSettings = (() => {
         if (e.key === "Backspace" || (!inTree(id) && e.key === "Delete")) return assign("");
         const key = keyName(e, inTree(id));
         if (!allowed(id, key)) {
-          error.textContent = "Используйте свободную F-клавишу или букву, цифру, минус либо плюс с Ctrl, Alt или Meta. Стрелки влево и вправо доступны с Alt.";
+          error.textContent = tr("Используйте свободную F-клавишу или букву, цифру, минус либо плюс с Ctrl, Alt или Meta. Стрелки влево и вправо доступны с Alt.");
           return;
         }
         assign(key);
@@ -459,13 +465,13 @@ window.ideSettings = (() => {
       function assign(key) {
         const other = conflict(id, key, keys);
         if (other) {
-          error.textContent = displayKey(key) + " уже назначено команде «" + other[1] + "».";
+          error.textContent = tr('{key} уже назначено команде «{name}».', { key: displayKey(key), name: other[1] });
           return;
         }
         keys[id] = key;
         finish();
         for (const other of host.querySelectorAll('[data-binding][aria-pressed="false"]'))
-          other.textContent = hint(other.dataset.binding, keys) || "Назначить";
+          other.textContent = hint(other.dataset.binding, keys) || tr("Назначить");
       }
       reset.onclick = () => assign(defaults[id]);
     }
@@ -478,21 +484,21 @@ window.ideSettings = (() => {
   const fileFormat = "better-tools-ide-settings", fileVersion = 1, fileLimit = 64 * 1024;
   const record = value => !!value && typeof value === "object" && !Array.isArray(value);
   const brief = names => names.slice(0, 5).map(name => name.slice(0, 40)).join(", ") +
-    (names.length > 5 ? " и ещё " + (names.length - 5) : "");
+    (names.length > 5 ? tr(" и ещё {count}", { count: names.length - 5 }) : "");
 
   function checkedEditor(value) {
     if (value === undefined) return;
     if (!record(value) || Object.keys(value).some(key => !["fontFamily", "fontSize", "colors"].includes(key)))
-      throw Error("Проверьте формат настроек редактора.");
+      throw Error(tr("Проверьте формат настроек редактора."));
     const { fontFamily, fontSize, colors } = value;
     if (fontFamily !== undefined && (typeof fontFamily !== "string" || !fontFamily.trim() || !fontName.test(fontFamily)))
-      throw Error("Проверьте имя шрифта редактора.");
+      throw Error(tr("Проверьте имя шрифта редактора."));
     if (fontSize !== undefined && (!Number.isInteger(fontSize) || fontSize < 10 || fontSize > 36))
-      throw Error("Укажите размер шрифта от 10 до 36 пикселей.");
+      throw Error(tr("Укажите размер шрифта от 10 до 36 пикселей."));
     if (colors !== undefined && (!record(colors) || Object.entries(colors).some(([theme, palette]) =>
       !["light", "dark"].includes(theme) || !record(palette) || Object.entries(palette).some(([key, color]) =>
         !Object.hasOwn(bslColorGroups, key) || typeof color !== "string" || !/^#[0-9a-f]{6}$/i.test(color)))))
-      throw Error("Проверьте цвета редактора.");
+      throw Error(tr("Проверьте цвета редактора."));
     return Object.keys(value).length ? value : undefined;
   }
 
@@ -516,22 +522,22 @@ window.ideSettings = (() => {
     try {
       data = JSON.parse(text);
     } catch {
-      throw Error("Файл повреждён или это не файл настроек IDE.");
+      throw Error(tr("Файл повреждён или это не файл настроек IDE."));
     }
-    if (!record(data) || data.format !== fileFormat) throw Error("Это не файл настроек IDE.");
+    if (!record(data) || data.format !== fileFormat) throw Error(tr("Это не файл настроек IDE."));
     const { format, version, bindings: keys, density = draft.density || "compact", minimap = !!draft.minimap,
       autosave = draft.autosave || 0, editor: editorLook = draft.editor, toolbar: buttons, serverCalls: calls, gitColors, ...rest } = data;
-    if (!Number.isInteger(version) || version < 1) throw Error("В файле неверно указана версия формата.");
+    if (!Number.isInteger(version) || version < 1) throw Error(tr("В файле неверно указана версия формата."));
     if (version > fileVersion)
-      throw Error("Файл создан в более новой версии программы. Обновите better tools и повторите импорт.");
-    if (!record(keys)) throw Error("В файле нет списка горячих клавиш.");
-    if (!densities.some(([id]) => id === density)) throw Error("В файле неверно указан размер интерфейса.");
-    if (typeof minimap !== "boolean") throw Error("В файле неверно указана настройка карты кода.");
+      throw Error(tr("Файл создан в более новой версии программы. Обновите better tools и повторите импорт."));
+    if (!record(keys)) throw Error(tr("В файле нет списка горячих клавиш."));
+    if (!densities.some(([id]) => id === density)) throw Error(tr("В файле неверно указан размер интерфейса."));
+    if (typeof minimap !== "boolean") throw Error(tr("В файле неверно указана настройка карты кода."));
     if (!Number.isInteger(autosave) || autosave < 0 || autosave > 3600)
-      throw Error("В файле неверно указано время автосохранения.");
-    if (buttons !== undefined && !buttonBar.valid(buttons)) throw Error("В файле неверно указаны кнопки панели.");
-    if (calls !== undefined && !serverCalls.valid(calls)) throw Error("В файле неверно указан цвет вызовов сервера.");
-    if (gitColors !== undefined && !serverCalls.valid(gitColors)) throw Error("В файле неверно указан цвет изменений Git.");
+      throw Error(tr("В файле неверно указано время автосохранения."));
+    if (buttons !== undefined && !buttonBar.valid(buttons)) throw Error(tr("В файле неверно указаны кнопки панели."));
+    if (calls !== undefined && !serverCalls.valid(calls)) throw Error(tr("В файле неверно указан цвет вызовов сервера."));
+    if (gitColors !== undefined && !serverCalls.valid(gitColors)) throw Error(tr("В файле неверно указан цвет изменений Git."));
     const known = {}, ignored = Object.keys(rest), released = [];
     for (const [id, key] of Object.entries(keys)) {
       const command = commands.find(([other]) => other === id);
@@ -540,9 +546,10 @@ window.ideSettings = (() => {
         continue;
       }
       if (typeof key !== "string" || key && !allowed(id, key))
-        throw Error('В файле недопустимое сочетание для команды "' + command[1] + '".');
+        throw Error(tr('В файле недопустимое сочетание для команды "{name}".', { name: command[1] }));
       const other = conflict(id, key, known);
-      if (other) throw Error('В файле сочетание ' + displayKey(key) + ' назначено двум командам: "' + other[1] + '" и "' + command[1] + '".');
+      if (other) throw Error(tr('В файле сочетание {key} назначено двум командам: "{first}" и "{second}".',
+        { key: displayKey(key), first: other[1], second: command[1] }));
       known[id] = key;
     }
     // A command that is newer than the file keeps its combination unless the file gives it to another one.
@@ -557,7 +564,7 @@ window.ideSettings = (() => {
 
   /** Returns the text for the user. A cancelled choice of the place is an AbortError, as in the browser. */
   async function saveFile(name, text) {
-    const done = "Настройки записаны в файл.";
+    const done = tr("Настройки записаны в файл.");
     if (window.oneCSaveSettings) {
       const { canceled, error } = await window.oneCSaveSettings(name, text);
       if (canceled) throw new DOMException("", "AbortError");
@@ -566,7 +573,7 @@ window.ideSettings = (() => {
     }
     if (window.showSaveFilePicker) {
       const handle = await window.showSaveFilePicker({ suggestedName: name,
-        types: [{ description: "Настройки IDE", accept: { "application/json": [".json"] } }] });
+        types: [{ description: tr("Настройки IDE"), accept: { "application/json": [".json"] } }] });
       const stream = await handle.createWritable();
       await stream.write(text);
       await stream.close();
@@ -577,16 +584,15 @@ window.ideSettings = (() => {
     link.download = name;
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-    return "Файл передан в загрузки браузера.";
+    return tr("Файл передан в загрузки браузера.");
   }
 
   function transfer(host, draft) {
-    host.innerHTML = `<div class="ideSectionHead"><strong>Импорт и экспорт</strong></div>
-      <p>Перенесите настройки в другую рабочую область или на другой компьютер. В файл попадут горячие клавиши,
-      кнопки панели и параметры разделов «Интерфейс» и «Редактор». Конфигурации запуска, базы, пути и пароли в него не записываются.</p>
-      <div class="ideTransfer"><button type="button" id="settingsExport">${icon("download")}Экспортировать…</button>
-      <button type="button" id="settingsImport">${icon("upload")}Импортировать…</button>
-      <input type="file" id="settingsFile" accept=".json,application/json" aria-label="Файл настроек IDE" hidden></div>
+    host.innerHTML = `<div class="ideSectionHead"><strong>${tr("Импорт и экспорт")}</strong></div>
+      <p>${tr('Перенесите настройки в другую рабочую область или на другой компьютер. В файл попадут горячие клавиши, кнопки панели, размер интерфейса, карта кода и параметры редактора. Конфигурации запуска, базы, пути и пароли в него не записываются.')}</p>
+      <div class="ideTransfer"><button type="button" id="settingsExport">${icon("download")}${tr("Экспортировать…")}</button>
+      <button type="button" id="settingsImport">${icon("upload")}${tr("Импортировать…")}</button>
+      <input type="file" id="settingsFile" accept=".json,application/json" aria-label="${tr("Файл настроек IDE")}" hidden></div>
       <p id="settingsResult" role="status"></p>`;
     const error = $("wsError"), input = $("settingsFile"), result = $("settingsResult");
     const clear = () => { error.textContent = result.textContent = ""; };
@@ -596,7 +602,7 @@ window.ideSettings = (() => {
         result.textContent = await saveFile("better-tools-settings.json", exported(draft));
       } catch (problem) {
         if (problem.name !== "AbortError" && result.isConnected)
-          error.textContent = "Не удалось записать файл. " + problem.message;
+          error.textContent = tr("Не удалось записать файл. {error}", { error: problem.message });
       }
     };
     $("settingsImport").onclick = () => input.click();
@@ -605,7 +611,7 @@ window.ideSettings = (() => {
       if (!file) return;
       clear();
       try {
-        if (file.size > fileLimit) throw Error("Файл слишком большой. Файл настроек IDE занимает не больше 64 КБ.");
+        if (file.size > fileLimit) throw Error(tr("Файл слишком большой. Файл настроек IDE занимает не больше 64 КБ."));
         const text = await file.text();
         // The dialog could have been closed or switched to another section.
         if (!result.isConnected) return;
@@ -620,11 +626,11 @@ window.ideSettings = (() => {
         else delete draft.autosave;
         if (editorLook) draft.editor = editorLook;
         else delete draft.editor;
-        result.textContent = ['Настройки загружены. Чтобы применить их, нажмите "Сохранить".',
-          ignored.length && "Пропущены неизвестные параметры: " + brief(ignored) + ".",
-          released.length && "Остались без сочетания, потому что оно занято: " + brief(released) + "."].filter(Boolean).join(" ");
+        result.textContent = [tr('Настройки загружены. Чтобы применить их, нажмите "Сохранить".'),
+          ignored.length && tr("Пропущены неизвестные параметры: {names}.", { names: brief(ignored) }),
+          released.length && tr("Остались без сочетания, потому что оно занято: {names}.", { names: brief(released) })].filter(Boolean).join(" ");
       } catch (problem) {
-        if (result.isConnected) error.textContent = problem.message + " Текущие настройки не изменены.";
+        if (result.isConnected) error.textContent = tr("{error} Текущие настройки не изменены.", { error: problem.message });
       } finally {
         // The same file can be chosen again after a correction.
         input.value = "";
@@ -632,10 +638,10 @@ window.ideSettings = (() => {
     };
   }
 
-  const clients = [["thin", "Тонкий клиент"], ["managed", "Толстый клиент · управляемое приложение"],
-      ["ordinary", "Толстый клиент · обычное приложение"], ["attach", "Подключиться без запуска клиента"]];
-  const auth = [["application", "Как в свойствах приложения"], ["prompt", "Запросить вход в 1С"],
-      ["named", "Указать пользователя 1С"]];
+  const clients = [["thin", tr("Тонкий клиент")], ["managed", tr("Толстый клиент · управляемое приложение")],
+      ["ordinary", tr("Толстый клиент · обычное приложение")], ["attach", tr("Подключиться без запуска клиента")]];
+  const auth = [["application", tr("Как в свойствах приложения")], ["prompt", tr("Запросить вход в 1С")],
+      ["named", tr("Указать пользователя 1С")]];
 
   function launchIndex(settings = saved) {
     return settings.lastLaunched ?? settings.selected;
@@ -647,15 +653,15 @@ window.ideSettings = (() => {
 
   function profilePicker() {
     const options = saved.profiles.map((p, i) => [i, p.name]);
-    if (!options.length) options.push([0, "По умолчанию"]);
-    return controls.select("Профиль", "DebugProfile", options, launchIndex());
+    if (!options.length) options.push([0, tr("По умолчанию")]);
+    return controls.select(tr("Профиль"), "DebugProfile", options, launchIndex());
   }
 
   function profileSummary(p) {
-    if (!p) return "Тонкий клиент · Вход как в свойствах приложения";
+    if (!p) return tr("Тонкий клиент · Вход как в свойствах приложения");
     const client = clients.find(([id]) => id === p.client)[1];
-    const login = p.auth === "named" ? "Пользователь " + p.user :
-      p.auth === "prompt" ? "Вход в 1С при запуске" : "Вход как в свойствах приложения";
+    const login = p.auth === "named" ? tr("Пользователь {name}", { name: p.user }) :
+      p.auth === "prompt" ? tr("Вход в 1С при запуске") : tr("Вход как в свойствах приложения");
     return [client, p.client !== "attach" && login, p.url, p.alias].filter(Boolean).join(" · ");
   }
 
@@ -663,25 +669,25 @@ window.ideSettings = (() => {
     const { field, select } = controls;
     const list = draft.profiles;
     const p = list[draft.selected];
-    host.innerHTML = `<div class="ideSectionHead"><strong>Конфигурации запуска</strong>
-      <button id="profileAdd" type="button">${icon("plus")}Добавить</button></div>` +
+    host.innerHTML = `<div class="ideSectionHead"><strong>${tr("Конфигурации запуска")}</strong>
+      <button id="profileAdd" type="button">${icon("plus")}${tr("Добавить")}</button></div>` +
       (p ? '<p id="profileLaunchHint"></p>' +
         '<div class="ideProfileSelect">' +
-        select("Профиль", "Profile", list.map((item, i) => [i, item.name]), draft.selected) +
-        '<button type="button" id="profileRemove" title="Удалить профиль" aria-label="Удалить профиль">' +
+        select(tr("Профиль"), "Profile", list.map((item, i) => [i, item.name]), draft.selected) +
+        `<button type="button" id="profileRemove" title="${tr("Удалить профиль")}" aria-label="${tr("Удалить профиль")}">` +
         icon("trash-2") + '</button></div>' +
-        field("Название", "ProfileName", p.name) + select("Клиент", "Client", clients, p.client) +
-        '<div id="profileLogin">' + select("Авторизация", "Auth", auth, p.auth) +
-        field("Пользователь 1С", "ProfileUser", p.user) +
-        field("Параметр запуска", "Parameter", p.parameter, "", "Значение /C") + '</div>' +
-        field("Сервер отладки", "ProfileUrl", p.url, "", "Локальный dbgs для файловой базы") +
-        field("Псевдоним ИБ", "ProfileAlias", p.alias, "", "Из параметров базы") +
-        '<p>Для серверной базы укажите адрес сервера отладки. Пароли в профиле не сохраняются.</p>'
-        : '<p>По умолчанию запускается тонкий клиент с авторизацией из свойств приложения. Добавьте профиль, чтобы выбрать другой клиент или способ входа.</p>');
+        field(tr("Название"), "ProfileName", p.name) + select(tr("Клиент"), "Client", clients, p.client) +
+        '<div id="profileLogin">' + select(tr("Авторизация"), "Auth", auth, p.auth) +
+        field(tr("Пользователь 1С"), "ProfileUser", p.user) +
+        field(tr("Параметр запуска"), "Parameter", p.parameter, "", tr("Значение /C")) + '</div>' +
+        field(tr("Сервер отладки"), "ProfileUrl", p.url, "", tr("Локальный dbgs для файловой базы")) +
+        field(tr("Псевдоним ИБ"), "ProfileAlias", p.alias, "", tr("Из параметров базы")) +
+        `<p>${tr("Для серверной базы укажите адрес сервера отладки. Пароли в профиле не сохраняются.")}</p>`
+        : `<p>${tr("По умолчанию запускается тонкий клиент с авторизацией из свойств приложения. Добавьте профиль, чтобы выбрать другой клиент или способ входа.")}</p>`);
     $("profileAdd").onclick = () => {
       let number = list.length + 1;
-      while (list.some((item) => item.name === "Профиль " + number)) number++;
-      draft.selected = list.push({ name: "Профиль " + number, client: "thin", auth: "application",
+      while (list.some((item) => item.name === tr("Профиль {number}", { number }))) number++;
+      draft.selected = list.push({ name: tr("Профиль {number}", { number }), client: "thin", auth: "application",
         user: "", parameter: "", url: "", alias: "" }) - 1;
       profiles(host, draft);
       $("wsProfileName").select();
@@ -701,10 +707,10 @@ window.ideSettings = (() => {
     function refresh() {
       $("profileLogin").hidden = p.client === "attach";
       $("wsProfileUser").closest("label").hidden = p.auth !== "named";
-      $("wsProfile").selectedOptions[0].textContent = p.name || "Без названия";
+      $("wsProfile").selectedOptions[0].textContent = p.name || tr("Без названия");
       $("profileLaunchHint").textContent = draft.lastLaunched === undefined
-        ? "До первого запуска отладки используется выбранный здесь профиль."
-        : "Быстрый запуск повторит последний профиль «" + list[launchIndex(draft)].name + "».";
+        ? tr("До первого запуска отладки используется выбранный здесь профиль.")
+        : tr('Быстрый запуск повторит последний профиль "{name}".', { name: list[launchIndex(draft)].name });
     }
     for (const [id, prop] of Object.entries({ ProfileName: "name", Client: "client", Auth: "auth",
       ProfileUser: "user", Parameter: "parameter", ProfileUrl: "url", ProfileAlias: "alias" })) {
@@ -723,26 +729,33 @@ window.ideSettings = (() => {
 
   function open(initial = "keys") {
     const draft = { ...structuredClone(saved), bindings: { ...bindings } };
-    projects.modal("Настройки IDE", `<div class="idePreferences"><nav aria-label="Разделы настроек">${sections.map(
+    draft.language = document.documentElement.dataset.language;
+    draft.theme = ideTheme.mode;
+    projects.modal(tr("Настройки IDE"), `<div class="idePreferences"><nav aria-label="${tr("Разделы настроек")}">${sections.map(
       ([id, name, glyph]) => `<button type="button" data-section="${id}">${icon(glyph)}${name}</button>`
-    ).join("")}</nav><div id="ideSection"></div></div>`, "Сохранить", async () => {
+    ).join("")}</nav><div id="ideSection"></div></div>`, tr("Сохранить"), async () => {
       // The default ones are not written: older versions can read the file and each system has its own.
       // Neither is a default key given up for a chosen one: another system may have it free.
       const own = Object.entries(draft.bindings).filter(([id, key]) => key !== defaults[id] ? key || bindings[id] || id in saved.bindings
         : !recentKey.test(key));
       if (!checkedEditor(draft.editor)) delete draft.editor;
-      const { toolbar: buttons, serverCalls: calls, gitColors, ...settings } = draft;
+      const { toolbar: buttons, serverCalls: calls, gitColors, theme, language, ...settings } = draft;
       apply(await projects.post({ settings: { ...settings, bindings: Object.fromEntries(own) } }, "ide-settings"));
       if (active?.ready && active.mode === "bsl" && !$("inspector").hidden) paintPalette(active);
       if (buttons) await buttonBar.replace(buttons).catch(error => {
-        throw Error("Настройки сохранены, кроме кнопок панели. " + error.message);
+        throw Error(tr("Настройки сохранены, кроме кнопок панели. {error}", { error: error.message }));
       });
       if (calls) await serverCalls.save(calls).catch(error => {
-        throw Error("Настройки сохранены, кроме цвета вызовов сервера. " + error.message);
+        throw Error(tr("Настройки сохранены, кроме цвета вызовов сервера. {error}", { error: error.message }));
       });
       if (gitColors) await gitTree.save(gitColors).catch(error => {
-        throw Error("Настройки сохранены, кроме цвета изменений Git. " + error.message);
+        throw Error(tr("Настройки сохранены, кроме цвета изменений Git. {error}", { error: error.message }));
       });
+      if (theme !== ideTheme.mode) switchTheme(theme);
+      if (language !== document.documentElement.dataset.language) {
+        await themeSaving;
+        await ideLanguage.change(language);
+      }
     });
     const nav = document.querySelector(".idePreferences nav");
     for (const [id, , , render] of sections) {
@@ -764,10 +777,10 @@ window.ideSettings = (() => {
     } catch (error) {
       // The default combinations work, so the menus and hints must show them.
       apply(saved);
-      status("Не удалось прочитать настройки IDE. " + error.message, true);
+      status(tr("Не удалось прочитать настройки IDE. {error}", { error: error.message }), true);
     }
     $("ideSettings").onclick = () => open();
-    $("theme").onclick = switchTheme;
+    $("theme").onclick = () => switchTheme();
     window.addEventListener("keydown", dispatch, true);
     window.addEventListener("keyup", released, true);
   }
@@ -778,7 +791,7 @@ window.ideSettings = (() => {
       const key = keyName(event, inTree(id));
       return !!key && (bindings[id] === key || commandAlias(id) === key);
     },
-    saveHint: () => hint("save") || "Сохранить",
+    saveHint: () => hint("save") || tr("Сохранить"),
     profile, profilePicker, profileSummary,
     launched(index) {
       if (saved.profiles[index]) saved.lastLaunched = index;

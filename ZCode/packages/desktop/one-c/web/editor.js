@@ -391,14 +391,14 @@ async function createEditor() {
   });
 }
 const bslColorGroups = {
-  background: ["Фон редактора"],
-  text: ["Обычный текст", "source.bsl"],
-  strings: ["Строковые литералы", "string.quoted"],
-  variables: ["Переменные и параметры", "variable", "variable.parameter"],
-  functions: ["Функции и процедуры", "entity.name.function", "support.function"],
-  keywords: ["Ключевые слова", "keyword", "storage", "constant.language"],
-  comments: ["Комментарии", "comment"],
-  numbers: ["Числа", "constant.numeric"],
+  background: [tr("Фон редактора")],
+  text: [tr("Обычный текст"), "source.bsl"],
+  strings: [tr("Строковые литералы"), "string.quoted"],
+  variables: [tr("Переменные и параметры"), "variable", "variable.parameter"],
+  functions: [tr("Функции и процедуры"), "entity.name.function", "support.function"],
+  keywords: [tr("Ключевые слова"), "keyword", "storage", "constant.language"],
+  comments: [tr("Комментарии"), "comment"],
+  numbers: [tr("Числа"), "constant.numeric"],
 };
 
 function bslDefaultColor(group, theme) {

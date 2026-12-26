@@ -14,7 +14,6 @@ const CHECK = "import os, sys, sysconfig; from importlib.util import find_spec; 
   + "cpu = sysconfig.get_platform() if os.name == 'nt' else os.uname().machine; "
   + `sys.exit(sys.version_info < (3, 11) or sys.maxsize <= 2**32 or cpu not in ${JSON.stringify(targets[process.arch]) || "[cpu]"} `
   + "or not (find_spec('_ctypes') and find_spec('_sqlite3')))";
-const MISSING = "Не найден Python 3.11 или новее. Установите его и запустите Better Tools снова.";
 
 // A signal or a time-out gives null.
 const check = (file, env) => spawnSync(file, ["-I", "-c", CHECK], { env, stdio: "ignore", timeout: 15000, windowsHide: true }).status;
@@ -73,7 +72,7 @@ function profilePython(env, platform) {
   }
 }
 
-export function findPython(env = process.env, platform = process.platform) {
+export function findPython(env = process.env, platform = process.platform, tr = text => text) {
   if (platform === "win32") {
     if (selectLine(env)) return "py";
   } else {
@@ -98,5 +97,5 @@ export function findPython(env = process.env, platform = process.platform) {
   }
   const managed = profilePython(env, platform);
   if (managed) return managed;
-  throw Error(MISSING);
+  throw Error(tr("Не найден Python 3.11 или новее. Установите его и запустите Better Tools снова."));
 }

@@ -126,10 +126,13 @@ class Archive(Folder):
     def test_ide_accepts_profile_python(self):
         app = self.root / "app"
         reader = self.root / "reader"
-        (reader / "web").mkdir(parents=True)
+        for folder in ("locale", "web/locale"):
+            shutil.copytree(IDE / folder, reader / folder)
         with patch.object(build, "READER", reader), patch.object(build, "bundle"):
             build.build_app(app, "ide", "1.2.3")
         self.assertTrue(json.loads((app / "package.json").read_bytes())["profilePython"])
+        for name in ("locale/en.json", "web/locale/en.json"):
+            self.assertEqual((app / "one-c" / name).read_bytes(), (IDE / name).read_bytes())
 
 
 class Runtime(Folder):
@@ -194,6 +197,7 @@ class Bundle(Folder):
         self.assertTrue((app / "Contents/MacOS" / name).is_file())
         self.assertTrue((app / "Contents/Resources" / macos.ICON).is_file())
         self.assertTrue((app / "Contents/Resources/ru.lproj/InfoPlist.strings").is_file())
+        self.assertFalse((app / "Contents/Resources/en.lproj").exists())
         helpers = sorted((app / "Contents/Frameworks").iterdir())
         self.assertEqual([p.stem for p in helpers], [name + " Helper" + s for s in (" (GPU)", " (Plugin)", " (Renderer)", "")])
         for helper in helpers:
@@ -202,11 +206,11 @@ class Bundle(Folder):
             self.assertTrue((helper / "Contents/MacOS" / helper.stem).is_file())
 
     def test_mac_application_menu(self):
-        menu = (BASE / "packaging/ide.mjs").read_text("utf8").split('label: "Файл"')[0]
+        menu = (BASE / "packaging/ide.mjs").read_text("utf8").split('label: tr("Файл")')[0]
         for role, label in (("about", "О программе"), ("hide", "Скрыть"), ("quit", "Завершить")):
-            self.assertIn(f'label: `{label} ${{name}}`, role: "{role}"', menu)
+            self.assertIn(f'label: tr("{label} {{name}}", {{ name }}), role: "{role}"', menu)
         for role in ("services", "hideOthers", "unhide"):
-            self.assertRegex(menu, rf'label: "[А-Я][^}}]+role: "{role}"')
+            self.assertRegex(menu, rf'label: tr\("[А-Я][^"]+"\), role: "{role}"')
 
     def test_icon(self):
         data = macos.icns()

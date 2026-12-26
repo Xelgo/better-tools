@@ -133,7 +133,7 @@ fn system_access(found: Option<Result<Vec<i32>, u32>>, fixed: Option<Access>) ->
             // Windows leaves out words that it does not know, SOCKS5 too, and would connect without a proxy.
             ensure!(
                 !matches!(kinds.first(), None | Some(&WINHTTP_INTERNET_SCHEME_SOCKS)),
-                "Скрипт настройки прокси в Windows выбрал SOCKS или неизвестный способ. Выберите \"Свой прокси\" и введите адрес."
+                tr!("Скрипт настройки прокси в Windows выбрал SOCKS или неизвестный способ. Выберите \"Свой прокси\" и введите адрес.")
             );
             Ok(Access::Automatic)
         }
@@ -400,7 +400,7 @@ fn explain(error: io::Error, direct: bool) -> Error {
         ERROR_WINHTTP_TIMEOUT => 28,
         ERROR_WINHTTP_NAME_NOT_RESOLVED | ERROR_WINHTTP_CANNOT_CONNECT => 5,
         _ if direct => 0,
-        _ => return Error::msg(format!("GitHub недоступен через прокси (WinHTTP {code}).")),
+        _ => return Error::msg(tr!("GitHub недоступен через прокси (WinHTTP {code}).", { code: code })),
     };
     failure(same, "", direct)
 }
@@ -437,7 +437,7 @@ pub fn open(url: &str, accept: &str, timeout: &str, route: &Route) -> Result<Rep
                 break (request, status);
             }
             if status != 407 {
-                bail!("GitHub недоступен через прокси (HTTP {status}).");
+                bail!(tr!("GitHub недоступен через прокси (HTTP {status}).", { status: status }));
             }
             failed |= way;
         };
@@ -451,14 +451,14 @@ pub fn open(url: &str, accept: &str, timeout: &str, route: &Route) -> Result<Rep
         }
         // No address or a longer one than any real address.
         let next = request.header("Location");
-        let next = next.context("GitHub вернул неверную ссылку для скачивания.")?;
+        let next = next.context(tr!("GitHub вернул неверную ссылку для скачивания."))?;
         url = if next.starts_with('/') {
             format!("https://{host}{next}")
         } else {
             next
         };
     }
-    bail!("GitHub недоступен. Повторите попытку.")
+    bail!(tr!("GitHub недоступен. Повторите попытку."))
 }
 
 #[cfg(test)]

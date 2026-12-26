@@ -13,12 +13,11 @@ pub fn open(url: &str, accept: &str, timeout: &str, route: &Route) -> Result<Rep
     let reply = curl::open(url, accept, timeout, route)?;
     ensure!(
         !reply.limited,
-        "Исчерпан лимит запросов GitHub. Повторите позже или выберите \"Из папки…\"."
+        tr!("Исчерпан лимит запросов GitHub. Повторите позже или выберите \"Из папки…\".")
     );
     ensure!(
         reply.status == 200,
-        "Не удалось получить выпуск с GitHub (HTTP {}). Повторите позже.",
-        reply.status
+        tr!("Не удалось получить выпуск с GitHub (HTTP {status}). Повторите позже.", { status: reply.status })
     );
     Ok(reply)
 }
@@ -39,7 +38,7 @@ pub fn assets(route: &Route) -> Result<Vec<Asset>> {
         let releases = serde_json::from_slice::<Vec<Value>>(&bytes);
         let releases = releases
             .ok()
-            .context("GitHub вернул неверный список выпусков.")?;
+            .context(tr!("GitHub вернул неверный список выпусков."))?;
         let ready = releases
             .iter()
             .filter(|r| r["draft"] == false && r["prerelease"] == false);

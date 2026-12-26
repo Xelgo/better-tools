@@ -170,6 +170,7 @@ function signature(path) {
   assert.deepEqual(info.CFBundleLocalizations, ["ru"]);
   assert.equal(info.CFBundleDevelopmentRegion, "ru");
   assert.ok(existsSync(join(contents, "Resources/ru.lproj/InfoPlist.strings")));
+  assert.ok(!existsSync(join(contents, "Resources/en.lproj/InfoPlist.strings")));
 }
 
 async function openIde(exe) {

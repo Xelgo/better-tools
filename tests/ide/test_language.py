@@ -1,0 +1,517 @@
+"""Translations, initial response and reload of the workspace and native starter."""
+
+import ast
+from contextlib import contextmanager
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import unittest
+
+import test_module_panel as browser
+import test_starter_analyzer as starter
+import test_starter_look as look
+from playwright.sync_api import expect
+
+ROOT = browser.ROOT
+READER = ROOT / "ZCode/packages/desktop/one-c"
+WEB = READER / "web"
+DESKTOP = READER.parent / "src/main/oneC"
+STARTER = ROOT / "starter"
+sys.path.insert(0, str(READER))
+import language
+
+CYRILLIC = re.compile("[а-яА-ЯёЁ]")
+CALL = re.compile(r"""(?<!\w)tr(?:(?:!?|\.mark)\(|\.n\([^,\n]+,)\s*"""
+                  r"""("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')"""
+                  r"""(?:\s*,\s*\{[^{}]*\}\s*,\s*["']([a-z-]+)["'])?""")
+FIELD = re.compile(r"\{\w+\}")
+
+
+def sources():
+    yield WEB, list(WEB.glob("*.js"))
+    yield READER, [*READER.glob("*.py"), *READER.glob("*.mjs"), *DESKTOP.glob("*.ts"), ROOT / "packaging/ide.mjs"]
+    yield STARTER, [STARTER / "window.js", STARTER / "workspace.py", *(STARTER / "native/src").glob("*.rs")]
+
+
+def source(path):
+    text = path.read_text("utf8")
+    if path.suffix == ".rs":
+        text = text.split("#[cfg(test)]")[0]
+    return "\n".join(line for line in text.splitlines() if not line.lstrip().startswith(("//", "# ", "/*", "* ")))
+
+
+def keys(text):
+    for match in CALL.finditer(text):
+        if CYRILLIC.search(match[1]):
+            yield language.translation_key(ast.literal_eval(match[1]), match[2])
+
+
+class Dictionaries(unittest.TestCase):
+    def test_translator_name(self):
+        for name in ("rights.js", "treeProperties.js"):
+            with self.subTest(name=name):
+                self.assertNotRegex(source(WEB / name), r"\b(?:let|const|var)\s+tr\b")
+
+    def test_translations(self):
+        for folder, files in sources():
+            with self.subTest(folder=folder.name):
+                used = {key for path in files for key in keys(source(path))}
+                if folder in (WEB, STARTER):
+                    def collect(key):
+                        if key != "Русский" and CYRILLIC.search(key):
+                            used.add(key)
+                    language.translate((folder / "index.html").read_text("utf8"), collect)
+                else:
+                    # The web page also sends the original quick panel labels to Electron.
+                    used.update(keys("\n".join(re.findall(r'tr\.mark\([^)]+\)', source(WEB / "showPanel.js")))))
+                raw = (folder / "locale/en.json").read_text("utf8")
+                words = json.loads(raw)
+                for label, diff in (("Missing", used - words.keys()), ("Unused", words.keys() - used)):
+                    if diff:
+                        print(folder.name, label, json.dumps(sorted(diff), ensure_ascii=False))
+                if folder == WEB:
+                    attributes = re.findall(r'(?:title|aria-label|placeholder|alt)="\$\{(tr\(.+?\))\}"',
+                                            source(WEB / "ideSettings.js"))
+                    for key in keys("\n".join(attributes)):
+                        self.assertNotRegex(words.get(key, ""), r'[<>"]', key)
+                self.assertEqual(raw, json.dumps(words, ensure_ascii=False, sort_keys=True, indent=2) + "\n")
+                for key, value in words.items():
+                    self.assertTrue(value.strip(), key)
+                    self.assertEqual(sorted(FIELD.findall(key)), sorted(FIELD.findall(value)), key)
+                    if key.count("|") == 2:
+                        self.assertEqual(value.count("|"), 1, key)
+
+    def test_meanings(self):
+        self.assertEqual(list(keys('tr("Слева", {}, "align"), tr!("Слева"), tr.mark("Слева")')),
+                         ["Слева\x04align", "Слева", "Слева"])
+        html = '<button data-meaning="align" title="Слева">Слева</button><span>Слева</span>'
+        result = language.translate(html, {"Слева": "Left", "Слева\x04align": "Align left"}.get)
+        self.assertIn('title="Align left">Align left</button><span>Left</span>', result)
+        self.assertEqual(language.translate(html, {}.get), html)
+
+    def test_system(self):
+        for code, expected in (("ru-RU", "ru"), ("ru-KZ", "ru"), ("en-US", "en"), ("de-DE", "en"),
+                               ("ru;q=0.1,en;q=0.8", "en"), ("RU, en;q=0.3", "ru"), ("", "en")):
+            self.assertEqual(language.resolve("system", code), expected)
+        self.assertEqual(language.resolve("ru", "de-DE"), "ru")
+        self.assertEqual(language.resolve("en", "ru-RU"), "en")
+        token = language.current.set("en")
+        try:
+            self.assertEqual(language.tr("Отключить", {}, "detach"), "Detach")
+            self.assertEqual(language.tr("Отключить", {}, "filter"), "Отключить")
+            self.assertEqual(language.tr("Выберите язык интерфейса"), "Select the interface language")
+            self.assertEqual(language.tr("Файл {name}", {"name": "{name}"}, "other"), "Файл {name}")
+        finally:
+            language.current.reset(token)
+
+
+def shot(page, name):
+    if folder := os.environ.get("LANGUAGE_SHOTS"):
+        page.screenshot(path=Path(folder) / (name + ".png"))
+
+
+def label_check(folder):
+    # Read the current Russian labels first. A new key stays Russian until it has a translation.
+    words = language.dictionary(folder)
+    expected = {}
+
+    def check(page, lang, selector, attr=None, meaning=None, value=None):
+        node = page.locator(selector)
+        if lang == "ru":
+            text = node.get_attribute(attr) if attr else node.text_content().strip()
+            assert text
+            if value:
+                name, actual = value
+                assert actual in text
+                text = text.replace(actual, name)
+            result = words.get(language.translation_key(text, meaning), text)
+            expected[selector] = result.replace(name, actual) if value else result
+        elif attr:
+            expect(node).to_have_attribute(attr, expected[selector])
+        else:
+            expect(node).to_have_text(expected[selector])
+
+    return check
+
+
+def opening(lang):
+    text = re.search(r'<div id="notice">([^<]+)</div>', (WEB / "index.html").read_text("utf8"))[1]
+    return language.dictionary("web").get(text, text) if lang == "en" else text
+
+
+class Workspace(browser.Browser):
+    @contextmanager
+    def window(self, locale="en-US", **extra):
+        env = dict(os.environ, ZCODE_DATA_BASE_DIR=str(self.folder / "profile"), ONEC_NO_LSP="1",
+                   BETTER_TOOLS_LANGUAGE="1", ONEC_SYSTEM_LANGUAGE="")
+        reader = subprocess.Popen([sys.executable, "-I", "-X", "utf8", str(READER / "app.py"), str(self.root),
+                                   "--port", "0"], stdout=subprocess.PIPE, text=True, cwd=ROOT, env={**env, **extra})
+        page = self.browser.new_page(locale=locale, viewport={"width": 1280, "height": 850})
+        errors = []
+        page.on("pageerror", lambda exc: errors.append(str(exc)))
+        try:
+            url = reader.stdout.readline().strip()
+            self.assertTrue(url)
+            page.goto(url)
+            self.ready(page)
+            yield page
+            self.assertEqual(errors, [])
+        finally:
+            page.close()
+            reader.terminate()
+            reader.wait()
+            reader.stdout.close()
+
+    def ready(self, page):
+        page.wait_for_function("""() => window.openReference && (active?.ready || $('wsCancel').onclick &&
+            (!active && $('tools').style.visibility === 'hidden' || !$('notice').textContent))""")
+        page.evaluate("() => editorReady.then(() => true)")
+
+    def settings(self, page):
+        page.click("#ideSettings")
+        page.click('[data-section="interface"]')
+
+    def test_first_response(self):
+        with self.window() as page:
+            for code, lang in (("ru-RU", "ru"), ("ru-KZ", "ru"), ("en-US", "en"), ("de-DE", "en")):
+                text = page.request.get(page.url, headers={"Accept-Language": code}).text()
+                self.assertIn(f'lang="{lang}"', text)
+                self.assertIn('data-language="system"', text)
+                self.assertIn(f'<div id="notice">{opening(lang)}</div>', text)
+                self.assertEqual('id="translations"' in text, lang == "en")
+                if lang == "en":
+                    self.assertLess(text.index('id="notice"'), text.index('id="translations"'))
+                    self.assertLess(text.index('id="translations"'), text.index('src="ideSettings.js"'))
+                self.assertNotIn("locale/en.json", text)
+            for value in (None, [], {}, "fr", 1, '"><script>'):
+                result = page.request.post(page.url + "api/language", data={"language": value},
+                                           headers={"Origin": page.url.rstrip("/"), "X-1C-Editor": "1"})
+                self.assertEqual(result.status, 400)
+            self.assertFalse(list(self.root.rglob("language.json")))
+            expect(page.locator("#queryCompare option").last).to_have_text("ЕСТЬ НЕ NULL")
+            self.assertEqual(page.evaluate("""() => tr('Стр {line}   Стлб {column}', {line: '{column}', column: 'Имя'})"""),
+                             "Ln {column}   Col Имя")
+            self.assertEqual(page.evaluate("() => [0,1,2].map(n => tr.n(n, 'file|files'))"), ["files", "file", "files"])
+        with self.window("de-DE", ONEC_SYSTEM_LANGUAGE="ru-KZ") as page:
+            expect(page.locator("html")).to_have_attribute("lang", "ru")
+            self.assertEqual(page.evaluate("() => [1,2,5,11,21].map(n => tr.n(n, 'модуль|модуля|модулей'))"),
+                             ["модуль", "модуля", "модулей", "модулей", "модуль"])
+
+    def test_context_and_early_call(self):
+        with self.window() as page:
+            script = (WEB / "theme.js").read_text("utf8")
+            page.route("**/theme.js", lambda route: route.fulfill(content_type="application/javascript",
+                       body=script + '\nwindow.early = tr("Слева");'))
+            page.reload()
+            self.ready(page)
+            self.assertEqual(page.evaluate("early"), "Слева")
+            self.assertEqual(page.evaluate("""() => [tr("Слева"), tr("Слева", {}, "align"),
+                tr("Слева", {}, "unknown"), tr.mark("Слева"), tr("Файл {path}", {path: "{file}"})]"""),
+                ["Left", "Align left", "Слева", "Слева", "Файл {file}"])
+
+    def test_labels_and_shortcuts(self):
+        check = label_check(WEB)
+        for lang in ("ru", "en"):
+            with self.window(lang) as page:
+                check(page, lang, "#offSub")
+                check(page, lang, "#dbgDisconnect span:nth-child(2)", meaning="detach")
+                for side in ("left", "right"):
+                    check(page, lang, f'[data-border="{side}"]')
+                    check(page, lang, "#sheet" + side.title(), "title", "align")
+                find, apply = page.evaluate('["Ctrl+F", "Ctrl+Enter"].map(ideSettings.commandKey)')
+                check(page, lang, "#find", "title", value=("{key}", find))
+                check(page, lang, "#formatApplyHint", value=("{key}", apply))
+                check(page, lang, "#gitSinceText", "placeholder")
+                self.settings(page)
+                page.click('[data-section="keys"]')
+                page.click('[data-binding="formatBlock"]')
+                page.keyboard.press("Backspace")
+                check(page, lang, '[data-binding="formatBlock"]')
+
+    def test_manual_download(self):
+        asset = "<file>{name}.zip"
+        check = label_check(WEB)
+        for locale in ("ru", "en"):
+            with self.window(locale) as page:
+                page.route("**/api/bsl", lambda route: route.fulfill(json={"state": "missing", "asset": asset}))
+                page.evaluate("""async () => {
+                    const path = projects.nodes[0].cfg.path;
+                    bslContext.resetProject(path);
+                    await bslContext.ensureStarted(path);
+                    bslContext.details(path);
+                }""")
+                check(page, locale, "#bslManual p:first-of-type", value=("{file}", asset))
+                expect(page.locator("#bslAsset")).to_have_text(asset)
+
+    def test_language_before_paint(self):
+        with self.window("en-US") as page:
+            page.emulate_media(color_scheme="dark")
+            page.add_init_script("""window.framesSeen = [];
+                requestAnimationFrame(function sample() {
+                    const node = document.getElementById("notice");
+                    if (node?.textContent) framesSeen.push([document.documentElement.lang, node.textContent,
+                        document.body.classList.contains("dark")]);
+                    if (framesSeen.length < 20) requestAnimationFrame(sample);
+                })""")
+            held = []
+            page.route("**/api/workspace?*", lambda route: held.append(route))
+            page.reload(wait_until="domcontentloaded")
+            page.wait_for_function("framesSeen.length >= 3")
+            self.assertEqual({tuple(frame) for frame in page.evaluate("framesSeen")}, {("en", opening("en"), True)})
+            held[0].continue_()
+            self.ready(page)
+
+    def test_reload_and_profile(self):
+        path = self.root / browser.COMMON
+        before = path.read_bytes()
+        with self.window("ru-KZ") as page:
+            profile = dict(name="Настройки IDE", client="thin", auth="application", user="", parameter="", url="", alias="")
+            page.evaluate("""profile => projects.post({settings:{bindings:{}, profiles:[profile], selected:0}}, 'ide-settings')""",
+                          profile)
+            page.reload()
+            browser.open_module(page, browser.COMMON)
+            page.locator("#editor .view-lines").click()
+            page.keyboard.type("// local changes")
+            text = page.evaluate("active.model.getValue()")
+            expect(page.locator("#tabs .tab.active.dirty")).to_have_count(1)
+            page.evaluate("window.oneCLanguage = lang => window.menuLang = lang")
+            self.settings(page)
+            page.select_option("#wsLanguage", "en")
+            page.click("#wsApply")
+            expect(page.locator(".question")).to_be_visible()
+            self.assertEqual(page.evaluate("menuLang"), "en")
+            with page.expect_navigation():
+                page.click(".question .yes")
+            page.wait_for_function("active?.dirty && editor.getModel() === active.model")
+            expect(page.locator("html")).to_have_attribute("lang", "en")
+            self.assertEqual(page.evaluate("active.model.getValue()"), text)
+            self.assertEqual(path.read_bytes(), before)
+            self.settings(page)
+            expect(page.locator("#wsLanguage")).to_have_value("en")
+            page.click('[data-section="debug"]')
+            expect(page.locator("#wsProfileName")).to_have_value(profile["name"])
+            page.click('[data-section="interface"]')
+            page.select_option("#wsLanguage", "system")
+            page.click("#wsApply")
+            page.click(".question button:not(.yes)")
+            expect(page.locator("html")).to_have_attribute("lang", "en")
+            self.assertEqual(page.evaluate("active.model.getValue()"), text)
+        file, = (self.root / ".BetterTools").glob("*/language.json")
+        self.assertEqual(json.loads(file.read_text("utf8")), {"language": "system"})
+        self.assertNotIn("language", json.loads(file.with_name("ide-settings.json").read_text("utf8")))
+        file.write_text('{"language":[]}', "utf8")
+        with self.window("ru-RU") as page:
+            expect(page.locator("html")).to_have_attribute("lang", "ru")
+
+    def test_cancelled_reload_warns_again(self):
+        with self.window("ru-RU") as page:
+            for path in (browser.COMMON, browser.MANAGER):
+                browser.open_module(page, path)
+                page.evaluate("text => active.model.setValue(text)", "// " + path)
+            page.evaluate("""() => {
+                window.oneCReload = () => { window.requested = true; };
+                window.leave = () => dispatchEvent(new Event("beforeunload", {cancelable:true}));
+                void ideLanguage.change("en");
+            }""")
+            page.click(".question .yes")
+            page.wait_for_function("window.requested")
+            self.assertTrue(page.evaluate("tabs.filter(t => t.dirty && ideLanguage.kept(t)).length === 2"))
+            page.evaluate('active.model.setValue("// later")')
+            self.assertFalse(page.evaluate("leave()"))
+            page.evaluate("saveActive()")
+            self.assertFalse(page.evaluate("active.dirty"))
+            self.assertFalse(page.evaluate("leave()"))
+            self.assertIsNone(page.evaluate('sessionStorage.getItem("language-reload")'))
+
+    def test_save_started_during_confirmation(self):
+        with self.window("ru-RU") as page:
+            browser.open_module(page, browser.COMMON)
+            page.evaluate('() => { void ideLanguage.change("en"); }')
+            expect(page.locator(".question")).to_be_visible()
+            page.evaluate("active.saving = true")
+            page.click(".question .yes")
+            expect(page.locator(".question button:not(.yes)")).to_be_hidden()
+            expect(page.locator("#questionText")).to_be_visible()
+            expect(page.locator("html")).to_have_attribute("lang", "ru")
+
+    def test_delete_selected_draft(self):
+        with self.window("ru-RU") as page:
+            page.evaluate("""() => {
+                sessionStorage.setItem("language-reload", JSON.stringify([["a", {text:"A"}], ["b", {text:"B"}]]));
+                return ideLanguage.restore();
+            }""")
+            page.select_option("#draftPaths", "b")
+            expect(page.locator("#draftText")).to_have_value("B")
+            expect(page.locator("#deleteDraft")).to_be_visible()
+            page.click("#deleteDraft")
+            expect(page.locator("#questionText")).to_be_visible()
+            for theme in ("light", "dark"):
+                page.emulate_media(color_scheme=theme)
+                shot(page, "drafts-delete-" + theme)
+            page.locator("dialog:has(#questionText) button:not(.yes)").click()
+            expect(page.locator("#draftText")).to_have_value("B")
+            for path in ("b", "a"):
+                page.click("#deleteDraft")
+                page.click("dialog:has(#questionText) .yes")
+                if path == "b":
+                    expect(page.locator("#draftText")).to_have_value("A")
+                    self.assertEqual(page.evaluate('JSON.parse(sessionStorage.getItem("language-reload"))'), [["a", {"text": "A"}]])
+            expect(page.locator("#languageDrafts")).to_be_hidden()
+            expect(page.locator("#showDrafts")).to_be_hidden()
+            self.assertIsNone(page.evaluate('sessionStorage.getItem("language-reload")'))
+            self.assertTrue(page.evaluate('dispatchEvent(new Event("beforeunload", {cancelable:true}))'))
+
+    def test_unavailable_draft_does_not_block_other_tabs(self):
+        with self.window("ru-RU") as page:
+            for path in (browser.COMMON, browser.MANAGER):
+                browser.open_module(page, path)
+                page.evaluate("text => active.model.setValue(text)", "// " + path)
+            page.route("**/api/document?*CommonModules*", lambda route: route.fulfill(status=500, json={"error": "IO"}))
+            self.settings(page)
+            page.select_option("#wsLanguage", "en")
+            page.click("#wsApply")
+            with page.expect_navigation():
+                page.click(".question .yes")
+            expect(page.locator("#draftText")).to_have_value("// " + browser.COMMON)
+            expect(page.locator("#draftPaths")).to_have_value(browser.COMMON)
+            self.assertEqual(page.evaluate("active.model.getValue()"), "// " + browser.MANAGER)
+            self.assertTrue(page.evaluate("active.dirty"))
+            remaining = page.evaluate('JSON.parse(sessionStorage.getItem("language-reload"))')
+            self.assertEqual([path for path, _ in remaining], [browser.COMMON])
+            for theme in ("light", "dark"):
+                page.emulate_media(color_scheme=theme)
+                shot(page, "drafts-" + theme)
+            page.click("#languageDrafts .yes")
+            page.evaluate('active.model.setValue("// new change")')
+            self.settings(page)
+            page.select_option("#wsLanguage", "ru")
+            page.click("#wsApply")
+            expect(page.locator("#draftText")).to_have_value("// " + browser.COMMON)
+            self.assertEqual(page.evaluate('JSON.parse(sessionStorage.getItem("language-reload"))'), remaining)
+            self.assertEqual(page.evaluate("active.model.getValue()"), "// new change")
+            page.click("#languageDrafts .yes")
+            page.click("#showDrafts")
+            expect(page.locator("#draftText")).to_have_value("// " + browser.COMMON)
+            page.click("#languageDrafts .yes")
+            page.evaluate("saveActive()")
+            page.unroute("**/api/document?*CommonModules*")
+            browser.open_module(page, browser.COMMON)
+            page.evaluate('active.model.setValue("// saved")')
+            page.evaluate("saveActive()")
+            page.evaluate("window.flushTabs()")
+            self.assertFalse(page.evaluate("tabs.some(tab => tab.dirty)"))
+            self.assertFalse(page.evaluate('dispatchEvent(new Event("beforeunload", {cancelable:true}))'))
+            page.reload()
+            self.ready(page)
+            page.wait_for_function("active?.ready && (!$('showDrafts').hidden || active.dirty)")
+            self.assertEqual(page.evaluate("active.model.getValue()"), "// saved")
+            self.assertFalse(page.evaluate("active.dirty"))
+            self.assertEqual(page.evaluate('JSON.parse(sessionStorage.getItem("language-reload"))'), remaining)
+
+    def test_settings_and_menu(self):
+        check = label_check(WEB)
+        for code, lang in (("ru-RU", "ru"), ("de-DE", "en")):
+            with self.window(code) as page:
+                for theme in ("light", "dark"):
+                    page.emulate_media(color_scheme=theme)
+                    self.settings(page)
+                    check(page, lang, "#wsTitle")
+                    expect(page.locator("#wsLanguage")).to_have_value("system")
+                    self.assertTrue(page.eval_on_selector("#ideSection", "s => s.scrollWidth <= s.clientWidth"))
+                    shot(page, f"settings-{lang}-{theme}")
+                    page.click("#wsCancel")
+                    page.click("#dbgMenuButton")
+                    check(page, lang, "#dbgStart span:nth-child(2)")
+                    check(page, lang, "#dbgMeasure span:nth-child(2)")
+                    shot(page, f"menu-{lang}-{theme}")
+                    page.keyboard.press("Escape")
+
+    def test_external_project(self):
+        workspace = self.folder / "workspace"
+        workspace.mkdir()
+        external, self.root = self.root, workspace
+        with self.window() as page:
+            page.evaluate("path => projects.post({op:'project',path,kind:'configuration'})", str(external))
+            page.evaluate("() => projects.post({language:'ru'}, 'language')")
+            page.reload()
+            expect(page.locator("html")).to_have_attribute("lang", "ru")
+            self.assertTrue(list(workspace.glob(".BetterTools/*/language.json")))
+            self.assertFalse(list(external.rglob("language.json")))
+            self.assertFalse((external / ".metadata").exists())
+
+    def test_preview_off(self):
+        with self.session() as page:
+            self.settings(page)
+            expect(page.locator("#wsLanguage")).to_have_count(0)
+
+
+@unittest.skipUnless(os.environ.get("BT_STARTER"), "native starter not built")
+class Starter(starter.Window):
+    def confirm_language(self):
+        # The close handler sends the request on the next frame. The starter blocks eval in polling loops.
+        page = self.page
+        page.evaluate("""() => {
+            window.confirmed = new Promise(resolve => document.getElementById('reloadLanguage')
+                .addEventListener('close', () => resolve(sent.splice(0)), {once: true}));
+        }""")
+        page.click('#reloadLanguage [value="reload"]')
+        expect(page.locator("#reloadLanguage")).not_to_be_visible()
+        request, = page.evaluate("window.confirmed")
+        self.assertEqual(request["action"], "language")
+        self.assertEqual(request["data"], {"language": "system"})
+        return request["id"]
+
+    def test_profile_failure(self):
+        with TemporaryDirectory() as folder:
+            file = Path(folder) / "file"
+            file.touch()
+            env = dict(os.environ, BETTER_TOOLS_LANGUAGE="1", ZCODE_DATA_BASE_DIR=str(file), LANGUAGE="en")
+            result = subprocess.run([env["BT_STARTER"], "--cli", "page"], env=env, capture_output=True, encoding="utf8")
+            self.assertNotEqual(result.returncode, 0)
+            if sys.platform.startswith("linux"):
+                self.assertIn("Could not create folder", result.stderr)
+            else:
+                self.assertRegex(result.stderr, "Could not create folder|Не удалось создать папку")
+
+    def test_languages(self):
+        with TemporaryDirectory() as folder:
+            home = Path(folder) / "one-c"
+            home.mkdir()
+            check = label_check(STARTER)
+            for lang in ("ru", "en"):
+                (home / "starter-language.json").write_text(json.dumps({"language": lang}), "utf8")
+                env = dict(os.environ, ZCODE_DATA_BASE_DIR=folder, BETTER_TOOLS_LANGUAGE="1")
+                page = self.page
+                html = json.loads(subprocess.check_output([env["BT_STARTER"], "--cli", "page"], env=env, encoding="utf8"))
+                self.assertIn(f'lang="{lang}"', html)
+                page.route("**/starter/index.html", lambda route: route.fulfill(content_type="text/html", body=html))
+                for theme in ("light", "dark"):
+                    page.emulate_media(color_scheme=theme)
+                    page.reload()
+                    self.reply(self.request("list"), entries=look.AREAS, info=look.INFO, theme=theme, separator="/")
+                    expect(page.locator("#list")).to_contain_text(look.AREAS[0]["name"])
+                    if page.evaluate("/Mac/.test(navigator.platform)"):
+                        check(page, lang, "#folder", "title")
+                    shot(page, f"starter-{lang}-{theme}")
+                    page.click("#manager")
+                    self.reply(self.request("manager"), info=look.INFO, manage=True)
+                    self.reply(self.request("analyzer"), analyzer=starter.MISSING)
+                    self.reply(0, python=dict(state="installed", status="3.14.2", note=""))
+                    check(page, lang, "#versionsTitle")
+                    expect(page.locator("#language")).to_have_value(lang)
+                    self.assertEqual(page.evaluate(look.PROBLEMS), [])
+                    shot(page, f"starter-settings-{lang}-{theme}")
+                    page.select_option("#language", "system")
+                    page.click('#reloadLanguage [value="cancel"]')
+                    expect(page.locator("#language")).to_have_value(lang)
+                    page.select_option("#language", "system")
+                    self.reply(self.confirm_language(), error="IO error")
+                    expect(page.locator("#versions .error")).to_have_text("IO error")
+                    expect(page.locator("#language")).to_have_value(lang)
+                    page.select_option("#language", "system")
+                    with page.expect_navigation():
+                        self.reply(self.confirm_language(), language="system")
