@@ -16,7 +16,7 @@ import app
 import clean_dump
 import creation
 import object_check
-from check_forms import write
+from check_forms import descriptor, write
 from designer_xml import namespaces
 from managed_forms import PURPOSES
 from metadata import xml
@@ -556,6 +556,28 @@ class ObjectCheck(unittest.TestCase):
         self.assertEqual({(f["severity"], f["code"], f["element"].rsplit(": ")[-1]) for f in result["findings"]},
                          {("warning", "reference", "BasedOn"), ("warning", "reference", 'Parameter "Склад"'),
                           ("error", "handler", 'InputField "Номер", событие OnChange')})
+
+    def test_borrowed_table_event(self):
+        base = self.root.parent / "base"
+        desc = "Documents/Заказ/Forms/Карточка.xml"
+        write(base, "Configuration.xml", self.files["Configuration.xml"])
+        write(base, desc, self.files[desc])
+        table = '<Table name="Данные" id="1">'
+        write(base, FORM, f'<Form version="2.20"><ChildItems>{table}<DataPath>Список</DataPath></Table></ChildItems>'
+              '<Attributes><Attribute name="Список" id="1"><Type><Type>cfg:DynamicList</Type></Type></Attribute></Attributes></Form>')
+        write(self.root, "Configuration.xml", described("Configuration", "Расширение",
+              "<ConfigurationExtensionPurpose>Customization</ConfigurationExtensionPurpose>", "<Document>Заказ</Document>"))
+        write(self.root, desc, descriptor("Form", "Карточка", properties="<ObjectBelonging>Adopted</ObjectBelonging>"
+              f'<ExtendedConfigurationObject>{uid("FormКарточка")}</ExtendedConfigurationObject>'))
+        write(self.root, FORM, f'<Form version="2.20"><ChildItems>{table}<Events>'
+              '<Event name="OnGetDataAtServer" callType="After">Получить</Event></Events></Table></ChildItems>'
+              f'<BaseForm version="2.20"><ChildItems>{table}</Table></ChildItems></BaseForm></Form>')
+        write(self.root, MODULE, "&НаСервереБезКонтекста\nПроцедура Получить(Элемент, Настройки, Строки)\nКонецПроцедуры")
+        form = "Document.Заказ.Form.Карточка"
+        dump = app.Dump(self.root)
+        self.assertEqual([f["code"] for f in self.check(form, dump)["findings"]], ["event"])
+        dump.base_configuration = base
+        self.assertEqual(self.check(form, dump)["findings"], [])
 
     def test_extension_with_its_configuration(self):
         """With the main configuration at hand, what is missing in both is an error."""
