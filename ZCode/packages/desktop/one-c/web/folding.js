@@ -19,8 +19,25 @@ window.codeFolding = (() => {
   const token = /["|][^"]*("?)|\/\/.*|\.\s*[\w\u0400-\u04ff]+|[\w\u0400-\u04ff]+|[();]/g;
   const directive = /^#\s*([\w\u0400-\u04ff]+)/;
 
+  const preprocessor = text => keywords.get("#" + directive.exec(text)?.[1].toLowerCase());
+
+  // Shared with indentation. Return whether Enter here would split a string.
+  function scan(text, visit) {
+    let open = false;
+    token.lastIndex = 0;
+    for (let match; (match = token.exec(text));) {
+      const first = match[0][0];
+      if (first === '"' || first === "|") open = !match[1];
+      else if (first !== "/" && first !== ".") {
+        const word = match[0].toLowerCase();
+        visit(word, keywords.get(word), match.index);
+      }
+    }
+    return open;
+  }
+
   /** Finds the blocks: the last hidden line by the first line, and the first line by a closing line that stays visible. */
-  function find(lines) {
+  function find(lines, levels) {
     const ends = new Map(), closers = new Map();
     // One fold can start on a line, the outer block wins.
     const add = (start, end) => {
@@ -32,10 +49,13 @@ window.codeFolding = (() => {
     };
     // Regions and preprocessor conditions may hold parts of the code blocks, so they are counted apart.
     const code = [], directives = [];
-    function block(stack, { kind, role }, line) {
+    function block(stack, { kind, role }, line, first) {
       if (role === "open") {
         // Methods are not nested: a method without its end does not take the next one.
-        if (kind === "method") stack.length = 0;
+        if (kind === "method") {
+          stack.length = 0;
+          if (levels) levels[line] = directives.length;
+        }
         stack.push({ kind, line, branch: line });
         return;
       }
@@ -44,6 +64,7 @@ window.codeFolding = (() => {
       if (index < 0) return;
       // The blocks inside have no end of their own, they are dropped.
       const [item] = stack.splice(index);
+      if (levels && first) levels[line] = code.length + directives.length;
       if (kind === "#region") {
         add(item.line, line);
         return;
@@ -66,32 +87,27 @@ window.codeFolding = (() => {
       comment = 0;
       if (!text) return;
       if (text[0] === "#") {
-        const keyword = keywords.get("#" + directive.exec(text)?.[1].toLowerCase());
+        const keyword = preprocessor(text);
         if (keyword) block(directives, keyword, line);
         return;
       }
       if (text[0] !== "|") string = 0;
       else if (string) add(string, line);
-      let open = false;
-      token.lastIndex = 0;
-      for (let match; (match = token.exec(text));) {
-        const word = match[0], first = word[0];
-        if (first === '"' || first === "|") open = !match[1];
-        else if (first === "(") {
+      if (levels && text[0] !== "|") levels[line] = code.length + directives.length;
+      const open = scan(text, (word, keyword, offset) => {
+        if (word === "(") {
           if (!depth++) call = line;
-        } else if (first === ")") {
-          if (!depth || --depth || line === call) continue;
-          if (match.index) add(call, line);
+        } else if (word === ")") {
+          if (!depth || --depth || line === call) return;
+          if (offset) add(call, line);
           else close(call, line);
-        } else if (first === ";") depth = 0;
-        else if (first !== "/" && first !== ".") {
-          const keyword = keywords.get(word.toLowerCase());
-          if (!keyword) continue;
+        } else if (word === ";") depth = 0;
+        else if (keyword) {
           // A bracket that was not closed ends at the next statement.
           depth = 0;
-          block(code, keyword, line);
+          block(code, keyword, line, !offset);
         }
-      }
+      });
       string = open ? string || line : 0;
     });
     return { ends, closers };
@@ -149,6 +165,7 @@ window.codeFolding = (() => {
         items.forEach(([id, title, , group], order) =>
           MenuRegistry.appendMenuItem(submenu, { command: { id, title }, group, order }));
         const settings = new Map(items.map(([id, , setting]) => [id, setting]));
+        for (const id of ["formatBlock", "togglePipe"]) settings.set(editor.getAction("one-c." + id).id, id);
         const monacoKey = contextMenu._keybindingFor.bind(contextMenu);
         // The keys of the IDE settings are handled by the page, the menu of Monaco does not know them.
         contextMenu._keybindingFor = action => {
@@ -170,5 +187,10 @@ window.codeFolding = (() => {
     });
   }
 
-  return { install, ranges };
+  function indentLevels(lines) {
+    const levels = [];
+    find(lines, levels);
+    return levels;
+  }
+  return { install, ranges, scan, preprocessor, indentLevels, keyword: word => keywords.get(word.toLowerCase()) };
 })();

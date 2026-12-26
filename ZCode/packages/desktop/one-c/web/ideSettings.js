@@ -32,8 +32,8 @@ window.ideSettings = (() => {
     ["treeFolderChoiceForm", "Открыть основную форму для выбора группы", ""],
   ];
   const inTree = id => id.startsWith("tree");
-  const folding = id => ["fold", "unfold", "foldAll", "unfoldAll"].includes(id);
-  const editorOnly = id => id === "point" || id === "watch" || folding(id);
+  const editorAction = id => ["fold", "unfold", "foldAll", "unfoldAll", "formatBlock", "togglePipe"].includes(id);
+  const editorOnly = id => id === "point" || id === "watch" || editorAction(id);
   const overlaps = (id, other) => !(inTree(id) && editorOnly(other) || inTree(other) && editorOnly(id));
   // Minus and plus are stored as KeyboardEvent.code: the main row and the numeric pad are different keys.
   const signs = { Minus: ["-", "-"], Equal: ["+", "="], NumpadSubtract: ["Num -", "numsub"], NumpadAdd: ["Num +", "numadd"] };
@@ -57,6 +57,8 @@ window.ideSettings = (() => {
     ["unfold", "Развернуть блок под курсором", ""],
     ["foldAll", "Свернуть всё в модуле", "Ctrl+NumpadSubtract"],
     ["unfoldAll", "Развернуть всё в модуле", "Ctrl+NumpadAdd"],
+    ["formatBlock", "Форматировать", "Alt+Shift+F"],
+    ["togglePipe", "Добавить/убрать перенос строки", ""],
     ["dbgMeasure", "Начать или завершить замер", ""],
     ["dbgDisconnect", "Отключить отладчик", ""],
     ["dbgTerminate", "Завершить отладку", ""],
@@ -145,7 +147,7 @@ window.ideSettings = (() => {
       commands.find(([id]) => id === "locate" && bindings[id] === defaults[id] && key === "Ctrl+Alt+T");
     if (!command) return;
     const [id] = command;
-    if (editorOnly(id) && !(folding(id) ? editor?.hasTextFocus() : debugTools.editorFocused())) return;
+    if (editorOnly(id) && !(editorAction(id) ? editor?.hasTextFocus() : debugTools.editorFocused())) return;
     altUsed = e.altKey;
     if (inTree(id)) {
       if (!e.repeat) window.runTreeCommand(id);
@@ -169,7 +171,7 @@ window.ideSettings = (() => {
       panelDock.refresh?.("navigator");
       $("filter").focus();
       $("filter").select();
-    } else if (folding(id)) {
+    } else if (editorAction(id)) {
       if (editor?.getModel()) editor.getAction((id.endsWith("All") ? "editor." : "one-c.") + id).run();
     }
     else if (id === "point" || id === "watch") debugTools.editorCommand(id);
