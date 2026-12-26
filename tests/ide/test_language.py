@@ -430,12 +430,18 @@ class Workspace(browser.Browser):
                         document.body.classList.contains("dark")]);
                     if (framesSeen.length < 20) requestAnimationFrame(sample);
                 })""")
-            held = []
-            page.route("**/api/workspace?*", lambda route: held.append(route))
+            held = None
+
+            def hold_workspace(route):
+                nonlocal held
+                held = route
+                page.evaluate("window.workspaceHeld = true")
+
+            page.route("**/api/workspace?*", hold_workspace, times=1)
             page.reload(wait_until="domcontentloaded")
-            page.wait_for_function("framesSeen.length >= 3")
+            page.wait_for_function("window.workspaceHeld && framesSeen.length >= 3")
             self.assertEqual({tuple(frame) for frame in page.evaluate("framesSeen")}, {("en", opening("en"), True)})
-            held[0].continue_()
+            held.continue_()
             self.ready(page)
 
     def test_reload_and_profile(self):
