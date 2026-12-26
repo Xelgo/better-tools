@@ -347,9 +347,16 @@ class McpDcs(unittest.TestCase):
         answer = self.edit(dict(op="set", id="set:Продажи", prop="name", value="Сбыт"),
                            dict(op="set", id="field:Сбыт:Сумма", prop="dataPath", value="Итог"))
         self.assertEqual(answer["ids"], ["set:Сбыт", "field:Сбыт:Итог"])
+        self.assertEqual(answer["queries"], [dict(id="set:Сбыт", syntax="ok")])
         expected = TEXT.replace("<name>Продажи<", "<name>Сбыт<").replace("<sourceDataSet>Продажи<", "<sourceDataSet>Сбыт<")
         expected = expected.replace(SUM, SUM.replace("<dataPath>Сумма", "<dataPath>Итог"))
         self.assertEqual(self.file.read_bytes(), packed(expected))
+
+    def test_rename_union(self):
+        self.serve()
+        self.edit(dict(op="set", id="set:Все/Часть", prop="query", value="ВЫБРАТЬ ("))
+        answer = self.edit(dict(op="set", id="set:Все", prop="name", value="Итоги"))
+        self.assertEqual([(q["id"], q["syntax"]) for q in answer["queries"]], [("set:Итоги/Часть", "error")])
 
     def test_settings(self):
         """Operations of one call see the result of the previous ones."""
@@ -726,6 +733,13 @@ class McpDcs(unittest.TestCase):
         self.edit(change | dict(value=dict(viewMode="Normal")), change | dict(value=dict(viewMode="Auto")),
                   dict(op="set", id=node + "|selection", prop="userSetting", value=dict(viewMode="Auto")))
         self.assertEqual(self.file.read_bytes().decode("utf-8-sig").count(auto.strip()), 2)
+
+    def test_query_from_another_set(self):
+        self.serve()
+        query = "ВЫБРАТЬ\n(П.Товар КАК Товар ИЗ"
+        self.edit(dict(op="set", id="set:Все/Часть", prop="query", value=query))
+        answer = self.edit(dict(op="set", id="set:Продажи", prop="query", value=query))
+        self.assertEqual([(q["id"], q["syntax"]) for q in answer.get("queries", [])], [("set:Продажи", "error")])
 
     def test_query_syntax(self):
         self.serve()

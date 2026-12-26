@@ -8,6 +8,7 @@ from pathlib import Path
 sys.path.insert(
     0, str(Path(__file__).resolve().parents[2] / "ZCode/packages/desktop/one-c")
 )
+from form_commands import handler_source
 from module_methods import Module, edit
 
 BOM = b"\xef\xbb\xbf"
@@ -140,6 +141,26 @@ class ModuleMethods(unittest.TestCase):
         ):
             with self.subTest(text=text), self.assertRaisesRegex(ValueError, message):
                 change(text, "add", "Б", new, **place)
+
+    def test_form_handler_before_module_body(self):
+        head = "Перем Порог;\r\nПроцедура А()\r\nКонецПроцедуры"
+        body = "// Начальные значения\r\nПорог = 10;"
+        raw = BOM + (head + "\r\n\r\n" + body).encode()
+        result = handler_source(raw, "Печать", True, "НаКлиенте", "Команда", "server")
+        self.assertTrue(result.startswith(BOM + head.encode()))
+        self.assertIn("Процедура Печать(Команда)", result.decode())
+        self.assertIn("Процедура ПечатьНаСервере()", result.decode())
+        self.assertTrue(result.endswith(("\r\n\r\n" + body).encode()))
+
+        raw = "Порог = 10;\n".encode()
+        result = handler_source(raw, "ПриОткрытии", True, "НаКлиенте", "Отказ")
+        self.assertTrue(result.startswith("&НаКлиенте\nПроцедура ПриОткрытии(Отказ)".encode()))
+        self.assertTrue(result.endswith(b"\n\n" + raw))
+
+    def test_form_handler_appended_without_body_or_known_borders(self):
+        for text in ("Процедура А()\nКонецПроцедуры\n// Конец", "Процедура А()\n"):
+            result = handler_source(text.encode(), "Печать", True, "НаКлиенте", "Команда")
+            self.assertTrue(result.startswith((text + "\n\n&НаКлиенте\n").encode()))
 
     def test_delete(self):
         result, lines = change(RAW, "delete", "Расш_Первый")

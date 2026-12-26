@@ -138,7 +138,8 @@ def state(workspace, session, known=(), targets=False):
     for uid, stop in paused:
         target = found.get(uid, {})
         row = dict(stopId=stop["id"], target=target.get("kind", ""), user=target.get("user", ""),
-                   **place(workspace, session, stop["frames"], 0), depth=len(stop["frames"]))
+                   number=target.get("number", ""), depth=len(stop["frames"]),
+                   **place(workspace, session, stop["frames"], 0))
         if stop["error"]:
             row["error"] = cut(stop["error"], BRIEF)
         stops.append(row)
@@ -300,6 +301,8 @@ def points(workspace, body):
             if "condition" in change:
                 change["condition"] = change["condition"].strip()
                 require_consent(change["condition"], body)
+            elif change.get("enabled") is True and found and not found[0]["enabled"]:
+                require_consent(found[0]["condition"], body)
             if not found:
                 change = dict(dict(path=path, condition="", enabled=True), **change)
             changes = [dict(change, id=found[0]["id"] if found else str(uuid4()), line=line, code=code)]

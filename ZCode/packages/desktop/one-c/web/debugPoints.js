@@ -19,6 +19,7 @@ window.createDebugPoints = ({ changed, save }) => {
   const live = (path) => points.filter((p) => p.path === path && !p.lost);
   const version = (m) => m.model.getAlternativeVersionId();
   const available = (p) => texts.has(p.path) && !(p.lost && missing.has(p.path));
+  const hasUnread = () => points.some((p) => !texts.has(p.path) && !missing.has(p.path));
   const idOf = (p) => (p.id ??= crypto.randomUUID());
   const differs = (a, b, name) => (a?.[name] ?? null) !== (b?.[name] ?? null);
   const free = (p, line) => !live(p.path).some((other) => other !== p && other.line === line);
@@ -470,5 +471,5 @@ window.createDebugPoints = ({ changed, save }) => {
   }
 
   return { points, all, available, missing: (p) => missing.has(p.path), method, attach, saved, replaced, update, remove, restore, sourcesChanged, changes, merge, load, begin, resume, end, baseLine, wire,
-    shown, texts: () => new Map(texts) };
+    shown, hasUnread, texts: () => new Map(texts) };
 };

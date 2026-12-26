@@ -84,7 +84,7 @@ class DebugSession:
         self.version = 0
         self.started = time()
         self.settings = {}
-        self.point_groups = {}  # Last permanent points sent, even if a module has since disappeared.
+        self.point_groups = {}  # Latest permanent points, even if a module has since disappeared.
         self.cursor = None
         self.restore_pending = False
         self.quiet = set()  # The targets that an agent steps through.
@@ -119,9 +119,11 @@ class DebugSession:
         self.restore_pending = False
 
     def set_points(self, rows):
-        groups = self.modules.points(rows)
-        self.send_points(groups)
-        self.point_groups = groups
+        self.point_groups = self.modules.points(rows)
+        self.settings["points"] = rows
+        # 发送失败时保留最新列表，下一次心跳或单步前重试。
+        self.restore_pending = True
+        self.send_points(self.point_groups)
 
     def check_cursor(self, detached=None):
         if not self.cursor:
@@ -188,7 +190,12 @@ class DebugSession:
         excluded = [
             uid for uid in self.connected if uid in self.targets and not self.accept(self.targets[uid])
         ]
-        self.http.connect_targets(excluded, False)
+        try:
+            self.http.connect_targets(excluded, False)
+        except ValueError as exc:
+            # 1C 已接受异常规则，后续目标操作失败不能回滚已保存的规则。
+            self.monitor_error = str(exc)
+            return
         for uid in excluded:
             self.connected.discard(uid)
             self.stops.pop(uid, None)
@@ -466,7 +473,10 @@ class DebugSession:
             if op == "configure":
                 self.configure(body["settings"])
                 if "types" in body["settings"]:
-                    self.discover()
+                    try:
+                        self.discover()
+                    except ValueError as exc:
+                        self.monitor_error = str(exc)
             elif op == "target":
                 uid = body["target"]
                 if uid not in self.targets:
@@ -486,7 +496,6 @@ class DebugSession:
                 self.cancel_cursor()
             elif op == "points":
                 self.set_points(body["points"])
-                self.settings["points"] = body["points"]
             elif op == "measure":
                 self.measure(body["enabled"] is True)
             elif op in ("Step", "StepIn", "StepOut", "Continue", "RunToCursor", "evaluate", "modify"):
