@@ -26,7 +26,7 @@ window.createModuleReplace = moduleGroup => {
   function draftNotice(includes) {
     const notice = $("searchDraft");
     const missed = tabs.some(t => t.dirty && includes(t.path) && !drafts.has(t.path));
-    notice.hidden = !missed && !drafts.size;
+    notice.hidden = !report.hidden || (!missed && !drafts.size);
     notice.textContent = missed ? "Несохранённые правки не учтены" : "Поиск учитывает черновики";
   }
 
@@ -51,7 +51,7 @@ window.createModuleReplace = moduleGroup => {
   }
 
   function register(row) {
-    const { button, hit } = row;
+    const { button } = row;
     const holder = document.createElement("div");
     holder.className = "replaceRow";
     row.box = checkbox(button.title);
@@ -73,7 +73,6 @@ window.createModuleReplace = moduleGroup => {
       }
       groups.get(group).members.push(row.box);
     }
-    row.preview.title = hit.match;
   }
 
   function blocked(group, reason) {
@@ -89,9 +88,11 @@ window.createModuleReplace = moduleGroup => {
     if (!ready || decorated || controls.hidden) return;
     decorated = true;
     for (const path of binaries) blocked(moduleGroup(path), "Нет исходного текста");
+    const missed = new Set(tabs.filter(t => t.dirty && !drafts.has(t.path)).map(t => t.path));
     for (const row of rows) {
       const { hit, button } = row;
       if (hit.reason) blocked(button.parentElement, hit.reason);
+      else if (missed.has(hit.modulePath)) blocked(button.parentElement, "Есть черновик. Повторите поиск с заменой");
       else register(row);
     }
     update();
@@ -166,12 +167,22 @@ window.createModuleReplace = moduleGroup => {
     return { ...item, draft: { model, version: model.getVersionId() } };
   }
 
+  // A restored tab can still hold only a locator, including a form's last module view.
+  async function openTab(path) {
+    let tab = tabs.find(t => (t.mode === "bsl" && t.path === path) || t.n.deferred?.module === path);
+    if (!tab) return;
+    if (tab.n.deferred) tab = await tabBar.resolve(tab.n.deferred);
+    if (tab?.mode !== "bsl" || tab.path !== path) throw Error("Не удалось открыть вкладку модуля");
+    await ensureLoaded(tab);
+    return tab;
+  }
+
   async function change(item, reverting) {
     const { path, revision, draft, edits } = item;
     const project = projects.forPath(path);
     if (!project?.cfg || projects.replacing(project.workspaceId)) throw Error("Проект недоступен");
     const doc = await projects.post({ path, revision }, "preview");
-    const tab = tabs.find(t => t.mode === "bsl" && t.path === path);
+    const tab = await openTab(path);
     if (tab) return inEditor(tab, item, reverting);
     if (draft) throw Error("Черновик уже закрыт");
     const result = patch(doc.text, edits);
@@ -202,16 +213,17 @@ window.createModuleReplace = moduleGroup => {
           const editor = tabs.some(t => t.mode === "bsl" && t.path === item.path);
           if (!editor) saved.add(item.path);
           done.push((editor ? "В редакторе · " : "На диске · ") + name);
-          moduleSearch.changed(item.path);
         } catch (error) {
           failed.push("Пропущен · " + name + " — " + error.message);
         }
+        moduleSearch.changed(item.path);
       }
     } finally {
       progress.remove();
     }
     void window.bslDiagnostics?.filesChanged(saved);
     undo.hidden = !previous.length;
+    $("searchDraft").hidden = true;
     report.hidden = false;
     report.open = !!failed.length;
     report.firstElementChild.textContent = (reverting ? "Отмена замены" : "Замена") +

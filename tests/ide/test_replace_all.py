@@ -99,6 +99,13 @@ class ReplaceAll(Browser):
             original = (self.root / MANAGER).read_bytes()
             draft = "// Черновик черновик"
             page.evaluate("s => active.model.setValue(s)", draft)
+            page.keyboard.press("ControlOrMeta+Shift+f")
+            page.fill("#wsQuery", "ЭтоЦифра")
+            page.click("#searchStart")
+            expect(page.locator("#wsHits button")).to_have_count(1)
+            page.click("#toggleReplace")
+            expect(page.locator("#wsHits")).to_contain_text("Повторите поиск с заменой")
+            expect(page.locator("#replaceApply")).to_be_disabled()
             self.search(page, "черновик", "Правка")
             expect(page.locator("#searchDraft")).to_contain_text("учитывает черновики")
             self.apply(page, 1)
@@ -135,6 +142,21 @@ class ReplaceAll(Browser):
             self.report(page, 0, 2, undo=True)
             self.assertEqual(page.evaluate("active.model.getValue()"), "// Позже")
             self.assertEqual((self.root / COMMON).read_text("utf-8-sig"), "// Другая версия")
+
+    def test_restored_background_tab_changes_in_the_editor(self):
+        write(self.root, COMMON, "// Фоновый")
+        with self.session() as page:
+            open_module(page, COMMON)
+            open_module(page, MANAGER)
+            page.evaluate("flushTabs()")
+            page.reload()
+            page.wait_for_function("p => active?.ready && active.path === p", arg=MANAGER)
+            self.assertTrue(page.evaluate("p => tabs.some(t => t.path === p && !t.ready)", COMMON))
+            self.search(page, "Фоновый", "Новый")
+            self.apply(page, 1)
+            self.assertEqual(page.evaluate("p => tabs.find(t => t.path === p).model.getValue()", COMMON), "// Новый")
+            self.assertEqual(page.evaluate("active.path"), MANAGER)
+            self.assertEqual((self.root / COMMON).read_text("utf-8-sig"), "// Фоновый")
 
     def test_support_binary_busy_and_binding(self):
         write(self.root, "Ext/SessionModule.bin", "")
