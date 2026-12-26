@@ -1783,6 +1783,11 @@ class Incremental(unittest.TestCase):
                 left = index.text
                 for row in rows:
                     left = re.sub(f'<Metadata name="{re.escape(row)}"[^>]*/>', "", left)
+                if name == "command":
+                    # Its module has gone, but the owner still lists the command.
+                    with self.assertRaisesRegex(ValueError, "не подтвердила удаление"):
+                        index.verify_partial(plan, VersionIndex(left))
+                    left = left.replace('<Metadata name="Catalog.Тест.Command.Печать" id="command"/>', "")
                 index.verify_partial(plan, VersionIndex(left))
                 with self.assertRaisesRegex(ValueError, "не подтвердила удаление"):
                     index.verify_partial(plan, index)
@@ -1793,6 +1798,9 @@ class Incremental(unittest.TestCase):
                 for word in words:
                     self.put(other, f"<Rights><name>{word}</name></Rights>")
                     self.assertEqual(index.plan(self.root, before, current), full, word)
+                # Another program has written the last word with the numbers of its letters.
+                self.put(other, "<Rights><name>" + word.encode("ascii", "xmlcharrefreplace").decode() + "</name></Rights>")
+                self.assertEqual(index.plan(self.root, before, current), full)
                 self.put(other, "<Rights/>")
                 # A file of the deleted part is still in the project, or it is still registered.
                 stray = min(own).replace(".xml", "") + "/Ext/Help.xml" if "/Ext/" not in min(own) else min(own).replace("CommandModule.bsl", "Help.xml")
