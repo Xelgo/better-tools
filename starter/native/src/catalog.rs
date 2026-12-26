@@ -43,7 +43,8 @@ impl Catalog {
         };
         let file = cat.home.join("launcher.json");
         if file.try_exists()? {
-            cat.entries = serde_json::from_slice(&fs::read(file)?)
+            let bytes = fs::read(file)?;
+            cat.entries = serde_json::from_slice(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes))
                 .context("Не удалось прочитать список рабочих областей")?;
             for row in &cat.entries {
                 ensure!(
@@ -201,8 +202,10 @@ mod tests {
         for root in [&area, &project] {
             assert_eq!(cat.entries[cat.index(root).unwrap()], entry(root, ""));
         }
-        fs::write(home.join("launcher.json"), "[]").unwrap();
-        assert!(Catalog::load(home).unwrap().entries.is_empty());
+        for text in ["[]", "\u{feff}[]"] {
+            fs::write(home.join("launcher.json"), text).unwrap();
+            assert!(Catalog::load(home.clone()).unwrap().entries.is_empty());
+        }
     }
 
     #[test]
