@@ -1,5 +1,6 @@
 """Inspect every target before loading XML and keep synchronization state in the workspace."""
 
+from language import tr
 import json
 import os
 from storage import temporary_directory
@@ -197,7 +198,7 @@ class Update:
                 command = session.label + " · config dump-config-to-files --update"
                 if execution.ibsrv:
                     command += " --config-dump-info-for-changes" + (" --extension" if name else "")
-            activity.step(label + " · Выгрузка изменений", command)
+            activity.step(tr("{label} · Выгрузка изменений", {'label': label}), command)
         try:
             export_delta(folder, base, dest, name, previous.text, callback)
         except PlatformFailure as error:
@@ -212,7 +213,7 @@ class Update:
             command = "ibcmd config export" if autonomous else "1cv8 DESIGNER /DumpConfigToFiles"
             if session:
                 command = session.label + " · config dump-config-to-files"
-            activity.step(label + " · Требуется полная выгрузка для сверки", command)
+            activity.step(tr("{label} · Требуется полная выгрузка для сверки", {'label': label}), command)
         export(folder, base, full, extension=name, on_return=callback)
         return VersionIndex.read(full)
 
@@ -234,14 +235,14 @@ class Update:
                 command = "1cv8 DESIGNER /DumpConfigToFiles" + ("" if full else " -ConfigDumpInfoOnly")
             if name:
                 command += " --extension" if autonomous or session else " -Extension"
-            activity.step(label + (" · Выгрузка для чтения версий" if full else ""), command)
+            activity.step(label + (tr(" · Выгрузка для чтения версий") if full else ""), command)
         export(folder, base, target, index=not full, extension=name, on_return=activity.returned if activity else None)
         return VersionIndex.read(target)
 
     def agent_changes(self, folder, base, out, number, name, label, previous, activity):
         if activity:
             command = current_execution(base).session.label + " · config dump-config-to-files --get-changes"
-            activity.step(label + " · Список изменений",
+            activity.step(tr("{label} · Список изменений", {'label': label}),
                           command + " --config-dump-info-for-changes" + (" --extension" if name else ""))
         try:
             return configuration_changes(folder, base, out / f"changes-{number}", name, previous.text,
@@ -251,7 +252,7 @@ class Update:
                 raise
             return None
 
-    def inspect(self, folder, base, out, activity=None, phase="Проверка изменений базы", indexes=None, *,
+    def inspect(self, folder, base, out, activity=None, phase=None, indexes=None, *,
                 after=False, status_only=False):
         state = {}
         execution = current_execution(base)
@@ -262,15 +263,15 @@ class Update:
             if after and name in self.load_indexes:
                 # 代理已确认导入和应用，直接使用两个命令的结果，不再访问数据库。
                 if session is None:
-                    raise ValueError("Сеанс загрузки завершён. Повторите сверку базы.")
+                    raise ValueError(tr("Сеанс загрузки завершён. Повторите сверку базы."))
                 index = VersionIndex.read(self.load_indexes[name])
                 if not index.configuration or index.configuration[0].lower() != self.source_uuids[name]:
-                    raise ValueError("После загрузки агент вернул индекс другой конфигурации · " + project["label"])
+                    raise ValueError(tr("После загрузки агент вернул индекс другой конфигурации · {value}", {'value': project["label"]}))
                 indexes[name] = index
                 state[name] = index.version
                 self.generations[name] = session.generations.get(name)
                 continue
-            label = phase + " · " + project["label"]
+            label = (phase if phase is not None else tr("Проверка изменений базы")) + " · " + project["label"]
             dest = out / f"index-{number}"
             saved = self.baselines.get(name, {})
             previous = saved.get("index")
@@ -326,7 +327,7 @@ class Update:
                         index = self.read_index(folder, base, out, number, name, label, activity)
                 if generation and index is not None and index is not previous:
                     if generation_id(folder, base, name, activity, label + " · Сверка") != generation:
-                        raise ValueError("Во время чтения версий база изменилась. Повторите синхронизацию.")
+                        raise ValueError(tr("Во время чтения версий база изменилась. Повторите синхронизацию."))
                 if indexes is not None:
                     self.generations[name] = generation
             except PlatformFailure as exc:
@@ -345,11 +346,11 @@ class Update:
         if self.sources and not refresh and self.mode == "auto":
             # 文件索引初始化可能阻塞快照读取，先发布当前步骤供进度面板显示。
             if activity and self.check_only:
-                activity.step("Получение контрольных сумм исходников из кеша · " + project["label"])
+                activity.step(tr("Получение контрольных сумм исходников из кеша · {value}", {'value': project["label"]}))
             hashes = self.sources.snapshot(project, activity.control if activity else None)
             if hashes is not None:
                 if activity:
-                    activity.step(f"Контрольные суммы файлов · {project['label']} · SHA-256 · Потоков: {self.hash_threads}")
+                    activity.step(tr("Контрольные суммы файлов · {value} · SHA-256 · Потоков: {hash_threads}", {'value': format(project['label']), 'hash_threads': format(self.hash_threads)}))
                     activity.files(len(hashes), len(hashes), reused=len(hashes))
                 return hashes
         return project_hashes(project, self.folder, activity, threads=self.hash_threads,
@@ -380,24 +381,24 @@ class Update:
         for number, (name, path) in enumerate(targets):
             project = self.projects[name]
             if path != Path(project["path"]):
-                raise ValueError("Изменился путь проекта")
+                raise ValueError(tr("Изменился путь проекта"))
             label = project["label"]
             previous = self.baselines[name]
             current = self.indexes.get(name)
             files = self.file_hashes(name, activity)
             if name in self.matched_files:
                 if files != self.matched_files[name]:
-                    raise ValueError("Проект изменился во время синхронизации. Повторите проверку.")
+                    raise ValueError(tr("Проект изменился во время синхронизации. Повторите проверку."))
                 self.migrate[name] = files
                 continue
             if self.mode == "full":
-                archive = FullPlan("выбрано полное обновление")
+                archive = FullPlan(tr("выбрано полное обновление"))
             elif name not in self.indexes:
-                archive = FullPlan("расширение отсутствует в базе")
+                archive = FullPlan(tr("расширение отсутствует в базе"))
             elif current is None:
                 # 兼容旧快照。8.3 的扩展部分导入需要原索引，否则生成新索引时可能报告结构损坏。
                 if previous["files"] == files:
-                    activity.step(label + " · Нет изменений")
+                    activity.step(tr("{label} · Нет изменений", {'label': label}))
                     continue
                 archive = module_plan(previous["files"], files) if ibsrv and not name else None
                 if archive is None:
@@ -405,25 +406,25 @@ class Update:
                     current = self.read_index(folder, read_base, directory, number, name, label, activity)
                     if (not current.configuration or current.configuration[0].lower() != previous["sourceUuid"]
                             or generation_id(folder, read_base, name, activity, label) != previous["generationId"]):
-                        raise ValueError("Во время чтения версий база изменилась. Повторите синхронизацию.")
+                        raise ValueError(tr("Во время чтения версий база изменилась. Повторите синхронизацию."))
                     self.indexes[name] = current
                     archive = current.plan(path, previous["files"], files)
             elif current.version == "empty":
                 if current is previous.get("index") and files == previous["files"]:
-                    activity.step(label + " · Нет изменений")
+                    activity.step(tr("{label} · Нет изменений", {'label': label}))
                     continue
-                archive = FullPlan("конфигурация базы пуста")
+                archive = FullPlan(tr("конфигурация базы пуста"))
             elif not previous.get("version"):
-                archive = FullPlan("нет подтверждённого снимка проекта")
+                archive = FullPlan(tr("нет подтверждённого снимка проекта"))
             elif previous["version"] != current.version:
-                archive = FullPlan("версии базы и сохранённого снимка различаются")
+                archive = FullPlan(tr("версии базы и сохранённого снимка различаются"))
             else:
                 archive = current.plan(path, previous["files"], files)
             if execution.ibcmd:
                 archive = command_line_plan(archive)
             if isinstance(archive, PartialPlan):
                 if not archive.files:
-                    activity.step(label + " · Нет изменений")
+                    activity.step(tr("{label} · Нет изменений", {'label': label}))
                     if ("index" not in previous or previous.get("legacy")
                             or self.generations.get(name) != previous.get("generationId")):
                         self.migrate[name] = files
@@ -431,7 +432,7 @@ class Update:
                 self.partial[name] = archive
             elif self.events:
                 # 在准备文件前记录原因，取消操作时进度标题不会保留在事件日志中。
-                self.events.add("info", "1С", label + " · Полная загрузка", archive.reason)
+                self.events.add("info", tr("1С"), tr("{label} · Полная загрузка", {'label': label}), archive.reason)
             self.inputs[name] = files
             steps, result_dir = execution.upload(path, name, label, archive, files,
                                                  directory / f"project-{number}.zip", activity, current)
@@ -439,7 +440,7 @@ class Update:
                 raw = checked(path / "Configuration.xml").read_bytes()
                 cfg = ET.fromstring(raw).find("{*}Configuration")
                 if cfg is None or not cfg.get("uuid") or sha256(raw).hexdigest() != files.get("Configuration.xml"):
-                    raise ValueError("Проект изменился во время синхронизации. Повторите проверку.")
+                    raise ValueError(tr("Проект изменился во время синхронизации. Повторите проверку."))
                 self.source_uuids[name] = cfg.get("uuid").lower()
                 self.load_indexes[name] = result_dir
             plan.extend(steps)
@@ -453,7 +454,7 @@ class Update:
         # XML 已经加载到主配置。等待期间只允许继续应用同一份配置。
         sources = {name: self.file_hashes(name, activity, refresh=True) for name in self.projects}
         with temporary_directory(prefix="bt-session-check-") as temp:
-            state = self.inspect(folder, base, Path(temp), activity, "Сверка версий перед применением")
+            state = self.inspect(folder, base, Path(temp), activity, tr("Сверка версий перед применением"))
         return state, sources
 
     def accept_review(self):
@@ -466,26 +467,27 @@ class Update:
         session = current_execution(self.base).session
         if not session or not session.alive() or self.base["kind"] != "file":
             with temporary_directory(prefix="bt-review-") as temp:
-                actual = self.inspect(folder, self.inspection_base(), Path(temp), activity, "Проверка версий после решения", {})
+                actual = self.inspect(folder, self.inspection_base(), Path(temp), activity, tr("Проверка версий после решения"), {})
             if actual != self.review_versions:
-                raise ValueError("За время обсуждения база изменилась. Повторите обновление.")
+                raise ValueError(tr("За время обсуждения база изменилась. Повторите обновление."))
         for name, expected in self.review_hashes.items():
             if self.file_hashes(name, activity) != expected:
-                raise ValueError("За время обсуждения проект изменился. Повторите обновление.")
+                raise ValueError(tr("За время обсуждения проект изменился. Повторите обновление."))
 
     def compare_only(self, folder, base, activity):
         (name, project), = self.projects.items()
-        review = Comparison(self.revision, "База · " + base["name"])
+        review = Comparison(self.revision, "")
+        review.set_title(tr.mark("База · {value}"), {"value": base["name"]})
         try:
             source = review.folder / "full"
             self.export_for_review(folder, base, name, source, activity)
             activity.done += 1
-            activity.step("Сравнение файлов · " + project["label"])
+            activity.step(tr("Сравнение файлов · {value}", {'value': project["label"]}))
             review.compare(project, source, baseline=self.saved(name).get("files"), progress=activity.files,
                            database=True, stop=activity.control.stopped)
             if review.other and versions(source) == "empty":
                 # 1С выдаёт пустой конфигурации новый UUID при каждой выгрузке.
-                review.other = dict(name="", text="Конфигурация в базе пуста. Проект и база не изменены.")
+                review.other = dict(name="", text=tr("Конфигурация в базе пуста. Проект и база не изменены."))
             if review.rows:
                 review.update = self
                 return review
@@ -501,7 +503,7 @@ class Update:
         command = "ibcmd config export" if autonomous else "1cv8 DESIGNER /DumpConfigToFiles"
         if session:
             command = session.label + " · config dump-config-to-files"
-        activity.step("Выгрузка для сравнения · " + self.projects[name]["label"], command)
+        activity.step(tr("Выгрузка для сравнения · {value}", {'value': (self.projects[name]["label"])}), command)
         export(folder, base, source, extension=name, on_return=activity.returned)
 
     def incoming_source(self, folder, base, review, number, name, activity):
@@ -515,7 +517,7 @@ class Update:
                                    stop=activity.control.stopped)
             if not paths and execution.ibsrv and (scope := selection(previous, current)):
                 # 部分平台只导出对象描述而省略关联文件，按元数据名补取后重新验证闭包。
-                activity.step(self.projects[name]["label"] + " · Выгрузка объектов",
+                activity.step(tr("{value} · Выгрузка объектов", {'value': (self.projects[name]["label"])}),
                               execution.session.label + " · config dump-config-to-files --list-file")
                 export_objects(folder, base, partial, name, scope.objects, activity.returned)
                 paths = selected_files(partial, previous, current)
@@ -530,12 +532,12 @@ class Update:
             if paths:
                 proof = partial, paths, self.baselines[name]["files"], activity.control.stopped
                 paths = paths | emptied_modules(*proof) | missing_files(*proof)
-                activity.step(self.projects[name]["label"] + " · Входящие изменения · файлов " + str(len(paths)))
+                activity.step(tr("{value} · Входящие изменения · файлов {str}", {'value': (self.projects[name]["label"]), 'str': (str(len(paths)))}))
                 return partial, paths
         if not source.is_dir():
             self.export_for_review(folder, base, name, source, activity)
         if versions(source) != current.version:
-            raise ValueError("Во время выгрузки база изменилась. Повторите обновление.")
+            raise ValueError(tr("Во время выгрузки база изменилась. Повторите обновление."))
         return source, None
 
     def match_unchanged(self, folder, base, scopes, compared, activity):
@@ -560,9 +562,9 @@ class Update:
             same = files == saved.get("files") or files == received
             if not same and not (paths and all(files.get(rel) == received.get(rel) for rel in paths)):
                 continue
-            label = "Проверка совпадения · " + self.projects[name]["label"]
+            label = tr("Проверка совпадения · {value}", {'value': (self.projects[name]["label"])})
             if generation_id(folder, base, name, activity, label) != generation:
-                raise ValueError("Во время сравнения база изменилась. Повторите синхронизацию.")
+                raise ValueError(tr("Во время сравнения база изменилась. Повторите синхронизацию."))
             if same:
                 self.matched_files[name] = files
             else:
@@ -572,30 +574,31 @@ class Update:
 
     def debug_status(self, folder, base, activity):
         """Read the same snapshots and live versions as an update, without publishing a baseline."""
-        activity.step("Чтение снимков синхронизации")
+        activity.step(tr("Чтение снимков синхронизации"))
         self.baselines = {name: self.saved(name) for name in self.projects}
         for name, project in self.projects.items():
             saved = self.baselines[name]
             if not confirmed(saved):
-                reason = "Нет подтверждённой синхронизации с базой."
+                reason = tr("Нет подтверждённой синхронизации с базой.")
             elif self.file_hashes(name, activity) != saved["files"]:
-                reason = "Исходники изменились после обновления базы."
+                reason = tr("Исходники изменились после обновления базы.")
             else:
                 continue
             activity.total = activity.completed = 1
             return project["label"] + " · " + reason
         activity.done = 1
-        activity.step("Сверка версий базы")
+        activity.step(tr("Сверка версий базы"))
         with temporary_directory(prefix="bt-debug-check-") as temp:
             versions = self.inspect(folder, base, Path(temp), activity, indexes=self.indexes, status_only=True)
         for name, version in versions.items():
             saved = self.baselines[name]
             if version != saved["version"] or (version == "empty" and self.indexes[name] is not saved["index"]):
-                return self.projects[name]["label"] + " · Версия конфигурации в базе изменилась."
+                return tr("{value} · Версия конфигурации в базе изменилась.", {'value': (self.projects[name]["label"])})
         return ""
 
     def before(self, folder, base, activity):
-        review = Comparison(self.revision, "База · " + base["name"])
+        review = Comparison(self.revision, "")
+        review.set_title(tr.mark("База · {value}"), {"value": base["name"]})
         try:
             self.baselines = {name: self.saved(name) for name in self.projects}
             state = self.inspect(folder, base, review.folder, activity, indexes=self.indexes)
@@ -611,12 +614,12 @@ class Update:
                 if state[name] in ("empty", "missing"):
                     if prior:
                         alerts.append(
-                            project["label"] + " · " + ("расширение удалено" if name else "база очищена")
+                            project["label"] + " · " + (tr("расширение удалено") if name else tr("база очищена"))
                         )
                     continue
                 if saved.get("index"):
                     delta = saved["index"].differences(self.indexes[name])
-                    activity.step(project["label"] + " · Изменено записей в базе — " + str(len(delta)))
+                    activity.step(tr("{value} · Изменено записей в базе — {str}", {'value': project["label"], 'str': (str(len(delta)))}))
                 source, paths = self.incoming_source(folder, base, review, number, name, activity)
                 scopes[name] = paths
                 if paths:
@@ -627,7 +630,7 @@ class Update:
                 elif self.mode == "auto" and self.generations.get(name):
                     # Если полное сравнение не найдёт отличий, проект с этими суммами равен базе.
                     compared[name] = self.file_hashes(name, activity)
-                activity.step("Сравнение файлов · " + project["label"])
+                activity.step(tr("Сравнение файлов · {value}", {'value': project["label"]}))
                 review.compare(project, source, baseline=saved.get("files") if prior else None,
                                progress=activity.files, only=paths, database=True, stop=activity.control.stopped)
             if not review.rows and not alerts:
@@ -655,11 +658,11 @@ class Update:
     def after(self, folder, base, activity):
         with temporary_directory(prefix="bt-sync-") as temp:
             indexes = {}
-            state = self.inspect(folder, base, Path(temp), activity, "Чтение версий после загрузки", indexes, after=True)
+            state = self.inspect(folder, base, Path(temp), activity, tr("Чтение версий после загрузки"), indexes, after=True)
             for name in self.projects:
                 if state[name] == "missing" or (state[name] == "empty" and
                         (name in self.inputs or indexes[name] is not self.baselines[name].get("index"))):
-                    raise ValueError("Платформа не подтвердила обновление конфигурации")
+                    raise ValueError(tr("Платформа не подтвердила обновление конфигурации"))
                 if name in self.partial and name in self.load_indexes:
                     # Агент уже вернул индекс этой загрузки, новых запросов к базе нет.
                     self.partial[name].verify_added(indexes[name])
@@ -670,13 +673,13 @@ class Update:
                         # 提交前只有代次。若提交后读不到代次，用新索引确认根和所有独立模块。
                         current = indexes[name]
                         if not current.configuration or current.configuration[0].lower() != self.source_uuids[name]:
-                            raise ValueError("Платформа не подтвердила загрузку модулей. Повторите сравнение.")
+                            raise ValueError(tr("Платформа не подтвердила загрузку модулей. Повторите сравнение."))
                         self.partial[name].verify_added(current)
                 if name not in self.inputs:
                     previous = self.indexes[name]
                     expected = previous.version if previous is not None else self.baselines[name]["version"]
                     if expected != state[name]:
-                        raise ValueError("Во время загрузки изменился другой проект в базе. Повторите сравнение.")
+                        raise ValueError(tr("Во время загрузки изменился другой проект в базе. Повторите сравнение."))
             activity.control.commit()
             for name, files in (self.inputs | self.migrate).items():
                 self.record(name, indexes[name], files)

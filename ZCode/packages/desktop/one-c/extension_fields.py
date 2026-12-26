@@ -1,6 +1,7 @@
 """Read-only field tree for object attributes of a linked adopted form."""
 
 from collections import defaultdict
+from language import tr
 from xml.etree.ElementTree import ParseError
 
 from data_types import attribute_source
@@ -25,7 +26,7 @@ def standards(obj, owner):
         label = _STANDARD_NAMES.get(key, key)
         identifier = "".join(w[:1].upper() + w[1:] for w in label.split()).replace("ё", "е")
         rows.append(node(identifier, "StandardAttribute", standard=True, dataName=key, owner=owner,
-                         ref="standard-" + key, synonym=(localized(item, "Synonym") if item is not None else "") or label,
+                         ref="standard-" + key, synonym=(localized(item, "Synonym") if item is not None else "") or (tr(label) if key in _STANDARD_NAMES else key),
                          dataType=data_type(obj, key), length=props.findtext(key + "Length", ""),
                          required=item is not None and item.findtext("FillChecking") == "ShowError",
                          extensionOrigin="source", extensionChanged=False))

@@ -4,6 +4,7 @@ The names tell the owners, so the contents stay unread. Identifiers are never us
 snapshot. The others stay, also those of former database addresses and of older versions, whose names tell no owner.
 Without them an update may load an extension that was deleted from the base, or fill an emptied base, without a question."""
 
+from language import localized, tr
 import json
 import re
 import threading
@@ -28,7 +29,7 @@ class SnapshotCleanup:
         return self.folder / f"window-{number}.lock"
 
     def occupy(self, number):
-        lock = exclusive_lock(self.window(number), "Рабочая область открыта в другом окне")
+        lock = exclusive_lock(self.window(number), tr("Рабочая область открыта в другом окне"))
         try:
             lock.__enter__()
         except (OSError, ValueError):
@@ -46,7 +47,7 @@ class SnapshotCleanup:
         return self.lock is not None
 
     def start(self):
-        self.worker = threading.Thread(target=self.run, name="snapshot-cleanup", daemon=True)
+        self.worker = threading.Thread(target=localized(self.run), name="snapshot-cleanup", daemon=True)
         self.worker.start()
 
     def run(self):

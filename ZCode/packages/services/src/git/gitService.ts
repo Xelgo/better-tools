@@ -200,9 +200,10 @@ function getCommitMessageDiffQueries(
 export function createGitService(options?: {
   repo?: GitCliRepo;
   statusOutputBytes?: number;
+  tr?: (text: string) => string;
   commitMessageGenerator?: GitCommitMessageGenerator;
 }): IGitService {
-  const repo = options?.repo ?? createGitCliRepo({ statusOutputBytes: options?.statusOutputBytes });
+  const repo = options?.repo ?? createGitCliRepo({ statusOutputBytes: options?.statusOutputBytes, tr: options?.tr });
 
   return {
     async getRepositorySummary(params) {

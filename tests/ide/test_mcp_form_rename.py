@@ -1,6 +1,7 @@
 """Rename a group over MCP stdio in disposable projects and reopen from disk."""
 
 from contextlib import contextmanager
+import json
 import os
 from pathlib import Path
 import sys
@@ -12,7 +13,8 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from check_forms import project
-from check_metadata_scenarios import APP, MCP
+from check_metadata_scenarios import APP, MCP, reader
+from test_mcp_debug import TOOLS, ZOD
 from metadata import Dump, xml
 from projects import Workspace
 from storage import is_service_path, runtime
@@ -30,6 +32,31 @@ def files(root):
             if path.is_file() and not is_service_path(path.relative_to(root))}
 
 
+class ReaderClient(MCP):
+    """Use the CI tool registry with the real workspace reader when the desktop SDK is absent."""
+
+    def __init__(self, origin):
+        self.origin = origin
+        self.tools = self.invoke("get_server_status", {})["tools"]
+        self.project = self.call("list_projects")["projects"][0]["name"]
+
+    def invoke(self, name, args):
+        result = subprocess.run(
+            ["node", "--input-type=module", "-e", TOOLS, (APP / "mcpReader.mjs").as_uri(), self.origin,
+             "", json.dumps(dict(calls=[[name, args]], zod=ZOD.as_uri()))],
+            stdin=subprocess.DEVNULL, capture_output=True, encoding="utf8", timeout=40)
+        assert result.returncode == 0, result.stderr
+        answer, = json.loads(result.stdout)
+        return answer
+
+    def request(self, method, params, notify=False):
+        assert method == "tools/call" and not notify
+        answer = self.invoke(params["name"], params["arguments"])
+        if "error" in answer:
+            return dict(isError=True, content=[dict(type="text", text=answer["error"])])
+        return dict(structuredContent=answer)
+
+
 class McpRenameGroup(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(TemporaryDirectory())).resolve()
@@ -39,6 +66,10 @@ class McpRenameGroup(unittest.TestCase):
 
     @contextmanager
     def client(self, target):
+        if not (APP.parent / "node_modules/@modelcontextprotocol/server/package.json").is_file():
+            with reader(target) as origin:
+                yield ReaderClient(origin)
+            return
         with subprocess.Popen(["node", APP / "mcp.mjs", target], stdin=subprocess.PIPE,
                               stdout=subprocess.PIPE, encoding="utf8") as proc:
             try:

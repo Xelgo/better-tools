@@ -145,6 +145,19 @@ class ImportWindow(unittest.TestCase):
                 self.assertEqual("/Debug" in args, command == "debug")
                 self.assertEqual(saved["user"], "Тест")
 
+    def test_folder_error_in_english(self):
+        self.change(self.ws, op="detach", id="main")
+        self.enterContext(patch.dict(os.environ, ONEC_SYSTEM_LANGUAGE="en-US"))
+        page = self.page
+        page.goto(self.url)
+        page.locator("#projectAssistant").get_by_text("Import configuration and extensions").click()
+        expect(page.locator("#wsBaseFolder")).to_have_accessible_name("Select file infobase folder")
+        page.fill("#wsBase", str(self.root))
+        page.get_by_role("option", name="Select this folder").click()
+        expect(page.locator("#wsError")).to_have_text(
+            "No 1Cv8.1CD file in this folder. Select the file infobase folder.")
+        expect(page.locator("#wsApply")).to_be_disabled()
+
     def test_folder_without_base_and_pasted_path(self):
         page = self.page
         self.window("Серверная")

@@ -79,7 +79,7 @@ window.createBasePicker = (bases, onSelect, browse, post) => {
     const query = selected ? "" : (path || input.value.trim()).toLowerCase();
     list.replaceChildren();
     input.removeAttribute("aria-activedescendant");
-    if (path && !exact) option("Выбрать указанную папку", () => folder(path));
+    if (path && !exact) option(tr("Выбрать указанную папку"), () => folder(path));
     let index = 0;
     for (const entry of bases) {
       const text = caption(entry);
@@ -89,7 +89,7 @@ window.createBasePicker = (bases, onSelect, browse, post) => {
     }
     list.hidden = false;
     input.setAttribute("aria-expanded", "true");
-    if (!list.childElementCount) list.textContent = "База не найдена. Выберите папку файловой базы.";
+    if (!list.childElementCount) list.textContent = tr("База не найдена. Выберите папку файловой базы.");
     highlight(index);
   }
   list.onmousedown = (e) => e.preventDefault();

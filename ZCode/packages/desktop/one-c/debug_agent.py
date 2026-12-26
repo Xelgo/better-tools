@@ -8,6 +8,7 @@ from uuid import uuid4
 
 import breakpoints
 from debug_modules import PROPERTIES
+from language import render
 from projects import prefix
 
 START = ('Отладка не запущена, агент её не начинает. Попросите пользователя нажать F5 в окне Better Tools '
@@ -141,7 +142,7 @@ def state(workspace, session, known=(), targets=False):
                    number=target.get("number", ""), depth=len(stop["frames"]),
                    **place(workspace, session, stop["frames"], 0))
         if stop["error"]:
-            row["error"] = cut(stop["error"], BRIEF)
+            row["error"] = cut(render(stop["error"]), BRIEF)
         stops.append(row)
     result = dict(connected=True, application=session.application, stops=stops)
     if targets:
@@ -151,7 +152,7 @@ def state(workspace, session, known=(), targets=False):
                              for uid, t in list(found.items())[:ITEMS]]
         result["targetsTotal"] = len(found)
     if error:
-        result["error"] = cut(error, BRIEF)
+        result["error"] = cut(render(error), BRIEF)
     if breakpoints.overridden(workspace):
         result["breakpointsChanged"] = CHANGED
     if all(row["stopId"] in known for row in stops):

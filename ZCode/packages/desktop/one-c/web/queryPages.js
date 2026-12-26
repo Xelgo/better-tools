@@ -16,7 +16,7 @@ window.createQueryPages = (ctx, ui) => {
     const host = $("queryJoins");
     host.replaceChildren();
     if (ctx.draft.tables.length < 2)
-      host.append(empty("Для настройки связи добавьте вторую таблицу."));
+      host.append(empty(tr("Для настройки связи добавьте вторую таблицу.")));
     ctx.draft.tables.forEach((t, i) => {
       const row = el("div", "qline");
       row.append(el("span", "", t.name + " КАК " + t.alias));
@@ -35,7 +35,7 @@ window.createQueryPages = (ctx, ui) => {
             },
             scope,
           );
-        const condition = input(t.on, "Условие соединения", (v) => {
+        const condition = input(t.on, tr("Условие соединения"), (v) => {
           t.on = v;
           repaint();
         });
@@ -44,10 +44,10 @@ window.createQueryPages = (ctx, ui) => {
         const header = el("div", "qline");
         header.append(
           ...row.childNodes,
-          select(["Без связи", ...joinTypes], t.join || "Без связи", "Тип связи", (v) => {
+          select([tr.mark("Без связи"), ...joinTypes], t.join || "Без связи", tr("Тип связи"), (v) => {
             t.join = v === "Без связи" ? "" : v;
             paintJoins();
-          }),
+          }, tr),
           el("b", "", "ПО"),
           condition,
         );
@@ -62,7 +62,7 @@ window.createQueryPages = (ctx, ui) => {
               preview();
             },
             "x",
-            "Удалить связь",
+            tr("Удалить связь"),
           ),
         );
         row.className = "joinRow";
@@ -77,12 +77,12 @@ window.createQueryPages = (ctx, ui) => {
             .map((f) => table.alias + "." + f.name);
         const pair = el("div", "qline joinPair");
         const left = select(
-          ["Левое поле", ...previous.flatMap(names)],
-          "Левое поле",
-          "Левое поле",
+          [tr("Левое поле"), ...previous.flatMap(names)],
+          tr("Левое поле"),
+          tr("Левое поле"),
           () => {},
         );
-        const right = select(["Правое поле", ...names(t)], "Правое поле", "Правое поле", () => {});
+        const right = select([tr("Правое поле"), ...names(t)], tr("Правое поле"), tr("Правое поле"), () => {});
         const append = (term) => {
           if (!term || t.on === term) return;
           const wrap = (split(t.on, ["ИЛИ"])?.length || 0) > 1;
@@ -91,16 +91,16 @@ window.createQueryPages = (ctx, ui) => {
           condition.value = t.on;
           preview();
         };
-        const op = select(["=", "<>", ">", "<", ">=", "<="], "=", "Сравнение", () => {});
+        const op = select(["=", "<>", ">", "<", ">=", "<="], "=", tr("Сравнение"), () => {});
         pair.append(
           left,
           op,
           right,
           button(
-            "Добавить",
+            tr("Добавить"),
             () => {
               if (!left.selectedIndex || !right.selectedIndex)
-                return message("Выберите оба поля связи");
+                return message(tr("Выберите оба поля связи"));
               append(left.value + " " + op.value + " " + right.value);
             },
             "plus",
@@ -116,13 +116,13 @@ window.createQueryPages = (ctx, ui) => {
             paintJoins();
           });
         pair.append(
-          outer("Все слева", 0),
-          outer("Все справа", 2),
+          outer(tr("Все слева"), 0),
+          outer(tr("Все справа"), 2),
           button(
             "",
             () =>
               edit(
-                "Условие связи",
+                tr("Условие связи"),
                 { Выражение: t.on },
                 (v) => {
                   t.on = v;
@@ -131,13 +131,13 @@ window.createQueryPages = (ctx, ui) => {
                 scope,
               ),
             "pencil",
-            "Изменить условие",
+            tr("Изменить условие"),
           ),
         );
         const candidates = previous.flatMap((a) => joinCandidates(a, t));
         if (candidates.length) {
           const suggestions = el("div", "qline joinSuggestions");
-          suggestions.append(el("small", "", "По метаданным"));
+          suggestions.append(el("small", "", tr("По метаданным")));
           for (const term of candidates) suggestions.append(button(term, () => append(term)));
           row.append(suggestions);
         }
@@ -166,18 +166,18 @@ window.createQueryPages = (ctx, ui) => {
       row.append(
         el("span", "", f.expr),
         select(
-          ["Без группировки", "Группировать", ...aggregates],
+          [tr.mark("Без группировки"), tr.mark("Группировать"), ...aggregates],
           f.fn || (f.group ? "Группировать" : "Без группировки"),
-          "Группировка " + f.expr,
-          (v) => assign([f], v),
+          tr("Группировка {expr}", { expr: (f.expr) + "" }),
+          (v) => assign([f], v), tr,
         ),
       );
       row.title = f.expr;
       return row;
     }
     root.replaceChildren(box);
-    list.append(bar(el("b", "", "Поля")));
-    if (!ctx.draft.fields.length) list.append(empty("Сначала выберите поля."));
+    list.append(bar(el("b", "", tr("Поля"))));
+    if (!ctx.draft.fields.length) list.append(empty(tr("Сначала выберите поля.")));
     const available = ctx.draft.fields.filter((f) => !f.group && !f.fn);
     for (const f of available) {
       const row = groupRow(f);
@@ -197,7 +197,7 @@ window.createQueryPages = (ctx, ui) => {
         buttons = el("div", "qtransfer"),
         rows = el("div", "qlist");
       rows.append(
-        bar(el("b", "", kind === "СУММА" ? "Суммируемое поле · Функция" : "Поле группировки")),
+        bar(el("b", "", kind === "СУММА" ? tr("Суммируемое поле · Функция") : tr("Поле группировки"))),
       );
       for (const f of chosen) {
         const row = groupRow(f);
@@ -223,18 +223,18 @@ window.createQueryPages = (ctx, ui) => {
   function paintOrder() {
     const host = $("queryOrder");
     host.replaceChildren(
-      bar(check("Автоупорядочивание", ctx.stmt[0].auto, (v) => (ctx.stmt[0].auto = v))),
+      bar(check(tr("Автоупорядочивание"), ctx.stmt[0].auto, (v) => (ctx.stmt[0].auto = v))),
     );
-    if (!ctx.stmt[0].fields.length) host.append(empty("Сначала выберите поля."));
+    if (!ctx.stmt[0].fields.length) host.append(empty(tr("Сначала выберите поля.")));
     for (const item of ctx.stmt[0].sort) {
       const row = el("div", "qline");
       row.append(
         el("span", "", ref(item.field)),
         select(
-          ["По возрастанию", "По убыванию"],
+          [tr.mark("По возрастанию"), tr.mark("По убыванию")],
           item.desc ? "По убыванию" : "По возрастанию",
-          "Направление",
-          (v) => (item.desc = v === "По убыванию"),
+          tr("Направление"),
+          (v) => (item.desc = v === "По убыванию"), tr,
         ),
         moveButtons(
           ctx.stmt[0].sort,
@@ -264,7 +264,7 @@ window.createQueryPages = (ctx, ui) => {
     }
   }
 
-  const title = (s, i) => s[0].temp || "Запрос " + (i + 1);
+  const title = (s, i) => s[0].temp || tr("Запрос {i}", { i: (i + 1) + "" });
   function fieldNames(tables = ctx.draft.tables) {
     return tables.flatMap((t) =>
       (t.fields || []).filter((f) => !f.sub && !f.virtual).map((f) => t.alias + "." + f.name),
@@ -273,12 +273,12 @@ window.createQueryPages = (ctx, ui) => {
   function paintExtra() {
     const root = $("queryModes"),
       q = ctx.stmt[0];
-    root.replaceChildren(el("legend", "", "Тип запроса"));
+    root.replaceChildren(el("legend", "", tr("Тип запроса")));
     [
-      "Выборка данных",
-      "Создание временной таблицы",
-      "Добавление во временную таблицу",
-      "Уничтожение временной таблицы",
+      tr("Выборка данных"),
+      tr("Создание временной таблицы"),
+      tr("Добавление во временную таблицу"),
+      tr("Уничтожение временной таблицы"),
     ].forEach((name, i) => {
       const v = ["", "ПОМЕСТИТЬ", "ДОБАВИТЬ", "УНИЧТОЖИТЬ"][i],
         l = el("label"),
@@ -298,7 +298,7 @@ window.createQueryPages = (ctx, ui) => {
     });
     if (q.mode)
       root.append(
-        input(q.temp, "Имя временной таблицы", (v) => {
+        input(q.temp, tr("Имя временной таблицы"), (v) => {
           q.temp = v;
           paintRail();
         }),
@@ -311,7 +311,7 @@ window.createQueryPages = (ctx, ui) => {
     const host = $("queryLocks");
     host.replaceChildren(
       bar(
-        check("Блокировать получаемые данные для последующего изменения", ctx.draft.lock, (v) => {
+        check(tr("Блокировать получаемые данные для последующего изменения"), ctx.draft.lock, (v) => {
           ctx.draft.lock = v;
           paintExtra();
         }),
@@ -324,7 +324,7 @@ window.createQueryPages = (ctx, ui) => {
         ctx.draft.locks,
         (x) => x,
         paintExtra,
-        "Таблицы для изменения",
+        tr("Таблицы для изменения"),
       );
   }
   function paintRail() {
@@ -334,7 +334,7 @@ window.createQueryPages = (ctx, ui) => {
         "queryBranches",
         ctx.stmt,
         ctx.draft,
-        (_, i) => "Запрос " + (i + 1),
+        (_, i) => tr("Запрос {i}", { i: (i + 1) + "" }),
         (q) => activate(ctx.stmt, q, ctx.page),
       ],
     ]) {
@@ -351,9 +351,9 @@ window.createQueryPages = (ctx, ui) => {
   }
   function listPanel(host, list, current, caption, add, duplicate, choose, options) {
     const panel = el("div", "qcol qpanel");
-    const plus = button("Добавить", () => choose(add(), true), "plus");
+    const plus = button(tr("Добавить"), () => choose(add(), true), "plus");
     if (host.id === "queryBatch") plus.id = "queryBatchAdd";
-    const clone = button("", () => choose(duplicate(current), true), "copy", "Скопировать");
+    const clone = button("", () => choose(duplicate(current), true), "copy", tr("Скопировать"));
     const moves = moveButtons(
       list,
       current,
@@ -419,7 +419,7 @@ window.createQueryPages = (ctx, ui) => {
       host,
       ctx.stmt,
       ctx.draft,
-      (_, i) => "Запрос " + (i + 1),
+      (_, i) => tr("Запрос {i}", { i: (i + 1) + "" }),
       () => ({
         ...blank(),
         fields: ctx.stmt[0].fields.map(() => ({ expr: "NULL", fn: "", alias: "", group: false })),
@@ -462,7 +462,7 @@ window.createQueryPages = (ctx, ui) => {
         if (add) preview();
       },
       (q, i) => {
-        const c = check("Без дублей", !q.unionAll, (v) => (q.unionAll = !v));
+        const c = check(tr("Без дублей"), !q.unionAll, (v) => (q.unionAll = !v));
         c.firstChild.disabled = i === ctx.stmt.length - 1;
         return c;
       },
@@ -470,18 +470,18 @@ window.createQueryPages = (ctx, ui) => {
     const table = el("table"),
       head = table.createTHead().insertRow(),
       body = table.createTBody();
-    for (const name of ["Имя поля", ...ctx.stmt.map((q, i) => "Запрос " + (i + 1)), "Порядок"])
+    for (const name of [tr("Имя поля"), ...ctx.stmt.map((q, i) => tr("Запрос {i}", { i: (i + 1) + "" })), tr("Порядок")])
       head.append(el("th", "", name));
     const first = ctx.stmt[0];
     first.fields.forEach((f, i) => {
       const row = body.insertRow();
-      row.insertCell().append(input(f.alias, "Псевдоним", (v) => (f.alias = v)));
+      row.insertCell().append(input(f.alias, tr("Псевдоним"), (v) => (f.alias = v)));
       for (const q of ctx.stmt) {
         const x = q.fields[i];
         if (x)
           row.insertCell().append(
             ui.hints.bind(
-              input(x.expr, "Выражение", (v) => (x.expr = v)),
+              input(x.expr, tr("Выражение"), (v) => (x.expr = v)),
               "field",
               { tables: q.tables },
             ),
@@ -523,7 +523,7 @@ window.createQueryPages = (ctx, ui) => {
       host,
       q.indexes,
       idx,
-      (_, i) => "Индекс " + (i + 1),
+      (_, i) => tr("Индекс {i}", { i: (i + 1) + "" }),
       () => ({ fields: [], unique: false }),
       (x) => ({ ...x, fields: [...x.fields] }),
       (x, add) => {
@@ -532,20 +532,20 @@ window.createQueryPages = (ctx, ui) => {
         paintIndex();
         if (add) preview();
       },
-      (x) => check("Уникально", x.unique, (v) => (x.unique = v)),
+      (x) => check(tr("Уникально"), x.unique, (v) => (x.unique = v)),
     );
-    transfer(host, q.fields, idx.fields, output, paintIndex, "Поля индекса");
+    transfer(host, q.fields, idx.fields, output, paintIndex, tr("Поля индекса"));
   }
   function paintReport() {
     const host = $("queryReport"),
       tabs = bar();
     host.replaceChildren(tabs);
     for (const [key, name] of [
-      ["tables", "Таблицы"],
-      ["ВЫБРАТЬ", "Поля"],
-      ["ГДЕ", "Условия"],
-      ["УПОРЯДОЧИТЬ ПО", "Порядок"],
-      ["ИТОГИ ПО", "Итоги"],
+      ["tables", tr("Таблицы")],
+      ["ВЫБРАТЬ", tr("Поля")],
+      ["ГДЕ", tr("Условия")],
+      ["УПОРЯДОЧИТЬ ПО", tr("Порядок")],
+      ["ИТОГИ ПО", tr("Итоги")],
     ]) {
       const b = button(name, () => {
         report = key;
@@ -555,7 +555,7 @@ window.createQueryPages = (ctx, ui) => {
       tabs.append(b);
     }
     if (report === "tables") {
-      host.append(empty("Отметьте необязательные соединения построителя."));
+      host.append(empty(tr("Отметьте необязательные соединения построителя.")));
       for (const t of ctx.draft.tables.slice(1).filter((t) => t.join))
         host.append(bar(check(t.alias, t.optional, (v) => (t.optional = v))));
       return;
@@ -565,10 +565,10 @@ window.createQueryPages = (ctx, ui) => {
     const names = report === "ГДЕ" ? fieldNames() : owner.fields.map(output);
     const open = (i = -1) =>
       edit(
-        "Выражение построителя",
+        tr("Выражение построителя"),
         { Выражение: selected[i] || "" },
         (v) => {
-          if (!v) return "Нужно выражение";
+          if (!v) return tr("Нужно выражение");
           selected[i < 0 ? selected.length : i] = v;
         },
         names,
@@ -576,7 +576,7 @@ window.createQueryPages = (ctx, ui) => {
       );
     tabs.append(
       el("div", "fill"),
-      button("Выражение", () => open(), "plus"),
+      button(tr("Выражение"), () => open(), "plus"),
     );
     transfer(
       host,
@@ -584,7 +584,7 @@ window.createQueryPages = (ctx, ui) => {
       selected,
       (x) => x,
       paintReport,
-      "Построитель · " + report,
+      tr("Построитель · {report}", { report: (report) + "" }),
       (x) => {
         const i = selected.indexOf(x);
         const parts = split(x, ["КАК"]);
@@ -600,12 +600,12 @@ window.createQueryPages = (ctx, ui) => {
           children = v;
           update();
         });
-        toggle.firstChild.title = "Включить дочерние поля";
+        toggle.firstChild.title = tr("Включить дочерние поля");
         toggle.firstChild.setAttribute("aria-label", toggle.firstChild.title);
         row.append(
           button(name, () => open(i)),
           toggle,
-          input(alias, "Псевдоним", (v) => {
+          input(alias, tr("Псевдоним"), (v) => {
             alias = v;
             update();
           }),
@@ -625,11 +625,11 @@ window.createQueryPages = (ctx, ui) => {
     };
     const names = ctx.stmt[0].fields.map(output);
     ui.hints.bind(text, "totals", { tables: [], outputs: names });
-    const fields = select(names, names[0], "Поле итога", () => {});
-    const fn = select(aggregates, "СУММА", "Функция итога", () => {});
+    const fields = select(names, names[0], tr("Поле итога"), () => {});
+    const fn = select(aggregates, "СУММА", tr("Функция итога"), () => {});
     function add(mode) {
       const parts = split(text.value, ["ПО"]);
-      if (!parts) return message("Проверьте итоги");
+      if (!parts) return message(tr("Проверьте итоги"));
       const a = parts[0][1],
         b = parts[1]?.[1];
       const term = mode === "all" ? "ОБЩИЕ" : fields.value;
@@ -643,10 +643,10 @@ window.createQueryPages = (ctx, ui) => {
       bar(
         fields,
         fn,
-        button("Добавить итог", () => add("sum")),
-        button("По полю", () => add("field")),
-        button("Общие", () => add("all")),
-        button("Очистить", () => {
+        button(tr("Добавить итог"), () => add("sum")),
+        button(tr("По полю"), () => add("field")),
+        button(tr("Общие"), () => add("all")),
+        button(tr("Очистить"), () => {
           text.value = "";
           text.oninput();
         }),
@@ -666,7 +666,7 @@ window.createQueryPages = (ctx, ui) => {
     operands();
     paintCriteria();
     const host = $("queryWhereFields");
-    host.replaceChildren(bar("Поля"));
+    host.replaceChildren(bar(tr("Поля")));
     for (const t of ctx.draft.tables) {
       const d = el("details", "qlist"),
         s = el("summary", "", t.alias);
@@ -687,7 +687,7 @@ window.createQueryPages = (ctx, ui) => {
     const host = $("queryGroups");
     host.prepend(
       bar(
-        check("Использовать несколько группировок", ctx.draft.sets.length, (v) => {
+        check(tr("Использовать несколько группировок"), ctx.draft.sets.length, (v) => {
           ctx.draft.sets = v ? [ctx.draft.fields.filter((f) => f.group && !f.fn)] : [];
           groups();
         }),
@@ -699,7 +699,7 @@ window.createQueryPages = (ctx, ui) => {
       preview();
     };
     ctx.draft.sets.forEach((set, i) => {
-      const row = bar("Группа " + (i + 1));
+      const row = bar(tr("Группа {i}", { i: (i + 1) + "" }));
       for (const f of ctx.draft.fields.filter((f) => !f.fn))
         row.append(
           check(output(f), set.includes(f), (v) => {
@@ -715,7 +715,7 @@ window.createQueryPages = (ctx, ui) => {
             redraw();
           },
           "x",
-          "Удалить группу",
+          tr("Удалить группу"),
         ),
       );
       host.append(row);
@@ -723,7 +723,7 @@ window.createQueryPages = (ctx, ui) => {
     host.append(
       bar(
         button(
-          "Группировка",
+          tr("Группировка"),
           () => {
             ctx.draft.sets.push([]);
             redraw();
