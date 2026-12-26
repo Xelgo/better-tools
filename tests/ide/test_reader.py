@@ -339,10 +339,10 @@ class Reader(unittest.TestCase):
         tree = self.api("tree")
         self.assertEqual(tree["count"], 4)
         self.assertEqual(
-            [x["type"] for x in tree["children"]], ["General", "Catalog", "Document"]
+            [x["type"] for x in tree["children"] if x["children"]], ["General", "Catalog", "Document"]
         )
         self.assertEqual(
-            [x["type"] for x in tree["children"][0]["children"]],
+            [x["type"] for x in tree["children"][0]["children"] if x["children"]],
             ["CommonModule", "FilterCriterion"],
         )
 

@@ -14,7 +14,7 @@ import templates
 from metadata_defaults import DESCRIPTORS
 from storage import is_service_path
 from form_resources import picture_folder, picture_path, safe_file
-from object_kinds import GENERAL, LABELS, object_path, plural, tree_order
+from object_kinds import CONFIGURATION_GROUPS, GENERAL, LABELS, object_path, plural, tree_order
 from data_types import ENUM_NAMES, FORM_NAMES, attribute_source
 
 
@@ -537,7 +537,7 @@ class Dump:
         cfg=xml(self.path('Configuration.xml')).find('Configuration')
         if cfg is None: raise ValueError('В Configuration.xml отсутствует Configuration')
         props=cfg.find('Properties')
-        groups=defaultdict(list)
+        groups=defaultdict(list, {kind: [] for kind in CONFIGURATION_GROUPS})
         extension = props.find("ConfigurationExtensionPurpose") is not None
         for item in cfg.findall('ChildObjects/*'):
             name=(item.text or '').strip()

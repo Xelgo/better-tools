@@ -86,6 +86,7 @@ _NESTED = {
 }
 
 GENERAL = frozenset(_COMMON)
+CONFIGURATION_GROUPS = (*_COMMON, *_SECTIONS)
 LABELS = {**_COMMON, **_SECTIONS, **_NESTED}
 _TREE_ORDER = {kind: index for index, kind in enumerate(LABELS)}
 
