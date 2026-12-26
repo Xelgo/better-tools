@@ -15,8 +15,8 @@ class McpProperties(McpArea):
         write(self.root, "Documents/Заказ.xml", descriptor("Document", "Заказ", children, props))
         self.attach("configuration", self.root)
 
-    def details(self, full=False):
-        item, = self.ask("get_metadata_details", "Учёт", objectFqns=["Document.Заказ"], full=full)["objects"]
+    def details(self, full=False, fqn="Document.Заказ"):
+        item, = self.ask("get_metadata_details", "Учёт", objectFqns=[fqn], full=full)["objects"]
         return item["properties"]
 
     def test_long_references(self):
@@ -27,6 +27,24 @@ class McpProperties(McpArea):
             self.assertEqual(self.details()["RegisterRecords"], names)
         field = next(p for p in self.details(full=True) if p["key"] == "RegisterRecords")
         self.assertTrue(field["value"].endswith(" … (9)"))
+
+    def test_owners(self):
+        self.root = self.folder / "Учёт"
+        names = [f"Catalog.Владелец{i}" for i in range(40)]
+        items = "".join(f"<xr:Item>{name}</xr:Item>" for name in names)
+        write(self.root, "Configuration.xml", descriptor("Configuration", "Учёт", "<Catalog>Товары</Catalog>"))
+        write(self.root, "Catalogs/Товары.xml", descriptor("Catalog", "Товары", properties=f"<Owners>{items}</Owners>"))
+        self.attach("configuration", self.root)
+        self.assertEqual(self.details(fqn="Catalog.Товары")["Owners"], names)
+        owners = next(p for p in self.details(True, "Catalog.Товары") if p["key"] == "Owners")
+        self.assertEqual([item["name"] for item in owners["items"]], names)
+
+    def test_empty_references(self):
+        self.document("<RegisterRecords/><BasedOn/><InputByString/>")
+        props = self.details()
+        for key in ("RegisterRecords", "BasedOn", "InputByString"):
+            with self.subTest(key):
+                self.assertEqual(props[key], [])
 
     def test_synonym(self):
         self.document("<Synonym>" + translation("en", "Order") + translation("ru", "Заказ") + "</Synonym>")
@@ -50,7 +68,9 @@ class McpProperties(McpArea):
         controls = "".join(f'<LabelDecoration name="Текст{i}" id="{i}"><Title>'
                            + translation("en", f"Label {i}") + (translation("ru", "Подпись") if i < 3 else "")
                            + "</Title></LabelDecoration>" for i in (1, 2, 3))
-        write(self.root, path + "/Ext/Form.xml", f'<Form xmlns:v8="v8"><ChildItems>{controls}</ChildItems></Form>')
+        title = translation("en", "Order") + translation("ru", "Заказ")
+        write(self.root, path + "/Ext/Form.xml",
+              f'<Form xmlns:v8="v8"><Title>{title}</Title><ChildItems>{controls}</ChildItems></Form>')
         return path
 
     def test_form_translations(self):
@@ -62,7 +82,7 @@ class McpProperties(McpArea):
         changes = [dict(name="Title", value="Цена", language="ru")]
         before = self.text(self.root, path)
         reply = self.ask("form_element_properties", "Учёт", **args, refs=refs, changes=changes)
-        self.assertIn("Недоступное общее свойство Title", reply.get("error", ""))
+        self.assertIn("У свойства Title нет русского перевода, общего для всех элементов", reply.get("error", ""))
         self.assertEqual(self.text(self.root, path), before)
         args["refs"] = refs[:2]
         props = self.ask("form_element_properties", "Учёт", **args)["properties"]
@@ -71,6 +91,24 @@ class McpProperties(McpArea):
                              [(None, "Подпись", False), ("en", None, True)])
         self.ask("form_element_properties", "Учёт", **args, changes=changes)
         self.assertEqual(self.text(self.root, path), before.replace("Подпись", "Цена"))
+
+    def test_palette_form_title(self):
+        path = self.form()
+        layout = path + "/Ext/Form.xml"
+        before = self.text(self.root, layout)
+        with self.page() as page:
+            page.evaluate("path => window.openReference(path)", path + ".xml")
+            page.locator('#outline [data-ref="0"]').click()
+            if not page.locator("#palette").is_visible():
+                page.dispatch_event("#panelToggle", "click")
+            titles = page.locator('#palette [data-key="Title"] textarea')
+            expect(titles).to_have_count(2)
+            expect(titles.first).to_have_value("Заказ")
+            expect(titles.last).to_have_value("Order")
+            titles.first.fill("Заявка")
+            page.click("#save")
+            page.wait_for_function("!active.dirty && !active.saving")
+            self.assertEqual(self.text(self.root, layout), before.replace("Заказ", "Заявка"))
 
     def test_palette_translations(self):
         path = self.form()
