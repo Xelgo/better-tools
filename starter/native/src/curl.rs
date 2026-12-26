@@ -29,7 +29,7 @@ pub fn find() -> Option<PathBuf> {
 pub struct SignIn;
 impl fmt::Display for SignIn {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        f.write_str(t!("Прокси требует вход. Проверьте логин и пароль в настройках прокси."))
+        f.write_str(tr!("Прокси требует вход. Проверьте логин и пароль в настройках прокси."))
     }
 }
 impl std::error::Error for SignIn {}
@@ -38,9 +38,9 @@ impl std::error::Error for SignIn {}
 /// An empty value means a switch.
 fn run(options: &[(&str, &str)]) -> Result<Child> {
     let program = find().context(if cfg!(target_os = "linux") {
-        t!("Не найдена программа curl. Выполните в терминале: sudo apt install curl")
+        tr!("Не найдена программа curl. Выполните в терминале: sudo apt install curl")
     } else {
-        t!("Не найдена программа curl. Установите её и повторите попытку.")
+        tr!("Не найдена программа curl. Установите её и повторите попытку.")
     })?;
     let mut config = String::new();
     for (name, value) in options {
@@ -174,13 +174,13 @@ pub fn open(url: &str, accept: &str, timeout: &str, route: &Route) -> Result<Rep
     if has("ntlm") && !has("digest") && !has("basic") {
         ensure!(
             has_ntlm(),
-            t!("Прокси не принял вход. Способ NTLM программа curl на этом компьютере не поддерживает.")
+            tr!("Прокси не принял вход. Способ NTLM программа curl на этом компьютере не поддерживает.")
         );
         // In an address such letters are written as %D0.
         let mut codes = route.address.split('%').skip(1);
         ensure!(
             route.login.is_ascii() && !codes.any(|s| s.starts_with(|c: char| "89abcdefABCDEF".contains(c))),
-            t!("Прокси не принял логин и пароль. Для входа NTLM в них допустимы только латинские буквы, цифры и знаки.")
+            tr!("Прокси не принял логин и пароль. Для входа NTLM в них допустимы только латинские буквы, цифры и знаки.")
         );
     }
     Err(denied)
@@ -307,16 +307,16 @@ pub fn failure(code: i32, errors: &str, direct: bool) -> Error {
     let lower = errors.to_lowercase();
     let denied = lower.contains("rejected") || lower.contains("authentication");
     anyhow!(match code {
-        1 => t!("GitHub вернул небезопасную ссылку для скачивания."),
-        60 => t!("Не удалось проверить сертификат GitHub. Возможно, прокси подменяет его своим."),
-        28 if direct => t!("GitHub не ответил вовремя. Повторите попытку."),
+        1 => tr!("GitHub вернул небезопасную ссылку для скачивания."),
+        60 => tr!("Не удалось проверить сертификат GitHub. Возможно, прокси подменяет его своим."),
+        28 if direct => tr!("GitHub не ответил вовремя. Повторите попытку."),
         _ if direct =>
-            t!("GitHub недоступен. Проверьте сеть, укажите прокси или выберите \"Из папки…\"."),
+            tr!("GitHub недоступен. Проверьте сеть, укажите прокси или выберите \"Из папки…\"."),
         _ if refused == Some("407") || matches!(code, 7 | 97) && denied => return SignIn.into(),
-        5 => t!("Прокси недоступен. Проверьте адрес и порт."),
-        7 if !answered => t!("Прокси недоступен. Проверьте адрес и порт."),
-        28 => t!("Прокси не ответил вовремя. Проверьте адрес и порт или повторите попытку."),
-        _ => return anyhow!(t!("GitHub недоступен через прокси (curl {code}).", code = code)),
+        5 => tr!("Прокси недоступен. Проверьте адрес и порт."),
+        7 if !answered => tr!("Прокси недоступен. Проверьте адрес и порт."),
+        28 => tr!("Прокси не ответил вовремя. Проверьте адрес и порт или повторите попытку."),
+        _ => return anyhow!(tr!("GitHub недоступен через прокси (curl {code}).", { code: code })),
     })
 }
 

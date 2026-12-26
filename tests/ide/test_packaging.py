@@ -206,11 +206,11 @@ class Bundle(Folder):
             self.assertTrue((helper / "Contents/MacOS" / helper.stem).is_file())
 
     def test_mac_application_menu(self):
-        menu = (BASE / "packaging/ide.mjs").read_text("utf8").split('label: t("Файл")')[0]
+        menu = (BASE / "packaging/ide.mjs").read_text("utf8").split('label: tr("Файл")')[0]
         for role, label in (("about", "О программе"), ("hide", "Скрыть"), ("quit", "Завершить")):
-            self.assertIn(f'label: t("{label} {{name}}", {{ name }}), role: "{role}"', menu)
+            self.assertIn(f'label: tr("{label} {{name}}", {{ name }}), role: "{role}"', menu)
         for role in ("services", "hideOthers", "unhide"):
-            self.assertRegex(menu, rf'label: t\("[А-Я][^"]+"\), role: "{role}"')
+            self.assertRegex(menu, rf'label: tr\("[А-Я][^"]+"\), role: "{role}"')
 
     def test_icon(self):
         data = macos.icns()

@@ -20,7 +20,7 @@ pub static CANCELLED: AtomicBool = AtomicBool::new(false);
 pub struct Cancelled;
 impl fmt::Display for Cancelled {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        f.write_str(t!("Установка отменена."))
+        f.write_str(tr!("Установка отменена."))
     }
 }
 impl std::error::Error for Cancelled {}
@@ -63,7 +63,7 @@ fn next<T>(source: &Receiver<T>) -> Result<T> {
         match source.recv_timeout(Duration::from_millis(50)) {
             Ok(value) => return Ok(value),
             Err(RecvTimeoutError::Timeout) => (),
-            Err(_) => bail!(t!("Скачивание прервалось. Повторите попытку.")),
+            Err(_) => bail!(tr!("Скачивание прервалось. Повторите попытку.")),
         }
     }
 }
@@ -108,7 +108,7 @@ pub fn receive(
             break;
         }
         let write = target.write_all(&part);
-        write.context(t!("Не удалось записать скачанный файл"))?;
+        write.context(tr!("Не удалось записать скачанный файл"))?;
         done += part.len() as u64;
         if pace.due() {
             report(progress(step, done, total));

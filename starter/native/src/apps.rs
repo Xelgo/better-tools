@@ -58,7 +58,7 @@ pub fn main(kind: &str) -> &str {
 fn location(parent: &Path, kind: &str, version: &str) -> Result<PathBuf> {
     ensure!(
         matches!(kind, "ide" | "starter") && parse(version).is_some(),
-        t!("Неизвестная версия.")
+        tr!("Неизвестная версия.")
     );
     let root = parent.join(format!("better-tools-{kind}-{version}"));
     Ok(root.components().collect())
@@ -116,11 +116,11 @@ fn load(home: &Path) -> Result<Value> {
             let directory = home.join("IDE");
             return Ok(json!({"directory":directory.to_string_lossy(),"ide":{}}));
         }
-        result => result.with_context(|| t!("Не удалось прочитать \"{path}\"", path = file.display()))?,
+        result => result.with_context(|| tr!("Не удалось прочитать \"{path}\"", { path: file.display() }))?,
     };
     read(&bytes)
         .filter(|state| state["directory"].is_string() && state["ide"].is_object())
-        .with_context(|| t!("Повреждён список установленных версий.\n{path}", path = file.display()))
+        .with_context(|| tr!("Повреждён список установленных версий.\n{path}", { path: file.display() }))
 }
 
 fn save(home: &Path, state: &Value) -> Result<()> {
@@ -130,13 +130,13 @@ fn save(home: &Path, state: &Value) -> Result<()> {
 /// The old file stays whole until the new one takes its place.
 pub fn write(file: &Path, data: &Value) -> Result<()> {
     let write = || -> Result<()> {
-        let mut temp = tempfile::NamedTempFile::new_in(file.parent().context(t!("Нет папки"))?)?;
+        let mut temp = tempfile::NamedTempFile::new_in(file.parent().context(tr!("Нет папки"))?)?;
         serde_json::to_writer_pretty(&mut temp, data)?;
         temp.as_file().sync_all()?;
         temp.persist(file).map_err(|e| e.error)?;
         Ok(())
     };
-    write().with_context(|| t!("Не удалось сохранить \"{path}\"", path = file.display()))
+    write().with_context(|| tr!("Не удалось сохранить \"{path}\"", { path: file.display() }))
 }
 
 /// The record goes first. Without its folder it does no harm, but a folder without a record blocks the path.
@@ -155,7 +155,7 @@ fn record(
 fn snapshot(home: &Path, state: &Value) -> Result<Value> {
     let mut ide = Map::new();
     for (version, parent) in state["ide"].as_object().into_iter().flatten() {
-        let parent = parent.as_str().context(t!("Неверная папка IDE."))?;
+        let parent = parent.as_str().context(tr!("Неверная папка IDE."))?;
         if let Some(root) = installed(Path::new(parent), "ide", version)? {
             let exe = root.join(executable("ide"));
             ide.insert(version.clone(), json!(exe.to_string_lossy()));
@@ -181,8 +181,8 @@ pub fn directory(home: &Path, folder: &Path) -> Result<Value> {
     let folder = fs::canonicalize(folder)
         .ok()
         .filter(|p| p.is_dir())
-        .context(t!("Выберите папку для IDE."))?;
-    state["directory"] = json!(short(&folder).to_str().context(t!("Некорректный путь"))?);
+        .context(tr!("Выберите папку для IDE."))?;
+    state["directory"] = json!(short(&folder).to_str().context(tr!("Некорректный путь"))?);
     save(home, &state)?;
     snapshot(home, &state)
 }
@@ -254,7 +254,7 @@ fn packages(source: &Source) -> Result<Vec<(Value, PathBuf)>> {
             }
         }
         Source::Folder(folder) => {
-            let failed = || t!("Не удалось прочитать \"{path}\"", path = folder.display());
+            let failed = || tr!("Не удалось прочитать \"{path}\"", { path: folder.display() });
             for item in fs::read_dir(folder).with_context(failed)? {
                 let file = item.with_context(failed)?.path();
                 let checksum = file.with_extension("zip.sha256");
@@ -263,7 +263,7 @@ fn packages(source: &Source) -> Result<Vec<(Value, PathBuf)>> {
                     continue;
                 }
                 let text = fs::read_to_string(&checksum)
-                    .with_context(|| t!("Не удалось прочитать \"{path}\"", path = checksum.display()))?;
+                    .with_context(|| tr!("Не удалось прочитать \"{path}\"", { path: checksum.display() }))?;
                 let digest = text.split_whitespace().next().unwrap_or("");
                 if let Some(item) = package(name, digest) {
                     found.push((item, file));
@@ -303,7 +303,7 @@ fn checked_copy(
     stage: (&str, u64),
     report: &dyn Fn(Value),
 ) -> Result<File> {
-    let write = || t!("Не удалось записать \"{path}\"", path = target.display());
+    let write = || tr!("Не удалось записать \"{path}\"", { path: target.display() });
     let mut options = File::options();
     let copy = options
         .read(true)
@@ -315,7 +315,7 @@ fn checked_copy(
     receive(source, failed, &mut both, stage, report)?;
     ensure!(
         format!("{:x}", both.1.finalize()) == digest,
-        t!("Контрольная сумма пакета не совпала.")
+        tr!("Контрольная сумма пакета не совпала.")
     );
     Ok(copy)
 }
@@ -367,7 +367,7 @@ fn clean(parent: &Path) {
 fn temporary(parent: &Path, prefix: &str) -> Result<PathBuf> {
     clean(parent);
     let temp = tempfile::Builder::new().prefix(prefix).tempdir_in(parent);
-    let temp = temp.with_context(|| t!("Не удалось создать временную папку в \"{path}\"", path = parent.display()))?;
+    let temp = temp.with_context(|| tr!("Не удалось создать временную папку в \"{path}\"", { path: parent.display() }))?;
     Ok(temp.keep())
 }
 
@@ -397,60 +397,60 @@ pub fn install(
     let known = known.find(|p| cfg!(not(windows)) || p.symlink_metadata().is_ok());
     ensure!(
         dest.symlink_metadata().is_err() && known.is_some_and(plain),
-        t!("Выберите другую папку для установки. Путь занят или изменился.\n{path}", path = dest.display())
+        tr!("Выберите другую папку для установки. Путь занят или изменился.\n{path}", { path: dest.display() })
     );
     if let Some(folder) = old["ide"][version].as_str().filter(|_| kind == "ide") {
         ensure!(
             Path::new(folder) == parent || reachable(Path::new(folder)),
-            t!("Эта версия IDE уже установлена в папку, которая сейчас недоступна.\n{folder}\nПодключите диск с этой папкой. Если папки больше нет, создайте её пустой и повторите установку.", folder = folder)
+            tr!("Эта версия IDE уже установлена в папку, которая сейчас недоступна.\n{folder}\nПодключите диск с этой папкой. Если папки больше нет, создайте её пустой и повторите установку.", { folder: folder })
         );
     }
     if let Source::GitHub(_) = source {
-        report(progress(t!("Соединяемся с GitHub…"), 0, 0));
+        report(progress(tr!("Соединяемся с GitHub…"), 0, 0));
     }
     let place = source.clone();
     let (_, file) = aside(move || packages(&place))??
         .into_iter()
         .find(|(p, _)| p["kind"] == kind && p["version"] == version && p["digest"] == digest)
-        .context(t!("Каталог выпусков изменился. Обновите список."))?;
+        .context(tr!("Каталог выпусков изменился. Обновите список."))?;
     if kind == "ide" {
         state["ide"][version] = state["directory"].clone();
     } else {
         state["starter"] = json!(version);
     }
-    fs::create_dir_all(&parent).with_context(|| t!("Не удалось создать папку \"{path}\"", path = parent.display()))?;
+    fs::create_dir_all(&parent).with_context(|| tr!("Не удалось создать папку \"{path}\"", { path: parent.display() }))?;
     let temp = temporary(&parent, ".install-")?;
     let stage = temp.join("app");
     let copy = temp.join(ARCHIVE);
     let name = if kind == "ide" {
         "IDE"
     } else {
-        t!("стартер")
+        tr!("стартер")
     };
     let archive = || match source {
         Source::Folder(_) => {
-            let failed = |e: io::Error| Error::from(e).context(t!("Не удалось прочитать \"{path}\"", path = file.display()));
+            let failed = |e: io::Error| Error::from(e).context(tr!("Не удалось прочитать \"{path}\"", { path: file.display() }));
             let archive = File::open(&file).map_err(failed)?;
-            let stage = t!("Копируем {name} {version}…", name = name, version = version);
+            let stage = tr!("Копируем {name} {version}…", { name: name, version: version });
             let stage = (stage.as_str(), archive.metadata().map_err(failed)?.len());
             checked_copy(archive, failed, &copy, digest, stage, report)
         }
         Source::GitHub(route) => {
             let (id, route) = (file.to_string_lossy().parse()?, route.clone());
             let reply = aside(move || github::download(&route, id))??;
-            let stage = t!("Скачиваем {name} {version}…", name = name, version = version);
+            let stage = tr!("Скачиваем {name} {version}…", { name: name, version: version });
             let stage = (stage.as_str(), reply.total);
             checked_copy(reply, Error::from, &copy, digest, stage, report)
         }
     };
     let result = archive().and_then(|archive| {
-        fs::create_dir(&stage).with_context(|| t!("Не удалось создать папку \"{path}\"", path = stage.display()))?;
+        fs::create_dir(&stage).with_context(|| tr!("Не удалось создать папку \"{path}\"", { path: stage.display() }))?;
         package::unpack(archive, &stage, kind, version, report)?;
         check()?;
-        report(last_stage(t!("Завершаем установку…")));
+        report(last_stage(tr!("Завершаем установку…")));
         record(home, &old, &state, || {
             fs::rename(&stage, &dest)
-                .with_context(|| t!("Не удалось переместить программу в \"{path}\"", path = dest.display()))
+                .with_context(|| tr!("Не удалось переместить программу в \"{path}\"", { path: dest.display() }))
         })
     });
     let _ = discard(&temp);
@@ -471,9 +471,9 @@ fn occupied(error: &io::Error) -> bool {
 
 fn busy(error: io::Error, root: &Path) -> Error {
     if occupied(&error) {
-        return anyhow!(t!("Закройте запущенную версию IDE и повторите удаление."));
+        return anyhow!(tr!("Закройте запущенную версию IDE и повторите удаление."));
     }
-    Error::from(error).context(t!("Не удалось переместить папку \"{path}\"", path = root.display()))
+    Error::from(error).context(tr!("Не удалось переместить папку \"{path}\"", { path: root.display() }))
 }
 
 /// Returns the reason of the failure together with the place where the IDE is now.
@@ -483,7 +483,7 @@ fn put_back(stage: &Path, root: &Path, error: Error) -> Error {
         Ok(()) => package::check_own(root).err().unwrap_or(error),
         Err(e) => error.context(format!(
             "{} ({e})",
-            t!("Не удалось вернуть папку IDE на место, теперь она здесь: \"{path}\"", path = stage.display())
+            tr!("Не удалось вернуть папку IDE на место, теперь она здесь: \"{path}\"", { path: stage.display() })
         )),
     }
 }
@@ -518,7 +518,7 @@ pub fn remove(home: &Path, version: &str) -> Result<Value> {
         None => None,
     };
     let (Some(parent), Some(root)) = (parent, root) else {
-        return Err(anyhow!(t!("Эта версия IDE не установлена.")));
+        return Err(anyhow!(tr!("Эта версия IDE не установлена.")));
     };
     package::check_own(&root)?;
     if let Some(ide) = state["ide"].as_object_mut() {

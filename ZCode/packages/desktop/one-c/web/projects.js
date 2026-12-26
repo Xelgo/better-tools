@@ -269,7 +269,7 @@ window.projects = (() => {
     ]);
   }
   function modal(title, content, button, action, back, cancel) {
-    $("wsCancel").textContent = t("Отмена");
+    $("wsCancel").textContent = tr("Отмена");
     $("wsBack").hidden = !back;
     $("wsBack").onclick = back || null;
     $("wsTitle").textContent = title;

@@ -204,7 +204,7 @@ window.debugTools = (() => {
     paused?.set(!!stop());
     updateMenu();
     $("dbgDisconnect").disabled = $("dbgMeasure").disabled = !connected;
-    $("dbgMeasure").children[1].textContent = state.recording ? t("Завершить замер") : t("Начать замер");
+    $("dbgMeasure").children[1].textContent = state.recording ? tr("Завершить замер") : tr("Начать замер");
     $("wsDebug").disabled = connected || $("wsLaunch").disabled;
     $("dbgMeasure").classList.toggle("recording", !!state.recording);
     const error = current() ? stop().error : "";

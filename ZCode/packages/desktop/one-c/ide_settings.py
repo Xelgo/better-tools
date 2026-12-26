@@ -5,7 +5,7 @@ import json
 import re
 
 import language
-from language import _
+from language import tr
 from storage import checked, write_json
 
 
@@ -156,7 +156,7 @@ def save_language(workspace, value, preferred):
     if not language.enabled() or value not in ("ru", "en", "system"):
         token = language.current.set(language.resolve(preference(workspace), preferred))
         try:
-            raise ValueError(_("Выберите язык интерфейса"))
+            raise ValueError(tr("Выберите язык интерфейса"))
         finally:
             language.current.reset(token)
     write_json(workspace.file.with_name("language.json"), {"language": value})

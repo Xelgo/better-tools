@@ -72,7 +72,7 @@ function profilePython(env, platform) {
   }
 }
 
-export function findPython(env = process.env, platform = process.platform, t = text => text) {
+export function findPython(env = process.env, platform = process.platform, tr = text => text) {
   if (platform === "win32") {
     if (selectLine(env)) return "py";
   } else {
@@ -97,5 +97,5 @@ export function findPython(env = process.env, platform = process.platform, t = t
   }
   const managed = profilePython(env, platform);
   if (managed) return managed;
-  throw Error(t("Не найден Python 3.11 или новее. Установите его и запустите Better Tools снова."));
+  throw Error(tr("Не найден Python 3.11 или новее. Установите его и запустите Better Tools снова."));
 }

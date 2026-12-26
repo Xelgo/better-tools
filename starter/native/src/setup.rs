@@ -19,7 +19,7 @@ use tempfile::NamedTempFile;
 
 const BUILD: &str = "20261215";
 fn refused() -> &'static str {
-    t!("Не удалось распаковать архив Python")
+    tr!("Не удалось распаковать архив Python")
 }
 const PROGRAM: &str = if cfg!(windows) {
     "python/python.exe"
@@ -112,8 +112,8 @@ pub fn installed(home: &Path, folder: &Path) -> Option<python::Python> {
 }
 
 fn failed(error: Error) -> Error {
-    let text = format!("{error:#}").replace(t!("выберите \"Из папки…\""), t!("установите Python вручную"));
-    anyhow!(t!("Не удалось скачать Python с GitHub. {text}", text = text))
+    let text = format!("{error:#}").replace(tr!("выберите \"Из папки…\""), tr!("установите Python вручную"));
+    anyhow!(tr!("Не удалось скачать Python с GitHub. {text}", { text: text }))
 }
 
 /// Keep only the compressed archive in memory. The unpacker reads exactly the bytes that passed SHA-256.
@@ -123,7 +123,7 @@ fn download(asset: &Release, route: proxy::Route, report: &dyn Fn(Value)) -> Res
         asset.version, asset.target
     );
     let url = format!("https://github.com/astral-sh/python-build-standalone/releases/download/{BUILD}/{name}");
-    report(progress(t!("Соединяемся с GitHub…"), 0, 0));
+    report(progress(tr!("Соединяемся с GitHub…"), 0, 0));
     let reply = aside(move || github::open(&url, "application/octet-stream", "60", &route))?;
     let reply = reply.map_err(failed)?;
     let mut data = Vec::with_capacity(asset.size as usize);
@@ -131,13 +131,13 @@ fn download(asset: &Release, route: proxy::Route, report: &dyn Fn(Value)) -> Res
         reply.take(asset.size + 1),
         |e| failed(e.into()),
         &mut data,
-        (t!("Скачиваем Python…"), asset.size),
+        (tr!("Скачиваем Python…"), asset.size),
         report,
     )?;
-    report(progress(t!("Проверяем SHA-256…"), 0, 0));
+    report(progress(tr!("Проверяем SHA-256…"), 0, 0));
     ensure!(
         data.len() as u64 == asset.size && format!("{:x}", Sha256::digest(&data)) == asset.digest,
-        t!("Архив Python не прошёл проверку SHA-256. Повторите попытку.")
+        tr!("Архив Python не прошёл проверку SHA-256. Повторите попытку.")
     );
     Ok(data)
 }
@@ -233,33 +233,33 @@ pub fn run(home: &Path, session: &str, folder: &Path, report: &dyn Fn(Value)) ->
         Err(e) if !e.is::<python::Missing>() => return Err(e),
         _ => (),
     }
-    let asset = release().context(t!("Для этой системы нет сборки Python."))?;
+    let asset = release().context(tr!("Для этой системы нет сборки Python."))?;
     #[cfg(not(target_os = "macos"))]
     let previous = current(home);
     let data = download(&asset, proxy::saved_route(home, session)?, report)?;
     check()?;
-    report(progress(t!("Распаковываем Python…"), 0, 0));
-    fs::create_dir_all(&parent).with_context(|| t!("Не удалось создать папку \"{path}\"", path = parent.display()))?;
+    report(progress(tr!("Распаковываем Python…"), 0, 0));
+    fs::create_dir_all(&parent).with_context(|| tr!("Не удалось создать папку \"{path}\"", { path: parent.display() }))?;
     let prefix = format!("{}-{BUILD}-", asset.version);
     let place = tempfile::Builder::new().prefix(&prefix).tempdir_in(&parent)
-        .with_context(|| t!("Не удалось создать временную папку в \"{path}\"", path = parent.display()))?;
+        .with_context(|| tr!("Не удалось создать временную папку в \"{path}\"", { path: parent.display() }))?;
     if let Err(e) = unpack(&data, place.path()) {
         check()?;
         return Err(if e.to_string() == refused() { e } else { e.context(refused()) });
     }
-    report(progress(t!("Проверяем Python…"), 0, 0));
+    report(progress(tr!("Проверяем Python…"), 0, 0));
     let program = place.path().join(PROGRAM);
     let found = python::check(program, None, folder).map_err(|_| {
-        anyhow!(t!("Скачанный Python не запускается. Возможно, его блокирует политика безопасности или антивирус."))
+        anyhow!(tr!("Скачанный Python не запускается. Возможно, его блокирует политика безопасности или антивирус."))
     })?;
-    ensure!(found.version == asset.version, t!("Версия Python не совпадает с выпуском."));
+    ensure!(found.version == asset.version, tr!("Версия Python не совпадает с выпуском."));
     let current = parent.join("current");
-    let failed = || t!("Не удалось сохранить \"{path}\"", path = current.display());
+    let failed = || tr!("Не удалось сохранить \"{path}\"", { path: current.display() });
     let mut next = NamedTempFile::new_in(&parent).with_context(failed)?;
     let name = place.path().file_name().and_then(|n| n.to_str()).context(refused())?;
     next.write_all(name.as_bytes()).with_context(failed)?;
     check()?;
-    report(last_stage(t!("Завершаем установку…")));
+    report(last_stage(tr!("Завершаем установку…")));
     next.persist(&current).map_err(|e| e.error).with_context(failed)?;
     let _ = place.keep();
     // On macOS keep the last copy until the next installation, even between two Python processes.

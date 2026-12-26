@@ -16,10 +16,10 @@ mod storage {
     use super::*;
     use anyhow::bail;
     pub fn protect(_: &Path, _: &str) -> Result<String> {
-        bail!(t!("Нет хранилища паролей."))
+        bail!(tr!("Нет хранилища паролей."))
     }
     pub fn unprotect(_: &Path, _: &str) -> Result<String> {
-        bail!(t!("Нет хранилища паролей."))
+        bail!(tr!("Нет хранилища паролей."))
     }
 }
 
@@ -113,7 +113,7 @@ mod storage {
         if wait(&mut child, Duration::from_secs(60), || false)?.is_none() {
             child.kill()?;
             child.wait()?;
-            bail!(t!("Связка ключей не ответила. Повторите попытку."));
+            bail!(tr!("Связка ключей не ответила. Повторите попытку."));
         }
         let mut output = String::new();
         child
@@ -137,7 +137,7 @@ mod storage {
             &["find-generic-password", "-a", &hash(home), "-s", NAME, "-w"],
             "",
         )?;
-        ensure!(!text.trim().is_empty(), t!("Нет пароля в связке ключей."));
+        ensure!(!text.trim().is_empty(), tr!("Нет пароля в связке ключей."));
         Ok(String::from_utf8(STANDARD.decode(text.trim())?)?)
     }
     pub fn forget(home: &Path) -> Result<()> {
@@ -163,7 +163,7 @@ fn check(data: &Value) -> Result<Value> {
     let [kind, host, port, login] = FIELDS.map(|name| text(&data[name]).trim());
     ensure!(
         mode == "manual" && matches!(kind, "http" | "socks5"),
-        t!("Выберите тип прокси.")
+        tr!("Выберите тип прокси.")
     );
     let mut host = host.to_owned();
     if host.matches(':').count() > 1 && !host.starts_with('[') {
@@ -175,15 +175,15 @@ fn check(data: &Value) -> Result<Value> {
         address.is_some_and(
             |a| !a.is_empty() && a.chars().all(|c| c.is_ascii_hexdigit() || ":.".contains(c))
         ) || matches!(host.chars().count(), 1..=253) && !host.contains(wrong),
-        t!("Введите адрес прокси без http:// и порта.")
+        tr!("Введите адрес прокси без http:// и порта.")
     );
     ensure!(
         port.bytes().all(|b| b.is_ascii_digit()) && port.parse::<u16>().is_ok_and(|p| p > 0),
-        t!("Введите порт от 1 до 65535.")
+        tr!("Введите порт от 1 до 65535.")
     );
     ensure!(
         !login.contains(':') && plain(login),
-        t!("Недопустимый логин или пароль прокси.")
+        tr!("Недопустимый логин или пароль прокси.")
     );
     Ok(json!({"mode":mode,"type":kind,"host":host,"port":port,"login":login}))
 }
@@ -195,7 +195,7 @@ pub fn load(home: &Path) -> Result<Value> {
     let file = home.join("proxy.json");
     ensure!(
         !file.is_symlink(),
-        t!("Служебный путь не должен содержать ссылок: {path}", path = file.display())
+        tr!("Служебный путь не должен содержать ссылок: {path}", { path: file.display() })
     );
     let bytes = match fs::read(&file) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(json!({"mode":"system"})),
@@ -211,7 +211,7 @@ pub fn load(home: &Path) -> Result<Value> {
         Some(settings)
     });
     checked.context(
-        t!("Настройки прокси повреждены. Сохраните их заново в стартере: \"Настройки\" → \"Прокси\"."),
+        tr!("Настройки прокси повреждены. Сохраните их заново в стартере: \"Настройки\" → \"Прокси\"."),
     )
 }
 
@@ -230,11 +230,11 @@ fn saved_password(home: &Path, settings: &Value, session: &str) -> Result<String
     if !settings["secret"].is_null() {
         return unprotect(home, text(&settings["secret"]))
             .ok()
-            .context(t!("Не удалось прочитать пароль прокси. Введите его заново в стартере."));
+            .context(tr!("Не удалось прочитать пароль прокси. Введите его заново в стартере."));
     }
     ensure!(
         !temporary,
-        t!("Введите пароль прокси в стартере: \"Настройки\" → \"Прокси\".")
+        tr!("Введите пароль прокси в стартере: \"Настройки\" → \"Прокси\".")
     );
     Ok(String::new())
 }
@@ -251,10 +251,10 @@ fn prepare(home: &Path, data: &Value, session: &str) -> Result<(Value, String)> 
         return Ok((settings, String::new()));
     }
     let (login, password) = (text(&settings["login"]), text(&data["password"]));
-    ensure!(plain(password), t!("Недопустимый логин или пароль прокси."));
+    ensure!(plain(password), tr!("Недопустимый логин или пароль прокси."));
     ensure!(
         password.is_empty() || !login.is_empty(),
-        t!("Введите логин прокси.")
+        tr!("Введите логин прокси.")
     );
     let mut password = password.to_owned();
     if password.is_empty() && !login.is_empty() {
@@ -355,7 +355,7 @@ pub fn test(home: &Path, data: &Value, session: &str) -> Result<Value> {
     let mut reply = curl::open(url, "*/*", "20", &Route::new(&settings, &password))?;
     ensure!(
         reply.status == 200,
-        t!("GitHub ответил ошибкой HTTP {status}.", status = reply.status)
+        tr!("GitHub ответил ошибкой HTTP {status}.", { status: reply.status })
     );
     io::copy(&mut reply, &mut io::sink())?;
     Ok(json!({"ok":true}))

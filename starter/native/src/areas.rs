@@ -13,10 +13,10 @@ use std::{
 const FILE: &str = "workspace-mcp.sqlite3";
 const THREADS: i64 = 16;
 fn wrong_port() -> &'static str {
-    t!("Укажите порт MCP от 1 до 65535.")
+    tr!("Укажите порт MCP от 1 до 65535.")
 }
 fn wrong_threads() -> &'static str {
-    t!("Укажите целое число потоков SHA-256 от 1 до 32")
+    tr!("Укажите целое число потоков SHA-256 от 1 до 32")
 }
 
 /// `None` keeps the saved value.
@@ -42,7 +42,7 @@ impl Options {
                 "--hash-threads" => result.threads = Some(number(wrong_threads())?),
                 "--enable" => result.enabled = Some(true),
                 "--disable" => result.enabled = Some(false),
-                _ => bail!(t!("Неизвестный параметр: {name}", name = name)),
+                _ => bail!(tr!("Неизвестный параметр: {name}", { name: name })),
             }
         }
         Ok(result)
@@ -118,7 +118,7 @@ pub fn resolve(path: &Path) -> Result<PathBuf> {
         match fs::read_link(&next) {
             Ok(target) => {
                 links += 1;
-                ensure!(links < 100, t!("Слишком много ссылок в пути \"{path}\"", path = path.display()));
+                ensure!(links < 100, tr!("Слишком много ссылок в пути \"{path}\"", { path: path.display() }));
                 rest.extend(parts(&target));
             }
             Err(_) => done = next,
@@ -167,7 +167,7 @@ pub fn checked(path: &Path) -> Result<PathBuf> {
     let path: PathBuf = path.components().collect();
     ensure!(
         normcase(&resolve(&path)?)? == normcase(&path)?,
-        t!("Служебный путь не должен содержать ссылок: {path}", path = path.display())
+        tr!("Служебный путь не должен содержать ссылок: {path}", { path: path.display() })
     );
     Ok(path)
 }
@@ -180,8 +180,8 @@ pub fn key(root: &Path) -> Result<String> {
 /// The old value lives in the registry of the IDE, see `load_registry` in storage.py.
 fn legacy_threads(home: &Path, key: &str) -> Result<i64> {
     let read = |file: &Path| -> Result<Value> {
-        let bytes = fs::read(file).with_context(|| t!("Не удалось прочитать \"{path}\"", path = file.display()))?;
-        serde_json::from_slice(&bytes).with_context(|| t!("Повреждён файл \"{path}\"", path = file.display()))
+        let bytes = fs::read(file).with_context(|| tr!("Не удалось прочитать \"{path}\"", { path: file.display() }))?;
+        serde_json::from_slice(&bytes).with_context(|| tr!("Повреждён файл \"{path}\"", { path: file.display() }))
     };
     let index = home.join("workspaces").join(format!("{key}.json"));
     if !index.is_file() {
@@ -192,16 +192,16 @@ fn legacy_threads(home: &Path, key: &str) -> Result<i64> {
         let id = id
             .as_str()
             .filter(|s| s.len() == 32 && s.bytes().all(|b| matches!(b, b'a'..=b'f' | b'0'..=b'9')));
-        let id = id.context(t!("Неверный идентификатор хранилища рабочей области"))?;
+        let id = id.context(tr!("Неверный идентификатор хранилища рабочей области"))?;
         let root = state["workspacePath"].as_str();
-        let root = Path::new(root.with_context(|| t!("Повреждён файл \"{path}\"", path = index.display()))?);
+        let root = Path::new(root.with_context(|| tr!("Повреждён файл \"{path}\"", { path: index.display() }))?);
         for folder in [root.join(".BetterTools"), root.join(".build/BetterTools")] {
             let file = checked(&folder.join(id).join("workspace.json"))?;
             if file.try_exists()? {
                 let saved = read(&file)?;
                 ensure!(
                     saved["workspacePath"] == state["workspacePath"],
-                    t!("Корень рабочей области изменён")
+                    tr!("Корень рабочей области изменён")
                 );
                 state = saved;
                 break;
@@ -209,7 +209,7 @@ fn legacy_threads(home: &Path, key: &str) -> Result<i64> {
         }
     }
     let projects = state["projects"].as_array();
-    let projects = projects.with_context(|| t!("Повреждён файл \"{path}\"", path = index.display()))?;
+    let projects = projects.with_context(|| tr!("Повреждён файл \"{path}\"", { path: index.display() }))?;
     let count = |kind| {
         projects.iter().find_map(|p| {
             let same = p.get("kind").map_or("configuration" == kind, |k| k == kind);
@@ -244,10 +244,10 @@ fn change<T>(home: &Path, work: impl FnOnce(&Transaction) -> Result<T>) -> Resul
         let text = match e.downcast_ref::<rusqlite::Error>() {
             None => return e,
             Some(cause) if cause.sqlite_error_code() == Some(ErrorCode::DatabaseBusy) => {
-                t!("Настройки рабочих областей заняты другой программой. Повторите через несколько секунд")
+                tr!("Настройки рабочих областей заняты другой программой. Повторите через несколько секунд")
                     .into()
             }
-            Some(_) => t!("Не удалось открыть настройки рабочих областей \"{path}\"", path = file.display()),
+            Some(_) => tr!("Не удалось открыть настройки рабочих областей \"{path}\"", { path: file.display() }),
         };
         e.context(text)
     })
@@ -273,7 +273,7 @@ fn free_port(db: &Transaction, port: Option<i64>) -> Result<i64> {
     for _ in 0..100 {
         // Outside Windows the library also allows a port with closed connections, like the server of the IDE.
         let Ok(socket) = TcpListener::bind(("127.0.0.1", wanted)) else {
-            bail!(t!("Порт MCP {wanted} занят или недоступен. Укажите другой порт.", wanted = wanted));
+            bail!(tr!("Порт MCP {wanted} занят или недоступен. Укажите другой порт.", { wanted: wanted }));
         };
         let found = i64::from(socket.local_addr()?.port());
         let owner = db
@@ -284,10 +284,10 @@ fn free_port(db: &Transaction, port: Option<i64>) -> Result<i64> {
         }
         ensure!(
             port.is_none(),
-            t!("Порт MCP {wanted} закреплён за другой рабочей областью.", wanted = wanted)
+            tr!("Порт MCP {wanted} закреплён за другой рабочей областью.", { wanted: wanted })
         );
     }
-    bail!(t!("Не удалось подобрать свободный порт MCP. Укажите порт вручную."))
+    bail!(tr!("Не удалось подобрать свободный порт MCP. Укажите порт вручную."))
 }
 
 fn save(home: &Path, root: &Path, options: &Options) -> Result<Value> {
@@ -343,7 +343,7 @@ pub fn existing(root: &Path) -> Result<PathBuf> {
     let root = resolve(root)?;
     ensure!(
         root.is_dir(),
-        t!("Нет папки рабочей области: {path}", path = root.display())
+        tr!("Нет папки рабочей области: {path}", { path: root.display() })
     );
     Ok(root)
 }
@@ -354,11 +354,11 @@ pub fn settings(home: &Path, root: &Path, options: &Options) -> Result<Value> {
 
 pub fn create(home: &Path, root: &Path, options: &Options) -> Result<Value> {
     let root = resolve(root)?;
-    let failed = || t!("Не удалось создать папку \"{path}\"", path = root.display());
+    let failed = || tr!("Не удалось создать папку \"{path}\"", { path: root.display() });
     fs::create_dir_all(root.parent().unwrap_or(&root)).with_context(failed)?;
     match fs::create_dir(&root) {
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
-            bail!(t!("Такая папка уже есть. Используйте \"Добавить\" или измените название."))
+            bail!(tr!("Такая папка уже есть. Используйте \"Добавить\" или измените название."))
         }
         result => result.with_context(failed)?,
     }
@@ -372,7 +372,7 @@ pub fn config(home: &Path, root: &Path, script: &Path) -> Result<Value> {
     let options = settings(home, root, &Options::default())?;
     ensure!(
         options["enabled"] == true,
-        t!("MCP отключён. Включите его в настройках рабочей области.")
+        tr!("MCP отключён. Включите его в настройках рабочей области.")
     );
     let address = format!("http://127.0.0.1:{}", options["port"]);
     let args = json!([script.to_string_lossy(), address, key(&resolve(root)?)?]);

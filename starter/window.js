@@ -1,7 +1,8 @@
 const locale = document.documentElement.lang;
 const words = JSON.parse(document.querySelector("#translations")?.textContent || "{}");
-function t(key, values) {
-  const text = words[key] ?? key;
+function tr(source, values, meaning) {
+  const key = meaning ? source + "\u0004" + meaning : source;
+  const text = Object.hasOwn(words, key) ? words[key] : source;
   return values ? text.replace(/\{(\w+)\}/g, (_, name) => values[name]) : text;
 }
 
@@ -9,9 +10,9 @@ const $ = (selector) => document.querySelector(selector);
 const list = $("#list");
 const search = $("#search");
 if (/Mac/.test(navigator.platform)) {
-  $("#folder").title = t("Открыть папку в Finder");
-  search.title = t("Поиск по имени или пути (⌘F)");
-  $("#create").title = t("Создать рабочую область (⌘N)");
+  $("#folder").title = tr("Открыть папку в Finder");
+  search.title = tr("Поиск по имени или пути (⌘F)");
+  $("#create").title = tr("Создать рабочую область (⌘N)");
 }
 const edit = $("#edit");
 const deletion = $("#deletion");
@@ -30,16 +31,16 @@ const errorText = foot.querySelector(".error");
 const filter = $("#filter");
 let analyzer;
 const analyzerStates = {
-  installed: t("Установлен"), missing: t("Не установлен"), damaged: t("Файл повреждён"),
-  disabled: t("Отключён"), override: t("Задан отдельный файл"), unsupported: t("Нет готовой сборки"),
-  error: t("Не удалось проверить"), running: t("Идёт установка"),
+  installed: tr("Установлен"), missing: tr("Не установлен"), damaged: tr("Файл повреждён"),
+  disabled: tr("Отключён"), override: tr("Задан отдельный файл"), unsupported: tr("Нет готовой сборки"),
+  error: tr("Не удалось проверить"), running: tr("Идёт установка"),
 };
 
 function fillVersions(preferred = "") {
   const versions = new Set(info.versions);
   if (preferred) versions.add(preferred);
   const latest = info.versions[0];
-  const label = latest ? t("Последняя ({version})", { version: latest }) : t("Последняя установленная");
+  const label = latest ? tr("Последняя ({version})", { version: latest }) : tr("Последняя установленная");
   const select = $("#ideVersion");
   select.replaceChildren(new Option(label, ""));
   for (const v of versions) select.add(new Option(v, v));
@@ -54,10 +55,10 @@ function showError(node, { error, command, details }) {
     const copy = document.createElement("button");
     code.textContent = command;
     copy.type = "button";
-    copy.textContent = t("Скопировать");
+    copy.textContent = tr("Скопировать");
     copy.onclick = async () => {
       const result = await window.starter.command("copyCommand", { command });
-      copy.textContent = result.error ? t("Не удалось скопировать") : t("Скопировано");
+      copy.textContent = result.error ? tr("Не удалось скопировать") : tr("Скопировано");
       copy.title = result.error || "";
     };
     node.append(code, copy);
@@ -65,7 +66,7 @@ function showError(node, { error, command, details }) {
   if (details) {
     const block = document.createElement("details");
     const summary = document.createElement("summary");
-    summary.textContent = t("Подробности");
+    summary.textContent = tr("Подробности");
     block.open = !command;
     block.append(summary, details);
     node.append(block);
@@ -113,13 +114,13 @@ function displaySummary() {
   const ide = activeIDE();
   const summary = (label, current, kind) => {
     const next = info.releases.find(r => r.kind === kind);
-    if (kind === "starter" && info.update) return t("{label} · готова {version}", { label, version: info.update });
+    if (kind === "starter" && info.update) return tr("{label} · готова {version}", { label, version: info.update });
     if (!next) return label;
-    if (!newer(next.version, current)) return t("{label} · нет обновлений", { label });
-    return t("{label} · доступна {version}", { label, version: next.version });
+    if (!newer(next.version, current)) return tr("{label} · нет обновлений", { label });
+    return tr("{label} · доступна {version}", { label, version: next.version });
   };
-  $("#summary").textContent = summary(ide ? "IDE " + ide : t("IDE не установлена"), ide, "ide") + "\n"
-    + summary(t("Стартер {version}", { version: info.starterVersion }), info.starterVersion, "starter");
+  $("#summary").textContent = summary(ide ? "IDE " + ide : tr("IDE не установлена"), ide, "ide") + "\n"
+    + summary(tr("Стартер {version}", { version: info.starterVersion }), info.starterVersion, "starter");
 }
 
 function chooseVersion(version) {
@@ -131,16 +132,16 @@ function chooseVersion(version) {
 
 function installedRow(version) {
   const active = (selected || edit.open) && activeIDE() === version;
-  const row = packageRow("IDE " + version, active ? t("Выбрана") : t("Установлена"), "uninstall", t("Удалить"), "ide", version);
+  const row = packageRow("IDE " + version, active ? tr("Выбрана") : tr("Установлена"), "uninstall", tr("Удалить"), "ide", version);
   const remove = row.lastElementChild;
   const folder = document.createElement("button");
-  folder.textContent = t("Открыть папку");
+  folder.textContent = tr("Открыть папку");
   folder.title = info.paths[version];
   folder.onclick = () => manage("ideFolder", { version });
   if (!active && (selected || edit.open)) {
     const choose = document.createElement("button");
-    choose.textContent = t("Выбрать");
-    choose.title = edit.open ? t("Для рабочей области в настройках") : t("Для {path}", { path: selected });
+    choose.textContent = tr("Выбрать");
+    choose.title = edit.open ? tr("Для рабочей области в настройках") : tr("Для {path}", { path: selected });
     choose.onclick = () => chooseVersion(version);
     row.insertBefore(choose, remove);
   }
@@ -151,13 +152,13 @@ function installedRow(version) {
 function releaseRow({ kind, version, date }, latest) {
   const ide = kind === "ide";
   const current = ide ? activeIDE() : info.starterVersion;
-  const name = ide ? "IDE " + version : t("Стартер {version}", { version });
+  const name = ide ? "IDE " + version : tr("Стартер {version}", { version });
   const present = ide ? info.versions.includes(version) : !newer(version, info.update || current);
-  const label = current && newer(version, current) && (latest || !ide) ? t("Обновить") : t("Установить");
+  const label = current && newer(version, current) && (latest || !ide) ? tr("Обновить") : tr("Установить");
   let status = date ? date.split("-").reverse().join(".") : "";
-  if (latest) status = current ? t("Сейчас {version}", { version: current }) : t("Не установлена");
-  if (latest && version === current) status = ide ? t("Установлена") : t("Установлен");
-  else if (ide && present) status = t("{status} · установлена", { status });
+  if (latest) status = current ? tr("Сейчас {version}", { version: current }) : tr("Не установлена");
+  if (latest && version === current) status = ide ? tr("Установлена") : tr("Установлен");
+  else if (ide && present) status = tr("{status} · установлена", { status });
   const row = packageRow(name, status, !present && "install", label, kind, version);
   if (latest && !present) row.lastElementChild.classList.add("primary");
   return row;
@@ -177,7 +178,7 @@ function displayHistory() {
     }
   }
   $("#older").hidden = !term && !history.childElementCount;
-  if (!history.childElementCount) history.textContent = t("Ничего не найдено");
+  if (!history.childElementCount) history.textContent = tr("Ничего не найдено");
 }
 
 function displayPackages() {
@@ -188,15 +189,15 @@ function displayPackages() {
     const next = info.releases.find(r => r.kind === kind);
     const current = kind === "ide" ? activeIDE() : info.starterVersion;
     if (kind === "starter" && info.update)
-      latest.append(packageRow(t("Стартер {version}", { version: info.update }), t("Сейчас {version}", { version: current }), "restart", t("Перезапустить")));
+      latest.append(packageRow(tr("Стартер {version}", { version: info.update }), tr("Сейчас {version}", { version: current }), "restart", tr("Перезапустить")));
     else if (next) latest.append(releaseRow(next, true));
-    else latest.append(packageRow(kind === "ide" ? "IDE" : t("Стартер"), current || t("Не установлена")));
+    else latest.append(packageRow(kind === "ide" ? "IDE" : tr("Стартер"), current || tr("Не установлена")));
   }
   const packages = $("#packages");
   packages.replaceChildren(...info.versions.map(installedRow));
-  if (!info.versions.length) packages.textContent = t("IDE не установлена.");
+  if (!info.versions.length) packages.textContent = tr("IDE не установлена.");
   const area = !edit.open && info.versions.length > 1 && entries.find(e => e.path === selected);
-  $("#choice").textContent = area ? t('Кнопка "Выбрать" меняет версию для области "{name}".', { name: area.name }) : "";
+  $("#choice").textContent = area ? tr('Кнопка "Выбрать" меняет версию для области "{name}".', { name: area.name }) : "";
   displayHistory();
 }
 
@@ -231,11 +232,11 @@ updates.onclose = () => {
   }
 };
 
-function displayPython({ state = "", status = t("Проверяем…"), note = "", install } = {}) {
+function displayPython({ state = "", status = tr("Проверяем…"), note = "", install } = {}) {
   const row = $("#python");
   row.dataset.state = state;
   const update = state === "installed";
-  row.replaceChildren(...packageRow(t("Python для IDE"), status, install && "install", update ? t("Обновить…") : t("Установить…")).childNodes);
+  row.replaceChildren(...packageRow(tr("Python для IDE"), status, install && "install", update ? tr("Обновить…") : tr("Установить…")).childNodes);
   if (install) {
     const button = row.querySelector("button");
     // The answer can come during another command, which enables all buttons at its end.
@@ -253,11 +254,11 @@ function displayAnalyzer(retry = false) {
   note.textContent = "";
   const { path, state, version, size, message } = analyzer || {};
   const available = ["installed", "missing", "damaged", "running"].includes(state);
-  const status = [analyzerStates[state] || t("Проверяем…"), available && version,
-    available && size && t("{size} МБ", { size: Math.round(size / 1048576) })].filter(Boolean).join(" · ");
+  const status = [analyzerStates[state] || tr("Проверяем…"), available && version,
+    available && size && tr("{size} МБ", { size: Math.round(size / 1048576) })].filter(Boolean).join(" · ");
   const action = { missing: "analyzerInstall", damaged: "analyzerInstall", error: "analyzer", running: "analyzer" }[state];
-  const title = { error: t("Повторить"), damaged: t("Повторить"), running: t("Проверить") }[state] || t("Скачать");
-  row.append(...packageRow("BSL Analyzer", status, action, retry ? t("Повторить") : title).childNodes);
+  const title = { error: tr("Повторить"), damaged: tr("Повторить"), running: tr("Проверить") }[state] || tr("Скачать");
+  row.append(...packageRow("BSL Analyzer", status, action, retry ? tr("Повторить") : title).childNodes);
   note.textContent = state === "running" ? "" : message || "";
   if (action) row.querySelector("button").onclick = () => manage(action, { path });
 }
@@ -295,16 +296,16 @@ async function manage(action, data) {
   const progress = $("#progress");
   analyzerRuns = action === "analyzerInstall";
   const dialog = updates.open ? updates : manager;
-  $("#cancel").textContent = analyzerRuns ? t("Остановить") : t("Отменить");
+  $("#cancel").textContent = analyzerRuns ? tr("Остановить") : tr("Отменить");
   if (analyzerRuns) {
     $("#analyzer").dataset.state = "running";
     $("#analyzer span").textContent = analyzerStates.running;
   }
   let outcome = "";
   progress.textContent = ({
-    online: t("Проверяем выпуски на GitHub…"), uninstall: t("Удаляем IDE…"),
-    install: info.source ? t("Проверяем и устанавливаем пакет…") : t("Скачиваем и проверяем пакет…"),
-    analyzer: t("Проверяем BSL Analyzer…"), analyzerInstall: t("Скачиваем BSL Analyzer…"),
+    online: tr("Проверяем выпуски на GitHub…"), uninstall: tr("Удаляем IDE…"),
+    install: info.source ? tr("Проверяем и устанавливаем пакет…") : tr("Скачиваем и проверяем пакет…"),
+    analyzer: tr("Проверяем BSL Analyzer…"), analyzerInstall: tr("Скачиваем BSL Analyzer…"),
   })[action] || "";
   const focused = document.activeElement;
   dialog.ariaBusy = "true";
@@ -329,8 +330,8 @@ async function manage(action, data) {
       displaySummary();
       if (updates.open) displayPackages();
       if (edit.open) fillVersions($("#ideVersion").value);
-      if (result.refreshed && !info.releases.length) outcome = t("Доступных выпусков нет.");
-      if (action === "directory") outcome = t("Установленные версии остались на прежних местах.");
+      if (result.refreshed && !info.releases.length) outcome = tr("Доступных выпусков нет.");
+      if (action === "directory") outcome = tr("Установленные версии остались на прежних местах.");
     }
   } catch (error) {
     errorText.textContent = error.message;
@@ -354,12 +355,12 @@ async function manage(action, data) {
   }
 }
 
-const size = bytes => bytes < 1048576 ? t("{size} КБ", { size: Math.ceil(bytes / 1024) })
-  : t("{size} МБ", { size: (bytes / 1048576).toLocaleString(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) });
+const size = bytes => bytes < 1048576 ? tr("{size} КБ", { size: Math.ceil(bytes / 1024) })
+  : tr("{size} МБ", { size: (bytes / 1048576).toLocaleString(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) });
 
 function timeLeft(seconds) {
-  if (seconds < 60) return t("осталось {count} с", { count: Math.max(5, Math.ceil(seconds / 5) * 5) });
-  return seconds < 3600 ? t("осталось {count} мин", { count: Math.ceil(seconds / 60) }) : t("осталось больше часа");
+  if (seconds < 60) return tr("осталось {count} с", { count: Math.max(5, Math.ceil(seconds / 5) * 5) });
+  return seconds < 3600 ? tr("осталось {count} мин", { count: Math.ceil(seconds / 60) }) : tr("осталось больше часа");
 }
 
 /** The stage of an installation, its bar and the numbers of the download. */
@@ -368,7 +369,7 @@ function createMeter(note, bar, cancel) {
   let step, last, samples, timer;
   function count() {
     const { done = 0, total = 0, percent } = last;
-    const parts = total ? [Math.floor(done / total * 100) + " %", t("{done} из {total}", { done: size(done), total: size(total) })]
+    const parts = total ? [Math.floor(done / total * 100) + " %", tr("{done} из {total}", { done: size(done), total: size(total) })]
       : done ? [size(done)] : Number.isFinite(percent) ? [percent + " %"] : [];
     if (done) {
       // The speed of the last five seconds does not jump.
@@ -378,7 +379,7 @@ function createMeter(note, bar, cancel) {
       const time = (now - samples[0][0]) / 1000;
       const speed = (done - samples[0][1]) / time;
       if (time >= 1 && done !== total) {
-        parts.push(speed ? t("{size}/с", { size: size(speed) }) : t("сервер не отвечает"));
+        parts.push(speed ? tr("{size}/с", { size: size(speed) }) : tr("сервер не отвечает"));
         if (speed && total) parts.push(timeLeft((total - done) / speed));
       }
     }
@@ -413,7 +414,7 @@ function createMeter(note, bar, cancel) {
     },
     cancel() {
       cancel.disabled = true;
-      note.textContent = t("Отменяем…");
+      note.textContent = tr("Отменяем…");
       void window.starter.cancel();
     },
   };
@@ -434,9 +435,9 @@ let pythonArea;
 function askPython({ status, install, update }, area) {
   if (pending && !area) return;
   pythonArea = area;
-  $("#pythonTitle").textContent = update ? t("Обновить Python до {version}?", install) : t("Установить Python {version}?", install);
-  $("#pythonReason").textContent = update ? t("Копия Python {version} в профиле будет заменена.", { version: status }) : status;
-  $("#pythonSize").textContent = t("Стартер скачает сборку Astral с GitHub ({size} МБ), проверит её и распакует в профиль Better Tools. Права администратора не нужны. Системный Python не изменится. Лицензия Python — PSF.",
+  $("#pythonTitle").textContent = update ? tr("Обновить Python до {version}?", install) : tr("Установить Python {version}?", install);
+  $("#pythonReason").textContent = update ? tr("Копия Python {version} в профиле будет заменена.", { version: status }) : status;
+  $("#pythonSize").textContent = tr("Стартер скачает сборку Astral с GitHub ({size} МБ), проверит её и распакует в профиль Better Tools. Права администратора не нужны. Системный Python не изменится. Лицензия Python — PSF.",
     { size: Math.round(install.size / 1048576) });
   $("#pythonNext").hidden = !area;
   pythonSetup.querySelector(".error").textContent = "";
@@ -457,7 +458,7 @@ async function installPython() {
   const [button, cancel, error] = ["#pythonInstall", "#pythonCancel", ".error"].map(s => pythonSetup.querySelector(s));
   let ready = false, outcome = "";
   error.textContent = "";
-  $("#pythonStep").textContent = t("Соединяемся с GitHub…");
+  $("#pythonStep").textContent = tr("Соединяемся с GitHub…");
   button.disabled = true;
   try {
     const result = await window.starter.command("pythonInstall", { path: pythonArea });
@@ -546,10 +547,10 @@ function updateProxy() {
   // A saved password belongs to one address and one login.
   const same = savedProxy.login && [[type, "type"], [host, "host"], [port, "port"], [login, "login"]]
     .every(([field, name]) => field.value.trim() === savedProxy[name]);
-  password.placeholder = same && (savedProxy.secret || savedProxy.session) ? t("Сохранён") : "";
+  password.placeholder = same && (savedProxy.secret || savedProxy.session) ? tr("Сохранён") : "";
   $("#proxyNote").textContent = !same ? ""
-    : savedProxy.session ? t("В системе нет защищённого хранилища. Пароль не записан на диск и действует до закрытия стартера.")
-      : savedProxy.reenter && !password.value ? t("Стартеру недоступен сохранённый пароль. Введите его снова.") : "";
+    : savedProxy.session ? tr("В системе нет защищённого хранилища. Пароль не записан на диск и действует до закрытия стартера.")
+      : savedProxy.reenter && !password.value ? tr("Стартеру недоступен сохранённый пароль. Введите его снова.") : "";
 }
 
 async function proxyCommand(action) {
@@ -560,7 +561,7 @@ async function proxyCommand(action) {
   const form = proxy.querySelector("fieldset");
   const focused = document.activeElement;
   error.textContent = "";
-  note.textContent = action === "proxyTest" ? t("Проверяем доступ к GitHub…") : "";
+  note.textContent = action === "proxyTest" ? tr("Проверяем доступ к GitHub…") : "";
   // A closed form is about to open, and a disabled one cannot take the focus.
   form.disabled = action !== "proxy";
   try {
@@ -569,7 +570,7 @@ async function proxyCommand(action) {
     const result = await window.starter.command(action, data);
     if (result.error) throw Error(result.error);
     if (action === "proxyTest") {
-      note.textContent = t("GitHub доступен.");
+      note.textContent = tr("GitHub доступен.");
       return;
     }
     savedProxy = result.proxy;
@@ -609,7 +610,7 @@ function lastLaunch(timestamp) {
   yesterday.setDate(today.getDate() - 1);
   if (date.toDateString() === today.toDateString())
     return date.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" });
-  if (date.toDateString() === yesterday.toDateString()) return t("Вчера");
+  if (date.toDateString() === yesterday.toDateString()) return tr("Вчера");
   return date.toLocaleDateString(locale, {
     day: "numeric",
     month: "short",
@@ -639,12 +640,12 @@ function showVersion(badge, preferred) {
   if (version) {
     badge.textContent = "IDE " + version;
     badge.title = preferred && preferred !== version
-      ? t("Выбрана IDE {preferred} · Запустится IDE {version}", { preferred, version })
+      ? tr("Выбрана IDE {preferred} · Запустится IDE {version}", { preferred, version })
       : info.paths[version];
   } else {
-    badge.textContent = t("Нет IDE");
+    badge.textContent = tr("Нет IDE");
     badge.classList.add("missing");
-    badge.title = t('Установить IDE можно в окне "Настройки"');
+    badge.title = tr('Установить IDE можно в окне "Настройки"');
   }
 }
 
@@ -672,7 +673,7 @@ function render(preferred = selected) {
     row.title = item.name + "\n" + item.path;
     const time = row.querySelector("time");
     time.textContent = lastLaunch(item.lastUsed);
-    if (item.lastUsed) time.title = t("Последний запуск {time}", { time: new Date(item.lastUsed).toLocaleString(locale) });
+    if (item.lastUsed) time.title = tr("Последний запуск {time}", { time: new Date(item.lastUsed).toLocaleString(locale) });
     row.onclick = () => {
       list.focus();
       select(row);
@@ -682,10 +683,10 @@ function render(preferred = selected) {
     if (item.path === preferred) active = row;
   });
   $("#empty").hidden = results.length > 0;
-  $("#empty strong").textContent = term ? t("Ничего не найдено") : t("Пока нет рабочих областей");
+  $("#empty strong").textContent = term ? tr("Ничего не найдено") : tr("Пока нет рабочих областей");
   $("#empty span").textContent = term
-    ? t("Измените название или путь в поиске.")
-    : t("Создайте новую область или добавьте существующую папку.");
+    ? tr("Измените название или путь в поиске.")
+    : tr("Создайте новую область или добавьте существующую папку.");
   select(active || list.firstElementChild);
 }
 
@@ -715,7 +716,7 @@ async function command(action, values = {}) {
       return;
     }
     if (action === "copyMcp") {
-      $("#copyMcp").textContent = t("JSON скопирован");
+      $("#copyMcp").textContent = tr("JSON скопирован");
       $("#copyMcp").dataset.copied = "";
       return;
     }
@@ -762,19 +763,19 @@ function updateMcp() {
   const copy = $("#copyMcp");
   copy.hidden = creating;
   copy.disabled = changed || !enabled;
-  copy.textContent = t("Скопировать JSON для MCP");
+  copy.textContent = tr("Скопировать JSON для MCP");
   delete copy.dataset.copied;
   $("#mcpHint").textContent = creating
-    ? t("Оставьте порт пустым для автоматического выбора.")
+    ? tr("Оставьте порт пустым для автоматического выбора.")
     : changed
-      ? t("Сохраните настройки и перезапустите рабочую область.")
-      : t("Локальный порт для MCP-клиента с Node.js. Клиент может читать и изменять файлы проекта.");
+      ? tr("Сохраните настройки и перезапустите рабочую область.")
+      : tr("Локальный порт для MCP-клиента с Node.js. Клиент может читать и изменять файлы проекта.");
 }
 
 function openEditor(create) {
   creating = create;
   const item = entries.find((entry) => entry.path === selected);
-  $("#heading").textContent = create ? t("Новая рабочая область") : t("Настройки рабочей области");
+  $("#heading").textContent = create ? tr("Новая рабочая область") : tr("Настройки рабочей области");
   $("#name").value = create ? "" : item.name;
   fillVersions(create ? "" : item.ideVersion);
   $("#pin").checked = !create && item.pinned;
@@ -786,7 +787,7 @@ function openEditor(create) {
   $("#preferences").hidden = create;
   $("#current").textContent = create ? "" : item.path;
   $("#parent").value = parentFolder;
-  $("#save").textContent = create ? t("Создать") : t("Сохранить");
+  $("#save").textContent = create ? tr("Создать") : tr("Сохранить");
   edit.querySelector(".error").textContent = "";
   preview();
   edit.showModal();
@@ -807,17 +808,17 @@ function askDeletion(name, path, version) {
 function updateDeletion() {
   deletion.querySelector(".error").textContent = "";
   if (deletedVersion) {
-    $("#question").textContent = t("Удалить версию IDE?");
-    $("#deletionHint").textContent = t("Рабочие области и проекты сохранятся.");
-    $("#confirm").textContent = t("Удалить");
+    $("#question").textContent = tr("Удалить версию IDE?");
+    $("#deletionHint").textContent = tr("Рабочие области и проекты сохранятся.");
+    $("#confirm").textContent = tr("Удалить");
     return;
   }
   const permanent = deleteFolder.checked;
-  $("#question").textContent = permanent ? t("Удалить рабочую область?") : t("Удалить из списка?");
+  $("#question").textContent = permanent ? tr("Удалить рабочую область?") : tr("Удалить из списка?");
   $("#deletionHint").textContent = permanent
-    ? t("Папка и всё её содержимое будут удалены безвозвратно. Репозитории и исходники вне этой папки сохранятся.")
-    : t("Папка, проекты и настройки IDE сохранятся. Область можно будет добавить снова.");
-  $("#confirm").textContent = permanent ? t("Удалить навсегда") : t("Удалить из списка");
+    ? tr("Папка и всё её содержимое будут удалены безвозвратно. Репозитории и исходники вне этой папки сохранятся.")
+    : tr("Папка, проекты и настройки IDE сохранятся. Область можно будет добавить снова.");
+  $("#confirm").textContent = permanent ? tr("Удалить навсегда") : tr("Удалить из списка");
 }
 
 $("#create").onclick = () => showEditor(true);
@@ -857,7 +858,7 @@ $("#confirm").onclick = async (event) => {
   const label = button.textContent;
   const controls = deletion.querySelectorAll("input, button");
   for (const control of controls) control.disabled = true;
-  button.textContent = t("Удаление…");
+  button.textContent = tr("Удаление…");
   try {
     await command("remove", { deleteFolder: deleteFolder.checked });
   } finally {

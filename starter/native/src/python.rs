@@ -175,7 +175,7 @@ fn candidates() -> Vec<PathBuf> {
 
 /// Err holds what is wrong on the first line and what to do on the second one.
 pub fn check(program: PathBuf, line: Option<&'static str>, folder: &Path) -> Result<Python> {
-    let broken = || t!("Найденный Python не запускается.\n{repair}", repair = repair(&program));
+    let broken = || tr!("Найденный Python не запускается.\n{repair}", { repair: repair(&program) });
     let targets = match env::consts::ARCH {
         "x86_64" => "('x86_64', 'win-amd64')",
         "aarch64" => "('arm64', 'aarch64', 'win-arm64')",
@@ -194,11 +194,11 @@ pub fn check(program: PathBuf, line: Option<&'static str>, folder: &Path) -> Res
         child.kill()?;
         child.wait()?;
         bail!(
-            t!("Python не ответил за {seconds} секунд.\n{repair}", seconds = LIMIT.as_secs(), repair = repair(&program))
+            tr!("Python не ответил за {seconds} секунд.\n{repair}", { seconds: LIMIT.as_secs(), repair: repair(&program) })
         );
     };
     if cfg!(windows) && status.code().is_some_and(|c| NO_PYTHON.contains(&(c as u32))) {
-        return Err(missing(t!("Команда py есть, но Python для неё не найден.")));
+        return Err(missing(tr!("Команда py есть, но Python для неё не найден.")));
     }
     let mut bytes = vec![];
     child
@@ -213,14 +213,14 @@ pub fn check(program: PathBuf, line: Option<&'static str>, folder: &Path) -> Res
         bail!(broken());
     }
     if parse(version) < Some([3, 11, 0]) {
-        let text = t!("Найден Python {version}, нужен 3.11 или новее.", version = version);
+        let text = tr!("Найден Python {version}, нужен 3.11 или новее.", { version: version });
         return Err(missing(&text));
     }
     if lost == "architecture" {
-        return Err(missing(t!("Архитектура Python не подходит для этой IDE.")));
+        return Err(missing(tr!("Архитектура Python не подходит для этой IDE.")));
     }
     if !lost.is_empty() {
-        let text = t!("В Python {version} не хватает модулей: {lost}.", version = version, lost = lost);
+        let text = tr!("В Python {version} не хватает модулей: {lost}.", { version: version, lost: lost });
         return Err(missing(&text));
     }
     Ok(Python {
@@ -238,21 +238,21 @@ pub fn check(program: PathBuf, line: Option<&'static str>, folder: &Path) -> Res
 
 fn missing(text: &str) -> Error {
     if chosen().is_some() {
-        return anyhow::anyhow!(t!("{text}\nУкажите другой Python в переменной ONEC_PYTHON.", text = text));
+        return anyhow::anyhow!(tr!("{text}\nУкажите другой Python в переменной ONEC_PYTHON.", { text: text }));
     }
     let note = if setup::offer().is_some() {
-        t!("Стартер может установить Python без прав администратора.")
+        tr!("Стартер может установить Python без прав администратора.")
     } else {
-        t!("Установите Python 3.11 или новее вручную.")
+        tr!("Установите Python 3.11 или новее вручную.")
     };
     Missing(format!("{text}\n{note}")).into()
 }
 fn repair(program: &Path) -> String {
     let file = program.display();
     if cfg!(windows) {
-        return t!("Переустановите Python: \"Параметры\" → \"Приложения\". Его запускает файл {file}", file = file);
+        return tr!("Переустановите Python: \"Параметры\" → \"Приложения\". Его запускает файл {file}", { file: file });
     }
-    t!("Переустановите его или проверьте файл {file}", file = file)
+    tr!("Переустановите его или проверьте файл {file}", { file: file })
 }
 
 /// `folder` is the one where Python will work: pyenv chooses a version by the files in it.
@@ -284,7 +284,7 @@ pub fn find(home: &Path, folder: &Path) -> Result<Python> {
     }
     match problem {
         Some(e) => Err(e),
-        None => Err(missing(t!("Не найден Python 3.11 или новее."))),
+        None => Err(missing(tr!("Не найден Python 3.11 или новее."))),
     }
 }
 

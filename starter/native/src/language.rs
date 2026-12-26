@@ -13,18 +13,22 @@ static ENGLISH: AtomicBool = AtomicBool::new(false);
 static WORDS: LazyLock<Value> =
     LazyLock::new(|| serde_json::from_str(include_str!("../../locale/en.json")).unwrap());
 
-macro_rules! t {
-    ($text:literal) => { crate::language::lookup($text) };
-    ($text:literal, $($key:ident = $value:expr),+ $(,)?) => {
-        crate::language::fill(t!($text), &[$((stringify!($key), ($value).to_string())),+])
+macro_rules! tr {
+    ($text:literal) => { crate::language::lookup($text, $text) };
+    ($text:literal, {}, $meaning:literal) => {
+        crate::language::lookup($text, concat!($text, "\x04", $meaning))
+    };
+    ($text:literal, { $($key:ident: $value:expr),+ } $(, $meaning:literal)?) => {
+        crate::language::fill(crate::language::lookup($text, concat!($text $(, "\x04", $meaning)?)),
+                              &[$((stringify!($key), ($value).to_string())),+])
     };
 }
 
-pub fn lookup(key: &str) -> &str {
+pub fn lookup<'a>(text: &'a str, key: &str) -> &'a str {
     if ENGLISH.load(Relaxed) {
-        WORDS[key].as_str().unwrap_or(key)
+        WORDS[key].as_str().unwrap_or(text)
     } else {
-        key
+        text
     }
 }
 
@@ -64,8 +68,16 @@ fn system_russian() -> bool {
 
 #[cfg(windows)]
 fn system_russian() -> bool {
-    // The low ten bits identify the primary UI language, independent of region.
-    unsafe { windows_sys::Win32::Globalization::GetUserDefaultUILanguage() & 0x3ff == 0x19 }
+    use windows_sys::Win32::Globalization::{GetUserPreferredUILanguages, MUI_LANGUAGE_NAME};
+    let (mut count, mut size) = (0, 0);
+    unsafe {
+        GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &mut count, std::ptr::null_mut(), &mut size);
+        let mut names = vec![0; size as usize];
+        if size == 0 || GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &mut count, names.as_mut_ptr(), &mut size) == 0 {
+            return false;
+        }
+        russian(&String::from_utf16_lossy(names.split(|&c| c == 0).next().unwrap_or_default()))
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -95,16 +107,16 @@ fn system_russian() -> bool {
     }
 }
 
-pub fn init(home: &Path) {
-    let choice = load(home);
+pub fn init(home: Option<&Path>) {
+    let choice = home.map_or("system", load);
     let english = enabled() && (choice == "en" || choice == "system" && !system_russian());
     ENGLISH.store(english, Relaxed);
 }
 
 pub fn save(home: &Path, choice: &str) -> Result<()> {
-    ensure!(enabled() && matches!(choice, "system" | "ru" | "en"), t!("Выберите язык интерфейса"));
+    ensure!(enabled() && matches!(choice, "system" | "ru" | "en"), tr!("Выберите язык интерфейса"));
     write(&home.join(FILE), &json!({"language": choice}))?;
-    init(home);
+    init(Some(home));
     Ok(())
 }
 
@@ -142,7 +154,7 @@ pub fn page(home: &Path, html: String) -> String {
         while let Some(value) = fields.next() {
             result.push('"');
             if ["title=", "aria-label=", "placeholder=", "alt="].iter().any(|attr| name.ends_with(attr)) {
-                result.push_str(&escape(lookup(value)));
+                result.push_str(&escape(lookup(value, value)));
             } else {
                 result.push_str(value);
             }
@@ -165,6 +177,8 @@ mod tests {
                            ("en-US", false), ("de-DE", false), ("rus", false)] {
             assert_eq!(russian(code), ru);
         }
+        assert_eq!(tr!("Нет перевода", {}, "test"), "Нет перевода");
+        assert_eq!(tr!("Текст {value}", { value: "{path}" }, "test"), "Текст {path}");
         assert_eq!(fill("{a} {b}", &[("a", "{b}".into()), ("b", "42".into())]), "{b} 42");
     }
 

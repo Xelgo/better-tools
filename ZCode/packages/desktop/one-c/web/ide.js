@@ -143,7 +143,7 @@ function renderTreeRows(force = false) {
     else html = root < start ? spacer(start - 1) + rowHtml(root) : spacer(start);
   }
   for (let i = start; i < end; i++) html += rowHtml(i);
-  tree.innerHTML = rows.length ? html + spacer(rows.length - end) : `<p>${t("Объекты не найдены")}</p>`;
+  tree.innerHTML = rows.length ? html + spacer(rows.length - end) : `<p>${tr("Объекты не найдены")}</p>`;
   window.thumbnails.paint(rows);
   const shifts = [];
   for (const mark of tree.querySelectorAll("mark:first-of-type")) {
@@ -339,10 +339,10 @@ function closeOwners(owners, next, reopening = false){
       $("preview").replaceChildren();
       $("formData").replaceChildren();
       $("palette").replaceChildren();
-      notice(window.t("Выберите объект в навигаторе"));
+      notice(tr("Выберите объект в навигаторе"));
       gitTools.showComparison();
       showInspector(false);
-      status(window.t("Локальная выгрузка"));
+      status(tr("Локальная выгрузка"));
     }
   }
   for(const t of closed){
@@ -448,10 +448,10 @@ function mark(t) {
   if (active === t) {
     status(
       t.dirty
-        ? t.outside || t.autosaveError?.reason || window.t("Есть изменения · {key}", { key: ideSettings.saveHint() })
+        ? t.outside || t.autosaveError?.reason || tr("Есть изменения · {key}", { key: ideSettings.saveHint() })
         : t.mode === "xml"
-          ? window.t("Исходный XML · только чтение")
-          : supportEditor.label(t.byId?.get(t.ref)?.support ?? t.support) || window.t("Локальная выгрузка"),
+          ? tr("Исходный XML · только чтение")
+          : supportEditor.label(t.byId?.get(t.ref)?.support ?? t.support) || tr("Локальная выгрузка"),
     );
     refreshActions();
   }
@@ -624,7 +624,7 @@ async function activate(t, jump = false, restoring = false) {
   $("filterProps").value = t.propQuery || "";
   showInspector(false);
   refreshActions();
-  notice(window.t("Загрузка…"));
+  notice(tr("Загрузка…"));
   try {
     if (mode === "bsl" && !t.formTab) {
       window.showModuleSections(t).catch(e => {
@@ -650,7 +650,7 @@ async function activate(t, jump = false, restoring = false) {
       codeHistory.opened(t);
       if (mode === "bsl") updateMethods(t);
       const p = editor.getPosition();
-      $("position").textContent = window.t("Стр {line}   Стлб {column}", { line: p.lineNumber, column: p.column });
+      $("position").textContent = tr("Стр {line}   Стлб {column}", { line: p.lineNumber, column: p.column });
     }
     mark(t);
     return t;
@@ -672,7 +672,7 @@ function locateActive() {
 }
 $("locate").onclick = locateActive;
 window.addEventListener("beforeunload", (e) => {
-  if ($("replaceProgress") || projects.busy() || supportEditor.dirty() || tabs.some((t) => (t.dirty && !ideLanguage.kept(t)) || t.saving)) {
+  if (ideLanguage.hasDrafts() || $("replaceProgress") || projects.busy() || supportEditor.dirty() || tabs.some((t) => (t.dirty && !ideLanguage.kept(t)) || t.saving)) {
     e.preventDefault();
     e.returnValue = false;
   }
@@ -710,8 +710,8 @@ ideTheme.showMode();
 async function init() {
   const [session, layout, breakpoints] = await Promise.all([
     api("session").catch(() => ({ pins: [] })),
-    api("layout").catch(() => status(window.t("Не удалось загрузить расположение панелей"), true)),
-    api("breakpoints").catch(() => status(window.t("Не удалось загрузить точки останова. Изменения в них не сохранятся."), true)),
+    api("layout").catch(() => status(tr("Не удалось загрузить расположение панелей"), true)),
+    api("breakpoints").catch(() => status(tr("Не удалось загрузить точки останова. Изменения в них не сохранятся."), true)),
     projects.init(),
   ]);
   initPanels(layout);
@@ -724,11 +724,10 @@ async function init() {
   if (first) void bslContext.ensureStarted(first.cfg.path);
   if (await supportEditor.restore()) return;
   const restored = await tabBar.restoreSession(session);
-  if (document.documentElement.dataset.language) await ideLanguage.restore();
   if (restored || active) return;
   $("tools").style.visibility = "hidden";
   drawTabs();
   refreshActions();
-  notice(window.t("Выберите объект в навигаторе"));
+  notice(tr("Выберите объект в навигаторе"));
 }
-init().catch((e) => notice(e.message));
+init().finally(ideLanguage.restore).catch((e) => notice(e.message));

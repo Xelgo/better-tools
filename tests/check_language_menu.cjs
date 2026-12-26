@@ -31,8 +31,11 @@ async function check() {
         title: item.label, items: item.submenu.items.map(i => i.label),
       })));
       assert.ok(menu.some(item => item.title === (lang === "ru" ? "Файл" : "File")));
+      const edit = menu.find(item => item.title === (lang === "ru" ? "Правка" : "Edit"));
+      assert.ok(edit.items.includes(lang === "ru" ? "Повторить" : "Redo"));
       const debug = lang === "ru" ? "Отладка" : "Debug";
       assert.ok(menu.find(item => item.title === debug).items.includes(lang === "ru" ? "Шаг через" : "Step over"));
+      assert.ok(menu.find(item => item.title === debug).items.includes(lang === "ru" ? "Отключить" : "Detach"));
       await Promise.all([page.waitForEvent("domcontentloaded"), page.click(".question .yes")]);
       await page.waitForFunction("window.oneCLanguage && window.openReference");
       assert.equal(await page.locator("html").getAttribute("lang"), lang);

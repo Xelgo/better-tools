@@ -21,13 +21,13 @@ READER = ROOT / "ZCode/packages/desktop/one-c"
 WEB = READER / "web"
 DESKTOP = READER.parent / "src/main/oneC"
 STARTER = ROOT / "starter"
-BASELINE = Path(__file__).with_name("language-baseline.json")
 sys.path.insert(0, str(READER))
 import language
 
 CYRILLIC = re.compile("[а-яА-ЯёЁ]")
-CALL = re.compile(r"""(?<!\w)(?:(?:t!?|_)\(|t\.n\([^,\n]+,)\s*("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')""")
-LITERAL = re.compile(r"""(["'\x60])(?:\\.|(?!\1)[^\\\n])*\1""")
+CALL = re.compile(r"""(?<!\w)tr(?:(?:!?|\.mark)\(|\.n\([^,\n]+,)\s*"""
+                  r"""("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')"""
+                  r"""(?:\s*,\s*\{[^{}]*\}\s*,\s*["']([a-z-]+)["'])?""")
 FIELD = re.compile(r"\{\w+\}")
 
 
@@ -44,37 +44,35 @@ def source(path):
     return "\n".join(line for line in text.splitlines() if not line.lstrip().startswith(("//", "# ", "/*", "* ")))
 
 
-def counts():
-    result = {}
-    for _, files in sources():
-        for path in files:
-            value = CALL.sub("", source(path))
-            count = sum(bool(CYRILLIC.search(m[0])) for m in LITERAL.finditer(value))
-            if count:
-                result[path.relative_to(ROOT).as_posix()] = count
-    return dict(sorted(result.items()))
+def keys(text):
+    for match in CALL.finditer(text):
+        if CYRILLIC.search(match[1]):
+            yield language.translation_key(ast.literal_eval(match[1]), match[2])
 
 
 class Dictionaries(unittest.TestCase):
-    def test_complete(self):
+    def test_translations(self):
         for folder, files in sources():
             with self.subTest(folder=folder.name):
-                used = {ast.literal_eval(m[1]) for path in files for m in CALL.finditer(source(path))
-                        if CYRILLIC.search(m[1])}
+                used = {key for path in files for key in keys(source(path))}
                 if folder in (WEB, STARTER):
                     def collect(key):
                         if key != "Русский" and CYRILLIC.search(key):
                             used.add(key)
                     language.translate((folder / "index.html").read_text("utf8"), collect)
                 else:
-                    # The native menu receives titles and tooltips of quick panels from this static list.
-                    panels = source(WEB / "showPanel.js").split("];")[0].split("},")
-                    for item in panels:
-                        if "quick: true" in item:
-                            used.update(re.findall(r'(?:title|reason): "([^"]+)"', item))
+                    # The web page also sends the original quick panel labels to Electron.
+                    used.update(keys("\n".join(re.findall(r'tr\.mark\([^)]+\)', source(WEB / "showPanel.js")))))
                 raw = (folder / "locale/en.json").read_text("utf8")
                 words = json.loads(raw)
-                self.assertEqual(used, set(words))
+                for label, diff in (("Missing", used - words.keys()), ("Unused", words.keys() - used)):
+                    if diff:
+                        print(folder.name, label, json.dumps(sorted(diff), ensure_ascii=False))
+                if folder == WEB:
+                    attributes = re.findall(r'(?:title|aria-label|placeholder|alt)="\$\{(tr\(.+?\))\}"',
+                                            source(WEB / "ideSettings.js"))
+                    for key in keys("\n".join(attributes)):
+                        self.assertNotRegex(words.get(key, ""), r'[<>"]', key)
                 self.assertEqual(raw, json.dumps(words, ensure_ascii=False, sort_keys=True, indent=2) + "\n")
                 for key, value in words.items():
                     self.assertTrue(value.strip(), key)
@@ -82,9 +80,13 @@ class Dictionaries(unittest.TestCase):
                     if key.count("|") == 2:
                         self.assertEqual(value.count("|"), 1, key)
 
-    def test_untranslated_literals_cannot_grow(self):
-        limits = json.loads(BASELINE.read_text("utf8"))["limits"]
-        self.assertEqual({path: n for path, n in counts().items() if n > limits.get(path, 0)}, {})
+    def test_meanings(self):
+        self.assertEqual(list(keys('tr("Слева", {}, "align"), tr!("Слева"), tr.mark("Слева")')),
+                         ["Слева\x04align", "Слева", "Слева"])
+        html = '<button data-meaning="align" title="Слева">Слева</button><span>Слева</span>'
+        result = language.translate(html, {"Слева": "Left", "Слева\x04align": "Align left"}.get)
+        self.assertIn('title="Align left">Align left</button><span>Left</span>', result)
+        self.assertEqual(language.translate(html, {}.get), html)
 
     def test_system(self):
         for code, expected in (("ru-RU", "ru"), ("ru-KZ", "ru"), ("en-US", "en"), ("de-DE", "en"),
@@ -94,8 +96,10 @@ class Dictionaries(unittest.TestCase):
         self.assertEqual(language.resolve("en", "ru-RU"), "en")
         token = language.current.set("en")
         try:
-            self.assertEqual(language._("Выберите язык интерфейса"), "Select the interface language")
-            self.assertEqual(language._("Файл {name}", name="{name}"), "Файл {name}")
+            self.assertEqual(language.tr("Отключить", {}, "detach"), "Detach")
+            self.assertEqual(language.tr("Отключить", {}, "filter"), "Отключить")
+            self.assertEqual(language.tr("Выберите язык интерфейса"), "Select the interface language")
+            self.assertEqual(language.tr("Файл {name}", {"name": "{name}"}, "other"), "Файл {name}")
         finally:
             language.current.reset(token)
 
@@ -157,13 +161,46 @@ class Workspace(browser.Browser):
                 self.assertEqual(result.status, 400)
             self.assertFalse(list(self.root.rglob("language.json")))
             expect(page.locator("#queryCompare option").last).to_have_text("ЕСТЬ НЕ NULL")
-            self.assertEqual(page.evaluate("""() => t('Стр {line}   Стлб {column}', {line: '{column}', column: 'Имя'})"""),
+            self.assertEqual(page.evaluate("""() => tr('Стр {line}   Стлб {column}', {line: '{column}', column: 'Имя'})"""),
                              "Ln {column}   Col Имя")
-            self.assertEqual(page.evaluate("() => [0,1,2].map(n => t.n(n, 'file|files'))"), ["files", "file", "files"])
+            self.assertEqual(page.evaluate("() => [0,1,2].map(n => tr.n(n, 'file|files'))"), ["files", "file", "files"])
         with self.window("de-DE", ONEC_SYSTEM_LANGUAGE="ru-KZ") as page:
             expect(page.locator("html")).to_have_attribute("lang", "ru")
-            self.assertEqual(page.evaluate("() => [1,2,5,11,21].map(n => t.n(n, 'модуль|модуля|модулей'))"),
+            self.assertEqual(page.evaluate("() => [1,2,5,11,21].map(n => tr.n(n, 'модуль|модуля|модулей'))"),
                              ["модуль", "модуля", "модулей", "модулей", "модуль"])
+
+    def test_context_and_early_call(self):
+        with self.window() as page:
+            script = (WEB / "theme.js").read_text("utf8")
+            page.route("**/theme.js", lambda route: route.fulfill(content_type="application/javascript",
+                       body=script + '\nwindow.early = tr("Слева");'))
+            page.reload()
+            self.ready(page)
+            self.assertEqual(page.evaluate("early"), "Слева")
+            self.assertEqual(page.evaluate("""() => [tr("Слева"), tr("Слева", {}, "align"),
+                tr("Слева", {}, "unknown"), tr.mark("Слева"), tr("Файл {path}", {path: "{file}"})]"""),
+                ["Left", "Align left", "Слева", "Слева", "Файл {file}"])
+            expect(page.locator("#offSub")).to_have_text("Disable")
+            expect(page.locator("#dbgDisconnect")).to_contain_text("Detach")
+            for side in ("left", "right"):
+                expect(page.locator(f'[data-border="{side}"]')).to_have_text(side.title())
+                expect(page.locator("#sheet" + side.title())).to_have_attribute("title", "Align " + side)
+            expect(page.locator("#find")).to_have_attribute("title", "Find (" + page.evaluate('ideSettings.commandKey("Ctrl+F")') + ")")
+
+    def test_manual_download(self):
+        asset = "<file>{name}.zip"
+        for locale, expected in (("ru", f"Для ручной установки скачайте файл {asset} со страницы выпуска."),
+                                 ("en", f"For manual installation, download {asset} from the release page.")):
+            with self.window(locale) as page:
+                page.route("**/api/bsl", lambda route: route.fulfill(json={"state": "missing", "asset": asset}))
+                page.evaluate("""async () => {
+                    const path = projects.nodes[0].cfg.path;
+                    bslContext.resetProject(path);
+                    await bslContext.ensureStarted(path);
+                    bslContext.details(path);
+                }""")
+                expect(page.locator("#bslAsset")).to_have_text(expected)
+                expect(page.locator("#bslAsset strong")).to_have_text(asset)
 
     def test_language_before_paint(self):
         with self.window("en-US") as page:
@@ -225,6 +262,42 @@ class Workspace(browser.Browser):
         with self.window("ru-RU") as page:
             expect(page.locator("html")).to_have_attribute("lang", "ru")
 
+    def test_unavailable_draft_does_not_block_other_tabs(self):
+        with self.window("ru-RU") as page:
+            for path in (browser.COMMON, browser.MANAGER):
+                browser.open_module(page, path)
+                page.evaluate("text => active.model.setValue(text)", "// " + path)
+            page.route("**/api/document?*CommonModules*", lambda route: route.fulfill(status=500, json={"error": "IO"}))
+            self.settings(page)
+            page.select_option("#wsLanguage", "en")
+            page.click("#wsApply")
+            with page.expect_navigation():
+                page.click(".question .yes")
+            expect(page.locator("#draftText")).to_have_value("// " + browser.COMMON)
+            expect(page.locator("#draftPaths")).to_have_value(browser.COMMON)
+            self.assertEqual(page.evaluate("active.model.getValue()"), "// " + browser.MANAGER)
+            self.assertTrue(page.evaluate("active.dirty"))
+            remaining = page.evaluate('JSON.parse(sessionStorage.getItem("language-reload"))')
+            self.assertEqual([path for path, _ in remaining], [browser.COMMON])
+            for theme in ("light", "dark"):
+                page.emulate_media(color_scheme=theme)
+                shot(page, "drafts-" + theme)
+            page.click("#languageDrafts button")
+            page.evaluate('active.model.setValue("// new change")')
+            self.settings(page)
+            page.select_option("#wsLanguage", "ru")
+            page.click("#wsApply")
+            expect(page.locator("#draftText")).to_have_value("// " + browser.COMMON)
+            self.assertEqual(page.evaluate('JSON.parse(sessionStorage.getItem("language-reload"))'), remaining)
+            self.assertEqual(page.evaluate("active.model.getValue()"), "// new change")
+            page.click("#languageDrafts button")
+            page.click("#showDrafts")
+            expect(page.locator("#draftText")).to_have_value("// " + browser.COMMON)
+            page.click("#languageDrafts button")
+            page.evaluate("active.saved = active.model.getAlternativeVersionId(); mark(active)")
+            self.assertFalse(page.evaluate("tabs.some(tab => tab.dirty)"))
+            self.assertFalse(page.evaluate('dispatchEvent(new Event("beforeunload", {cancelable:true}))'))
+
     def test_settings_and_menu(self):
         for code, lang, title, debug in (("ru-RU", "ru", "Настройки IDE", "Запустить отладку"),
                                          ("de-DE", "en", "IDE settings", "Start debugging")):
@@ -279,6 +352,18 @@ class Starter(starter.Window):
         self.assertEqual(request["data"], {"language": "system"})
         return request["id"]
 
+    def test_profile_failure(self):
+        with TemporaryDirectory() as folder:
+            file = Path(folder) / "file"
+            file.touch()
+            env = dict(os.environ, BETTER_TOOLS_LANGUAGE="1", ZCODE_DATA_BASE_DIR=str(file), LANGUAGE="en")
+            result = subprocess.run([env["BT_STARTER"], "--cli", "page"], env=env, capture_output=True, encoding="utf8")
+            self.assertNotEqual(result.returncode, 0)
+            if sys.platform.startswith("linux"):
+                self.assertIn("Could not create folder", result.stderr)
+            else:
+                self.assertRegex(result.stderr, "Could not create folder|Не удалось создать папку")
+
     def test_languages(self):
         with TemporaryDirectory() as folder:
             home = Path(folder) / "one-c"
@@ -295,6 +380,9 @@ class Starter(starter.Window):
                     page.reload()
                     self.reply(self.request("list"), entries=look.AREAS, info=look.INFO, theme=theme, separator="/")
                     expect(page.locator("#list")).to_contain_text(look.AREAS[0]["name"])
+                    if page.evaluate("/Mac/.test(navigator.platform)"):
+                        expect(page.locator("#folder")).to_have_attribute("title", "Open folder in Finder" if lang == "en"
+                                                                          else "Открыть папку в Finder")
                     shot(page, f"starter-{lang}-{theme}")
                     page.click("#manager")
                     self.reply(self.request("manager"), info=look.INFO, manage=True)

@@ -37,9 +37,13 @@ def dictionary(folder):
     return json.loads((ROOT / folder / "locale/en.json").read_text("utf8"))
 
 
-def _(text, **values):
+def translation_key(text, meaning):
+    return f"{text}\x04{meaning}" if meaning else text
+
+
+def tr(text, values=None, meaning=None):
     if current.get() == "en":
-        text = dictionary("").get(text, text)
+        text = dictionary("").get(translation_key(text, meaning), text)
     return text.format_map(values) if values else text
 
 
@@ -49,19 +53,24 @@ ATTRIBUTE = re.compile(r'\b(title|placeholder|aria-label|alt|label)="([^"]*)"')
 
 
 def translate(html, lookup):
+    meaning = None
+
     def translated(raw):
         source = raw.strip()
         if not source:
             return raw
         key = " ".join(unescape(source).split())
-        value = lookup(key)
+        value = lookup(translation_key(key, meaning))
         return raw.replace(source, escape(value)) if value else raw
 
     def part(match):
+        nonlocal meaning
         raw = match[0]
         if match[1] or match[2] or raw.startswith("<!--"):
             return raw
         if raw.startswith("<"):
+            mark = re.search(r' data-meaning="([a-z-]+)"', raw)
+            meaning = mark[1] if mark else None
             return ATTRIBUTE.sub(lambda m: f'{m[1]}="{translated(m[2])}"', raw)
         return translated(raw)
 

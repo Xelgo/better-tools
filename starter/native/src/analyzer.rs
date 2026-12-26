@@ -72,10 +72,10 @@ fn cpu() -> String {
 /// "Из папки…" of the starter does not install the analyzer.
 fn failed(error: Error) -> Error {
     let text = format!("{error:#}").replace(
-        t!("выберите \"Из папки…\""),
-        t!("нажмите в IDE \"Выбрать офлайн-архив\""),
+        tr!("выберите \"Из папки…\""),
+        tr!("нажмите в IDE \"Выбрать офлайн-архив\""),
     );
-    anyhow!(t!("Не удалось скачать BSL Analyzer с GitHub. {text}", text = text))
+    anyhow!(tr!("Не удалось скачать BSL Analyzer с GitHub. {text}", { text: text }))
 }
 
 /// Deletes what killed installations have left. Profiles have separate locks but can share a workspace,
@@ -153,15 +153,15 @@ impl Analyzer {
         let data = fs::metadata(&file).ok();
         ensure!(
             data.is_some_and(|d| d.is_file() && d.len() == self.size),
-            t!("Проверка SHA-256 не пройдена. Размер файла не совпадает с выпуском.")
+            tr!("Проверка SHA-256 не пройдена. Размер файла не совпадает с выпуском.")
         );
         let mut hash = Sha256::new();
         File::open(&file)
             .and_then(|mut source| io::copy(&mut source, &mut hash))
-            .with_context(|| t!("Не удалось прочитать \"{path}\"", path = file.display()))?;
+            .with_context(|| tr!("Не удалось прочитать \"{path}\"", { path: file.display() }))?;
         ensure!(
             format!("{:x}", hash.finalize()) == self.digest,
-            t!("SHA-256 файла не совпадает с официальным выпуском.")
+            tr!("SHA-256 файла не совпадает с официальным выпуском.")
         );
         Ok(())
     }
@@ -176,7 +176,7 @@ impl Analyzer {
             if data.mode() & 0o100 == 0 {
                 ensure!(
                     data.nlink() == 1,
-                    t!("Нельзя изменить права файла с несколькими жёсткими ссылками.")
+                    tr!("Нельзя изменить права файла с несколькими жёсткими ссылками.")
                 );
                 crate::package::allow_run(file)?;
             }
@@ -200,7 +200,7 @@ impl Analyzer {
 
     /// Does not hash the installed file: the window asks every time it opens.
     fn state(&self) -> Result<&'static str> {
-        let lock = checked(&self.path.parent().context(t!("Нет папки"))?.with_extension("lock"))?;
+        let lock = checked(&self.path.parent().context(tr!("Нет папки"))?.with_extension("lock"))?;
         if let Ok(file) = File::open(lock) {
             if matches!(file.try_lock_shared(), Err(fs::TryLockError::WouldBlock)) {
                 return Ok("running");
@@ -213,7 +213,7 @@ impl Analyzer {
         let data = fs::metadata(&self.path)?;
         ensure!(
             data.is_file() && data.len() == self.size,
-            t!("Размер файла не совпадает с выпуском. Переместите файл из папки установки и повторите попытку.")
+            tr!("Размер файла не совпадает с выпуском. Переместите файл из папки установки и повторите попытку.")
         );
         Ok("installed")
     }
@@ -221,18 +221,18 @@ impl Analyzer {
     fn status(&self) -> Value {
         let set = |name| env::var_os(name).is_some_and(|value| !value.is_empty());
         let (state, message) = if set("ONEC_NO_LSP") {
-            let text = t!("Анализатор отключён переменной ONEC_NO_LSP.");
+            let text = tr!("Анализатор отключён переменной ONEC_NO_LSP.");
             ("disabled", text.into())
         } else if set("ONEC_BSL_ANALYZER") {
-            let text = t!("Файл анализатора задан переменной ONEC_BSL_ANALYZER.");
+            let text = tr!("Файл анализатора задан переменной ONEC_BSL_ANALYZER.");
             ("override", text.into())
         } else if self.size == 0 {
             let version = &self.version;
-            let text = t!("Для этой системы нет готовой сборки BSL Analyzer {version}.", version = version);
+            let text = tr!("Для этой системы нет готовой сборки BSL Analyzer {version}.", { version: version });
             ("unsupported", text)
         } else {
             match self.state() {
-                Ok("running") => ("running", t!("Установка BSL Analyzer уже выполняется.").into()),
+                Ok("running") => ("running", tr!("Установка BSL Analyzer уже выполняется.").into()),
                 Ok(state) => (state, String::new()),
                 Err(e) => ("damaged", format!("{e:#}\n{}", self.path.display())),
             }
@@ -248,7 +248,7 @@ impl Analyzer {
             self.publish_copy(&file)?;
         }
         self.verify_program(&self.path).map_err(|e| {
-            anyhow!(t!("{error} Переместите файл из папки установки и повторите попытку.", error = format!("{e:#}")))
+            anyhow!(tr!("{error} Переместите файл из папки установки и повторите попытку.", { error: format!("{e:#}") }))
         })?;
         Ok(true)
     }
@@ -256,8 +256,8 @@ impl Analyzer {
     /// A copy gets the rights of the profile, a link would keep the ones of the workspace.
     /// Never replaces a file: the IDE could publish its own copy first, and the caller checks that one.
     fn publish_copy(&self, file: &Path) -> Result<()> {
-        let folder = self.path.parent().context(t!("Нет папки"))?;
-        let failed = || t!("Не удалось записать \"{path}\"", path = self.path.display());
+        let folder = self.path.parent().context(tr!("Нет папки"))?;
+        let failed = || tr!("Не удалось записать \"{path}\"", { path: self.path.display() });
         fs::create_dir_all(folder).with_context(failed)?;
         let mut copy = NamedTempFile::new_in(folder).with_context(failed)?;
         io::copy(&mut File::open(file)?, &mut copy).with_context(failed)?;
@@ -274,7 +274,7 @@ impl Analyzer {
     fn download(&self, session: &str, report: &dyn Fn(Value)) -> Result<()> {
         let route = proxy::saved_route(&self.home, session)?;
         // Before the first workspace only the shared installation folder exists.
-        let folder = self.path.ancestors().nth(2).context(t!("Нет папки"))?;
+        let folder = self.path.ancestors().nth(2).context(tr!("Нет папки"))?;
         let shared = checked(&folder.join("tmp"))?;
         clean(&shared, DAY);
         let temp = match &self.runtime {
@@ -286,7 +286,7 @@ impl Analyzer {
             let mut folder = tempfile::Builder::new();
             folder.prefix(PREFIX).tempdir_in(&temp)
         });
-        let place = place.with_context(|| t!("Не удалось создать временную папку в \"{path}\"", path = temp.display()))?;
+        let place = place.with_context(|| tr!("Не удалось создать временную папку в \"{path}\"", { path: temp.display() }))?;
         // Some network disks have no locks. Then nobody deletes this folder.
         let _owner = try_lock(place.path(), OWNER);
         let stage = place.path().join(&self.name);
@@ -294,22 +294,22 @@ impl Analyzer {
             "https://github.com/itrous/bsl-analyzer/releases/download/v{}/{}",
             self.version, self.name
         );
-        report(progress(t!("Соединение с GitHub"), 0, 0));
+        report(progress(tr!("Соединение с GitHub"), 0, 0));
         let reply = aside(move || github::open(&url, "application/octet-stream", "45", &route))?;
         let reply = reply.map_err(failed)?;
-        let target = File::create_new(&stage).with_context(|| t!("Не удалось записать \"{path}\"", path = stage.display()))?;
+        let target = File::create_new(&stage).with_context(|| tr!("Не удалось записать \"{path}\"", { path: stage.display() }))?;
         receive(
             // One extra byte is enough to fail the check.
             reply.take(self.size + 1),
             |e| failed(e.into()),
             target,
-            (t!("Скачивание с GitHub"), self.size),
+            (tr!("Скачивание с GitHub"), self.size),
             report,
         )?;
-        report(progress(t!("Проверка SHA-256"), 0, 0));
+        report(progress(tr!("Проверка SHA-256"), 0, 0));
         self.verify_program(&stage)?;
         check()?;
-        report(last_stage(t!("Установка для всех рабочих областей")));
+        report(last_stage(tr!("Установка для всех рабочих областей")));
         self.publish_copy(&stage)?;
         self.verify_program(&self.path)
     }
@@ -317,18 +317,18 @@ impl Analyzer {
     fn install(&self, session: &str, report: &dyn Fn(Value)) -> Result<()> {
         if let Some(runtime) = &self.runtime {
             fs::create_dir_all(runtime)
-                .with_context(|| t!("Не удалось создать папку \"{path}\"", path = runtime.display()))?;
+                .with_context(|| tr!("Не удалось создать папку \"{path}\"", { path: runtime.display() }))?;
             // Git must not see our files even in a repository without its own .gitignore.
             match File::create_new(runtime.join(".gitignore")) {
                 Err(e) if e.kind() == ErrorKind::AlreadyExists => (),
                 file => file?.write_all(b"*\n")?,
             }
         }
-        let folder = self.path.ancestors().nth(2).context(t!("Нет папки"))?;
+        let folder = self.path.ancestors().nth(2).context(tr!("Нет папки"))?;
         let lock = format!("{}.lock", self.target);
         checked(&folder.join(&lock))?;
-        fs::create_dir_all(folder).with_context(|| t!("Не удалось создать папку \"{path}\"", path = folder.display()))?;
-        let _lock = try_lock(folder, &lock)?.context(t!("Установка BSL Analyzer уже выполняется."))?;
+        fs::create_dir_all(folder).with_context(|| tr!("Не удалось создать папку \"{path}\"", { path: folder.display() }))?;
+        let _lock = try_lock(folder, &lock)?.context(tr!("Установка BSL Analyzer уже выполняется."))?;
         if !self.installed()? {
             self.download(session, report)?;
         }

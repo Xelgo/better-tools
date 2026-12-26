@@ -1,13 +1,18 @@
 // The dictionary arrives with the document. Only interface strings are keys.
-window.t = (() => {
+window.tr = (() => {
   let words;
-  const translate = (text, values) => {
-    words ??= JSON.parse(document.getElementById("translations")?.textContent || "{}");
-    const value = Object.hasOwn(words, text) ? words[text] : text;
+  const translate = (text, values, meaning) => {
+    if (!words && document.documentElement.lang === "en") {
+      const data = document.getElementById("translations");
+      if (data) words = JSON.parse(data.textContent);
+    }
+    const key = meaning ? text + "\u0004" + meaning : text;
+    const value = words && Object.hasOwn(words, key) ? words[key] : text;
     return values ? value.replace(/\{(\w+)\}/g, (_, name) => values[name]) : value;
   };
-  translate.n = (count, forms) => {
-    const choices = translate(forms).split("|");
+  translate.mark = text => text;
+  translate.n = (count, forms, meaning) => {
+    const choices = translate(forms, {}, meaning).split("|");
     const n = Math.abs(count);
     if (choices.length === 2) return choices[Number(n !== 1)];
     if (n % 100 >= 11 && n % 100 <= 14) return choices[2];
@@ -32,10 +37,10 @@ window.ideTheme = (() => {
   }
 
   function showMode() {
-    const names = { system: t("Авто"), light: t("Светлая"), dark: t("Тёмная") };
+    const names = { system: tr("Авто"), light: tr("Светлая"), dark: tr("Тёмная") };
     const button = document.getElementById("theme");
     button.innerHTML = mode === "system" ? auto : icon(mode === "dark" ? "moon" : "sun");
-    button.title = t("Тема: {name}", { name: names[mode] });
+    button.title = tr("Тема: {name}", { name: names[mode] });
     button.setAttribute("aria-label", button.title);
   }
 
@@ -63,6 +68,8 @@ window.ideTheme = (() => {
 window.ideLanguage = (() => {
   const key = "language-reload";
   const pending = new Map();
+  const stored = () => document.documentElement.dataset.language && sessionStorage.getItem(key);
+  const hasDrafts = () => !pending.size && !!stored();
   const busy = () => $("replaceProgress") || projects.busy() || supportEditor.dirty() ||
     tabs.some(tab => tab.saving || (tab.dirty && tab.mode !== "bsl"));
 
@@ -71,16 +78,20 @@ window.ideLanguage = (() => {
     document.documentElement.dataset.language = language;
     window.oneCLanguage?.(result.lang);
     if (result.lang === document.documentElement.lang) return;
-    const title = t("Язык интерфейса");
-    if (busy()) {
-      await ask(t("Сохраните правки и дождитесь завершения операций. Язык изменится при следующем открытии окна."),
-        { title, yes: t("ОК"), no: "" });
+    const title = tr("Язык интерфейса");
+    if (hasDrafts()) {
+      showDrafts();
       return;
     }
-    if (!await ask(t("Перезагрузить окно сейчас? Правки в модулях сохранятся в открытых вкладках."),
-      { title, yes: t("Перезагрузить"), no: t("Позже") })) return;
+    if (busy()) {
+      await ask(tr("Сохраните правки и дождитесь завершения операций. Язык изменится при следующем открытии окна."),
+        { title, yes: tr("ОК"), no: "" });
+      return;
+    }
+    if (!await ask(tr("Перезагрузить окно сейчас? Правки в модулях сохранятся в открытых вкладках."),
+      { title, yes: tr("Перезагрузить"), no: tr("Позже") })) return;
     await window.flushTabs();
-    if (busy()) return;
+    if (busy() || hasDrafts()) return;
     for (const tab of tabs) if (tab.dirty) pending.set(tab.path, {
       text: tab.model.getValue(), revision: tab.revision,
     });
@@ -88,24 +99,47 @@ window.ideLanguage = (() => {
       if (pending.size) sessionStorage.setItem(key, JSON.stringify([...pending]));
     } catch {
       pending.clear();
-      throw Error(t("Недостаточно места для черновиков. Сохраните правки и перезагрузите окно."));
+      throw Error(tr("Недостаточно места для черновиков. Сохраните правки, закройте и снова откройте окно."));
     }
     if (window.oneCReload) window.oneCReload();
     else location.reload();
   }
 
-  async function restore() {
-    const data = sessionStorage.getItem(key);
-    if (!data) return;
-    for (const [path, draft] of JSON.parse(data)) {
-      const node = await resolveFileNode(path);
-      if (!node) throw Error(t("Не удалось открыть модуль {path}. Черновик остался в окне.", { path }));
-      const tab = await show(node, "bsl", true);
-      await ensureLoaded(tab);
-      tab.revision = draft.revision;
-      tab.model.pushEditOperations([], [{ range: tab.model.getFullModelRange(), text: draft.text }], () => null);
-    }
-    sessionStorage.removeItem(key);
+  function showDrafts() {
+    const drafts = new Map(JSON.parse(stored()));
+    const select = $("draftPaths");
+    select.replaceChildren(...Array.from(drafts.keys(), path => new Option(path, path)));
+    select.onchange = () => { $("draftText").value = drafts.get(select.value).text; };
+    select.onchange();
+    $("showDrafts").hidden = false;
+    $("showDrafts").onclick = showDrafts;
+    const dialog = $("languageDrafts");
+    dialog.className = "question";
+    dialog.onclose = () => { dialog.className = ""; };
+    dialog.showModal();
   }
-  return { change, restore, kept: tab => pending.has(tab.path) && pending.get(tab.path).text === tab.model?.getValue() };
+
+  async function restore() {
+    const data = stored();
+    if (!data) return;
+    const drafts = new Map(JSON.parse(data));
+    for (const [path, draft] of drafts) {
+      try {
+        const node = await resolveFileNode(path);
+        if (!node) continue;
+        const tab = await show(node, "bsl", true);
+        await ensureLoaded(tab);
+        if (!tab.model || tab.dirty || !tabs.includes(tab)) continue;
+        tab.revision = draft.revision;
+        tab.model.pushEditOperations([], [{ range: tab.model.getFullModelRange(), text: draft.text }], () => null);
+      } catch {
+        continue;
+      }
+      drafts.delete(path);
+      if (drafts.size) sessionStorage.setItem(key, JSON.stringify([...drafts]));
+      else sessionStorage.removeItem(key);
+    }
+    if (drafts.size) showDrafts();
+  }
+  return { change, restore, hasDrafts, kept: tab => pending.has(tab.path) && pending.get(tab.path).text === tab.model?.getValue() };
 })();

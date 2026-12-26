@@ -14,7 +14,7 @@ use std::{
 use zip::{result::ZipError, ZipArchive};
 
 fn invalid_package() -> &'static str {
-    t!("Недопустимое содержимое пакета.")
+    tr!("Недопустимое содержимое пакета.")
 }
 const MAX_SIZE: u64 = 2 << 30;
 
@@ -28,7 +28,7 @@ fn refused(error: impl Into<ZipError>, path: &Path) -> Error {
                 AlreadyExists | InvalidData | InvalidInput | NotADirectory | UnexpectedEof
             ) =>
         {
-            Error::from(e).context(t!("Не удалось распаковать \"{path}\"", path = path.display()))
+            Error::from(e).context(tr!("Не удалось распаковать \"{path}\"", { path: path.display() }))
         }
         _ => anyhow!(invalid_package()),
     }
@@ -62,7 +62,7 @@ pub fn create_links(dest: &Path, links: &[(PathBuf, String)]) -> Result<()> {
     for (file, to) in links {
         std::os::unix::fs::symlink(to, file).ok().context(invalid_package())?;
     }
-    let dest = fs::canonicalize(dest).with_context(|| t!("Не удалось прочитать \"{path}\"", path = dest.display()))?;
+    let dest = fs::canonicalize(dest).with_context(|| tr!("Не удалось прочитать \"{path}\"", { path: dest.display() }))?;
     for (file, _) in links {
         let real = fs::canonicalize(file).ok();
         ensure!(real.is_some_and(|p| p.starts_with(&dest)), invalid_package());
@@ -85,7 +85,7 @@ fn extract(
     let mut total = 0u64;
     let mut pace = Pace::new();
     let show = |percent| {
-        report(json!({"progress":{"step":t!("Проверяем и распаковываем пакет…"),"percent":percent}}))
+        report(json!({"progress":{"step":tr!("Проверяем и распаковываем пакет…"),"percent":percent}}))
     };
     show(0);
     for index in 0..package.len() {
@@ -153,7 +153,7 @@ pub fn unpack(
             && metadata["main"] == main(kind)
             && files.contains(&exe)
             && files.contains(&format!("{app}/{}", main(kind))),
-        t!("Пакет не соответствует выбранной версии.")
+        tr!("Пакет не соответствует выбранной версии.")
     );
     #[cfg(unix)]
     {
@@ -169,7 +169,7 @@ pub fn unpack(
 
 /// Never erase unrelated content even if a workspace was put in the application folder.
 pub fn check_own(root: &Path) -> Result<()> {
-    let failed = |path: &Path| t!("Не удалось прочитать \"{path}\"", path = path.display());
+    let failed = |path: &Path| tr!("Не удалось прочитать \"{path}\"", { path: path.display() });
     let marker = root.join(MARKER);
     let marker = fs::read(&marker).with_context(|| failed(&marker))?;
     let marker = read(&marker).unwrap_or_default();
@@ -216,7 +216,7 @@ pub fn check_own(root: &Path) -> Result<()> {
             };
             ensure!(
                 known,
-                t!("В папке IDE есть посторонние файлы. Перенесите их перед удалением.\n{path}", path = path.display())
+                tr!("В папке IDE есть посторонние файлы. Перенесите их перед удалением.\n{path}", { path: path.display() })
             );
             if info.is_dir() {
                 queue.push(path);
