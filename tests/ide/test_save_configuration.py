@@ -1,12 +1,15 @@
 """Save the configuration or an extension of a base into a file from the menu of an application."""
 
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Event
 from time import monotonic, sleep
 import unittest
 from unittest.mock import patch
 
 from test_mcp_modules import McpArea, PURPOSE
 from check_forms import descriptor, expect, write
+import database_dump
 from process_log import PlatformFailure
 from storage import project_data
 
@@ -101,6 +104,43 @@ class SaveConfiguration(McpArea):
             self.assertEqual(self.start(page)["state"], "done")
             self.assertEqual(other.read_bytes(), b"second")
         self.assertEqual(self.calls, [[], [], ["-Extension", "Прокат"], ["-Extension", "Склад"]])
+
+    def test_copy_to_another_disk_can_be_stopped(self):
+        target = self.folder / "Диск" / "Готовый.cf"
+        target.parent.mkdir()
+        target.write_bytes(b"previous")
+        copying, resume, original = Event(), Event(), database_dump.beside
+
+        class Remote(type(target)):
+            def stat(self, **options):
+                info = super().stat(**options)
+                return type(info)((*info[:2], info.st_dev + 1, *info[3:]))
+
+        def slow(output, place, control):
+            copying.set()
+            self.assertTrue(resume.wait(10))
+            return original(Remote(output), place, control)
+
+        def save():
+            copying.clear()
+            resume.clear()
+            self.ws.change(dict(op="run", revision=self.ws.state["revision"], id=self.app, command="cf",
+                                path=str(target), replace=True))
+            self.assertTrue(copying.wait(10))
+
+        with patch.object(database_dump, "beside", slow), ThreadPoolExecutor(1) as pool:
+            save()
+            # Another request needs the lock of the workspace while the file is on its way.
+            pool.submit(self.ws.stop_operation, self.ws.platform.active.token).result(5)
+            resume.set()
+            self.assertEqual(self.finish()["state"], "cancelled")
+            self.assertEqual([p.name for p in target.parent.iterdir()], [target.name])
+            self.assertEqual(target.read_bytes(), b"previous")
+            save()
+            resume.set()
+            self.assertEqual(self.finish()["state"], "done")
+        self.assertEqual([p.name for p in target.parent.iterdir()], [target.name])
+        self.assertEqual(target.read_bytes(), b"first")
 
     def test_failure_keeps_the_previous_file(self):
         target = self.folder / "Готовый.cf"

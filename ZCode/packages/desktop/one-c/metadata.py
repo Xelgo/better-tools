@@ -687,8 +687,11 @@ class Dump:
             label = (member.text or '').strip()
             yield label, object_path(kind, label)
 
-    def _document_movements(self):
-        """Yield registered documents with their saved registers, or None without a descriptor."""
+    def _document_movements(self, damaged=None):
+        """Yield registered documents with their saved registers, or None without a descriptor.
+
+        Names of unreadable descriptors go to the list, without a list such a descriptor is an error.
+        """
         seen = {}
         for label, path in self._relation_members('Document'):
             document_key = label.casefold()
@@ -709,6 +712,11 @@ class Dump:
                     known = stamp, refs, props.findtext('ObjectBelonging') == 'Adopted'
             except FileNotFoundError:
                 yield label, path, None, False
+                continue
+            except (OSError, ValueError, SyntaxError):
+                if damaged is None:
+                    raise
+                damaged.append(label)
                 continue
             seen[document_key] = known
             yield label, path, *known[1:]
@@ -741,12 +749,13 @@ class Dump:
         result=[]
         missing=0
         if kind=='Document':
-            for label, path, refs, adopted in self._document_movements():
+            damaged=[]
+            for label, path, refs, adopted in self._document_movements(damaged):
                 if refs is None:
                     missing+=1
                 elif key in refs:
                     result.append(dict(name=label,target=path,detail=tr('Заимствован') if adopted else ''))
-            return dict(items=result,missing=missing)
+            return dict(items=result,missing=missing,damaged=damaged)
         suffix,query=sources[kind]
         for label, path in self._relation_members(kind):
             try:

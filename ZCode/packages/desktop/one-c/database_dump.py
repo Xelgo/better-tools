@@ -1,7 +1,10 @@
 """Direct CF/CFE export of an application. Admission runs under Workspace.guard."""
 
+import os
 from pathlib import Path
 import re
+import shutil
+import tempfile
 
 from database_update import bound_application
 from language import tr
@@ -59,6 +62,24 @@ def dump_to_file(platform, folder, base, extension, activity, publish):
         activity.done += 1
         publish(output, activity)
     return report
+
+
+def beside(output, target, control):
+    """The output on the disk of the target. A copy of a large file must not hold the workspace and can be stopped."""
+    if output.stat().st_dev == target.parent.stat().st_dev:
+        return output
+    with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as out:
+        stage = Path(out.name)
+    try:
+        with output.open("rb") as data, stage.open("wb") as out:
+            while chunk := data.read(1 << 20):
+                control.check()
+                out.write(chunk)
+        shutil.copymode(output, stage)
+    except BaseException:
+        stage.unlink(missing_ok=True)
+        raise
+    return stage
 
 
 def proposed_file(ws, app, extension):
@@ -122,8 +143,14 @@ def save_configuration(ws, app, body):
         with ws.guard:
             check()
             target.parent.mkdir(parents=True, exist_ok=True)
-            activity.control.commit()
-            replace_file(output, target)
+        stage = beside(output, target, activity.control)
+        try:
+            with ws.guard:
+                check()
+                activity.control.commit()
+                os.replace(stage, target)
+        finally:
+            stage.unlink(missing_ok=True)
 
     def export(activity):
         report.extend(dump_to_file(platform, folder, base, body.get("extension") or "", activity, publish) or [])

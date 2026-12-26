@@ -291,6 +291,7 @@
   "В выгрузке нет связанных объектов": "No related objects in the dump",
   "В выгрузке отсутствует модуль формы": "The form module is missing from the dump",
   "В выгрузке отсутствует файлов: {missing}": "Files missing from the dump: {missing}",
+  "Не удалось прочитать документы: {names}": "Documents that could not be read: {names}",
   "В выделении есть ячейка только для чтения": "Selection includes a read-only cell",
   "В выражении или тексте запроса нажмите Ctrl+Пробел. После точки появятся поля. Стрелки выбирают вариант, Enter или Tab вставляет его, Esc закрывает список.": "Press Ctrl+Space in an expression or query text. Fields appear after a dot. Arrow keys select an option, Enter or Tab inserts it, Esc closes the list.",
   "В журнале пока нет событий": "No events logged yet",

@@ -105,6 +105,12 @@ class RegisterRecorders(Browser):
             self.assertEqual(names(), ["Заказ", "Отгрузка", "Счёт"])
             self.assertEqual(reads, ["Счёт"])
 
+    def test_one_damaged_document_does_not_hide_the_others(self):
+        write(self.root, "Documents/Заказ.xml", "<<<<<<< HEAD")
+        with self.session() as page:
+            expect(self.section(page, metadata.object_path(*STOCK.split(".")))).to_have_text(["Отгрузка"])
+            expect(page.locator("#objectPage")).to_contain_text("Не удалось прочитать документы: Заказ")
+
 
 if __name__ == "__main__":
     unittest.main()

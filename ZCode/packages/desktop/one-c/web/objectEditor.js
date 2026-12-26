@@ -73,6 +73,7 @@ async function objectMemberships(t, parent, page) {
     if (kind==="Role") roleEditor.links(t, group, result.items);
     else objectReferences(group, result.items, kind);
     if (result.missing) objectNote(group, tr("В выгрузке отсутствует файлов: {missing}", { missing: (result.missing) + "" }));
+    if (result.damaged?.length) objectNote(group, tr("Не удалось прочитать документы: {names}", { names: result.damaged.join(", ") }));
   } catch (err) {
     loading.textContent = err.message;
   }
