@@ -225,7 +225,7 @@ def description(raw, path, pixel):
             f'\t</Picture>\n</ExtPicture>').replace("\n", "\r\n").encode("utf-8-sig")
 
 
-def publish(dump, rel, raw, updated, draft, support, commit, conflict_type, message):
+def publication(dump, rel, raw, draft, conflict_type, message):
     name, = creation.owner_chain(dump, rel)
     obj = xml(raw)[0]
     if obj.tag != "CommonPicture" or obj.findtext("Properties/Name") != name:
@@ -247,6 +247,17 @@ def publish(dump, rel, raw, updated, draft, support, commit, conflict_type, mess
     path = checked(link.parent / "Picture" / ("Picture." + ext)) if ext else None
     description_xml = description(raw, path, draft.get("pixel"))
     result = project(description_xml, path, content, version(description_xml, path, content))
+    steps = []
+    if path:
+        steps.append((path, data if path == old else None, content))
+    steps.append((link, meta, description_xml))
+    if old and old != path:
+        steps.append((old, data, None))
+    return result, steps
+
+
+def publish(dump, rel, raw, updated, draft, support, commit, conflict_type, message):
+    result, steps = publication(dump, rel, raw, draft, conflict_type, message)
     owner = dump.path(rel)
 
     def replace(target, before, after):
@@ -259,12 +270,6 @@ def publish(dump, rel, raw, updated, draft, support, commit, conflict_type, mess
         else:
             commit(dump, target, checked(target), before, after, support, message, resolve=checked)
 
-    steps = []
-    if path:
-        steps.append((path, data if path == old else None, content))
-    steps.append((link, meta, description_xml))
-    if old and old != path:
-        steps.append((old, data, None))
     steps.append((owner, raw, updated))
     done = []
     try:

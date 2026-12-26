@@ -179,7 +179,7 @@ def encode(raw, version, value):
     return text.encode("utf-8-sig" if raw is None or raw.startswith(b"\xef\xbb\xbf") else "utf-8")
 
 
-def publish(dump, rel, raw, updated, draft, support, commit, conflict_type, message):
+def publication(dump, rel, raw, draft, conflict_type, message):
     name, = creation.owner_chain(dump, rel)
     root = xml(raw)
     if root[0].tag != "ScheduledJob" or root[0].findtext("Properties/Name") != name:
@@ -190,7 +190,11 @@ def publish(dump, rel, raw, updated, draft, support, commit, conflict_type, mess
     if draft["revision"] != (sha256(before).hexdigest() if before is not None else None):
         raise conflict_type(message)
     after = encode(before, root.get("version", "2.20"), draft["value"])
-    result = model(after)
+    return model(after), (path, before, after)
+
+
+def publish(dump, rel, raw, updated, draft, support, commit, conflict_type, message):
+    result, (path, before, after) = publication(dump, rel, raw, draft, conflict_type, message)
     owner = checked(dump.root / rel)
     commit(dump, path, path, before, after, support, message, SimpleNamespace(owner=owner, source=raw), resolve=checked)
     try:

@@ -603,7 +603,7 @@ class Dump:
                 continue
         return result
 
-    def subsystems(self):
+    def subsystems(self, describe=None):
         """Read only subsystem definitions; no scan of the object files."""
         if self.external:
             return []
@@ -620,7 +620,9 @@ class Dump:
 
         def collect(rel,name):
             try:
-                definition=xml(self.path(rel)).find('Subsystem')
+                file = self.path(rel)
+                raw = file.read_bytes()
+                definition = xml(raw).find('Subsystem')
             except FileNotFoundError:
                 # Partial Designer exports may omit some referenced objects.
                 return set()
@@ -639,7 +641,8 @@ class Dump:
                 if member:
                     nested=rel[:-4]+'/'+object_path('Subsystem',member)
                     paths.update(collect(nested,f'{name}.{member}'))
-            result.append(dict(name=name,paths=sorted(paths),ownPaths=own))
+            row = dict(name=name, paths=sorted(paths), ownPaths=own)
+            result.append(describe(rel, raw, definition, row) if describe else row)
             return paths
 
         for key,rel in objects.items():

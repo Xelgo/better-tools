@@ -339,6 +339,37 @@ class Workspace(browser.Browser):
             expect(event).to_have_value("OnWrite")
             expect(event.locator("option:checked")).to_have_text("OnWrite")
 
+    def test_subsystem_memberships_keep_metadata_names(self):
+        import test_subsystem_filter as fixture
+
+        self.root = self.folder / "subsystems"
+        fixture.configuration(self.root, fixture.TREE, fixture.OBJECTS)
+        with self.window() as page:
+            page.evaluate("path => openReference(path)", "Documents/Отгрузка.xml")
+            page.locator("#objectTabs").get_by_role("tab", name="Subsystems", exact=True).click()
+            card = page.locator("#objectPage")
+            parent = card.get_by_role("checkbox", name="Include in Продажи", exact=True)
+            child = card.get_by_role("checkbox", name="Include in Продажи › Опт", exact=True)
+            expect(child).to_be_checked()
+            expect(parent).not_to_be_checked()
+            expect(parent.locator("..")).to_contain_text("Included via child subsystems")
+            for theme in ("light", "dark"):
+                page.emulate_media(color_scheme=theme)
+                shot(page, "subsystems-en-" + theme)
+            parent.check()
+            page.click("#save")
+            page.wait_for_function("!active.saving && !active.dirty")
+            self.assertIn("Document.Отгрузка", (self.root / "Subsystems/Продажи.xml").read_text("utf-8-sig"))
+            child.uncheck()
+            path = "Subsystems/Продажи/Subsystems/Опт.xml"
+            file = self.root / path
+            file.write_bytes(file.read_bytes() + b"\n")
+            with page.expect_response(lambda response: response.url.endswith("/api/save")) as saved:
+                page.click("#save")
+            self.assertEqual(saved.value.status, 409)
+            self.assertEqual(saved.value.json()["error"], f"Subsystem changed on disk. {path} Your edits remain in the tab.")
+            expect(child).not_to_be_checked()
+
     def test_ambiguous_module_in_english(self):
         with self.window() as page:
             page.evaluate("path => window.openReference(path)", browser.COMMON)

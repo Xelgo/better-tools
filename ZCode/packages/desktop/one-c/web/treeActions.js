@@ -61,10 +61,10 @@ window.installTreeActions = function installTreeActions() {
     }
     return catalogs.get(path);
   };
-  window.refreshSubsystems = async (path) => {
+  window.refreshSubsystems = async (path, force = false) => {
     // 同一对象可能被多个父子子系统引用，保存后按名称重新解析整个项目的选择。
     // A file read while it was being written leaves no list, the next change has to try again.
-    if (!catalogs.delete(path) && !unread.delete(path)) return;
+    if (!catalogs.delete(path) && !unread.delete(path) && !force && !subsystemEditor.showing(path)) return;
     const request = window.getSubsystems(path);
     try {
       const list = await request;

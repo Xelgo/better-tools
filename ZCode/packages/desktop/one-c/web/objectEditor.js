@@ -1,6 +1,5 @@
 // Page selection belongs to the open document. Fields are projections of its draft.
 const objectRelations = {
-  "Подсистемы": "Subsystem",
   "Функциональные опции": "FunctionalOption",
   "Последовательности": "Sequence",
   "Журналы": "DocumentJournal",
@@ -25,6 +24,7 @@ function objectLink(parent, label, detail, action, symbol) {
     (detail ? "<small>" + esc(detail) + "</small>" : "") + (action ? icon("arrow-up-right") : "");
   if (action) row.onclick = action;
   parent.append(row);
+  return row;
 }
 
 function objectNote(parent, text) {
@@ -49,16 +49,7 @@ async function objectMemberships(t, parent, page) {
   const group = objectGroup(parent, page === "Права" ? tr("Явно заданные права ролей") : page);
   const loading = objectNote(group, tr("Загрузка…"));
   try {
-    let result;
-    if (kind === "Subsystem") {
-      const cfg=projects.forPath(t.path).cfg;
-      const items = (await window.getSubsystems(cfg.path)).filter(s => s.paths.includes(t.path))
-        .map(s => ({name:s.name.replaceAll(".", " › "), target:projects.forPath(t.path).project.prefix+"Subsystems/" +
-          s.name.split(".").join("/Subsystems/") + ".xml"}));
-      result = {items};
-    } else {
-      result = await api("relations/" + kind, t.path);
-    }
+    const result = await api("relations/" + kind, t.path);
     if (!group.isConnected || active !== t) return;
     loading.remove();
     if (kind==="Role") roleEditor.links(t, group, result.items);
@@ -495,6 +486,7 @@ window.renderObjectEditor = function renderObjectEditor(t, moduleNode = null) {
     : service ? ["Основные", "Подсистемы", "Операции", "Права", "Прочее", ...modules.map(n => n.label)]
     : ["Основные", ...(http || numerator ? [] : ["Данные"]), ...modules.filter(isObjectModule).map(n => n.label)];
   if (showRelations) sections.push(tr.mark("Подсистемы"), tr.mark("Функциональные опции"));
+  else if (!sections.includes("Подсистемы") && subsystemEditor.canJoin(t)) sections.push(tr.mark("Подсистемы"));
   const dataFile = children.find(n => ["predefined", "exchange", "xdto"].includes(n.kind));
   if (dataFile) sections.push(dataFile.label);
   if (doc) sections.push(tr.mark("Движения"), tr.mark("Последовательности"), tr.mark("Журналы"));
@@ -585,7 +577,8 @@ window.renderObjectEditor = function renderObjectEditor(t, moduleNode = null) {
     const help = children.find(n => n.kind === "xml" && n.label === "Справка");
     if (help) objectLink(host, tr("Справочная информация"), tr("Открыть"), () => choose(help), "book-open");
     if (!host.children.length) objectNote(host, tr("В выгрузке нет дополнительных свойств"));
-  } else if (objectRelations[page]) {
+  } else if (page === "Подсистемы") void subsystemEditor.memberships(t, host);
+  else if (objectRelations[page]) {
     // 异步读取在组内显示错误，不能阻塞下面的滚动位置恢复。
     void objectMemberships(t, host, page);
   }

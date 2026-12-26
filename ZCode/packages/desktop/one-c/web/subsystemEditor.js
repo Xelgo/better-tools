@@ -1,6 +1,124 @@
 // Both trees project the same direct membership draft. Descendants belong to the navigator filter.
 window.subsystemEditor = (() => {
   const indexes = new WeakMap();
+  const fullName = name => name.replaceAll(".", " › ");
+
+  function canJoin(t) {
+    const project = projects.forPath(t.path);
+    return t.n.top && project && project.project.kind !== "external" &&
+      project.schema.subsystemKinds.some(item => item.kind === t.n.kind);
+  }
+
+  function showing(path) {
+    return active?.mode === "object" && active.objectPage === "Подсистемы" &&
+      projects.forPath(active.path)?.cfg?.path === path;
+  }
+
+  async function memberships(t, host) {
+    const group = objectGroup(host, tr.mark("Подсистемы"));
+    const loading = objectNote(group, tr("Загрузка…"));
+    const project = projects.forPath(t.path);
+    const editable = canJoin(t);
+    try {
+      const items = await (editable ? api("subsystem-memberships", t.path) : window.getSubsystems(project.cfg.path));
+      if (!group.isConnected || active !== t) return;
+      if (!editable) {
+        loading.remove();
+        objectReferences(group, items.filter(s => s.paths.includes(t.path)).map(s => ({
+          name: fullName(s.name), target: project.project.prefix + "Subsystems/" +
+            s.name.split(".").join("/Subsystems/") + ".xml",
+        })), "Subsystem");
+      } else if (items.length) {
+        loading.textContent = tr("Флажок задаёт прямое включение.");
+        drawMemberships(t, group, items);
+      } else loading.textContent = tr("В проекте нет подсистем");
+    } catch (err) {
+      loading.textContent = err.message;
+    }
+  }
+
+  function drawMemberships(t, group, items) {
+    const tree = document.createElement("ul");
+    tree.className = "objectSubsystems";
+    const itemsByName = new Map();
+    const rows = [];
+    const selected = item => t.subsystemMemberships?.get(item.path)?.include ?? item.direct;
+    for (const item of items) {
+      const branch = document.createElement("li");
+      const parent = itemsByName.get(item.name.split(".").slice(0, -1).join("."));
+      const row = document.createElement("div");
+      const input = document.createElement("input");
+      input.type = "checkbox";
+      input.setAttribute("aria-label", tr("Включить в {name}", { name: fullName(item.name) }));
+      input.disabled = !item.revision || !t.support || !t.doc.nodes[0].support;
+      row.append(input);
+      const label = item.name.split(".").at(-1);
+      const link = objectLink(row, label, "", () => {
+        void window.openReference(item.path).catch(err => status(err.message, true));
+      }, {kind: "Subsystem"});
+      const detail = document.createElement("small");
+      link.setAttribute("aria-label", label);
+      link.insertBefore(detail, link.lastElementChild);
+      branch.append(row);
+      if (parent) {
+        if (!parent.lastElementChild.matches("ul")) parent.append(document.createElement("ul"));
+        parent.lastElementChild.append(branch);
+      } else tree.append(branch);
+      itemsByName.set(item.name, branch);
+      rows.push({item, input, detail});
+      input.onchange = () => {
+        if (t.saving || active !== t || input.disabled) {
+          input.checked = selected(item);
+          return;
+        }
+        const before = t.subsystemMemberships;
+        const after = new Map(before);
+        const base = before?.get(item.path) ?? item;
+        if (input.checked === base.direct) after.delete(item.path);
+        else after.set(item.path, {name: item.name, revision: base.revision, direct: base.direct, include: input.checked});
+        t.subsystemMemberships = after.size ? after : null;
+        t.history.push({memberships: true, before, after: t.subsystemMemberships, ref: t.ref, page: t.objectPage});
+        t.redo = [];
+        mark(t);
+        sync();
+      };
+    }
+    const note = objectNote(group, tr("Список подсистем изменился. Отмените правки для недоступных подсистем."));
+    group.append(tree);
+
+    function sync() {
+      const ancestors = new Set();
+      for (const {item} of rows) {
+        if (!selected(item) && !item.viaOwn) continue;
+        for (let end = item.name.lastIndexOf("."); end > 0; end = item.name.lastIndexOf(".", end - 1))
+          ancestors.add(item.name.slice(0, end));
+      }
+      note.hidden = !t.subsystemMemberships ||
+        [...t.subsystemMemberships.values()].every(change => itemsByName.has(change.name));
+      for (const {item, input, detail} of rows) {
+        input.checked = selected(item);
+        const changed = t.subsystemMemberships?.get(item.path);
+        const hints = [];
+        if (changed && item.revision !== changed.revision) hints.push(tr("Состав изменён на диске"));
+        else if (input.disabled) hints.push(tr("Только чтение"));
+        if (item.viaOwn) hints.push(tr("В отборе через элементы объекта"));
+        if (ancestors.has(item.name)) hints.push(tr("В отборе через подчинённые подсистемы"));
+        detail.textContent = hints.join(" · ");
+        detail.hidden = hints.length === 0;
+      }
+    }
+    sync();
+  }
+
+  function saveError(t) {
+    const changed = tabs.find(tab => t.subsystemMemberships?.has(tab.path) &&
+      (tab.dirty || tab.saving || tab.previewing));
+    if (changed) return tr("Сохраните или отмените правки в подсистеме «{name}».", { name: changed.n.label });
+  }
+
+  window.addEventListener("subsystemsChanged", ({detail: {path}}) => {
+    if (showing(path)) window.renderObjectEditor(active);
+  });
 
   function saved(t) {
     const project = projects.forPath(t.path);
@@ -212,5 +330,5 @@ window.subsystemEditor = (() => {
       info.title = err.message;
     });
   }
-  return { render, saved, invalidate: project => indexes.delete(project) };
+  return { render, saved, canJoin, memberships, showing, saveError, invalidate: project => indexes.delete(project) };
 })();

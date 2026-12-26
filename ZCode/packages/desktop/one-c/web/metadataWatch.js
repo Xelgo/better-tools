@@ -464,6 +464,13 @@ window.watchMetadata = () => {
     }
     treeSearch.update();
   };
+  window.refreshSubsystemCards = paths => {
+    const open = targets();
+    return Promise.allSettled(paths.map(({path}) => {
+      const n = open.get(path);
+      if (n) return watched(n) ? updateText(n) : update(n, true);
+    }));
+  };
   // Electron 拦截页面跳转，直接刷新导航树和索引，避免丢失标签页及 Monaco 的撤销栈。
   button.onclick = () => check(true);
   window.addEventListener("focus", () => check());

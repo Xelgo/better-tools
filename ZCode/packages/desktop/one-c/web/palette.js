@@ -100,6 +100,7 @@ window.prepareDocument = function prepareDocument(t, doc, restore = false) {
   t.structure = t.originalChildren = null;
   t.pictureDraft = null;
   t.scheduleDraft = null;
+  t.subsystemMemberships = null;
   if (!restore) t.pictureIndex = null;
   t.removed = [];
   t.doc = doc;
@@ -160,6 +161,7 @@ window.historyStep = function historyStep(redo) {
   t.anchor = h.ref;
   if (h.picture) pictureEditor.history(t, h, redo);
   else if (h.schedule) t.scheduleDraft = redo ? h.after : h.before;
+  else if (h.memberships) t.subsystemMemberships = redo ? h.after : h.before;
   else if (h.values) {
     for (const item of h.values) applyValue(t, t.props.get(item.id), redo ? item.after : item.before);
   }
