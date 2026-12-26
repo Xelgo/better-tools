@@ -329,9 +329,10 @@ function briefProperties(props) {
   }
   return values;
 }
+const registerKinds = new Set(["AccumulationRegister", "InformationRegister", "AccountingRegister", "CalculationRegister"]);
 tool(
   "get_metadata_details",
-  "Свойства, состав и редакция каждого объекта.",
+  "Свойства, состав и редакция каждого объекта. Для регистра поле recorders содержит FQN документов с движениями по этому регистру в выбранном проекте (также при full: true, [] при отсутствии связей).",
   {
     objectFqns: z.array(fqn).min(1).max(100),
     full: z.boolean().default(false),
@@ -340,6 +341,7 @@ tool(
     const { api } = project;
     const schema = await api("metadata"),
       objects = [];
+    const registers = new Set();
     for (const address of objectFqns) {
       const { node, revision, doc, path } = await resolve(schema, address, project);
       const children = node.parent
@@ -357,6 +359,13 @@ tool(
           ...(project.extension && /^[A-Z]/.test(n.kind) && n.kind !== "StandardAttribute" && (n.props ? origin(project, n) : { origin: n.extensionOrigin ?? "own" })),
         })),
       });
+      if (!node.parent && registerKinds.has(node.kind)) registers.add(address);
+    }
+    if (registers.size) {
+      const recorders = await api("register-recorders", "Configuration.xml", { objectFqns: [...registers] });
+      for (const object of objects) {
+        if (registers.has(object.fqn)) object.recorders = recorders[object.fqn];
+      }
     }
     return { objects };
   },
