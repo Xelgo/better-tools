@@ -67,7 +67,12 @@ window.createMerge = ({ post, modal, field, select, note, val, progress, refresh
   const message = (value) => {
     $("mergeMessage").textContent = value;
   };
-  const dirty = () => tabs.some((t) => t.saving || t.dirty) || supportEditor.dirty();
+  function dirty() {
+    const ids = current.updateProjects;
+    // Applying a folder or Git comparison reloads the whole page.
+    const pendingTabs = ids ? unsavedTabs(ids).length > 0 : tabs.some((t) => t.saving || t.dirty);
+    return pendingTabs || supportEditor.dirty();
+  }
   let current,
     diff,
     request = 0,

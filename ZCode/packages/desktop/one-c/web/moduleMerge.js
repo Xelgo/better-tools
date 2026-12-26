@@ -29,7 +29,13 @@
       let start = method.line - 1,
         end = start;
       if (names.has(key) || start < cursor) unsafe();
-      while (start > cursor && /^\s*(?:&|\/\/)/.test(lines[start - 1])) start--;
+      for (let i = start - 1; i >= cursor; i--) {
+        const line = lines[i].trimStart();
+        if (!line) continue;
+        if (!line.startsWith("&") && !line.startsWith("//")) break;
+        // Only a directive binds the intervening blank lines to the method.
+        if (i === start - 1 || line.startsWith("&")) start = i;
+      }
       if (lines.slice(cursor, start).some((line) => guarded.test(line))) unsafe();
       while (end < lines.length && !endMethod.test(lines[end])) end++;
       if (end === lines.length) unsafe();
