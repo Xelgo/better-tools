@@ -437,6 +437,7 @@ function mark(t) {
       : !!(t.pendingQuery || t.pictureDraft || t.scheduleDraft || t.structure || t.removed?.length || Object.keys(t.changes).length + Object.keys(t.orders).length);
   if (dirty !== t.dirty) {
     t.dirty = dirty;
+    if (dirty) window.objectCheck?.changed(t.path, true);
     drawTabs();
     if (ownerTab(t) === ownerTab(active)) refreshObjectChanges();
   }

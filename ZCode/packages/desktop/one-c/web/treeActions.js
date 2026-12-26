@@ -24,7 +24,10 @@ window.installTreeActions = function installTreeActions() {
       paint();
       showTreeMenu(n, e);
     } catch (err) {
-      status(err.message, true);
+      if (request !== treeRequest) return;
+      // A broken descriptor must still be checkable.
+      if (window.objectCheck?.available(n)) showTreeMenu(n, e);
+      else status(err.message, true);
     }
   };
   document.addEventListener("pointerdown", (e) => {
@@ -253,6 +256,8 @@ function treeMenu(n) {
       if (c.kind === "bsl" || c === layout) action(c.label, c, () => choose(c));
   }
   const extra = [];
+  if (window.objectCheck?.available(n))
+    extra.push(command(objectCheck.title, "list-checks", () => objectCheck.run(n)));
   if (n.path?.endsWith(".xml") && (n.kind !== "xml" || n.parent?.kind === "ScheduledJob") && n.exists !== false)
     extra.push(command("Исходный XML", {kind:"xml"}, () => show(n, "xml")));
   const source = n.owner || n.path, project = source && projects.forPath(source)?.project;

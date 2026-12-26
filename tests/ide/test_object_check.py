@@ -304,6 +304,9 @@ class ObjectCheck(unittest.TestCase):
             write(self.root, path, self.files[path].replace(old, new))
         try:
             result = self.check(fqn)
+            if severity == "warning":
+                expected = [code] if code == "module" else []
+                self.assertEqual([r["code"] for r in self.check(fqn, ide=True)["findings"]], expected)
         finally:
             if extra:
                 extra.replace(extra.with_name("removed"))
@@ -332,6 +335,7 @@ class ObjectCheck(unittest.TestCase):
             fqn = f"{entry.tag}.{entry.text}"
             with self.subTest(fqn):
                 self.assertEqual(self.check(fqn, dump)["findings"], [])
+                self.assertEqual(self.check(fqn, dump, ide=True)["findings"], [])
 
     def test_object_rules(self):
         for name, case in OBJECTS.items():
@@ -473,6 +477,7 @@ class ObjectCheck(unittest.TestCase):
                 rows = self.check("Document.Заказ")["findings"]
                 self.assertEqual([(f["severity"], f["code"]) for f in rows], [("warning", "unread")])
                 self.assertIn("Доступ запрещён", rows[0]["message"])
+                self.assertEqual(self.check("Document.Заказ", ide=True)["findings"], rows)
 
     def test_place_of_a_finding(self):
         finding = self.single("Document.Заказ", *FORMS["missing handler"])

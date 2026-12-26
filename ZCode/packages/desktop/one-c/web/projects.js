@@ -188,6 +188,7 @@ window.projects = (() => {
   function forgetProject(id, reopening = false) {
     ++treeRequest;
     window.bslDiagnostics?.forgetProject(id);
+    window.objectCheck?.forget(id);
     tabBar.forgetProject(id, reopening);
   }
   async function change(body) {
@@ -237,6 +238,7 @@ window.projects = (() => {
     paint();
     menuAt(e, [
       ["Открыть свойства", "settings-2", () => show(n.cfg, "object"), !!n.error],
+      ...(!window.objectCheck || p.kind === "external" ? [] : [[objectCheck.title, "list-checks", () => objectCheck.run(n.cfg), !!n.error]]),
       ["Создать объект…", "plus", () => $("createObject").click(), !!n.error || p.kind === "external"],
       ...(p.gitRoot ? [
         ["Открыть в Гит", "git-compare", () => gitTools.select(p.id)],

@@ -17,7 +17,7 @@ from data_types import ALL_GROUPS, FORM_VALUES, NAMESPACES, PRIMITIVES, attribut
 from extension_forms import borrowed_items
 from form_events import CATALOG, definitions, form_types, table_source
 from metadata import EXTERNAL_FORMATS
-from module_methods import ENDINGS, Module
+from module_methods import ENDINGS, Module, line_number
 from object_kinds import KINDS, LABELS, object_path, plural
 from properties import _STANDARD_NAMES
 from rights import TYPES as RIGHTS
@@ -91,6 +91,15 @@ class Tree:
         parser.EndNamespaceDeclHandler = lambda prefix: scopes[prefix].pop()
         parser.Parse(raw, True)
         self.root = builder.close()
+        self.ids = {}
+
+    def address(self, node):
+        """The same element indices as in the property editor, only for trees with findings."""
+        if not self.ids:
+            self.ids[self.root] = "0"
+            for parent in self.root.iter():
+                self.ids.update((child, f"{self.ids[parent]}.{i}") for i, child in enumerate(parent))
+        return self.ids[node]
 
 
 def short(value):
@@ -126,7 +135,8 @@ def methods(source):
             i += 1
         i = module.closing(i + 2, ")")
         contexts = {a.strip("& \t").casefold() for a in method.annotations} & DIRECTIVES or {""}
-        result[method.name.casefold()].append(dict(contexts=contexts, export=module.word(i) in ("экспорт", "export")))
+        result[method.name.casefold()].append(dict(contexts=contexts, export=module.word(i) in ("экспорт", "export"),
+                                                  start=method.start))
     return result
 
 
@@ -136,7 +146,8 @@ def folded(name):
 
 
 class Check:
-    def __init__(self, dump):
+    def __init__(self, dump, ide=False):
+        self.ide = ide
         self.dump = dump
         self.findings, self.seen = [], set()
         self.trees, self.broken, self.files, self.uuids, self.texts = {}, {}, set(), {}, {}
@@ -158,11 +169,21 @@ class Check:
         # An extension may name what it has not borrowed. Only the platform knows if that is allowed there.
         self.missing = "warning" if self.extension else "error"
 
-    def add(self, severity, code, rel, node, element, message, line=None):
+    def add(self, severity, code, rel, node, element, message, line=None, module=None, start=0):
+        # Only incomplete reads are actionable warnings in the IDE. MCP also reports uncertain references,
+        # repeated form item names and ids, and other constructs accepted by the platform.
+        if self.ide and severity == "warning" and code not in ("unread", "module"):
+            return
         tree = self.trees.get(rel)
         if tree and node is not None:
             line = tree.lines.get(node)
         row = dict(severity=severity, code=code, path=rel, line=line, element=short(element), message=message)
+        if self.ide:
+            if module:
+                row["module"] = module
+                row["moduleLine"] = line_number(self.texts.get(module, ""), start)
+            elif tree and node is not None:
+                row["ref"] = tree.address(node)
         key = (rel, code, row["element"], message)
         if key not in self.seen:
             self.seen.add(key)
@@ -314,7 +335,7 @@ class Check:
                 if not self.exists(path):
                     self.files.add(path)
                     self.add("error", "missing-file", rel, child, place, f"Указано в составе объекта, но нет файла {path}.")
-                elif obj.tag != "Subsystem":
+                elif self.ide or obj.tag != "Subsystem":
                     self.descriptor(path, child.tag, name, place)
         if obj.tag != "Subsystem" and obj is self.trees[rel].root[0]:
             for kind in ("Form", "Template"):
@@ -464,7 +485,7 @@ class Check:
             return methods(self.texts[rel])
         except (OSError, ValueError) as error:
             self.add("warning", "module", owner, None, label,
-                     f"Обработчики не проверены, модуль {rel} не разобран: {short(error)}")
+                     f"Обработчики не проверены, модуль {rel} не разобран: {short(error)}", module=rel)
             return None
 
     def methods(self, rel, obj, label):
@@ -488,10 +509,13 @@ class Check:
                      f'"{short(content)}": ожидается CommonModule.Модуль.Метод.')
             return
         name = self.registered("CommonModule", parts[1], content, rel, field, label)
-        found = self.module(f"CommonModules/{name}/Ext/Module.bsl", rel, label) if name else None
+        module = f"CommonModules/{name}/Ext/Module.bsl"
+        found = self.module(module, rel, label) if name else None
         if self.base and found is not None and ("CommonModule", name.casefold()) in self.base.objects:
             # A borrowed module has only the changed methods.
-            original = self.base.module(f"CommonModules/{name}/Ext/Module.bsl", rel, label)
+            original = self.base.module(module, rel, label)
+            if parts[2].casefold() not in found:
+                module = None
             found = None if original is None else {**original, **found}
         if obj.tag == "EventSubscription":
             event = (obj.findtext("Properties/Event") or "").strip()
@@ -502,9 +526,9 @@ class Check:
                 self.add("error", "event", rel, obj.find("Properties/Event"), label,
                          f'У источника подписки нет события "{short(event)}".')
         if found is not None:
-            self.handler(parts[2], found, None, rel, field, label, "общем модуле " + name, export=True)
+            self.handler(parts[2], found, None, rel, field, label, "общем модуле " + name, export=True, module=module)
 
-    def handler(self, name, found, context, rel, node, label, where, export=False):
+    def handler(self, name, found, context, rel, node, label, where, export=False, module=None):
         """The number of parameters is free: 1C drops the values that have no parameter and fills extra ones with Undefined."""
         rows = found.get(name.casefold())
         if not rows:
@@ -512,7 +536,8 @@ class Check:
             self.add(severity, "handler", rel, node, label, f'Обработчика "{short(name)}" нет в {where}.')
             return
         if export and not any(row["export"] for row in rows):
-            self.add("error", "handler", rel, node, label, f'У метода "{name}" в {where} нет слова Экспорт.')
+            self.add("error", "handler", rel, node, label, f'У метода "{name}" в {where} нет слова Экспорт.',
+                     module=module, start=rows[0]["start"])
         if context and not any(row["contexts"] & CONTEXTS[context] for row in rows):
             self.add("warning", "handler-context", rel, node, label,
                      f'Обработчик "{name}" должен выполняться с директивой &{context}.')
@@ -817,7 +842,7 @@ def check(dump, body):
     offset, limit = body.get("offset", 0), body.get("limit", 100)
     if type(offset) is not int or type(limit) is not int or offset < 0 or not 1 <= limit <= PAGE:
         raise ValueError(f"Укажите offset от 0 и limit от 1 до {PAGE}")
-    run = Check(dump)
+    run = Check(dump, ide=body.get("ide") is True)
     rel, kind, name, label = run.target(body.get("fqn"))
     run.descriptor(rel, kind, name, label)
     if not dump.external and rel.count("/") == 1:
