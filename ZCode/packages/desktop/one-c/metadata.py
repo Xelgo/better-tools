@@ -14,7 +14,7 @@ import templates
 from metadata_defaults import DESCRIPTORS
 from storage import is_service_path
 from form_resources import picture_folder, picture_path, safe_file
-from object_kinds import GENERAL, LABELS, object_path, plural, tree_order
+from object_kinds import GENERAL, LABELS, creatable_kinds, object_path, plural, tree_order
 from data_types import ENUM_NAMES, FORM_NAMES, attribute_source
 
 
@@ -534,10 +534,11 @@ class Dump:
             return dict(kind=obj.tag,name=name,title=localized(props,'Synonym') or name,count=1,
                         children=self.children(self.external),support=self.support.mode(''),
                         supportId='',delivery=self.support.summary())
-        cfg=xml(self.path('Configuration.xml')).find('Configuration')
+        root=xml(self.path('Configuration.xml'))
+        cfg=root.find('Configuration')
         if cfg is None: raise ValueError('В Configuration.xml отсутствует Configuration')
         props=cfg.find('Properties')
-        groups=defaultdict(list)
+        groups=defaultdict(list, {kind: [] for kind in creatable_kinds(root.get('version'))})
         extension = props.find("ConfigurationExtensionPurpose") is not None
         for item in cfg.findall('ChildObjects/*'):
             name=(item.text or '').strip()
@@ -547,8 +548,9 @@ class Dump:
                     self.mark_adoption(entry)
                 groups[item.tag].append(entry)
         count=sum(map(len,groups.values()))
-        document_groups=[group(t,groups.pop(t,[])) for t in ('DocumentNumerator','Sequence')]
-        groups['Document']=document_groups+groups['Document']
+        document_groups=[group(t,groups.pop(t)) for t in ('DocumentNumerator','Sequence') if t in groups]
+        if document_groups:
+            groups['Document']=document_groups+groups['Document']
         common=self.modules('.')
         sections=[]
         for t in sorted(groups, key=tree_order):

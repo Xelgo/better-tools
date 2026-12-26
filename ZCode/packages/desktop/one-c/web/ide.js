@@ -38,7 +38,9 @@ function isSubgroup(n) {
   return n.kind === "group" && n.parent?.parent?.project;
 }
 function groupCount(n) {
-  const items = n.type === "Document" ? n.children.filter(c => c.kind === "Document") : n.children;
+  let items = n.children;
+  if (n.type === "Document") items = items.filter(c => c.kind === "Document");
+  if (n.type === "General") items = items.filter(c => c.kind !== "group" || c.children.length);
   return subsystemPaths && (n.parent?.project || isSubgroup(n)) ? items.filter(available).length : items.length;
 }
 function paint(loadingBranches = false) {
@@ -54,7 +56,8 @@ function paint(loadingBranches = false) {
     .map(t => [t.path, t]));
   function append(n, depth, match) {
     if (isInlineModule(n)) return;
-    if (subsystemPaths && (n.top || isSubgroup(n)) && !available(n)) return;
+    if (subsystemPaths && (n.top || isSubgroup(n) ||
+      (n.parent?.project && n.kind === "group" && !n.children.length)) && !available(n)) return;
     if (changed && !gitTree.marked(n)) return;
     const hit = treeSearch.hit(n);
     const filtering = q && !match && !hit;
