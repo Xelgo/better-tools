@@ -536,15 +536,36 @@ class Check:
                 module = None
             found = None if original is None else {**original, **found}
         if obj.tag == "EventSubscription":
-            event = (obj.findtext("Properties/Event") or "").strip()
-            sources = {text(n).partition(":")[2].partition(".")[0] for n in obj.findall("Properties/Source/*")}
-            known = source_types()
-            if event and sources and known.keys() >= sources and not any(
-                    e["alias"] == event for s in sources for e in known[s]["events"]):
-                self.add("error", "event", rel, obj.find("Properties/Event"), label,
-                         f'У источника подписки нет события "{short(event)}".')
+            self.subscription(rel, obj, field, label, name)
         if found is not None:
             self.handler(parts[2], found, None, rel, field, label, "общем модуле " + name, export=True, module=module)
+
+    def subscription(self, rel, obj, field, label, name):
+        if name:
+            path = object_path("CommonModule", name)
+            tree = self.load(path)
+            if tree and tree.root.findtext("CommonModule/Properties/ObjectBelonging") == "Adopted":
+                tree = self.base and self.base.load(path)
+            props = tree and tree.root.find("CommonModule/Properties")
+            # In a file database the thick client may call the handler in its own context.
+            clients = ("ClientManagedApplication", "ClientOrdinaryApplication")
+            if (props is not None and props.findtext("Server", "").strip() in ("false", "0")
+                    and not any(props.findtext(key, "").strip() in ("true", "1") for key in clients)):
+                self.add("warning", "handler-context", rel, field, label,
+                         f'У общего модуля "{name}" выключено свойство "Сервер". Тонкий клиент не найдёт обработчик.')
+        event = obj.findtext("Properties/Event", "").strip()
+        sources = {text(n).partition(":")[2].partition(".")[0] for n in obj.findall("Properties/Source/*")}
+        known = source_types()
+        resolved = sources & known.keys()
+        missing = {s for s in resolved if not any(e["alias"] == event for e in known[s]["events"])}
+        if event and missing:
+            node = obj.find("Properties/Event")
+            if missing == sources:
+                self.add("error", "event", rel, node, label, f'У источника подписки нет события "{short(event)}".')
+            elif missing != resolved:
+                types = ", ".join(sorted(known[s]["label"] for s in missing))
+                self.add("warning", "event", rel, node, label,
+                         f'У следующих источников подписки нет события "{short(event)}": {short(types)}.')
 
     def handler(self, name, found, context, rel, node, label, where, export=False, module=None):
         """The number of parameters is free: 1C drops the values that have no parameter and fills extra ones with Undefined."""
