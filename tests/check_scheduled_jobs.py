@@ -7,6 +7,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from check_forms import descriptor, expect, name, reader, sync_playwright, write
+from clean_dump import launch as launch_browser
 from app import Conflict, Dump, commit, document, save
 from creation import catalog, create
 from metadata import xml
@@ -36,7 +37,7 @@ def exercise(base, exe):
           f"Процедура Скрытая()\nКонецПроцедуры\nПроцедура {method}() Экспорт\nКонецПроцедуры\n")
     original = (root / rel).read_bytes()
     with reader(root) as url, sync_playwright() as pw:
-        browser = pw.chromium.launch(channel="msedge")
+        browser = launch_browser(pw)
         page = browser.new_page(viewport={"width": 1430, "height": 830}, locale="ru-RU")
         page.set_default_timeout(5500)
         errors = []
@@ -112,7 +113,7 @@ def exercise(base, exe):
         page.keyboard.press("Escape")
         page.click("#redoDraft")
         assert original == (root / rel).read_bytes() and not (root / resource).exists()
-        page.keyboard.press("Control+s")
+        page.keyboard.press("ControlOrMeta+s")
         expect(page.locator("#status")).to_contain_text("Сохранено")
         page.reload()
         open_job()

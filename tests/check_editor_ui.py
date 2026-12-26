@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 from check_forms import project, name as generated_name
+from clean_dump import launch
 import subprocess
 import tempfile
 from check_metadata_scenarios import reader, MCP, APP, sync_playwright, expect
@@ -56,7 +57,7 @@ def modules(page,client):
             page.wait_for_timeout(300)
             page.locator(".monaco-menu").get_by_text("Добавить обработчик события",exact=True).first.click()
         else:
-            page.keyboard.press("Control+Alt+e")
+            page.keyboard.press("ControlOrMeta+Alt+e")
         expect(page.locator("#moduleEventSearch")).to_be_visible()
         page.fill("#moduleEventSearch",name)
         expect(page.locator("#eventSignature")).to_have_text(f"Процедура {name}({args})")
@@ -65,7 +66,7 @@ def modules(page,client):
         expect(page.locator("#wsApply")).not_to_be_visible()
         assert page.evaluate("name=>active.dirty && editor.getValue().includes('Процедура '+name)",name)
         page.evaluate("editor.focus()")
-        page.keyboard.press("Control+Alt+e")
+        page.keyboard.press("ControlOrMeta+Alt+e")
         page.fill("#moduleEventSearch",name)
         expect(page.locator("#wsApply")).to_have_text("Перейти")
         page.click("#wsApply")
@@ -103,19 +104,19 @@ def modules(page,client):
         tab("Модуль объекта")
         page.keyboard.insert_text("// объект")
         expect(page.locator("#objectTabs .changed")).to_have_count(2)
-        page.keyboard.press("Control+s")
+        page.keyboard.press("ControlOrMeta+s")
         expect(page.locator("#objectTabs .changed")).to_have_text(["Модуль менеджера"])
         expect(page.locator("#tabs .active.dirty")).to_have_text(name)
         page.select_option("#objectSections",label="Основные")
-        page.keyboard.press("Control+w")
+        page.keyboard.press("ControlOrMeta+w")
         page.click("dialog.question button:not(.yes)")
         expect(page.locator("#tabs .active.dirty")).to_have_text(name)
         tab("Модуль менеджера")
         assert page.evaluate("editor.getValue()")=="// менеджер"
-        page.keyboard.press("Control+w")
+        page.keyboard.press("ControlOrMeta+w")
         page.click("dialog.question .yes")
         expect(page.locator("#tabs .tab")).to_have_count(count-1)
-        page.keyboard.press("Control+Shift+t")
+        page.keyboard.press("ControlOrMeta+Shift+t")
         expect(page.locator("#objectTabs [aria-selected=true]")).to_have_text("Модуль менеджера")
         expect(page.locator("#tabs .active.dirty")).to_have_count(0)
         assert page.evaluate("editor.getValue()")==""
@@ -143,7 +144,7 @@ def sync_draft(page,client,fqn):
     attr.drag_to(page.locator("#outline [data-ref]").get_by_text("Код",exact=True).first,target_position={"x":3,"y":2})
     page.wait_for_function("active.structure?.formSteps?.length===1")
     assert page.evaluate("active.doc.layout.children[0].data")== "Объект.Реквизит1"
-    page.keyboard.press("Control+z")
+    page.keyboard.press("ControlOrMeta+z")
     assert not page.evaluate("active.dirty")
     for redo in [False,True,False]:
         page.evaluate("async redo=>{await activate(testOwner); historyStep(redo); await activate(testForm)}",redo)
@@ -169,16 +170,16 @@ def remove_control(page,client,form):
     item=page.locator("#outline [data-ref]").get_by_text("ПолеПроба",exact=True)
     code=page.locator("#outline [data-ref]").get_by_text("Код",exact=True)
     code.first.click()
-    item.first.click(modifiers=["Control"])
+    item.first.click(modifiers=["ControlOrMeta"])
     page.click("#removeFormElement")
     expect(code).to_have_count(0)
     expect(item).to_have_count(0)
-    page.keyboard.press("Control+z")
+    page.keyboard.press("ControlOrMeta+z")
     expect(code.first).to_be_visible()
     expect(item.first).to_be_visible()
-    page.keyboard.press("Control+y")
+    page.keyboard.press("ControlOrMeta+y")
     expect(code).to_have_count(0)
-    page.keyboard.press("Control+z")
+    page.keyboard.press("ControlOrMeta+z")
     item.first.click()
     item.first.click(button="right")
     ref=page.evaluate("active.ref")
@@ -188,12 +189,12 @@ def remove_control(page,client,form):
     page.click("#context button:has-text('Удалить с формы')")
     expect(item).to_have_count(0)
     expect(control).to_have_count(0)
-    page.keyboard.press("Control+z")
+    page.keyboard.press("ControlOrMeta+z")
     expect(item.first).to_be_visible()
     item.first.click()
     page.keyboard.press("Delete")
     expect(item).to_have_count(0)
-    page.keyboard.press("Control+s")
+    page.keyboard.press("ControlOrMeta+s")
     page.wait_for_function("!active.dirty && !active.saving")
     snap=client.call("get_form_layout_snapshot",formPath=form)
     assert "ПолеПроба" not in [n["name"] for n in snap["children"]]
@@ -222,11 +223,11 @@ def add_control(page,client,form):
     page.click("#wsApply")
     el=page.locator("#outline [data-ref]").get_by_text("МойРеквизит",exact=True)
     expect(el.first).to_be_visible()
-    page.keyboard.press("Control+z")
+    page.keyboard.press("ControlOrMeta+z")
     expect(el).to_have_count(0)
-    page.keyboard.press("Control+y")
+    page.keyboard.press("ControlOrMeta+y")
     expect(el.first).to_be_visible()
-    page.keyboard.press("Control+s")
+    page.keyboard.press("ControlOrMeta+s")
     page.wait_for_function("!active.dirty && !active.saving")
     snap=client.call("get_form_layout_snapshot",formPath=form)
     node=next(n for n in snap["children"] if n["name"]=="МойРеквизит")
@@ -238,7 +239,7 @@ def add_control(page,client,form):
     page.wait_for_function("active.structure?.formSteps?.length===1")
     assert page.evaluate("formProp(active,active.byId.get(active.ref),'DataPath')")=="Объект.ПолеПроба"
     capture(page,"drag-preview")
-    page.keyboard.press("Control+s")
+    page.keyboard.press("ControlOrMeta+s")
     page.wait_for_function("!active.dirty && !active.saving")
     page.keyboard.press("Insert")
     page.click("#elementByPath")
@@ -340,10 +341,10 @@ def palette(page,client,data):
     org.drag_to(page.locator('#outline [data-ref="0"]').first)
     page.wait_for_function("active.structure?.formSteps?.length===2")
     assert page.evaluate("active.doc.layout.children.at(-1).data")== attr_path
-    page.keyboard.press("Control+z")
-    page.keyboard.press("Control+z")
+    page.keyboard.press("ControlOrMeta+z")
+    page.keyboard.press("ControlOrMeta+z")
     expect(field("Width").locator("input")).to_have_value("87")
-    page.keyboard.press("Control+z")
+    page.keyboard.press("ControlOrMeta+z")
     assert not page.evaluate("active.dirty")
     print("Document table drag with generated columns and existing changes survives undo OK",flush=True)
 
@@ -358,7 +359,7 @@ if __name__=="__main__":
         ) as proc:
             try:
                 client=MCP(proc)
-                browser=pw.chromium.launch(channel="msedge")
+                browser=launch(pw)
                 page=browser.new_page(viewport={"width":1710,"height":1020})
                 errors=[]
                 page.on("pageerror",lambda e: errors.append(str(e)))

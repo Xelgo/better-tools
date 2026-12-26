@@ -5,6 +5,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from check_metadata_scenarios import TOP, expect, object_path, reader, sync_playwright, xml
+from clean_dump import launch
 
 
 def exercise(root, page):
@@ -88,7 +89,7 @@ def check(page, url, names, file, rel, nested, child, catalog, command, unknown)
     page.click("#undoDraft")
     assert file.read_bytes() == original
     old = page.evaluate("active.revision")
-    page.keyboard.press("Control+s")
+    page.keyboard.press("ControlOrMeta+s")
     page.wait_for_function("!active.dirty && !active.saving")
     saved = file.read_bytes()
     assert [e.text for e in xml(file)[0].findall("Properties/Content/Item")] == [unknown, command, catalog]
@@ -121,7 +122,7 @@ def check(page, url, names, file, rel, nested, child, catalog, command, unknown)
     page.click("#applySub")
     page.wait_for_function("subsystemPaths.size === 3")
     tree.locator("input:visible").uncheck()
-    page.keyboard.press("Control+s")
+    page.keyboard.press("ControlOrMeta+s")
     page.wait_for_function("!active.dirty && !active.saving && subsystemPaths.size === 2")
     page.click("#clearSub")
     page.fill("#filter", child)
@@ -129,7 +130,7 @@ def check(page, url, names, file, rel, nested, child, catalog, command, unknown)
     tab.click()
     expect(selected).to_contain_text(names["Document"])
     selected.get_by_role("button", name="Исключить " + names["Document"]).click()
-    page.keyboard.press("Control+s")
+    page.keyboard.press("ControlOrMeta+s")
     page.wait_for_function("!active.dirty && !active.saving")
     assert not xml(nested)[0].findall("Properties/Content/Item")
     page.set_viewport_size({"width": 1050, "height": 720})
@@ -138,7 +139,7 @@ def check(page, url, names, file, rel, nested, child, catalog, command, unknown)
     tree.locator("input").check()
     page.screenshot(path=".tools/subsystem-narrow.png")
     assert page.locator("#objectPage").evaluate("el=>el.scrollWidth<=el.clientWidth")
-    page.keyboard.press("Control+s")
+    page.keyboard.press("ControlOrMeta+s")
     page.wait_for_function("!active.dirty && !active.saving")
     assert xml(nested)[0].findtext("Properties/Content/Item") == command
     assert not errors, errors
@@ -150,6 +151,6 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         root = Path(tmp) / "src"
         root.mkdir()
-        browser = pw.chromium.launch(channel="msedge")
+        browser = launch(pw)
         exercise(root, browser.new_page(viewport={"width": 1550, "height": 910}))
         browser.close()

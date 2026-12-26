@@ -512,24 +512,7 @@ class Preview:
         return None
 
     def inline_picture(self, rel, name, filename):
-        import base64
-        from metadata import PICTURE_TYPES
-        from form_resources import picture_path, safe_file
-        ext = Path(filename).suffix[1:].lower()
-        if ext not in PICTURE_TYPES:
-            return None
-        try:
-            item = picture_path(rel, name, filename)
-        except ValueError:
-            return None
-        for dump in (self.dump, self.base):
-            try:
-                path = safe_file(dump.root, item)
-                if path.stat().st_size <= 256 * 1024:
-                    return "data:image/" + PICTURE_TYPES[ext] + ";base64," + base64.b64encode(path.read_bytes()).decode("ascii")
-            except (OSError, ValueError):
-                continue
-        return None
+        return self.dump.inline_picture(rel, name, filename) or self.base.inline_picture(rel, name, filename)
 
 
 def preview_attributes(attributes):

@@ -5,6 +5,7 @@ from tempfile import TemporaryDirectory
 from uuid import uuid4
 
 from check_forms import descriptor, expect, name, project, reader, sync_playwright, write
+from clean_dump import launch
 
 
 def check(browser, root, offline):
@@ -88,7 +89,7 @@ def check(browser, root, offline):
 
 if __name__ == "__main__":
     with TemporaryDirectory() as tmp, sync_playwright() as pw:
-        browser = pw.chromium.launch(channel="msedge")
+        browser = launch(pw)
         for mode in (True, False):
             check(browser, Path(tmp) / str(mode) / "src", mode)
         browser.close()

@@ -6,7 +6,7 @@ globalThis.commonFormProperties = (nodes, changes = {}) => {
   const result = [];
   for (const first of nodes[0].props) {
     if (
-      !["bool", "number", "text", "multiline", "choice"].includes(first.kind) ||
+      !["bool", "number", "text", "multiline", "choice", "picture"].includes(first.kind) ||
       ["Name", "DataPath", "CommandName", "Action", "ID", "UUID", "Handler", "Event"].includes(
         first.key,
       )

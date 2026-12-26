@@ -1,10 +1,10 @@
 """Forms page in an isolated export. No source project is edited."""
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import tempfile
 from check_metadata_scenarios import APP, MCP, xml, reader, sync_playwright, expect
+from clean_dump import launch, scenario_copy
 
 
 def exercise(root, page, url, client):
@@ -43,7 +43,7 @@ def exercise(root, page, url, client):
     slot.locator("select").select_option("Яблоко")
     page.wait_for_function("!active.previewing")
     assert file.read_bytes()==initial
-    page.keyboard.press("Control+s")
+    page.keyboard.press("ControlOrMeta+s")
     page.wait_for_function("!active.dirty && !active.saving")
     assert xml(file)[0].findtext("Properties/DefaultObjectForm")==owner+".Form.Яблоко"
     assert xml(file)[0].findtext("ChildObjects/Form")=="Абрикос"
@@ -68,7 +68,7 @@ def exercise(root, page, url, client):
     expect(left.locator('[aria-selected="true"]')).to_have_text("Яблоко")
     slot.locator('[title="Очистить"]').click()
     page.wait_for_function("active.dirty && !active.previewing")
-    page.keyboard.press("Control+s")
+    page.keyboard.press("ControlOrMeta+s")
     page.wait_for_function("!active.dirty && !active.saving")
     assert not xml(file)[0].findtext("Properties/DefaultObjectForm")
     page.set_viewport_size({"width":1040,"height":780})
@@ -94,14 +94,12 @@ def exercise(root, page, url, client):
 if __name__=="__main__":
     os.environ["ONEC_NO_LSP"]="1"
     with tempfile.TemporaryDirectory(prefix="bt-forms-page-") as tmp:
-        root=Path(tmp)/"src"
-        root.mkdir()
-        shutil.copyfile("E:/ForZCode/cf/Configuration.xml",root/"Configuration.xml")
+        root = scenario_copy(Path(tmp) / "src")
         with reader(root) as url,sync_playwright() as pw,subprocess.Popen(
             ["node",APP/"mcp.mjs",url],stdin=subprocess.PIPE,stdout=subprocess.PIPE,encoding="utf8"
         ) as proc:
             try:
-                browser=pw.chromium.launch(channel="msedge")
+                browser=launch(pw)
                 exercise(root,browser.new_page(viewport={"width":1580,"height":940}),url,MCP(proc))
                 browser.close()
             finally:proc.terminate()

@@ -2,6 +2,7 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from check_forms import descriptor, expect, name, project, reader, sync_playwright, write
+from clean_dump import launch
 from metadata import xml
 
 
@@ -24,7 +25,7 @@ def exercise(folder):
     write(base, body, raw)
     field = xml(base / body).find("ChildItems/InputField").get("name")
     with reader(base) as url, sync_playwright() as pw:
-        browser = pw.chromium.launch(channel="msedge")
+        browser = launch(pw)
         page = browser.new_page(viewport={"width": 1550, "height": 930})
         page.set_default_timeout(12000)
         errors = []

@@ -185,8 +185,9 @@ class DebugMenu(unittest.TestCase):
             # A new title of the command keeps its icon.
             expect(page.locator("#dbgMeasure")).to_have_text("Завершить замер")
             expect(page.locator("#dbgMeasure svg")).to_have_count(1)
+            self.assign(page, "searchNext", "Backspace")
             self.assign(page, "dbgStep", "F8")
-            self.assign(page, "dbgDisableAll", "Shift+F8")
+            self.assign(page, "dbgDisableAll", "Shift+F6")
             self.assign(page, "dbgMeasure", "Control+F8")
             self.assign(page, "dbgOut", "Backspace")
             self.assign(page, "debug", "F6")
@@ -198,9 +199,9 @@ class DebugMenu(unittest.TestCase):
             expect(page.locator("#dbgMenu")).to_be_visible()
             expect(page.locator("#wsDialog")).to_be_hidden()
             changed = dict(KEYS, dbgStart="F6", dbgContinue="F6", dbgStep="F8", dbgMeasure="Ctrl+F8",
-                           dbgDisableAll="Shift+F8")
+                           dbgDisableAll="Shift+F6")
             expect(page.locator('[data-points-command="dbgDisableAll"]')).to_have_attribute(
-                "title", "Отключить все (Shift+F8)")
+                "title", "Отключить все (Shift+F6)")
             del changed["dbgOut"]
             self.assertEqual(page.evaluate(SHOWN), changed)
             self.assertIn("(F6)", page.locator("#wsDebug").get_attribute("title"))
@@ -221,6 +222,7 @@ class DebugMenu(unittest.TestCase):
                 name = "Вне" if outside else "Прямо"
                 with self.session(self.area(name + "1", outside)) as page:
                     self.settings(page, dict(bindings={}, profiles=[PROFILE], selected=0, lastLaunched=0))
+                    self.assign(page, "searchNext", "Backspace")
                     self.assign(page, "dbgStep", "F8")
                     self.assign(page, "dbgIn", "Backspace")
                     self.section(page, "interface")
@@ -269,6 +271,7 @@ class DebugMenu(unittest.TestCase):
 
     def test_bad_files_change_nothing(self):
         with self.session(self.area("Проект")) as page:
+            self.assign(page, "searchNext", "Backspace")
             self.assign(page, "dbgStep", "F8")
             before = self.export(page)
             good = json.loads(before)

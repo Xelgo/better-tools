@@ -64,7 +64,7 @@ window.formSelection = (() => {
   function apply(t, p, field, row, session, after) {
     const previous = t.history.at(-1);
     let batch;
-    if (previous?.session === session && !t.redo.length && !["choice", "bool"].includes(p.kind)) {
+    if (previous?.session === session && !t.redo.length && !["choice", "bool", "picture"].includes(p.kind)) {
       batch = previous.batch;
       previous.after = after;
     } else {

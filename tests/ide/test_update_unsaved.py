@@ -23,7 +23,7 @@ class Update(Browser):
         write(self.addon, "CommonModules/Дополнительный.xml",
               descriptor("CommonModule", "Дополнительный", "", "<Server>true</Server>"))
         write(self.addon, ADDED, "// Расширение\n")
-        (self.folder / "base").mkdir()
+        write(self.folder / "base", "1Cv8.1CD", "")
         self.runs = []
 
     @contextmanager

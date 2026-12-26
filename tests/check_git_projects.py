@@ -92,6 +92,8 @@ def verify_move_guards(base):
     registry = Workspace(Dump(area), base / "safety-profile/workspaces/isolated.json")
     try:
         registry.change(dict(op="project", revision=0, path=str(project)))
+        (base / "db").mkdir()
+        (base / "db" / "1Cv8.1CD").touch()
         registry.change(dict(op="bind", revision=1, owner="main",
                              base=dict(kind="file", folder=str(base / "db"), name="Test")))
         saved = registry.view()

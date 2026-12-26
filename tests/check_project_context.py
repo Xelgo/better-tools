@@ -11,7 +11,7 @@ from project_setup import external_xml
 def check_query_processing(page):
     code = "Процедура Пример()\n    \nКонецПроцедуры"
     page.evaluate("text => {editor.setValue(text); editor.setPosition({lineNumber:2,column:3}); editor.focus()}", code)
-    page.keyboard.press("Control+Alt+q")
+    page.keyboard.press("ControlOrMeta+Alt+q")
     option = page.get_by_role("checkbox", name="С обработкой результата")
     option.check()
     page.click("#queryExpand")
@@ -31,7 +31,7 @@ def check_query_processing(page):
     page.evaluate("editor.trigger('test', 'undo', null)")
     assert page.evaluate("editor.getValue()") == code
     page.evaluate("editor.setPosition({lineNumber:2,column:5}); editor.focus()")
-    page.keyboard.press("Control+Alt+q")
+    page.keyboard.press("ControlOrMeta+Alt+q")
     expect(option).not_to_be_checked()
     page.click("#queryCancel")
     assert page.evaluate("editor.getValue()") == code
@@ -40,7 +40,7 @@ def check_query_processing(page):
         editor.setPosition({lineNumber:1,column:20});
         editor.focus();
     }""")
-    page.keyboard.press("Control+Alt+q")
+    page.keyboard.press("ControlOrMeta+Alt+q")
     expect(page.locator("#queryDialog")).to_be_visible()
     expect(page.locator("#queryProcessingOption")).to_be_hidden()
     page.click("#queryCancel")
@@ -134,7 +134,7 @@ def exercise(browser, root):
             page.evaluate("label=>queryEditor.openProject(projects.nodes.find(n=>n.label===label))", label)
         else:
             page.evaluate("editor.setValue('');editor.focus()")
-            page.keyboard.press("Control+Alt+q")
+            page.keyboard.press("ControlOrMeta+Alt+q")
         expect(page.locator("#queryDialog")).to_be_visible()
         if visible:
             expect(page.locator("#querySourceFile")).to_contain_text("наличие таблиц в ИБ не проверено")
