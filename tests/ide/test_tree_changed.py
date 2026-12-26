@@ -1,6 +1,7 @@
 """The navigator filters the existing metadata tree by its Git snapshot."""
 
 from test_git_tree import CATALOG, COMMON, DOCUMENT, FORM, MANAGER, Tree, descriptor, expect, git, start, write
+from test_module_panel import open_module
 
 
 class ChangedTree(Tree):
@@ -41,7 +42,8 @@ class ChangedTree(Tree):
             expect(self.row(page, "Общие")).to_have_count(0)
             expect(self.row(page, FORM)).to_be_visible()
             page.fill("#filter", "ЗаполнениеДокументов")
-            expect(page.locator("#tree")).to_have_text("Объекты не найдены")
+            expect(page.locator("#tree p")).to_have_text("Объекты не найдены")
+            expect(page.locator("#showAll")).to_be_visible()
             page.click("#clear")
             page.click("#subsystems")
             page.locator('#subList .subRow[title="СтандартныеПодсистемы"] input').check()
@@ -114,8 +116,129 @@ class ChangedTree(Tree):
             tree = page.locator("#tree")
             top = tree.evaluate("el => el.scrollTop")
             self.assertGreater(top, 0)
-            git(self.root, "add", "Catalogs/Товар099.xml")
+            git(self.root, "add", "Catalogs/Товар000.xml")
             git(self.root, "commit", "-qm", "Один товар")
             page.wait_for_function("() => rows.filter(r => r.n.top).length === 99", timeout=15000)
             expect(tree.locator(".selected .label")).to_have_text("Товар050")
-            self.assertEqual(tree.evaluate("el => el.scrollTop"), top)
+            self.assertEqual(tree.evaluate("el => el.scrollTop + rowHeight"), top)
+
+    def test_show_hidden_object_only_on_request(self):
+        start(self.root)
+        write(self.root, MANAGER, "// Правка")
+        with self.session() as page:
+            open_module(page, COMMON)
+            open_module(page, MANAGER)
+            expect(page.locator("#tree .gitBranch")).to_be_visible(timeout=15000)
+            button = self.toggle(page)
+            tab = page.locator("#tabs .tab").filter(has_text="ОбщегоНазначения")
+            tab.click()
+            page.wait_for_function("path => active?.path === path", arg=COMMON)
+            expect(button).to_have_attribute("aria-pressed", "true")
+            expect(self.row(page, "ОбщегоНазначения")).to_have_count(0)
+            for command in ("button", "menu", "link"):
+                if command == "button":
+                    page.click("#locate")
+                elif command == "menu":
+                    tab.click(button="right")
+                    page.get_by_role("menuitem", name="Показать в дереве").click()
+                else:
+                    open_module(page, COMMON)
+                expect(button).to_have_attribute("aria-pressed", "false")
+                expect(page.locator("#status")).to_contain_text('Снят отбор "Только изменённые"')
+                expect(page.locator("#tree .selected .label")).to_have_text("ОбщегоНазначения")
+                self.toggle(page)
+            page.reload()
+            page.wait_for_function("path => active?.ready && active.path === path", arg=COMMON)
+            expect(button).to_have_attribute("aria-pressed", "true")
+
+    def test_locate_in_folded_project(self):
+        start(self.root)
+        write(self.root, COMMON, "// Правка")
+        with self.session() as page:
+            open_module(page, COMMON)
+            expect(page.locator("#tree .gitBranch")).to_be_visible(timeout=15000)
+            button = self.toggle(page)
+            page.click("#collapse")
+            page.click("#locate")
+            expect(button).to_have_attribute("aria-pressed", "true")
+            expect(page.locator("#tree .selected .label")).to_have_text("ОбщегоНазначения")
+
+    def test_search_after_collapse(self):
+        start(self.root)
+        write(self.root, COMMON, "// Правка")
+        with self.session() as page:
+            expect(page.locator("#tree .gitBranch")).to_be_visible(timeout=15000)
+            self.toggle(page)
+            page.click("#collapse")
+            self.row(page, "src").locator(".arrow").click()
+            with self.subTest("all levels"):
+                expect(self.row(page, "Общие")).to_have_attribute("aria-expanded", "false")
+            page.click("#collapse")
+            page.fill("#filter", "ОбщегоНазначения")
+            page.press("#filter", "Enter")
+            expect(page.locator("#tree .selected .label")).to_have_text("ОбщегоНазначения")
+
+    def test_project_without_an_object_row(self):
+        start(self.root)
+        write(self.root, "README.md", "Правка")
+        with self.session() as page:
+            expect(page.locator("#tree .gitBranch")).to_be_visible(timeout=15000)
+            self.toggle(page)
+            expect(page.locator("#tree .label")).to_have_text(["src"])
+
+    def test_configuration_ext_and_failed_refresh(self):
+        start(self.root)
+        write(self.root, "Ext/HomePageWorkArea.xml", "<HomePageWorkArea/>")
+        with self.session() as page:
+            expect(page.locator("#tree .gitBranch")).to_be_visible(timeout=15000)
+            self.toggle(page)
+            with self.subTest("configuration"):
+                expect(page.locator("#tree .label")).to_have_text(["src", "Пример"])
+            page.route("**/api/git-tree", lambda route: route.fulfill(json={"main": None}))
+            page.evaluate("() => gitTree.refresh({paths: [], roots: []}, true)")
+            expect(page.locator("#tree .gitBranch")).to_be_visible()
+            page.click("#subsystems")
+            page.locator('#subList .subRow[title="СтандартныеПодсистемы"] input').check()
+            page.click("#applySub")
+            expect(page.locator("#showAll")).to_be_visible()
+
+    def test_hidden_selection_cannot_receive_paste(self):
+        start(self.root)
+        write(self.root, COMMON, "// Правка")
+        with self.session() as page:
+            open_module(page, MANAGER)
+            expect(page.locator("#tree .gitBranch")).to_be_visible(timeout=15000)
+            self.toggle(page)
+            page.evaluate("() => { memberClipboard.key = () => { window.pasted = true; }; }")
+            page.press("#tree", "ControlOrMeta+v")
+            self.assertFalse(page.evaluate("window.pasted"))
+
+    def changed_forms(self, count):
+        names = [f"Заказ{i:04}" for i in range(count)]
+        self.register(self.root, "".join(f"<Document>{name}</Document>" for name in names))
+        for name in names:
+            write(self.root, f"Documents/{name}.xml", descriptor("Document", name, f"<Form>{name}Форма</Form>"))
+        start(self.root)
+        for name in names:
+            write(self.root, f"Documents/{name}/Forms/{name}Форма.xml", descriptor("Form", name + "Форма"))
+        return names
+
+    def test_load_changed_forms_on_scroll(self):
+        names = self.changed_forms(100)
+        with self.session() as page:
+            expect(page.locator("#tree .gitBranch")).to_be_visible(timeout=15000)
+            pending, requests = [], []
+            page.route("**/api/branch?*", lambda route: pending.append(route))
+            page.on("request", lambda r: requests.append(r.url) if "/api/branch?" in r.url else None)
+            self.toggle(page)
+            with self.subTest("loading"):
+                expect(page.locator("#branchLoading")).to_be_visible()
+            page.unroute("**/api/branch?*")
+            for route in pending:
+                route.continue_()
+            expect(self.row(page, names[0] + "Форма")).to_be_visible(timeout=15000)
+            expect(page.locator("#branchLoading")).to_be_hidden()
+            self.assertLess(len(requests), 40)
+            page.locator("#tree").evaluate("el => el.scrollTop = el.scrollHeight")
+            page.wait_for_function("name => rows.some(r => r.n.label === name)", arg=names[-1] + "Форма")
+            self.assertLess(len(requests), 80)
