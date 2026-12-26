@@ -57,11 +57,11 @@ window.formElementsDraft = (() => {
 
   async function preview(t, operation) {
     if (active !== t || !t.ready || t.saving || !t.support || t.previewing)
-      throw Error("Форма занята или недоступна для изменения");
+      throw Error(tr("Форма занята или недоступна для изменения"));
     const before = snapshot(t);
     const rename = operation.renameItem;
     if (rename && (t.moduleTab?.dirty || t.moduleTab?.saving || t.moduleTab?.loading))
-      throw Error("Сначала сохраните модуль формы.");
+      throw Error(tr("Сначала сохраните модуль формы."));
     const { purpose, move, attribute, attributeType, removeAttribute, renameAttribute, dynamicList } = operation;
     const step = { changes: before.changes, orders: t.orders, removed: t.removed, ...operation };
     const structure = { formSteps: [...(t.structure?.formSteps || []), step] };
@@ -81,7 +81,7 @@ window.formElementsDraft = (() => {
       JSON.stringify(t.changes) !== JSON.stringify(before.changes) ||
       ownerDraft !== card?.structure
     )
-      throw Error("Форма изменилась. Повторите действие.");
+      throw Error(tr("Форма изменилась. Повторите действие."));
     step.previewRevision = doc.previewRevision;
     if (doc.clearedHandlers) step.element.clearedHandlers = doc.clearedHandlers;
     if (rename && doc.renameReview) {
@@ -103,7 +103,7 @@ window.formElementsDraft = (() => {
       selected = [table ? doc.nodes.find(n => n.parent === root?.id && n.kind === "Column" && n.name === doc.addedElement)
         : removeAttribute && !root ? doc.nodes[0] : root];
     } else selected = [purpose ? doc.nodes[0] : controls.get(doc.addedElement)];
-    if (selected.some(n => !n)) throw Error("Элемент не найден в предпросмотре");
+    if (selected.some(n => !n)) throw Error(tr("Элемент не найден в предпросмотре"));
     const node = selected[0];
     if (operation.element?.kind === "PictureDecoration")
       (t.pages.newPictures ??= new Set()).add(node.name);
@@ -142,35 +142,35 @@ window.formElementsDraft = (() => {
     t.propQuery = $("filterProps").value = "";
     mark(t);
     paintDocument(t, true);
-    if (rename) status('Новое имя "' + node.name + '" · Замен в модуле при сохранении — ' + rename.selected.length + " · " + ideSettings.saveHint());
-    else if (move) status("Перемещено элементов — " + selected.length + " · " + ideSettings.saveHint());
+    if (rename) status(tr("Новое имя \"{name}\" · Замен в модуле при сохранении — {length} · {value}", { name: (node.name) + "", length: (rename.selected.length) + "", value: (ideSettings.saveHint()) + "" }));
+    else if (move) status(tr("Перемещено элементов — {length} · {value}", { length: (selected.length) + "", value: (ideSettings.saveHint()) + "" }));
     else if (operation.element?.paste) {
       const {cleared} = doc.addedElement;
-      status("Вставлено элементов — " + selected.length + (cleared.length ?
-        ". Очищены ссылки · " + cleared.join(" · ") : " · " + ideSettings.saveHint()), !!cleared.length);
+      status(cleared.length ? tr("Вставлено элементов — {count}. Очищены ссылки · {links}", { count: selected.length, links: cleared.join(" · ") }) :
+        tr("Вставлено элементов — {count} · {hint}", { count: selected.length, hint: ideSettings.saveHint() }), !!cleared.length);
     }
-    else if (operation.element?.dataPaths) status("Добавлено элементов — " + selected.length + " · " + ideSettings.saveHint());
-    else if (renameAttribute) status("Новое имя «" + node.name + "» · Проверьте обращения в модуле · " + ideSettings.saveHint());
-    else if (removeAttribute) status("Удалено с формы «" + removeAttribute.name + "» · Отменить — " + ideSettings.commandKey("Ctrl+Z"));
+    else if (operation.element?.dataPaths) status(tr("Добавлено элементов — {length} · {value}", { length: (selected.length) + "", value: (ideSettings.saveHint()) + "" }));
+    else if (renameAttribute) status(tr("Новое имя «{name}» · Проверьте обращения в модуле · {value}", { name: (node.name) + "", value: (ideSettings.saveHint()) + "" }));
+    else if (removeAttribute) status(tr("Удалено с формы «{name}» · Отменить — {value}", { name: (removeAttribute.name) + "", value: (ideSettings.commandKey("Ctrl+Z")) + "" }));
     else if (dynamicList) {
       const warning = formList.warning(t, node.name);
       if (warning.error) window.eventLog?.report("error", warning.text);
-      status(warning.text || "Настройки списка изменены · " + ideSettings.saveHint(), !!warning.error, false);
+      status(warning.text || tr("Настройки списка изменены · {value}", { value: (ideSettings.saveHint()) + "" }), !!warning.error, false);
     }
     else if (attributeType) {
       const missing = doc.nodes.flatMap(n => n.props)
         .filter(p => p.key === "DataPath" && p.value.startsWith(node.name + ".") &&
           Object.hasOwn(before.doc.formPaths, p.value) && !Object.hasOwn(doc.formPaths, p.value));
-      if (missing.length) status("У нового типа нет поля «" + missing[0].value + "». Проверьте привязки на форме.", true);
-      else status("Изменён тип реквизита «" + node.name + "» · " + ideSettings.saveHint());
+      if (missing.length) status(tr("У нового типа нет поля «{value}». Проверьте привязки на форме.", { value: (missing[0].value) + "" }), true);
+      else status(tr("Изменён тип реквизита «{name}» · {value}", { name: (node.name) + "", value: (ideSettings.saveHint()) + "" }));
     }
-    else if (attribute) status("Перетащите реквизит на форму или нажмите «Добавить элемент» · " + ideSettings.saveHint());
+    else if (attribute) status(tr("Перетащите реквизит на форму или нажмите «Добавить элемент» · {value}", { value: (ideSettings.saveHint()) + "" }));
     else if (operation.element?.kind === "Button" && !operation.element.command)
-      status('Добавлена кнопка "' + node.name + '" без команды. 1С её не покажет', true);
-    else status(purpose ? "Изменён тип формы · " + ideSettings.saveHint() : "Добавлен элемент «" + node.name + "» · " + ideSettings.saveHint());
+      status(tr("Добавлена кнопка \"{name}\" без команды. 1С её не покажет", { name: (node.name) + "" }), true);
+    else status(purpose ? tr("Изменён тип формы · {value}", { value: (ideSettings.saveHint()) + "" }) : tr("Добавлен элемент «{name}» · {value}", { name: (node.name) + "", value: (ideSettings.saveHint()) + "" }));
   }
   async function change(t, operation) {
-    if (t.previewing) throw Error("Подождите завершения предыдущей операции");
+    if (t.previewing) throw Error(tr("Подождите завершения предыдущей операции"));
     t.previewing = preview(t, operation);
     try {
       await t.previewing;
@@ -201,14 +201,14 @@ window.formElementsDraft = (() => {
 
   function renameItem(t) {
     const node = t.byId.get(t.ref);
-    if (t.multi || !node?.orderGroup || t.formMember) return status("Выберите один элемент формы.", true);
+    if (t.multi || !node?.orderGroup || t.formMember) return status(tr("Выберите один элемент формы."), true);
     if (node.extensionOrigin === "borrowed")
-      return status("Элемент можно переименовать только в основной конфигурации.", true);
-    if (!node.support || !t.support || !t.doc.formPaths) return status("Элемент доступен только для чтения.", true);
-    projects.modal("Переименовать элемент формы",
-      '<label class="wsField"><span>Имя</span><span class="wsInput"><input id="formItemName" required maxlength="80"></span></label>' +
-      "<p>Ссылки на форме обновятся. Вы сможете выбрать, какие обращения заменить в модуле.</p>",
-      "Переименовать", async () => {
+      return status(tr("Элемент можно переименовать только в основной конфигурации."), true);
+    if (!node.support || !t.support || !t.doc.formPaths) return status(tr("Элемент доступен только для чтения."), true);
+    projects.modal(tr("Переименовать элемент формы"),
+      `<label class="wsField"><span>${esc(tr("Имя"))}</span><span class="wsInput"><input id="formItemName" required maxlength="80"></span></label>` +
+      `<p>${esc(tr("Ссылки на форме обновятся. Вы сможете выбрать, какие обращения заменить в модуле."))}</p>`,
+      tr("Переименовать"), async () => {
         const newName = $("formItemName").value.trim();
         if (newName !== node.name) await change(t, { renameItem: { name: node.name, newName } });
       });
@@ -217,15 +217,15 @@ window.formElementsDraft = (() => {
   }
 
   function reviewModule(t, rename, {rows, locked}) {
-    const hint = locked ? "Правила поддержки запрещают менять модуль. Изменится только форма."
-      : "Выберите замены в модуле. Редактор внесёт их при сохранении формы.";
+    const hint = locked ? tr("Правила поддержки запрещают менять модуль. Изменится только форма.")
+      : tr("Выберите замены в модуле. Редактор внесёт их при сохранении формы.");
     const list = rows.map(({line, before, name, after, certain}, i) =>
       '<label><input type="checkbox" value="' + i + '"' + (locked ? " disabled" : certain ? " checked" : "") + ">" +
-      '<span>' + line + (certain ? "" : " · возможно") + " — <code>" + esc(before) + "<strong>" +
+      '<span>' + line + (certain ? "" : tr(" · возможно")) + " — <code>" + esc(before) + "<strong>" +
       esc(name) + "</strong>" + esc(after) + "</code></span></label>").join("");
     projects.modal(rename.name + " → " + rename.newName, "<p>" + hint + "</p>" +
-      '<fieldset id="formItemUses" class="bindingOptions"><legend>Модуль формы</legend>' + list + "</fieldset>",
-      "Переименовать", () => {
+      `<fieldset id="formItemUses" class="bindingOptions"><legend>${esc(tr("Модуль формы"))}</legend>` + list + "</fieldset>",
+      tr("Переименовать"), () => {
         const selected = [...$("formItemUses").querySelectorAll("input:checked")].map(input => Number(input.value));
         return change(t, {renameItem: {...rename, selected}});
       });
@@ -233,10 +233,10 @@ window.formElementsDraft = (() => {
 
   function renameAttribute(t, node) {
     const table = node.kind === "Column" ? t.byId.get(node.parent).name : undefined;
-    projects.modal("Переименовать " + (table ? "колонку" : "реквизит формы"),
-      '<label class="wsField"><span>Имя</span><span class="wsInput"><input id="formAttributeName" required maxlength="80"></span></label>' +
-      '<p>Пути к данным на форме обновятся. Обращения в модуле нужно проверить отдельно.</p>',
-      "Переименовать", async () => {
+    projects.modal(table ? tr("Переименовать колонку") : tr("Переименовать реквизит формы"),
+      `<label class="wsField"><span>${esc(tr("Имя"))}</span><span class="wsInput"><input id="formAttributeName" required maxlength="80"></span></label>` +
+      `<p>${esc(tr("Пути к данным на форме обновятся. Обращения в модуле нужно проверить отдельно."))}</p>`,
+      tr("Переименовать"), async () => {
         const newName = $("formAttributeName").value.trim();
         if (newName !== node.name) await change(t, { renameAttribute: { name: node.name, table, newName } });
       });
@@ -264,7 +264,7 @@ window.formElementsDraft = (() => {
     const host = parent || t.byId.get("0");
     const allowed = kinds[host.kind];
     if (!allowed?.length || host.support === 0)
-      return status("В выбранную группу нельзя добавить элемент.", true);
+      return status(tr("В выбранную группу нельзя добавить элемент."), true);
     const place = placement(t, current, true, inside, new Set(Object.keys(kinds)));
     const byPath = host.id === "0" || containers.has(host.kind)
       ? kind => openByPath(t, () => open(t, kind)) : null;
@@ -289,19 +289,19 @@ window.formElementsDraft = (() => {
       '<label class="wsField"><span>' + label + '</span><select id="' + id + '"></select></label>';
     const value = (id) => $(id).value.trim();
     projects.modal(
-      "Добавить элемент",
-      '<div id="newElementEditor"><div class="wsField"><label for="newDataPath">Путь к данным</label>' +
-        '<div class="wsInput"><input required autocomplete="off" id="newDataPath" placeholder="Выберите или введите путь">' +
-        '<button type="button" id="chooseDataPath" aria-label="Выбрать путь к данным" aria-controls="newPathOptions" aria-expanded="false">' +
+      tr("Добавить элемент"),
+      `<div id="newElementEditor"><div class="wsField"><label for="newDataPath">${esc(tr("Путь к данным"))}</label>` +
+        `<div class="wsInput"><input required autocomplete="off" id="newDataPath" placeholder="${esc(tr("Выберите или введите путь"))}">` +
+        `<button type="button" id="chooseDataPath" aria-label="${esc(tr("Выбрать путь к данным"))}" aria-controls="newPathOptions" aria-expanded="false">` +
         icon("chevron-down") +
         "</button></div></div>" +
-        '<select hidden size="6" id="newPathOptions" aria-label="Доступные пути к данным"></select>' +
-        select("Вид элемента", "newElementKind") +
-        field("Имя", "newElementName", 'maxlength="80" placeholder="Автоматически"') +
-        field("Заголовок", "newElementTitle", 'placeholder="По реквизиту"') +
-        select("Расположение", "newElementParent") +
+        `<select hidden size="6" id="newPathOptions" aria-label="${esc(tr("Доступные пути к данным"))}"></select>` +
+        select(tr("Вид элемента"), "newElementKind") +
+        field(tr("Имя"), "newElementName", `maxlength="80" placeholder="${esc(tr("Автоматически"))}"`) +
+        field(tr("Заголовок"), "newElementTitle", `placeholder="${esc(tr("По реквизиту"))}"`) +
+        select(tr("Расположение"), "newElementParent") +
         "</div>",
-      "Добавить",
+      tr("Добавить"),
       async () => {
         const parent = value("newElementParent");
         const element = {
@@ -319,7 +319,7 @@ window.formElementsDraft = (() => {
     const options = $("newPathOptions");
     const picker = $("chooseDataPath");
     const parent = $("newElementParent");
-    parent.add(new Option("Форма", ""));
+    parent.add(new Option(tr("Форма"), ""));
     for (const node of t.doc.nodes)
       if (containers.has(node.kind) && node.support && node.orderGroup && !t.removed.includes(node.id))
         parent.add(new Option(node.name, node.name));
@@ -349,25 +349,25 @@ window.formElementsDraft = (() => {
         return;
       }
       display(false);
-      $("newElementName").placeholder = "Имя группы";
-      $("newElementTitle").placeholder = "По имени группы";
+      $("newElementName").placeholder = tr("Имя группы");
+      $("newElementTitle").placeholder = tr("По имени группы");
       if (t.doc.nodes.some(n => n.name === parent.value && n.kind === "Table")) parent.value = "";
       $("newElementName").focus();
     };
     function sync() {
       $("wsError").textContent = "";
       const entry = choices.get(input.value.trim());
-      kind.replaceChildren(new Option("Автоматически", ""));
-      if (entry?.kind === "Table") kind.add(new Option("Таблица", "Table"));
+      kind.replaceChildren(new Option(tr("Автоматически"), ""));
+      if (entry?.kind === "Table") kind.add(new Option(tr("Таблица"), "Table"));
       else {
-        kind.add(new Option("Поле ввода", "InputField"));
-        kind.add(new Option("Поле надписи", "LabelField"));
+        kind.add(new Option(tr("Поле ввода"), "InputField"));
+        kind.add(new Option(tr("Поле надписи"), "LabelField"));
         if (!entry || entry.kind === "CheckBoxField")
-          kind.add(new Option("Поле флажка", "CheckBoxField"));
+          kind.add(new Option(tr("Поле флажка"), "CheckBoxField"));
       }
-      kind.add(new Option("Обычная группа", "UsualGroup"));
-      $("newElementName").placeholder = entry ? entry.controlName || input.value.split(".").at(-1) : "Автоматически";
-      $("newElementTitle").placeholder = entry?.title || "По реквизиту";
+      kind.add(new Option(tr("Обычная группа"), "UsualGroup"));
+      $("newElementName").placeholder = entry ? entry.controlName || input.value.split(".").at(-1) : tr("Автоматически");
+      $("newElementTitle").placeholder = entry?.title || tr("По реквизиту");
       if (entry?.table) {
         const table = t.doc.nodes.find(
           (n) =>
@@ -391,7 +391,7 @@ window.formElementsDraft = (() => {
         options.add(new Option(label, path, false, input.value === path));
       }
       if (!options.length) {
-        const empty = new Option("Нет подходящих реквизитов", "");
+        const empty = new Option(tr("Нет подходящих реквизитов"), "");
         empty.disabled = true;
         options.add(empty);
       }
@@ -455,7 +455,7 @@ window.formElementsDraft = (() => {
   async function drop(t, batch, target, after, inside) {
     const position = placement(t, target, after, inside);
     const { dataPaths, skipped } = batch;
-    if (!dataPaths.length && !skipped.length) return status("Выберите реквизиты формы.", true);
+    if (!dataPaths.length && !skipped.length) return status(tr("Выберите реквизиты формы."), true);
     try {
       if (dataPaths.length) {
         const element = dataPaths.length > 1 || skipped.length ? { dataPaths } : { dataPath: dataPaths[0] };
@@ -466,7 +466,7 @@ window.formElementsDraft = (() => {
       if (!skipped.length) return status(err.message, true);
       skipped.push(err.message);
     }
-    if (skipped.length) status("Не добавлены поля · " + skipped.join(" · "), true);
+    if (skipped.length) status(tr("Не добавлены поля · {value}", { value: (skipped.join(" · ")) + "" }), true);
   }
   function move(t, refs, source, target, after, inside) {
     const names = [source.name, ...[...refs].filter(id => id !== source.id).map(id => t.byId.get(id).name)];

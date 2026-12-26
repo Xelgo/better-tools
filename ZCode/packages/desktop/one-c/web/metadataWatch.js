@@ -94,8 +94,8 @@ window.reloadModule = (t, doc, agent = false) => {
     if (draft && changed && !merged) t.replacedDraft = true;
     if (replaced) t.mcpNotice = replaced;
     else if (draft && changed) t.mcpNotice = merged
-      ? "MCP обновил модуль. Ваши правки остались во вкладке."
-      : "MCP заменил черновик. " + ideSettings.commandKey("Ctrl+Z") + " вернёт его за один шаг.";
+      ? tr("MCP обновил модуль. Ваши правки остались во вкладке.")
+      : tr("MCP заменил черновик. {key} вернёт его за один шаг.", { key: ideSettings.commandKey("Ctrl+Z") });
     else if (!merged) {
       delete t.mcpNotice;
       delete t.replacedDraft;
@@ -268,7 +268,7 @@ window.watchMetadata = () => {
       window.linkProjectTree(project, data);
       Object.assign(project.schema, schema);
       if (configuration === n && !subsystemPaths) {
-        $("total").textContent = data.count.toLocaleString("ru") + " объектов метаданных";
+        $("total").textContent = tr("{value} объектов метаданных", { value: (data.count.toLocaleString(document.documentElement.lang)) + "" });
       }
       window.refreshProjectTitle(project);
     } else {
@@ -283,7 +283,7 @@ window.watchMetadata = () => {
       // 保留草稿及原始修订号，撤销本地修改后再更新卡片。树和模块补全已使用新字段。
       if (card.ready) card.pendingMetadata = true;
       if (card.dirty && !manual && data.stamp !== known)
-        status("Изменён состав объекта «" + n.label + "». Черновик сохранён во вкладке.", true);
+        status(tr("Изменён состав объекта «{label}». Черновик сохранён во вкладке.", { label: (n.label) + "" }), true);
       return;
     }
     card.pendingMetadata = false;
@@ -351,12 +351,12 @@ window.watchMetadata = () => {
     if (!doc || !t.dirty || t.saving || t.revision !== revision) return;
     if (doc.revision === revision && !t.outside) return;
     t.outside = doc.revision !== revision &&
-      "Файл изменён на диске, ваши правки остались во вкладке. Чтобы получить новую версию, отмените их.";
+      tr("Файл изменён на диске, ваши правки остались во вкладке. Чтобы получить новую версию, отмените их.");
     mark(t);
   }
 
   async function refresh(manual) {
-    const response = await fetch("/api/source-changes?after=" + revision + "&token=" + encodeURIComponent(token) +
+    const response = await apiFetch("source-changes?after=" + revision + "&token=" + encodeURIComponent(token) +
       "&git=1&points=" + debugTools.pointsSeen() + "&history=" + gitHistory.watched());
     const changes = await response.json();
     if (!response.ok) throw Error(changes.error);
@@ -411,7 +411,7 @@ window.watchMetadata = () => {
       const batch = paths.slice(i, i + 128);
       let stamps;
       if (manual || changes.polling) {
-        const response = await fetch("/api/metadata-stamps", {
+        const response = await apiFetch("metadata-stamps", {
           method: "POST",
           headers: { "Content-Type": "application/json", "X-1C-Editor": "1" },
           body: JSON.stringify({ paths: batch }),
@@ -514,7 +514,7 @@ window.watchMetadata = () => {
     if (manual) button.disabled = true;
     try {
       await refresh(manual);
-      if (manual) status("Навигатор обновлён");
+      if (manual) status(tr("Навигатор обновлён"));
     } catch (e) {
       if (manual) status(e.message, true);
     } finally {

@@ -1,5 +1,6 @@
 """One debugger per desktop workspace. Only the listener consumes server events."""
 
+from language import error_text, localized, render, tr
 from contextlib import ExitStack
 from subprocess import TimeoutExpired
 from threading import Condition, Event, RLock, Thread
@@ -12,7 +13,7 @@ from debug_modules import Modules
 from stop_rules import validate, wire
 from storage import workspace_runtime
 
-CURSOR_INTERRUPTED = "Связь прерывалась, переход до курсора отменён"
+CURSOR_INTERRUPTED = tr.mark("Связь прерывалась, переход до курсора отменён")
 
 
 def target_info(node):
@@ -42,7 +43,7 @@ def error_view(event, resolve):
     text = " → ".join(" ".join(cause.split()) for cause in reversed(causes) if cause.strip())
     module = record.find("moduleID")
     return {
-        "text": text[:500] or "Ошибка 1С",
+        "text": text[:500] or tr.shared("Ошибка 1С"),
         "module": record.findtext("moduleName", ""),
         "line": line,
         "path": resolve(module) if line and module is not None else "",
@@ -102,8 +103,8 @@ class DebugSession:
             if settings.get("measure"):
                 self.measure(True)
             self.discover()
-            Thread(target=self.listen, daemon=True, name="1C debug events").start()
-            Thread(target=self.monitor, daemon=True, name="1C debug targets").start()
+            Thread(target=localized(self.listen), daemon=True, name="1C debug events").start()
+            Thread(target=localized(self.monitor), daemon=True, name="1C debug targets").start()
             return address
         except Exception:
             self.close()
@@ -154,15 +155,15 @@ class DebugSession:
                 self.send_points(self.point_groups)
             except ValueError as exc:
                 # Do not lose other events in this reply. Retry after the next successful ping.
-                self.listener_error = str(exc)
+                self.listener_error = error_text(exc)
 
     def run_to_cursor(self, uid, body):
         line, path = body.get("line"), body.get("path")
         if not isinstance(path, str) or type(line) is not int or line < 1:
-            raise ValueError("Выберите строку в модуле")
+            raise ValueError(tr("Выберите строку в модуле"))
         groups = self.modules.points([dict(path=path, line=line, condition="", enabled=True)])
         if not groups:
-            raise ValueError("Этот модуль не входит в отлаживаемую конфигурацию")
+            raise ValueError(tr("Этот модуль не входит в отлаживаемую конфигурацию"))
         self.cursor = dict(target=uid, number=self.targets[uid]["number"], key=next(iter(groups)), path=path, line=line)
         try:
             self.send_points(self.point_groups)
@@ -176,7 +177,7 @@ class DebugSession:
         settings = {**self.settings, **changes}
         types = settings["types"]
         if not types or not all(isinstance(t, str) and t.isalnum() for t in types):
-            raise ValueError("Выберите типы предметов отладки")
+            raise ValueError(tr("Выберите типы предметов отладки"))
         users = {u.strip().casefold() for u in settings["users"] if u.strip()}
         validate(settings)
         if "points" in changes:
@@ -242,7 +243,7 @@ class DebugSession:
                     self.monitor_error = ""
             except ValueError as exc:
                 with self.lock:
-                    self.monitor_error = str(exc)
+                    self.monitor_error = error_text(exc)
                     self.cancel_cursor(interrupted=True)
 
     def listen(self):
@@ -262,7 +263,7 @@ class DebugSession:
             except (ValueError, OSError, AttributeError, KeyError, ArithmeticError) as exc:
                 if not self.done.is_set():
                     with self.lock:
-                        self.listener_error = str(exc)
+                        self.listener_error = error_text(exc)
                         self.cancel_cursor(interrupted=True)
                     self.done.wait(1)
 
@@ -336,7 +337,7 @@ class DebugSession:
                 if newly_stopped and self.on_stop and uid not in self.quiet:
                     self.on_stop()
         elif command in ("rteProcessing", "rteOnBPConditionProcessing"):
-            message = event.findtext(".//descr") or event.findtext(".//message", "Ошибка 1С")
+            message = event.findtext(".//descr") or event.findtext(".//message", tr.shared("Ошибка 1С"))
             # 1C sends the stack and its error as two events of one reply, in any order.
             self.failures[uid] = message
             if uid in self.stops:
@@ -376,7 +377,7 @@ class DebugSession:
             self.measure_saved = True
             self.measure_error = ""
         except (ValueError, OSError) as exc:
-            self.measure_error = f"Не удалось сохранить замер. {exc}"
+            self.measure_error = tr.shared("Не удалось сохранить замер. {exc}", {"exc": error_text(exc)})
 
     def report(self, report):
         if not self.measure_id or report.findtext("sessionID") != self.measure_id:
@@ -433,9 +434,9 @@ class DebugSession:
                 )
                 result = self.pending[ticket]
             if self.done.is_set() or self.stops.get(uid) is not stop:
-                raise ValueError("Остановка уже неактуальна")
+                raise ValueError(tr("Остановка уже неактуальна"))
             if result is None or result.findtext("expressionResultID") != ticket:
-                raise ValueError("Нет результата вычисления от 1С")
+                raise ValueError(tr("Нет результата вычисления от 1С"))
             return values(result, expression, path, view, offset)
         finally:
             self.pending.pop(ticket)
@@ -454,10 +455,10 @@ class DebugSession:
             if op == "state" and not self.active():
                 return {}
             if self.done.is_set() or (op != "state" and body.get("session") != self.http.uid):
-                raise ValueError("Сеанс отладки изменился")
+                raise ValueError(tr("Сеанс отладки изменился"))
             if op == "terminate":
                 if not self.can_terminate():
-                    raise ValueError("У сеанса нет работающего клиента, запущенного отладчиком")
+                    raise ValueError(tr("У сеанса нет работающего клиента, запущенного отладчиком"))
                 self.terminate_client()
             if op in ("disconnect", "terminate"):
                 self.close()
@@ -470,11 +471,11 @@ class DebugSession:
                     try:
                         self.discover()
                     except ValueError as exc:
-                        self.monitor_error = str(exc)
+                        self.monitor_error = error_text(exc)
             elif op == "target":
                 uid = body["target"]
                 if uid not in self.targets:
-                    raise ValueError("Предмет отладки больше не доступен")
+                    raise ValueError(tr("Предмет отладки больше не доступен"))
                 enable = body["enabled"] is True
                 self.http.connect_targets([uid], enable)
                 if enable:
@@ -496,32 +497,32 @@ class DebugSession:
                 uid = body["target"]
                 stop = self.stops.get(uid)
                 if not stop or body.get("stop") != stop["id"]:
-                    raise ValueError("Остановка уже неактуальна")
+                    raise ValueError(tr("Остановка уже неактуальна"))
                 if op in ("evaluate", "modify"):
                     frame = body["frame"]
                     if type(frame) is not int or not 0 <= frame < len(stop["frames"]):
-                        raise ValueError("Выберите кадр стека")
+                        raise ValueError(tr("Выберите кадр стека"))
                     expression = body.get("expression")
                     path = body.get("path", [])
                     if expression is not None and (not isinstance(expression, str) or not expression.strip()):
-                        raise ValueError("Укажите выражение BSL")
+                        raise ValueError(tr("Укажите выражение BSL"))
                     if not isinstance(path, list) or any(
                         not (isinstance(segment, str) and segment or type(segment) is int and segment >= 0)
                         for segment in path
                     ):
-                        raise ValueError("Недопустимый путь к значению")
+                        raise ValueError(tr("Недопустимый путь к значению"))
                     if op == "modify":
                         new_expression = body.get("newExpression")
                         if expression is None or not isinstance(new_expression, str) or not new_expression.strip():
-                            raise ValueError("Укажите выражение для нового значения")
+                            raise ValueError(tr("Укажите выражение для нового значения"))
                         self.http.modify(uid, frame, expression, path, new_expression)
                         return {"modified": True}
                     view = body.get("view", "context" if expression is None else "none")
                     offset = body.get("offset", 0)
                     if view not in ("none", "context", "collection", "enum") or type(offset) is not int or offset < 0:
-                        raise ValueError("Недопустимый режим просмотра значения")
+                        raise ValueError(tr("Недопустимый режим просмотра значения"))
                     if expression is None and (path or view != "context"):
-                        raise ValueError("Укажите выражение BSL")
+                        raise ValueError(tr("Укажите выражение BSL"))
                     return self.evaluate(uid, stop, frame, expression, path, view, offset)
                 if op == "RunToCursor":
                     self.run_to_cursor(uid, body)
@@ -536,20 +537,21 @@ class DebugSession:
                     self.refresh_stops()
                 except ValueError as exc:
                     # The command succeeded. Keep unconfirmed stops until the next target poll.
-                    self.monitor_error = str(exc)
+                    self.monitor_error = error_text(exc)
                 # A target may not have picked up the command yet.
                 self.recheck_stops = bool(self.stops)
             elif op != "state":
-                raise ValueError("Неизвестная команда отладчика")
+                raise ValueError(tr("Неизвестная команда отладчика"))
             result = {
                 "session": self.http.uid,
                 "address": self.http.address,
                 "application": self.application,
                 "targets": [dict(t, connected=uid in self.connected) for uid, t in self.targets.items()],
-                "stops": dict(self.stops),
-                "error": self.listener_error or self.monitor_error or self.error,
+                "stops": {uid: dict(stop, error=render(stop["error"])) for uid, stop in self.stops.items()},
+                "error": render(self.listener_error or self.monitor_error or
+                                (tr(CURSOR_INTERRUPTED) if self.error is CURSOR_INTERRUPTED else self.error)),
                 "recording": self.recording,
-                "measureError": self.measure_error,
+                "measureError": render(self.measure_error),
                 "measureId": self.measure_id.replace("-", ""),
                 "canTerminate": self.can_terminate(),
                 "version": self.version,
@@ -558,7 +560,8 @@ class DebugSession:
                 result["cursor"] = dict(path=self.cursor["path"], line=self.cursor["line"])
             if self.error_view and not body.get("agent"):
                 # Given out once: a reload of the page must not open the module again.
-                result["errorView"], self.error_view = self.error_view, None
+                result["errorView"] = dict(self.error_view, text=render(self.error_view["text"]))
+                self.error_view = None
             if op == "measure" or body.get("version") != self.version or body.get("session") != self.http.uid:
                 result["rows"] = [dict(row) for row in self.rows.values()]
             if body.get("session") != self.http.uid:
@@ -578,18 +581,18 @@ class DebugSession:
                 self.client.wait(timeout=5)
         except (OSError, TimeoutExpired) as exc:
             if self.client.poll() is None:
-                raise ValueError("Не удалось завершить клиент 1С") from exc
+                raise ValueError(tr("Не удалось завершить клиент 1С")) from exc
 
     def terminate_for_update(self, activity):
         with self.lock:
             if not self.can_terminate():
                 return
-            activity.step("Завершение клиента отладки")
+            activity.step(tr("Завершение клиента отладки"))
             if self.agent and not self.done.is_set():
                 try:
                     self.discover()
                 except ValueError as exc:
-                    self.monitor_error = str(exc)
+                    self.monitor_error = error_text(exc)
             self.terminate_client()
             self.close()
 

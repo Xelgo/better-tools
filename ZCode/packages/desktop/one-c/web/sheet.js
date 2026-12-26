@@ -183,7 +183,7 @@ window.sheetEditor = (() => {
       el.classList.toggle("cut",m.wrap==="Cut" || m.type==="Parameter");
       const content=document.createElement("span");
       content.textContent=text;
-      el.title=text+(m.detail?"\nРасшифровка · "+m.detail:"");
+      el.title=text+(m.detail?tr("\nРасшифровка · {detail}", { detail: (m.detail) + "" }):"");
       el.append(content);
       el.style.font=fontStyle(m);
       el.style.lineHeight="1.08";
@@ -223,7 +223,7 @@ window.sheetEditor = (() => {
     head.replaceChildren();
     for (let i=0;i<xs.length-1;i++)
       box(element(head,"mxCol"+(i===c?" sel":""),i+1),xs[i],0,xs[i+1]-xs[i]).dataset.col=i;
-    element(head,"mxCorner",row(t,r).grid ? "Области" : "Макет");
+    element(head,"mxCorner",row(t,r).grid ? tr("Области") : tr("Макет"));
   }
   function scale(t) {
     // 固定 100% 会让窄模板留白。按实际可用空间计算比例，滚动坐标始终以未缩放的表格为准。
@@ -249,13 +249,13 @@ window.sheetEditor = (() => {
     for (let r=0;r<s.viewHeight;r++) {
       const xs=sizes.get(row(t,r).grid);
       n+=xs.length-1;
-      if (n>180000) throw Error("Лист слишком большой для визуального редактора. Откройте XML.");
+      if (n>180000) throw Error(tr("Лист слишком большой для визуального редактора. Откройте XML."));
       const num=box(element(nums,"mxNum",r+1),rail,tops[r]-heading,42,tops[r+1]-tops[r]);
       num.dataset.row=r;
       for (let c=0;c<xs.length-1;c++) paintCell(t,frag,r,c,xs);
     }
     const sorted=areas(t).sort((a,b)=>a.r-b.r || a.c-b.c);
-    areaPicker.replaceChildren(new Option("Области · "+sorted.length,""));
+    areaPicker.replaceChildren(new Option(tr("Области · {length}", { length: (sorted.length) + "" }),""));
     for (const a of sorted) {
       const title=a.name;
       areaPicker.add(new Option(title,String(a.index)));
@@ -331,7 +331,7 @@ window.sheetEditor = (() => {
     if (a.r<0 || a.c<0) return true;
     for (let y=a.r;y<=a.end;y++) {
       if (row(t,y).grid!==a.grid) {
-        status("Выбраны разные сетки колонок",true);
+        status(tr("Выбраны разные сетки колонок"),true);
         return false;
       }
     }
@@ -350,8 +350,8 @@ window.sheetEditor = (() => {
     $("sheetType").value=m.type;
     $("sheetSize").value=m.size;
     $("sheetLock").hidden=!!t.support && t.sheet.writable && !m.special;
-    $("sheetLock").innerHTML=icon("lock")+" Только чтение";
-    $("sheetLock").title=t.sheet.writable?"":"Этот вид XML редактор не записывает";
+    $("sheetLock").innerHTML=icon("lock") + " " + esc(tr("Только чтение"));
+    $("sheetLock").title=t.sheet.writable?"":tr("Этот вид XML редактор не записывает");
     field.value=m.value;
     field.disabled=$("sheetType").disabled=$("sheetSize").disabled=!!locked;
     for (const [suffix,prop] of Object.entries(buttonProps)) {
@@ -385,7 +385,7 @@ window.sheetEditor = (() => {
             (a.c<0 ? x<used.widths.get(row(t,y).grid) : a.c<=x && x<=a.right)) el.classList.add("inRange");
       }
     }
-    $("position").textContent=address(r,c)+" · "+t.sheet.viewHeight+" стр.";
+    $("position").textContent=tr("{value} · {viewHeight} стр.", { value: (address(r,c)) + "", viewHeight: (t.sheet.viewHeight) + "" });
   }
   function select(t,r,c,extend=false,jump="none",band=null,areaIndex=null) {
     if (!valid(t)) return;
@@ -499,7 +499,7 @@ window.sheetEditor = (() => {
       select(t,...dest,e.shiftKey,"cell");
     } else if (e.ctrlKey && e.code==="KeyC") {
       e.preventDefault();
-      navigator.clipboard.writeText(display(model(t,r,c))).catch(()=>status("Не удалось скопировать ячейку",true));
+      navigator.clipboard.writeText(display(model(t,r,c))).catch(()=>status(tr("Не удалось скопировать ячейку"),true));
     } else if (!field.disabled && (e.key==="Delete" || e.key==="Backspace")) {
       e.preventDefault();
       cellChange({value:"",type:"Text"});
@@ -541,13 +541,13 @@ window.sheetEditor = (() => {
     const t=active, a=range(t);
     if (!a.h && !a.w) return;
     for (let y=a.r;y<=a.r+a.h;y++) {
-      if (row(t,y).grid!==row(t,a.r).grid) return status("Выбраны разные сетки колонок",true);
+      if (row(t,y).grid!==row(t,a.r).grid) return status(tr("Выбраны разные сетки колонок"),true);
       for (let x=a.c;x<=a.c+a.w;x++) {
         const id=key(y,x);
         if (t.geometry.covered.has(id) || t.geometry.merged.has(id))
-          return status("Сначала разделите пересекающиеся объединения",true);
+          return status(tr("Сначала разделите пересекающиеся объединения"),true);
         if ((y!==a.r || x!==a.c) && model(t,y,x).value)
-          return status("Объединение скроет заполненные ячейки",true);
+          return status(tr("Объединение скроет заполненные ячейки"),true);
       }
     }
     t.selection={r:a.r,c:a.c};
@@ -567,11 +567,11 @@ window.sheetEditor = (() => {
     for (const r of rows) {
       const left=Math.max(0,a.c), right=a.c<0?used.widths.get(row(t,r).grid)-1:a.right;
       if (columnMerges.some(m=>m.grid===row(t,r).grid && m.c<=right && m.c+m.w>=left))
-        return status("Нельзя менять границы в объединённых колонках",true);
+        return status(tr("Нельзя менять границы в объединённых колонках"),true);
       for (let c=left;c<=right;c++) {
         const id=key(r,c), m=t.geometry.covered.get(id) || t.geometry.merged.get(id);
         if (m && (m.r<rows[0] || m.r+m.h>rows.at(-1) || m.c<left || m.c+m.w>right))
-          return status("Выделите объединённую ячейку целиком",true);
+          return status(tr("Выделите объединённую ячейку целиком"),true);
         const outer={left:c===left,right:c===right,top:r===rows[0],bottom:r===rows.at(-1)};
         const visible=m && {left:c===m.c,right:c===m.c+m.w,top:r===m.r,bottom:r===m.r+m.h};
         const patch={};
@@ -581,7 +581,7 @@ window.sheetEditor = (() => {
             patch[edge+"Border"]=kind;
         }
         if (!Object.keys(patch).length) continue;
-        if (row(t,r).cells[c]?.special) return status("В выделении есть ячейка только для чтения",true);
+        if (row(t,r).cells[c]?.special) return status(tr("В выделении есть ячейка только для чтения"),true);
         if (side==="none") {
           const fmt=format(t,r,c,true);
           if (fmt.border===undefined && !edges.some(edge=>fmt[edge+"Border"]!==undefined)) {
@@ -614,10 +614,10 @@ window.sheetEditor = (() => {
     const rk=rowKey(r), ck=colKey(r,c);
     const inputs={sheetName:rename?a.name:"",sheetHeight:t.changes[rk]?.height ?? t.sheet.formats[row(t,r).f]?.height,
       sheetWidth:t.geometry.overrides.get(row(t,r).grid+":"+c) ?? width(t,r,c),sheetDetail:model(t,r,c).detail};
-    $("sheetHeading").textContent=({assign:"Назначить имя",rename:"Переименовать область",
-      remove:'Удалить имя "'+a?.name+'"?'}[action] || "Свойства · "+address(r,c));
+    $("sheetHeading").textContent=({assign:tr("Назначить имя"),rename:tr("Переименовать область"),
+      remove:tr("Удалить имя \"{value}\"?", { value: (a?.name) + "" })}[action] || tr("Свойства · {value}", { value: (address(r,c)) + "" }));
     $("sheetWarning").hidden = !(rename || remove);
-    form.querySelector("button[type=submit]").textContent=remove?"Удалить":"Применить";
+    form.querySelector("button[type=submit]").textContent=remove?tr("Удалить"):tr("Применить");
     const inputName=$("sheetName");
     inputName.setCustomValidity("");
     inputName.oninput=()=>inputName.setCustomValidity("");
@@ -632,12 +632,12 @@ window.sheetEditor = (() => {
       if (assign || rename) {
         const name=inputName.value, same=n=>n.toLowerCase()===name.toLowerCase();
         if (/^(?:R\d+(?:C\d+)?|C\d+)$/i.test(name)) {
-          inputName.setCustomValidity("Имя области не должно совпадать с адресом");
+          inputName.setCustomValidity(tr("Имя области не должно совпадать с адресом"));
           inputName.reportValidity();
           return;
         }
         if (t.sheet.otherNames.some(same) || areas(t).some(b=>(assign || b.index!==a.index) && same(b.name))) {
-          inputName.setCustomValidity("Такое имя уже есть в макете");
+          inputName.setCustomValidity(tr("Такое имя уже есть в макете"));
           inputName.reportValidity();
           return;
         }
@@ -687,10 +687,10 @@ window.sheetEditor = (() => {
     for (const el of grid.querySelectorAll(".mxCell.filled")) {
       if (normalized(el.textContent).includes(q)) hits.push(el.dataset.cell);
     }
-    if (!hits.length) return status("В макете нет совпадений",true);
+    if (!hits.length) return status(tr("В макете нет совпадений"),true);
     const i=(hits.indexOf(key(t.selection.r,t.selection.c))+1)%hits.length;
     select(t,...hits[i].split(":").map(Number),false,"cell");
-    status("Совпадение "+(i+1)+" из "+hits.length);
+    status(tr("Совпадение {i} из {length}", { i: (i+1) + "", length: (hits.length) + "" }));
     search.focus();
   };
   search.onkeydown=e=>{if (e.key==="Enter") $("sheetNext").click();};

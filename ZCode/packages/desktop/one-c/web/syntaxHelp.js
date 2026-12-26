@@ -64,7 +64,7 @@ window.syntaxHelp = (() => {
   }
 
   async function show(node) {
-    clear("Загрузка статьи…");
+    clear(tr("Загрузка статьи…"));
     const ticket = reading;
     selected = node;
     const row = rowFor(node);
@@ -73,7 +73,7 @@ window.syntaxHelp = (() => {
       setCursor(row);
       row.scrollIntoView({ block: "nearest", inline: "nearest" });
     }
-    path.append(button("Содержание", () => browse()));
+    path.append(button(tr("Содержание"), () => browse()));
     for (const p of [...ancestors(node), node]) {
       path.append("›", button(p.title, () => browse(p)));
     }
@@ -87,7 +87,7 @@ window.syntaxHelp = (() => {
         const heading = document.createElement("h2");
         heading.textContent = node.title;
         article.append(heading);
-        if (!node.children.length) article.append("Статья отсутствует в этой версии справки.");
+        if (!node.children.length) article.append(tr("Статья отсутствует в этой версии справки."));
         for (const child of node.children) article.append(button(child.title, () => browse(child)));
       }
     } catch (e) {
@@ -127,7 +127,7 @@ window.syntaxHelp = (() => {
       const toggle = document.createElement("span");
       toggle.className = "syntaxToggle";
       toggle.setAttribute("aria-hidden", "true");
-      if (branch) toggle.title = unfolded ? "Свернуть" : "Развернуть";
+      if (branch) toggle.title = unfolded ? tr("Свернуть") : tr("Развернуть");
       const label = document.createElement("span");
       label.textContent = node.title;
       if (filtered?.matches.has(node)) label.className = "syntaxMatch";
@@ -205,7 +205,7 @@ window.syntaxHelp = (() => {
       if (node.children[0]?.children.length) expanded.add(node.children[0]);
       results.scrollTop = 0;
     }
-    $("syntaxCount").textContent = "Содержание";
+    $("syntaxCount").textContent = tr("Содержание");
     renderTree();
     void show(node);
   }
@@ -241,26 +241,26 @@ window.syntaxHelp = (() => {
       hits.unshift(preferred[0]);
     }
     filtered = { hits, limit: 0, expanded: new Set(), visible: new Set(), matches: new Set() };
-    $("syntaxCount").textContent = "Найдено " + hits.length;
+    $("syntaxCount").textContent = tr("Найдено {length}", { length: (hits.length) + "" });
     results.scrollTop = 0;
     addMatches();
     if (!hits.length) {
-      tree.textContent = "Ничего не найдено";
-      clear("Измените запрос или выберите другой раздел.");
-    } else if (exact.length > 1 && preferred.length !== 1) clear("Уточните тип или выберите статью из списка.");
+      tree.textContent = tr("Ничего не найдено");
+      clear(tr("Измените запрос или выберите другой раздел."));
+    } else if (exact.length > 1 && preferred.length !== 1) clear(tr("Уточните тип или выберите статью из списка."));
     else void show(hits[0]);
   }
 
   async function load(kind = "") {
     const ticket = ++revision;
     index = null;
-    section.replaceChildren(new Option("Все разделы", ""));
+    section.replaceChildren(new Option(tr("Все разделы"), ""));
     filtered = null;
     expanded.clear();
     tree.replaceChildren();
     more.hidden = true;
     $("syntaxCount").textContent = "";
-    clear("Загрузка оглавления…");
+    clear(tr("Загрузка оглавления…"));
     try {
       const data = await catalog(versions.value);
       if (ticket !== revision) return;
@@ -273,8 +273,8 @@ window.syntaxHelp = (() => {
   }
 
   function open(text = "", version = projectVersion(), kind = "") {
-    versions.replaceChildren(...projects.versions.map(v => new Option("1С " + v, v)));
-    if (!projects.versions.includes(version)) versions.add(new Option(version || "Нет установленной 1С", version));
+    versions.replaceChildren(...projects.versions.map(v => new Option(tr("1С {v}", { v: (v) + "" }), v)));
+    if (!projects.versions.includes(version)) versions.add(new Option(version || tr("Нет установленной 1С"), version));
     versions.value = version;
     query.value = text;
     dialog.showModal();
@@ -325,7 +325,7 @@ window.syntaxHelp = (() => {
     };
     instance.addAction({
       id: "one-c.syntax-help",
-      label: "Найти в Синтакс-помощнике",
+      label: tr("Найти в Синтакс-помощнике"),
       contextMenuGroupId: "navigation",
       contextMenuOrder: 2,
       precondition: "editorLangId == bsl",

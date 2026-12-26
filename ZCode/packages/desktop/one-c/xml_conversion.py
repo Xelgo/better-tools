@@ -1,5 +1,6 @@
 """Preview or publish a deterministic copy of a Designer configuration. No platform required."""
 
+from language import tr
 import argparse
 from hashlib import sha256
 import json
@@ -15,7 +16,7 @@ from xml_transition import Transition, document_version
 
 CONFIG = "Configuration.xml"
 INDEX = "ConfigDumpInfo.xml"
-STALE = "Исходники или правила изменились. Повторите предварительный расчёт."
+STALE = tr.mark("Исходники или правила изменились. Повторите предварительный расчёт.")
 
 
 def snapshot(root, identity):
@@ -43,10 +44,10 @@ def scan(root, target, stage=None):
     files = snapshot(root, identity)
     config, extension = configuration_descriptor(root)
     if extension:
-        raise ValueError("Для расширения нужен отдельный профиль конвертации")
+        raise ValueError(tr("Для расширения нужен отдельный профиль конвертации"))
     for obj in config.findall("ChildObjects/*"):
         if plural(obj.tag).lower() not in METADATA_DIRS:
-            raise ValueError(f"Неизвестный вид метаданных {obj.tag}")
+            raise ValueError(tr("Неизвестный вид метаданных {tag}", {'tag': format(obj.tag)}))
     omitted = [INDEX] if not identity and (root / INDEX).is_file() else []
     digest = sha256(json.dumps([path, omitted]).encode())
     changed, conflicts = [], []
@@ -68,7 +69,7 @@ def scan(root, target, stage=None):
         except ValueError as exc:
             conflicts.append(dict(path=name, reason=str(exc)))
     if files != snapshot(root, identity):
-        raise ValueError(STALE)
+        raise ValueError(tr(STALE))
     plan = dict(sourceVersion=source, targetVersion=target, route=path, files=len(files),
                 changed=changed, omitted=omitted, conflicts=conflicts)
     if not conflicts:
@@ -80,7 +81,7 @@ def convert(root, target, *, output=None, revision=None):
     root = Path(root).resolve(strict=True)
     plan = scan(root, target)
     if revision is not None and revision != plan.get("revision"):
-        raise ValueError(STALE)
+        raise ValueError(tr(STALE))
     if plan["conflicts"] or (output is None and revision is None):
         return plan
     if output is None:
@@ -89,19 +90,19 @@ def convert(root, target, *, output=None, revision=None):
     else:
         dest = Path(output).absolute()
         if dest.is_symlink():
-            raise ValueError("Путь результата не должен быть ссылкой")
+            raise ValueError(tr("Путь результата не должен быть ссылкой"))
         dest = dest.resolve()
         if dest.is_relative_to(root):
-            raise ValueError("Выберите отдельную папку за пределами исходников")
+            raise ValueError(tr("Выберите отдельную папку за пределами исходников"))
     if dest.exists():
-        raise ValueError(f"Папка результата уже существует · {dest}")
+        raise ValueError(tr("Папка результата уже существует · {dest}", {'dest': format(dest)}))
     dest.parent.mkdir(parents=True, exist_ok=True)
     with temporary_directory(prefix="bt-xml-") as temp:
         stage = Path(temp).resolve(strict=True) / "src"
         if scan(root, target, stage) != plan:
-            raise ValueError(STALE)
+            raise ValueError(tr(STALE))
         if checked(dest).exists():
-            raise ValueError(f"Папка результата уже существует · {dest}")
+            raise ValueError(tr("Папка результата уже существует · {dest}", {'dest': format(dest)}))
         move_verified(stage, dest)
     return dict(plan, output=str(dest))
 

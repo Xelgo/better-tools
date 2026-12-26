@@ -17,6 +17,7 @@ from test_starter_contract import program
 import git_command
 import git_connection
 import git_publish
+from language import using
 from platform_paths import executable
 import source_git
 from storage import prepare_source, workspace_scope
@@ -34,8 +35,9 @@ registerHooks({
   }
 });
 const { createGitCommandProvider } = await import(packages + "/services/src/git/providers/gitCommandProvider.ts");
-const provider = createGitCommandProvider();
-const result = await provider.run({ cwd: process.cwd(), args: process.argv.slice(2) });
+const { translator } = await import(packages + "/desktop/src/main/oneC/language.ts");
+const provider = createGitCommandProvider({ tr: translator(process.argv[2], process.argv[3]) });
+const result = await provider.run({ cwd: process.cwd(), args: process.argv.slice(4) });
 console.log(JSON.stringify(result));
 """
 
@@ -57,9 +59,9 @@ class GitStart(Repository):
     def tree(self):
         return git_workspace.tree_status(self.repo, [self.project])["main"]["count"]
 
-    def provider(self, *args, success=True):
+    def provider(self, *args, success=True, lang="ru"):
         result = subprocess.run([executable("node"), "--input-type=module", "-e", PROVIDER,
-                                 IDE.parents[1].as_uri(), *args], cwd=self.repo,
+                                 IDE.parents[1].as_uri(), IDE, lang, *args], cwd=self.repo,
                                 check=True, capture_output=True, encoding="utf8", timeout=30)
         answer = json.loads(result.stdout)
         self.assertEqual(answer["exitCode"] == 0, success, answer["stderr"])
@@ -107,6 +109,7 @@ class GitStart(Repository):
             self.tree()
         if shutil.which("node"):
             self.assertIn("UTF-8", self.provider("diff", success=False)["stderr"])
+            self.assertIn("filter names use UTF-8", self.provider("diff", success=False, lang="en")["stderr"])
 
     def test_git_version_message(self):
         tools = self.folder / "tools"
@@ -115,8 +118,11 @@ class GitStart(Repository):
         with patch.dict(os.environ, PATH=str(tools) + os.pathsep + os.environ["PATH"], ZCODE_GIT_BINARY=""):
             with self.assertRaisesRegex(ValueError, r"Git 2\.26"):
                 self.tree()
+            with using("en"), self.assertRaisesRegex(ValueError, "Reading settings requires Git"):
+                self.tree()
             if shutil.which("node"):
                 self.assertIn("Git 2.26", self.provider("status", success=False)["stderr"])
+                self.assertIn("Reading settings requires Git", self.provider("status", success=False, lang="en")["stderr"])
 
     def test_user_filter_after_switch(self):
         git(self.repo, "config", "core.autocrlf", "true")

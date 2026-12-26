@@ -5,6 +5,8 @@ import platform
 import re
 import sys
 
+from language import tr
+
 
 def program(name):
     return name + ".exe" if os.name == "nt" else name
@@ -24,7 +26,7 @@ def executable(name, override=None):
             path = folder / program(name)
             if available(path):
                 return str(path)
-    raise ValueError(f"Не найдена программа {name}. Проверьте PATH.")
+    raise ValueError(tr("Не найдена программа {name}. Проверьте PATH.", {"name": name}))
 
 
 def build_number(folder):

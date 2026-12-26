@@ -36,8 +36,7 @@ globalThis.commonFormProperties = (nodes, changes = {}) => {
   return result;
 };
 
-globalThis.formSourceHint = 'Разметка не заимствована. Элементы из основной конфигурации доступны только для чтения. ' +
-  'Нажмите "Добавить разметку" или вызовите borrow_metadata с fqn формы и mainAttribute=Form.';
+globalThis.formSourceHint = tr("Разметка не заимствована. Элементы из основной конфигурации доступны только для чтения. Нажмите \"Добавить разметку\" или вызовите borrow_metadata с fqn формы и mainAttribute=Form.");
 
 // The editor and MCP may refer to a control by its XML position or by its name.
 globalThis.checkFormSource = (doc, { refs = [], controls = [], command, attribute }) => {
@@ -54,13 +53,14 @@ globalThis.checkFormSource = (doc, { refs = [], controls = [], command, attribut
 
 // The same suggested procedure name in the editor and MCP. The reader supplies the target and its events.
 globalThis.formHandler = (() => {
+  const tr = globalThis.tr || (text => text);
   const calls = {before:"Перед", after:"После", instead:"Вместо"};
   const contexts = {client:"НаКлиенте", serverNoContext:"НаСервереБезКонтекста", server:"НаСервере"};
   function generated(info, { elementRef = "0", event, generation = "client", callType }) {
     const target = info.eventTargets[elementRef];
     const rows = elementRef === "0" ? info.events : info.eventTypes[target?.type];
     const row = rows?.find((e) => e.event === event);
-    if (!row) throw Error("Событие недоступно для этой формы");
+    if (!row) throw Error(tr("Событие недоступно для этой формы"));
     const borrowed = elementRef === "0" ? info.borrowed : target.borrowed;
     const suffix = row.name + (borrowed ? calls[callType ?? "after"] : "");
     const prefix = (borrowed ? info.extensionPrefix || "" : "") + (target?.name || "");

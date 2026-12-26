@@ -1,4 +1,5 @@
 """Snapshots of Designer members between editor windows."""
+from language import tr
 from xml.sax.saxutils import escape
 from uuid import uuid5
 
@@ -17,14 +18,14 @@ _FIELDS = {"Attribute", "Dimension", "Resource"}
 def check_owner(dump, rel, owner):
     if (dump.external or owner.tag not in _OWNERS
             or rel != object_path(owner.tag, existing_name(owner.findtext("Properties/Name")))):
-        raise ValueError("Выберите объект конфигурации или расширения")
+        raise ValueError(tr("Выберите объект конфигурации или расширения"))
 
 
 def copy_members(dump, rel, raw, refs):
     owner = xml(raw)[0]
     check_owner(dump, rel, owner)
     if not isinstance(refs, list) or not refs or not all(isinstance(r, str) for r in refs) or len(set(refs)) != len(refs):
-        raise ValueError("Выберите элементы одного объекта")
+        raise ValueError(tr("Выберите элементы одного объекта"))
     members = {ref: el for el, ref in indexed(owner, "0.0", "ChildObjects")}
     tables = {}
     for ref, el in list(members.items()):
@@ -33,7 +34,7 @@ def copy_members(dump, rel, raw, refs):
                 members[r] = col
                 tables[r] = el.findtext("Properties/Name")
     if set(refs) - members.keys():
-        raise ValueError("Состав объекта изменился. Повторите копирование.")
+        raise ValueError(tr("Состав объекта изменился. Повторите копирование."))
     spans = _spans(raw, {p for ref, el in members.items() for _, p in indexed(el, ref, "Properties")}, whole=True)
     lines = []
     errors = []
@@ -41,7 +42,7 @@ def copy_members(dump, rel, raw, refs):
     def capture(el, ref, column=False):
         kind = el.tag
         if kind not in (_FIELDS | {"TabularSection", "EnumValue"}) or column and kind != "Attribute":
-            raise ValueError("Этот элемент нельзя скопировать")
+            raise ValueError(tr("Этот элемент нельзя скопировать"))
         props = el.find("Properties")
         name = existing_name(props.findtext("Name"))
         record = dict(kind=kind, name=name, values={
@@ -59,7 +60,7 @@ def copy_members(dump, rel, raw, refs):
                 types = adopted_types(el, field) if props.findtext("ObjectBelonging") == "Adopted" else read_types(field)
             if not types:
                 label = tables[ref] + "." + name if ref in tables else name
-                errors.append(label + " — " + (summary or "тип не указан"))
+                errors.append(label + " — " + (summary or tr("тип не указан")))
                 return record
             for entry in types:
                 entry.pop("mode", None)
@@ -73,19 +74,19 @@ def copy_members(dump, rel, raw, refs):
         record["table"] = tables.get(ref)
         items.append(dict(kind=record["kind"], paste=clipboard_data.pack("member", record)))
     if errors:
-        raise ValueError("Не удалось прочитать типы полей. Снимите с них выделение: " + ", ".join(errors))
+        raise ValueError(tr("Не удалось прочитать типы полей. Снимите с них выделение: {join}", {'join': (", ".join(errors))}))
     return dict(items=items, text="\n".join(lines))
 
 
 def _validate(record, column=False):
     kind = record["kind"]
     if kind not in (_FIELDS | {"TabularSection", "EnumValue"}) or column and kind != "Attribute":
-        raise ValueError(clipboard_data.INVALID)
+        raise ValueError(tr(clipboard_data.INVALID))
     existing_name(record["name"])
     if not column:
         group, _, name = record["owner"].partition(".")
         if group not in _OWNERS:
-            raise ValueError(clipboard_data.INVALID)
+            raise ValueError(tr(clipboard_data.INVALID))
         existing_name(name)
         if record["table"] is not None:
             existing_name(record["table"])
@@ -100,17 +101,17 @@ def _validate(record, column=False):
     for key, fragment in record["values"].items():
         item = clipboard_data.checked_xml(f"<Properties{attrs}>{fragment}</Properties>".encode())
         if len(item) != 1 or item[0].tag != key or key in ("Name", "ObjectBelonging", "ExtendedConfigurationObject", "Type"):
-            raise ValueError(clipboard_data.INVALID)
+            raise ValueError(tr(clipboard_data.INVALID))
 
 
 def unpack(spec, owner):
     if set(spec) != {"paste", "kind", "parent", "token"} or not spec["token"]:
-        raise ValueError("Данные буфера изменились. Скопируйте элементы заново.")
+        raise ValueError(tr("Данные буфера изменились. Скопируйте элементы заново."))
     source = clipboard_data.unpack("member", spec["paste"])
     _validate(source)
     if source["kind"] != spec["kind"] and not (
             source["kind"] == "Attribute" and owner.tag in REGISTERS and spec["kind"] in ("Dimension", "Resource")):
-        raise ValueError("В эту группу нельзя вставить выбранный элемент")
+        raise ValueError(tr("В эту группу нельзя вставить выбранный элемент"))
     return source
 
 
@@ -120,14 +121,14 @@ def base_names(dump, rel, owner, parent):
     from extension_borrow import verify_adoption
     base = getattr(dump, "base_dump", None)
     if not base:
-        raise ValueError("Свяжите расширение с основной конфигурацией")
+        raise ValueError(tr("Свяжите расширение с основной конфигурацией"))
     original = xml(base.path(rel))[0]
     verify_adoption(owner, original)
     if owner is not parent:
         original = next((t for t in original.findall("ChildObjects/TabularSection")
                          if t.findtext("Properties/Name") == parent.findtext("Properties/Name")), None)
         if original is None:
-            raise ValueError("В основной конфигурации нет такой табличной части")
+            raise ValueError(tr("В основной конфигурации нет такой табличной части"))
         verify_adoption(parent, original)
     return {e.findtext("Properties/Name", "").casefold() for e in original.findall("ChildObjects/*")}
 
@@ -157,12 +158,12 @@ def field_type(source, kind, cfg, owner):
     for entry in source["types"]:
         ref = entry.get("reference")
         if ref and not any(e.text == ref for e in cfg.findall("ChildObjects/" + GROUPS[entry["type"]])):
-            raise ValueError(f'В проекте нет типа {entry["type"]}.{ref}')
+            raise ValueError(tr("В проекте нет типа {value}.{ref}", {'value': format(entry["type"]), 'ref': format(ref)}))
         if kind == "Dimension":
             if entry.get("length") == 0:
-                raise ValueError("Строка неограниченной длины не может быть измерением")
+                raise ValueError(tr("Строка неограниченной длины не может быть измерением"))
             if entry["type"] == "ValueStorage":
-                raise ValueError("Хранилище значения не может быть измерением")
+                raise ValueError(tr("Хранилище значения не может быть измерением"))
     return description(source, cfg, kind == "Resource" and owner.tag != "InformationRegister")
 
 
@@ -232,7 +233,7 @@ def resolve_links(raw, dump, cfg, owner, pastes, cleared):
                 else:
                     paths.update(changes)
             if key in resets and cleared is not None:
-                cleared.setdefault(token, []).append(_LABELS[prop.tag] + " у " + label)
+                cleared.setdefault(token, []).append(tr("{value} у {label}", {'value': tr(_LABELS[prop.tag]), 'label': label}))
 
     for source, parent, entry, ref, token in pastes:
         if entry.tag == "TabularSection":
