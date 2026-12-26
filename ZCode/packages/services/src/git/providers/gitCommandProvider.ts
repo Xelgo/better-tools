@@ -1,4 +1,8 @@
 import { spawn, type ChildProcess } from "node:child_process";
+import { createHash } from "node:crypto";
+import { createReadStream } from "node:fs";
+import { lstat } from "node:fs/promises";
+import { join } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { GIT_BINARY_UNAVAILABLE_ERROR } from "@zcode/shared";
 import { DEFAULT_GIT_COMMAND_TIMEOUT_MS, DEFAULT_GIT_OUTPUT_BYTES } from "../config.js";
@@ -42,12 +46,27 @@ export interface GitCommandProvider {
   run(options: GitCommandExecutionOptions): Promise<GitCommandExecutionResult>;
 }
 
-// 产品 Git 子进程的统一加固，规则见 docs/git/architecture.md「Git 子进程安全调用约定」。
-// core.fsmonitor 置空：自动查询不得执行仓库配置的 fsmonitor 脚本（ZP-20261105-08）。
-const PRODUCT_GIT_CONFIG_ARGS = ["-c", "core.fsmonitor="] as const;
+// 写操作的钩子可能另行访问本地镜像，不继承读取工作树时的参数。
+const PRODUCT_GIT_CONFIG_ARGS = [
+  "-c", "safe.bareRepository=explicit",
+  "-c", "log.showSignature=false",
+  "-c", "diff.submodule=short",
+] as const;
+const WRITE_SUBCOMMANDS = new Set([
+  "add", "apply", "checkout", "clone", "commit", "commit-tree", "fetch", "init", "merge", "pull",
+  "push", "read-tree", "reset", "restore", "switch", "update-index", "update-ref", "write-tree",
+]);
+
+function isWrite(args: readonly string[]): boolean {
+  let index = 0;
+  while (args[index] === "-c") index += 2;
+  const command = args[index];
+  if (command === "worktree") return args[index + 1] !== "list";
+  return command !== undefined && WRITE_SUBCOMMANDS.has(command);
+}
 // 输出 patch 时 Git 会执行 diff.<driver>.textconv，而 --no-ext-diff 只禁止 external diff，
 // 因此两个参数必须同时带上；只带 --no-ext-diff 时，仓库里的 .gitattributes 与 .git/config 仍能启动命令。
-const PATCH_OUTPUT_SUBCOMMANDS = new Set(["diff", "show", "log"]);
+const PATCH_OUTPUT_SUBCOMMANDS = new Set(["diff", "diff-files", "diff-index", "diff-tree", "show", "log"]);
 const PATCH_OUTPUT_GUARD_ARGS = ["--no-ext-diff", "--no-textconv"] as const;
 // 自动与只读查询会对比工作树与 index，可能触发 .gitattributes 声明的 filter.<driver>.clean / process。
 // 显式写操作（add / restore / commit / switch / push / worktree / apply）不在此集合中，保留正常 filter 流程。
@@ -59,15 +78,17 @@ const FILTER_DISABLED_SUBCOMMANDS = new Set([
   "diff-tree",
   "show",
   "log",
+  "blame",
+  "hash-object",
 ]);
-// --includes 防止 [include]/[includeIf] 隐藏配置；--name-only 只读键名，避免超大配置值触发截断绕过。
+// include 与 includeIf 沿用所在文件的作用域。一次读取过滤器和文件监视器。
 const FILTER_CONFIG_DISCOVERY_ARGS = [
   "config",
   "--includes",
   "--null",
-  "--name-only",
-  "--get-regexp",
-  "^filter\\..*\\.(clean|smudge|process|required)$",
+  "--show-origin",
+  "--show-scope",
+  "--list",
 ] as const;
 const FILTER_DRIVER_KEY_PREFIX = "filter.";
 const GIT_CONFIG_INDEXED_ENV_PATTERN = /^GIT_CONFIG_(KEY|VALUE)_(\d+)$/i;
@@ -81,9 +102,15 @@ const GIT_CONFIG_INDEXED_ENV_PATTERN = /^GIT_CONFIG_(KEY|VALUE)_(\d+)$/i;
  * 新增会输出 patch 或执行 textconv 的子命令（如 diff-tree、format-patch、blame）时，必须加入 PATCH_OUTPUT_SUBCOMMANDS。
  */
 export function buildProductGitArgs(args: readonly string[]): string[] {
+  if (isWrite(args)) return [...args];
   const [subcommand, ...rest] = args;
   if (subcommand === undefined) return [...PRODUCT_GIT_CONFIG_ARGS];
-  const guard = PATCH_OUTPUT_SUBCOMMANDS.has(subcommand) ? PATCH_OUTPUT_GUARD_ARGS : [];
+  const guard: string[] = PATCH_OUTPUT_SUBCOMMANDS.has(subcommand) ? [...PATCH_OUTPUT_GUARD_ARGS] : [];
+  if (subcommand === "blame") guard.push("--no-textconv");
+  if (subcommand === "show" || subcommand === "log") guard.push("--no-show-signature");
+  if (["status", "diff", "diff-files", "diff-index"].includes(subcommand)) {
+    guard.push("--ignore-submodules=dirty");
+  }
   return [...PRODUCT_GIT_CONFIG_ARGS, subcommand, ...guard, ...rest];
 }
 
@@ -92,30 +119,63 @@ export function shouldDisableGitFilters(args: readonly string[]): boolean {
   return subcommand !== undefined && FILTER_DISABLED_SUBCOMMANDS.has(subcommand);
 }
 
-/**
- * 解析 `git config --includes --null --name-only --get-regexp` 输出的 filter 驱动名。
- * Git 会把 section 与 variable 归一为小写，但 driver 名（subsection）保留原大小写且允许含 '.' 或 '='。
- * 遇到非预期格式返回 null，由调用方 fail-closed。
- */
-export function parseGitFilterDriverNames(stdout: string): string[] | null {
+// porcelain v2 的 hI 是索引对象名，可以直接对照标准 LFS 指针，无须逐文件启动 Git。
+async function matchLfsPointers(cwd: string, stdout: string): Promise<string> {
+  const rows = stdout.split("\0");
+  for (let i = 0; i < rows.length; i++) {
+    const index = i;
+    const row = rows[i]!;
+    if (row.startsWith("2 ")) i++; // 下一项是重命名前的文件名。
+    if (!/^[12] .M /.test(row)) continue;
+    const fields = row.split(" ");
+    if (fields[4] !== fields[5] || !fields[4]?.startsWith("100")) continue;
+    const oid = fields[7]!;
+    const path = join(cwd, fields.slice(row[0] === "1" ? 8 : 9).join(" "));
+    try {
+      const info = await lstat(path);
+      if (!info.isFile()) continue;
+      const hash = createHash("sha256");
+      for await (const bytes of createReadStream(path)) hash.update(bytes);
+      const pointer = `version https://git-lfs.github.com/spec/v1\noid sha256:${hash.digest("hex")}\nsize ${info.size}\n`;
+      const blob = createHash(oid.length === 64 ? "sha256" : "sha1");
+      if (blob.update(`blob ${pointer.length}\0${pointer}`).digest("hex") === oid) {
+        rows[index] = row[2] === "." ? "" : row.slice(0, 3) + "." + row.slice(4);
+      }
+    } catch {
+      // 文件可能已经被替换，保留 Git 的结果。
+    }
+  }
+  const records = rows.filter(Boolean);
+  return records.length ? records.join("\0") + "\0" : "";
+}
+
+// 同一驱动的键可能来自不同文件。只要仓库设置过其中一个键，就按整个驱动处理。
+export function parseGitReadSettings(stdout: string): { drivers: string[]; monitorCommand: boolean } | null {
   const drivers = new Set<string>();
-  for (const rawKey of stdout.split("\0")) {
-    if (rawKey.length === 0) {
+  let monitorCommand = false;
+  const fields = stdout.split("\0");
+  if (fields.pop() !== "" || fields.length % 3 !== 0) return null;
+  for (let i = 0; i < fields.length; i += 3) {
+    const scope = fields[i];
+    const pair = fields[i + 2]!;
+    const local = scope === "local" || scope === "worktree";
+    const separator = pair.indexOf("\n");
+    const rawKey = separator < 0 ? pair : pair.slice(0, separator);
+    if (rawKey === "core.fsmonitor") {
+      const value = separator < 0 ? "" : pair.slice(separator + 1);
+      monitorCommand = local && !/^(true|false|yes|no|on|off|1|0)?$/i.test(value);
       continue;
     }
 
+    const key = rawKey.toLowerCase();
+    if (local && key.startsWith("lfs.extension.")) drivers.add("lfs");
+    if (!local || !key.startsWith(FILTER_DRIVER_KEY_PREFIX)) continue;
     const lastDot = rawKey.lastIndexOf(".");
-    if (
-      !rawKey.toLowerCase().startsWith(FILTER_DRIVER_KEY_PREFIX) ||
-      lastDot < FILTER_DRIVER_KEY_PREFIX.length
-    ) {
-      return null;
-    }
+    if (lastDot < FILTER_DRIVER_KEY_PREFIX.length || rawKey.includes("\uFFFD")) return null;
 
     drivers.add(rawKey.slice(FILTER_DRIVER_KEY_PREFIX.length, lastDot));
   }
-
-  return [...drivers];
+  return { drivers: [...drivers], monitorCommand };
 }
 
 export function buildDisabledFilterConfigEntries(
@@ -271,7 +331,8 @@ function wait(ms: number): Promise<void> {
 
 function forceKillChildProcess(child: ChildProcess, platform: NodeJS.Platform): void {
   if (platform === "win32" && typeof child.pid === "number") {
-    const killer = spawn("taskkill", ["/PID", String(child.pid), "/T", "/F"], {
+    const taskkill = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "taskkill.exe");
+    const killer = spawn(taskkill, ["/PID", String(child.pid), "/T", "/F"], {
       stdio: "ignore",
       windowsHide: true,
     });
@@ -423,11 +484,11 @@ export function createGitCommandProvider(options?: {
         }
         timedOut = true;
         timeoutElapsedMs = Date.now() - startedAt;
-        child.kill();
-
-        await wait(timeoutKillGraceMs);
-        if (settled) {
-          return;
+        // taskkill /T needs the parent PID while Git still owns the child processes.
+        if (platform !== "win32") {
+          child.kill();
+          await wait(timeoutKillGraceMs);
+          if (settled) return;
         }
 
         forceKillAttempted = true;
@@ -438,6 +499,7 @@ export function createGitCommandProvider(options?: {
           return;
         }
 
+        if (platform === "win32") child.kill();
         orphaned = true;
         settle(buildResult(null, null));
       }
@@ -510,7 +572,8 @@ export function createGitCommandProvider(options?: {
       logicalArgs: [...FILTER_CONFIG_DISCOVERY_ARGS],
       env: params.env,
       timeoutMs: Math.min(params.timeoutMs, DEFAULT_GIT_COMMAND_TIMEOUT_MS),
-      maxOutputBytes: DEFAULT_GIT_OUTPUT_BYTES,
+      // Every tracked branch adds its own lines to the settings.
+      maxOutputBytes: 8 * 1024 * 1024,
     });
 
     if (params.coalesce) {
@@ -543,16 +606,18 @@ export function createGitCommandProvider(options?: {
       const baseEnv = mergeCommandEnv(environmentProvider.createCommandEnv(), command.env);
       const startedAt = Date.now();
 
-      let effectiveEnv = baseEnv;
+      let effectiveEnv = isWrite(command.args)
+        ? baseEnv
+        : { ...baseEnv, GIT_ALLOW_PROTOCOL: "none", GIT_NO_LAZY_FETCH: "1" };
       let extraConfigArgs: string[] = [];
+      let lfs = false;
 
-      if (shouldDisableGitFilters(command.args)) {
-        // 漏洞修复：自动/只读 status、diff 等命令会触发 .gitattributes 声明的 Git filter（clean/process），
-        // 执行本地或全局 Git 配置中的任意命令。执行前先纯读取配置列出全部 filter driver，再覆写为空实现。
+      const inspectFilters = shouldDisableGitFilters(command.args);
+      if (inspectFilters || command.args[0] === "ls-files" || command.args[0] === "check-ignore") {
         const probe = await probeConfiguredFilterDrivers({
           binaryPath,
           cwd: command.cwd,
-          env: baseEnv,
+          env: effectiveEnv,
           timeoutMs,
           coalesce: command.env === undefined,
         });
@@ -560,18 +625,18 @@ export function createGitCommandProvider(options?: {
         if (
           probe.timedOut ||
           probe.outputTruncated ||
-          (probe.exitCode !== 0 && probe.exitCode !== 1)
+          probe.exitCode !== 0
         ) {
           return buildImmediateFailureResult({
             binaryPath,
             cwd: command.cwd,
             args: command.args,
             stderr:
-              probe.exitCode === -2
-                ? probe.stderr
+              probe.exitCode === 129
+                ? "Для чтения настроек нужен Git 2.26 или новее."
                 : probe.stderr.trim() ||
                   "Failed to inspect Git filter configuration before read-only Git command.",
-            exitCode: probe.exitCode,
+            exitCode: probe.exitCode === 0 ? -1 : probe.exitCode,
             startedAt,
             timedOut: probe.timedOut,
             timeoutMs: probe.timeoutMs,
@@ -583,18 +648,20 @@ export function createGitCommandProvider(options?: {
           });
         }
 
-        const drivers = probe.exitCode === 0 ? parseGitFilterDriverNames(probe.stdout) : [];
-        if (drivers === null) {
+        const settings = parseGitReadSettings(probe.stdout);
+        if (!settings) {
           return buildImmediateFailureResult({
             binaryPath,
             cwd: command.cwd,
             args: command.args,
-            stderr: "Failed to parse Git filter configuration output.",
+            stderr: "Проверьте настройки Git и кодировку имён фильтров (UTF-8).",
             exitCode: -1,
             startedAt,
           });
         }
 
+        const drivers = inspectFilters ? settings.drivers : [];
+        lfs = drivers.includes("lfs");
         if (drivers.length > 0) {
           const gitVersion = environmentProvider.resolveGitVersion
             ? await environmentProvider.resolveGitVersion()
@@ -611,12 +678,13 @@ export function createGitCommandProvider(options?: {
             });
           }
 
-          effectiveEnv = mergeGitConfigEnv(baseEnv, injection.envEntries);
+          effectiveEnv = mergeGitConfigEnv(effectiveEnv, injection.envEntries);
           extraConfigArgs = injection.configArgs;
         }
+        if (settings.monitorCommand) extraConfigArgs.push("-c", "core.fsmonitor=false");
       }
 
-      return await spawnGitProcess({
+      const result = await spawnGitProcess({
         binaryPath,
         cwd: command.cwd,
         spawnArgs: [...extraConfigArgs, ...buildProductGitArgs(command.args)],
@@ -626,6 +694,13 @@ export function createGitCommandProvider(options?: {
         maxOutputBytes,
         onOutput: command.onOutput,
       });
+      if (
+        lfs && command.args[0] === "status" && command.args.includes("--porcelain=v2") &&
+        command.args.includes("-z") && result.exitCode === 0 && !result.outputTruncated
+      ) {
+        result.stdout = await matchLfsPointers(command.cwd, result.stdout);
+      }
+      return result;
     },
   };
 }

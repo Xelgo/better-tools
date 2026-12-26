@@ -7,19 +7,20 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
 import subprocess
 from threading import Lock
 from time import monotonic
 from weakref import WeakValueDictionary
 
 import git_ops
+from git_command import git_command, status_rows
 from git_connection import RULES, connect, project_folder
 from git_publish import create_github, creation_offer
 from object_kinds import GENERAL, LABELS, plural
+from platform_paths import executable
 from source_git import repository_address
 from sources import encode_text
-from storage import is_service_path, process_env, workspace_method
+from storage import is_service_path, workspace_method
 
 WORKER = Path(__file__).resolve().parents[1] / "out/main/oneCGit.js"
 SERVICE = {"status", "fileDiff", "stage", "unstage", "commit", "push", "create", "switch"}
@@ -65,26 +66,24 @@ def run_until(gone, args, data, options, limit):
 
 def run(root, args, data=None, worker=False, diff=False, limit=LIMIT, gone=None, index=None, errors="replace",
         english=False):
-    env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_EDITOR="true", GIT_MERGE_AUTOEDIT="no",
-               GIT_ALLOW_PROTOCOL="https:ssh:file", GIT_NO_LAZY_FETCH="1")
+    try:
+        args, env = git_command(root, ["--literal-pathspecs", *args])
+    except (OSError, subprocess.TimeoutExpired):
+        raise ValueError("Не удалось прочитать настройки Git.") from None
+    env.update(GIT_EDITOR="true", GIT_MERGE_AUTOEDIT="no")
     if english:
         env["LC_ALL"] = "C"
-    count = int(env.get("GIT_CONFIG_COUNT", 0))
-    env.update({"GIT_CONFIG_COUNT": str(count + 1), f"GIT_CONFIG_KEY_{count}": "core.quotePath",
-                f"GIT_CONFIG_VALUE_{count}": "false"})
     if index:
         # A separate index: the one of the repository stays as it is.
         env["GIT_INDEX_FILE"] = str(index)
     if worker:
-        node = os.environ.get("ONEC_NODE") or shutil.which("node")
-        if not node or not WORKER.is_file():
+        node = executable("node", os.environ.get("ONEC_NODE"))
+        if not WORKER.is_file():
             raise ValueError("Не найден модуль Git ZCode. Проверьте сборку desktop и Node.js.")
         env["ELECTRON_RUN_AS_NODE"] = "1"
         args = [node, WORKER]
-    else:
-        args = ["git", "--no-pager", "--literal-pathspecs", *args]
     try:
-        options = dict(cwd=root, env=process_env(env), creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        options = dict(cwd=root, env=env, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         result = (run_until(gone, args, data or b"", options, limit) if gone else
                   subprocess.run(args, input=data or b"", capture_output=True, timeout=TIMEOUT, **options))
     except (OSError, subprocess.TimeoutExpired):
@@ -157,19 +156,16 @@ def tree_status(root, projects):
         scopes[project["id"]] = ("" if prefix == "." else prefix + "/", external)
     paths = {prefix or "." for prefix, _ in scopes.values()}
     output = run(root, ["--no-optional-locks", "status", "--porcelain=v2", "--branch", "--no-ahead-behind",
-                        "--untracked-files=all", "--no-renames", "--ignore-submodules=dirty", "-z", "--", *paths],
+                        "--untracked-files=all", "--no-renames", "-z", "--", *paths],
                  limit=STATUS_LIMIT)
     branch = oid = ""
-    files = []
-    for row in output.split("\0"):
+    for row in output.split("\0", 2)[:2]:
         if row.startswith("# branch.head "):
             branch = row.removeprefix("# branch.head ")
         elif row.startswith("# branch.oid "):
             oid = row.removeprefix("# branch.oid ")[:7]
-        elif row[:1] in ("?", "1", "u"):
-            name = row.split(" ", {"?": 1, "1": 8, "u": 10}[row[0]])[-1]
-            if not name.endswith("/") and not is_service_path(Path(name)):
-                files.append(name)
+    files = [name for _, name in status_rows(root, output)
+             if not name.endswith("/") and not is_service_path(Path(name))]
     result = {}
     for key, (prefix, external) in scopes.items():
         nested = tuple(other for other, obj in scopes.values() if not obj and other != prefix and other.startswith(prefix))
@@ -346,7 +342,7 @@ def blame(git, file, path, body, gone):
     if not read("ls-tree", "HEAD", "--", path):
         raise ValueError("Файла ещё нет в последнем коммите Git.")
     # Incremental output contains ranges in arbitrary order and no source text.
-    result = read("blame", "--incremental", "--no-textconv", "--contents", "-", "--", path, data=data)
+    result = read("blame", "--incremental", "--contents", "-", "--", path, data=data)
     ranges, commits = [], {}
     for match in re.finditer(r"^([0-9a-f]{40,64}) \d+ (\d+) (\d+)$", result, re.M):
         sha, start, count = match.groups()
@@ -537,7 +533,7 @@ def _execute(workspace, body, project, root, gone):
         other = scoped_file(body["other"])
         if not (root / path).is_file() or not (root / other).is_file():
             raise ValueError("Файл не найден")
-        return {"text": git("diff", "--no-ext-diff", "--no-textconv", "--no-index", "--", other, path, diff=True)}
+        return {"text": git("diff", "--no-index", "--", other, path, diff=True)}
     if op in ("patch", "diff", "restore"):
         ref = body.get("ref", "HEAD")
         commit = None if ref == ":index" else revision(ref)
@@ -546,7 +542,7 @@ def _execute(workspace, body, project, root, gone):
             git("cat-file", "-e", (commit or "") + ":" + prefix + path)
             git("restore", "--worktree", *([f"--source={commit}"] if commit else []), "--", path)
         else:
-            args = ["diff", "--no-ext-diff", "--no-textconv"]
+            args = ["diff"]
             if op == "patch":
                 args.append("--binary")
             if commit:

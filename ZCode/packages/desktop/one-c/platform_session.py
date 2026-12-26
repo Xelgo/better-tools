@@ -18,7 +18,7 @@ from xml.etree import ElementTree as ET
 
 import client_auth
 import ibcmd_auth
-from platform_paths import program
+from platform_paths import executable, program
 from process_log import PlatformFailure
 import reader_processes
 from storage import checked, process_env, temporary_directory
@@ -101,9 +101,7 @@ def session_scope(session):
 
 class DesignerTransport:
     def __init__(self, directory):
-        node = os.environ.get("ONEC_NODE") or shutil.which("node")
-        if not node:
-            raise ValueError("Для постоянного соединения с Конфигуратором требуется Node.js")
+        node = executable("node", os.environ.get("ONEC_NODE"))
         env = process_env(dict(os.environ, ELECTRON_RUN_AS_NODE="1"))
         self.proc = reader_processes.start_service([node, Path(__file__).with_name("designerAgent.cjs")],
                                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE,

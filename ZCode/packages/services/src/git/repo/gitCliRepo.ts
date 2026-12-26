@@ -965,7 +965,8 @@ export function createGitCliRepo(options?: {
 
         const lines = result.stdout.replace(/\r\n/g, "\n").split("\n");
         const repoRoot = lines[0]?.trim();
-        if (!repoRoot) {
+        // 旧版 Git 不识别 safe.bareRepository，工作树根仍须有 .git 文件或目录。
+        if (!repoRoot || !(await fileExists(join(repoRoot, ".git")))) {
           throw new Error("Failed to resolve Git repository root");
         }
 
