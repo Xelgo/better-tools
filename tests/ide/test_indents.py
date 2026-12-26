@@ -34,6 +34,8 @@ class Indents(Browser):
     def test_enter(self):
         with self.session() as page:
             open_module(page, COMMON)
+            # Isolate the newline command. The next test keeps the user's suggestion settings.
+            page.evaluate("editor.updateOptions({quickSuggestions: false})")
             for code in ("Если А Тогда // Б", "ИначеЕсли Б Тогда", "Иначе", "Пока А Цикл", "Попытка",
                          "Исключение", "Процедура А()", "Функция Б()", "if A then", "else",
                          "elsif B then", "For Each A In B Do", "try", "Except", "Procedure A()", "Function B()",
@@ -105,7 +107,8 @@ class Indents(Browser):
                 page.keyboard.type(word)
                 self.assertEqual(page.evaluate(TEXT), start + "\n  " + word)
             self.draft(page, "Если А Тогда\n    ")
-            page.keyboard.insert_text("Иначе\n      Б();\n    КонецЕсли")
+            page.evaluate('text => editor.trigger("keyboard", "paste", {text, pasteOnNewLine: false})',
+                          "Иначе\n      Б();\n    КонецЕсли")
             self.assertEqual(page.evaluate(TEXT), "Если А Тогда\n    Иначе\n      Б();\n    КонецЕсли")
             self.draft(page, "Если А Тогда\n    Ветка")
             page.evaluate("""() => {
@@ -311,6 +314,7 @@ class Indents(Browser):
             }""", str(addon))
             key = page.wait_for_function("projects.nodes.find(n => n.project.label === 'Дополнение')?.workspaceId")
             open_module(page, f"@{key.json_value()}/{path}")
+            page.evaluate("editor.updateOptions({quickSuggestions: false})")
             self.draft(page, "\tЕсли А Тогда")
             page.keyboard.press("Enter")
             self.assertEqual(page.evaluate(TEXT), "\tЕсли А Тогда\n\t\t")
