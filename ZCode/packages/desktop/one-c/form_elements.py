@@ -33,7 +33,7 @@ def paths(dump, rel, raw, draft=None):
     return data_paths(xml(raw), owner, dump)
 
 
-def data_paths(root, owner, dump=None):
+def data_paths(root, owner, dump=None, *, only=None):
     result = {}
     sources = {}
     if owner is not None:
@@ -70,6 +70,8 @@ def data_paths(root, owner, dump=None):
                 alias=prefix + "." + field["label"])
 
     for attr in root.findall("Attributes/Attribute"):
+        if only is not None and attr is not only:
+            continue
         prefix = attr.get("name")
         if not prefix:
             continue
@@ -111,6 +113,18 @@ def data_paths(root, owner, dump=None):
         for col in columns:
             add(prefix + "." + col.get("name", ""), col, table=prefix)
     return result
+
+
+def main_paths(dump, source, doc):
+    if not source or not doc.get("baseFormAttributes") or doc.get("extensionForm", {}).get("minimal"):
+        return
+    root = xml(source[1])
+    main = next((a for a in root.findall("Attributes/Attribute") if a.findtext("MainAttribute") == "true"), None)
+    if main is None or not any(a["name"] == main.get("name") for a in doc["baseFormAttributes"]):
+        return
+    # 只列出扩展中已保存的字段，不能把原配置的所有字段都当作可用路径。
+    prefix = main.get("name") + "."
+    doc["mainPaths"] = {key: info for key, info in data_paths(root, None, dump, only=main).items() if key.startswith(prefix)}
 
 
 def data_path(path, available):
@@ -406,7 +420,7 @@ def project(dump, rel, raw, structure, draft, support, mode, renames=None, pictu
     if not isinstance(steps, list) or not steps or len(steps) > 128:
         raise ValueError("От 1 до 128 структурных изменений формы за одно сохранение")
     available = paths(dump, rel, raw, draft)
-    original = None
+    original = source = None
     source_names = ()
     if b"<BaseForm" in raw and any(isinstance(s, dict) and "element" in s for s in steps):
         source = extension_forms.original(dump, rel)
@@ -499,6 +513,14 @@ def project(dump, rel, raw, structure, draft, support, mode, renames=None, pictu
             name = None
         else:
             element = step["element"]
+            if "borrowMain" in step:
+                main = creation.validate_name(step["borrowMain"])
+                if (not source or original is None or extension_forms.empty_snapshot(xml(raw).find("BaseForm"))
+                        or not any(a.get("name") == main and a.findtext("MainAttribute") == "true"
+                                   for a in original.findall("Attributes/Attribute"))):
+                    raise ValueError("Проверьте главный реквизит и обновите заимствованную форму")
+                raw = extension_forms.borrowed_form_xml(source[0].path(rel), "Form", raw, main)
+                available = paths(dump, rel, raw, draft)
             command = element.get("command") if isinstance(element, dict) else None
             if command and original is not None:
                 own, main = ({c.get("name", "").casefold() for c in part.findall("Commands/Command")}

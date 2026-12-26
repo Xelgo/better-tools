@@ -334,6 +334,7 @@ def document(dump, rel, raw, *, renames=(), copied=None):
             if b"Abs>" in raw and form_resources.valid_form(rel):
                 doc["pictureStamps"] = form_resources.picture_stamps(dump.root, rel, raw)
             extension_fields.annotate(dump, source, raw, doc)
+            form_elements.main_paths(dump, source, doc)
             doc['bindingInfo'] = form_commands.describe(dump, rel, raw, revision, source)
         elif len(Path(rel).parts) == 2 and Path(rel).parts[0] == 'Catalogs':
             doc['catalogFields'] = list(managed_forms.catalog_fields(creation.xml(raw)[0]))

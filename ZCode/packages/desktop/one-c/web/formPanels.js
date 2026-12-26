@@ -382,7 +382,7 @@ function formDataRows(t, groups, focus) {
     const arrow = (t.changedFormOnly ? inner : subs.length) ? '<button class="twist" data-expand="'+esc(path)+'" aria-expanded="'+open+'" title="'+(open?"Свернуть":"Развернуть")+'">'+icon(open?"chevron-down":"chevron-right")+'</button>' : '<i></i>';
     const used = get("UseAlways")==="true" || t.doc.layout.always?.includes(path);
     const text = type.replace(/ \([0-9, ]+\)| \(неограниченная\)/g,"");
-    const drag = attr && t.support && ((fromOwner && !borrowedForm(t)) || Object.hasOwn(t.doc.formPaths || {},path))
+    const drag = attr && t.support && ((fromOwner && !borrowedForm(t)) || Object.hasOwn(t.doc.formPaths || {},path) || Object.hasOwn(t.doc.mainPaths || {},path))
       ? ' draggable="true" data-form-path="'+esc(path)+'"' : attr ? ' data-unavailable="'+esc(path)+'"' : '';
     const hint = [title || name, formOrigin(n)].filter(Boolean).join(" · ");
     return '<div'+drag+' class="dataRow '+(inherited ? "inheritedField " : "")+(selected.has(id)?"picked ":"")+(primary?"mainAttribute":"")+'" style="--level:'+depth+'">'+

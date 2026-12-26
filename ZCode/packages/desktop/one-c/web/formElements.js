@@ -8,6 +8,7 @@ window.formElementsDraft = (() => {
     const result = new Map(
       Object.entries(t.doc.formPaths || {}).filter(([, item]) => !item.member),
     );
+    for (const [path, field] of Object.entries(t.doc.mainPaths || {})) result.set(path, field);
     function members(obj, prefix, table = "") {
       for (const child of formObjectFields(obj)) {
         const key = prefix + "." + child.label;
@@ -171,6 +172,20 @@ window.formElementsDraft = (() => {
   }
   async function change(t, operation) {
     if (t.previewing) throw Error("Подождите завершения предыдущей операции");
+    const element = operation.element;
+    if (element && t.doc.mainPaths && !operation.borrowMain) {
+      const path = (element.dataPaths || [element.dataPath]).find(p => Object.hasOwn(t.doc.mainPaths, p));
+      if (path) {
+        const main = path.split(".")[0], doc = t.doc;
+        projects.modal("Заимствовать главный реквизит",
+          '<p>Для поля "' + esc(path) + '" нужен главный реквизит формы "' + esc(main) +
+          '". Заимствовать его и добавить поле?</p>', "Заимствовать и добавить", () => {
+            if (t.doc !== doc) throw Error("Форма изменилась. Повторите действие.");
+            return change(t, {...operation, borrowMain: main});
+          });
+        return;
+      }
+    }
     t.previewing = preview(t, operation);
     try {
       await t.previewing;
@@ -459,8 +474,9 @@ window.formElementsDraft = (() => {
     try {
       if (dataPaths.length) {
         const element = dataPaths.length > 1 || skipped.length ? { dataPaths } : { dataPath: dataPaths[0] };
+        const doc = t.doc;
         await change(t, { element: { ...element, ...position } });
-        if (element.dataPaths) skipped.push(...t.doc.addedElement.skipped);
+        if (element.dataPaths && t.doc !== doc) skipped.push(...t.doc.addedElement.skipped);
       }
     } catch (err) {
       if (!skipped.length) return status(err.message, true);
