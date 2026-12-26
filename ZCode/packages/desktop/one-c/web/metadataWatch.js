@@ -275,10 +275,12 @@ window.watchMetadata = () => {
 
   async function refresh(manual) {
     const response = await fetch("/api/source-changes?after=" + revision + "&token=" + encodeURIComponent(token) +
-      "&git=1&points=" + debugTools.pointsSeen());
+      "&git=1&points=" + debugTools.pointsSeen() + "&history=" + gitHistory.watched());
     const changes = await response.json();
     if (!response.ok) throw Error(changes.error);
     void gitTree.refresh(changes, manual);
+    gitBlame.sync(changes.git);
+    gitHistory.follow(changes.history);
     debugTools.syncPoints(changes.points);
     if (changes.cacheRunning || changes.platformRunning) projects.processStarted();
     await projects.updateBaseStatus(changes.baseStatus);

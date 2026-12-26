@@ -111,6 +111,7 @@ window.gitTools = (() => {
     const visible = show && !$("gitBar").hidden;
     if ($("gitDiff").hidden === !visible) return;
     $("gitDiff").hidden = !visible;
+    gitBlame.changed();
     $("gitDiffTab").setAttribute("aria-pressed", String(visible));
     refreshActions();
     drawTabs();
@@ -191,43 +192,10 @@ window.gitTools = (() => {
       $("gitSource").value === "file" ? "Другой файл проекта" : "Ссылка или хеш";
   }
 
-  function history() {
-    const term = $("gitSearch").value.toLowerCase();
-    $("gitCommits").innerHTML = (snapshot?.commits || [])
-      .filter((c) => [c.hash, c.subject, c.authorName].join(" ").toLowerCase().includes(term))
-      .map(
-        (c) =>
-          '<button data-hash="' +
-          c.hash +
-          '" title="' +
-          esc(
-            [
-              c.authorName,
-              c.authoredAtMs ? new Date(c.authoredAtMs).toLocaleString("ru") : "",
-              c.subject,
-            ].join(" · "),
-          ) +
-          '">' +
-          "<code>" +
-          c.hash.slice(0, 8) +
-          "</code><span>" +
-          esc(c.subject) +
-          "</span><small>" +
-          esc(
-            [c.authoredAtMs ? new Date(c.authoredAtMs).toLocaleDateString("ru") : "", c.authorName]
-              .filter(Boolean)
-              .join(" · "),
-          ) +
-          "</small></button>",
-      )
-      .join("");
-  }
-
   function render() {
     $("gitBranch").replaceChildren();
     indexPanel.render(snapshot, project);
     $("gitSummary").textContent = "";
-    history();
     if (snapshot) {
       const { summary, branches, refs, unstagedChanges, stagedChanges, commits } = snapshot;
       const changes = unstagedChanges.length || stagedChanges.length;
@@ -286,17 +254,18 @@ window.gitTools = (() => {
     }
   }
 
-  async function preview(hash) {
+  async function preview(hash, parent) {
     if (!snapshot || writing) return;
     const token = ++sequence;
     panel("gitDiff");
+    gitHistory.closePair();
     $("gitPatch").textContent = "Сравнение…";
     try {
       const untracked = snapshot.unstagedChanges.some(
         (c) => c.isUntracked && c.workspaceRelativePath === path(),
       );
       const result = hash
-        ? await request("show", { ref: hash })
+        ? await projects.post({ project, op: "patch", hash, parent }, "git-history")
         : ref() === ":staged" || (ref() === ":index" && untracked)
           ? await request("fileDiff", { path: path(), staged: ref() === ":staged" })
           : ref() === "file"
@@ -413,6 +382,7 @@ window.gitTools = (() => {
     const { summary, remotes, stashes } = snapshot;
     if (op === "disconnect") {
       disabled.add(project);
+      void gitHistory.open(project, true);
       return refresh();
     }
     if (op === "sync") {
@@ -501,7 +471,7 @@ window.gitTools = (() => {
       if (project) drafts.set(project, $("gitMessage").value);
       project = next?.workspaceId;
       $("gitMessage").value = drafts.get(project) || "";
-      $("gitSearch").value = $("gitPath").value = $("gitRef").value = "";
+      $("gitPath").value = $("gitRef").value = "";
       $("gitSource").value = "HEAD";
     }
     if (project) $("gitProject").value = project;
@@ -509,16 +479,25 @@ window.gitTools = (() => {
       $("gitPath").value = target.path.slice(next.project.prefix.length);
       $("gitSource").value = "HEAD";
     }
+    if (target?.op === "history") panel("gitHistory");
+    // The history does not wait for the status of the working files.
+    void gitHistory.open(project, disabled.has(project));
     await refresh();
     if (!target || project !== target.id || $("gitBar").hidden || !snapshot) return;
     if (target.path) void preview();
-    if (target.op === "history") panel("gitHistory");
-    else if (target.op === "commit") {
+    if (target.op === "commit") {
       panel("gitChanges");
       $("gitMessage").focus();
     } else if (target.op === "stageProject") stageProject();
     else if (target.op === "compare") void preview();
-    else if (target.op) await action(target.op, target.title).catch((error) => message(error.message, true));
+    else if (target.op && target.op !== "history") await action(target.op, target.title).catch((error) => message(error.message, true));
+  }
+
+  /** The project shown here may have been removed from the workspace. */
+  function projectsChanged() {
+    if (!project || projects.nodes.some((n) => n.workspaceId === project)) return;
+    void gitHistory.open();
+    if (!$("gitBar").hidden) void open();
   }
 
   function select(id, path, op, title) {
@@ -629,16 +608,25 @@ window.gitTools = (() => {
     e.target.value = "";
     if (op) action(op, title).catch((error) => message(error.message, true));
   };
-  $("gitSearch").oninput = history;
-  $("gitCommits").onclick = (e) => {
-    const hash = e.target.closest("[data-hash]")?.dataset.hash;
-    if (!hash) return;
+  function showPatch(hash, parent) {
+    if (!snapshot || writing) return message("Обновите состояние Git.", true);
     $("gitPath").value = "";
     $("gitSource").value = "custom";
     $("gitRef").value = hash;
     controls();
-    void preview(hash);
-  };
+    void preview(hash, parent);
+  }
+
+  /** The history of all files of the object that owns `path`. `exact` stands for the form or template itself, `from` for the commit with this path. */
+  function showHistory(id, path, exact = false, from = "") {
+    gitHistory.request({ id, path, exact, from });
+    select(id, null, "history");
+  }
+
+  function showCommit(id, hash) {
+    gitHistory.request({ id, hash });
+    select(id, null, "history");
+  }
   function clearPreview() {
     if (snapshot) ++sequence;
     $("gitPatch").textContent = "";
@@ -682,5 +670,5 @@ window.gitTools = (() => {
         yes: "Зафиксировать",
       },
     );
-  return { open, select, commands, showComparison, run, unavailable };
+  return { open, select, projectsChanged, commands, showComparison, showPatch, showHistory, showCommit, run, unavailable };
 })();

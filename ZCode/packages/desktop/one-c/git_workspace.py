@@ -1,5 +1,7 @@
 """Workspace Git operations. Only registered project roots are accepted."""
 
+from concurrent.futures import ThreadPoolExecutor, wait
+from contextlib import suppress
 from hashlib import sha256
 import json
 import os
@@ -7,22 +9,56 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+from time import monotonic
 
 from git_connection import RULES, connect, project_folder
 from git_publish import create_github, creation_offer
 from object_kinds import GENERAL, LABELS, plural
 from source_git import repository_address
+from sources import encode_text
 from storage import is_service_path, process_env, workspace_method
 
 WORKER = Path(__file__).resolve().parents[1] / "out/main/oneCGit.js"
 SERVICE = {"status", "fileDiff", "stage", "unstage", "commit", "push", "create", "switch"}
-READ = {"pushInfo", "capabilities", "status", "files", "fileDiff", "diff", "patch", "show", "compare"}
+READ = {"pushInfo", "capabilities", "status", "files", "fileDiff", "diff", "patch", "compare", "blame"}
+TIMEOUT = 120
 LIMIT = 8 * 1024 * 1024
 STATUS_LIMIT = 64 * 1024 * 1024
 FOLDERS = {plural(kind): kind for kind in LABELS}
 
 
-def run(root, args, data=None, worker=False, diff=False, limit=LIMIT):
+class Cancelled(Exception):
+    """The page no longer needs the answer."""
+
+
+def run_until(gone, args, data, options, limit):
+    """Threads serve the pipes, so Git is stopped in time whatever it is waiting for. The output ends just after the limit."""
+    pipe = subprocess.PIPE
+    with subprocess.Popen(args, stdin=pipe, stdout=pipe, stderr=pipe, **options) as process, ThreadPoolExecutor(3) as pool:
+        def feed():
+            # Git may end without reading all of it.
+            with suppress(OSError), process.stdin:
+                process.stdin.write(data)
+        try:
+            pool.submit(feed)
+            output, error = pool.submit(process.stdout.read, limit + 1), pool.submit(process.stderr.read)
+            deadline = monotonic() + TIMEOUT
+            while True:
+                pending = wait((output, error), 0.1).not_done
+                if output.done() and len(output.result()) > limit:
+                    process.stdout.close()  # Nothing may wait for a reader of the rest.
+                    return subprocess.CompletedProcess(args, 0, output.result(), b"")
+                if not pending:
+                    return subprocess.CompletedProcess(args, process.wait(), output.result(), error.result())
+                if gone():
+                    raise Cancelled
+                if monotonic() > deadline:
+                    raise subprocess.TimeoutExpired(args, TIMEOUT)
+        finally:
+            process.kill()
+
+
+def run(root, args, data=None, worker=False, diff=False, limit=LIMIT, gone=None, errors="replace"):
     env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_EDITOR="true", GIT_MERGE_AUTOEDIT="no",
                GIT_ALLOW_PROTOCOL="https:ssh:file", GIT_NO_LAZY_FETCH="1")
     index = int(env.get("GIT_CONFIG_COUNT", 0))
@@ -37,8 +73,9 @@ def run(root, args, data=None, worker=False, diff=False, limit=LIMIT):
     else:
         args = ["git", "--no-pager", "--literal-pathspecs", *args]
     try:
-        result = subprocess.run(args, cwd=root, input=data or b"", capture_output=True, timeout=120,
-                                env=process_env(env), creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        options = dict(cwd=root, env=process_env(env), creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        result = (run_until(gone, args, data or b"", options, limit) if gone else
+                  subprocess.run(args, input=data or b"", capture_output=True, timeout=TIMEOUT, **options))
     except (OSError, subprocess.TimeoutExpired):
         raise ValueError("Не удалось запустить Git или превышено время ожидания. Обновите состояние.") from None
     if result.returncode and not (diff and result.returncode == 1):
@@ -46,11 +83,22 @@ def run(root, args, data=None, worker=False, diff=False, limit=LIMIT):
         raise ValueError(safe_error(error))
     if len(result.stdout) > limit:
         raise ValueError(f"Ответ Git больше {limit // (1024 * 1024)} МБ.")
-    return result.stdout.decode("utf8", "replace")
+    return result.stdout.decode("utf8", errors)
 
 
 def safe_error(text):
     return re.sub(r"(?:https?|ssh)://\S+", "[адрес]", text.strip())[:1200] or "Ошибка Git"
+
+
+def file_stamps(paths):
+    values = []
+    for path in paths:
+        try:
+            info = os.stat(path)
+            values.append(f"{info.st_mtime_ns}.{info.st_ino}.{info.st_size}")
+        except OSError:
+            values.append("-")
+    return " ".join(values)
 
 
 def tree_stamps(workspace):
@@ -59,14 +107,7 @@ def tree_stamps(workspace):
     for root, directory in set(workspace.git_paths.values()):
         if root is None:
             continue
-        values = []
-        for name in ("HEAD", "index", "logs/HEAD"):
-            try:
-                stat = (directory / name).stat()
-                values.append((stat.st_mtime_ns, stat.st_size, stat.st_ino))
-            except OSError:
-                values.append(None)
-        stamps[str(root)] = str(values)
+        stamps[str(root)] = file_stamps(directory / name for name in ("HEAD", "index", "logs/HEAD"))
     return stamps
 
 
@@ -266,8 +307,56 @@ def push_head(git, body):
     return {}
 
 
+def blame(git, file, path, body, gone):
+    def read(*args, **options):
+        try:
+            return git("--no-optional-locks", *args, gone=gone, **options)
+        except ValueError:
+            raise ValueError("Не удалось прочитать историю файла в Git.") from None
+
+    if file.suffix.lower() not in (".bsl", ".xml") or not file.is_file():
+        raise ValueError("Нет истории файла в Git.")
+    if read("rev-parse", "--is-shallow-repository").strip() != "false":
+        raise ValueError("Нужна полная история Git.")
+    text = body.get("text")
+    if not isinstance(text, str) or len(text) > LIMIT or text.count("\n") > 100000:
+        raise ValueError("Файл слишком большой для просмотра истории строк.")
+    with file.open("rb") as stream:
+        raw = stream.read(LIMIT + 1)
+    if b"\0" in raw or "\0" in text or len(raw) > LIMIT:
+        raise ValueError("История доступна только для текстовых файлов до 8 МБ.")
+    data = encode_text(raw, text)
+    if len(data) > LIMIT:
+        raise ValueError("Файл больше 8 МБ.")
+    # An unchanged file keeps its mixed line endings. Monaco also counts a lone CR as a line, Git does not.
+    if b"\r" not in raw.replace(b"\r\n", b"") and data == encode_text(raw, raw.decode("utf-8-sig")):
+        data = raw
+    if not read("ls-tree", "HEAD", "--", path):
+        raise ValueError("Файла ещё нет в последнем коммите Git.")
+    # Incremental output contains ranges in arbitrary order and no source text.
+    result = read("blame", "--incremental", "--no-textconv", "--contents", "-", "--", path, data=data)
+    ranges, commits = [], {}
+    for match in re.finditer(r"^([0-9a-f]{40,64}) \d+ (\d+) (\d+)$", result, re.M):
+        sha, start, count = match.groups()
+        if sha.strip("0"):
+            commits[sha] = None
+        else:
+            sha = ""
+        ranges.append([int(start), int(count), sha])
+    if commits:
+        # One batch, including the full body of each message, even for a long history.
+        details = read("log", "--no-walk=unsorted", "--no-show-signature", "--no-notes", "-z",
+                       "--encoding=UTF-8", "--format=%H%x00%aN%x00%aE%x00%at%x00%B", "--stdin",
+                       data="\n".join(commits).encode("ascii"))
+        fields = details.removesuffix("\0").split("\0")
+        for i in range(0, len(fields), 5):
+            sha, name, email, date, message = fields[i:i + 5]
+            commits[sha] = dict(name=name, email=email, time=int(date), message=message.rstrip())
+    return dict(ranges=ranges, commits=commits)
+
+
 @workspace_method
-def execute(workspace, body):
+def execute(workspace, body, *, gone=None):
     if body.get("revision", workspace.state["revision"]) != workspace.state["revision"]:
         raise ValueError("Состав проектов изменился. Обновите рабочую область.")
     project = workspace.require(workspace.state["projects"], body["project"])
@@ -298,6 +387,9 @@ def execute(workspace, body):
     def revision(ref):
         return git("rev-parse", "--verify", "--end-of-options", name_arg(ref) + "^{commit}").strip()
 
+    if op == "blame":
+        path = scoped_file(body.get("path"), literal=True)
+        return blame(git, root / path, path, body, gone)
     if op == "connect":
         return connect(workspace, project, body, run)
     if op == "pushInfo":
@@ -394,8 +486,6 @@ def execute(workspace, body):
             result["stashes"] = git("stash", "list", "--format=%gd %s").splitlines()
         return result
 
-    if op == "show":
-        return {"text": git("show", "--no-ext-diff", "--no-textconv", "--format=medium", revision(body["ref"]), "--", *scope)}
     if op == "compare":
         other = scoped_file(body["other"])
         if not (root / path).is_file() or not (root / other).is_file():

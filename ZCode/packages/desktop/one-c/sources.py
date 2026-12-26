@@ -1,5 +1,6 @@
 """Designer source identification shared by attachment and recursive discovery."""
 
+import codecs
 import os
 from pathlib import Path
 import re
@@ -10,6 +11,16 @@ from metadata import EXTERNAL_FORMATS, LABELS, external_object, plural, xml
 from source_git import clone
 from reader_core import core
 from storage import is_service_path
+
+
+def encode_text(raw, text, *, empty_eol="\n"):
+    raw.decode("utf-8-sig")
+    # Monaco uses one EOL per model. Retain the file's existing convention.
+    eol = '\r\n' if b'\r\n' in raw else '\r' if b'\r' in raw and b'\n' not in raw else '\n'
+    if raw in (b"", codecs.BOM_UTF8):
+        eol = empty_eol
+    text = text.replace('\r\n','\n').replace('\r','\n').replace('\n',eol)
+    return (codecs.BOM_UTF8 if raw.startswith(codecs.BOM_UTF8) else b'') + text.encode('utf-8')
 
 
 def directory(path):

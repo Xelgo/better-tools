@@ -364,6 +364,9 @@ window.createTabBar = function createTabBar(closeOwners) {
       add("locate", "Показать в дереве", "locate-fixed", async () => {
         locate(t.n.deferred ? await resolveFileNode(t.n.path).catch(() => null) : t.n);
       }, t.n === configuration);
+      const project = t.path && projects.forPath(t.path)?.project;
+      if (project?.gitRoot)
+        add("history", "Показать историю", "history", () => gitTools.showHistory(project.id, t.path.slice(project.prefix.length)));
       menu.append(document.createElement("hr"));
       add("close", "Закрыть вкладку", "x", () => close([t]), saving(t), "Ctrl+W");
       function group(id, name, glyph, targets) {

@@ -172,7 +172,6 @@ body.dark #tree .gitChanged {
 #gitSummary {
   flex: none;
 }
-#gitCommits,
 #gitPatch {
   flex: 1 0 80px;
   overflow: auto;
@@ -256,8 +255,7 @@ body.dark #tree .gitChanged {
   flex: 1;
   outline-offset: -1px;
 }
-.gitEntries button,
-#gitCommits button {
+.gitEntries button {
   display: flex;
   width: 100%;
   text-align: left;
@@ -298,32 +296,15 @@ body.dark #tree .gitChanged {
 .gitFolderIcon {
   color: var(--accent);
 }
-.gitFileName,
-#gitCommits button span {
+.gitFileName {
   overflow: hidden;
   text-overflow: ellipsis;
-}
-#gitCommits button {
-  align-items: baseline;
-  gap: 8px;
-  white-space: nowrap;
-}
-#gitCommits button span {
-  flex: 1;
-  min-width: 0;
-}
-#gitCommits small {
-  max-width: 45%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  color: var(--muted);
 }
 #gitFiles small {
   margin-left: auto;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
-#gitCommits code,
 #gitFiles code {
   color: var(--accent);
 }
@@ -418,4 +399,71 @@ body.dark #tree .gitChanged {
 .gitBody button:disabled {
   opacity: 0.55;
   cursor: default;
+}
+
+#work:has(> #blame:not([hidden])) {
+  --blame-width: min(32%, 155px);
+}
+#blame {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: var(--blame-width);
+  overflow: hidden;
+  color: var(--fg);
+  background: var(--sidebg);
+  border-right: 1px solid var(--line);
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+}
+#blame:not([hidden]) + #editor {
+  left: var(--blame-width);
+}
+#blame > div, #blameStatus {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#blame > div {
+  position: absolute;
+  width: 100%;
+  padding-inline: 6px;
+  background: color-mix(in srgb, var(--accent) var(--shade), transparent);
+}
+#blame > div:hover {
+  background: var(--active);
+}
+#blameStatus {
+  max-width: 38vw;
+  color: var(--fg);
+}
+#blameTip {
+  position: fixed;
+  z-index: 100;
+  max-width: min(440px, 90vw);
+  max-height: 55vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  user-select: text;
+  white-space: pre-wrap;
+  background: var(--bg);
+  color: var(--fg);
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 4px 12px #0002;
+}
+#blameTip div {
+  display: flex;
+  margin-top: 10px;
+  gap: 6px;
+}
+#blameTip button {
+  color: var(--accent);
+  background: var(--sidebg);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 4px 8px;
+}
+#blameTip button:hover {
+  background: var(--hover);
 }
