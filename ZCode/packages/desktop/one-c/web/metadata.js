@@ -606,10 +606,12 @@ window.metadataTools = (() => {
         if (!selected.includes(ref)) list.append(new Option(label, ref));
       }
     }
-    async function change(refs) {
+    async function change(refs, removed) {
       if (t.saving || t.previewing || active !== t || !group.isConnected) return;
       try {
-        t.previewing = preview(t, { ...t.structure, [key]: refs });
+        const draft = { ...t.structure, [key]: refs };
+        if (removed) draft[key + "Duplicates"] = [...(draft[key + "Duplicates"] || []), removed];
+        t.previewing = preview(t, draft);
         await t.previewing;
       } catch (e) {
         status(e.message, true);
@@ -639,7 +641,11 @@ window.metadataTools = (() => {
       choices.querySelector("button:enabled")?.focus();
     };
     group.append(picker, choices);
-    return index => change(selected.filter((_, i) => i !== index));
+    return index => {
+      const ref = selected[index], refs = selected.filter((_, i) => i !== index);
+      const occurrence = selected.slice(0, index).filter(name => name === ref).length;
+      return change(refs, refs.includes(ref) ? [ref, occurrence] : null);
+    };
   }
   return {
     init,

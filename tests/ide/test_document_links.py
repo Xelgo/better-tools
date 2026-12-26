@@ -98,13 +98,13 @@ class DocumentLinks(Browser):
         self.assertNotIn("Document.Счёт".encode(), raw)
         with self.session() as page:
             rows = self.open(page)
-            rows.filter(has_text="Цены").last.press("Delete")
+            rows.filter(has_text="Цены").first.press("Delete")
             expect(rows.filter(has_text="Цены")).to_have_count(1)
             page.click("#save")
             page.wait_for_function("!active.saving && !active.dirty")
         raw = (self.root / path).read_bytes()
-        self.assertIn(duplicate.encode(), raw)
-        self.assertNotIn(other.encode(), raw)
+        self.assertNotIn(duplicate.encode(), raw)
+        self.assertIn(other.encode(), raw)
 
     def test_validate_only_added(self):
         path = "Documents/Заказ.xml"

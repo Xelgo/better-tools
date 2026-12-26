@@ -679,6 +679,28 @@ def write_items(raw, base, tag, keep, added):
     return raw[:start] + replacement + raw[end:]
 
 
+def document_rows(prop, refs, removed):
+    positions = {}
+    for i, item in enumerate(prop["items"]):
+        positions.setdefault(item["name"], []).append(i)
+    # Equal names can have different XML. Replay removals among occurrences of the same name.
+    if not isinstance(removed, list):
+        raise ValueError("Неверный список удалённых ссылок")
+    for pair in removed:
+        if not isinstance(pair, list) or len(pair) != 2 or not isinstance(pair[0], str):
+            raise ValueError("Неверная ссылка документа")
+        ref, occurrence = pair
+        indices = positions.get(ref, [])
+        if type(occurrence) is not int or len(indices) < 2 or not 0 <= occurrence < len(indices):
+            raise ValueError("Неверный номер ссылки документа")
+        indices.pop(occurrence)
+    wanted = Counter(refs)
+    if any(count > 1 and count > len(positions.get(ref, ())) for ref, count in wanted.items()):
+        raise ValueError("Связь уже есть")
+    rows = sorted(i for ref, indices in positions.items() for i in indices[:wanted[ref]])
+    return [f"{prop['id']}.{i}" for i in rows], [ref for ref in refs if ref not in positions]
+
+
 def patch_type_state(raw, root, ref, mode, updates):
     owner = root
     for index in ref.split(".")[1:]:
@@ -899,12 +921,7 @@ def project_fields(dump, raw, draft, data, mode, rel, cleared=None):
             prop = next((p for p in nodes[0]["props"] if p["key"] == key), None)
             if not prop or "items" not in prop:
                 raise ValueError("В документе нет списка " + key)
-            existing = [item["name"] for item in prop["items"]]
-            wanted = Counter(refs)
-            original = Counter(existing)
-            if any(count > max(1, original[ref]) for ref, count in wanted.items()):
-                raise ValueError("Связь уже есть")
-            added = [ref for ref in refs if ref not in original]
+            keep, added = document_rows(prop, refs, draft.get(field + "Duplicates", []))
             known = {f"{e.tag}.{e.text}" for e in cfg.findall("ChildObjects/*") if e.tag in kinds}
             if not set(added) <= known:
                 raise ValueError("Объект отсутствует в конфигурации")
@@ -915,11 +932,6 @@ def project_fields(dump, raw, draft, data, mode, rel, cleared=None):
 
             if field == "registers":
                 added.sort(key=object_uuid)
-            keep = []
-            for i, ref in enumerate(existing):
-                if wanted[ref]:
-                    keep.append(f"{prop['id']}.{i}")
-                    wanted[ref] -= 1
             raw = write_items(raw, prop["id"], key, keep, added)
         # 先替换 Type，再补 InternalInfo，避免新增节点造成原始 XML 位置标识偏移。
         spans = _spans(raw, updates, whole=True)
