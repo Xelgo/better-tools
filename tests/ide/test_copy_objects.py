@@ -239,6 +239,15 @@ class Objects(unittest.TestCase):
         data = self.copy(ws, [dict(kind="Command", name="Печать")], CAT)
         self.assertEqual(self.paste(ws, data, path)["names"], ["Печать1"])
 
+    def test_adopted_without_base(self):
+        ws = self.area(sample(self.src))
+        target = self.area(configuration(self.dst, [("Catalog", "Товары")],
+                           "<ConfigurationExtensionPurpose>Patch</ConfigurationExtensionPurpose>"))
+        write(self.dst, CAT, descriptor("Catalog", "Товары", properties="<ObjectBelonging>Adopted</ObjectBelonging>"))
+        data = self.copy(ws, [dict(kind="Template", name="Бланк")], CAT)
+        with self.assertRaisesRegex(ValueError, "основную конфигурацию.*Товары"):
+            execute(target, dict(op="preview", path=CAT, paste=data))
+
     def test_form_needs_borrowed_fields(self):
         ws = self.area(sample(self.src))
         section = (f'<TabularSection uuid="{uuid4()}"><Properties><Name>Строки</Name></Properties>'
@@ -284,6 +293,37 @@ class Objects(unittest.TestCase):
         self.assertEqual(root.findtext(".//References/Item"), "Document.Заказ.Attribute.Количество")
         self.assertEqual(len(root.find(".//References")), 1)
 
+    def test_removed_column_is_missing_for_other_objects(self):
+        entries = [("Subsystem", "Продажи"), ("DocumentJournal", "Сводный"), ("Document", "Заказ")]
+        ws = self.area(configuration(self.src, entries))
+        journal(self.src)
+        rel = "Subsystems/Продажи.xml"
+        column = "DocumentJournal.Сводный.Column.Объём"
+        write(self.src, rel, descriptor("Subsystem", "Продажи", properties=f"<Content>{refs(column)}</Content>"))
+        data = self.copy(ws, [dict(kind=k, name=n) for k, n in entries])
+        result = self.paste(self.area(configuration(self.dst)), data)
+        self.assertIn(column, result["missing"])
+        self.assertIsNone(xml(self.dst / rel).find(".//Content/Item"))
+
+    def test_empty_journal(self):
+        ws = self.area(configuration(self.src, [("DocumentJournal", "Сводный")]))
+        write(self.src, JOURNAL, descriptor("DocumentJournal", "Сводный", properties="<RegisteredDocuments/>"))
+        plan = execute(ws, dict(op="preview", path=CONFIG, duplicate=dict(kind="DocumentJournal", name="Сводный")))
+        self.assertIn("Сводный", " ".join(plan["blocked"]))
+
+    def test_partial_content(self):
+        ws = self.area(configuration(self.src, [("FunctionalOption", "Скидки")]))
+        rel = "FunctionalOptions/Скидки.xml"
+        props = ("<Location>Constant.Флаг</Location><Content><xr:Object>Catalog.Товары</xr:Object>"
+                 "<xr:Object>Catalog.Группы</xr:Object></Content>")
+        write(self.src, rel, descriptor("FunctionalOption", "Скидки", properties=props))
+        target = self.area(configuration(self.dst, [("Constant", "Флаг"), ("Catalog", "Товары")]))
+        write(self.dst, "Constants/Флаг.xml", descriptor("Constant", "Флаг"))
+        write(self.dst, CAT, descriptor("Catalog", "Товары"))
+        data = self.copy(ws, [dict(kind="FunctionalOption", name="Скидки")])
+        self.assertEqual(self.paste(target, data)["missing"], ["Catalog.Группы"])
+        self.assertEqual([n.text for n in xml(self.dst / rel).iter("Object")], ["Catalog.Товары"])
+
     def test_required_collections(self):
         ref = "Catalog.Группы"
         item = refs(ref)
@@ -299,12 +339,14 @@ class Objects(unittest.TestCase):
             ("ChartOfCalculationTypes", "<BaseCalculationTypes>" + refs("ChartOfCalculationTypes.База")
              + "</BaseCalculationTypes>", "ChartOfCalculationTypes.База"),
             ("Sequence", "<Documents>" + refs("Document.Чек") + "</Documents>", "Document.Чек"),
+            ("Sequence", "<RegisterRecords>" + refs("InformationRegister.Цены") + "</RegisterRecords>",
+             "InformationRegister.Цены"),
         ]
-        ws = self.area(configuration(self.src, [(kind, "Новый") for kind, _, _ in cases]))
+        ws = self.area(configuration(self.src, sorted({(kind, "Новый") for kind, _, _ in cases})))
         target = self.area(configuration(self.dst, [("Constant", "Флаг")]))
         write(self.dst, "Constants/Флаг.xml", descriptor("Constant", "Флаг"))
         for kind, props, label in cases:
-            with self.subTest(kind=kind):
+            with self.subTest(kind=kind, label=label):
                 rel = object_path(kind, "Новый")
                 write(self.src, rel, descriptor(kind, "Новый", properties=props))
                 body = dict(path=CONFIG, paste=self.copy(ws, [dict(kind=kind, name="Новый")]))
