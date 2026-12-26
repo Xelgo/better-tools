@@ -41,7 +41,8 @@ export async function metadataProject(api, projectName, change = false) {
 /** The same for the tools that change metadata. */
 export const changedProject = (api, projectName) => metadataProject(api, projectName, true);
 
-const scope = (api, { prefix }) => ({
+const scope = (api, { prefix, path }) => ({
+  projectPath: path,
   api: (route, path = "Configuration.xml", body) => api(route, prefix + path, body),
   local: (path) => path.slice(prefix.length),
 });

@@ -10,6 +10,7 @@ import { debug } from "./mcpDebug.mjs";
 import { commonPicture, syntaxHelp } from "./mcpReference.mjs";
 import { registerDatabaseTools } from "./mcpDatabase.mjs";
 import { registerFormTools } from "./mcpForms.mjs";
+import { enumOrderRevision, registerEnumOrderTool } from "./mcpEnumOrder.mjs";
 import {
   borrowMetadata,
   changedProject,
@@ -348,6 +349,7 @@ tool(
       objects.push({
         fqn: address,
         revision,
+        ...(node.kind === "Enum" && { orderRevision: enumOrderRevision(project, path, revision) }),
         ...origin(project, node),
         properties: full ? node.props : briefProperties(node.props),
         children: children.map((n) => ({
@@ -502,6 +504,7 @@ tool(
   },
   changedProject,
 );
+registerEnumOrderTool(tool, { fqn, resolve });
 registerFormTools(tool, { fqn, properties, fieldNames, resolve, dataType });
 const schemaAddress = { projectName: z.string(), fqn };
 tool(
