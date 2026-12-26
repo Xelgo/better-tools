@@ -269,6 +269,16 @@ class Breakpoints(test_module_panel.Browser):
             expect(page.locator("#dbgPoints [data-point='6']")).to_have_count(1)
             self.wait(page, lambda: sent[-1:], [["a"]])
             self.assertEqual(sent, [["a"]])
+            # A module that cannot be read must not hold back the points of the others.
+            page.unroute("**/api/document?path=Catalogs**")
+            page.route("**/api/document?path=CommonModules**", lambda route: route.fulfill(
+                status=500, json=dict(error="Нет доступа")))
+            edits = [dict(by="agent", id=key, point=dict(point, id=key, path=path, line=line, code=code), size=size)
+                     for key, path, line, code, size in (
+                         ("b", "CommonModules/Недоступный/Ext/Module.bsl", 2, "Возврат;", 3),
+                         ("c", COMMON, 3, self.source(COMMON).splitlines()[2].strip(), len(self.source(COMMON).splitlines())))]
+            page.evaluate("edits => debugTools.syncPoints({revision: 2, edits})", edits)
+            self.wait(page, lambda: sorted(sent[-1]), ["a", "c"])
 
     def test_edit_save_and_reload(self):
         with self.session() as page:
