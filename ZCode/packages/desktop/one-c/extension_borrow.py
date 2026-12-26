@@ -488,7 +488,7 @@ class BorrowPlan:
             self.files[rel] = b"\xef\xbb\xbf"
         return xml(self.current(CONFIG))[0].findtext("Properties/NamePrefix", "")
 
-    def publish(self, *, preview=False):
+    def publish(self, *, preview=False, held=False):
         # 先验证整个变更集，再从子文件到 Configuration.xml 提交，复用合并的版本检查和回滚。
         writes = {}
         for rel in sorted(self.files, key=lambda r: -r.count("/")):
@@ -510,7 +510,7 @@ class BorrowPlan:
         if any(read(self.target.root, rel) != raw for rel, raw in self.original.items()):
             raise ValueError(tr(STALE))
         if not preview:
-            commit(writes, uuid4().hex)
+            commit(writes, uuid4().hex, held=held)
         return [p.relative_to(self.target.root).as_posix() for p in writes]
 
 
@@ -576,6 +576,15 @@ def borrow(source, extension, rel, body, *, preview=False):
     changed = plan.publish(preview=preview)
     return dict(path=rel, ref=result_ref, created=bool(changed), paths=changed, objects=plan.objects,
                 **(missing_language(extension) if chosen.tag in FORMS and not attribute else {}))
+
+
+def main_attribute_plan(source, extension, body, main):
+    """The same adoption as the command of the main attribute. The caller adds its draft of the form and publishes."""
+    descriptor = body.removesuffix("/Ext/Form.xml") + ".xml"
+    plan = BorrowPlan(source, extension)
+    plan.ensure(descriptor)
+    plan.form(descriptor, "Form", main)
+    return plan
 
 
 def form_stamp(dump, body):

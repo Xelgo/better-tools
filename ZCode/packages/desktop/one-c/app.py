@@ -47,7 +47,7 @@ import form_rename
 import form_resources
 import extension_forms
 import extension_fields
-from extension_borrow import form_stamp, missing_language
+from extension_borrow import form_stamp, main_attribute_plan, missing_language
 import attribute_removal
 import attribute_rename
 import breakpoints
@@ -634,7 +634,7 @@ def save(dump, body, preview=False):
         if "title" in body["bindCommand"]:
             result.update(missing_language(dump))
         return result
-    added_name = method_lines = None
+    added_name = method_lines = adoption = None
     renames, copied = [], {}
     skipped = []
     if rel.endswith('/Ext/Form.xml') and (preview or body.get('structure')):
@@ -645,7 +645,14 @@ def save(dump, body, preview=False):
         if renames:
             module = form_rename.module_edits(dump, rel, renames, data, revision, preview, skipped,
                                             form_revision=body["revision"], conflict=Conflict)
+        steps = body["structure"]["formSteps"]
+        main = next((s["borrowMain"] for s in (steps[-1:] if preview else steps) if "borrowMain" in s), None)
+        if main:
+            adoption = main_attribute_plan(extension_forms.original(dump, rel)[0], dump, rel, main)
         if preview:
+            if adoption:
+                # A missing dependency must be named before the user gets the draft.
+                adoption.publish(preview=True)
             result = document(dump, rel, projected, renames=renames, copied=copied)
             element = body["structure"]["formSteps"][-1].get("element", {})
             if "clearedHandlers" in element:
@@ -739,7 +746,23 @@ def save(dump, body, preview=False):
         with resources:
             if (renames or copied) and "pictureStamps" in result:
                 result["pictureStamps"] = form_resources.picture_stamps(dump.root, rel, updated)
-            if renames:
+            if adoption:
+                pairs = [(rel, raw, updated)]
+                if renames:
+                    pairs.append((module[0], *module[2:]))
+                for name, old, new in pairs:
+                    adoption.current(name)
+                    if adoption.original[name] != old:
+                        raise Conflict(conflict)
+                    if new is not None:
+                        adoption.files[name] = new
+                try:
+                    paths = adoption.publish(held=True)
+                except project_writes.Changed as error:
+                    raise Conflict(conflict) from error
+                # The fields of the object are in the extension only now.
+                result.update(document(dump, rel, updated), paths=paths)
+            elif renames:
                 form_commands.commit_pair(dump, rel, raw, updated, module, data, commit, conflict)
                 if "bindingInfo" in result and module[3] is not None:
                     result["bindingInfo"]["moduleRevision"] = revision(module[3])

@@ -33,6 +33,9 @@ window.linkedSaveError = function linkedSaveError(t) {
   if (t.n.kind === "ExchangePlan" && related("exchange")) return tr("Сначала сохраните состав плана обмена");
   if (t.n.kind === "XDTOPackage" && tabs.some(tab => tab.mode === "xdto" && tab.n.parent === t.n && tab.saving))
     return tr("Дождитесь окончания сохранения пакета XDTO");
+  if (t.structure?.formSteps?.some(step => step.borrowMain) && tabs.some(tab =>
+    ["object", "xml"].includes(tab.mode) && tab.n.workspaceId === t.n.workspaceId && busy(tab)))
+    return tr("Сначала сохраните изменения объекта и расширения.");
   if (t.mode === "xdto" && tabs.some(tab => tab.n === t.n.parent && busy(tab)))
     return tr("Сохраните или отмените изменения описания перед изменением пакета XDTO");
 };

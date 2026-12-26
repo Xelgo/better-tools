@@ -101,6 +101,7 @@ async function saveTab(t, quiet = false) {
       mark(t);
       if (renamed && t.moduleTab?.ready) await formBindings.syncModule(t);
       await refreshSourceTabs(t.path);
+      if (data.paths) await window.refreshBorrowedMetadata(project, data.paths.filter(path => path !== t.path));
       if (body.schedule) await refreshSourceTabs(t.path.slice(0, -4) + "/Ext/Schedule.xml");
       if (data.subsystemsChanged?.length) {
         await Promise.all([
