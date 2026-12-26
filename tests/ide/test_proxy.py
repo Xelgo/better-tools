@@ -484,7 +484,7 @@ class Proxies(unittest.TestCase):
 
     def test_damaged_settings(self):
         file = proxy.profile() / "proxy.json"
-        file.parent.mkdir(parents=True)
+        file.parent.mkdir(parents=True, exist_ok=True)
         for text in ("", "[]", "{}", '{"mode": "manual", "type": "http"}'):
             with self.subTest(text):
                 file.write_text(text, "utf8")
@@ -564,8 +564,8 @@ class NativeProxies(Proxies):
 
     def setUp(self):
         super().setUp()
-        (self.root / "one-c").mkdir(exist_ok=True)
-        (self.root / "one-c/starter-language.json").write_text('{"language":"ru"}', "utf8")
+        proxy.profile().mkdir()
+        (proxy.profile() / "starter-language.json").write_text('{"language":"ru"}', "utf8")
         if os.name != "nt":
             # Record what other programs could see. CONNECT leads a direct connection to the server of the test.
             self.log, file = self.root / "curl.txt", self.root / "bin/curl"
@@ -675,7 +675,7 @@ class NativeProxies(Proxies):
             with self.assertRaisesRegex((proxy.ProxyError, ValueError), error):
                 self.install(digest)
             files = [p.name for p in (self.root / "one-c").rglob("*") if p.is_file() and p.suffix != ".lock"]
-            self.assertEqual(files, ["proxy.json"])
+            self.assertCountEqual(files, ["proxy.json", "starter-language.json"])
         GitHub.answers["/file"] = (200, {}, data)
         self.assertIn("1.2.3", self.install(digest)["ide"])
         self.assertIn(("github.com:443", "Basic"), server.seen)
@@ -1161,7 +1161,6 @@ class NativeProxies(Proxies):
 
     def test_password_is_lost(self):
         form = self.form(3128, "http", LOGIN)
-        (proxy.profile()).mkdir(parents=True)
         # In Linux only Python reads the Secret Service. Elsewhere this secret is damaged.
         saved = {name: form[name] for name in ("mode", *proxy.FIELDS)}
         states = [dict(session=True)] + ([dict(secret="QlQx")] if sys.platform == "linux" else [])
@@ -1177,7 +1176,6 @@ class NativeProxies(Proxies):
     def test_secret_of_the_ide_stays(self):
         form = self.form(3128, "http", LOGIN)
         file = proxy.profile() / "proxy.json"
-        file.parent.mkdir(parents=True)
         for known, change, kept in (("", {}, True), (PASSWORD, {}, True), (PASSWORD, {"password": ""}, True),
                                     (PASSWORD, {"password": "new"}, False), ("", {"login": "other"}, False),
                                     ("", {"host": "other.test"}, False)):
