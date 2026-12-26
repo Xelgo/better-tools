@@ -45,7 +45,8 @@ export const changedProject = (api, projectName) => metadataProject(api, project
 export const objectProject = (api, projectName) => metadataProject(api, projectName, false, true);
 export const changedObjectProject = (api, projectName) => metadataProject(api, projectName, true, true);
 
-const scope = (api, { prefix }) => ({
+const scope = (api, { prefix, path }) => ({
+  projectPath: path,
   api: (route, path = "Configuration.xml", body) => api(route, prefix + path, body),
   local: (path) => path.slice(prefix.length),
 });

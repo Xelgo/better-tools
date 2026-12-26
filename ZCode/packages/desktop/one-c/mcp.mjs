@@ -14,6 +14,7 @@ import { registerExternalFolderTools } from "./mcpExternalFolder.mjs";
 import { registerExtensionProjectTools } from "./mcpExtensionProject.mjs";
 import { registerFormTools } from "./mcpForms.mjs";
 import { registerSubsystemMembershipTools } from "./mcpSubsystemMemberships.mjs";
+import { metadataOrderRevision, registerMetadataOrderTools } from "./mcpMetadataOrder.mjs";
 import {
   borrowMetadata,
   changedObjectProject,
@@ -408,6 +409,9 @@ tool(
       objects.push({
         fqn: address,
         revision,
+        ...(["Enum", "TabularSection"].includes(node.kind) && {
+          orderRevision: metadataOrderRevision(project, path, revision, node),
+        }),
         ...origin(project, node),
         properties: full ? node.props : briefProperties(node.props),
         children: children.map((n) => ({
@@ -574,6 +578,7 @@ tool(
   },
   changedProject,
 );
+registerMetadataOrderTools(tool, { fqn, resolve });
 registerFormTools(tool, { fqn, properties, fieldNames, resolve, dataType });
 const schemaAddress = { projectName: z.string(), fqn };
 tool(
