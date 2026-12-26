@@ -2,6 +2,7 @@
 import { z } from "zod";
 import { api } from "./mcpReader.mjs";
 import { changedObjectProject, changedProject, objectProject } from "./mcpModules.mjs";
+import { registerFormRenameTool } from "./mcpFormRename.mjs";
 import "./web/formCommon.js";
 
 // Keep the reader's distinction between a borrowed member and a read-only member of the original.
@@ -39,6 +40,7 @@ export function registerFormTools(tool, { fqn, properties, fieldNames, resolve, 
     if (!["Form", "CommonForm"].includes(kind)) throw Error("Нужна форма");
     return path.slice(0, -4) + "/Ext/Form.xml";
   }
+  registerFormRenameTool(tool, { fqn, formFile });
   tool(
     "add_form_fields",
     "Добавить поля в сохранённую форму элемента справочника (OBJECT). fields — имена реквизитов, например Наименование. Для новой формы списка (LIST) задайте колонки через formFields в create_metadata. Готовую форму списка редактируйте через add_form_element. Повторы запрещены.",

@@ -624,7 +624,8 @@ def save(dump, body, preview=False):
         projected, added_name, available = form_elements.project(
             dump, rel, raw, body.get("structure"), body.get('ownerDraft') if preview else None, data, mode, renames, copied)
         if renames:
-            module = form_rename.module_edits(dump, rel, renames, data, revision, preview, skipped)
+            module = form_rename.module_edits(dump, rel, renames, data, revision, preview, skipped,
+                                            form_revision=body["revision"], conflict=Conflict)
         if preview:
             result = document(dump, rel, projected, renames=renames, copied=copied)
             element = body["structure"]["formSteps"][-1].get("element", {})
