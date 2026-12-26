@@ -1189,13 +1189,25 @@ def _apply_values(raw, editable, changes, sparse):
         if kind == "Source":
             items = [s.strip() for s in value.splitlines() if s.strip()]
             original = {ref: f"{path}.{i}" for i, ref in enumerate(before.splitlines())}
-            if len(set(items)) != len(items) or any(s not in original and not source_tag(s) for s in items):
-                raise ValueError("Укажите уникальные типы источников подписки")
+            tags, seen = {}, set()
+            # 缺少配置前缀是格式错误，应提示可直接使用的值。
+            for item in items:
+                if item not in original:
+                    tag = source_tag(item)
+                    if not tag:
+                        prefixed = f"cfg:{item}"
+                        if source_tag(prefixed):
+                            raise ValueError(f"Для нового источника подписки в Source обязателен префикс cfg:, например «{prefixed}».")
+                        raise ValueError(f"Некорректное значение Source «{item}». Используйте формат cfg:Тип или cfg:Тип.ИмяОбъекта.")
+                    tags[item] = tag
+                if item in seen:
+                    raise ValueError(f"Повторяется тип источника подписки в Source «{item}». Укажите каждый тип один раз.")
+                seen.add(item)
             retained = {original[s]: s for s in items if s in original}
             # 未知的来源可能来自其他平台版本，保留用户没有移除的原始 XML 元素。
             saved = {retained[key]: raw[start:stop].decode("utf8")
                      for key, (start, stop) in _spans(raw, retained, whole=True).items()} if retained else {}
-            content = _children_xml(raw, path, [saved[s] if s in saved else f"<v8:{source_tag(s)}>{s}</v8:{source_tag(s)}>"
+            content = _children_xml(raw, path, [saved[s] if s in saved else f"<v8:{tags[s]}>{s}</v8:{tags[s]}>"
                                                 for s in items])
             collections[path] = f"<Source>{content}</Source>".encode() if items else b"<Source/>"
             continue

@@ -517,7 +517,7 @@ tool(
 );
 tool(
   "modify_metadata",
-  "Сохранить свойства объекта или поля по FQN. Во внешнем объекте укажите Synonym для заголовка или DefaultForm с FQN его существующей формы. " + numberTypeGuide + " При смене знака укажите текущую длину и точность числа. Для движений документа передайте RegisterRecords массивом ссылок." + referenceHintGuide,
+  "Сохранить свойства объекта или поля по FQN. Во внешнем объекте укажите Synonym для заголовка или DefaultForm с FQN его существующей формы. " + numberTypeGuide + " При смене знака укажите текущую длину и точность числа. Для движений документа передайте RegisterRecords массивом ссылок. Для EventSubscription передайте Source как строку или массив строк. Каждый новый источник начинается с обязательного префикса cfg:, например cfg:DocumentObject.ТД_ОперацияПроката для документа или cfg:DocumentObject для общего типа." + referenceHintGuide,
   edit,
   (args, project) => change(args, false, project),
   changedObjectProject,
