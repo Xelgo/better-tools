@@ -139,6 +139,7 @@ class Rename(unittest.TestCase):
         write(self.root, "CommonModules/Расчеты.xml", descriptor("CommonModule", "Расчеты"))
         write(self.root, COMMON, f"""З = "{QUERY}";
 З = "ВЫБРАТЬ З.Сумма КАК Сумма ИЗ Документ.Счет КАК З";
+З = "ВЫБРАТЬ ""Сумма"" КАК Заголовок ИЗ Документ.Заказ КАК З";
 A = Метаданные.Документы.Заказ.Реквизиты.Сумма;
 Б = Метаданные.Документы.Счет.Реквизиты.Сумма;
 З = "ВЫБРАТЬ С.Сумма, З.Сумма ИЗ Документ.Счет КАК С СОЕДИНЕНИЕ Документ.Заказ КАК З ПО С.Код = З.Код";""")
@@ -152,6 +153,7 @@ A = Метаданные.Документы.Заказ.Реквизиты.Сум
         self.assertIn("З.Стоимость > &Сумма И З.Стоимость < 100", after[template].decode("utf-8-sig"))
         self.assertIn("<content>Сумма</content>", after[template].decode("utf-8-sig"))
         self.assertEqual(after[COMMON].decode("utf-8-sig").count(NEW), 3)
+        self.assertIn('""Сумма"" КАК Заголовок', after[COMMON].decode("utf-8-sig"))
         self.assertIn("С.Сумма, З.Стоимость", after[COMMON].decode("utf-8-sig"))
         self.assertEqual(after[rights], before[rights].replace(OLD.encode(), NEW.encode(), 1))
         for rel in before:

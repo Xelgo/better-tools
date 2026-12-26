@@ -738,7 +738,8 @@ class Member:
         if not names and function in MESSAGES | TRANSLATE:
             return None
         if QUERY.search(lead):
-            return self.query(lead, code.tail(token, match.end()))
+            # Quotes inside a BSL string are doubled. The query sees a single quote character.
+            return self.query(lead.replace('""', '"'), code.tail(token, match.end()).replace('""', '"'))
         return LITERAL
 
     def code(self, code, rel, match, same):
