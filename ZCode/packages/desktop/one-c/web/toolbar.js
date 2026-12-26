@@ -57,7 +57,7 @@ window.buttonBar = (() => {
     "Навигация": {
       searchTree: { title: "Поиск по метаданным", icon: "search", off: off("filter", "Нет доступных проектов") },
       locate: { title: "Показать в дереве", icon: "locate-fixed", off: opened },
-      toggleProblems: { title: "Проблемы BSL", icon: "circle-alert", off: off("toggleProblems", "Нет доступных проектов"),
+      toggleProblems: { title: "Проблемы", icon: "circle-alert", off: off("toggleProblems", "Нет доступных проектов"),
         on: () => $("toggleProblems").getAttribute("aria-expanded") === "true" },
       syntaxButton: { title: "Синтакс-помощник", icon: "book-open", fixed: mac ? "⌘F1" : "Ctrl+F1" },
       panelToggle: { title: "Свойства или структура модуля", icon: "panel-right",

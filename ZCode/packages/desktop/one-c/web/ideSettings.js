@@ -71,7 +71,7 @@ window.ideSettings = (() => {
     ["dbgShowErrors", "Остановка по ошибке", ""],
     ["save", "Сохранить текущую вкладку", "Ctrl+S", "save"],
     ["panelToggle", "Свойства или структура модуля", "F4", "panelToggle"],
-    ["toggleProblems", "Проблемы BSL", "Ctrl+Shift+M", "toggleProblems"],
+    ["toggleProblems", "Проблемы", "Ctrl+Shift+M", "toggleProblems"],
     ["searchModules", "Найти в модулях", "Ctrl+Shift+F"],
     ["searchNext", "Следующее совпадение", "F8", "searchNext"],
     ["searchPrevious", "Предыдущее совпадение", "Shift+F8", "searchPrevious"],

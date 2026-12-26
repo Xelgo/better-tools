@@ -760,6 +760,32 @@ class Handler(BaseHTTPRequestHandler):
             return document(dump,rel,dump.path(rel).read_bytes())
         raise ValueError('Нет такого запроса')
 
+    def start_stream(self):
+        self.send_response(200)
+        self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+        self.end_headers()
+
+    def check_objects(self, dump, targets):
+        if not isinstance(targets, list) or not all(isinstance(name, str) for name in targets):
+            raise ValueError("Укажите список объектов.")
+
+        def source_revision():
+            guard = self.server.workspace.sources
+            return (guard.token, guard.revision) if guard else None
+
+        # 仅在请求期间保留索引。逐个发送结果，断开连接后不再检查下一个对象。
+        try:
+            self.start_stream()
+            for result in object_check.scan(dump, targets, source_revision):
+                self.wfile.write((json.dumps(result, ensure_ascii=False) + "\n").encode())
+                if self.gone():
+                    break
+        except (ConnectionResetError, BrokenPipeError, ConnectionAbortedError):
+            pass
+
     def search_panel(self, body, query, limit):
         workspace = self.server.workspace
         projects = body["projects"]
@@ -771,12 +797,7 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError("Проверьте область поиска и длину строки (до 512 знаков)")
         if opened is not None:
             opened = set(opened)
-        self.send_response(200)
-        self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
-        self.end_headers()
+        self.start_stream()
         pending = []
         scanned = missed = unavailable_count = count = 0
         last = time.monotonic()
@@ -955,7 +976,10 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if self.path == '/api/check-object':
                 dump, _, _ = workspace.resolve(body.get('path', 'Configuration.xml'))
-                self.reply(object_check.check(dump, body))
+                if body.get("ide") is True and "targets" in body:
+                    self.check_objects(dump, body["targets"])
+                else:
+                    self.reply(object_check.check(dump, body))
                 return
             if self.path == '/api/syntax-help':
                 self.reply(syntax_help.request(workspace.platform, body))

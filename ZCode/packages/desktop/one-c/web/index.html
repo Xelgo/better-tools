@@ -469,9 +469,9 @@
       <div data-dock-edge="bottom">
         <div id="wsResize" class="dockGrip"></div>
         <div class="dock">
-          <div id="problems" role="region" aria-label="Проблемы BSL" hidden>
+          <div id="problems" role="region" aria-label="Проблемы" hidden>
             <div class="problemTools">
-              <b>Проблемы BSL</b>
+              <b>Проблемы</b>
               <span id="problemTotal"></span>
               <button id="checkProject" disabled>Проверить проект</button>
               <button id="bslDetails" hidden></button>
@@ -487,6 +487,11 @@
                 <span data-icon="filter"></span><span id="problemScope">Текущий проект</span>
               </button>
               <button id="closeProblems" title="Закрыть (Ctrl+Shift+M)" data-icon="x"></button>
+            </div>
+            <div class="problemTools" hidden>
+              <span data-icon="list-checks"></span>
+              <span id="objectProgress" role="status"></span>
+              <button id="stopObjectCheck">Остановить</button>
             </div>
             <div class="problemColumns"><span>Описание</span><span>Положение</span><span>Код проверки</span></div>
             <div id="problemList"></div>
@@ -867,7 +872,7 @@
       <button id="toggleProcesses" aria-controls="processes" aria-expanded="false" title="Показать процессы">
         <i data-icon="list-checks"></i>Процессы<span id="wsProgress" hidden></span>
       </button>
-      <button id="toggleProblems" title="Проблемы BSL (Ctrl+Shift+M)" aria-controls="problems" aria-expanded="false">
+      <button id="toggleProblems" title="Проблемы (Ctrl+Shift+M)" aria-controls="problems" aria-expanded="false">
         Проблемы <i data-icon="circle-x" class="problem1"></i><b id="problemErrors">0</b>
         <i data-icon="triangle-alert" class="problem2"></i><b id="problemWarnings">0</b>
       </button>
@@ -1382,6 +1387,7 @@
     <script src="searchResults.js"></script>
     <script src="usages.js"></script>
     <script src="problemView.js"></script>
+    <script src="objectCheck.js"></script>
     <script src="diagnostics.js"></script>
     <script src="oneCColors.js"></script>
     <script src="formSizing.js"></script>
