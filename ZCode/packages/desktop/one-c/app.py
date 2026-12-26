@@ -631,9 +631,9 @@ def save(dump, body, preview=False):
             resources = form_resources.replace_pictures(dump.root, rel, raw, updated, body.get("pictureStamps"), Conflict)
         with resources:
             commit(dump, rel, path, raw, updated, data, conflict)
-        if "layout" in result:
-            # document() 在提交前验证 XML，提交后文件标识已经改变。
-            result["stamp"] = metadata_stamp(dump, rel)
+    if "nodes" in result:
+        # Atomic replacement changes the file identity after document() has validated the XML.
+        result["stamp"] = metadata_stamp(dump, rel)
     return result
 
 

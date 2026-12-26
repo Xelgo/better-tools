@@ -7,6 +7,7 @@ import tempfile
 
 sys.path.insert(0, ".tools")
 from playwright.sync_api import expect, sync_playwright
+from clean_dump import launch
 
 files = ["Catalogs/Валюты/Ext/ObjectModule.bsl", "Catalogs/Валюты/Ext/ManagerModule.bsl",
          "Documents/Оплата/Ext/ObjectModule.bsl", "Documents/Оплата/Forms/Выбор/Ext/Form/Module.bsl"]
@@ -64,7 +65,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
     proc = subprocess.Popen([sys.executable, "-I", "-B", "ZCode/packages/desktop/one-c/app.py",
                              folder / "Основной", "--port", "0"], stdout=subprocess.PIPE, text=True,
                              env=dict(os.environ, ZCODE_DATA_BASE_DIR=str(folder/"profile"), ONEC_NO_LSP="1"))
-    browser = pw.chromium.launch(channel="msedge", headless=True)
+    browser = launch(pw, headless=True)
     page = browser.new_page(viewport=dict(width=1410, height=900))
     page.on("pageerror", lambda e: errors.append(e.stack))
     page.route("**/api/bsl", respond)

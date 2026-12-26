@@ -97,7 +97,7 @@ def convert(root, target, *, output=None, revision=None):
         raise ValueError(f"Папка результата уже существует · {dest}")
     dest.parent.mkdir(parents=True, exist_ok=True)
     with temporary_directory(prefix="bt-xml-") as temp:
-        stage = Path(temp) / "src"
+        stage = Path(temp).resolve(strict=True) / "src"
         if scan(root, target, stage) != plan:
             raise ValueError(STALE)
         if checked(dest).exists():

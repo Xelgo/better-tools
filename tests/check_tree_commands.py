@@ -5,6 +5,7 @@ from tempfile import TemporaryDirectory
 from xml.etree import ElementTree as ET
 
 from check_forms import descriptor, expect, name, project, reader, sync_playwright, write
+from clean_dump import launch
 
 
 def exercise(browser, base, linked):
@@ -190,7 +191,7 @@ def exercise(browser, base, linked):
         key("Escape")
         dialog("treeHelp")
         page.fill("#helpSource", "<html><body>Проверка</body></html>")
-        key("Control+s")
+        key("ControlOrMeta+s")
         expect(page.locator("#wsDialog")).to_be_hidden()
         assert "Проверка" in (ext / "Help/ru.html").read_text("utf-8-sig")
         dialog("treeHelp")
@@ -218,7 +219,7 @@ def exercise(browser, base, linked):
 if __name__ == "__main__":
     os.environ["ONEC_NO_LSP"] = "1"
     with sync_playwright() as pw:
-        browser = pw.chromium.launch(channel="msedge")
+        browser = launch(pw)
         for linked in (False, True):
             with TemporaryDirectory() as temp:
                 exercise(browser, Path(temp), linked)

@@ -5,6 +5,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 from check_forms import descriptor, expect, name, reader, sync_playwright, write
+from clean_dump import launch
 from metadata import xml
 
 
@@ -34,7 +35,7 @@ def exercise(root):
 
     set_support(1)
     with reader(root) as url, sync_playwright() as pw:
-        browser = pw.chromium.launch(channel="msedge")
+        browser = launch(pw)
         page = browser.new_page(viewport={"width": 1420, "height": 820})
         errors = []
         page.on("pageerror", lambda error: errors.append(str(error)))

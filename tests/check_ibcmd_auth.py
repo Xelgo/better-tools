@@ -31,6 +31,8 @@ def prompts():
         (1, "Password: Password: ", "utf8", os.urandom(8).hex().encode()),
     ):
         data = prompt.encode(codec)
+        if codec == "cp866" and os.name == "nt" and data.decode("oem", "replace") != prompt:
+            data = prompt.encode("utf8")
         code = (f"import os,time; os.write({fd},{data[:3]!r}); time.sleep(.05); "
                 f"os.write({fd},{data[3:]!r}); time.sleep(15)")
 
@@ -173,9 +175,15 @@ def server_login(ws, root):
         command = path.read_text("utf-8-sig")
         assert r"/S test.invalid:2541\Test /N Tester" in command
         assert '/WA- /P "' + secret.replace('"', '""') + '"' in command
+        if command.startswith("ENTERPRISE "):
+            # Only the probe stays in the test runner's Windows job.
+            assert kwargs["creationflags"] & subprocess.CREATE_BREAKAWAY_FROM_JOB
+            del kwargs["creationflags"]
+        else:
+            assert command.startswith("DESIGNER ") and kwargs["creationflags"] == subprocess.CREATE_NO_WINDOW
         return popen([sys.executable, "-c", "pass"], **kwargs)
 
-    with patch("subprocess.Popen", probe):
+    with patch.object(ws.platform, "platform_folder", return_value=root), patch("subprocess.Popen", probe):
         for action in ("launch", "debug", "designer", "update", "import", "build"):
             command = command_connection(restored, {"command": action})
             assert ibcmd_auth.password_bytes(command).decode() == secret
@@ -277,6 +285,6 @@ if __name__ == "__main__":
     prompts()
     if os.name == "nt":
         with tempfile.TemporaryDirectory() as tmp:
-            credentials(Path(tmp))
+            credentials(Path(tmp).resolve())
     print("ibcmd and 1C client authentication OK")
 

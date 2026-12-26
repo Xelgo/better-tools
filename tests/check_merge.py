@@ -12,7 +12,7 @@ sys.path[:0] = [".tools", "ZCode/packages/desktop/one-c"]
 from metadata import Dump
 from metadata_merge import Comparison
 from playwright.sync_api import expect, sync_playwright
-from clean_dump import open_support
+from clean_dump import launch, open_support
 from projects import Workspace
 
 
@@ -247,7 +247,7 @@ def exercise(base):
             ),
         )
         try:
-            browser = pw.chromium.launch()
+            browser = launch(pw)
             page = browser.new_page(viewport={"width": 1120, "height": 670})
             page.set_default_timeout(10000)
             errors = []

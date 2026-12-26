@@ -4,6 +4,7 @@ from tempfile import TemporaryDirectory
 from xml.etree import ElementTree as ET
 
 from check_forms import open_document, expect, name, project, reader, sync_playwright
+from clean_dump import launch
 
 
 def check(browser, root):
@@ -64,7 +65,7 @@ def check(browser, root):
         tree(c).drag_to(tree(a), target_position={"x": 6, "y": 2})
         children(src, [c, a, b])
         tree(a).click()
-        tree(c).click(modifiers=["Control"])
+        tree(c).click(modifiers=["ControlOrMeta"])
         page.locator('#palette [data-key="Enabled"] input').click()
         tree(a).drag_to(tree(dst))
         children(dst, [last, c, a])
@@ -93,7 +94,7 @@ def check(browser, root):
         children(empty, [last])
         assert path.read_bytes() == original
         tree(b).click()
-        tree(a).click(modifiers=["Control"])
+        tree(a).click(modifiers=["ControlOrMeta"])
         tree(a).drag_to(tree(src))
         children(src, [b, a])
         page.click("#save")
@@ -116,7 +117,7 @@ def check(browser, root):
 
 if __name__ == "__main__":
     with TemporaryDirectory() as tmp, sync_playwright() as pw:
-        browser = pw.chromium.launch(channel="msedge")
+        browser = launch(pw)
         check(browser, Path(tmp) / "src")
         browser.close()
         print("Cross-group block and single drag, history, selection and XML round trip OK")

@@ -248,7 +248,7 @@ if __name__ == "__main__":
     parser.add_argument("--plugins", type=Path, help="directory with platform XDTO plugins")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
-        base = Path(tmp)
+        base = Path(tmp).resolve()
         if args.plugins:
             check_schema_coverage(args.plugins)
         offline(base)

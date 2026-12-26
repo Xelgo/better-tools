@@ -5,6 +5,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 from check_forms import descriptor, expect, name, reader, sync_playwright, write
+from clean_dump import launch
 from app import Conflict, revision
 from creation import catalog, create as create_metadata
 from metadata import Dump, xml
@@ -37,7 +38,7 @@ def exercise(base):
         "GeographicalSchema": b'<GeographicalSchema xmlns="http://v8.1c.ru/8.2/data/geo"/>',
     }
     with reader(root) as url, sync_playwright() as pw:
-        browser = pw.chromium.launch(channel="msedge")
+        browser = launch(pw)
         p = browser.new_page(viewport={"width": 1280, "height": 800})
         errors = []
         p.on("pageerror", lambda e: errors.append(str(e)))
@@ -101,6 +102,7 @@ def exercise(base):
             p.set_input_files("#templateFile", upload(replacement))
             assert export() == replacement
             p.click("#templateCancel")
+            expect(p.locator("#templateFile")).to_have_value("")
             assert file.read_bytes() == data
             open_template(kind)
             p.set_input_files("#templateFile", upload(replacement))
@@ -124,13 +126,13 @@ def exercise(base):
             file = ext / ("Template.txt" if language == "plaintext" else "Template/ru.html")
             p.wait_for_function("lang=>active?.ready && active.model?.getLanguageId()===lang", arg=language)
             p.evaluate("editor.focus()")
-            p.keyboard.press("Control+a")
+            p.keyboard.press("ControlOrMeta+a")
             p.evaluate('text=>editor.trigger("keyboard", "paste", {text})', content)
             assert p.evaluate("editor.getValue().replaceAll('\\r','')") == content
             expect(p.locator("#save")).to_be_enabled()
             p.click("#undoDraft")
             p.click("#redoDraft")
-            p.keyboard.press("Control+s")
+            p.keyboard.press("ControlOrMeta+s")
             p.wait_for_function("!active.saving && !active.dirty")
             assert file.read_text("utf-8-sig") == content and file.read_bytes().startswith(b"\xef\xbb\xbf")
             start()

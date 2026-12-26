@@ -8,6 +8,7 @@ from xml.etree import ElementTree as ET
 
 sys.path.insert(0, ".tools")
 from playwright.sync_api import expect, sync_playwright
+from clean_dump import launch
 
 
 def exercise(page, root, url):
@@ -38,11 +39,11 @@ def exercise(page, root, url):
     add("Продажи", "Продажи", True)
     add("Доставка", "Способы доставки", True)
     add("Курьер", "Курьер & почта")
-    page.keyboard.press("Control+z")
+    page.keyboard.press("ControlOrMeta+z")
     expect(page.locator("#preRows")).not_to_contain_text("Курьер")
-    page.keyboard.press("Control+y")
+    page.keyboard.press("ControlOrMeta+y")
     assert not target.exists()
-    page.keyboard.press("Control+s")
+    page.keyboard.press("ControlOrMeta+s")
     expect(page.locator("#status")).to_contain_text("Сохранено")
     item = ET.parse(target).find(".//{*}ChildItems/{*}Item/{*}ChildItems/{*}Item")
     uid = item.get("id")
@@ -111,7 +112,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         [sys.executable, "-I", "-X", "utf8", "ZCode/packages/desktop/one-c/app.py", str(root), "--port", "0"],
         env=dict(os.environ, ZCODE_DATA_BASE_DIR=tmp, ONEC_NO_LSP="1"), stdout=subprocess.PIPE, text=True)
     try:
-        browser = pw.chromium.launch(channel="msedge")
+        browser = launch(pw)
         exercise(browser.new_page(viewport={"width": 1320, "height": 750}), root,
                  process.stdout.readline().strip().rstrip("/"))
         browser.close()
