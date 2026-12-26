@@ -643,7 +643,7 @@ class MeasuredForms(unittest.TestCase):
                 self.assertLess(center, right)
             show(page, "Надписи", cases["Надписи"][0], room=867)
             self.assertEqual(page.locator(".caption").nth(1).bounding_box()["height"], 66)
-            show(page, "Стили", [item("LabelDecoration", "Текст", title="Две\nстроки", font={"style": "NormalTextFont"}),
+            show(page, "Стили", [item("LabelDecoration", "Текст", title="Первая вторая", Width="6", font={"style": "NormalTextFont"}),
                                   field("Открыть", OpenButton="true", font={"style": "LargeTextFont"})], room=867)
             self.assertEqual(page.locator(".caption").bounding_box()["height"], 34)
             center = page.locator(".openRef").evaluate("""e => {
