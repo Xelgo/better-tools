@@ -66,7 +66,12 @@ export function registerFormTools(tool, { fqn, properties, fieldNames, resolve, 
         throw Error("Обновите службу Better Tools для добавления полей.");
       if (!/^Catalog\.[^.]+\.Form\.[^.]+$/.test(formPath)) throw Error("Нужна форма справочника");
       const file = await formFile(project, formPath, schema);
-      const current = revision ?? (await api("document", file)).revision;
+      const doc = project.extension || revision === undefined ? await api("document", file) : null;
+      if (doc?.extensionForm?.minimal) {
+        const main = doc.baseFormAttributes.find(n => n.props.some(p => p.key === "MainAttribute" && p.value === "true"));
+        checkFormSource(doc, { controls: fields, attribute: main?.name });
+      }
+      const current = revision ?? doc.revision;
       const res = await api("save", file, { revision: current, changes: {}, formFields: fields });
       return { formPath, revision: res.revision, fields };
     },
@@ -127,7 +132,7 @@ export function registerFormTools(tool, { fqn, properties, fieldNames, resolve, 
   }
   tool(
     "form_element_properties",
-    "Общие свойства элементов. Передайте refs и revision из снимка формы. Без changes только читает, с changes применяет пары name/value ко всему выделению.",
+    "Общие свойства элементов. Передайте refs и revision из снимка формы. Без changes только читает, с changes применяет пары name/value ко всему выделению. Элементы с origin=source доступны только для чтения.",
     {
       formPath: fqn,
       refs: z.array(z.string()).min(1).max(1000),
@@ -277,7 +282,7 @@ export function registerFormTools(tool, { fqn, properties, fieldNames, resolve, 
       const doc = await project.api("document", file);
       const hint = doc.extensionForm?.minimal && {
         layoutBorrowed: false,
-        hint: 'Разметка не заимствована. Для изменения элементов с origin=source нажмите "Добавить разметку" или вызовите borrow_metadata с fqn формы и mainAttribute=Form.',
+        hint: globalThis.formSourceHint,
       };
       return { ...layout(doc, project), ...hint, dataPaths: doc.formPaths, formElementKinds: doc.formElementKinds,
         revision: doc.revision, ...bindings(doc, project) };

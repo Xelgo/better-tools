@@ -36,17 +36,20 @@ globalThis.commonFormProperties = (nodes, changes = {}) => {
   return result;
 };
 
+globalThis.formSourceHint = 'Разметка не заимствована. Элементы из основной конфигурации доступны только для чтения. ' +
+  'Нажмите "Добавить разметку" или вызовите borrow_metadata с fqn формы и mainAttribute=Form.';
+
 // The editor and MCP may refer to a control by its XML position or by its name.
 globalThis.checkFormSource = (doc, { refs = [], controls = [], command, attribute }) => {
-  const advice = 'Разметка не заимствована. Элементы из основной конфигурации доступны только для чтения. ' +
-    'Нажмите "Добавить разметку" или вызовите borrow_metadata с mainAttribute=Form.';
-  if (refs.some(id => id?.startsWith("source-"))) throw Error(advice);
   if (!doc.extensionForm?.minimal) return;
+  if (refs.some(id => id?.startsWith("source-"))) throw Error(globalThis.formSourceHint);
+  const selected = new Set(refs);
   const same = (a, b) => b && a.toLowerCase() === b.trim().toLowerCase();
   if (doc.baseFormAttributes.some(n => same(n.name, attribute)) ||
       doc.baseFormMembers.some(n => n.kind === "Command" && same(n.name, command)) ||
-      doc.nodes.some(n => n.extensionOrigin === "source" && controls.some(name => same(n.name, name))))
-    throw Error(advice);
+      doc.nodes.some(n => n.extensionOrigin === "source" &&
+        (selected.has(n.id) || controls.some(name => same(n.name, name)))))
+    throw Error(globalThis.formSourceHint);
 };
 
 // The same suggested procedure name in the editor and MCP. The reader supplies the target and its events.

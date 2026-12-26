@@ -104,7 +104,7 @@ class BorrowForm(McpArea):
         state = self.ask("get_form_layout_snapshot", formPath=FQN)
         self.assertEqual(state["origin"], "borrowed")
         self.assertFalse(state["extensionForm"]["outdated"])
-        self.assertFalse(state["layoutBorrowed"])
+        self.assertIs(state.get("layoutBorrowed"), False)
         self.assertIn("mainAttribute=Form", state["hint"])
         self.assertEqual([n["origin"] for n in state["children"]], ["source", "source"])
         self.assertEqual(state["children"][0]["children"][0]["data"], "Список.Description")
@@ -175,6 +175,7 @@ class BorrowForm(McpArea):
             ("remove_form_elements", dict(refs=[own_ref, ref])),
             ("move_form_element", dict(element="Таблица", target="Свой", position="before")),
             ("move_form_element", dict(element="Свой", target="Проба", position="after")),
+            ("add_form_fields", dict(fields=["Цвет"])),
             ("add_form_element", dict(kind="InputField", parent="Таблица")),
             ("add_form_element", dict(kind="Button", command="Проба")),
             ("add_form_element", dict(dataPath="Список.Description")),
@@ -189,6 +190,15 @@ class BorrowForm(McpArea):
         changed = self.ask("form_element_properties", **args, refs=[own_ref], changes=changes)
         self.assertEqual(changed.get("updated"), 1, changed)
         self.assertEqual(xml(self.ext / BODY).findtext("ChildItems/InputField/Width"), "21")
+        with self.page() as page:
+            page.evaluate("path => window.openReference(path)", f"@{self.target}/{FORM}.xml")
+            page.wait_for_function("active?.mode === 'form' && active.ready")
+            if not page.locator("#palette").is_visible():
+                page.dispatch_event("#panelToggle", "click")
+            page.locator("#outline [data-ref]").filter(has_text="Свой").click()
+            page.locator('#palette [data-key="Width"] input').fill("25")
+            page.evaluate("saveActive()")
+            self.assertEqual(xml(self.ext / BODY).findtext("ChildItems/InputField/Width"), "25")
         self.assertIsNone(xml(self.ext / BODY).find("ChildItems/Table"))
         self.assertEqual(files(self.src), before[0])
 
@@ -214,6 +224,8 @@ class BorrowForm(McpArea):
         view = app.document(dump, BODY, raw)
         self.assertEqual(len(view["layout"]["children"]), 2)
         nodes = {n["id"]: n for n in view["nodes"]}
+        bar = nodes[view["layout"]["barRef"]]
+        self.assertEqual((bar["kind"], bar["extensionOrigin"], bar["support"]), ("AutoCommandBar", "source", 0))
         for item in view["layout"]["children"]:
             node = nodes[item["ref"]]
             self.assertEqual((node["support"], node["extensionOrigin"]), (0, "source"))
@@ -253,7 +265,11 @@ class BorrowForm(McpArea):
             table = page.locator("#outline [data-ref]").filter(has_text="Таблица")
             ref = table.get_attribute("data-ref")
             self.assertTrue(page.locator(f'#preview [data-control="{ref}"]').count())
+            self.assertLess(page.inner_text("#outline").index("Командная панель"), page.inner_text("#outline").index("Таблица"))
+            if not page.locator("#palette").is_visible():
+                page.dispatch_event("#panelToggle", "click")
             table.click()
+            self.assertTrue(page.locator("#palette").is_visible())
             self.assertIn("Список", page.inner_text("#palette"))
             self.assertFalse(page.locator("#palette input, #palette select, #palette textarea").count())
             for button in ("removeFormElement", "moveUp", "moveDown", "bindCommand", "formEvents"):

@@ -440,6 +440,18 @@ def check_items(raw, removed, moved):
                 raise ValueError(f'Элемент "{item.get("name")}" принадлежит основной форме. Удалять и перемещать его нельзя.')
 
 
+def _inherit_properties(host, props):
+    # Explicit local settings win. Keep translations separate.
+    def key(p):
+        return p["key"], p.get("language")
+
+    local = {key(p) for p in host["props"] if not p.get("implicit")}
+    added = [p for p in props if p["key"] not in ("Name", "ID", "Event") and key(p) not in local]
+    replaced = {key(p) for p in added}
+    host["props"] = [p for p in host["props"] if key(p) not in replaced]
+    host["props"].extend(dict(p, inheritedLink=True) for p in added)
+
+
 def _source_controls(nodes, fields):
     """Keep the extension's XML addresses intact, including when both forms use id=1."""
     bar = next((n for n in nodes if n["parent"] == "0" and n["kind"] == "AutoCommandBar"), None)
@@ -459,20 +471,17 @@ def _source_controls(nodes, fields):
             if prop.get("choices"):
                 prop["display"] = prop.pop("choices").get(prop["value"], prop["value"])
         if host:
-            # The form and its command bar already exist in the minimal XML.
-            inherited = {p["key"]: p for p in node["props"] if p["key"] not in ("Name", "ID", "Event")}
-            for i, prop in enumerate(host["props"]):
-                if prop.get("implicit") and prop["key"] in inherited:
-                    host["props"][i] = dict(inherited.pop(prop["key"]), inheritedLink=True)
-                elif not prop.get("implicit"):
-                    inherited.pop(prop["key"], None)
-            host["props"].extend(dict(p, inheritedLink=True) for p in inherited.values())
+            if host is bar and not host.get("extensionChanged"):
+                host.update(extensionOrigin="source", support=0, props=node["props"])
+            else:
+                _inherit_properties(host, node["props"])
         else:
             host = dict(id="source-" + node["id"], name=node["name"], kind=node["kind"], group=node["group"],
                         parent=parents[node["parent"]]["id"], props=node["props"], support=0, extensionOrigin="source")
             controls.append(host)
         parents[node["id"]] = host
-    nodes[1:1] = controls
+    start = nodes.index(bar) + 1 if bar else 1
+    nodes[start:start] = controls
 
 
 def describe(dump, rel, raw, doc):

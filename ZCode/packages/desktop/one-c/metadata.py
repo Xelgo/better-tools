@@ -1073,6 +1073,8 @@ class Dump:
         column_types = {}
         column_titles = {}
         bindings = {path.text for path in root.iter('DataPath')}
+        if minimal:
+            bindings.update(path.text for path in reader.original.iter('DataPath'))
 
         def definition(type_name):
             if type_name not in defined:
@@ -1313,6 +1315,8 @@ class Dump:
                     target = f"cfg:{info['kind']}Ref.{info['source']}"
                     info['globalCommands'] = targets.setdefault(target, [])
             excluded = {e.text for e in root.iter('CommandName')}
+            if minimal:
+                excluded.update(e.text for e in reader.original.iter('CommandName'))
             excluded.update(e.text for e in root.findall('CommandSet/ExcludedCommand'))
             excluded.update(i.findtext('Command') for i in root.findall('CommandInterface/CommandBar/Item')
                             if i.findtext('Visible/Common', i.findtext('DefaultVisible')) == 'false')
