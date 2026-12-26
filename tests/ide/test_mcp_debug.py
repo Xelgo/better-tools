@@ -736,7 +736,10 @@ class RunToCursor(Debugger):
 
     def test_lost_connection(self):
         self.proceed()
-        self.fake.events.put("<broken")
+        # Even the request to remove the point cannot get through until the server answers again.
+        with patch.object(self.session1c.http, "breakpoints", side_effect=ValueError("Нет связи")) as send:
+            self.fake.events.put("<broken")
+            self.wait(lambda: send.called, True)
         self.wait(lambda: self.fake.points[-1], [])
         self.assertEqual(self.lines(), [])
 
@@ -823,7 +826,15 @@ class Window(Debugger):
         self.assertEqual(self.fake.steps, [])
         page.evaluate("jumpLine(8)")
         page.keyboard.press("Shift+F10")
-        page.locator(".monaco-menu .action-menu-item", has_text="Идти до курсора").click()
+        # Monaco ignores mouse clicks just after the menu opens. Choose with the keyboard too.
+        focused = page.locator(".monaco-menu .action-item.focused")
+        expect(page.locator(".monaco-menu")).to_be_visible()
+        for _ in range(page.locator(".monaco-menu .action-item").count()):
+            page.keyboard.press("ArrowDown")
+            if "Идти до курсора" in focused.text_content():
+                break
+        expect(focused).to_contain_text("Идти до курсора")
+        page.keyboard.press("Enter")
         expect(button).to_be_disabled()
         self.wait_1c(page, (7, None))
         self.both(page)

@@ -186,6 +186,7 @@ class DebugMenu(unittest.TestCase):
             expect(page.locator("#dbgMeasure")).to_have_text("Завершить замер")
             expect(page.locator("#dbgMeasure svg")).to_have_count(1)
             self.assign(page, "dbgStep", "F8")
+            self.assign(page, "dbgDisableAll", "Shift+F8")
             self.assign(page, "dbgMeasure", "Control+F8")
             self.assign(page, "dbgOut", "Backspace")
             self.assign(page, "debug", "F6")
@@ -196,7 +197,10 @@ class DebugMenu(unittest.TestCase):
             expect(page.locator("#dbgStep kbd")).to_have_text("F8")
             expect(page.locator("#dbgMenu")).to_be_visible()
             expect(page.locator("#wsDialog")).to_be_hidden()
-            changed = dict(KEYS, dbgStart="F6", dbgContinue="F6", dbgStep="F8", dbgMeasure="Ctrl+F8")
+            changed = dict(KEYS, dbgStart="F6", dbgContinue="F6", dbgStep="F8", dbgMeasure="Ctrl+F8",
+                           dbgDisableAll="Shift+F8")
+            expect(page.locator('[data-points-command="dbgDisableAll"]')).to_have_attribute(
+                "title", "Отключить все (Shift+F8)")
             del changed["dbgOut"]
             self.assertEqual(page.evaluate(SHOWN), changed)
             self.assertIn("(F6)", page.locator("#wsDebug").get_attribute("title"))
