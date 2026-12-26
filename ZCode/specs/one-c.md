@@ -1795,6 +1795,13 @@ Open a role in a searchable rights matrix. Keep the descriptor available as prop
 
 Draft, undo and redo belong to one scoped Rights.xml tab. Loading and cancelling never write. On explicit save the local reader validates role ownership, support, scope, file revision and allowed edits, preserving unrelated XML including RLS. Create a missing file only at first save. Test locked and absent files, overlapping project names, conflicts, permissions, filters, RLS and a disposable platform import.
 
+`get_role_rights` reads the saved matrix for a registered role in the selected configuration or extension. An optional top-level object filter includes its explicit child assignments and access conditions. Absent flags remain distinguishable from explicit false values. The response gives applicable right names, dependencies, support state and the rights document revision.
+
+    MCP → selected project's /api/document → role rights and revision
+        → /api/save under project lock → validate entire flag batch → existing XML patch and publication
+
+`edit_role_rights` takes that revision and an array of exact object FQN, right name and Boolean value. Accept only rights offered by the IDE for top-level objects registered in the selected project. Check duplicates and dependencies across the proposed batch. Require callers to include any dependent changes explicitly. Preserve other assignments, child rights, conditions, templates, role flags and additional XML. Report the saved revision and flag values. The source project is the write target. Verify round-tripping on a disposable configuration and extension, and verify rejected batches leave the file byte-identical.
+
 ### Designer form preview
 
 Apply HorizontalSpacing and VerticalSpacing to the children of a form, page or ordinary group. Use the corresponding horizontal and vertical steps for None, Half, Single, OneAndHalf and Double. Preserve Auto defaults and keep the window header and navigation outside content spacing.
