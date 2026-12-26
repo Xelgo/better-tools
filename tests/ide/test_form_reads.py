@@ -37,13 +37,20 @@ class FormReads(Browser):
             self.assertEqual(paths.count(XML), 1)
             xml = (self.root / XML).read_text("utf-8-sig")
             write(self.root, XML, xml.replace("</Attributes>", '<Attribute name="НовыйРеквизит" id="2"/></Attributes>'))
-            page.wait_for_function("() => suggest('НовыйРеквизит')", polling=100, timeout=8000)
+            for _ in range(80):
+                if page.evaluate("suggest('НовыйРеквизит')"):
+                    break
+                page.wait_for_timeout(100)
+            else:
+                self.fail("Подсказки не показывают новый реквизит формы")
             page.click("#formDesign")
             page.wait_for_function("active?.mode === 'form' && active.ready")
             self.assertEqual(paths.count(XML), 2)
 
     def delay_form(self, page):
         open_module(page, MODULE)
+        with page.expect_response("**/api/source-changes?*"):
+            pass
         page.evaluate("""xml => {
             const read = api;
             api = async (op, path) => {
@@ -59,22 +66,23 @@ class FormReads(Browser):
         page.wait_for_function("!!window.finish")
 
     def notify_once(self, page, path):
-        events = [path]
+        polls = []
 
         def changes(route):
             response = route.fetch()
             data = response.json()
-            data.update(paths=events[:], roots=[], reset=False, polling=False)
-            events.clear()
+            data.update(paths=[] if polls else [path], roots=[], reset=False, polling=False)
+            polls.append(path)
             route.fulfill(response=response, json=data)
 
         page.route("**/api/source-changes?*", changes)
         # The next poll starts only after the notification has been processed.
-        with page.expect_request(lambda r: "/api/source-changes?" in r.url and not events):
+        with page.expect_response(lambda r: "/api/source-changes?" in r.url and len(polls) >= 2):
             pass
 
     def test_owner_changed_during_first_hint(self):
         with self.session() as page:
+            paths = reads(page)
             self.delay_form(page)
             owner = f"Documents/{DOCUMENT}.xml"
             xml = (self.root / owner).read_text("utf-8-sig")
@@ -83,6 +91,10 @@ class FormReads(Browser):
                                                 "<v8:content>Особое примечание</v8:content></v8:item></Synonym>"))
             self.notify_once(page, owner)
             page.evaluate("finish(true)")
+            for _ in range(2):
+                with page.expect_response("**/api/source-changes?*"):
+                    pass
+            self.assertEqual(paths.count(XML), 2)
             page.click("#formDesign")
             expect(page.locator("#preview")).to_contain_text("Особое примечание", timeout=8000)
 
@@ -98,7 +110,7 @@ class FormReads(Browser):
             }""")
             self.assertFalse(page.evaluate("!!active.formTab.ready"))
             for _ in range(2):
-                with page.expect_request("**/api/source-changes?*"):
+                with page.expect_response("**/api/source-changes?*"):
                     pass
             self.assertEqual(page.evaluate("passes"), 0)
 
