@@ -241,6 +241,30 @@ export function registerFormTools(tool, { fqn, properties, fieldNames, resolve, 
     changedProject,
   );
   tool(
+    "copy_form_group",
+    "Скопировать группу со всем поддеревом в той же форме. Имя группы и revision возьмите из get_form_layout_snapshot. По умолчанию копия появится сразу после исходной группы.",
+    {
+      formPath: fqn,
+      element: z.string().min(1),
+      parent: z.string().optional().describe("Имя контейнера. Пустая строка — корень формы."),
+      before: z.string().min(1).optional().describe("Имя следующего элемента в выбранном или исходном контейнере."),
+      revision: z.string().min(1),
+    },
+    async ({ formPath, element, parent, before, revision }, project) => {
+      const { api } = project;
+      const file = await formFile(project, formPath);
+      const doc = await api("document", file);
+      if (!doc.canCopyFormGroup)
+        throw Error("Перезапустите Better Tools для копирования группы формы");
+      if (doc.revision !== revision) throw Error("Версия формы изменилась");
+      const saved = await api("save", file, { revision, copyFormGroup: { element, parent, before } });
+      const { names: [name], cleared } = saved.addedElement;
+      const ref = saved.nodes.find((node) => node.orderGroup && node.name === name).id;
+      return { revision: saved.revision, name, ref, cleared };
+    },
+    changedProject,
+  );
+  tool(
     "get_form_layout_snapshot",
     "Дерево формы и версии файлов. В расширении origin показывает источник, extensionForm.outdated — изменилась ли основная форма.",
     { formPath: fqn },

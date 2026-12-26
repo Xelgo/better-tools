@@ -318,6 +318,7 @@ def document(dump, rel, raw, *, renames=(), copied=None):
         if rel.replace('\\','/').endswith('/Ext/Form.xml'):
             doc['stamp'] = metadata_stamp(dump, rel)
             doc['canRemoveFormItems'] = True
+            doc['canCopyFormGroup'] = True
             doc['formPaths'] = form_elements.paths(dump, rel, raw)
             doc['formElementKinds'] = form_controls.KINDS
             if not dump.external and re.fullmatch(r"Documents/[^/]+/Forms/[^/]+/Ext/Form\.xml", rel):
@@ -589,6 +590,11 @@ def save(dump, body, preview=False):
         return member_clipboard.copy_members(dump, rel, raw, body["copyMembers"])
     if not mode:
         raise ValueError(data.error or 'Объект не редактируется по правилам поддержки')
+    if "copyFormGroup" in body:
+        if preview or not rel.endswith("/Ext/Form.xml") or set(body) != {"path", "revision", "copyFormGroup"}:
+            raise ValueError("Копирование группы сохраняется отдельным изменением управляемой формы")
+        step = form_clipboard.group_step(dump, rel, raw, body["copyFormGroup"])
+        body = {"path": rel, "revision": body["revision"], "changes": {}, "structure": {"formSteps": [step]}}
     if preview and path.suffix.lower() == ".bsl" and set(body) == {"path", "revision"}:
         return document(dump, rel, raw)
     if 'bindCommand' in body:
