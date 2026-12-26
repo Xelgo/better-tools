@@ -414,7 +414,7 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
       : [...state().bases];
     for (const { base } of state().apps)
       if (!bases.some((b) => same(b, base))) bases.push(base);
-    let entry = app?.base, loading = null, rows = [];
+    let entry = app?.base, loading = null, rows = [], choose;
     const base = () => {
       if (!entry) throw Error("Выберите информационную базу из списка");
       return { ...entry, version: val("Version"), useStandalone: engine() === "ibcmd", ...login.values() };
@@ -487,6 +487,15 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
           extensions: rows.filter((r) => r.box.checked).map(({ box, input }) => ({
             name: box.value, label: input.value.trim(),
           })),
+        }, folder => {
+          const label = val("Label"), version = val("Version"), way = engine(), mode = work.value;
+          choose({ name: entry.name, kind: "file", folder, keepConnection: $("wsKeepConnection").checked });
+          $("wsLabel").value = label;
+          $("wsVersion").value = version;
+          $("wsEngine").value = way;
+          work.value = mode;
+          workChosen = mode !== way;
+          validate();
         });
       },
       app || importApp ? null : () => { stopReading(); open(); },
@@ -620,7 +629,7 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
     };
     main.onchange = configuration.input.oninput = box.oninput = changed;
     if (!app) {
-      const choose = window.createBasePicker(bases, selectBase);
+      choose = window.createBasePicker(bases, selectBase);
       if (importApp) choose(importApp.base);
       else selectBase(null);
       $("wsVersion").onchange = clear;

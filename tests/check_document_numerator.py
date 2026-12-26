@@ -5,6 +5,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 from check_forms import descriptor, expect, name, reader, sync_playwright, write
+from clean_dump import launch
 from app import Conflict, Dump
 from creation import catalog, create
 from metadata import xml
@@ -40,7 +41,7 @@ def exercise(base, exe):
     original = path.read_bytes()
     uid = xml(original)[0].get("uuid")
     with reader(root) as url, sync_playwright() as pw:
-        browser = pw.chromium.launch(channel="msedge")
+        browser = launch(pw)
         page = browser.new_page(viewport={"width": 1420, "height": 820})
         errors = []
         page.on("pageerror", lambda err: errors.append(str(err)))
@@ -94,7 +95,7 @@ def exercise(base, exe):
         check_rows(True)
         field("NumberPeriodicity").select_option("Month")
         field("CheckUnique", palette).uncheck()
-        page.keyboard.press("Control+s")
+        page.keyboard.press("ControlOrMeta+s")
         page.wait_for_function("!active.dirty && !active.saving")
         open_card()
         check_rows(True)

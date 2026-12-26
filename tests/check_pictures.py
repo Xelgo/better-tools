@@ -8,6 +8,7 @@ import subprocess
 import sys
 
 from check_forms import descriptor, write, name, reader, sync_playwright, expect
+from clean_dump import launch
 from app import Conflict, Dump, commit, document, save
 from creation import catalog, create, xml
 
@@ -33,7 +34,7 @@ def exercise(base):
     pic = ext / "Picture"
     link = ext / "Picture.xml"
     with reader(root) as url, sync_playwright() as pw:
-        browser = pw.chromium.launch(channel="msedge")
+        browser = launch(pw)
         p = browser.new_page(viewport={"width": 1350, "height": 820})
         errors = []
         p.on("pageerror", lambda e: errors.append(str(e)))
@@ -46,7 +47,7 @@ def exercise(base):
             expect(p.locator("#pictureChoose")).to_be_visible()
 
         def saved():
-            p.keyboard.press("Control+s")
+            p.keyboard.press("ControlOrMeta+s")
             expect(p.locator("#save")).to_be_disabled()
             p.wait_for_function("!active.saving && !active.dirty")
 

@@ -186,13 +186,15 @@ with tempfile.TemporaryDirectory(dir=sys.argv[1] if len(sys.argv) > 1 else None)
             tmpfile.write_bytes(b"changed")
             replace_file(tmpfile, src / "test.txt")
             assert (src / "test.txt").read_bytes() == b"changed"
-            commit({src / "Configuration.xml": (cfg, cfg + b"\n")}, "mytest")
-            assert (data / "merge/mytest/Configuration.xml").read_bytes() == cfg
+            token = uuid4().hex
+            commit({src / "Configuration.xml": (cfg, cfg + b"\n")}, token)
+            backup = data / "merge" / token / "0.copy"
+            assert backup.read_bytes() == cfg
         repo = external / "local"
         execute(ws, dict(op="connect", project="main", revision=1, token=str(uuid4()), confirm=True,
                          root=str(repo), mode="new", folder="cfe/Test", source=str(src)))
         assert not src.exists() and (repo / "cfe/Test/Configuration.xml").read_bytes() == cfg + b"\n"
-        assert project_data(repo / "cfe/Test", ws) == data and (data / "merge/mytest/Configuration.xml").read_bytes() == cfg
+        assert project_data(repo / "cfe/Test", ws) == data and backup.read_bytes() == cfg
         assert not (repo / "cfe/Test/.metadata").exists() and not list(repo.rglob(".build"))
         assert not list((ws.runtime / "tmp").iterdir())
         print("External project migration, merge, publication and verified Git transfer OK", area.drive, src.drive)

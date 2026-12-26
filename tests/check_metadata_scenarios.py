@@ -507,8 +507,8 @@ def via_ui(url, cases, validate, db, version, test_validation=True):
         page.locator(".projectRow").first.click(button="right")
         page.locator("#wsMenu").get_by_text("Найти в модулях…").click()
         page.fill("#wsQuery", "Процедура Запуск")
-        page.click("#wsApply")
-        page.locator("#wsHits button").filter(has_text="ТестCommonModule").first.click(timeout=120000)
+        page.click("#searchStart")
+        page.locator('#wsHits button[title*="ТестCommonModule"]').first.click(timeout=120000)
         page.wait_for_function("active?.ready && active.path.endsWith('ТестCommonModule/Ext/Module.bsl')")
 
         def validate_from_menu():

@@ -6,6 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 from check_forms import open_document, descriptor, expect, name, project, reader, sync_playwright, write
+from clean_dump import launch
 
 
 def check_picture_archives(root):
@@ -797,7 +798,7 @@ if __name__ == "__main__":
         check_picture_archives(Path(tmp) / "pictures")
         args = controls(root)
         with reader(root) as url:
-            browser = pw.chromium.launch(channel="msedge")
+            browser = launch(pw)
             check_bound_sections(browser, Path(tmp) / "sections" / "src")
             check_document_layout(browser, Path(tmp) / "document" / "src")
             check_page_layout(browser, Path(tmp) / "layout" / "src")

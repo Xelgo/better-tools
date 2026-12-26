@@ -98,7 +98,7 @@ class Toolbar(Browser):
         with self.session() as page:
             open_module(page, COMMON)
             page.click("#ideSettings")
-            for command, key in (("save", "F8"), ("update", "Backspace"), ("launch", "Control+F9")):
+            for command, key in (("searchNext", "Backspace"), ("save", "F8"), ("update", "Backspace"), ("launch", "Control+F9")):
                 page.click(f'[data-binding="{command}"]')
                 page.keyboard.press(key)
             page.click("#wsApply")
@@ -681,11 +681,13 @@ class Toolbar(Browser):
             open_module(page, f"@{second}/{COMMON}")
             asked.clear()
             self.tool(page, "gitStash").click()
-            question = page.locator("dialog.question")
+            question = page.locator("#wsDialog")
+            expect(question.locator("#gitStashMessage")).to_be_visible()
             expect(question).to_contain_text("/" + second)
             chosen(second)
             page.keyboard.press("Escape")
             expect(question).to_be_hidden()
+            self.assertNotIn((second, "stash"), asked)
             self.assertEqual({id for id, _ in asked}, {second})
             # This one has no repository.
             self.perspective(page, "development")

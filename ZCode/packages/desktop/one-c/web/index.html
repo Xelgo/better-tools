@@ -198,6 +198,11 @@
               <button id="gitCompare">Сравнить</button>
               <button id="gitRestore">Заменить…</button>
             </div>
+            <div id="gitPending" class="gitRow" hidden>
+              <span id="gitPendingText"></span>
+              <button id="gitContinue">Продолжить</button>
+              <button id="gitAbort">Прервать</button>
+            </div>
             <div id="gitConflict" class="gitRow" hidden>
               Конфликт
               <button id="gitOurs">Взять нашу версию</button>
@@ -218,6 +223,13 @@
               <div class="gitRow">
                 <strong id="gitPairTitle"></strong><small id="gitPairSides"></small>
                 <button id="gitPairClose">К сравнению файлов</button>
+              </div>
+              <div id="gitRestorePlan" class="gitRow" hidden>
+                <span id="gitRestoreText" role="status"></span>
+                <select id="gitRestoreFile" aria-label="Файлы восстановления"></select>
+                <button id="gitRestoreApply">Восстановить</button>
+                <button id="gitRestoreUndo">Вернуть как было</button>
+                <button id="gitRestoreCancel">Отмена</button>
               </div>
               <div id="gitPairMessage" role="status"></div>
               <div id="gitPairEditor"></div>
@@ -475,6 +487,36 @@
             </div>
             <div class="problemColumns"><span>Описание</span><span>Положение</span><span>Код проверки</span></div>
             <div id="problemList"></div>
+          </div>
+          <div id="searchPanel" class="wsColumn" role="region" aria-label="Поиск" hidden>
+            <div class="wsBar">
+              <strong>Поиск</strong>
+              <div class="fill"></div>
+              <button id="searchPrevious" data-icon="arrow-up" title="Предыдущее совпадение" disabled></button>
+              <button id="searchNext" data-icon="arrow-down" title="Следующее совпадение" disabled></button>
+              <button id="closeSearch" data-icon="x" title="Закрыть"></button>
+            </div>
+            <form id="moduleSearch">
+              <input id="wsQuery" type="search" maxlength="512" required placeholder="Найти в модулях…" aria-label="Текст поиска" />
+              <select id="searchHistory" aria-label="Повторить поиск" title="Повторить поиск" disabled><option>История</option></select>
+              <select id="searchScope" aria-label="Область поиска">
+                <option value="all">Все проекты</option>
+                <option value="project">Текущий проект</option>
+                <option value="object">Текущий объект</option>
+                <option value="open">Открытые модули</option>
+              </select>
+              <label><input type="checkbox" id="wsCase" /> Учитывать регистр</label>
+              <label><input type="checkbox" id="searchWord" /> Слово целиком</label>
+              <button id="searchStart" type="submit">Найти</button>
+              <button id="searchStop" type="button" hidden>Остановить</button>
+            </form>
+            <div id="searchSummary" role="status">
+              <span id="searchProgress">Поиск в сохранённых модулях BSL</span>
+              <span id="searchDraft" hidden>Несохранённые правки не учтены</span>
+              <span id="searchError" hidden></span>
+              <strong id="searchStale" hidden>Результаты устарели</strong>
+            </div>
+            <div id="wsHits"></div>
           </div>
           <div id="wsPanel" class="wsColumn" hidden>
             <div class="wsBar"><strong>Приложения</strong><span id="wsOwner"></span>
@@ -1286,6 +1328,7 @@
     <script src="subscriptions.js"></script>
     <script src="codeHistory.js"></script>
     <script src="folding.js"></script>
+    <script src="indents.js"></script>
     <script src="gitBlame.js"></script>
     <script src="editor.js"></script>
     <script src="serverCalls.js"></script>
@@ -1342,6 +1385,7 @@
     <script src="gitPush.js"></script>
     <script src="gitGraph.js"></script>
     <script src="gitHistory.js"></script>
+    <script src="gitOps.js"></script>
     <script src="git.js"></script>
     <script src="gitConnect.js"></script>
     <script src="debugInspector.js"></script>
@@ -1353,6 +1397,7 @@
     <script src="debugger.js"></script>
     <script src="processes.js"></script>
     <script src="merge.js"></script>
+    <script src="moduleSearch.js"></script>
     <script src="mainProjectActions.js"></script>
     <script src="workspaceActions.js"></script>
     <script src="baseChanges.js"></script>

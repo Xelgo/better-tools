@@ -2,6 +2,7 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from check_forms import name, descriptor, write, reader, sync_playwright, expect
+from clean_dump import launch
 from metadata import xml
 from properties import inspect_xml, patch_xml
 from xdto_schema import XS
@@ -26,7 +27,7 @@ def check_unbound(root):
     write(root, path + ".xml", descriptor("WebService", service,
           f"<Operation><Properties><Name>{operation}</Name></Properties><ChildObjects/></Operation>"))
     with reader(root) as url, sync_playwright() as pw:
-        browser = pw.chromium.launch(channel="msedge")
+        browser = launch(pw)
         page = browser.new_page(viewport={"width": 1400, "height": 800})
         page.set_default_timeout(6000)
         go = page.locator('#palette [data-key="ProcedureName"] button')
@@ -87,7 +88,7 @@ def exercise(root):
     file = root / (rel + ".xml")
     original = file.read_bytes()
     with reader(root) as url, sync_playwright() as pw:
-        browser = pw.chromium.launch(channel="msedge")
+        browser = launch(pw)
         p = browser.new_page(viewport={"width": 1420, "height": 840})
         errors = []
         p.on("pageerror", lambda error: errors.append(str(error)))

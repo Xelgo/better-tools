@@ -200,7 +200,7 @@ class BaseStatusTest(unittest.TestCase):
         self.assertEqual(self.wait(ws, key, "unknown")["groups"][0]["problem"], "invalid")
         config.write_bytes(original)
         self.wait(ws, key, "none")
-        self.change(ws, op="bind", id=key, owner="main", base=dict(self.base("Batch"), folder=str(self.folder / "Other")))
+        self.change(ws, op="bind", id=key, owner="main", base=dict(self.base("Other"), name="Batch"))
         self.assertEqual(self.wait(ws, key, "unknown")["groups"][0]["problem"], "missing")
 
     def test_snapshot_of_an_older_version(self):

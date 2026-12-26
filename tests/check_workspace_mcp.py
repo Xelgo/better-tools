@@ -105,5 +105,5 @@ def check(base):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as directory:
-        check(Path(directory))
+        check(Path(directory).resolve())
     print("Workspace MCP OK")
