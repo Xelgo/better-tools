@@ -22,7 +22,7 @@ from metadata_merge import CONFIG, UUID, accepted, descriptor_path, foreign, has
 from object_kinds import KINDS, object_path
 from project_writes import RULES, commit as publish, dependencies, digest, fingerprint, folder_of, recover
 from projects import prefix
-from sources import METADATA_DIRS, linked
+from sources import linked
 from storage import checked, project_lock, temporary_directory, workspace_method
 
 SIZE = 64 * 1024 * 1024
@@ -149,13 +149,30 @@ def check_names(root, names):
         file_path(root, rel, literal=True)
 
 
-def check_filters(history, names, *options):
+def check_filters(history, names, commit, index, options):
     """A filter is a command of the user, and its result cannot be foreseen."""
-    rows = history.git("check-attr", *options, "-z", "--stdin", "filter", "working-tree-encoding", "ident",
-                       data=("\0".join(names) + "\0").encode()).split("\0")
-    for path, _, value in zip(*[iter(rows)] * 3):
-        if value not in ("unspecified", "unset"):
-            raise ValueError("Файл обрабатывает фильтр Git, например LFS. Восстановите его средствами Git: " + path)
+    data = ("\0".join(names) + "\0").encode()
+
+    def attributes(*args, index=None):
+        return history.git("check-attr", *args, "-z", "--stdin", "filter", "working-tree-encoding", "ident",
+                           data=data, index=index).split("\0")
+
+    def check(rows):
+        for path, _, value in zip(*[iter(rows)] * 3):
+            if value not in ("unspecified", "unset"):
+                raise ValueError("Файл обрабатывает фильтр Git, например LFS. Восстановите его средствами Git: " + path)
+
+    check(attributes())
+    try:
+        rows = attributes("--source=" + commit)
+    except ValueError:
+        # Git before 2.40. Keep the full tree separate from the files we will check out.
+        try:
+            history.git(*options, "read-tree", commit, index=index)
+            rows = attributes("--cached", index=index)
+        except ValueError as error:
+            raise ValueError("Не удалось проверить фильтры Git в коммите. Обновите Git до версии 2.40 или новее.") from error
+    check(rows)
 
 
 def committed(history, commit, file, folder):
@@ -183,12 +200,11 @@ def committed(history, commit, file, folder):
         raise ValueError("В этом коммите нет файла " + file)
     check_names(history.folder, rows)
     paths = [history.prefix + rel for rel in rows]
-    check_filters(history, paths)
-    check_filters(history, paths, "--source=" + commit)
     with temporary_directory(prefix="bt-git-") as temp:
         out = Path(temp).resolve() / "files"
         out.mkdir()
         options = ("-c", "core.splitIndex=false", "-c", "core.fsmonitor=false", "-c", "core.longpaths=true")
+        check_filters(history, paths, commit, out.with_name("attributes"), options)
         index = out.with_name("index")
         history.git(*options, "update-index", "-z", "--index-info", index=index,
                     data=("\0".join(rows.values()) + "\0").encode())
@@ -263,7 +279,7 @@ def check_support(dump, writes, parent):
             raise ValueError("Объект или его часть на замке поддержки, восстановить нельзя: " + rel)
 
 
-def check(workspace, project, dump, writes, parent):
+def check(workspace, project, dump, writes, parent, *, showing_pair=False):
     """What has to be true for the restoring as well as for its undoing."""
     paths = {dump.root / rel: pair for rel, pair in writes.items()}
     for other in workspace.nested(dump):
@@ -276,40 +292,50 @@ def check(workspace, project, dump, writes, parent):
     workspace.check_kind(project)
     check_support(dump, writes, parent)
     check_adoption(dump, writes)
-    check_unique(dump.root, writes)
+    if not showing_pair:
+        check_unique(dump.root, writes)
     validate_structure(dump.root, paths)
 
 
 def check_unique(root, writes):
     """A subsystem can change parents. Look beyond the directory of the restored descriptor."""
-    returned = {}
+    returned, groups = set(), {}
     for rel, (old, new) in writes.items():
         if old is None and new and described(rel):
             uid = xml(new)[0].get("uuid", "").lower()
             if uid in returned:
                 raise ValueError("В коммите повторяется идентификатор объекта: " + rel)
-            returned[uid] = rel
-    if not returned:
-        return
-    folders = [root]
+            returned.add(uid)
+            folder = Path(rel).parent
+            if folder.name == "Subsystems":
+                folder = Path("Subsystems")
+            groups.setdefault(folder, set()).add(uid.encode())
+    for folder, ids in groups.items():
+        for path in descriptions(checked(root / folder)):
+            rel = path.relative_to(root).as_posix()
+            raw = writes[rel][1] if rel in writes else read(root, rel)
+            if not raw:
+                continue
+            lower = raw.lower()
+            if any(uid in lower for uid in ids) and xml(raw)[0].get("uuid", "").lower().encode() in ids:
+                raise ValueError(f'Этот объект сейчас называется "{path.stem}". Под прежним именем он не восстанавливается.')
+
+
+def descriptions(folder):
+    recursive = folder.name == "Subsystems"
+    folders = [folder] if folder.is_dir() else []
     while folders:
-        folder = folders.pop()
-        with os.scandir(folder) as entries:
+        with os.scandir(folders.pop()) as entries:
             for entry in entries:
                 if entry.name.startswith(".") or entry.name == "Ext":
                     continue
-                if folder == root and entry.name.lower() not in METADATA_DIRS:
-                    continue
                 if linked(entry):
                     raise ValueError("В метаданных обнаружена ссылка: " + entry.name)
-                path = Path(entry.path)
                 if entry.is_dir():
-                    folders.append(path)
-                elif path.suffix == ".xml":
-                    rel = path.relative_to(root).as_posix()
-                    raw = writes[rel][1] if rel in writes else read(root, rel)
-                    if raw and xml(raw)[0].get("uuid", "").lower() in returned:
-                        raise ValueError(f'Этот объект сейчас называется "{path.stem}". Под прежним именем он не восстанавливается.')
+                    if recursive:
+                        folders.append(Path(entry.path))
+                elif entry.name.endswith(".xml"):
+                    yield Path(entry.path)
 
 
 def check_adoption(dump, writes):
@@ -385,7 +411,7 @@ class Plan:
         if body["op"] == "restoreCommit":
             paths = {self.root / rel: pair for rel, pair in self.writes.items()}
             self.guard = publication_guard(workspace, [self.root], paths)
-        check(workspace, project, self.dump, self.writes, self.parent)
+        check(workspace, project, self.dump, self.writes, self.parent, showing_pair=body["op"] == "restorePair")
         self.missing = self.missing_references()
         state = [self.commit, self.file, self.missing, self.owners, sorted(self.members.items()),
                  [(rel, digest(old), digest(new)) for rel, (old, new) in self.writes.items()]]

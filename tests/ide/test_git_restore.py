@@ -20,7 +20,7 @@ import git_restore
 import project_writes
 from metadata import Dump, xml
 from projects import Workspace
-from storage import project_data, workspace_scope
+from storage import project_data, project_lock, workspace_scope
 
 COMMON = "CommonModules/ОбщегоНазначения"
 FORM_PATH = f"Documents/{DOCUMENT}/Forms/{FORM}"
@@ -168,6 +168,41 @@ class Restore(unittest.TestCase):
         self.assertIn(("Form", FORM), self.names(owner))
         self.assertTrue((self.root / FORM_PATH / "Ext/Form.xml").is_file())
         self.assertIn("Остаётся", (self.root / f"Documents/{DOCUMENT}/Ext/ObjectModule.bsl").read_text("utf-8-sig"))
+
+    def test_lookup_only_among_siblings_and_never_for_pair(self):
+        path = FORM_PATH + ".xml"
+        text = (self.root / path).read_text("utf-8-sig")
+        uid = xml(text.encode())[0].get("uuid")
+        self.drop(FORM_PATH, f"Documents/{DOCUMENT}.xml", f"<Form>{FORM}</Form>")
+        write(self.root, "Documents/Другой/Forms/Другая.xml", text)
+        folder = f"Documents/{DOCUMENT}/Forms/"
+        write(self.root, folder + "НеГотова.xml", "<unfinished")
+        plan, body = self.plan(path)
+        write(self.root, folder + "Другая.xml", text.replace(uid, uid.upper()))
+        with patch.object(git_restore, "check_unique") as search:
+            pair = git_restore.plan(self.workspace, dict(body, op="restorePair", digest=plan["digest"], name=path), None)
+            search.assert_not_called()
+        self.assertIn(uid, pair["right"])
+        with self.assertRaisesRegex(ValueError, 'называется "Другая"'):
+            git_restore.execute(self.workspace, dict(body, op="restoreCommit", digest=plan["digest"], confirm=True))
+        self.assertFalse((self.root / path).exists())
+
+    def test_save_without_file_locks(self):
+        import app
+        rel = COMMON + "/Ext/Module.bsl"
+        dump = Dump(self.root)
+        path = self.root / rel
+        lock = "msvcrt.locking" if os.name == "nt" else "fcntl.flock"
+        errors = [OSError(code, "no locks") for code in (errno.ENOLCK, errno.ENOTSUP)]
+        if os.name == "nt":
+            errors.extend(OSError(0, "no locks", None, code) for code in (36, 50))
+        for index, error in enumerate(errors):
+            text = f"// Правка {index}"
+            with self.subTest(error=error), workspace_scope(self.workspace), patch(lock, side_effect=error) as refused, \
+                    project_lock(self.root):
+                app.save(dump, dict(path=rel, revision=app.revision(path.read_bytes()), text=text))
+                refused.assert_called_once()
+            self.assertEqual(path.read_text("utf-8-sig"), text)
 
     def test_changes_after_the_question(self):
         module = COMMON + "/Ext/Module.bsl"
@@ -327,6 +362,33 @@ class Restore(unittest.TestCase):
         self.refused("фильтр Git", COMMON + ".xml", commit=historical)
         write(self.root, COMMON + "/Ext/Module.bsl", "// Правка")
         self.restore(COMMON + "/Ext/Module.bsl")
+
+    def test_old_git_uses_the_committed_attributes_in_a_private_index(self):
+        path = COMMON + "/Ext/Module.bsl"
+        attrs = self.root / COMMON / ".gitattributes"
+        attrs.write_bytes(b"*.bsl filter=old\n")
+        filtered = self.commit()
+        attrs.unlink()
+        self.commit()
+        write(self.root, path, "// Правка")
+        self.git("add", "-A")
+        index = (self.repo / ".git/index").read_bytes()
+        git = git_restore.History.git
+
+        def old(history, *args, **options):
+            if any(arg.startswith("--source=") for arg in args):
+                raise ValueError("unknown option")
+            if "read-tree" in args and unavailable:
+                raise ValueError("read-tree failed")
+            return git(history, *args, **options)
+
+        with patch.object(git_restore.History, "git", old):
+            unavailable = True
+            self.refused("Git до версии 2.40", path)
+            unavailable = False
+            self.refused("фильтр Git", path, commit=filtered)
+            self.restore(path)
+        self.assertEqual((self.repo / ".git/index").read_bytes(), index)
 
     def test_binary_line_endings_are_a_change(self):
         file = self.root / COMMON / "Ext/Template.bin"
@@ -712,6 +774,23 @@ class Restore(unittest.TestCase):
         with workspace_scope(self.workspace), patch.object(project_writes, "put", crash), self.assertRaises(KeyboardInterrupt):
             project_writes.commit(writes, token, **options)
         return project_data(self.root, self.workspace) / "merge" / token
+
+    def test_busy_project_can_retry_recovery(self):
+        module = self.root / COMMON / "Ext/Module.bsl"
+        other = module.with_name("Next.bsl")
+        before = module.read_bytes()
+        self.interrupt({module: (before, b"new"), other: (None, b"")}, other)
+        for busy, reason in ((project_lock(self.root), "Другая операция"),
+                             (patch.object(self.workspace, "busy", return_value=True), "операции платформы")):
+            with busy:
+                [row] = project_writes.unfinished(self.workspace)
+                self.assertTrue(row["retry"])
+                with self.assertRaisesRegex(ValueError, reason):
+                    self.finish(row)
+        [row] = project_writes.unfinished(self.workspace)
+        self.assertEqual((row["done"], row["total"]), (1, 2))
+        self.finish(row)
+        self.assertEqual(module.read_bytes(), before)
 
     def test_whole_package_and_unconfirmed_step(self):
         extension = self.repo / "ext"

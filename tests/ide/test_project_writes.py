@@ -105,10 +105,39 @@ class Writes(unittest.TestCase):
     @unittest.skipIf(os.name == "nt", "Windows does not need links here")
     def test_disk_without_links(self):
         with patch("os.link", side_effect=OSError(errno.EPERM, "no links")), \
-                patch.object(project_writes, "put") as put, self.assertRaises(OSError):
+                patch.object(project_writes, "put") as put, self.assertRaisesRegex(ValueError, "Диск проекта.*другой диск"):
             self.commit()
         put.assert_not_called()
         self.assertEqual(self.content(), self.before)
+
+    def test_retry_renaming_the_completed_journal(self):
+        replace = os.replace
+        attempts = []
+
+        def busy(source, target):
+            if target.name == project_writes.WRITTEN:
+                attempts.append(source)
+                if len(attempts) == 1:
+                    error = PermissionError()
+                    error.winerror = 32
+                    raise error
+            replace(source, target)
+
+        with patch("os.replace", busy):
+            self.commit()
+        self.assertEqual(attempts, [self.folder / project_writes.JOURNAL] * 2)
+        self.assertTrue((self.folder / project_writes.WRITTEN).is_file())
+
+    def test_read_only_marker(self):
+        marker = self.root / ".BetterTools/.gitignore"
+        marker.parent.mkdir()
+        marker.write_bytes(b"*\n")
+        marker.chmod(0o444)
+        self.addCleanup(marker.chmod, 0o644)
+        with project_lock(self.root), self.assertRaisesRegex(ValueError, "Другая операция"):
+            self.commit()
+        self.commit()
+        self.assertEqual(marker.read_bytes(), b"*\n")
 
     def test_lock_and_read_only(self):
         with project_lock(self.root), self.assertRaisesRegex(ValueError, "Другая операция"):

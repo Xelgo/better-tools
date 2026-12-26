@@ -11,7 +11,7 @@ from uuid import uuid4
 from xml.etree import ElementTree as ET
 
 from creation import replace_checked
-from storage import (checked, project_data, project_identity, project_lock, publication_dir, remember_source,
+from storage import (ProjectBusy, checked, project_data, project_identity, project_lock, publication_dir, remember_source,
                      workspace_method, workspace_runtime, write_json)
 
 STALE = "Исходники или правила поддержки изменились. Повторите сравнение."
@@ -203,7 +203,10 @@ def prepare(roots, paths, writes, folder, step, about):
         try:
             stream.close()
             link = probe.with_name(probe.name + "-link")
-            os.link(probe, link)
+            try:
+                os.link(probe, link)
+            except OSError as error:
+                raise ValueError("Диск проекта не позволяет безопасно создать файл. Перенесите проект на другой диск.") from error
             link.unlink()
         finally:
             probe.unlink()
@@ -311,7 +314,7 @@ def commit(writes, token, activity=None, update_identities=None, identities=None
                 text += "Файлы изменила другая программа: " + ", ".join(changed[:5]) + ". "
             raise ValueError(text + "Прежние версии: " + str(folder)) from error
         remove_empty(remove)
-        os.replace(folder / JOURNAL, folder / WRITTEN)
+        replace_checked(folder / JOURNAL, folder / WRITTEN, lambda: None)
 
 
 def require(value):
@@ -477,12 +480,12 @@ def recover(workspace, project, folder, *, preview=False, undo=False):
     with ExitStack() as locks:
         locks.enter_context(locked(roots))
         if any(workspace.busy(identity[0]) for identity, _ in data["projects"]):
-            raise ValueError("Дождитесь завершения операции платформы 1С.")
+            raise ProjectBusy("Дождитесь завершения операции платформы 1С.")
         done, dirs, complete, pending = progress(folder, roots, data["files"])
         if undo:
             require(complete and data["parent"] is not None)
         elif complete:
-            os.replace(folder / JOURNAL, folder / WRITTEN)
+            replace_checked(folder / JOURNAL, folder / WRITTEN, lambda: None)
             return None
         else:
             clean_stage(pending)
@@ -525,7 +528,7 @@ def unfinished(workspace):
                 folder = folder_of(root, row["token"])
                 if result := recover(workspace, project, folder, preview=True):
                     rows.append(dict(row, **result))
-            except OSError:
+            except (OSError, ProjectBusy):
                 rows.append(dict(row, retry=True))
             except INVALID_DATA:
                 rows.append(row)
@@ -544,6 +547,8 @@ def finish(workspace, body):
     else:
         try:
             recover(workspace, project, folder)
+        except ProjectBusy:
+            raise
         except INVALID_DATA as error:
             raise ValueError(f"{UNSAFE} Прежние версии: {folder}") from error
     return dict(message="")
