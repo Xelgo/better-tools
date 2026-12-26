@@ -1,9 +1,116 @@
 """Method edits in the current Monaco model and the module comparison."""
 
 from test_module_panel import Browser, open_module
+from form_commands import handler_source
+from module_methods import edit
+
+
+def insertions():
+    """@ marks the new method's line. No marker means automatic insertion must fail."""
+    a = "Процедура А()\nКонецПроцедуры"
+    b = "Процедура Б()\nКонецПроцедуры"
+    server, client, end = "#Если Сервер Тогда", "#Если Клиент Тогда", "#КонецЕсли"
+    other = "#ИначеЕсли Клиент Тогда"
+    for marked in (
+        "@",
+        "// Модуль\n@",
+        "@\nХ = 1;",
+        "@\n// Начало\nХ = 1;\n",
+        "Перем Х;\n@",
+        "&НаКлиенте\nПерем Х;\n@\nХ = 1;",
+        "&AtClient Var X;\n@\n// Init\nX = 2;",
+        f"{server}\nПерем Х;\n@\nХ = 1;\n{end}",
+        f"{server}\nПерем Х;\n@\nХ = 1;\n#Иначе\nВызватьИсключение 1;\n{end}",
+        f"{server}\nПерем Х;\n{b}// Б\n@\n{end}",
+        f"{server}\nПерем Х;\n{end}\n@\nХ = 1;",
+        f"Перем Х;\n@\n{client}\nХ = 1;\n{end}",
+        f"{server}\nПерем Х;\n@\n#Иначе\nХ = 1;\n{end}",
+        f"{server}\nПерем Х;\n#Иначе\nПерем У;\n@\nУ = 1;\n{end}",
+        f"{server}\nПерем Х;\n#Иначе\nПерем У;\n{end}\n@\nХ = 1;",
+        f"{server}\n{a}\n#Иначе\n{b}\n{end}\n@",
+        f"{server}\n{a}\n{other}\n{b}\n{end}\n@\nХ = 1;",
+        f"{server}\n{a}\n{other}\n{b}\n{end}\n@",
+        f"{server}\n{a}\n@\n{other}\nХ = 1;\n#Иначе\nХ = 2;\n{end}",
+        f"@\n{server}\nХ = 1;\n#Иначе\nХ = 2;\n{end}",
+        f"@\n// Запуск\n{client}\nХ = 1;\n{end}",
+        f"{server}\n#Область Р\n#КонецОбласти\n@\n#Иначе\nХ = 1;\n{end}",
+        f"{server}\n{a}\n{client}\n{b}\n{end}\n@\n#Иначе\nХ = 1;\n{end}",
+        f"{server}\nПерем Х;\n@\n{server}\nХ = 1;\n{end}\n{end}",
+        f"{server}\n{a}\n{end}\n{client}\n{b}\n{end}\n@",
+        f"{server}\n{a}\n{end}\n@\n{client}\nХ = 1;\n{end}",
+        f"#Область Р\n{client}\n{a}\n{end}\n@\n#КонецОбласти\nХ = 1;",
+        f"{client}\n#Область Р\n{a}\n#КонецОбласти\n{end}\n@\nХ = 1;",
+        "#Область Р\nПерем Х;\n@\n// Тело\nХ = 1;\n#КонецОбласти",
+        f"{client}\n&НаКлиенте\nАсинх {a}\n{end}// конец\n@\nХ = 1;",
+        "#If Server Then\nProcedure First()\nEndProcedure\n#ElsIf Client Then\n"
+        "&AtClient\nAsync Procedure Second()\nEndProcedure// end\n#EndIf\n@",
+        "#If Server Then\r\nVar X;\r\n@\r\nX = 1;\r\n#EndIf\r\n",
+        '#Region Test\nFunction F()\nReturn "#EndIf";\nEndFunction\n@\n#EndRegion',
+        f"{a}\n@\n// КонецПроцедуры\nХ = \"#Если\";",
+        f"{a}\n{client}\n{b}\nХ = 1;\n{end}",
+        f"{server}\n{a}\n#Иначе\n{b}\nХ = 1;\n{end}",
+        f"{client}\nХ = 1;\n#Иначе\nПерем Х;\n{end}",
+        f"{server}\nПерем Х;\n{end}",
+        f"{server}\n{a}",
+        f"{client}\nПерем Х;\nХ = 1;",
+        f"{client}\n#Область Р\n{a}\n{end}\n#КонецОбласти",
+        f"#Область Р\n{server}\nХ = 1;\n#КонецОбласти\n{end}",
+    ):
+        eol = "\r\n" if "\r\n" in marked else "\n"
+        lines = marked.split(eol)
+        if "@" in lines:
+            lines.remove("@")
+        yield eol.join(lines), marked.replace("\r\n", "\n") if "@" in marked else None
 
 
 class ModuleEdits(Browser):
+    def test_same_insertion_in_editor_and_mcp(self):
+        method = "Процедура Новая()\nКонецПроцедуры"
+
+        def place(result):
+            if result is None:
+                return None
+            before, after = result.replace("\r\n", "\n").split(method)
+            return "\n".join(filter(None, (before.rstrip("\n"), "@", after.lstrip("\n"))))
+
+        with self.session() as page:
+            open_module(page)
+            for text, expected in insertions():
+                with self.subTest(text=text):
+                    js = page.evaluate(r"""([text, method]) => {
+                        editor.setValue(text);
+                        try {
+                            moduleEvents.insertMethod(editor, editor.getModel(), method.split("\n"));
+                            return editor.getValue();
+                        } catch (e) {
+                            if (!e.message.includes("место") || editor.getValue() !== text) throw e;
+                            return null;
+                        }
+                    }""", [text, method])
+                    try:
+                        py = edit(text.encode(), dict(action="add", name="Новая", source=method))[0].decode()
+                    except ValueError:
+                        py = None
+                    self.assertEqual((place(js), place(py)), (expected, expected))
+
+    def test_form_handler_refuses_to_append_after_initialization(self):
+        text = "Процедура А()\nКонецПроцедуры\n#Если Клиент Тогда\nПроцедура Б()\nКонецПроцедуры\nХ = 1;\n#КонецЕсли"
+        with self.assertRaisesRegex(ValueError, "до кода тела"):
+            handler_source(text.encode(), "Новая", True, "НаКлиенте", "")
+
+    def test_priority_adds_methods_after_variables(self):
+        method = "Процедура Б()\nКонецПроцедуры"
+        with self.session() as page:
+            for head in ("&НаКлиенте\nПерем П;", "&AtClient Var P;", "#Область Р\nПерем П;\n#КонецОбласти"):
+                with self.subTest(head=head):
+                    page.evaluate("""pair => openModuleMerge({ pair, row: { path: ["Модуль"] },
+                        source: "Копия", mode: "skip" })""", {"left": head, "right": method})
+                    page.select_option("#moduleMode", "preferLeft")
+                    result = page.evaluate("""() => monaco.editor.getEditors().find(e =>
+                        e.getDomNode()?.closest('#moduleResult')).getModel().getLinesContent()""")
+                    self.assertEqual("\n".join(result), head + "\n\n" + method + "\n")
+                    page.click("#moduleCancel")
+
     def test_priority_refuses_ambiguous_directives(self):
         method = "Процедура Б()\nКонецПроцедуры"
         with self.session() as page:
