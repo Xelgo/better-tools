@@ -118,6 +118,21 @@ class McpModules(McpArea):
     def revision(self, project="Дополнение", path=COMMON):
         return self.ask("read_module_source", project, modulePath=path)["revision"]
 
+    def test_usages_in_external_module_and_schema(self):
+        root = self.external()
+        write(root, OUTER, method("Выгрузить") + method("Начать", 'Выгрузить();\nВыполнить("Выгрузить()");\n'))
+        first = self.ask("find_usages", "Обмен", modulePath=OUTER, method="Выгрузить", limit=1)
+        self.assertEqual(first["groups"], {"Код": 1, "Возможно": 1})
+        second = self.ask("find_usages", "Обмен", searchId=first["searchId"], offset=first["nextOffset"])
+        self.assertEqual(second["results"][0]["note"], "код в Выполнить")
+        write(self.extension, "Catalogs/Товары.xml", descriptor("Catalog", "Товары",
+              '<Attribute><Properties><Name>Артикул</Name></Properties></Attribute>'))
+        write(self.extension, "Reports/Остатки/Templates/Схема/Ext/Template.xml",
+              '<DataCompositionSchema><field><dataPath>Артикул</dataPath></field></DataCompositionSchema>')
+        field = self.ask("find_usages", fqn="Catalog.Товары.Attribute.Артикул")
+        self.assertEqual(field["groups"], {"Возможно": 1})
+        self.assertEqual(field["results"][0]["note"], "совпало имя поля")
+
     def test_same_path_in_configuration_and_extension(self):
         for project, kind, name in (("Учёт", "configuration", "Основной"), ("Дополнение", "extension", "Свой")):
             with self.subTest(project):

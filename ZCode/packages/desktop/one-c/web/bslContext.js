@@ -265,14 +265,16 @@ window.bslContext = (() => {
     return local?.variables.get(name) || (local && outer?.kind === "Присваивание" ? undefined : outer);
   }
   async function metadataAt(tab, chain, literal) {
+    if (!literal && ["метаданные", "metadata"].includes(chain[0])) chain.shift();
     const [first, name, ...fields] = chain;
     if (!name && !literal) return group("CommonModule", tab.n).find(n => key(n.label) === first);
     const collection = Object.keys(bslCollections).find(c => key(c) === first);
-    const type = literal ? Object.keys(queryModel.types).find(k =>
-      [key(k), key(queryModel.types[k])].includes(first.replace(/(?:ссылка|объект|менеджер|ref|object|manager)$/, "")))
-      : bslCollections[collection];
+    const types = {...queryModel.types, DataProcessor:"Обработка", Report:"Отчет"};
+    const base = first?.replace(/(?:ссылка|объект|менеджер|наборзаписей|ref|object|manager|recordset)$/, "");
+    const type = literal ? Object.keys(types).find(k => [key(k), key(types[k])].includes(base)) : bslCollections[collection];
     let obj = type && group(type, tab.n).find(n => key(n.label) === name);
     if (!literal && ["объект", "object", "этотобъект", "thisobject"].includes(first)) {
+      if (tab.path.endsWith("/Ext/Form/Module.bsl") && ["этотобъект", "thisobject"].includes(first)) return;
       obj = pathOf(tab.n).find(n => n.top);
       fields.unshift(name);
     }
@@ -288,7 +290,12 @@ window.bslContext = (() => {
     const word=model.getWordAtPosition(pos);
     if (!word) return [];
     const line=model.getLineContent(pos.lineNumber);
-    const before=line.slice(0,word.startColumn-1);
+    let before=line.slice(0,word.startColumn-1);
+    if (pos.lineNumber > 1 && /^\s*\.?\s*$/.test(before)) {
+      const previous = model.getLineContent(pos.lineNumber - 1);
+      if (bslCodePrefix(previous) && (before.includes(".") || previous.trimEnd().endsWith(".")))
+        before = previous + "\n" + before;
+    }
     const literal=!bslCodePrefix(before);
     if (literal && (before.replace(/"[^"]*"/g, "").includes("//") ||
         bslLiteral.capture(model,monaco.Range.fromPositions(pos)).mode !== "literal")) return [];

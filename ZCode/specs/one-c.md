@@ -757,7 +757,9 @@ In the desktop editor, Ctrl over a resolved procedure or function call underline
 
 F12 and Ctrl+click (Cmd+click on macOS) on metadata names open the object card and reveal the node in the navigator. Resolve manager collections, common modules, query tables and quoted types. Select a trailing attribute or enum value in the card. Respect local variables, parameters and the module's project context.
 
-Shift+F12 and "Найти использования" in the editor and navigator use /api/usages. Methods, objects, attributes and forms share the same cancellable scan of the selected configuration and linked projects. The "Использования" panel groups saved locations by code, queries, forms, metadata and rights. Show progress, unread files and truncation. Click or Enter opens the source without closing the list. Repeat starts a fresh search. Both function keys are configurable.
+Shift+F12 and "Найти использования" in the editor and navigator use /api/usages. Methods, objects, attributes, tabular sections and forms share the same cancellable scan of saved files in the selected configuration and linked projects. Include local calls and XML handlers of external modules. The panel and MCP find_usages share group totals and reasons for possible uses, including names in dynamic code, short form names, fields in composition settings and handlers assigned by other modules.
+
+Show progress and pages of 1000 matches. Distinguish platform events and missing declarations from empty results. Report unread files and explain the limits of an empty search (drafts, protected modules without text, Form.bin and assembled names). Mark results stale after source changes or checkout. Click or Enter opens the source without closing the list. Repeat starts a fresh search. Both function keys are configurable.
 
     hover → Monaco definition provider → current draft or local reader → link only
     click / F12 → same provider → activate existing or new tab → reveal declaration

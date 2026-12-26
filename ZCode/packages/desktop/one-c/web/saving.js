@@ -43,6 +43,7 @@ async function saveTab(t, quiet = false) {
     });
     const data = await r.json();
     if (!r.ok) throw Error(data.error);
+    usageSearch.changed(t.path);
     if (t.mode === "object") subsystemEditor.saved(t);
     if (t.model) {
       t.revision = data.revision;
