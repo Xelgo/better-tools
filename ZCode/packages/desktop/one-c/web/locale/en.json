@@ -560,7 +560,6 @@
   "Выбрано {size}": "Selected: {size}",
   "Выбрано {size} из {length}": "Selected {size} of {length}",
   "Выбрано · {size}": "Selected · {size}",
-  "Выбрано источников — {size}. Удерживайте {modifier} для выбора нескольких строк.": "Sources selected: {size}. Hold {modifier} to select multiple rows.",
   "Выбрано полей · {length}": "Selected fields · {length}",
   "Выбрано типов · {length}": "Selected types · {length}",
   "Выбраны два коммита": "Two commits selected",

@@ -300,6 +300,40 @@ class Workspace(browser.Browser):
             expect(page.locator('#bindEvent option[value="OnOpen"]')).to_have_text("OnOpen")
             expect(page.locator("#bindMethod")).to_have_value("ПриОткрытии")
 
+    def test_subscription_sources_keep_xml_names(self):
+        self.root = self.folder / "subscriptions"
+        known, missing = "cfg:DocumentObject.Имя", "cfg:Старый.Заказ"
+        browser.write(self.root, "Configuration.xml", browser.descriptor("Configuration", "Пример",
+                      "<Document>Имя</Document><EventSubscription>Запись</EventSubscription>"))
+        browser.write(self.root, "Documents/Имя.xml", browser.descriptor("Document", "Имя"))
+        path = "EventSubscriptions/Запись.xml"
+        props = (f"<Source><v8:Type>{known}</v8:Type><v8:TypeSet>{missing}</v8:TypeSet></Source>"
+                 "<Event>OnWrite</Event><Handler/>")
+        browser.write(self.root, path, browser.descriptor("EventSubscription", "Запись", properties=props))
+        with self.window() as page:
+            page.fill("#filter", "Запись")
+            page.locator("#tree").get_by_text("Запись", exact=True).first.click()
+            page.locator('#palette [title="Select sources"]').click()
+            expect(page.locator("#metadataTitle")).to_have_text("Select sources")
+            search = page.locator("#metadataSearch")
+            expect(search).to_have_accessible_name("Search sources")
+            dialog = page.locator("#metadataDialog")
+            expect(dialog.get_by_role("checkbox", name=missing, exact=True)).to_be_checked()
+            for query in ("DocumentObject", "ДокументОбъект.Имя"):
+                search.fill(query)
+                expect(dialog.get_by_role("checkbox", name="DocumentObject.Имя", exact=True)).to_be_checked()
+            search.fill("")
+            for theme in ("light", "dark"):
+                page.emulate_media(color_scheme=theme)
+                shot(page, "sources-en-" + theme)
+            dialog.get_by_role("checkbox", name="CatalogObject", exact=True).check()
+            page.click("#metadataDone")
+            page.click("#save")
+            page.wait_for_function("!active.saving && !active.dirty")
+            saved = (self.root / path).read_text("utf-8-sig")
+            for ref in (known, missing, "cfg:CatalogObject"):
+                self.assertIn(ref, saved)
+
     def test_ambiguous_module_in_english(self):
         with self.window() as page:
             page.evaluate("path => window.openReference(path)", browser.COMMON)
