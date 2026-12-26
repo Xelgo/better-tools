@@ -69,22 +69,28 @@ class ProjectIndex:
         """Only the worker mutates the in-memory map. Reconcile moved subtrees locally."""
         activity.step("Обновление кеша изменённых файлов")
         stamp = stamp_reader(self.root)
-        files, removed = set(), set()
+        files, removed, replaced = set(), set(), set()
         for rel in paths:
             activity.control.check()
             path = checked(self.root / rel)
+            known = rel in self.hashes
+            if not known:
+                replaced.add(rel)
             if path.is_file():
                 files.add(rel)
                 continue
-            directory = path.is_dir()
-            if rel in self.hashes:
+            if known:
                 removed.add(rel)
-                if not directory:
-                    continue
-            prefix = rel + "/"
-            removed.update(name for name in self.hashes if name.startswith(prefix))
-            if directory:
-                files.update(inventory(path, full_copy=True, prefix=prefix, stop=activity.control.stopped))
+            if path.is_dir():
+                files.update(inventory(path, full_copy=True, prefix=rel + "/", stop=activity.control.stopped))
+        # An indexed file has nothing below it. Everything below the other paths is found in one pass.
+        if replaced:
+            for name in self.hashes:
+                end = name.rfind("/")
+                while end > 0 and name[:end] not in replaced:
+                    end = name.rfind("/", 0, end)
+                if end > 0:
+                    removed.add(name)
         for rel in removed:
             del self.hashes[rel]
 

@@ -159,6 +159,28 @@ class GuardTest(unittest.TestCase):
         index.update({self.rel}, ProcessLog(lambda _: None, "test", 1), 1)
         self.assertEqual(index.hashes, {"Configuration.xml": "keep"})
 
+    def test_deleted_folders_need_one_search(self):
+        searches = []
+
+        class Hashes(dict):
+            def __iter__(self):
+                searches.append(1)
+                return super().__iter__()
+
+        names = ["Catalogs/Нет1", "Catalogs/Нет1/Ext", "Catalogs/Нет2", "Catalogs/Нет2/Ext"]
+        index = ProjectIndex(self.project, threading.Event())
+        index.hashes = Hashes({name + "/Ext/ObjectModule.bsl": "old" for name in names[::2]})
+        index.hashes["Catalogs/Нет10.xml"] = "keep"
+        index.update(set(names), ProcessLog(lambda _: None, "test", 1), 1)
+        self.assertEqual(dict(index.hashes.items()), {"Catalogs/Нет10.xml": "keep"})
+        self.assertEqual(len(searches), 1)
+
+    def test_file_replaces_indexed_directory(self):
+        index = ProjectIndex(self.project, threading.Event())
+        index.hashes = {self.rel + "/Old.xml": "old"}
+        index.update({self.rel}, ProcessLog(lambda _: None, "test", 1), 1)
+        self.assertEqual(index.hashes, {self.rel: sha256(b"old").hexdigest()})
+
     def test_directory_replaces_indexed_file(self):
         index = ProjectIndex(self.project, threading.Event())
         index.hashes = {self.rel: "old"}
