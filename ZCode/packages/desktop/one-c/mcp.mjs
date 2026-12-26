@@ -13,6 +13,7 @@ import { registerDumpTools } from "./mcpDump.mjs";
 import { registerExternalFolderTools } from "./mcpExternalFolder.mjs";
 import { registerExtensionProjectTools } from "./mcpExtensionProject.mjs";
 import { registerFormTools } from "./mcpForms.mjs";
+import { registerSubsystemMembershipTools } from "./mcpSubsystemMemberships.mjs";
 import {
   borrowMetadata,
   changedObjectProject,
@@ -628,6 +629,7 @@ tool(
   }),
   metadataProject,
 );
+registerSubsystemMembershipTools(tool, { fqn, resolve });
 tool(
   "convert_xml_sources",
   "Проверить переход на другой формат XML. Передайте revision успешного расчёта для записи отдельной копии в .metadata/BetterTools рабочей области. Исходники и базу не меняет.",
