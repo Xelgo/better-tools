@@ -1,7 +1,8 @@
 """Create new Designer projects or export an infobase without modifying it."""
 
 from concurrent.futures import Future
-from contextlib import contextmanager, suppress
+from contextlib import ExitStack, contextmanager, suppress
+import os
 from pathlib import Path
 import re
 import shutil
@@ -75,7 +76,7 @@ def run_local_ibcmd(exe, tmp, *args):
     run([exe, *args, f"--db-path={tmp}/db", f"--data={tmp}/data"], tmp, timeout=timeout)
 
 
-def file_base_exists(target, *, require_empty=False):
+def file_base_exists(target, *, require_empty=False, existing_only=False):
     # A late network response must never publish a file or a binding.
     result = Future()
 
@@ -83,6 +84,8 @@ def file_base_exists(target, *, require_empty=False):
         try:
             if not require_empty and (target / "1Cv8.1CD").is_file():
                 result.set_result(True)
+            elif existing_only:
+                result.set_result(False)
             elif any(target.iterdir()):
                 result.set_exception(ValueError("Папка не пуста. Выберите пустую папку для новой базы."))
             else:
@@ -266,7 +269,8 @@ def external_xml(kind, name):
 </MetaDataObject>"""
 
 
-def publish_project_tree(staging, target, *, register=None):
+@contextmanager
+def project_publication(staging, target):
     """Publish a new source directory without claiming files created by another writer."""
     published = []
     try:
@@ -274,22 +278,38 @@ def publish_project_tree(staging, target, *, register=None):
             path = checked(target / source.relative_to(staging))
             if source.is_dir():
                 path.mkdir()
-                published.append((path, True))
+                published.append((path, path.lstat(), True))
             else:
-                with path.open("xb") as output:
-                    published.append((path, False))
-                    with source.open("rb") as stream:
-                        shutil.copyfileobj(stream, output)
-        if register:
-            register(published.clear)
+                output = path.open("xb")
+                original = None
+                try:
+                    with output:
+                        original = os.fstat(output.fileno())
+                        with source.open("rb") as stream:
+                            shutil.copyfileobj(stream, output)
+                finally:
+                    with suppress(OSError):
+                        current = path.lstat()
+                        if original and os.path.samestat(current, original):
+                            published.append((path, current, False))
+        yield published.clear
     except BaseException:
-        for path, folder in reversed(published):
+        for path, original, folder in reversed(published):
             with suppress(OSError, ValueError):
+                current = checked(path).lstat()
+                if not os.path.samestat(current, original):
+                    continue
                 if folder:
-                    checked(path).rmdir()
-                else:
-                    checked(path).unlink()
+                    path.rmdir()
+                elif (current.st_size, current.st_mtime_ns) == (original.st_size, original.st_mtime_ns):
+                    path.unlink()
         raise
+
+
+def publish_project_tree(staging, target, *, register=None):
+    with project_publication(staging, target) as commit:
+        if register:
+            register(commit)
 
 
 def create_external_folder(target, version, *, register=None):
@@ -462,33 +482,30 @@ def export_xml(folder, base, paths, activity):
             activity.done += 1
 
 
+@contextmanager
 def export_projects(folder, base, parent, paths, activity):
-    with temporary_directory(prefix="bt-import-") as staging:
-        output = Path(staging) / "src"
-        output.mkdir()
-        sources = []
-        generations = {}
-        for name, target in paths.items():
-            path = output / target.relative_to(parent)
-            path.parent.mkdir(parents=True, exist_ok=True)
-            with import_generation(folder, base, name, activity) as generation:
-                sources.append(export_object(folder, base, output, path, name, activity))
-            generations[name] = generation
-        activity.step("Подключение проектов")
-        # 独立扩展可能有多个目标目录，整批校验成功后再发布。
-        staged = list(dict.fromkeys(output / target.relative_to(parent).parts[0] for target in paths.values()))
-        for child in staged:
-            destination(parent, child.name)
-        moved = []
-        try:
+    with ExitStack() as published:
+        with temporary_directory(prefix="bt-import-") as staging:
+            output = Path(staging) / "src"
+            output.mkdir()
+            sources = []
+            generations = {}
+            for name, target in paths.items():
+                path = output / target.relative_to(parent)
+                path.parent.mkdir(parents=True, exist_ok=True)
+                with import_generation(folder, base, name, activity) as generation:
+                    sources.append(export_object(folder, base, output, path, name, activity))
+                generations[name] = generation
+                # Включаем настройки нового проекта в публикацию и её откат.
+                prepare_private_dir(local_dir(path))
+            activity.step("Подключение проектов")
+            # 独立扩展可能有多个目标目录，整批校验成功后再发布。
+            staged = list(dict.fromkeys(output / target.relative_to(parent).parts[0] for target in paths.values()))
             for child in staged:
-                move_verified(child, parent / child.name)
-                moved.append(child)
-        except (OSError, ValueError):
-            for child in reversed(moved):
-                move_verified(parent / child.name, child)
-            raise
-        return sources, generations
+                destination(parent, child.name)
+            for child in staged:
+                published.enter_context(project_publication(child, parent / child.name))
+        yield sources, generations
 
 
 def export_supplier(platform, root, output, version):
