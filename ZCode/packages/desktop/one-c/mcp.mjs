@@ -397,7 +397,8 @@ tool(
     projectName: z.string(),
     fqn: fqn.optional(),
     modulePath: modulePath.optional(),
-    mainAttribute: z.enum(["", "Form", "All"]).optional(),
+    mainAttribute: z.string().regex(/^(?:Layout|Form|All)?$/).optional()
+      .describe("Form — используемые поля, All — все поля объекта. Для формы по fqn доступен Layout — разметка без реквизитов."),
   },
   (args) => borrowMetadata(api, resolve, args),
   false,

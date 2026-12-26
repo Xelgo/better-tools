@@ -143,7 +143,7 @@ def _main_list(attr):
             and any(_text(e) == "cfg:DynamicList" for t in _children(attr, "Type") for e in _children(t)))
 
 
-def _project_visibility(node):
+def _project_roles(node):
     roles = [e for e in _children(node) if e.localName == "Value" and e.getAttribute("name").startswith("Role.")]
     for value in roles:
         node.removeChild(value)
@@ -176,6 +176,10 @@ def _project(form, mode, attribute, previous):
     index = 1000001
     for node in fields:
         if node.getAttribute("name") in selected:
+            for field in [node, *node.getElementsByTagName("Column")]:
+                for prop in _children(field):
+                    if prop.tagName in ("View", "Edit"):
+                        _project_roles(prop)
             node.setAttribute("id", str(index))
             index += 1
         else:
@@ -196,7 +200,7 @@ def _project(form, mode, attribute, previous):
         for node in list(group.getElementsByTagName("*")):
             tag = node.tagName
             if tag in ("UserVisible", "UserEnabled"):
-                _project_visibility(node)
+                _project_roles(node)
             elif tag == "CommandName":
                 while node.firstChild:
                     node.removeChild(node.firstChild)

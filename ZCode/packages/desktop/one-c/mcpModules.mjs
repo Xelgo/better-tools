@@ -59,24 +59,32 @@ export async function borrowMetadata(api, resolve, { projectName, fqn, modulePat
   const source = { ...scope(api, owner), missing: (address) => `В конфигурации "${owner.label}" нет ${address}.` };
   let path = modulePath;
   let item = { kind: "bsl", mainAttribute };
+  let form = false;
   if (fqn) {
     const found = await resolve(await source.api("metadata"), fqn, source);
     path = found.path;
+    form = ["Form", "CommonForm"].includes(found.kind);
     // ref is a position in the XML, so it is valid only for the revision that has been read.
     item = {
       kind: found.kind,
       name: found.node.name,
       ref: found.node.parent ? found.node.id : "",
       sourceRevision: found.revision,
-      mainAttribute: mainAttribute ?? (["Form", "CommonForm"].includes(found.kind) ? "Form" : ""),
+      mainAttribute: mainAttribute ?? (form ? "Form" : ""),
     };
   }
+  if (mainAttribute === "Layout") {
+    if (!form) throw Error("Для Layout укажите fqn формы.");
+    item.mainAttribute = "";
+  }
   const result = await source.api("workspace", path, { op: "borrow", revision, id: target.id, ...item });
+  const existingForm = !result.created && (form || path.endsWith("/Ext/Form/Module.bsl"));
   return {
     ...(fqn ? { fqn } : { modulePath, namePrefix: result.prefix }),
     origin: "borrowed",
     created: result.created,
     message: result.created ? "Добавлено в расширение." : "Уже есть в расширении, ничего не изменено.",
+    ...(existingForm && { hint: "Чтобы исправить ранее заимствованную форму, вызовите refresh_form с revision и stamp из get_form_layout_snapshot." }),
     fileCount: result.paths.length,
     objects: result.objects,
     files: result.paths.map(scope(api, target).local),
