@@ -72,14 +72,19 @@ class ObjectCommands(Browser):
             page.route("**/api/save", lambda route: pending.append(route))
             page.keyboard.press("ControlOrMeta+s")
             expect(page.locator("#wsForm")).to_have_js_property("inert", True)
+            # A Playwright DOM check between key presses would renew user activation in Chromium.
+            page.evaluate("""() => {
+                const error = document.querySelector("#wsError");
+                new MutationObserver(() => console.log(error.textContent)).observe(error, {childList: true});
+            }""")
             page.keyboard.press("Escape")
-            pending[0].fulfill(status=409, json={"error": "Файл изменился на диске"})
-            error = page.locator("#wsError")
-            expect(error).to_contain_text("изменился на диске")
+            message = "Файл изменился на диске"
+            with page.expect_event("console", predicate=lambda msg: msg.text == message):
+                pending[0].fulfill(status=409, json={"error": message})
             page.keyboard.press("Escape")
             expect(source).to_be_visible()
             expect(source).to_have_value("Черновик")
-            expect(error).to_contain_text("ещё раз Esc")
+            expect(page.locator("#wsError")).to_contain_text("ещё раз Esc")
 
     def test_undo_typing_in_crlf_help(self):
         path = self.root / "Catalogs" / CATALOG / "Ext/Help/ru.html"
