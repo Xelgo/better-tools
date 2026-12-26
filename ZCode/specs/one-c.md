@@ -2019,12 +2019,18 @@ while editing an object module and check completion, data page, cursor, undo and
 
 ### Place catalog fields in managed forms
 
-The reader accepts a list of catalog field names for a new object form and for an existing
-object form at its saved revision. Resolve Code, Description and direct attributes against the
-owner. Generate real bound InputFields, including enum quick choice. Reject unknown fields,
-duplicates, wrong owner, stale revision and unsupported form kinds before publishing.
+The reader accepts a list of catalog field names for new OBJECT and LIST forms. On an OBJECT
+form, place bound controls, including enum quick choice, and allow adding fields to a saved
+object form. On a new LIST form, place a table bound to the main dynamic list and generate
+columns for the selected standard fields (such as Код and Наименование) and direct attributes
+in request order. Resolve names against the catalog's fields. Keep the existing layouts when
+formFields is omitted. A saved LIST form can be edited through the individual form element
+tools. Reject unknown or duplicate fields, a tabular section in a LIST request, stale revisions,
+and unsupported owners or form kinds before publishing.
 Wizard / form toolbar / MCP → named fields → one reader projection → validated XML → saved form.
-Verify data paths and available enum values in a disposable project, then validate with 1C.
+Verify data paths, available enum values, list source, column order, and the default-form
+reference in a disposable project and in a 1C export after loading. A rejected create request
+leaves the catalog descriptor and form files unchanged.
 
 ### Managed form command bindings
 

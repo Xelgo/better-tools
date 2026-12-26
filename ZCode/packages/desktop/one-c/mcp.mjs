@@ -183,7 +183,7 @@ async function change(
     formFields &&
     (!schema.catalogFormFields || !create || kind !== "Form" || owner.kind !== "Catalog")
   )
-    throw Error("Поля доступны для новой формы справочника. Проверьте версию службы Better Tools.");
+    throw Error("Поля доступны при создании формы элемента или списка справочника. Проверьте версию службы Better Tools.");
   const spec = { kind, name, formType, formFields, setAsDefault, createRights: kind === "Role" };
   if (create && kind === "Form" && !formType && owner.kind === "Catalog") spec.formType = "OBJECT";
   if (create && kind === "Resource") spec.type = "decimal";
@@ -366,7 +366,7 @@ const fieldNames = z.array(z.string().min(1).max(80)).min(1).max(128);
 const formOptions = {
   formFields: fieldNames
     .optional()
-    .describe("Поля формы элемента справочника по порядку. Код, Наименование и имена реквизитов."),
+    .describe("Поля новой формы элемента (OBJECT) или колонки новой формы списка (LIST) справочника в указанном порядке. Например: Код, Наименование и имена реквизитов."),
   formType: z
     .enum([
       "OBJECT",
