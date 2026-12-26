@@ -5,7 +5,7 @@ window.subscriptions = (() => {
     return p ? valueOfProp(t, p) : "";
   };
   const sources = value => value.split("\n").filter(Boolean);
-  const typeKey = ref => ref.split(".")[0].replace(/^cfg:/, "");
+  const typeKey = ref => ref.startsWith("cfg:") ? ref.slice(4).split(".")[0] : "";
   const collator = new Intl.Collator("ru");
 
   function events(t, value) {
@@ -23,7 +23,7 @@ window.subscriptions = (() => {
     const source = read(t, node, "Source");
     const items = events(t, source);
     // 未识别的外部类型仍允许沿用原来的文本编辑方式。
-    if (source && sources(source).some(ref => !t.doc.subscriptionTypes[typeKey(ref)])) return p;
+    if (sources(source).some(ref => !Object.hasOwn(t.doc.subscriptionTypes, typeKey(ref)))) return p;
     const choices = { "": "" };
     for (const e of items) choices[e.alias] = e.name;
     const current = valueOfProp(t, p);
@@ -61,54 +61,37 @@ window.subscriptions = (() => {
     box.className = "formatProperty";
     label.htmlFor = field.id = (central ? "page-" : "prop-") + p.id;
     const value = valueOfProp(t, p);
+    const initial = sources(value);
     const entries = new Map();
+    const groups = new Map();
     for (const [key, type] of Object.entries(t.doc.subscriptionTypes)) {
       const ref = "cfg:" + key;
-      if (type.generic) entries.set(ref, type.label);
-      for (const item of projects.group(type.kind, t.n)) {
-        entries.set(ref + "." + item.label, type.label + "." + item.label);
+      const names = projects.group(type.kind, t.n).map(item => item.label);
+      if (!names.length && !type.generic) continue;
+      groups.set(ref, { ...type, names });
+      if (type.generic) entries.set(ref, { type: ref, label: type.label });
+      for (const name of names) {
+        entries.set(ref + "." + name, { type: ref, reference: name, label: type.label + "." + name });
       }
     }
-    for (const ref of sources(value)) {
-      if (!entries.has(ref)) entries.set(ref, ref.replace(/^cfg:/, ""));
+    for (const ref of initial) {
+      if (!entries.has(ref)) entries.set(ref, { type: ref, label: ref });
     }
-    const choices = Array.from(entries).sort((a, b) => collator.compare(a[1], b[1]));
+    const choices = Array.from(entries).sort((a, b) => collator.compare(a[1].label, b[1].label));
     field.append(new Option("", ""));
-    if (value.includes("\n")) field.append(new Option(sources(value).map(v => entries.get(v)).join(", "), value));
-    for (const [ref, title] of choices) field.append(new Option(title, ref));
+    if (initial.length > 1) field.append(new Option(initial.map(ref => entries.get(ref).label).join(", "), value));
+    for (const [ref, entry] of choices) field.append(new Option(entry.label, ref));
     field.value = value;
     field.title = field.selectedOptions[0]?.text || "Выбрать источник";
     field.onchange = () => changeSource(t, node, p, field.value);
     const more = button("Выбрать источники", "ellipsis", () => {
-      const checked = new Set(sources(value));
-      projects.modal("Выбор источников",
-        '<input id="eventSearch" type="search" aria-label="Поиск источника" placeholder="Поиск источника">' +
-        '<select id="moduleEventList" multiple aria-label="Источники"></select>' +
-        '<div id="eventSignature"></div>', "ОК", () => {
-          if (field.isConnected) changeSource(t, node, p, [...checked].join("\n"));
-        });
-      const search = $("eventSearch"), list = $("moduleEventList");
-      const summary = () => $("eventSignature").textContent = "Выбрано источников — " + checked.size +
-        ". Удерживайте " + ideSettings.modifier + " для выбора нескольких строк.";
-      search.oninput = () => {
-        const query = search.value.trim().toLowerCase();
-        const fragment = document.createDocumentFragment();
-        for (const [ref, title] of choices) {
-          if (title.toLowerCase().includes(query)) fragment.append(new Option(title, ref, false, checked.has(ref)));
-        }
-        list.replaceChildren(fragment);
-      };
-      list.onchange = () => {
-        for (const item of list.options) {
-          if (item.selected) checked.add(item.value);
-          else checked.delete(item.value);
-        }
-        summary();
-      };
-      search.oninput();
-      summary();
-      search.focus();
+      metadataTools.chooseSources(t, groups, initial.map(ref => entries.get(ref)), refs => {
+        const checked = new Set(refs);
+        if (checked.size === new Set(initial).size && initial.every(ref => checked.has(ref))) return;
+        if (field.isConnected && valueOfProp(t, p) === value) changeSource(t, node, p, refs.join("\n"));
+      });
     });
+    more.setAttribute("aria-haspopup", "dialog");
     field.disabled = more.disabled = t.support === 0 || node.support === 0;
     box.append(field, more);
     return box;
