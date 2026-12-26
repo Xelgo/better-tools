@@ -311,6 +311,15 @@ class CopyItems(unittest.TestCase):
         self.assertEqual(result["addedElement"]["cleared"], ["Поле1 — Р"])
         self.assertIsNone(xml(self.file).find('.//InputField[@name="Поле1"]/DataPath'))
 
+    def test_commands_of_a_route_map(self):
+        raw = """<Form><ChildItems><GraphicalSchemaField name="Карта" id="1"/><Button name="Печать" id="2">
+            <CommandName>Form.Item.Карта.StandardCommand.Print</CommandName></Button></ChildItems></Form>"""
+        self.file.write_bytes(raw.encode())
+        result = save(self.dump, paste(self.dump, self.rel, self.copy("Печать")))
+        self.assertEqual(result["addedElement"]["cleared"], [])
+        self.assertEqual(xml(self.file).findtext('.//Button[@name="Печать1"]/CommandName'),
+                         "Form.Item.Карта.StandardCommand.Print")
+
     def test_command_source_of_the_same_form(self):
         # A typical configuration has a panel with the commands of a group.
         raw = """<Form><ChildItems><UsualGroup name="Условия" id="1"/><ButtonGroup name="Панель" id="2">

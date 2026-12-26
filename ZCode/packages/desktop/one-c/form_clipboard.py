@@ -180,6 +180,8 @@ def _standard_command(command, main, source, same):
     return main == source
 
 
+# Fields with standard commands of their own, such as printing the map of a business process.
+_COMMAND_FIELDS = ("DocumentField", "GraphicalSchemaField")
 _LISTS = ("ChoiceParameters", "ChoiceList", "UserVisible", "UserEnabled", "AvailableTypes")
 
 
@@ -223,7 +225,7 @@ def _resolve(dump, rel, root, parent, items, names, available, source, spec):
     controls = form_rename.controls(root)
     targets = {n.get("name").casefold(): n.get("name") for n in controls} | names
     tables = {n.get("name"): n.findtext("DataPath", "") for n in controls if n.tag == "Table"}
-    documents = {n.get("name") for n in controls if n.tag.endswith("DocumentField")}
+    documents = {n.get("name") for n in controls if n.tag.endswith(_COMMAND_FIELDS)}
     attributes = {a.get("name", "").casefold() for a in root.findall("Attributes/Attribute")}
     paths = {key.casefold(): key for key in available}
     for key, info in available.items():
@@ -253,7 +255,7 @@ def _resolve(dump, rel, root, parent, items, names, available, source, spec):
     container = next((tables[n.get("name")] for n in controls if n.tag == "Table" and parent in n.iter()), None)
     for item in items:
         for node in (item, *_items(item)):
-            if node.tagName.endswith("DocumentField"):
+            if node.tagName.endswith(_COMMAND_FIELDS):
                 documents.add(_name(node))
             elif node.tagName == "Table":
                 path = _section(node, "DataPath")
