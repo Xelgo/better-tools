@@ -289,6 +289,37 @@ window.bslContext = (() => {
       if (field) return field;
     }
   }
+  async function rowColumn(tab, line, before, variable, name) {
+    const {model, formTab} = tab;
+    // Only a direct iteration over a known tabular section establishes the row type.
+    for (; line >= variable.line; line--) {
+      const code = bslCodeLine(before ?? model.getLineContent(line));
+      before = null;
+      if (/^\s*(?:КонецЦикла|EndDo)(?=[;\s]|$)/iu.test(code)) return;
+      if ([...code.matchAll(bslAssignment)].some(m => key(m[1]) === key(variable.name))) return;
+      const loop = [...code.matchAll(bslLoop)].find(m => key(m[1]) === key(variable.name));
+      if (!loop) continue;
+      const tail = code.slice(loop.index + loop[0].length);
+      const match = /^\s*(?:Из|In)\s+(?:([\p{L}_][\p{L}\d_]*)\s*\.\s*)?([\p{L}_][\p{L}\d_]*)\s+(?:Цикл|Do)\s*$/iu.exec(tail);
+      if (!match || variableAt(model, line, key(match[1] || match[2]))) return;
+      const receiver = key(match[1]);
+      let owner = tab.n.parent;
+      if (formTab) {
+        await ensureLoaded(formTab);
+        const attribute = formTab.doc.nodes.find(n => n.parent === "0" && n.kind === "Attribute" && key(n.name) === receiver);
+        owner = attribute && formAttributeSource(formTab, attribute);
+      } else if (!tab.path.endsWith("/ObjectModule.bsl") || !["","этотобъект","thisobject"].includes(receiver)) return;
+      if (!owner) return;
+      for (const source of [owner, originalObject(owner)]) {
+        if (!source) continue;
+        await expandMetadata(source);
+        const section = children(source).find(n => n.kind === "TabularSection" && key(n.label) === key(match[2]));
+        const column = children(section).find(n => key(n.label) === name);
+        if (column) return column;
+      }
+      return;
+    }
+  }
   async function definition(model,pos,token) {
     const word=model.getWordAtPosition(pos);
     if (!word) return [];
@@ -322,8 +353,10 @@ window.bslContext = (() => {
       (tab && (projects.forPath(tab.path)!==project || server!==serverFor(tab.path))) ||
       model.isDisposed() || model.getVersionId()!==version;
     try {
-      if (tab && !shadow && (!member || chain.length) && (!call || literal)) {
-        const node = await metadataAt(tab, [...chain, key(word.word)], literal);
+      if (tab && (!member || chain.length) && (!call || literal)) {
+        const node = shadow
+          ? member && chain.length === 1 && await rowColumn(tab, pos.lineNumber, before, shadow, key(word.word))
+          : await metadataAt(tab, [...chain, key(word.word)], literal);
         if (stale()) return [];
         if (node) {
           clearPreview();
@@ -337,11 +370,12 @@ window.bslContext = (() => {
       if (!member && shadow && group("CommonModule",tab?.n).some(n => key(n.label) === key(word.word)))
         return [{uri:model.uri, range:new monaco.Range(shadow.line,shadow.column,shadow.line,shadow.column+shadow.name.length)}];
       if (!owner) {
-        if (token.usages) return [];
+        if (token.usages || (member && chain.length !== 1)) return [];
         const variable = member ? chain[0] : key(word.word);
         const expression = variable && chain.length <= 1 &&
           lastAssignment(model, pos.lineNumber, before, variable);
         const type = expression && /^(?:Новый|New)\s+([\p{L}_][\p{L}\d_]*)/iu.exec(expression)?.[1];
+        if (member && shadow && !type) return [];
         const name = !member && type ? type : word.word;
         const constructor = !member && (type || /(?:^|[^\p{L}\d_])(?:Новый|New)\s+$/iu.test(before));
         const kind = member ? "" : constructor ? "type" : "global";
@@ -374,7 +408,8 @@ window.bslContext = (() => {
   async function goToDefinition() {
     const model = editor.getModel();
     const [place] = await definition(model, editor.getPosition(), {});
-    if (!place || editor.getModel() !== model) return;
+    if (editor.getModel() !== model) return;
+    if (!place) return status(tr("Определение не найдено"), true);
     if (place.uri === model.uri) jumpLine(place.range.startLineNumber, place.range.startColumn);
     else await openDefinition(editor, place.uri, place.range);
   }
@@ -541,7 +576,19 @@ window.bslContext = (() => {
       }
     }
     if (!owner || (!form && !isObject)) return;
-    const own = !!form || ["этотобъект","thisobject","ссылка"].includes(first);
+    const self = ["этотобъект","thisobject"].includes(first);
+    if (owner.kind === "Document" && isObject) {
+      const records = ["Движения", "RegisterRecords"];
+      if (!first || (self && chain.length === 1)) {
+        for (const label of records) add(label, k.Property, owner.label);
+      } else if (chain.length === (self ? 2 : 1) && records.some(label => key(label) === chain.at(-1)) &&
+                 !variableAt(model, line, first)) {
+        for await (const module of modulesOf(owner, "ObjectModule"))
+          for (const name of module.registerRecords || []) add(name, k.Field, owner.label);
+        return;
+      }
+    }
+    const own = !!form || self || first === "ссылка";
     if (first && !own) return;
     let data=owner;
     for (const name of chain.slice(isForm?2:1)) {

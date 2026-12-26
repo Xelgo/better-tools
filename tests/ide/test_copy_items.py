@@ -482,7 +482,24 @@ class CopyItems(unittest.TestCase):
         self.assertEqual(index.plan(dump.root, previous, current).dependencies, set(result["pictureStamps"]))
         self.assertFalse((dump.root / ".metadata").exists())
 
-    def test_editor(self):
+    def test_clipboard_denied(self):
+        page = self.editor()
+        page.evaluate("""() => {
+            const denied = async () => { throw new DOMException("Access denied", "NotAllowedError"); };
+            Object.defineProperty(navigator, "clipboard", {value: {read: denied, write: denied}});
+        }""")
+        page.locator("#outline .part").get_by_text("Состав", exact=True).click()
+        for key in ("v", "c"):
+            page.evaluate("status('')")
+            page.keyboard.press("ControlOrMeta+" + key)
+            expect(page.locator("#status")).to_contain_text("разрешите сайту доступ к буферу обмена")
+            expect(page.locator("#outline .picked")).to_have_text("Состав")
+            self.assertFalse(page.evaluate("active.dirty"))
+        page.evaluate('() => { navigator.clipboard.read = async () => { throw Error("Ошибка чтения"); }; }')
+        page.keyboard.press("ControlOrMeta+v")
+        expect(page.locator("#status")).to_contain_text("Ошибка чтения")
+
+    def editor(self):
         url = self.enterContext(reader(self.root))
         browser = self.enterContext(sync_playwright()).chromium.launch()
         self.addCleanup(browser.close)
@@ -490,6 +507,11 @@ class CopyItems(unittest.TestCase):
         page.goto(url)
         page.wait_for_selector("#tree .row")
         page.evaluate("path => window.openReference(path)", self.form + ".xml")
+
+        return page
+
+    def test_editor(self):
+        page = self.editor()
 
         def part(name):
             return page.locator("#outline .part").get_by_text(name, exact=True)

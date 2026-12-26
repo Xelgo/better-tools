@@ -55,7 +55,7 @@ window.sheetEditor = (() => {
   function model(t,r,c) {
     const fmt=format(t,r,c);
     const src=row(t,r).cells[c];
-    const font=t.sheet.fonts[Number(fmt.font||0)] || {};
+    const font=t.sheet.fonts[fmt.font] || {height:8};
     return {
       value:src?.value || "",type:src?.type || fmt.fillType || "Text",detail:src?.detail || "",
       special:src?.special,align:fmt.horizontalAlignment || "Left",wrap:fmt.textPlacement || "Auto",

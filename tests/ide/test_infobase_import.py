@@ -15,6 +15,7 @@ sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "ZCode/packages/desktop/one-c")]
 
 import app
 from check_forms import descriptor, write
+from language import using
 from project_setup import destination
 import storage
 
@@ -91,6 +92,31 @@ class InfobaseImport(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "уже привязана"):
             self.change(folder=str(self.base / ".." / self.base.name), projectName="Other")
         self.assertEqual(self.export.call_count, 1)
+
+    def test_import_messages(self):
+        def cancel(*args, **kwargs):
+            self.ws.platform.active.stop()
+            raise ValueError
+
+        self.export.side_effect = cancel
+        for lang, text in (("ru", "Импорт ИБ остановлен."), ("en", "Infobase import stopped.")):
+            with using(lang):
+                result = self.finish(self.change())
+                self.assertEqual(result["state"], "cancelled")
+                self.assertTrue(result["message"].startswith(text), result)
+
+        save = self.ws.save
+
+        def fail_after_save(state):
+            save(state)
+            raise OSError("watcher")
+
+        self.export.side_effect = self.dump
+        with using("en"), patch.object(self.ws, "save", fail_after_save):
+            self.assertEqual(self.finish(self.change())["state"], "done")
+        warning, = [e for e in self.ws.events.read(0)["entries"] if e["details"] == "watcher"]
+        self.assertEqual(warning["source"], "Projects")
+        self.assertEqual(warning["message"], "Project imported. Could not refresh file watchers.")
 
     def test_export_error_leaves_no_project(self):
         self.export.side_effect = OSError("Export failure")

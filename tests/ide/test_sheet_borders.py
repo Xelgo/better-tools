@@ -350,6 +350,39 @@ class SheetCommands(Browser):
             open_sheet(page)
             expect(page.locator('[data-cell="1:1"]')).to_have_css("border-right-style", "dashed")
 
+    def test_font_zero_is_not_the_default(self):
+        file = self.root / PATH
+        file.write_bytes(patch(SAMPLES["Новый"], {"0:0": dict(value="Лево", bold=True, size=14),
+                                                 "0:1": dict(value="Право", align="Right")}))
+        with self.session() as page:
+            open_sheet(page)
+            expect(page.locator('[data-cell="0:0"]')).to_have_css("font-weight", "700")
+            select(page, 'cell="0:1"')
+            expect(page.locator('[data-cell="0:1"]')).to_have_css("font-weight", "400")
+            expect(page.locator("#sheetBold")).to_have_attribute("aria-pressed", "false")
+            expect(page.locator("#sheetSize")).to_have_value("8")
+            page.click("#sheetItalic")
+            save(page)
+        data = project(file.read_bytes())
+        style = data["formats"][data["rows"][0]["cells"][1]["f"]]
+        face = data["fonts"][int(style["font"])]
+        self.assertEqual((face["faceName"], face["height"], face["italic"]), ("Arial", "8", "true"))
+        self.assertNotEqual(face.get("bold"), "true")
+        inherited = file.read_bytes().replace(b"<height>10", b"<defaultFormatIndex>1</defaultFormatIndex><height>10")
+        file.write_bytes(inherited)
+        with self.session() as page:
+            open_sheet(page)
+            select(page, 'cell="1:0"')
+            expect(page.locator("#sheetBold")).to_have_attribute("aria-pressed", "true")
+            expect(page.locator("#sheetSize")).to_have_value("14")
+        # A referenced style without a numeric height keeps the existing preview size.
+        file.write_bytes(inherited.replace(b'height="14"', b'ref="style:Normal"')
+                         .replace(b'kind="Absolute"', b'kind="StyleItem"'))
+        with self.session() as page:
+            open_sheet(page)
+            select(page, 'cell="1:0"')
+            expect(page.locator("#sheetSize")).to_have_value("10")
+
     def test_headers_names_and_extension(self):
         write(self.root, "Configuration.xml", descriptor("Configuration", "Дополнение",
               "<CommonTemplate>Печать</CommonTemplate>",

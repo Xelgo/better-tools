@@ -614,7 +614,7 @@ def save(dump, body, preview=False):
     if not mode:
         raise ValueError(data.error or tr('Объект не редактируется по правилам поддержки'))
     if sheet_owner is not None:
-        updated = sheet_template.patch(raw, body['sheetChanges'])
+        updated = sheet_template.patch(raw, body['sheetChanges'], dump)
         commit(dump, rel, path, raw, updated, data, conflict, sheet_owner)
         return dict(revision=revision(updated), changed=updated != raw)
     if 'configurationProperties' in body:
@@ -692,8 +692,8 @@ def save(dump, body, preview=False):
     if path.suffix.lower() == '.bsl':
         updated, method_lines = module_update(raw, body)
     elif spreadsheet.is_template(path):
-        writer = dcs if dcs.read(raw) is not None else spreadsheet
-        updated = writer.patch(raw, body.get('changes'))
+        changes = body.get('changes')
+        updated = dcs.patch(raw, changes) if dcs.read(raw) is not None else spreadsheet.patch(raw, changes, dump)
     else:
         if removals or "moveFormItem" in body:
             extension_forms.check_items(projected, removals, body.get("moveFormItem"))

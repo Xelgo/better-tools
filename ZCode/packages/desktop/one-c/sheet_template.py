@@ -159,7 +159,7 @@ def changes(sheet, operations):
     return result
 
 
-def patch(raw, operations):
-    updated = spreadsheet.patch(raw, changes(spreadsheet.project(raw), operations), expand=True)
+def patch(raw, operations, dump=None):
+    updated = spreadsheet.patch(raw, changes(spreadsheet.project(raw), operations), dump, expand=True)
     spreadsheet.project(updated)
     return updated
