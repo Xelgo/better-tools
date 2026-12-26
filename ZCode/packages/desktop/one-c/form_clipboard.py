@@ -244,6 +244,7 @@ def _resolve(dump, rel, root, parent, items, names, available, source, spec):
     def known_missing(value):
         # A complete dynamic list can disprove a missing column, even in the original form.
         first, _, tail = value.lstrip("~").partition(".")
+        first = first.partition("[")[0]  # A row of a value table, as in Товары[0].Цена.
         if first.casefold() not in attributes:
             return True
         info = available.get(first, {})
@@ -292,7 +293,8 @@ def _resolve(dump, rel, root, parent, items, names, available, source, spec):
                 ref = ".".join(parts[:2]) if "StandardCommand" in parts else value
                 return value if exists(ref) else None
         if tag == "CommandSource" and parts[0] == "Item":
-            return item_link(parts, 1)
+            # 1C has accepted the source in this form, whatever its kind.
+            return item_link(parts, 1, same)
         if tag == "Item" and node.parentNode.localName == "AdditionSource":
             return targets.get(value.casefold())
         if tag == "AssociatedTableElementId":

@@ -311,6 +311,15 @@ class CopyItems(unittest.TestCase):
         self.assertEqual(result["addedElement"]["cleared"], ["Поле1 — Р"])
         self.assertIsNone(xml(self.file).find('.//InputField[@name="Поле1"]/DataPath'))
 
+    def test_command_source_of_the_same_form(self):
+        # A typical configuration has a panel with the commands of a group.
+        raw = """<Form><ChildItems><UsualGroup name="Условия" id="1"/><ButtonGroup name="Панель" id="2">
+            <CommandSource>Item.Условия</CommandSource></ButtonGroup></ChildItems></Form>"""
+        self.file.write_bytes(raw.encode())
+        result = save(self.dump, paste(self.dump, self.rel, self.copy("Панель")))
+        self.assertEqual(result["addedElement"]["cleared"], [])
+        self.assertEqual(xml(self.file).findtext('.//ButtonGroup[@name="Панель1"]/CommandSource'), "Item.Условия")
+
     def test_table_command_after_attribute_removal(self):
         data = self.copy("Строки", "Добавить")
         self.file.write_bytes(self.file.read_bytes().replace(ATTRS.encode(), b""))
@@ -323,7 +332,8 @@ class CopyItems(unittest.TestCase):
     def test_same_form_keeps_paths_and_text(self):
         write(self.root, "AccumulationRegisters/Остатки.xml", descriptor("AccumulationRegister", "Остатки"))
         paths = ["Объект.Банк.Code", "Объект.Товары.Номенклатура.Code", "НаборКонстант.X",
-                 "Период.StartDate", "КомпоновщикНастроек.Settings.Filter", "Items.СписокЗначений.CurrentData.Value"]
+                 "Период.StartDate", "КомпоновщикНастроек.Settings.Filter", "Магазины[0].Представление",
+                 "Items.СписокЗначений.CurrentData.Value"]
         fields = "".join(f'<InputField name="Поле{i}" id="{i}"><DataPath>{path}</DataPath></InputField>'
                          for i, path in enumerate(paths, 1))
         raw = f"""<Form xmlns:v8="v8"><ChildItems><UsualGroup name="Группа" id="20">
@@ -344,6 +354,7 @@ class CopyItems(unittest.TestCase):
         <Attribute name="Объект" id="4"><Type><v8:Type>cfg:DocumentObject.{self.form.split("/")[1]}</v8:Type></Type>
         <MainAttribute>true</MainAttribute></Attribute>
         <Attribute name="НаборКонстант" id="5"><Type><v8:Type>cfg:ConstantsSet</v8:Type></Type></Attribute>
+        <Attribute name="Магазины" id="8"><Type><v8:Type>v8:ValueTable</v8:Type></Type></Attribute>
         <Attribute name="Период" id="6"><Type><v8:Type>v8:StandardPeriod</v8:Type></Type></Attribute>
         <Attribute name="КомпоновщикНастроек" id="7"><Type><v8:Type>dcsset:DataCompositionSettingsComposer</v8:Type></Type></Attribute>
         </Attributes></Form>"""
