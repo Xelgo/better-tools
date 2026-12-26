@@ -110,13 +110,27 @@ async function resolve(schema, address, { api: read, missing } = { api }) {
   return { path, doc, node, kind, revision: doc.revision };
 }
 
+const numberSigns = new Map([
+  ["any", "Any"],
+  ["nonnegative", "Nonnegative"],
+  ["любой", "Any"],
+  ["неотрицательный", "Nonnegative"],
+  ["неотрицательное", "Nonnegative"],
+]);
 function dataType(raw) {
   const value = String(raw);
-  const match = /^(String|Строка|Number|Число)(?:\((\d+)(?:,\s*(\d+))?\))?$/iu.exec(value);
+  const match = /^(String|Строка|Number|Число)(?:\((\d+)(?:,\s*(\d+)(?:,([^,()]+))?)?\))?$/iu.exec(value);
   if (match) {
     const number = /number|число/iu.test(match[1]);
+    let sign;
+    if (match[4] !== undefined) {
+      // 数值符号是类型限定符，读取器将其与长度和精度一起写入。
+      if (!number) throw Error("Допустимый знак задаётся только для числового типа.");
+      sign = numberSigns.get(match[4].trim().toLowerCase());
+      if (!sign) throw Error("Допустимый знак числа должен быть Any или Nonnegative.");
+    }
     return number
-      ? { type: "decimal", digits: Number(match[2] || 15), fraction: Number(match[3] || 0) }
+      ? { type: "decimal", digits: Number(match[2] || 15), fraction: Number(match[3] || 0), sign }
       : { type: "string", length: Number(match[2] || 50) };
   }
   const [type, reference, ...rest] = value.split(".");
@@ -456,9 +470,10 @@ const formOptions = {
     .optional(),
   setAsDefault: z.boolean().optional(),
 };
+const numberTypeGuide = 'Для неотрицательного числа передайте в properties {"name":"type","value":"Number(15,2,Nonnegative)"}. Number(15,2,Any) разрешает любой знак, как и Number(15,2). Также принимаются Число, Неотрицательный, Неотрицательное и Любой.';
 tool(
   "create_metadata",
-  "Создать по FQN, например Catalog.Товары.Form.Карточка. Во внешнем отчёте или обработке доступны Form и Attribute внутри выбранного объекта. Для основной формы задайте formType=OBJECT и setAsDefault=true. properties — пары name/value, например type=String(50), Number(15,2), Boolean или DateTime. В конфигурациях также доступны ссылки, например CatalogRef.Имя. Дубликаты запрещены. В расширении итоговое имя с префиксом возвращается в fqn.",
+  "Создать по FQN, например Catalog.Товары.Form.Карточка. Во внешнем отчёте или обработке доступны Form и Attribute внутри выбранного объекта. Для основной формы задайте formType=OBJECT и setAsDefault=true. properties — пары name/value, например type=String(50), Number(15,2), Boolean или DateTime. В конфигурациях также доступны ссылки, например CatalogRef.Имя. " + numberTypeGuide + " Дубликаты запрещены. В расширении итоговое имя с префиксом возвращается в fqn.",
   { ...edit, ...formOptions },
   (args, project) => change(args, true, project),
   changedObjectProject,
@@ -490,7 +505,7 @@ tool(
 );
 tool(
   "modify_metadata",
-  "Сохранить свойства объекта или поля по FQN. Во внешнем объекте укажите Synonym для заголовка или DefaultForm с FQN его существующей формы. Для движений документа передайте RegisterRecords массивом ссылок.",
+  "Сохранить свойства объекта или поля по FQN. Во внешнем объекте укажите Synonym для заголовка или DefaultForm с FQN его существующей формы. " + numberTypeGuide + " При смене знака укажите текущую длину и точность числа. Для движений документа передайте RegisterRecords массивом ссылок.",
   edit,
   (args, project) => change(args, false, project),
   changedObjectProject,
