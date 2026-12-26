@@ -155,19 +155,22 @@ class Annotations(Browser):
                 for part in (self.first, "editor@invalid", "Описание <b>правки</b>"):
                     expect(tip).to_contain_text(part)
                 expect(tip.locator("b")).to_have_count(0)
+
+            def press(button):
+                # A new drawing of the column closes the tip.
+                for attempt in range(5):
+                    page.mouse.move(0, 0)
+                    row.hover()
+                    try:
+                        return tip.get_by_text(button).click(timeout=3000)
+                    except ClickTimeout:
+                        if attempt == 4:
+                            raise
+
             page.evaluate("navigator.clipboard.writeText = async text => { window.copied = text; }")
-            tip.get_by_text("Скопировать хеш").click()
+            press("Скопировать хеш")
             self.assertEqual(page.evaluate("window.copied"), self.first)
-            # A new drawing of the column closes the tip.
-            for attempt in range(5):
-                page.mouse.move(0, 0)
-                row.hover()
-                try:
-                    tip.get_by_text("Открыть коммит").click(timeout=3000)
-                    break
-                except ClickTimeout:
-                    if attempt == 4:
-                        raise
+            press("Открыть коммит")
             expect(page.locator(".gitHash")).to_have_text(self.first)
 
     def test_other_editors_and_folds(self):
