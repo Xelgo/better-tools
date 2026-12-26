@@ -49,6 +49,9 @@ window.formPropertyGroups = (() => {
         }))
       : [];
   }
+  function eventLabel(event) {
+    return document.documentElement.lang === "en" ? event.event : event.name;
+  }
   function caption(name) {
     return name
       .replace(/([а-яёa-z])([А-ЯЁA-Z])/g, "$1 $2")
@@ -122,7 +125,7 @@ window.formPropertyGroups = (() => {
       result.push({
         key: e.event,
         label: e.name,
-        display: (root && special[e.event]) || caption(e.name),
+        display: (root && special[e.event]) || caption(eventLabel(e)),
         kind: "formEvent",
         group: tr.mark("События"),
         value: e.bindings?.map(b => b.handler).join(" ") || e.handler,
@@ -150,7 +153,8 @@ window.formPropertyGroups = (() => {
     div.className = "property eventProperty";
     div.dataset.key = p.key;
     const label = document.createElement("label");
-    for (const word of p.label.split(/(?<=[а-яёa-z])(?=[А-ЯЁA-Z])/)) {
+    const name = p.kind === "formEvent" ? eventLabel(p.signature) : p.label;
+    for (const word of name.split(/(?<=[а-яёa-z])(?=[А-ЯЁA-Z])/)) {
       if (label.childNodes.length) label.append(document.createElement("wbr"));
       label.append(word);
     }
@@ -197,7 +201,7 @@ window.formPropertyGroups = (() => {
       const select = document.createElement("select");
       select.id = "event-" + event.event + (index ? "-" + callType : "");
       if (!index) label.htmlFor = select.id;
-      select.setAttribute("aria-label", p.label + (call ? " · " + call : ""));
+      select.setAttribute("aria-label", name + (call ? " · " + call : ""));
       select.title = (call ? call + " · " : "") + "&" + event.context + " · " +
         (handler || event.name) + "(" + event.args + ")";
       label.title += "\n" + select.title;
@@ -278,5 +282,5 @@ window.formPropertyGroups = (() => {
     }
     return {changed, decorate, only: !!t.changedPropsOnly};
   }
-  return { events, properties, row, comparison };
+  return { events, eventLabel, properties, row, comparison };
 })();

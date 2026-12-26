@@ -130,6 +130,7 @@ window.formBindings = (() => {
     const info = doc.bindingInfo;
     const target = info.eventTargets?.[elementRef];
     const borrowed = elementRef === "0" ? info.borrowed : target?.borrowed;
+    const { eventLabel } = formPropertyGroups;
     const events = formPropertyGroups.events(info, elementRef);
     let row = events.find(e => e.event === (eventName || "OnOpen")) || (!eventName && events[0]);
     if (!row) throw Error(tr("Для элемента нет доступных событий."));
@@ -141,7 +142,7 @@ window.formBindings = (() => {
       const options = {event: row.event, elementRef, handler: ""};
       if (borrowed) options.callType = selectedBinding.callType;
       projects.modal(tr("Снять привязку"),
-        "<p>" + esc(row.name + " → " + (selectedBinding?.handler || row.handler)) +
+        "<p>" + esc(eventLabel(row) + " → " + (selectedBinding?.handler || row.handler)) +
         `</p><p>${esc(tr("Процедура останется в модуле."))}</p>`, tr("Снять привязку"), () => save(t, doc, options));
       return;
     }
@@ -160,7 +161,7 @@ window.formBindings = (() => {
     }
     if (helper && !borrowed && !client()) return apply();
     const eventSelect = `<label class="wsField"><span>${esc(tr("Событие"))}</span><select id="bindEvent"></select></label>`;
-    const title = helper ? row.name : target ? tr("События · {name}", { name: (target.name) + "" }) : tr("События формы");
+    const title = helper ? eventLabel(row) : target ? tr("События · {name}", { name: (target.name) + "" }) : tr("События формы");
     projects.modal(title, (eventName ? "" : eventSelect) + (helper ? "" : handlerFields()) +
       '<div id="bindOptions"></div>', helper ? tr("ОК") : tr("Сохранить"), apply);
     function changeCall() {
@@ -191,8 +192,9 @@ window.formBindings = (() => {
     }
     if (!eventName) {
       const select = $("bindEvent");
-      for (const e of events.slice().sort((a, b) => a.name.localeCompare(b.name, "ru")))
-        select.add(new Option(e.name + (e.handler ? " → " + e.handler : ""), e.event));
+      const compare = (a, b) => eventLabel(a).localeCompare(eventLabel(b), document.documentElement.lang);
+      for (const e of events.slice().sort(compare))
+        select.add(new Option(eventLabel(e) + (e.handler ? " → " + e.handler : ""), e.event));
       select.value = row.event;
       select.onchange = () => {
         row = events.find(e => e.event === select.value);

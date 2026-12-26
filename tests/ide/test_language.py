@@ -282,6 +282,18 @@ class Workspace(browser.Browser):
             expect(page.locator("#inspector")).to_be_visible()
             self.assertGreaterEqual(page.locator("#filterOutline").evaluate("input => input.clientWidth"), 120)
 
+    def test_event_labels_keep_the_bsl_name(self):
+        with self.window() as page:
+            self.open_form(page)
+            page.keyboard.press("F4")
+            field = page.locator("#event-OnCreateAtServer")
+            expect(field).to_have_accessible_name("OnCreateAtServer")
+            expect(field).to_have_attribute("title", re.compile("ПриСозданииНаСервере"))
+            expect(page.locator('label[for="event-OnCreateAtServer"]')).to_have_text("OnCreateAtServer")
+            page.click("#formEvents")
+            expect(page.locator('#bindEvent option[value="OnOpen"]')).to_have_text("OnOpen")
+            expect(page.locator("#bindMethod")).to_have_value("ПриОткрытии")
+
     def test_borrowed_event_labels_follow_the_call_table(self):
         with self.window() as page:
             labels = page.evaluate("""() => {
