@@ -1,7 +1,7 @@
 // The preview uses character widths and row heights, not CSS pixels from the XML.
 window.formSizing = (() => {
   const taxi = {
-    font: "13px Arial, sans-serif", field: 25, unit: 10, horizontalGap: 10, verticalGap: 9,
+    font: "13px Helvetica, Arial, sans-serif", field: 25, unit: 10, horizontalGap: 10, verticalGap: 9,
     label: 18, picture: 24, doubleButton: 41,
     multilineRow: 30, multilineOffset: -5,
     tableRow: 29, header: 31, extraHeader: 18, footer: 31,
@@ -96,7 +96,7 @@ window.formSizing = (() => {
       const widths = buttons.map(button => {
         const { fontStyle, fontWeight, fontSize, fontFamily } = button.style;
         const weight = fontWeight || (button.classList.contains("primary") ? "600" : "normal");
-        const next = sizes.modern ? "500 " + font : [fontStyle, weight, fontSize || "13px", fontFamily || "Arial, sans-serif"].join(" ");
+        const next = sizes.modern ? "500 " + font : [fontStyle, weight, fontSize || "13px", fontFamily || "Helvetica, Arial, sans-serif"].join(" ");
         if (next !== previous) {
           measure.font = next;
           previous = next;

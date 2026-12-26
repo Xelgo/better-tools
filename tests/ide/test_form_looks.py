@@ -259,7 +259,7 @@ PLACES = """names => {
     const pane = document.querySelector(".paper"), {left, top} = (%s)();
     const canvas = Object.assign(document.createElement("canvas"), {width: 1000, height: 30});
     const pen = canvas.getContext("2d", {willReadFrequently: true});
-    pen.font = "13px Arial, sans-serif";
+    pen.font = "13px Helvetica, Arial, sans-serif";
     // The forms were measured by pixels, so the letters end at their last drawn column. The box of measureText is
     // a fraction and on Windows it is wider than the letters.
     const lettersEnd = text => {
@@ -655,6 +655,10 @@ class MeasuredForms(unittest.TestCase):
                     if look == "taxi":
                         for key in SAMPLES["ДлинаСтроки"][look][size]:
                             self.assertLessEqual(errors["ДлинаСтроки", size, key], 1)
+                        # Replacing Helvetica with Arial shifts these controls on macOS.
+                        if sys.platform == "darwin":
+                            for key in ("К1", "Д1", "К2", "Д2"):
+                                self.assertLessEqual(errors["ПорогПереноса", size, key], 1)
                     for key in ("С5", "С20", "С50", "Ч5"):
                         self.assertLessEqual(errors["КолонкиПоТипу", size, key], 1)
                 name = "ВысотаПоровну" if look == "taxi" else "ВысотаСвободно"

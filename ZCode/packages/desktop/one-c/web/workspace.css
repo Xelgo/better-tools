@@ -796,10 +796,10 @@ footer:has(.error) {
   --row-gap:9px;
   --column-gap:10px;
   --cell-padding:8px;
-  --text-font:13px/16px Arial,sans-serif;
-  --legend-font:16px/20px Arial,sans-serif;
+  --text-font:13px/16px Helvetica,Arial,sans-serif;
+  --legend-font:16px/20px Helvetica,Arial,sans-serif;
   gap:var(--row-gap);
-  font:13px/17px Arial,sans-serif;
+  font:13px/17px Helvetica,Arial,sans-serif;
   --label:84px;
   --label-gap:3px;
   --chooser-width:21px;
