@@ -44,9 +44,8 @@ window.syntaxHelp = (() => {
     const hits = data.names.get(word.toLowerCase());
     if (!hits?.length) return;
     const type = owner?.toLowerCase();
-    const match = type && hits.find(n => ancestors(n).some(p => p.keys.includes(type)));
-    if (type && !match) return;
-    return { version, text: match ? owner + "." + word : word, kind };
+    if (type && !hits.some(n => syntaxHelpIndex.hasOwner(data, n, type))) return;
+    return { version, text: type ? owner + "." + word : word, kind };
   }
 
   function button(title, handler) {

@@ -7,6 +7,39 @@ from check_forms import expect, name, project, reader, sync_playwright
 from platform1c import installed
 
 
+def check_global_properties(page):
+    # Derive the expected types from article links independently of the contents index.
+    checked = page.evaluate("""async () => {
+      const version = projects.versions[0];
+      const index = syntaxHelpIndex.build(await projects.post({version}, "syntax-help"));
+      const checked = {};
+      for (const prop of index.items) {
+        if (prop.page !== "global" || prop.parent?.title !== "Свойства") continue;
+        const {html} = await projects.post({version, page:prop.id}, "syntax-help");
+        const declaration = html.split("Тип:")[1]?.split("<br")[0] || "";
+        const links = new DOMParser().parseFromString(declaration, "text/html").querySelectorAll("a[data-page]");
+        for (const link of links) {
+          const type = index.items[Number(link.dataset.page)];
+          if (type.page !== "type") continue;
+          for (const group of type.children) {
+            if (!["Свойства", "Методы"].includes(group.title)) continue;
+            for (const member of group.children) {
+              for (const key of prop.keys) {
+                const help = await syntaxHelp.definition(member.title, key, "");
+                if (!help || !syntaxHelpIndex.hasOwner(index, member, key))
+                  throw Error(prop.title + " / " + type.title + "." + member.title);
+              }
+              checked[prop.title] = (checked[prop.title] || 0) + 1;
+            }
+          }
+        }
+      }
+      return checked;
+    }""")
+    assert {"ФоновыеЗадания", "Метаданные", "ПользователиИнформационнойБазы"} <= checked.keys(), checked
+    print("OK global properties", len(checked), "members", sum(checked.values()))
+
+
 def check(page, root):
     fixtures = project(root)
     variable = name()
@@ -28,6 +61,7 @@ def check(page, root):
         page.evaluate("async p=>show(await resolveFileNode(p),'bsl')",
                       f"Documents/{fixtures['doc']}/Ext/ObjectModule.bsl")
         page.evaluate("code=>{editor.setValue(code);editor.focus();jumpLine(1)}", code)
+        check_global_properties(page)
         dialog = page.locator("#syntaxDialog")
         query = page.locator("#syntaxQuery")
         article = page.locator("#syntaxArticle")

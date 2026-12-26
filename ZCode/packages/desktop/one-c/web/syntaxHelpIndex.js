@@ -2,7 +2,8 @@
 globalThis.syntaxHelpIndex = (() => {
   function build({ rows, version }) {
     const items = [], roots = [], names = new Map(), types = new Map();
-    for (const [parentId, title, english, page] of rows) {
+    const propertyTypes = new Map();
+    for (const [parentId, title, english, page, typeIds] of rows) {
       const parent = items[parentId];
       // Concrete metadata types share one help page, e.g. DocumentObject.<Document name>.
       const keys = [...new Set([title, english].filter(Boolean).map(s => s.toLowerCase())
@@ -13,11 +14,12 @@ globalThis.syntaxHelpIndex = (() => {
       items.push(node);
       for (const key of keys) {
         if (page === "type") types.set(key, node);
+        if (typeIds) propertyTypes.set(key, typeIds);
         if (!names.has(key)) names.set(key, []);
         names.get(key).push(node);
       }
     }
-    return { items, roots, names, types, version };
+    return { items, roots, names, types, propertyTypes, version };
   }
 
   function ancestors(node) {
@@ -26,15 +28,20 @@ globalThis.syntaxHelpIndex = (() => {
     return list;
   }
 
+  function hasOwner(index, node, key) {
+    const ids = index.propertyTypes.get(key);
+    return ancestors(node).some(p => ids ? ids.includes(p.id) : p.keys.includes(key));
+  }
+
   // Exact names come first in hits. A dotted query also names the owners of the topic.
-  function find({ items }, text, root = "") {
+  function find(index, text, root = "") {
     const parts = text.trim().toLowerCase().replace(/\.<[^<>]*>/g, "").split(".").map(s => s.trim());
     const term = parts.pop();
     const exact = [], prefix = [], other = [];
-    for (const n of items) {
+    for (const n of index.items) {
       if (root && n.root !== Number(root)) continue;
       if (!n.keys.some(k => k.includes(term))) continue;
-      if (parts.length && !parts.every(s => ancestors(n).some(p => p.keys.includes(s)))) continue;
+      if (parts.length && !parts.every(s => hasOwner(index, n, s))) continue;
       if (n.keys.includes(term)) exact.push(n);
       else if (n.keys.some(k => k.startsWith(term))) prefix.push(n);
       else other.push(n);
@@ -46,5 +53,5 @@ globalThis.syntaxHelpIndex = (() => {
   const installed = (versions, requested) =>
     versions.find(v => !requested || v === requested || v.startsWith(requested + "."));
 
-  return { build, ancestors, find, installed };
+  return { build, ancestors, hasOwner, find, installed };
 })();

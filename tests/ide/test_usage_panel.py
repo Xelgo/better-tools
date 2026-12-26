@@ -85,6 +85,43 @@ class UsagePanel(Browser):
             page.keyboard.press("F12")
             page.wait_for_function("editor.getPosition().lineNumber === 13")
 
+    def test_global_property_definitions(self):
+        from types import SimpleNamespace
+        from test_mcp_reference import help_file
+        import syntax_help
+
+        cases = [("ФоновыеЗадания", "BackgroundJobs", "МенеджерФоновыхЗаданий", "Выполнить"),
+                 ("Метаданные", "Metadata", "ОбъектМетаданныхКонфигурация", "НайтиПоТипу"),
+                 ("ПользователиИнформационнойБазы", "InfoBaseUsers", "МенеджерПользователейИБ", "ТекущийПользователь")]
+        topics = [(0, "Глобальный контекст", "", "", None), (1, "Свойства", "", "", None)]
+        for prop, alias, owner, method in cases:
+            link = f'<a href="v8help://shcntx_ru/objects/{alias}.html">{owner}</a>'
+            topics.append((2, prop, alias, f"objects/Global context/properties/{alias}.html",
+                           f"<body>Тип: {link}.<br>Описание</body>"))
+            topics.append((0, owner, "", f"objects/{alias}.html", "<body>Тип</body>"))
+            topics.append((len(topics), "Методы", "", "", None))
+            topics.append((len(topics), method, "", f"objects/{alias}/methods/Test.html", f"<body>{owner}</body>"))
+        (self.folder / "shcntx_ru.hbk").write_bytes(help_file(topics))
+        platform = SimpleNamespace(version_folder=lambda version: self.folder)
+
+        def help_index(route):
+            route.fulfill(json=syntax_help.request(platform, route.request.post_data_json))
+
+        calls = [f"{prop}.{method}();" for prop, _, _, method in cases]
+        write(self.root, CALLER, "\n".join([*calls, "BackgroundJobs.Выполнить();", "Метаданные.Выполнить();",
+                                         "Процедура Тест(ФоновыеЗадания)", calls[0], "КонецПроцедуры"]))
+        with self.session(route=("**/api/syntax-help", help_index)) as page:
+            open_module(page, CALLER)
+            page.evaluate("projects.versions.unshift('8.5.1')")
+            for line, (_, _, owner, method) in enumerate([*cases, cases[0]], 1):
+                self.at(page, line, method)
+                page.keyboard.press("F12")
+                expect(page.locator("#syntaxArticle")).to_have_text(owner)
+                page.keyboard.press("Escape")
+            for line in (5, 7):
+                self.at(page, line, "Выполнить")
+                self.assertEqual(page.evaluate("bslContext.definition(editor.getModel(), editor.getPosition(), {})"), [])
+
     def test_row_column_and_unknown_member(self):
         form = f"{DOC}/Forms/{FORM}/Ext/Form/Module.bsl"
         write(self.root, form, """Процедура Проверить(Другое)
