@@ -8,7 +8,7 @@ from xml.etree import ElementTree as ET
 from storage import checked
 
 
-_FORM = re.compile(r"(?:(?:\w+/\w+/)+Forms|CommonForms)/\w+/Ext/Form\.xml")
+_FORM = re.compile(r"(?:(?:\w+/\w+/)+Forms|\w+/Forms|CommonForms)/\w+/Ext/Form\.xml")
 _IMAGE = re.compile(r"Picture\.(?:png|jpe?g|gif|bmp|ico|svg|tiff?|emf|wmf|zip)", re.I | re.ASCII)
 
 

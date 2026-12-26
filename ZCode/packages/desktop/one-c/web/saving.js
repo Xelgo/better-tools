@@ -20,6 +20,12 @@ async function saveTab(t, quiet = false) {
     return conflict;
   }
   const body = { path: t.path, revision: t.revision };
+  const renamed = t.structure?.formSteps?.some(step => step.renameItem);
+  if (renamed && (t.moduleTab?.dirty || t.moduleTab?.saving || t.moduleTab?.loading)) {
+    const reason = "Модуль изменился. Отмените переименование и сохраните модуль.";
+    status(reason, true);
+    return reason;
+  }
   if (t.pictureDraft) body.picture = t.pictureDraft;
   if (t.scheduleDraft) body.schedule = {revision: t.doc.schedule.revision, value: t.scheduleDraft};
   if (t.model) body.text = t.model.getValue();
@@ -80,6 +86,7 @@ async function saveTab(t, quiet = false) {
         if (moved) reveal();
       }
       mark(t);
+      if (renamed && t.moduleTab?.ready) await formBindings.syncModule(t);
       await refreshSourceTabs(t.path);
       if (body.schedule) await refreshSourceTabs(t.path.slice(0, -4) + "/Ext/Schedule.xml");
     }

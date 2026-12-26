@@ -1,3 +1,12 @@
+#wsDialog:has(#formItemUses) {
+  width: min(94vw, 660px);
+}
+#formItemUses span {
+  overflow-wrap: anywhere;
+}
+#formItemUses strong {
+  color: var(--accent);
+}
 #wsDialog:has(#formElementKinds) {
   width: min(94vw, 485px);
 }

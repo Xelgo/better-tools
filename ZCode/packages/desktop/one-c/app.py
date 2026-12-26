@@ -36,6 +36,7 @@ import managed_forms
 import form_commands
 import form_controls
 import form_elements
+import form_rename
 import extension_forms
 import extension_fields
 from extension_borrow import form_stamp
@@ -557,13 +558,18 @@ def save(dump, body, preview=False):
         result["stamp"] = metadata_stamp(dump, rel)
         return result
     added_name = method_lines = None
+    renames = []
     if rel.endswith('/Ext/Form.xml') and (preview or body.get('structure')):
         if "formFields" in body:
             raise ValueError("Сначала сохраните изменения формы")
         projected, added_name, available = form_elements.project(
-            dump, rel, raw, body.get("structure"), body.get('ownerDraft') if preview else None, data, mode)
+            dump, rel, raw, body.get("structure"), body.get('ownerDraft') if preview else None, data, mode, renames)
+        if renames:
+            module = form_rename.module_edits(dump, rel, renames, data, revision, preview)
         if preview:
             result = document(dump, rel, projected)
+            if renames and isinstance(module, dict):
+                result["renameReview"] = module
             result.update(revision=revision(raw), previewRevision=result["revision"],
                           formPaths=available, addedElement=added_name)
             return result
@@ -619,6 +625,12 @@ def save(dump, body, preview=False):
         result["children"] = dump.children(rel, updated)
     elif 'picture' in body:
         result['picture'] = pictures.publish(dump, rel, raw, updated, body['picture'], data, commit, Conflict, conflict)
+    elif renames:
+        with form_rename.pictures(dump.root, rel, renames):
+            form_commands.commit_pair(dump, rel, raw, updated, module, data, commit, conflict)
+        if "bindingInfo" in result and module[3] is not None:
+            result["bindingInfo"]["moduleRevision"] = revision(module[3])
+        result["stamp"] = metadata_stamp(dump, rel)
     else:
         commit(dump, rel, path, raw, updated, data, conflict)
         if "layout" in result:
