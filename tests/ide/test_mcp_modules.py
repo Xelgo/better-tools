@@ -258,6 +258,7 @@ class McpModules(McpArea):
         alone = self.folder / "Отдельное"
         write(alone, "Configuration.xml", descriptor("Configuration", "Отдельное", "", PURPOSE))
         self.attach("extension", alone)
+        write(self.folder / "База", "1Cv8.1CD", "")
         self.ws.change(dict(op="bind", revision=self.ws.state["revision"], owner="main",
                             base=dict(kind="file", folder=str(self.folder / "База"), name="Рабочая")))
         main, *others = self.call(("list_projects", {}))[0]["projects"]

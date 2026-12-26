@@ -2,6 +2,7 @@
 
 from contextlib import contextmanager
 from contextvars import ContextVar
+import errno
 from functools import wraps
 from hashlib import file_digest, sha256
 import shutil
@@ -222,9 +223,33 @@ def publish_copy(source, target, validate=None):
         shutil.copyfile(source, stage)
         if validate:
             validate(stage)
+        else:
+            shutil.copymode(source, stage)
         os.link(stage, target)
     finally:
         stage.unlink(missing_ok=True)
+
+
+def publish_base(source, target):
+    try:
+        publish_new(source, target)
+        return
+    except OSError as exc:
+        if exc.errno not in (errno.EPERM, errno.EACCES, errno.ENOTSUP, errno.ENOSYS, errno.EXDEV, errno.EINVAL):
+            raise
+    # Some volumes do not support hard links. Never open an existing base for writing.
+    with source.open("rb") as data:
+        created = None
+        try:
+            with target.open("xb") as out:
+                created = os.fstat(out.fileno())
+                if hasattr(os, "fchmod"):
+                    os.fchmod(out.fileno(), stat.S_IMODE(source.stat().st_mode))
+                shutil.copyfileobj(data, out)
+        except OSError:
+            if created and target.exists() and os.path.samestat(created, target.lstat()):
+                target.unlink()
+            raise
 
 
 def replace_file(source, target):

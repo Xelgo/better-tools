@@ -444,6 +444,7 @@
   overflow-wrap: anywhere;
 }
 #wsMenu,
+#wsMissingBase,
 #wsOwnerDialog,
 #wsDialog {
   background: var(--bg);
@@ -473,16 +474,28 @@
   border-bottom: 1px solid var(--line);
   margin: 4px;
 }
+#wsMissingBase,
 #wsOwnerDialog,
 #wsDialog {
   width: min(94vw, 535px);
   max-height: 92vh;
   padding: 0;
 }
+#wsMissingBase::backdrop,
 #wsOwnerDialog::backdrop,
 #wsDialog::backdrop {
   background: #081e3544;
 }
+#wsMissingBase p {
+  margin: var(--ui-inset);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+}
+#wsMissingBase .wsFoot {
+  flex-wrap: wrap;
+}
+#wsMissingBase .wsBar,
 #wsDialog .wsBar {
   padding: var(--ui-inset);
 }
@@ -536,6 +549,7 @@
   border: 1px solid var(--line);
   color: var(--fg);
 }
+#wsMissingBase .wsFoot button:first-child,
 #wsOwnerDialog .wsFoot button:first-child,
 #wsApply {
   background: #1768b7;
