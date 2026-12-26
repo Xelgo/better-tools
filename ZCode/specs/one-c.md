@@ -1771,7 +1771,7 @@ New characteristic charts expose the existing value type selector and a hierarch
 
 ## Role rights in Designer exports
 
-Open a role in a searchable rights matrix. Keep the descriptor available as properties. Provide type, explicit assignments and pending changes filters. Show applicable rights, dependencies, explicit child overrides, role flags and existing record access conditions and templates. Make inherited or absent entries distinct from explicit denials. Never present this as a calculation of effective access. From another object's Rights page allow opening a role on that object.
+Open a role in a searchable rights matrix. Keep the descriptor available as properties. Provide type, explicit assignments and pending changes filters. Show applicable rights, dependencies, explicit child overrides, role flags and existing record access conditions and templates. Make inherited or absent entries distinct from explicit denials. Never present this as a calculation of effective access. From another object's Rights page allow opening a role on that object. Check role files for the object name before parsing XML. Release the workspace lock between reads.
 
 Draft, undo and redo belong to one scoped Rights.xml tab. Loading and cancelling never write. On explicit save the local reader validates role ownership, support, scope, file revision and allowed edits, preserving unrelated XML including RLS. Create a missing file only at first save. Test locked and absent files, overlapping project names, conflicts, permissions, filters, RLS and a disposable platform import.
 

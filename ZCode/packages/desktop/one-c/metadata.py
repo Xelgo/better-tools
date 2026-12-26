@@ -2,6 +2,7 @@
 from pathlib import Path
 import xml.etree.ElementTree as ET
 from collections import defaultdict
+from contextlib import nullcontext
 import re
 import csv
 import hashlib
@@ -664,7 +665,7 @@ class Dump:
                              synonym=localized(props, "Synonym"), dataType=type_summary(props)))
         return rows
 
-    def relations(self, rel, kind):
+    def relations(self, rel, kind, writer=nullcontext()):
         """Read explicit memberships, never compute effective role permissions."""
         sources = {
             'DocumentJournal': ('', 'DocumentJournal/Properties/RegisteredDocuments/Item'),
@@ -675,20 +676,32 @@ class Dump:
         }
         if kind not in sources:
             raise ValueError('Неизвестный вид связи')
-        source=xml(self.path(rel))[0]
+        with writer:
+            source=xml(self.path(rel))[0]
+            cfg=xml(self.path('Configuration.xml'))
         name=source.findtext('Properties/Name')
         if not name or source.tag not in LABELS:
             raise ValueError('Нет имени объекта')
-        key=f'{source.tag}.{name}'.casefold()
+        address=f'{source.tag}.{name}'
+        key=address.casefold()
+        needle=address.encode()
         suffix,query=sources[kind]
         result=[]
         missing=0
-        cfg=xml(self.path('Configuration.xml'))
         for member in cfg.findall('Configuration/ChildObjects/'+kind):
             label=(member.text or '').strip()
             path=object_path(kind,label)
             try:
-                root=xml(self.path(path[:-4]+suffix if suffix else path))
+                if kind == 'Role':
+                    with writer:
+                        raw = self.path(path[:-4]+suffix).read_bytes()
+                    if needle not in raw:
+                        names = re.findall(rb'<(?:\w+:)?name\b[^>]*>([^<.]+\.[^<]+)', raw)
+                        if not any(value.decode().strip().casefold() == key for value in names):
+                            continue
+                    root = xml(raw)
+                else:
+                    root=xml(self.path(path[:-4]+suffix if suffix else path))
             except FileNotFoundError:
                 missing+=1
                 continue
