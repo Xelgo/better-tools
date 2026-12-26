@@ -1,5 +1,5 @@
 // Projects and modules for MCP. It stays free of the SDK, so tests run it with Node.js alone.
-import { findProject } from "./mcpCheck.mjs";
+import { findProject, findProjectByName } from "./mcpCheck.mjs";
 
 /** The main configuration. With projectName it also checks that the caller means this project. */
 export async function mainProject(api, projectName) {
@@ -126,6 +126,29 @@ export async function listProjects(api) {
             updates: app.updates.map(label),
           })),
       })),
+  };
+}
+
+export async function createExternalMember(api, { projectName, kind, name }) {
+  const { projects, revision } = await api("workspace");
+  const folder = findProjectByName(projects, projectName, true);
+  if (folder.kind !== "externalFolder")
+    throw Error("Укажите в projectName общую папку внешних объектов из list_projects (kind=externalFolder).");
+  // 从同一个工作区快照读取目标和版本，交给 IDE 已有的创建操作。
+  const { projects: updated } = await api("workspace", "Configuration.xml", {
+    op: "newExternalMember",
+    revision,
+    id: folder.id,
+    kind,
+    name,
+  });
+  const member = updated.find((p) => p.externalFolder === folder.id && p.label === name);
+  return {
+    projectId: member.id,
+    projectName: member.label,
+    configuration: updated.find((p) => p.id === member.owner)?.label ?? null,
+    path: `${member.label}/${member.entry}`,
+    modulePath: `${member.label}/Ext/ObjectModule.bsl`,
   };
 }
 

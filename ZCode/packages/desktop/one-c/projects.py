@@ -749,11 +749,15 @@ class Workspace:
             self.attach_external_member(projects, group, path, item)
         return group
 
-    def attach_external_member(self, projects, group, path, item, original=None):
-        name = path.stem.casefold()
-        if any(p.get("externalFolder") == group["id"] and Path(p["path"]).stem.casefold() == name
+    @staticmethod
+    def check_external_member_name(projects, group, name):
+        key = name.casefold()
+        if any(p.get("externalFolder") == group["id"] and Path(p["path"]).stem.casefold() == key
                for p in projects):
-            raise ValueError(f"Объект «{path.stem}» уже подключён в этой папке")
+            raise ValueError(f"Объект «{name}» уже подключён в этой папке")
+
+    def attach_external_member(self, projects, group, path, item, original=None):
+        self.check_external_member_name(projects, group, path.stem)
         member = self.attach(projects, path, "external")
         member.update(label=label(item["name"]), owner=group["owner"], version=group["version"],
                       externalFolder=group["id"], sourceUuid=item["uuid"])
@@ -773,7 +777,10 @@ class Workspace:
         if body["op"] == "newExternalMember":
             if body["kind"] not in EXTERNAL:
                 raise ValueError("Выберите обработку или отчёт")
-            target = external_destination(root, validate_name(body["name"]))
+            name = validate_name(body["name"])
+            target = external_destination(root, name)
+            # 已登记的目录可能暂时不可用，必须在发布 XML 之前拒绝重复名称。
+            self.check_external_member_name(projects, group, name)
             item = new_project(self.platform, dict(body, version=version, synonym="", comment=""), target,
                                external_member=True)
             file = target / (target.name + ".xml")
