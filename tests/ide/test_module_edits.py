@@ -6,11 +6,14 @@ from module_methods import edit
 
 
 def insertions():
-    """@ marks the new method's line. No marker means automatic insertion must fail."""
+    """@ marks insertion, ^ the generic MCP position when the editor prefers an event region."""
     a = "Процедура А()\nКонецПроцедуры"
     b = "Процедура Б()\nКонецПроцедуры"
     server, client, end = "#Если Сервер Тогда", "#Если Клиент Тогда", "#КонецЕсли"
     other = "#ИначеЕсли Клиент Тогда"
+    events = "#Область ОбработчикиСобытий"
+    close = "#КонецОбласти"
+    fallback = f"#Иначе\nВызватьИсключение 1;\n{end}"
     for marked in (
         "@",
         "// Модуль\n@",
@@ -49,13 +52,29 @@ def insertions():
         f"{a}\n@\n// КонецПроцедуры\nХ = \"#Если\";",
         f"{client}\n#Область ОбработчикиСобытий\n{b}\n#КонецОбласти\n{end}\n@\nХ = 1;",
         "#Область ОбработчикиСобытий\nПерем Х;\n@\nХ = 1;\n#КонецОбласти",
+        f"{server}\nПерем Х;\n{events}\n@\n{a}\n{close}\n#Область Служебные\n{b}\n^\n{close}\n{fallback}",
+        f"#If Server Then\n#Region EventHandlers\n@\n{a}\n#EndRegion\n{b}\n^\n#EndIf",
+        f"{events}Формы\n@\n&НаКлиенте\nПроцедура А()\n{client}\nХ = 1;\n{end}\nКонецПроцедуры\n{close}\n{b}\n^",
+        f"{events}\n@\n{close}\n{a}\n{client}\n{b}\n{end}\n^",
+        f"{server}\n{server}\n{events}\n@\n{a}\n{close}\n{end}\n^\n{fallback}",
+        f"{a}\n{client}\n{events}\n{b}\n{close}\n{end}\n@",
+        f"{server}\n{events}\n{a}\n{close}\n#Иначе\n{b}\n{end}\n@",
+        f"{server}\n{a}\n@\n#Иначе\n{events}\n{close}\nВызватьИсключение 1;\n{end}",
+        f"{server}\n{events}\n{a}\n{close}\n{end}\n{events}Формы\n@\n{b}\n^\n{close}",
+        f"{server}\n{events}\n{close}\nПерем Х;\n{a}\n@\n{end}",
+        f"{server}\n{events}\n@\n{close}\n^\n{end}",
+        f"{server}\n{events}\n@\n{close}\n^\n{fallback}",
+        f"{server}\n#Область Служебные\n{close}\n@\n{end}",
+        f"{server}\n@\n{end}",
+        f"{server}\n@\n#Иначе\n{end}",
+        f"{server}\nПерем Х;\n@\n{end}",
+        f"{server}\n{end}\n{client}\n{end}\n@",
         f"{server}\nПерем Х; Х = 1;\n{end}",
         f"{a}\nПерем Х;\nХ = 1;",
         f"{client}\n#Область ОбработчикиСобытий\n{a}\n#КонецОбласти",
         f"{a}\n{client}\n{b}\nХ = 1;\n{end}",
         f"{server}\n{a}\n#Иначе\n{b}\nХ = 1;\n{end}",
         f"{client}\nХ = 1;\n#Иначе\nПерем Х;\n{end}",
-        f"{server}\nПерем Х;\n{end}",
         f"{server}\n{a}",
         f"{client}\nПерем Х;\nХ = 1;",
         f"{client}\n#Область Р\n{a}\n{end}\n#КонецОбласти",
@@ -63,9 +82,10 @@ def insertions():
     ):
         eol = "\r\n" if "\r\n" in marked else "\n"
         lines = marked.split(eol)
-        if "@" in lines:
-            lines.remove("@")
-        yield eol.join(lines), marked.replace("\r\n", "\n") if "@" in marked else None
+        text = eol.join(line for line in lines if line not in ("@", "^"))
+        editor = "\n".join(line for line in lines if line != "^") if "@" in lines else None
+        mcp = "\n".join("@" if line == "^" else line for line in lines if line != "@") if "^" in lines else editor
+        yield text, editor, mcp
 
 
 class ModuleEdits(Browser):
@@ -80,7 +100,7 @@ class ModuleEdits(Browser):
 
         with self.session() as page:
             open_module(page)
-            for text, expected in insertions():
+            for text, expected, generic in insertions():
                 with self.subTest(text=text):
                     js = page.evaluate(r"""([text, method]) => {
                         editor.setValue(text);
@@ -96,7 +116,7 @@ class ModuleEdits(Browser):
                         py = edit(text.encode(), dict(action="add", name="Новая", source=method))[0].decode()
                     except ValueError:
                         py = None
-                    self.assertEqual((place(js), place(py)), (expected, expected))
+                    self.assertEqual((place(js), place(py)), (expected, generic))
 
     def test_form_handler_refuses_to_append_after_initialization(self):
         text = "Процедура А()\nКонецПроцедуры\n#Если Клиент Тогда\nПроцедура Б()\nКонецПроцедуры\nХ = 1;\n#КонецЕсли"

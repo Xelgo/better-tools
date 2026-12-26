@@ -258,14 +258,17 @@ def insertion(module, after, region):
                 pos = close.end
                 break
     else:
-        if not module.body and any(DIRECTIVES.get(w.casefold(), ("",))[0] == "if" for w in
-               (re.match(r"#\s*(\w*)", text[t.start:t.end])[1] for t in module.tokens if t.word == "#")):
-            raise ValueError("В модуле без методов есть #Если. Укажите место через region.")
         before = text
         if module.body:
             # Stay inside a branch or region that also declares variables.
             outer = next((b.start for b in module.body.blocks if b.start >= module.variables), module.body.start)
             before = text[:comment_start(text, line_start(text, outer))]
+        elif module.tokens and all(t.blocks for t in module.tokens[:-1]):
+            # Only the final #EndIf leaves a guard around the entire template.
+            blocks = module.tokens[0].blocks
+            if blocks and blocks[0].kind == "if":
+                stop = blocks[0].stop
+                before = text[:stop if stop >= module.variables else module.tokens[-1].start]
         before = before.rstrip()
         pos = line_end(text, len(before)) if before else 0
     if pos < module.variables or module.body and pos > module.body.start:
