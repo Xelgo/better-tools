@@ -181,6 +181,7 @@ def exercise(browser, base, linked):
         expect(page.locator("[data-picked]")).to_have_count(3)
         page.locator("#indexList button").first.dblclick()
         page.fill("#indexList input", name())
+        assert not page.evaluate('window.dispatchEvent(new Event("beforeunload", {cancelable: true}))')
         key("Enter")
         index_path = ext / "AdditionalIndexes.xml"
         changed = index_path.read_bytes() + b"\n"
@@ -188,6 +189,8 @@ def exercise(browser, base, linked):
         page.click("#wsApply")
         expect(page.locator("#wsError")).to_contain_text("изменилось на диске")
         assert index_path.read_bytes() == changed
+        key("Escape")
+        expect(page.locator("#wsError")).to_contain_text("ещё раз Esc")
         key("Escape")
         dialog("treeHelp")
         page.fill("#helpSource", "<html><body>Проверка</body></html>")
@@ -199,6 +202,8 @@ def exercise(browser, base, linked):
         key("Escape")
         dialog("treeCharacteristics")
         page.click("#characteristicAdd")
+        key("Escape")
+        expect(page.locator("#wsError")).to_contain_text("ещё раз Esc")
         for selector in ["types", "values"]:
             page.fill(f'[data-source="{selector}"]', "Catalog." + catalog)
             page.locator(f'[data-source="{selector}"]').blur()
@@ -207,7 +212,14 @@ def exercise(browser, base, linked):
         accept()
         dialog("treeCharacteristics")
         expect(page.locator('[data-field="ValueField"]')).to_have_value(f"Catalog.{catalog}.StandardAttribute.Description")
+        source = page.locator('[data-source="types"]')
+        saved = source.input_value()
+        source.fill(name())
         key("Escape")
+        expect(page.locator("#wsError")).to_contain_text("ещё раз Esc")
+        source.fill(saved)
+        key("Escape")
+        expect(page.locator("#wsDialog")).to_be_hidden()
         assert not errors, errors
         assert not (root / ".build").exists()
         if linked:

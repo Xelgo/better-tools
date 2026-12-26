@@ -88,40 +88,27 @@ window.treeOperations = (() => {
       () => reorder(n, owner, peers, 0, Number($("treeDirection").value)));
   }
   async function copy(n, owner) {
-    const t = n.top ? null : await card(n, owner);
-    const project = projects.forPath(owner.path);
-    const path = project.cfg.path;
-    const original = t?.doc;
-    const [cfg, source] = n.top ? await Promise.all([api("metadata", path), api("document", n.path)]) : [];
+    const t = await card(n, owner);
+    const original = t.doc;
     const used = new Set(peersOf(n).map(c=>normalized(c.label)));
     const prefix = n.label.slice(0, 70);
     let i = 1;
     while (used.has(normalized(prefix + i))) i++;
     projects.modal("Скопировать · " + n.label,
       '<label>Имя копии<input id="treeCopyName" required maxlength="80" value="' + esc(prefix + i) + '"></label>' +
-      (n.top ? "<p>Копия будет записана в выгрузку вместе с вложенными файлами.</p>" :
-        "<p>Копия останется в черновике до сохранения объекта.</p>"), "Скопировать", async () => {
+      "<p>Копия останется в черновике до сохранения объекта.</p>", "Скопировать", async () => {
         const name = $("treeCopyName").value.trim();
-        if (n.top) {
-          if (configuration !== project.cfg || tabs.some(tab => busy(tab) &&
-              (tab.path === path || tab.path === n.path || tab.path.startsWith(n.path.slice(0,-4) + "/"))))
-            throw Error("Сначала сохраните правки объекта и конфигурации.");
-          const result = await metadataTools.post("create", {path, revision:cfg.revision, kind:n.kind, name,
-            copyFrom:n.label, sourceRevision:source.revision});
-          await metadataTools.created(result);
-        } else {
-          if (active !== t || original !== t.doc || t.saving || t.previewing) throw Error("Вкладка изменилась.");
-          const node = t.byId.get(n.ref);
-          const inside = id => id.startsWith(node.id + ".");
-          if (Object.keys(t.changes).some(inside) || Object.keys(t.orders).some(inside) ||
-              t.removed.some(inside) || Object.keys(t.structure?.types || {}).some(id => id === node.id || inside(id)))
-            throw Error("Сначала сохраните изменения копируемого элемента.");
-          try {
-            t.previewing = metadataTools.duplicate(t, {name, kind:n.kind, parent:node.parent,
-              copyFrom:n.label, token:crypto.randomUUID()});
-            await t.previewing;
-          } finally { t.previewing = null; }
-        }
+        if (active !== t || original !== t.doc || t.saving || t.previewing) throw Error("Вкладка изменилась.");
+        const node = t.byId.get(n.ref);
+        const inside = id => id.startsWith(node.id + ".");
+        if (Object.keys(t.changes).some(inside) || Object.keys(t.orders).some(inside) ||
+            t.removed.some(inside) || Object.keys(t.structure?.types || {}).some(id => id === node.id || inside(id)))
+          throw Error("Сначала сохраните изменения копируемого элемента.");
+        try {
+          t.previewing = metadataTools.duplicate(t, {name, kind:n.kind, parent:node.parent,
+            copyFrom:n.label, token:crypto.randomUUID()});
+          await t.previewing;
+        } finally { t.previewing = null; }
       });
     $("treeCopyName").select();
   }

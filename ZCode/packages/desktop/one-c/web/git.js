@@ -1,9 +1,83 @@
-// Refresh only the visible rows. Opening a branch or scrolling never starts Git.
+// Opening a branch, filtering or scrolling never starts Git.
 window.gitTree = (() => {
   const colors = { light: "#884000", dark: "#ffbf73" };
   let settings = JSON.parse(document.documentElement.dataset.gitColors || "{}");
   const pending = new Set();
   let running = false, nextPoll = 0;
+  const button = $("changedOnly");
+  let folded = new WeakSet();
+
+  function unfold() {
+    folded = new WeakSet();
+  }
+
+  function initFilter(enabled, save) {
+    button.ariaPressed = String(!!enabled);
+    button.onclick = () => {
+      button.ariaPressed = String(!gitTree.changedOnly);
+      unfold();
+      paint();
+      save();
+    };
+  }
+
+  function filtering() {
+    button.hidden = !projects.nodes.some(n => n.project.gitRoot);
+    return !button.hidden && gitTree.changedOnly;
+  }
+
+  // A descriptor alone needs no branch request. A mark below it names a child
+  // group or a file under Ext. Object and manager modules use the owner's row.
+  function branches(marks) {
+    const paths = new Set();
+    for (const key of marks) {
+      if (/\/Ext\/(Object|Manager)Module\.bsl$/.test(key)) continue;
+      const ext = key.indexOf("/Ext/");
+      const end = ext < 0 ? key.lastIndexOf("/") : ext;
+      if (end > 0) paths.add(key.slice(0, end) + ".xml");
+    }
+    return paths;
+  }
+
+  function needsBranch(n) {
+    if (n.children || !n.path?.endsWith(".xml") || n.kind === "CommonModule") return false;
+    const { git, project } = pathOf(n)[0];
+    const paths = git.branches ??= branches(git.marks);
+    return paths.has(n.path.slice(project.prefix.length));
+  }
+
+  async function loadBranches(first, last) {
+    const progress = $("branchLoading");
+    if (!progress.hidden || button.hidden || !tree.clientHeight) return;
+    // Recheck the viewport after each batch. New rows can push other objects off screen.
+    const batch = [];
+    const visible = rows.slice(first, last);
+    if (first && last >= rows.length) visible.reverse();
+    for (const { n, open } of visible) {
+      if (open && needsBranch(n)) batch.push(n);
+      if (batch.length === 6) break;
+    }
+    if (!batch.length) return;
+    progress.hidden = false;
+    const results = await Promise.allSettled(batch.map(n => bslContext.expandMetadata(n)));
+    progress.hidden = true;
+    for (const [i, result] of results.entries()) {
+      if (result.status !== "rejected") continue;
+      folded.add(batch[i]);
+      status(result.reason.message, true);
+    }
+    if (filtering()) paint(true);
+  }
+
+  function empty() {
+    if (!filtering()) return "<p>Объекты не найдены</p>";
+    const repos = projects.nodes.filter(n => n.project.gitRoot);
+    let message = "Незакоммиченных изменений нет";
+    if (repos.some(n => n.git?.count)) message = "Объекты не найдены";
+    else if (repos.some(n => !n.git)) message = "Проверяем изменения Git…";
+    else if (repos.some(n => !n.git.branch)) message = "Не удалось получить изменения Git";
+    return '<p>' + message + '</p><button id="showAll">Показать всё</button>';
+  }
 
   function show() {
     for (const theme of ["light", "dark"])
@@ -13,8 +87,10 @@ window.gitTree = (() => {
   async function refresh(changes, manual) {
     const nodes = projects.nodes.filter(n => n.project.gitRoot);
     if (!nodes.length) return;
-    const poll = changes.polling && performance.now() >= nextPoll;
-    if (poll) nextPoll = performance.now() + 10000;
+    // Finish the scheduled poll even if the watcher has since started. It
+    // cannot report a write between the initial snapshot and its first watch.
+    const poll = (changes.polling || nextPoll > 0) && performance.now() >= nextPoll;
+    if (poll) nextPoll = changes.polling ? performance.now() + 10000 : 0;
     const affected = new Set(changes.roots);
     for (const path of changes.paths) affected.add(projects.forPath(path)?.workspaceId);
     for (const n of nodes) {
@@ -32,17 +108,26 @@ window.gitTree = (() => {
     running = true;
     try {
       const result = await projects.post({ roots: [...roots] }, "git-tree");
-      let updated = false;
+      let updated = false, failed = false;
       for (const n of nodes) {
         const root = n.project.gitRoot, item = result[n.workspaceId];
         if (item === undefined) {
           if (roots.has(root)) pending.add(root);
           continue;
         }
+        if (!item && n.git?.root === root && n.git.branch) {
+          n.git.stamp = changes.git?.[root];
+          if (!n.git.failed) failed = true;
+          n.git.failed = true;
+          continue;
+        }
         n.git = { root, stamp: changes.git?.[root], ...item, marks: new Set(item?.marks) };
+        n.firstGit?.resolve();
         updated = true;
       }
-      if (updated) renderTreeRows(true);
+      if (failed) status("Не удалось получить изменения Git. Показаны прежние метки.", true);
+      if (updated && filtering()) paint();
+      else if (updated) renderTreeRows(true);
     } catch {
       for (const root of roots) pending.add(root);
     } finally {
@@ -50,8 +135,7 @@ window.gitTree = (() => {
     }
   }
 
-  function changed(n) {
-    if (settings.off) return false;
+  function marked(n) {
     let project = n;
     while (project.parent) project = project.parent;
     const { git } = project;
@@ -69,7 +153,10 @@ window.gitTree = (() => {
 
   show();
   return {
-    colors, refresh, changed,
+    colors, refresh, initFilter, filtering, marked, needsBranch, loadBranches, empty, unfold,
+    changed: n => !settings.off && marked(n),
+    get changedOnly() { return button.ariaPressed === "true"; },
+    get folded() { return folded; },
     settings: () => ({ ...settings }),
     async save(next) {
       if (JSON.stringify(next) === JSON.stringify(settings)) return;

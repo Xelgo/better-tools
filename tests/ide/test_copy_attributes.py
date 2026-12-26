@@ -94,6 +94,13 @@ class Clipboard(unittest.TestCase):
         support(self.dump.root, DOC, 0)
         self.assertEqual(copy(self.dump, DOC, "Марка")[0]["kind"], "Attribute")
 
+    def test_long_exported_member(self):
+        name = "Свойство" * 11
+        path = self.dump.path(DOC)
+        path.write_bytes(path.read_bytes().replace("Марка".encode(), name.encode()))
+        request(self.dump, CAT, structure=dict(add=copy(self.dump, DOC, name)))
+        self.assertEqual(xml(self.dump.path(CAT)).findtext(".//Attribute/Properties/Name"), name)
+
     def test_section_and_columns(self):
         source = self.dump.path(DOC)
         before = source.read_bytes()

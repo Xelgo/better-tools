@@ -241,6 +241,7 @@ window.projects = (() => {
       ["Открыть свойства", "settings-2", () => show(n.cfg, "object"), !!n.error],
       ...(!window.objectCheck || p.kind === "external" ? [] : [[objectCheck.title, "list-checks", () => objectCheck.run(n.cfg), !!n.error]]),
       ["Создать объект…", "plus", () => $("createObject").click(), !!n.error || p.kind === "external"],
+      ...objectClipboard.actions(n),
       ...(p.gitRoot ? [
         ["Открыть в Гит", "git-compare", () => gitTools.select(p.id)],
         ["Групповая разработка", "git-compare", async () => {
@@ -257,9 +258,7 @@ window.projects = (() => {
           ["Сравнить с типовой…", "package-check", () => merge.choose(n, true), !!n.error || busy()],
         ] : []),
       ]),
-      ...(p.id === "main" && p.kind === "configuration" ? [
-        ...mainActions(n, data.versions, busy()),
-      ] : []),
+      ...(p.id === "main" && p.kind === "configuration" ? mainActions(n, data.versions, busy()) : []),
       null,
       ...(p.kind === "configuration" ? [] : [
         ["Настроить контекст…", "settings-2", () => contextSettings(p), !!n.error || busy()],
@@ -663,8 +662,7 @@ window.projects = (() => {
     }, listed);
   }
   async function run(app, command, params = {}) {
-    const result = await post({ op: "run", id: app.id, command, ...params });
-    progress(result);
+    return processes.run({ op: "run", id: app.id, command, ...params });
   }
   function launch(app, cmd = "launch") {
     run(app, cmd).catch((e) => {

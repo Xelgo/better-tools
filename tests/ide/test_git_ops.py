@@ -168,6 +168,262 @@ class Operations(Repository):
         with self.assertRaises(ValueError):
             self.action("revert")
 
+    def ignored_topic(self, *names):
+        git(self.repo, "switch", "-qc", "topic")
+        for name in names:
+            (self.root / name).write_bytes(b"topic")
+        other = self.commit("Файлы в ветке")
+        git(self.repo, "switch", "-q", "main")
+        (self.repo / ".git/info/exclude").write_text("\n".join(names) + "\n")
+        for name in names:
+            (self.root / name).write_bytes(b"keep")
+        return other
+
+    def panel_switch(self):
+        # The desktop worker is absent in CI. Run its switch command in the same project.
+        run = git_workspace.run
+
+        def switch(root, args, *data, **options):
+            if options.get("worker"):
+                run(root, ["switch", "--no-guess", "--", "topic"])
+                return "{}"
+            return run(root, args, *data, **options)
+
+        with patch.object(git_workspace, "run", switch):
+            self.call("switch", branch="topic")
+
+    def test_panel_switch_keeps_ignored_file(self):
+        self.ignored_topic("note.txt", "ConfigDumpInfo.xml")
+        with self.file.open("rb"), self.assertRaisesRegex(ValueError, "Git может заменить.*cf/note.txt") as error:
+            self.panel_switch()
+        self.assertNotIn("ConfigDumpInfo.xml", str(error.exception))
+        self.assertEqual(self.file.read_bytes(), b"keep")
+        self.assertEqual(git(self.repo, "branch", "--show-current"), "main")
+        git(self.repo, "switch", "topic")
+        self.assertEqual(self.file.read_bytes(), b"topic")
+
+    def check_diverged(self, op):
+        self.ignored_topic("note.txt")
+        write(self.root, "local.txt", "local")
+        head = self.commit("Своя правка")
+        with self.assertRaisesRegex(ValueError, "cf/note.txt"):
+            self.call(op, ref="topic")
+        self.assertEqual(self.file.read_bytes(), b"keep")
+        self.assertEqual(git(self.repo, "rev-parse", "HEAD"), head)
+        git(self.repo, op, "topic")
+        self.assertEqual(self.file.read_bytes(), b"topic")
+
+    def test_diverged_merge_keeps_ignored_file(self):
+        self.check_diverged("merge")
+
+    def test_diverged_rebase_keeps_ignored_file(self):
+        self.check_diverged("rebase")
+
+    def add_remote(self):
+        server = str(self.folder / "server")
+        git(self.repo, "clone", "--bare", "-q", ".", server)
+        git(self.repo, "remote", "add", "origin", server)
+
+    def test_pull_checks_fetched_files_before_fast_forward(self):
+        other = self.ignored_topic("note.txt")
+        self.add_remote()
+        git(self.repo, "fetch", "origin", "main")
+        with self.assertRaisesRegex(ValueError, "cf/note.txt"):
+            self.call("pull", remote="origin", branch="topic")
+        self.assertEqual(git(self.repo, "rev-parse", "FETCH_HEAD"), self.base)
+        self.assertEqual(git(self.repo, "rev-parse", "HEAD"), self.base)
+        self.assertEqual(git(self.repo, "for-each-ref", "refs/worktree"), "")
+        self.assertEqual(self.file.read_bytes(), b"keep")
+        git(self.repo, "pull", "--ff-only", "origin", "topic")
+        self.assertEqual(self.file.read_bytes(), b"topic")
+        self.assertEqual(git(self.repo, "rev-parse", "HEAD"), other)
+
+    def test_pull_uses_requested_branch_during_another_fetch(self):
+        git(self.repo, "switch", "-qc", "topic")
+        other = self.change("topic")
+        git(self.repo, "switch", "-q", "main")
+        self.add_remote()
+        run = git_workspace.run
+
+        def concurrent_fetch(root, args, **options):
+            result = run(root, args, **options)
+            if args[0] == "fetch":
+                git(self.repo, "fetch", "origin", "main")
+            return result
+
+        with patch.object(git_workspace, "run", concurrent_fetch):
+            self.call("pull", remote="origin", branch="topic")
+        self.assertEqual(git(self.repo, "rev-parse", "FETCH_HEAD"), self.base)
+        self.assertEqual(git(self.repo, "rev-parse", "HEAD"), other)
+        self.assertEqual(git(self.repo, "for-each-ref", "refs/worktree"), "")
+        self.assertEqual(self.file.read_text(), "topic\n")
+        git(self.repo, "switch", "-qc", "control", self.base)
+        git(self.repo, "pull", "--ff-only", "origin", "topic")
+        self.assertEqual(git(self.repo, "rev-parse", "HEAD"), other)
+
+    def untrack_note(self):
+        (self.repo / ".git/info/exclude").write_text("note.txt\n")
+        git(self.repo, "restore", "--source=" + self.base, "--staged", "--", "cf/note.txt")
+        self.file.write_bytes(b"keep")
+        return self.commit("Оставить файл только на диске")
+
+    def test_only_local_branch_stopped_tracking_file(self):
+        self.change("tracked")
+        git(self.repo, "branch", "old")
+        self.add_remote()
+        git(self.repo, "switch", "-qc", "topic")
+        write(self.root, "other.txt", "new")
+        other = self.commit("Другой файл")
+        git(self.repo, "switch", "-q", "main")
+        head = self.untrack_note()
+        for op in ("pull", "merge", "rebase"):
+            with self.subTest(op=op):
+                if op == "pull":
+                    git(self.repo, "pull", "--ff-only", "origin", "main")
+                    self.call(op, remote="origin", branch="main")
+                else:
+                    git(self.repo, op, "old")
+                    self.call(op, ref="old")
+                self.assertEqual(git(self.repo, "rev-parse", "HEAD"), head)
+                self.assertEqual(self.file.read_bytes(), b"keep")
+        git(self.repo, "switch", "-qc", "control")
+        git(self.repo, "merge", "--no-edit", "topic")
+        self.assertEqual(self.file.read_bytes(), b"keep")
+        git(self.repo, "switch", "-q", "main")
+        self.call("merge", ref="topic")
+        self.assertEqual(git(self.repo, "rev-parse", "HEAD^2"), other)
+        self.assertEqual(self.file.read_bytes(), b"keep")
+
+    def test_merge_when_both_branches_stopped_tracking_file(self):
+        self.change("tracked")
+        git(self.repo, "switch", "-qc", "topic")
+        write(self.root, "other.txt", "new")
+        self.untrack_note()
+        git(self.repo, "switch", "-q", "main")
+        self.untrack_note()
+        for op, args in (("merge", ("--no-edit",)), ("rebase", ())):
+            with self.subTest(op=op):
+                git(self.repo, "switch", "-qC", "control", "main")
+                git(self.repo, op, *args, "topic")
+                self.assertEqual(self.file.read_bytes(), b"keep")
+                git(self.repo, "switch", "-qC", "checked", "main")
+                self.call(op, ref="topic")
+                self.assertEqual(self.file.read_bytes(), b"keep")
+
+    def test_ignored_folder_with_its_own_repository(self):
+        git(self.repo, "switch", "-qc", "topic")
+        write(self.root, "build/x", "topic")
+        other = self.commit("Файл в папке")
+        git(self.repo, "switch", "-q", "main")
+        (self.repo / ".git/info/exclude").write_text("build/\n")
+        write(self.root, "build/x", "keep")
+        git(self.root / "build", "init", "-q")
+        git(self.repo, "config", "core.ignorecase", "false")
+        for op in ("merge", "rebase"):
+            with self.assertRaisesRegex(ValueError, "cf/build"):
+                self.call(op, ref="topic")
+        with self.assertRaisesRegex(ValueError, "cf/build"):
+            self.action("switch", other, "refs/heads/topic")
+        self.assertEqual((self.root / "build/x").read_text(encoding="utf-8-sig"), "keep")
+
+    def test_rebase_checks_file_only_in_intermediate_commit(self):
+        git(self.repo, "switch", "-qc", "topic")
+        write(self.root, "other.txt", "new")
+        self.commit("Новая база")
+        git(self.repo, "switch", "-q", "main")
+        self.change("tracked")
+        head = self.untrack_note()
+        git(self.repo, "switch", "-qc", "control")
+        git(self.repo, "rebase", "topic")
+        self.assertFalse(self.file.exists())
+        git(self.repo, "switch", "-q", "main")
+        self.file.write_bytes(b"keep")
+        with self.assertRaisesRegex(ValueError, "cf/note.txt"):
+            self.call("rebase", ref="topic")
+        self.assertEqual(self.file.read_bytes(), b"keep")
+        self.assertEqual(git(self.repo, "rev-parse", "HEAD"), head)
+
+    def test_tracked_project_settings_can_change(self):
+        settings = self.root / ".BetterTools" / "x.json"
+        settings.parent.mkdir()
+        settings.write_bytes(b"{}")
+        before = self.commit("Настройки")
+        git(self.repo, "switch", "-qc", "topic")
+        settings.write_bytes(b'{"new":true}')
+        after = self.commit("Новые настройки")
+        git(self.repo, "switch", "-q", "main")
+        self.add_remote()
+        for op in ("switch", "merge", "rebase", "pull"):
+            with self.subTest(op=op):
+                git(self.repo, "switch", "-qc", "control-" + op, before)
+                if op == "pull":
+                    git(self.repo, "pull", "--ff-only", "origin", "topic")
+                else:
+                    git(self.repo, op, "topic")
+                self.assertEqual(git(self.repo, "rev-parse", "HEAD"), after)
+                self.assertEqual(settings.read_bytes(), b'{"new":true}')
+                git(self.repo, "switch", "-qc", "check-" + op, before)
+                if op == "switch":
+                    self.panel_switch()
+                elif op == "pull":
+                    self.call(op, remote="origin", branch="topic")
+                else:
+                    self.call(op, ref="topic")
+                self.assertEqual(git(self.repo, "rev-parse", "HEAD"), after)
+                self.assertEqual(settings.read_bytes(), b'{"new":true}')
+                self.assertEqual(git(self.repo, "show", "main:cf/.BetterTools/x.json"), "{}")
+
+    def test_switch_back_to_submodule_keeps_local_files(self):
+        source = str(self.folder / "source")
+        git(self.repo, "clone", "-q", ".", source)
+        git(self.repo, "switch", "-qc", "topic")
+        git(self.repo, "submodule", "add", "-q", source, "lib")
+        other = self.commit("Подмодуль")
+        local = self.repo / "lib" / "local.txt"
+        local.write_bytes(b"keep")
+        git(self.repo, "switch", "-q", "main")
+        git(self.repo, "switch", "-q", "topic")
+        self.assertEqual(local.read_bytes(), b"keep")
+        git(self.repo, "switch", "-q", "main")
+        self.panel_switch()
+        self.assertEqual(git(self.repo, "rev-parse", "HEAD"), other)
+        self.assertEqual(local.read_bytes(), b"keep")
+
+    def test_switch_checks_ignored_file_in_place_of_directory(self):
+        git(self.repo, "switch", "-qc", "topic")
+        write(self.root, ".BetterTools/x", "topic")
+        self.commit("Каталог настроек")
+        git(self.repo, "switch", "-q", "main")
+        (self.repo / ".git/info/exclude").write_text(".BetterTools\n")
+        local = self.root / ".BetterTools"
+        local.write_bytes(b"keep")
+        with self.assertRaisesRegex(ValueError, r"cf/\.BetterTools"):
+            self.panel_switch()
+        self.assertEqual(local.read_bytes(), b"keep")
+        git(self.repo, "switch", "topic")
+        self.assertTrue((local / "x").is_file())
+        git(self.repo, "switch", "main")
+        local.mkdir()
+        (local / "x").write_bytes(b"keep")
+        with self.assertRaisesRegex(ValueError, r"cf/\.BetterTools/x"):
+            self.panel_switch()
+        self.assertEqual((local / "x").read_bytes(), b"keep")
+        git(self.repo, "switch", "topic")
+        self.assertEqual((local / "x").read_text(encoding="utf-8-sig"), "topic")
+
+    def test_switch_to_branch_tracking_dump_indexes(self):
+        names = ("ConfigDumpInfo.xml", "DumpFilesIndex.txt")
+        other = self.ignored_topic(*names)
+        self.workspace.runtime = self.root / ".metadata/BetterTools"
+        self.panel_switch()
+        self.assertEqual(git(self.repo, "rev-parse", "HEAD"), other)
+        git(self.repo, "switch", "-q", "main")
+        for name in names:
+            (self.root / name).write_bytes(b"keep")
+        self.action("switch", other, "refs/heads/topic")
+        for name in names:
+            self.assertEqual((self.root / name).read_bytes(), b"topic")
+
     def test_untracked_file_and_ignored_descendant(self):
         directory = self.root / "foo"
         write(directory, "a", "tracked")
@@ -297,7 +553,15 @@ class Operations(Repository):
         with self.assertRaises(ValueError):
             self.call("deleteBranch", branch="topic")
         git(self.repo, "cherry-pick", "--abort")
-        with self.assertRaisesRegex(ValueError, "git status"):
+        run = git_workspace.run
+
+        def concurrent_cleanup(root, args, **options):
+            result = run(root, args, **options)
+            if args[-1] == "CHERRY_PICK_HEAD":
+                self.workspace.git_pending.pop(self.repo)
+            return result
+
+        with patch.object(git_workspace, "run", concurrent_cleanup), self.assertRaisesRegex(ValueError, "git status"):
             self.finish("abortHistory", pending)
         self.action("tag", name="ready")
 
@@ -323,6 +587,30 @@ class Operations(Repository):
 
     def finish(self, op, result):
         self.call(op, pendingId=result["pending"]["id"])
+
+    def test_fetch_during_history_cleanup(self):
+        first = self.change("Один")
+        git(self.repo, "switch", "-qc", "topic")
+        other = self.change("Два")
+        git(self.repo, "switch", "-q", "main")
+        self.change("Три")
+        git(self.repo, "remote", "add", "origin", str(self.repo))
+        run = git_workspace.run
+
+        def during_cleanup(root, args, **options):
+            result = run(root, args, **options)
+            if args[-1] == "--continue":
+                self.call("fetch", remote="origin")
+                self.assertFalse(self.workspace.git_pending)
+            return result
+
+        for action, target in (("pick", other), ("revert", first)):
+            with self.subTest(action=action):
+                pending = self.action(action, target)["pending"]
+                write(self.root, "note.txt", action)
+                self.call("stage", paths=["note.txt"])
+                with patch.object(git_workspace, "run", during_cleanup):
+                    self.assertEqual(self.call("finishHistory", pendingId=pending["id"]), {})
 
     def test_conflict_abort_continue_and_error_recovery(self):
         first = self.change("Один")

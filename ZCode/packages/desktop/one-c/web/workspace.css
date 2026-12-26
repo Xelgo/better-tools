@@ -620,6 +620,7 @@ footer:has(.error) {
   white-space:nowrap;
 }
 #extensionFormStatus.outdated {color:var(--dirty)}
+#extensionFormStatus button {display:block; padding:3px 0; color:var(--accent); text-decoration:underline}
 #work:not(.withForm) :is(#changedFormOnly,#refreshExtensionForm,#extensionFormStatus),
 #work.onlyPreview #extensionFormStatus {display:none}
 .baseFormIcon {position:relative;display:inline-flex;flex:none}

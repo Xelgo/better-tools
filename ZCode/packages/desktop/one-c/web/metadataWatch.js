@@ -290,7 +290,7 @@ window.watchMetadata = () => {
     const changed = new Set(changes.paths);
     moduleSearch.sync(changes);
     const reset = (project) => changes.reset || changes.roots.includes(project.workspaceId);
-    const retry = tabs.some(t => t.pendingMetadata && !editing(t));
+    const retry = tabs.some(t => t.ready && t.pendingMetadata && !editing(t));
     if (!manual && !changes.polling && !changes.reset && !changes.roots.length && !changed.size && !retry) {
       token = changes.token;
       revision = changes.revision;
@@ -299,7 +299,8 @@ window.watchMetadata = () => {
     await window.thumbnails.refresh(changes, manual);
     // The answer to a request in progress may be older than the change.
     for (const t of tabs)
-      if (t.loading && (changed.has(t.path) || reset(projects.forPath(t.path) || {}))) t.pendingMetadata = true;
+      if (t.loading && (changed.has(t.path) || reset(projects.forPath(t.path) || {}) ||
+          (t.mode === "form" && (changed.size || changes.roots.length)))) t.pendingMetadata = true;
     const loaded = targets();
     const contextChanges = new Set(changes.roots);
     const affected = new Set();
@@ -310,7 +311,8 @@ window.watchMetadata = () => {
       if (!project) continue;
       const rel = path.slice(project.project.prefix.length);
       if (/\.(bsl|xml)$/i.test(rel)) contextChanges.add(project.workspaceId);
-      if (rel.endsWith(".xml") || rel.includes("/Ext/Form/Items/") || /^(CommonPictures|StyleItems|Styles)\//.test(rel))
+      if ((rel.endsWith(".xml") && !rel.endsWith("/Ext/Rights.xml") && !rel.endsWith("/Ext/Form.xml")) ||
+          rel.includes("/Ext/Form/Items/") || /^(CommonPictures|StyleItems|Styles)\//.test(rel))
         forms.add(project);
       if (rel.startsWith("Ext/") && project.project.kind === "configuration") affected.add(project.cfg.path);
       if (rel.endsWith("/Ext/Form.xml") || rel.endsWith("/Ext/Form/Module.bsl")) continue;
@@ -350,7 +352,8 @@ window.watchMetadata = () => {
         const base = form && project.project.kind === "extension" &&
           projects.nodes.find(p => p.workspaceId === project.project.owner);
         const dependency = form && (forms.has(project) || changed.has(path.slice(0, -4) + "/Module.bsl") ||
-          (base && (reset(base) || forms.has(base))));
+          (base && (reset(base) || forms.has(base) ||
+            changed.has(base.project.prefix + path.slice(project.project.prefix.length)))));
         const stamp = form ? n.doc.stamp : n.stamp;
         const contextRoot = n === project.cfg && project.project.kind === "extension";
         const availabilityChanged = contextRoot && stamps && (stamps[path] === null) !== !!project.offline;
