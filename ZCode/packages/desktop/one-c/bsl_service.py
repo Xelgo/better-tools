@@ -201,6 +201,8 @@ def search_code(dump, query, case_sensitive, limit, skip=(), *, panel=None, scop
             continue
         if panel:
             panel(checked=True)
+            if case_sensitive and needle not in source:
+                continue
         if core and not panel:
             lines = core.code_matches(source, normalize(source), needle, limit + 1 - len(matches))
         else:

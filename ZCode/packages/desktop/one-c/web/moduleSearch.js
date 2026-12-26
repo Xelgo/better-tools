@@ -28,7 +28,7 @@ window.moduleSearch = (() => {
     let targets = projects.nodes.filter(p => p.cfg && !p.error);
     let folder = "", opened;
     if (area === "open") {
-      opened = tabs.filter(t => t.mode === "bsl").map(t => t.path);
+      opened = tabs.map(t => t.mode === "bsl" ? t.path : t.n.deferred?.module).filter(Boolean);
       if (!opened.length) throw Error("Откройте модуль");
       targets = targets.filter(p => opened.some(path => projects.forPath(path) === p));
     } else if (area !== "all") {
