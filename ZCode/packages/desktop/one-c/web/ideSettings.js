@@ -251,7 +251,8 @@ window.ideSettings = (() => {
     $("find").title = tr("Найти ({key})", { key: commandKey("Ctrl+F") });
     if (mac) $("preSearch").nextElementSibling.textContent = "⌘F";
     treeSearch.showShortcut();
-    $("formatApplyKey").textContent = commandKey("Ctrl+Enter");
+    $("formatApplyHint").textContent = tr("{key} применяет строку в черновике. Esc закрывает окно без изменений.",
+      { key: commandKey("Ctrl+Enter") });
     $("formatApply").title = tr("Применить ({key})", { key: commandKey("Ctrl+Enter") });
     $("queryRevert").title = tr("Отменить последнее изменение текста ({key})", { key: commandKey("Ctrl+Z") });
     const keys = { save: hint("save") };
@@ -470,7 +471,7 @@ window.ideSettings = (() => {
         keys[id] = key;
         finish();
         for (const other of host.querySelectorAll('[data-binding][aria-pressed="false"]'))
-          other.textContent = hint(other.dataset.binding, keys) || "Назначить";
+          other.textContent = hint(other.dataset.binding, keys) || tr("Назначить");
       }
       reset.onclick = () => assign(defaults[id]);
     }

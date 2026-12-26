@@ -60,9 +60,9 @@ window.bslContext = (() => {
     $("bslTitle").textContent = engineName + " " + (info.release || "");
     $("bslReason").textContent = info.reason || "Не удалось связаться с сервером BSL.";
     const [before, after] = tr("Для ручной установки скачайте файл {file} со страницы выпуска.").split("{file}");
-    const fileName = document.createElement("strong");
+    const fileName = $("bslAsset");
     fileName.textContent = info.asset || "";
-    $("bslAsset").replaceChildren(before, fileName, after);
+    fileName.parentElement.replaceChildren(before, fileName, after);
     const link = $("bslRelease");
     link.href = link.textContent = "https://github.com/itrous/bsl-analyzer/releases/tag/v" + info.release;
     $("bslManual").hidden = $("bslOffline").hidden = $("bslDownload").hidden = !info.asset;

@@ -185,7 +185,15 @@ class Workspace(browser.Browser):
             for side in ("left", "right"):
                 expect(page.locator(f'[data-border="{side}"]')).to_have_text(side.title())
                 expect(page.locator("#sheet" + side.title())).to_have_attribute("title", "Align " + side)
-            expect(page.locator("#find")).to_have_attribute("title", "Find (" + page.evaluate('ideSettings.commandKey("Ctrl+F")') + ")")
+            find, apply = page.evaluate('["Ctrl+F", "Ctrl+Enter"].map(ideSettings.commandKey)')
+            expect(page.locator("#find")).to_have_attribute("title", f"Find ({find})")
+            expect(page.locator("#formatApplyHint")).to_contain_text(f"{apply} applies the string")
+            expect(page.locator("#gitSinceText")).to_have_attribute("placeholder", "dd.mm.yyyy")
+            self.settings(page)
+            page.click('[data-section="keys"]')
+            page.click('[data-binding="formatBlock"]')
+            page.keyboard.press("Backspace")
+            expect(page.locator('[data-binding="formatBlock"]')).to_have_text("Assign")
 
     def test_manual_download(self):
         asset = "<file>{name}.zip"
@@ -199,8 +207,8 @@ class Workspace(browser.Browser):
                     await bslContext.ensureStarted(path);
                     bslContext.details(path);
                 }""")
-                expect(page.locator("#bslAsset")).to_have_text(expected)
-                expect(page.locator("#bslAsset strong")).to_have_text(asset)
+                expect(page.locator("#bslManual p").first).to_have_text(expected)
+                expect(page.locator("#bslAsset")).to_have_text(asset)
 
     def test_language_before_paint(self):
         with self.window("en-US") as page:
