@@ -317,9 +317,63 @@ fn theme_controls(web: &WebView, choice: Option<Theme>) {
     });
 }
 
+// Windows may deny access briefly while another program scans the file.
+fn request_io<T>(mut action: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    let start = Instant::now();
+    loop {
+        match action() {
+            Err(e) if e.kind() == io::ErrorKind::PermissionDenied
+                && start.elapsed() < Duration::from_secs(60) =>
+            {
+                thread::sleep(Duration::from_millis(100));
+            }
+            result => return result,
+        }
+    }
+}
+
+fn send_request(home: &Path, inbox: &Path, root: &Option<PathBuf>) -> Result<Option<fs::File>> {
+    let mut req = tempfile::Builder::new()
+        .prefix("starter-request-")
+        .tempfile_in(home)?;
+    serde_json::to_writer(&mut req, root)?;
+    // Keep the slot until acceptance, even when two shortcuts ask for the same path.
+    let sender = open_lock(home, "starter-request.lock")?;
+    sender.lock()?;
+    loop {
+        match req.persist_noclobber(inbox) {
+            Ok(_) => break,
+            Err(e) if e.error.kind() == io::ErrorKind::AlreadyExists => req = e.file,
+            Err(e) => return Err(e.into()),
+        }
+        // A request from 1.1.14 may have no sender left to reclaim it.
+        if let Some(lock) = try_lock(home, WINDOW)? {
+            return Ok(Some(lock));
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    while request_io(|| inbox.try_exists())? {
+        if let Some(lock) = try_lock(home, WINDOW)? {
+            // The window may have taken the request just before releasing the lock.
+            match request_io(|| fs::read(inbox)) {
+                Ok(bytes) => {
+                    if bytes == serde_json::to_vec(root)? {
+                        request_io(|| fs::remove_file(inbox))?;
+                    }
+                    return Ok(Some(lock));
+                }
+                Err(e) if e.kind() == io::ErrorKind::NotFound => break,
+                Err(e) => return Err(e.into()),
+            }
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    Ok(None)
+}
+
 fn take_request(inbox: &Path) -> Option<Option<PathBuf>> {
-    let bytes = fs::read(inbox).ok()?;
-    fs::remove_file(inbox).ok()?;
+    let bytes = request_io(|| fs::read(inbox)).ok()?;
+    request_io(|| fs::remove_file(inbox)).ok()?;
     serde_json::from_slice(&bytes).ok()
 }
 
@@ -343,39 +397,18 @@ fn run() -> Result<()> {
     env::set_var("ZCODE_DATA_BASE_DIR", &profile);
     let home = profile.join("one-c");
     let arg = env::args_os().nth(1);
-    let restarting = arg.as_deref() == Some("--after-update".as_ref());
     let root = env::var_os("ZCODE_1C_ROOT")
         .filter(|p| !p.is_empty())
         .or_else(|| arg.filter(|p| !p.to_string_lossy().starts_with('-')))
         .map(|p| std::path::absolute(p))
         .transpose()?;
     let inbox = home.join("starter-request.json");
-    let lock = if restarting {
-        let lock = open_lock(&home, WINDOW)?;
-        lock.lock()?;
+    let lock = if let Some(lock) = lock_window(&home)? {
         lock
-    } else if let Some(lock) = lock_window(&home)? {
+    } else if let Some(lock) = send_request(&home, &inbox, &root)? {
         lock
     } else {
-        let mut req = tempfile::NamedTempFile::new_in(&home)?;
-        serde_json::to_writer(&mut req, &root)?;
-        req.persist(&inbox)?;
-        // The first starter may launch its IDE and exit without ever opening a window.
-        let start = Instant::now();
-        loop {
-            if !inbox.try_exists()? || start.elapsed() >= Duration::from_secs(60) {
-                return Ok(());
-            }
-            if let Some(lock) = try_lock(&home, WINDOW)? {
-                // It could have accepted the request just before releasing the lock.
-                if !inbox.try_exists()? {
-                    return Ok(());
-                }
-                fs::remove_file(&inbox)?;
-                break lock;
-            }
-            thread::sleep(Duration::from_millis(100));
-        }
+        return Ok(());
     };
     let mut app = app::App::new(home.clone())?;
     if let Some(exe) = app.update() {
@@ -591,6 +624,18 @@ fn run() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retry_a_busy_request() {
+        let mut busy = true;
+        request_io(|| {
+            if std::mem::take(&mut busy) {
+                return Err(io::ErrorKind::PermissionDenied.into());
+            }
+            Ok(())
+        })
+        .unwrap();
+    }
 
     #[test]
     fn shortcut_without_a_folder_keeps_the_picker_open() {

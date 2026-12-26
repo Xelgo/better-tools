@@ -79,17 +79,6 @@ class StarterInstall(contract.Native):
         self.assertEqual(list(self.parent.iterdir()), [self.target])
 
     @contextmanager
-    def starter_is_open(self):
-        with (self.home / "starter.lock").open("a+b") as file:
-            if os.name == "nt":
-                import msvcrt
-                msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
-            else:
-                import fcntl
-                fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            yield
-
-    @contextmanager
     def state_is_read_only(self):
         if os.name == "nt":  # Python opens files without the permission to replace them.
             with self.file.open("rb"):

@@ -1,4 +1,5 @@
 """The native starter reads and updates an isolated profile across launches."""
+from contextlib import contextmanager
 from io import BytesIO
 import json
 import os
@@ -113,6 +114,17 @@ class Native(unittest.TestCase):
 
     def write(self, ide, **other):
         self.file.write_text(json.dumps(dict(directory=str(self.parent), ide=ide, **other)), "utf8")
+
+    @contextmanager
+    def starter_is_open(self):
+        with (self.home / "starter.lock").open("a+b") as file:
+            if os.name == "nt":
+                import msvcrt
+                msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            yield
 
     def call(self, *args, code=0, text=None, command=None):
         command = command or [EXE, "--cli"]
@@ -462,8 +474,10 @@ class PythonForIde(Native):
         program(exe, """
 import os
 from pathlib import Path
-(Path(os.environ["ZCODE_1C_ROOT"]) / "started").touch()
+with (Path(os.environ["ZCODE_1C_ROOT"]) / "started").open("ab") as mark:
+    mark.write(b"+")
 """)
+        fake_python(self.file, (3, 12, 1))
         env = dict(os.environ, ZCODE_DATA_BASE_DIR=str(self.home.parent), PATH=str(self.folder))
         return exe, env, self.home / "starter-request.json"
 
@@ -472,54 +486,45 @@ from pathlib import Path
         first, second = self.root / "Один", self.root / "Два"
         first.mkdir()
         second.mkdir()
-        fake_python(self.file, (3, 12, 1))
         # 1.1.14 has already exited. Nobody else can take this request.
         inbox.write_text(json.dumps(str(second)), "utf8")
         env["ZCODE_1C_ROOT"] = str(first)
         subprocess.run([EXE, "--after-update"], env=env, check=True, timeout=60)
         self.assertFalse(inbox.exists())
-        self.assert_started(exe, second / "started", "")
-        self.assertTrue((first / "started").exists())
+        self.assert_started(exe, second / "started", "+")
+        self.assertEqual((first / "started").read_bytes(), b"+")
 
-    def test_two_launches(self):
+    def test_three_launches(self):
         exe, env, inbox = self.launch_profile()
-        first, second = self.root / "Один", self.root / "Два"
-        first.mkdir()
-        second.mkdir()
-        program(self.file, """
-import os, sys, time
-from pathlib import Path
-profile = Path(os.environ["ZCODE_DATA_BASE_DIR"])
-(profile / "ready").touch()
-for _ in range(500):
-    if (profile / "next").exists():
-        break
-    time.sleep(.02)
-exec(sys.argv[sys.argv.index("-c") + 1])
-""")
-        profile = self.home.parent
+        areas = [self.root / name for name in ("Один", "Два", "Три")]
+        children = []
 
-        def wait_for(path):
-            end = time.monotonic() + 10
-            while not path.exists() and time.monotonic() < end:
+        def checkpoint(ready):
+            deadline = time.monotonic() + 60
+            while not ready():
+                self.assertTrue(all(child.poll() is None for child in children))
+                self.assertLess(time.monotonic(), deadline, list(self.home.iterdir()))
                 time.sleep(.02)
-            self.assertTrue(path.exists(), path)
 
-        def start(area):
-            child = self.enterContext(subprocess.Popen([EXE, area], env=env))
-            self.addCleanup(child.terminate)
-            return child
-
-        a = start(first)
-        wait_for(profile / "ready")
-        b = start(second)
-        wait_for(inbox)
-        (profile / "next").touch()
-        self.assertEqual(a.wait(timeout=20), 0)
-        self.assertEqual(b.wait(timeout=20), 0)
+        # Hold the window lock until one request is posted and two are waiting to publish.
+        with self.starter_is_open():
+            for i, area in enumerate(areas):
+                area.mkdir()
+                child = self.enterContext(subprocess.Popen(
+                    [EXE, "--after-update"] if not i else [EXE, area],
+                    env=dict(env, ZCODE_1C_ROOT=str(area)) if not i else env))
+                self.addCleanup(child.terminate)
+                children.append(child)
+                checkpoint(lambda: inbox.exists() and len(list(self.home.glob("starter-request-*"))) == i)
+                self.assertEqual(json.loads(inbox.read_bytes()), str(areas[0]))
+            self.assertTrue(all(child.poll() is None for child in children))
+        for child in children:
+            self.assertEqual(child.wait(timeout=60), 0)
         self.assertFalse(inbox.exists())
-        wait_for(first / "started")
-        self.assert_started(exe, second / "started", "")
+        self.assertEqual(list(self.home.glob("starter-request-*")), [])
+        self.assert_started(exe, areas[-1] / "started", "+")
+        for area in areas:
+            self.assertEqual((area / "started").read_bytes(), b"+")
 
     def test_profile_launch(self):
         root = install(self.parent)
