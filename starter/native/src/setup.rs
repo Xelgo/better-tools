@@ -1,387 +1,269 @@
-//! Installs Python for the IDE in Windows with the official installer. Nothing is downloaded before the user agrees.
+//! One private Python per profile and IDE architecture. Only the starter writes "current".
 use crate::{
-    apps::at,
-    curl,
+    app::parse,
+    apps::{self, at, MARKER},
+    areas::checked,
     download::{aside, check, last_stage, progress, receive},
-    proxy, python,
-    winhttp::wide,
+    github, package, proxy, python,
 };
-use anyhow::{anyhow, bail, ensure, Context, Error, Result};
+use anyhow::{anyhow, ensure, Context, Error, Result};
+use flate2::read::GzDecoder;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File},
-    io::{self, Read},
-    os::windows::fs::OpenOptionsExt,
-    path::Path,
-    process::Command,
-    ptr::null_mut,
+    io::{Read, Write},
+    path::{Path, PathBuf},
 };
-use tempfile::TempDir;
-use windows_sys::Win32::{
-    Storage::FileSystem::FILE_SHARE_READ, System::Registry::*, UI::Shell::IsUserAnAdmin,
+use tempfile::NamedTempFile;
+
+const BUILD: &str = "20261215";
+const REFUSED: &str = "Не удалось распаковать архив Python";
+const PROGRAM: &str = if cfg!(windows) {
+    "python/python.exe"
+} else {
+    "python/bin/python3"
 };
 
-const FORBIDDEN: &str = "Windows не разрешает устанавливать программы без администратора. \
-                         Попросите его установить Python 3.11 или новее с командой py для всех пользователей.";
-const MANUALLY: &str =
-    "Python можно установить и вручную с https://www.python.org/downloads/windows/";
-/// PATH gets only the folder of `py`, which the IDE needs.
-const OPTIONS: [&str; 8] = [
-    "/passive",
-    // Without this option `/passive` lets the installer restart the computer without a question.
-    "/norestart",
-    "InstallAllUsers=0",
-    // Without this option the installer asks for an administrator.
-    "InstallLauncherAllUsers=0",
-    "Include_test=0",
-    "Include_doc=0",
-    "AssociateFiles=0",
-    "PrependPath=0",
-];
-
-/// A new version of Python needs a new release of the starter.
-struct Installer {
+struct Release {
     version: String,
+    target: &'static str,
     size: u64,
     digest: String,
 }
 
-fn installer() -> Installer {
-    // Tests have a file of their own. A released program does not contain this branch.
+/// python-build-standalone, install_only_stripped. The native reader must match Python even under emulation.
+fn release() -> Option<Release> {
+    let (target, size, digest) = match apps::target().as_str() {
+        "win-x64" => ("x86_64-pc-windows-msvc", 23_771_439,
+            "2f672c11688b2da2978d8cdad544ae6b8260e015a913f0890b57855da0d7a69d"),
+        "win-arm64" => ("aarch64-pc-windows-msvc", 22_747_385,
+            "4293429d2be4d04c44dfa43310d4e58a96a4c15e57209285837b92fdf5bc04a6"),
+        "linux-x64" => ("x86_64-unknown-linux-gnu", 32_766_168,
+            "af8720bd1e0d71d84f3da6cbf0d8ac93fc1bc381e868f173c880a3f134bd0b19"),
+        "linux-arm64" => ("aarch64-unknown-linux-gnu", 28_284_866,
+            "0d5e1d3b73331d78d11d2d8653f20fb6efb1ac2fac62845cd7fdd87dc2da2758"),
+        "mac-x64" => ("x86_64-apple-darwin", 24_054_998,
+            "9e108fdb39f20ebcd1e618c3ece8d34e9b98731429e5f81729c867e94604b191"),
+        "mac-arm64" => ("aarch64-apple-darwin", 24_151_264,
+            "31560ea435133f1f81691492e56a84471e618ce242a835eb87e24c79c57c993c"),
+        _ => return None,
+    };
+    // Tests have a small archive of their own. A released program does not contain this branch.
     #[cfg(debug_assertions)]
     if let Ok(text) = std::env::var("BT_TEST_PYTHON") {
-        let mut parts = text.split(' ').map(String::from);
-        let mut next = || parts.next().unwrap();
-        return Installer {
-            version: next(),
-            size: next().parse().unwrap(),
-            digest: next(),
-        };
+        let mut fields = text.split_whitespace();
+        let version = fields.next()?;
+        parse(version)?;
+        return Some(Release {
+            version: version.into(),
+            target,
+            size: fields.next()?.parse().ok()?,
+            digest: fields.next()?.into(),
+        });
     }
-    Installer {
-        version: "3.14.11".into(),
-        size: 33_396_784,
-        digest: "6151191bc5710e215e92edd214056313415330105e563c8028b78054539dabae".into(),
+    Some(Release { version: "3.14.11".into(), target, size, digest: digest.into() })
+}
+
+pub fn offer() -> Option<Value> {
+    let asset = release()?;
+    Some(json!({"version":asset.version, "size":asset.size}))
+}
+
+fn parent(home: &Path) -> PathBuf {
+    home.join("tools/python").join(apps::target())
+}
+
+fn build_name(name: &str) -> Option<([u32; 3], &str)> {
+    let (version, rest) = name.split_once('-')?;
+    let version = parse(version)?;
+    let (build, suffix) = rest.split_once('-')?;
+    if build.len() != 8 || !build.bytes().all(|b| b.is_ascii_digit())
+        || suffix.len() != 6 || !suffix.bytes().all(|b| b.is_ascii_alphanumeric())
+    {
+        return None;
     }
+    Some((version, build))
 }
 
-impl Installer {
-    /// The installer replaces every Python of the same line: 3.14 for 3.14.11.
-    fn line(&self) -> &str {
-        self.version.rsplit_once('.').map_or("", |(line, _)| line)
+/// The file holds only the name of a sibling directory. Never take a path from a project.
+fn current(home: &Path) -> Option<(PathBuf, bool)> {
+    let folder = parent(home);
+    let name = fs::read_to_string(checked(&folder.join("current")).ok()?).ok()?;
+    let (version, build) = build_name(&name)?;
+    let update = release().is_some_and(|r| (parse(&r.version), BUILD) > (Some(version), build));
+    Some((checked(&folder.join(name)).ok()?, update))
+}
+
+pub fn installed(home: &Path, folder: &Path) -> Option<python::Python> {
+    let (root, update) = current(home)?;
+    let file = root.join(PROGRAM);
+    // On Unix python3 is itself a link.
+    let real = dunce::canonicalize(&file).ok()?;
+    if !real.starts_with(&root) || !real.is_file() {
+        return None;
     }
-
-    /// Keep the result until the start: nobody can change or replace the file while it is open here.
-    fn check(&self, file: &Path) -> Result<File> {
-        let failed = || at("Не удалось прочитать", file);
-        let mut options = File::options();
-        let opened = options.read(true).share_mode(FILE_SHARE_READ).open(file);
-        let mut opened = opened.with_context(failed)?;
-        let mut hash = Sha256::new();
-        io::copy(&mut opened, &mut hash).with_context(failed)?;
-        ensure!(
-            format!("{:x}", hash.finalize()) == self.digest,
-            "Скачанный установщик Python не прошёл проверку SHA-256 и не запущен. \
-             Возможно, загрузка прервалась или файл изменил прокси. Повторите попытку.\n{MANUALLY}"
-        );
-        Ok(opened)
-    }
+    let mut found = python::check(file, None, folder).ok()?;
+    found.direct = true;
+    found.update = update;
+    Some(found)
 }
 
-/// Reads a value into the buffer.
-fn registry<T>(root: HKEY, key: &str, name: &str, kind: u32, data: &mut [T]) -> bool {
-    let mut size = size_of_val(data) as u32;
-    let (key, name) = (wide(key), wide(name));
-    let start = data.as_mut_ptr().cast();
-    // The system writes no more than `size` bytes.
-    unsafe {
-        RegGetValueW(
-            root,
-            key.as_ptr(),
-            name.as_ptr(),
-            kind,
-            null_mut(),
-            start,
-            &mut size,
-        ) == 0
-    }
+fn failed(error: Error) -> Error {
+    let text = format!("{error:#}").replace("выберите \"Из папки…\"", "установите Python вручную");
+    anyhow!("Не удалось скачать Python с GitHub. {text}")
 }
 
-fn text(root: HKEY, key: &str, name: &str) -> Option<String> {
-    let mut data = [0u16; 1024];
-    let found = registry(root, key, name, RRF_RT_REG_SZ, &mut data);
-    let size = data.iter().position(|c| *c == 0)?;
-    found.then(|| String::from_utf16_lossy(&data[..size]))
-}
-
-/// Of the computer. Windows on ARM tells a program for x64 that the processor is x64 too.
-pub fn processor() -> Option<String> {
-    let key = r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment";
-    text(HKEY_LOCAL_MACHINE, key, "PROCESSOR_ARCHITECTURE")
-}
-
-/// Windows Installer refuses programs for one user. Without a policy only Windows Server does it.
-fn refuses(policy: Option<u32>, server: bool, administrator: bool) -> bool {
-    match policy {
-        Some(0) => false,
-        None => server && !administrator,
-        Some(1) => !administrator,
-        Some(_) => true,
-    }
-}
-
-fn forbidden() -> bool {
-    let read = |name| {
-        let mut value = [0u32];
-        let key = r"Software\Policies\Microsoft\Windows\Installer";
-        registry(HKEY_LOCAL_MACHINE, key, name, RRF_RT_REG_DWORD, &mut value).then_some(value[0])
-    };
-    let key = r"SYSTEM\CurrentControlSet\Control\ProductOptions";
-    let product = text(HKEY_LOCAL_MACHINE, key, "ProductType").unwrap_or("WinNT".into());
-    let administrator = unsafe { IsUserAnAdmin() != 0 };
-    refuses(read("DisableMSI"), product != "WinNT", administrator)
-        || read("DisableUserInstalls") == Some(1)
-}
-
-/// This line of Python is already here, for this user or for everybody.
-fn present(line: &str) -> bool {
-    let key = format!(r"Software\Python\PythonCore\{line}\InstallPath");
-    [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE]
-        .iter()
-        .filter_map(|root| text(*root, &key, ""))
-        .any(|folder| Path::new(&folder).join("python.exe").is_file())
-}
-
-/// Why the starter does not install Python itself, and what to do.
-pub fn obstacle() -> Option<String> {
-    if forbidden() {
-        return Some(FORBIDDEN.into());
-    }
-    let installer = installer();
-    let line = installer.line();
-    present(line).then(|| {
-        format!(
-            "Python {line} уже установлен, но команда py его не запускает. Откройте \"Параметры\" → \"Приложения\" → \
-             Python {line} → \"Изменить\" и включите py launcher. Если он уже включён, переустановите Python {line}."
-        )
-    })
-}
-
-/// Our Python would take the place of this one.
-pub fn replaces(version: &str) -> bool {
-    version.rsplit_once('.').map(|(line, _)| line) == Some(installer().line())
-}
-
-/// What the window tells before the user agrees.
-pub fn offer(problem: &Error) -> Option<Value> {
-    let installer = installer();
-    let helps = problem.is::<python::Missing>() && obstacle().is_none();
-    helps.then(|| json!({"version":installer.version,"size":installer.size}))
-}
-
-/// The network texts are about GitHub.
-fn explain(error: Error) -> Error {
-    let text = format!("{error:#}")
-        .replace("GitHub", "python.org")
-        .replace(
-            ", укажите прокси или выберите \"Из папки…\"",
-            " или укажите прокси: \"Настройки\" → \"Прокси\"",
-        );
-    anyhow!("{text}\n{MANUALLY}")
-}
-
-/// What the installer or Windows says. None is a success, maybe after a restart.
-fn failure(code: u32, log: &Path) -> Option<String> {
-    // The installer writes some codes as HRESULT.
-    let code = if code >> 16 == 0x8007 {
-        code & 0xFFFF
-    } else {
-        code
-    };
-    Some(match code {
-        0 | 1641 | 3010 => return None,
-        1223 | 1602 => "Установка Python отменена.".into(),
-        // Windows Installer, AppLocker and App Control.
-        1625 | 1260 | 4551 => FORBIDDEN.into(),
-        1618 => "Windows сейчас устанавливает другую программу. Дождитесь её окончания и повторите попытку.".into(),
-        _ => format!(
-            "Установщик Python завершился с ошибкой {code}. Подробности в журнале {}\n{MANUALLY}",
-            log.display()
-        ),
-    })
-}
-
-/// After a successful installation Python must work. Otherwise says what to do.
-fn finish(code: u32, found: Result<python::Python>) -> Result<()> {
-    match found {
-        Ok(_) => Ok(()),
-        Err(_) if matches!(code, 1641 | 3010) => bail!(
-            "Чтобы закончить установку Python, перезагрузите компьютер и запустите стартер снова."
-        ),
-        Err(e) => bail!("Python установлен, но команда py его не запускает.\n{e:#}"),
-    }
-}
-
-/// Only this user can write here, even if the profile of the starter is in a shared folder:
-/// Windows would load a foreign library from the folder of the installer.
-fn place() -> Result<TempDir> {
-    let local = dirs::data_local_dir().context("Не найдена папка AppData")?;
-    let temp = local.join("Temp");
-    let failed = || at("Не удалось создать папку в", &temp);
-    fs::create_dir_all(&temp).with_context(failed)?;
-    let mut folder = tempfile::Builder::new();
-    folder.prefix("better-tools-python-");
-    folder.tempdir_in(&temp).with_context(failed)
-}
-
-/// `folder` is the one where Python will work.
-pub fn run(home: &Path, session: &str, folder: &Path, report: &dyn Fn(Value)) -> Result<()> {
-    let Err(problem) = python::find(folder) else {
-        return Ok(());
-    };
-    if offer(&problem).is_none() {
-        return Err(problem);
-    }
-    let route = proxy::saved_route(home, session)?;
-    let place = place()?;
-    let log = place.path().join("install.log");
-    let code = install(place.path(), &log, &route, report)?;
-    if let Some(text) = failure(code, &log) {
-        // The folder stays only for the journal that the text names.
-        if text.contains(&*log.to_string_lossy()) {
-            let _ = place.keep();
-        }
-        bail!(text);
-    }
-    drop(place);
-    python::extend_path();
-    finish(code, python::find(folder))
-}
-
-/// Returns the exit code of the installer.
-fn install(place: &Path, log: &Path, route: &proxy::Route, report: &dyn Fn(Value)) -> Result<u32> {
-    let installer = installer();
-    let name = format!("python-{}-amd64.exe", installer.version);
-    let url = format!(
-        "https://www.python.org/ftp/python/{}/{name}",
-        installer.version
+/// Keep only the compressed archive in memory. The unpacker reads exactly the bytes that passed SHA-256.
+fn download(asset: &Release, route: proxy::Route, report: &dyn Fn(Value)) -> Result<Vec<u8>> {
+    let name = format!(
+        "cpython-{}%2B{BUILD}-{}-install_only_stripped.tar.gz",
+        asset.version, asset.target
     );
-    let file = place.join(name);
-    report(progress("Соединяемся с python.org…", 0, 0));
-    let route = route.clone();
-    let reply = aside(move || curl::open(&url, "*/*", "30", &route))?.map_err(explain)?;
-    ensure!(
-        reply.status == 200,
-        "python.org ответил ошибкой HTTP {}. Повторите попытку позже.\n{MANUALLY}",
-        reply.status
-    );
-    let target = File::create_new(&file).with_context(|| at("Не удалось записать", &file))?;
+    let url = format!("https://github.com/astral-sh/python-build-standalone/releases/download/{BUILD}/{name}");
+    report(progress("Соединяемся с GitHub…", 0, 0));
+    let reply = aside(move || github::open(&url, "application/octet-stream", "60", &route))?;
+    let reply = reply.map_err(failed)?;
+    let mut data = Vec::with_capacity(asset.size as usize);
     receive(
-        // One extra byte is enough to fail the check.
-        reply.take(installer.size + 1),
-        |e| explain(e.into()),
-        target,
-        ("Скачиваем Python…", installer.size),
+        reply.take(asset.size + 1),
+        |e| failed(e.into()),
+        &mut data,
+        ("Скачиваем Python…", asset.size),
         report,
     )?;
-    let checked = installer.check(&file)?;
-    check()?;
-    report(last_stage(
-        "Устанавливаем Python. Отменить можно в окне установщика.",
-    ));
-    // The present `py` starts the new Python too, an old one with PY_PYTHON, so it stays as it is.
-    let launcher = format!("Include_launcher={}", u8::from(!python::has_launcher()));
-    let mut command = Command::new(&file);
-    let command = command.args(OPTIONS).arg(launcher).arg("/log").arg(log);
-    let status = command.current_dir(place).status();
-    drop(checked);
-    let _ = fs::remove_file(&file);
-    match status {
-        Ok(status) => Ok(status.code().unwrap_or(-1) as u32),
-        Err(e) if matches!(e.raw_os_error(), Some(1260 | 4551)) => bail!(FORBIDDEN),
-        Err(e) => Err(e).with_context(|| {
-            format!("Не удалось запустить установщик Python. {MANUALLY}\nПричина")
-        }),
+    report(progress("Проверяем SHA-256…", 0, 0));
+    ensure!(
+        data.len() as u64 == asset.size && format!("{:x}", Sha256::digest(&data)) == asset.digest,
+        "Архив Python не прошёл проверку SHA-256. Повторите попытку."
+    );
+    Ok(data)
+}
+
+fn unpack(data: &[u8], root: &Path) -> Result<()> {
+    let mut archive = tar::Archive::new(GzDecoder::new(data));
+    let mut files = vec![];
+    #[cfg(unix)]
+    let mut links = vec![];
+    for entry in archive.entries()? {
+        check()?;
+        let mut entry = entry?;
+        let name = std::str::from_utf8(&entry.path_bytes())?.trim_end_matches('/').to_owned();
+        ensure!(package::safe(&name) && Path::new(&name).starts_with("python"), REFUSED);
+        let kind = entry.header().entry_type();
+        files.push(name.clone());
+        #[cfg(unix)]
+        if kind.is_symlink() {
+            let to = entry.link_name()?.context(REFUSED)?;
+            ensure!(to.is_relative(), REFUSED);
+            let file = root.join(name);
+            fs::create_dir_all(file.parent().context(REFUSED)?)?;
+            links.push((file, to.to_str().context(REFUSED)?.to_owned()));
+            continue;
+        }
+        ensure!(kind.is_file() || kind.is_dir(), REFUSED);
+        ensure!(entry.unpack_in(root)?, REFUSED);
+    }
+    #[cfg(unix)]
+    package::create_links(root, &links)?;
+    let marker = json!({"kind":"python", "files":files});
+    File::create_new(root.join(MARKER))?.write_all(marker.to_string().as_bytes())?;
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn idle(program: &Path) -> bool {
+    // macOS allows opening a running executable for writing. lsof returns 1 for no matches.
+    std::process::Command::new("/usr/sbin/lsof")
+        .args(["-nP", "-t"]).arg(program).output()
+        .is_ok_and(|out| out.status.code() == Some(1) && out.stdout.is_empty() && out.stderr.is_empty())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn idle(program: &Path) -> bool {
+    File::options().write(true).open(program).is_ok()
+}
+
+/// Never touch a user's system Python, an extra file or a running interpreter.
+fn remove_old(root: &Path) {
+    let marker = fs::read(root.join(MARKER)).ok().and_then(|bytes| apps::read(&bytes));
+    if marker.is_some_and(|m| m["kind"] == "python")
+        && idle(&root.join(PROGRAM))
+        && package::check_own(root).is_ok()
+    {
+        let _ = fs::remove_dir_all(root);
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn codes() {
-        let log = Path::new(r"C:\log");
-        for code in [0, 1641, 3010, 0x8007_0BC2] {
-            assert_eq!(failure(code, log), None);
+/// The profile lock excludes other unpackers. Retry busy copies and interrupted extractions.
+fn clean(parent: &Path) {
+    let current = match fs::read_to_string(parent.join("current")) {
+        Ok(name) => name,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(_) => return,
+    };
+    for item in fs::read_dir(parent).into_iter().flatten().flatten() {
+        let name = item.file_name();
+        let name = name.to_str().unwrap_or("");
+        if name.eq_ignore_ascii_case(&current) || build_name(name).is_none()
+            || !item.file_type().is_ok_and(|t| t.is_dir()) || checked(&item.path()).is_err()
+        {
+            continue;
         }
-        for (code, text) in [
-            (1602, "отменена"),
-            (0x8007_0642, "отменена"),
-            (1625, "администратор"),
-            (0x8007_04EC, "администратор"),
-            (1618, "другую программу"),
-            (1603, r"ошибкой 1603. Подробности в журнале C:\log"),
-        ] {
-            let failure = failure(code, log).unwrap();
-            assert!(failure.contains(text), "{code}: {failure}");
-        }
-        let missing = || Err(anyhow!("Не найден"));
-        let error = finish(3010, missing()).err().unwrap().to_string();
-        assert!(error.contains("перезагрузите"), "{error}");
-        let error = finish(0, missing()).err().unwrap().to_string();
-        assert!(error.contains("Python установлен") && error.contains("Не найден"));
-    }
-
-    #[test]
-    fn new_python_is_searched() {
-        assert!(python::LINES.contains(&installer().line()));
-    }
-
-    #[test]
-    fn who_may_install() {
-        for (policy, server, administrator, refused) in [
-            (None, false, false, false),
-            (None, true, false, true),
-            (None, true, true, false),
-            (Some(0), true, false, false),
-            (Some(1), false, false, true),
-            (Some(1), false, true, false),
-            (Some(2), false, true, true),
-        ] {
-            let result = refuses(policy, server, administrator);
-            assert_eq!(result, refused, "{policy:?} {server} {administrator}");
-        }
-    }
-
-    #[test]
-    fn network_texts_name_the_site() {
-        for direct in [true, false] {
-            for code in [1, 5, 6, 7, 28, 60] {
-                let text = explain(curl::failure(code, "", direct)).to_string();
-                assert!(
-                    !text.contains("GitHub") && !text.contains("Из папки"),
-                    "{text}"
-                );
-                assert!(text.ends_with(MANUALLY), "{text}");
+        let root = item.path();
+        if root.join(MARKER).symlink_metadata().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
+            // Only the archive payload can be here before the marker is written.
+            if fs::read_dir(&root).is_ok_and(|mut entries| entries.all(|e| e.is_ok_and(|f| f.file_name() == "python"))) {
+                let _ = fs::remove_dir_all(root);
             }
+        } else {
+            remove_old(&root);
         }
     }
+}
 
-    #[test]
-    fn checked_file_does_not_change() {
-        let folder = tempfile::tempdir().unwrap();
-        let file = folder.path().join("a.exe");
-        fs::write(&file, "installer").unwrap();
-        let mut installer = installer();
-        assert!(installer.check(&file).is_err());
-        installer.digest = format!("{:x}", Sha256::digest("installer"));
-        let checked = installer.check(&file).unwrap();
-        assert!(fs::write(&file, "other").is_err());
-        assert!(fs::remove_file(&file).is_err());
-        assert!(fs::rename(&file, folder.path().join("b.exe")).is_err());
-        drop(checked);
-        fs::write(&file, "other").unwrap();
+/// The window or the CLI holds the profile lock. A failure before publication leaves the old Python available.
+pub fn run(home: &Path, session: &str, folder: &Path, report: &dyn Fn(Value)) -> Result<()> {
+    let parent = checked(&parent(home))?;
+    clean(&parent);
+    match python::find(home, folder) {
+        Ok(found) if !found.update => return Ok(()),
+        Err(e) if !e.is::<python::Missing>() => return Err(e),
+        _ => (),
     }
+    let asset = release().context("Для этой системы нет сборки Python.")?;
+    #[cfg(not(target_os = "macos"))]
+    let previous = current(home);
+    let data = download(&asset, proxy::saved_route(home, session)?, report)?;
+    check()?;
+    report(progress("Распаковываем Python…", 0, 0));
+    fs::create_dir_all(&parent).with_context(|| at("Не удалось создать папку", &parent))?;
+    let prefix = format!("{}-{BUILD}-", asset.version);
+    let place = tempfile::Builder::new().prefix(&prefix).tempdir_in(&parent)
+        .with_context(|| at("Не удалось создать временную папку в", &parent))?;
+    if let Err(e) = unpack(&data, place.path()) {
+        check()?;
+        return Err(if e.to_string() == REFUSED { e } else { e.context(REFUSED) });
+    }
+    report(progress("Проверяем Python…", 0, 0));
+    let program = place.path().join(PROGRAM);
+    let found = python::check(program, None, folder).map_err(|_| {
+        anyhow!("Скачанный Python не запускается. Возможно, его блокирует политика безопасности или антивирус.")
+    })?;
+    ensure!(found.version == asset.version, "Версия Python не совпадает с выпуском.");
+    let current = parent.join("current");
+    let failed = || at("Не удалось сохранить", &current);
+    let mut next = NamedTempFile::new_in(&parent).with_context(failed)?;
+    let name = place.path().file_name().and_then(|n| n.to_str()).context(REFUSED)?;
+    next.write_all(name.as_bytes()).with_context(failed)?;
+    check()?;
+    report(last_stage("Завершаем установку…"));
+    next.persist(&current).map_err(|e| e.error).with_context(failed)?;
+    let _ = place.keep();
+    // On macOS keep the last copy until the next installation, even between two Python processes.
+    #[cfg(not(target_os = "macos"))]
+    if let Some((old, _)) = previous {
+        remove_old(&old);
+    }
+    Ok(())
 }

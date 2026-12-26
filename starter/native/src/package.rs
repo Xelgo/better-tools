@@ -44,7 +44,7 @@ fn ordinary(part: &str) -> bool {
 }
 
 /// A plain relative path that leads only down the tree.
-fn safe(path: &str) -> bool {
+pub fn safe(path: &str) -> bool {
     path.split('/').all(ordinary) && !path.contains(|c: char| c < ' ' || "\\:<>\"|?*".contains(c))
 }
 
@@ -56,7 +56,7 @@ pub fn allow_run(file: &Path) -> io::Result<()> {
 
 /// Links come last: no file can be written through them.
 #[cfg(unix)]
-fn create_links(dest: &Path, links: &[(PathBuf, String)]) -> Result<()> {
+pub fn create_links(dest: &Path, links: &[(PathBuf, String)]) -> Result<()> {
     for (file, to) in links {
         std::os::unix::fs::symlink(to, file).ok().context(REFUSED)?;
     }
@@ -171,6 +171,7 @@ pub fn check_own(root: &Path) -> Result<()> {
     let marker = root.join(MARKER);
     let marker = fs::read(&marker).with_context(|| failed(&marker))?;
     let marker = read(&marker).unwrap_or_default();
+    let python = marker["kind"] == "python";
     let mut files = HashSet::from([PathBuf::from(MARKER)]);
     let names = marker["files"].as_array().into_iter().flatten();
     files.extend(names.filter_map(|f| f.as_str()).map(PathBuf::from));
@@ -181,6 +182,11 @@ pub fn check_own(root: &Path) -> Result<()> {
     let compiled = |file: &Path| {
         let name = file.file_name().unwrap_or_default().to_string_lossy();
         let source = name.split('.').next().unwrap_or("").to_owned() + ".py";
+        if python {
+            let Some(parent) = file.parent() else { return false };
+            return name.ends_with(".pyc") && parent.ends_with("__pycache__")
+                && parent.parent().is_some_and(|dir| files.contains(&dir.join(source)));
+        }
         file.parent() == Some(cache.as_path())
             && name.ends_with(".pyc")
             && files.contains(&reader.join(source))
@@ -196,6 +202,7 @@ pub fn check_own(root: &Path) -> Result<()> {
             let finder = cfg!(target_os = "macos") && info.is_file();
             let known = if info.is_dir() {
                 folders.contains(own)
+                    || python && (files.contains(own) || own.ends_with("__pycache__"))
             } else {
                 files.contains(own) || compiled(own) || finder && item.file_name() == ".DS_Store"
             };

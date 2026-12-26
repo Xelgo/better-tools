@@ -5,6 +5,7 @@ import ctypes
 from hashlib import md5, sha256
 from http.client import BadStatusLine
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from io import BytesIO
 import json
 import os
 from pathlib import Path
@@ -16,6 +17,7 @@ import ssl
 import struct
 import subprocess
 import sys
+import tarfile
 from tempfile import TemporaryDirectory
 import threading
 import time
@@ -234,7 +236,7 @@ class Proxies(unittest.TestCase):
         folder = Path(cls.enterClassContext(TemporaryDirectory())).resolve()
         cls.certificate = folder / "certificate.pem"
         subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2",
-                        "-subj", "/CN=api.github.com", "-addext", "subjectAltName=DNS:api.github.com,DNS:github.com,DNS:www.python.org",
+                        "-subj", "/CN=api.github.com", "-addext", "subjectAltName=DNS:api.github.com,DNS:github.com",
                         "-keyout", folder / "key.pem", "-out", cls.certificate], check=True, capture_output=True)
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.load_cert_chain(cls.certificate, folder / "key.pem")
@@ -1186,125 +1188,172 @@ class NativeProxies(Proxies):
         # After a restart the starter asks for the password although the IDE may read its own one.
         self.assertTrue(self.show()["reenter"])
 
+    def python_archive(self, version, name=None):
+        """A small copy of the release behind the saved proxy, with the same program layout."""
+        target = {"win": "pc-windows-msvc", "linux": "unknown-linux-gnu", "mac": "apple-darwin"}[packages.SYSTEM]
+        cpu = {"x64": "x86_64", "arm64": "aarch64"}[packages.ARCH]
+        build = "20261215"
+        url = (f"/astral-sh/python-build-standalone/releases/download/{build}/"
+               f"cpython-{version}%2B{build}-{cpu}-{target}-install_only_stripped.tar.gz")
+        self.program = "python/python.exe" if os.name == "nt" else "python/bin/python3"
+        file = contract.program(self.root / "stub.exe", f"""import sys
+sys.version_info = {tuple(map(int, version.split(".")))}
+sys.executable = sys.argv[0]
+exec(sys.argv[sys.argv.index("-c") + 1])
+""")
+        buffer = BytesIO()
+        with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
+            archive.add(file, name or self.program)
+            archive.add(file, "python/lib/sample.py")
+        data = buffer.getvalue()
+        os.environ["BT_TEST_PYTHON"] = f"{version} {len(data)} {sha256(data).hexdigest()}"
+        GitHub.answers[url] = (200, {}, data)
+        return url, data
 
-    @contextmanager
-    def python_installer(self):
-        """A fake installer behind the address of the official one. It writes its options and does what `plan` says."""
-        ready = contract.fake_python(self.root / "ready/py.exe", (3, 14, 1))
-        self.plan, self.options = self.root / "plan.json", self.root / "options.json"
-        self.launcher = self.root / "Local/Programs/Python/Launcher/py.exe"
-        data = contract.program(self.root / "installer.exe", f"""import json, shutil, sys
-from pathlib import Path
-options, plan = Path({str(self.options)!r}), json.loads(Path({str(self.plan)!r}).read_text())
-options.write_text(json.dumps(sys.argv[1:]))
-Path(sys.argv[sys.argv.index("/log") + 1]).write_text("journal")
-if plan["works"]:
-    target = Path(plan["works"])
-    target.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy(Path({str(ready)!r}).with_name(target.name), target)
-sys.exit(plan["code"])
-""").read_bytes()
-        self.url = "/ftp/python/9.9.9/python-9.9.9-amd64.exe"
-        GitHub.answers[self.url] = (200, {}, data)
+    def python_profile(self):
         self.save(self.form(self.proxy()))
-        with patch.dict(os.environ, BT_TEST_PYTHON=f"9.9.9 {len(data)} {sha256(data).hexdigest()}",
-                        LOCALAPPDATA=str(self.root / "Local"), PATH=os.path.expandvars("%SystemRoot%\\System32")):
-            for name in ("PY_PYTHON", "PY_PYTHON3", "PYTHON_MANAGER_DEFAULT"):
-                os.environ.pop(name, None)
-            yield data
+        self.enterContext(patch.dict(os.environ, PATH=str(self.root / "bin"), ONEC_PYTHON=""))
+        return self.root / "one-c/tools/python" / packages.TARGET
 
-    def install_python(self, code=0, works=""):
-        self.options.unlink(missing_ok=True)
-        self.plan.write_text(json.dumps(dict(code=code, works=str(works))))
-        return self.starter("pythonInstall", str(self.root))
-
-    @unittest.skipUnless(os.name == "nt", "The starter installs Python only in Windows")
     def test_python_setup(self):
-        temp = Path(os.environ["LOCALAPPDATA"]) / "Temp"
-        folders = lambda: set(temp.glob("better-tools-python-*"))
-        before = folders()
-        with self.python_installer() as data:
-            state = self.starter("python", str(self.root))
-            self.assertEqual(state["install"], dict(version="9.9.9", size=len(data)))
-            self.assertEqual(GitHub.requests, [])
-            for answer, error in (((200, {}, data[:-1] + b"?"), "SHA-256"), ((200, {}, data + b"?"), "SHA-256"),
-                                  ((200, {"X-Broken": 1}, data), "python.org недоступен через прокси"),
-                                  ((404, {}, b""), "HTTP 404"), ((302, {"Location": "http://www.python.org/"}, b""), "небезопасную")):
-                GitHub.answers[self.url] = answer
-                with self.subTest(error), self.assertRaisesRegex(StarterError, f"(?s){error}.*вручную"):
-                    self.install_python(works=self.launcher)
-                self.assertFalse(self.options.exists())
-                self.assertEqual(folders(), before)
-            GitHub.answers[self.url] = (200, {}, data)
-            for code, error in ((1602, "отменена"), (0x80070642 - 2 ** 32, "отменена"), (1625, "администратор"),
-                                (1618, "другую программу"), (3010, "перезагрузите"), (0, "Python установлен, но")):
-                with self.subTest(code), self.assertRaisesRegex(StarterError, error):
-                    self.install_python(code)
-            self.assertEqual(folders(), before)
-            with self.assertRaisesRegex(StarterError, "ошибкой 1603.*install.log"):
-                self.install_python(1603)
-            # The profile of the starter can be in a shared folder, the installer never is.
-            folder, = folders() - before
-            self.addCleanup(shutil.rmtree, folder)
-            before.add(folder)
-            self.assertEqual([p.name for p in folder.iterdir()], ["install.log"])
-            for code in (0, 3010):
-                state = self.install_python(code, self.launcher)
-                self.assertEqual((state["state"], state["status"]), ("installed", "3.14.1"))
-                self.assertEqual(folders(), before)
-                options = json.loads(self.options.read_text())
-                self.assertLessEqual({"/passive", "/norestart", "InstallAllUsers=0", "InstallLauncherAllUsers=0", "AssociateFiles=0",
-                                      "PrependPath=0", "Include_launcher=1"}, set(options))
-                self.launcher.unlink()
+        parent = self.python_profile()
+        url, data = self.python_archive("3.14.1")
+        state = self.starter("python", str(self.root))
+        self.assertEqual(state["install"], dict(version="3.14.1", size=len(data)))
+        self.assertEqual(GitHub.requests, [])
+        install = ("pythonInstall", str(self.root))
+        for answer, message in (((200, {}, data[:-1] + b"?"), "SHA-256"), ((200, {}, data + b"?"), "SHA-256"),
+                                ((200, {"X-Broken": 1}, data), "GitHub недоступен"), ((404, {}, b""), "HTTP 404"),
+                                ((429, {}, b""), "установите Python вручную"),
+                                ((200, {"X-Silent": 1}, data), "^Установка отменена")):
+            GitHub.answers[url] = answer
+            events, code, error, seconds = self.watch(*install, cancel=lambda e: "X-Silent" in answer[1])
+            with self.subTest(message):
+                self.assertEqual(code, 1, events)
+                self.assertRegex(error, message)
+                self.assertNotIn("Из папки", error)
+                self.assertLess(seconds or 0, 5)
+                self.assertFalse(parent.exists())
+        GitHub.answers[url] = (200, {}, data)
+        events, code, error, _ = self.watch(*install)
+        self.assertEqual((code, error), (0, ""))
+        self.assertIn(dict(step="Скачиваем Python…", done=len(data), total=len(data)), events)
+        self.assertFalse(events[-1]["cancel"])
+        current = parent / "current"
+        program = parent / current.read_text() / self.program
+        self.assertTrue(program.is_file())
+        GitHub.requests.clear()
+        self.assertEqual(self.starter(*install)["status"], "3.14.1")
+        other = contract.fake_python(self.root / "bin" / contract.PythonForIde.NAME, (3, 11, 5))
+        self.assertEqual(self.starter(*install)["note"], str(other))
+        self.assertEqual(GitHub.requests, [])
 
-    @unittest.skipUnless(os.name == "nt", "The starter installs Python only in Windows")
     def test_python_setup_beside_another(self):
-        with self.python_installer():
-            # The same `py` stays, the installer only adds a version for it.
-            contract.old_launcher(self.root / "ready/py.exe", "3.9.13", "3.14.1", default="3.9")
-            for default in ("", "3.9"):
-                with self.subTest(default):
-                    old = contract.old_launcher(self.root / "old/py.exe", "3.9.13", default=default)
-                    os.environ["PATH"] = f"{os.path.expandvars('%SystemRoot%')}\\System32;{old.parent}"
-                    state = self.starter("python", str(self.root))
-                    self.assertEqual(state["status"], "Найден Python 3.9.13, нужен 3.11 или новее.")
-                    self.assertEqual(self.install_python(works=old.with_suffix(".json"))["status"], "3.14.1")
-                    self.assertIn("Include_launcher=0", json.loads(self.options.read_text()))
-            # A suitable Python stays without questions.
-            GitHub.requests.clear()
-            self.assertEqual(self.install_python()["status"], "3.14.1")
-            self.assertEqual(GitHub.requests, [])
-            self.assertFalse(self.options.exists())
+        parent = self.python_profile()
+        self.python_archive("3.14.1")
+        old = self.root / "bin" / ("python.exe" if os.name == "nt" else "python3")
+        for code in ("import sys\nsys.exit(2)", None):
+            with self.subTest(code):
+                if code:
+                    contract.program(old, code)
+                else:
+                    contract.fake_python(old, (3, 9, 13))
+                before = old.read_bytes()
+                state = self.starter("pythonInstall", str(self.root))
+                self.assertEqual(state["status"], "3.14.1")
+                self.assertTrue(Path(state["note"]).is_relative_to(parent))
+                self.assertEqual(old.read_bytes(), before)
+                self.assertEqual(self.starter("python", str(self.root)), state)
+                parent.rename(parent.with_name("installed-" + str(bool(code))))
 
-    @unittest.skipUnless(os.name == "nt", "The starter installs Python only in Windows")
-    def test_python_setup_is_impossible(self):
-        import winreg
+    def test_python_cleanup(self):
+        parent = self.python_profile()
+        self.python_archive("3.13.1")
+        install = ("pythonInstall", str(self.root))
+        self.starter(*install)
+        current = parent / "current"
+        old = parent / current.read_text()
+        busy = parent / "3.12.1-20251201-xyz123"
+        shutil.copytree(old, busy)
+        exe = busy / self.program
+        if os.name == "nt":
+            contract.program(exe, "import sys\nprint('ready', flush=True)\nsys.stdin.read()")
+        else:
+            # An executable script would keep only the system interpreter busy.
+            shutil.copy("/bin/sleep", exe)
+        interrupted = parent / "3.14.1-20261215-abc123"
+        (interrupted / "python").mkdir(parents=True)
+        (interrupted / "python/partial").touch()
+        foreign = parent / "3.14.1-20261215-abc124"
+        foreign.mkdir()
+        (foreign / "mine").touch()
+        outside = self.root / "outside"
+        (outside / "python").mkdir(parents=True)
+        contract.link(parent / "3.14.1-20261215-abc125", outside)
+        self.python_archive("3.14.1")
+        with subprocess.Popen([exe, "60"], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as process:
+            try:
+                if os.name == "nt":
+                    self.assertEqual(process.stdout.readline().strip(), b"ready")
+                self.starter(*install)
+                self.assertIsNone(process.poll())
+                self.assertTrue(exe.is_file())
+                self.assertFalse(interrupted.exists())
+                self.assertEqual(old.exists(), sys.platform == "darwin")
+            finally:
+                if os.name == "nt":
+                    process.stdin.close()
+                else:
+                    process.terminate()
+                process.wait(timeout=10)
+        self.python_archive("3.14.2")
+        self.starter(*install)
+        self.assertFalse(busy.exists())
+        self.assertFalse(old.exists())
+        self.assertTrue((outside / "python").is_dir())
+        self.assertTrue((foreign / "mine").is_file())
 
-        @contextmanager
-        def key(root, path, name, kind, value):
-            with winreg.CreateKeyEx(root, path, access=winreg.KEY_ALL_ACCESS) as opened:
-                winreg.SetValueEx(opened, name, 0, kind, value)
-                try:
-                    yield
-                finally:
-                    winreg.DeleteValue(opened, name)
-        policy = r"Software\Policies\Microsoft\Windows\Installer"
-        core = r"Software\Python\PythonCore\9.9\InstallPath"
-        (self.root / "python.exe").touch()
-        self.addCleanup(winreg.DeleteKey, winreg.HKEY_CURRENT_USER, core[:-12])
-        self.addCleanup(winreg.DeleteKey, winreg.HKEY_CURRENT_USER, core)
-        with self.python_installer():
-            for args, error in (((winreg.HKEY_LOCAL_MACHINE, policy, "DisableMSI", winreg.REG_DWORD, 2), "администратор"),
-                                ((winreg.HKEY_LOCAL_MACHINE, policy, "DisableUserInstalls", winreg.REG_DWORD, 1), "администратор"),
-                                ((winreg.HKEY_CURRENT_USER, core, "", winreg.REG_SZ, str(self.root)), "Python 9.9 уже установлен")):
-                with self.subTest(args[2:]), key(*args):
-                    state = self.starter("python", str(self.root))
-                    self.assertNotIn("install", state)
-                    self.assertIn(error, state["note"])
-                    with self.assertRaisesRegex(StarterError, error):
-                        self.install_python(works=self.launcher)
-                self.assertIn("install", self.starter("python", str(self.root)))
-            self.assertEqual(GitHub.requests, [])
+    def test_python_publication_error(self):
+        parent = self.python_profile()
+        self.python_archive("3.14.1")
+        (parent / "current").mkdir(parents=True)
+        with self.assertRaisesRegex(StarterError, "Не удалось сохранить .*current"):
+            self.starter("pythonInstall", str(self.root))
+        self.assertEqual(list(parent.iterdir()), [parent / "current"])
+
+    def test_python_update(self):
+        parent = self.python_profile()
+        current = parent / "current"
+        install = ("pythonInstall", str(self.root))
+        self.python_archive("3.13.1")
+        self.starter(*install)
+        old = parent / current.read_text()
+        cache = old / "python/lib/__pycache__"
+        cache.mkdir()
+        (cache / "sample.cpython-313.pyc").touch()
+        for name, error in (("python/../../outside", "распаковать"), ("python/other", "не запускается")):
+            self.python_archive("3.14.1", name)
+            with self.assertRaisesRegex(StarterError, error) as failure:
+                self.starter(*install)
+            message = str(failure.exception)
+            self.assertNotIn("Python.:", message)
+            if name == "python/other":
+                self.assertIn("Скачанный Python не запускается", message)
+                self.assertNotIn(str(parent), message)
+            self.assertEqual(set(parent.iterdir()), {old, current})
+            self.assertEqual(self.starter("python", str(self.root))["status"], "3.13.1")
+        self.python_archive("3.14.1")
+        self.assertEqual(self.starter("python", str(self.root))["install"]["version"], "3.14.1")
+        self.assertEqual(self.starter(*install)["status"], "3.14.1")
+        self.assertEqual(old.exists(), sys.platform == "darwin")
+        file = parent / current.read_text() / "user.txt"
+        file.write_bytes(b"mine")
+        self.python_archive("3.14.2")
+        self.assertEqual(self.starter(*install)["status"], "3.14.2")
+        self.assertFalse(old.exists())
+        self.assertEqual(file.read_bytes(), b"mine")
+        self.python_archive("3.14.1")
+        self.assertNotIn("install", self.starter(*install))
 
 
 if __name__ == "__main__":

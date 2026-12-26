@@ -217,8 +217,9 @@ export async function showOneCWindow(root?: OneCWorkspace["root"], refreshMenu?:
   });
   win.webContents.on("will-navigate", (event) => event.preventDefault());
   const script = join(app.getAppPath(), "one-c", "app.py");
+  const python = process.env.ONEC_PYTHON || (process.platform === "win32" ? "py" : "python3");
   const reader = spawn(
-    process.platform === "win32" ? "py" : process.env.ONEC_PYTHON || "python3",
+    python,
     [
       "-I",
       "-X",
@@ -304,7 +305,7 @@ export async function showOneCWindow(root?: OneCWorkspace["root"], refreshMenu?:
         win.setAlwaysOnTop(true, "floating");
         if (process.platform === "win32" && !win.isAlwaysOnTop()) {
           const handle = win.getNativeWindowHandle().readBigUInt64LE().toString();
-          const helper = spawn("py", ["-I", "-B", join(app.getAppPath(), "one-c", "window_order.py"), handle, String(process.pid)], {
+          const helper = spawn(python, ["-I", "-B", join(app.getAppPath(), "one-c", "window_order.py"), handle, String(process.pid)], {
             windowsHide: true,
             stdio: ["pipe", "pipe", "ignore"],
           });
