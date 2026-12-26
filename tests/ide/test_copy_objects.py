@@ -915,6 +915,7 @@ class Objects(unittest.TestCase):
         def select(name):
             page.fill("#filter", name)
             tree.get_by_text(name, exact=True).first.click()
+            page.wait_for_function("path => active?.ready && active.path === path", arg=MOD if name == "Обмен" else CAT)
             page.click("#locate")
             tree.focus()
 
