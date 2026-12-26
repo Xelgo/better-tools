@@ -299,7 +299,8 @@ class ReaderWindows(browser.Browser):
 
     def test_definition_and_clipboard_messages(self):
         with self.window() as page:
-            browser.open_module(page, browser.COMMON)
+            page.evaluate("path => window.openReference(path)", browser.COMMON)
+            page.wait_for_function("active?.mode === 'bsl' && active.ready && editor.getModel() === active.model")
             page.evaluate("""() => {
                 editor.setValue("Unknown.Price");
                 jumpLine(1, 10);
