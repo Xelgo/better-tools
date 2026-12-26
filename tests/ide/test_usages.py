@@ -555,11 +555,24 @@ class Usages(unittest.TestCase):
                          [(4, "совпало имя поля", 2), (6, "имя в строке", 2),
                           (11, "совпало имя поля в запросе", 1), (3, "совпало имя поля в запросе", 1)])
 
-    def test_field_through_reference_in_code_and_form(self):
+    def article_ref(self):
         root = self.base / "Основная"
         write(root, "Catalogs/Товары.xml", descriptor("Catalog", "Товары", attribute("Артикул", "xs:string")))
         nodes = inspect_xml((root / "Catalogs/Товары.xml").read_bytes())["nodes"]
-        ref = next(n["id"] for n in nodes if n["kind"] == "Attribute")
+        return next(n["id"] for n in nodes if n["kind"] == "Attribute")
+
+    def test_query_field_after_commented_alias_keyword(self):
+        ref = self.article_ref()
+        write(self.base / "Основная", "CommonModules/Другой/Ext/Module.bsl", '''З = "ВЫБРАТЬ Т.Код, // так же как
+    |Артикул ИЗ Справочник.Товары КАК Т";
+З = "ВЫБРАТЬ Т.Код Как
+    |Артикул ИЗ Справочник.Товары КАК Т";''')
+        result = self.find(fqn="Catalog.Товары", member="Артикул", ref=ref)
+        self.assertEqual([(r["kind"], r["line"]) for r in result["results"]], [("запрос", 2)])
+
+    def test_field_through_reference_in_code_and_form(self):
+        root = self.base / "Основная"
+        ref = self.article_ref()
         write(root, "Documents/Заказ.xml", descriptor("Document", "Заказ", attribute("Товар", "cfg:CatalogRef.Товары")
               + "<TabularSection><Properties><Name>Строки</Name></Properties></TabularSection>"))
         module = TARGETS["form"]["modulePath"]
@@ -576,10 +589,7 @@ class Usages(unittest.TestCase):
                          {(module, 3, 1), (form, 3, 1), (obj, 2, 1)})
 
     def test_external_tabular_section_in_form_and_module(self):
-        root = self.base / "Основная"
-        write(root, "Catalogs/Товары.xml", descriptor("Catalog", "Товары", attribute("Артикул", "xs:string")))
-        nodes = inspect_xml((root / "Catalogs/Товары.xml").read_bytes())["nodes"]
-        ref = next(n["id"] for n in nodes if n["kind"] == "Attribute")
+        ref = self.article_ref()
         folder = self.base / "Обработки"
         write(folder, "Обмен.xml", descriptor("ExternalDataProcessor", "Обмен",
               "<TabularSection><Properties><Name>Товары</Name></Properties></TabularSection><Form>Загрузка</Form>"))

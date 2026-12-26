@@ -707,7 +707,10 @@ class Member:
 
     def query(self, before, after):
         """Resolve a simple table or alias within this statement. An unknown source proves nothing."""
-        if before.endswith(("&", "&amp;")) or re.search(r"\b(?:КАК|AS)\s+\Z", before, re.I):
+        if before.endswith(("&", "&amp;")):
+            return None
+        keyword = re.search(r"\b(?:КАК|AS)\s+\Z", before, re.I)
+        if keyword and not commented(before[line_start(before, keyword.start()):keyword.start()]):
             return None
         before = before.rsplit(";", 1)[-1]
         alias = re.search(r"(\w+)\s*\.\s*\Z", before)
