@@ -204,7 +204,7 @@ class Rights:
                 objects=self.objects,
                 types=TYPES,
                 labels={
-                    **LABELS,
+                    **{kind: tr(label) for kind, label in LABELS.items()},
                     "Configuration": tr("Конфигурация"),
                     "StandardAttribute": tr("Стандартные реквизиты"),
                 },

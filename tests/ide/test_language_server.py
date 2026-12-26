@@ -18,6 +18,7 @@ import language
 from language import tr
 from metadata import Dump
 from platform1c import Platform
+from rights import Rights
 from properties import _STANDARD_NAMES, inspect_xml, translate_properties
 
 
@@ -58,6 +59,18 @@ class ServerLanguage(unittest.TestCase):
             self.assertEqual(props[1]["choices"], {"true": "Yes"})
             self.assertEqual(props[2]["choices"], {"Russian": "Russian", "English": "English"})
         self.assertEqual(inspect_xml(raw), original)
+
+    def test_role_labels_leave_object_addresses_intact(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            browser.write(root, "Configuration.xml", browser.descriptor("Configuration", "Имя", "<Catalog>Да</Catalog>"))
+            browser.write(root, "Roles/Роль.xml", browser.descriptor("Role", "Роль"))
+            model = Rights(Dump(root), "Roles/Роль/Ext/Rights.xml")
+            with language.using("en"):
+                rights = model.document()["rights"]
+            self.assertEqual(rights["labels"]["Catalog"], "Catalogs")
+            self.assertIn("Catalog.Да", rights["objects"])
+            self.assertEqual(model.document()["rights"]["labels"]["Catalog"], "Справочники")
 
     def test_cached_support_error_follows_the_request(self):
         with TemporaryDirectory() as folder:
