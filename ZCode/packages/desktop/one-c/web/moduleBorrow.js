@@ -3,8 +3,8 @@ window.moduleBorrow = (() => {
   const calls = {
     before: ["Перед", "Before"],
     after: ["После", "After"],
-    instead: ["Вместо", "Instead"],
-    controlled: ["ИзменениеИКонтроль", "ModificationAndControl"],
+    instead: ["Вместо", "Around"],
+    controlled: ["ИзменениеИКонтроль", "ChangeAndValidate"],
   };
 
   function annotations(model, line) {

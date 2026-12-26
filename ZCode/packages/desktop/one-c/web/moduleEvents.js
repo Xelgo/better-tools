@@ -19,29 +19,91 @@ window.moduleEvents = (() => {
     return { line: start + 1, column: 2 };
   }
 
+  function insertionLine(lines) {
+    function refuse() {
+      throw Error("Не удалось выбрать место для метода. Проверьте переменные и границы блоков.");
+    }
+    const stack = [], regions = [];
+    let first, last, branches, body, beforeBody, head, tail, guard, variables = -1;
+    let method = false, variable = false;
+    for (let i = 0; i < lines.length; i++) {
+      const text = lines[i].trimStart();
+      if (!text || text.startsWith("//")) continue;
+      head ??= i;
+      tail = i;
+      if (text.startsWith("#")) {
+        const directive = codeFolding.keyword(text.replace(/^#\s*/, "#").split(/[\s/]/, 1)[0]);
+        if (!directive) continue;
+        const { kind, role } = directive;
+        if (role === "open") {
+          const block = { kind, start: i };
+          if (kind === "#if" && i === head) guard = block;
+          if (!method && /^#\s*(?:Область\s+ОбработчикиСобытий|Region\s+EventHandlers)/i.test(text)) {
+            const condition = stack.findLast(b => b.kind === "#if");
+            regions.push({ index: i, condition, start: condition?.start });
+          }
+          stack.push(block);
+        } else {
+          const block = stack.at(-1);
+          if (block?.kind !== kind) refuse();
+          if (role === "mid") {
+            block.otherwise ??= i;
+            block.start = i;
+          } else stack.pop().end = i;
+        }
+        continue;
+      }
+      let declaration = method || variable || text.startsWith("&");
+      codeFolding.scan(text, (word, keyword) => {
+        if (keyword?.kind === "method") {
+          declaration = true;
+          method = keyword.role === "open";
+          if (method) first ??= i;
+          else {
+            last = i;
+            // Each branch has its own start but shares the final #EndIf.
+            branches = stack.filter(b => b.kind === "#if").map(block => ({ block, start: block.start }));
+          }
+        } else if (!method && (word === "перем" || word === "var")) {
+          declaration = variable = true;
+        } else if (variable && word === ";") {
+          variables = i;
+          variable = false;
+        } else if (!variable && variables === i) refuse();
+      });
+      if (!declaration && body === undefined) {
+        body = i;
+        beforeBody = stack.find(b => b.start > variables)?.start ?? i;
+        while (beforeBody && lines[beforeBody - 1].trimStart().startsWith("//")) beforeBody--;
+      }
+    }
+    if (stack.length || method || variable) refuse();
+    if (guard && guard.end !== tail) guard = undefined;
+    let line = beforeBody ?? lines.length;
+    if (last !== undefined) {
+      const local = branches.find(({ block, start }) => first < start || body > block.end);
+      line = (local ? local.block.end : last) + 1;
+    } else if (guard && body === undefined) {
+      line = guard.otherwise > variables ? guard.otherwise : guard.end;
+    }
+    const region = regions.find(({ index, condition, start }) => {
+      if (index <= variables || index > body) return false;
+      if (!condition) return true;
+      if (!branches) return condition === guard && index < (guard.otherwise ?? guard.end);
+      // All methods must share the region's branch. The outer #Else may raise an exception.
+      if (first < start || !branches.some(b => b.start === start)) return false;
+      return body === undefined || body < condition.end ||
+        (condition.end < guard?.otherwise && body > guard.otherwise);
+    });
+    if (region) line = region.index + 1;
+    if (line <= variables || line > body) refuse();
+    return line + 1;
+  }
+
   function insertMethod(instance, model, code) {
     const lines = model.getLinesContent();
     const eol = model.getEOL();
-    const region = lines.findIndex((s) =>
-      /^\s*#\s*(?:Область\s+ОбработчикиСобытий|Region\s+EventHandlers)/i.test(s),
-    );
-    let line = region >= 0 ? region + 2 : 0;
-    if (!line) {
-      for (let i = lines.length - 1; i >= 0; i--) {
-        if (
-          /^\s*(КонецПроцедуры|КонецФункции|EndProcedure|EndFunction)(?:\s|;|$)/i.test(lines[i])
-        ) {
-          line = i + 2;
-          break;
-        }
-      }
-    }
-    if (!line) {
-      const firstStatement = lines.findIndex(
-        (s) => !/^(\s*|\s*\/\/.*|\s*#.*|\s*(Перем|Var)\s+.*;.*)$/i.test(s),
-      );
-      line = firstStatement < 0 ? lines.length + 1 : firstStatement + 1;
-    }
+    const line = insertionLine(lines);
     const last = lines.length;
     const end = line > last;
     const row = end ? last : line,

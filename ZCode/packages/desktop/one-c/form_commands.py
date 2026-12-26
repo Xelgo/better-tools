@@ -112,10 +112,10 @@ def handler_source(source, name, create, context, args, generation=None, *, empt
         block += nl.join(["", "&" + helper_context, f"Процедура {helper}()", "\t", "КонецПроцедуры", ""])
     try:
         parsed = Module(text)
-        pos = insertion(parsed, None, None) if parsed.body else len(text)
     except ValueError:
-        # Keep appending when the module has no reliable method boundaries.
-        pos = len(text)
+        parsed = None
+    # If the body is known, never append a handler after initialization.
+    pos = insertion(parsed, None, None) if parsed and parsed.body else len(text)
     if pos:
         block = nl * 2 + block
     if text.startswith(nl * 2, pos):
