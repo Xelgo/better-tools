@@ -1,7 +1,7 @@
 // The preview uses character widths and row heights, not CSS pixels from the XML.
 window.formSizing = (() => {
   const taxi = {
-    font: "13px Helvetica, Arial, sans-serif", field: 25, unit: 10, horizontalGap: 10, verticalGap: 9,
+    font: "13px Arial, Helvetica, sans-serif", field: 25, unit: 10, horizontalGap: 10, verticalGap: 9,
     label: 18, picture: 24, doubleButton: 41,
     multilineRow: 30, multilineOffset: -5,
     tableRow: 29, header: 31, extraHeader: 18, footer: 31,
@@ -96,7 +96,7 @@ window.formSizing = (() => {
       const widths = buttons.map(button => {
         const { fontStyle, fontWeight, fontSize, fontFamily } = button.style;
         const weight = fontWeight || (button.classList.contains("primary") ? "600" : "normal");
-        const next = sizes.modern ? "500 " + font : [fontStyle, weight, fontSize || "13px", fontFamily || "Helvetica, Arial, sans-serif"].join(" ");
+        const next = sizes.modern ? "500 " + font : [fontStyle, weight, fontSize || "13px", fontFamily || "Arial, Helvetica, sans-serif"].join(" ");
         if (next !== previous) {
           measure.font = next;
           previous = next;
@@ -323,20 +323,6 @@ window.formSizing = (() => {
     }
     return node.frame + content + (node.row ? node.gaps : 0);
   }
-  // A forced row in 8.5 can have a column of settings next to a table.
-  // Allow for that column when deciding whether the row above the table fits.
-  function fitNestedRow(parts, available) {
-    const main = parts.find(part => part.el.matches(".vertical.wideContent"));
-    const side = parts.find(part => part.el.matches(".vertical:not(.wideContent),.framed:not(.wideContent)"));
-    if (!main || !side) return;
-    const reserved = widthAt(side, 1);
-    for (const child of main.parts) {
-      if (child.row && child.el.classList.contains("canWrap") && widthAt(child, 1) + reserved > available) {
-        child.row = false;
-        side.width = reserved;
-      }
-    }
-  }
   function measureNode(el, sizes) {
     if (el.fieldWidth) {
       const label = el.titleColumn ? el.titleColumn.title - el.titleInset + sizes.labelGap :
@@ -386,10 +372,7 @@ window.formSizing = (() => {
     const gaps = Math.max(0, parts.length - 1) * gap;
     const node = { el, frame, gaps, parts, row: el.classList.contains("horizontal") };
     // Decide from the inside out, against 3/4 of a 1920 px screen, independently of the preview.
-    if (node.row && widthAt(node, 1) > 1440) {
-      if (el.classList.contains("canWrap")) node.row = false;
-      else if (sizes.modern && parts.length === 2) fitNestedRow(parts, 1440 - gaps - frame);
-    }
+    if (node.row && el.classList.contains("canWrap") && widthAt(node, 1) > 1440) node.row = false;
     if (width && !el.classList.contains("stretchRow")) node.width = width;
     return node;
   }

@@ -796,10 +796,10 @@ footer:has(.error) {
   --row-gap:9px;
   --column-gap:10px;
   --cell-padding:8px;
-  --text-font:13px/16px Helvetica,Arial,sans-serif;
-  --legend-font:16px/20px Helvetica,Arial,sans-serif;
+  --text-font:13px/16px Arial,Helvetica,sans-serif;
+  --legend-font:16px/20px Arial,Helvetica,sans-serif;
   gap:var(--row-gap);
-  font:13px/17px Helvetica,Arial,sans-serif;
+  font:13px/17px Arial,Helvetica,sans-serif;
   --label:84px;
   --label-gap:3px;
   --chooser-width:21px;
@@ -1004,8 +1004,9 @@ footer:has(.error) {
 .paper .numericValue.valueTitle {width:calc(var(--label) + var(--label-gap) + var(--value-width));min-height:20px}
 .paper .numericValue.valueAbove {width:var(--value-width)}
 .paper .caption {min-height:18px;line-height:16px}
-.paper:not(.modern) .caption:not(.formattedTitle,[data-font]) {padding-block:1px}
+.paper:not(.modern) .caption:not(.formattedTitle):is(:not([data-font]),[data-font=NormalTextFont]) {padding-block:1px}
 .paper:not(.modern) .caption[data-font=LargeTextFont] {font-size:20px;line-height:24px}
+.paper:not(.modern) .caption[data-font=ExtraLargeTextFont] {font-size:24px;line-height:29px}
 .paper .input[data-font=LargeTextFont] {font-size:20px;--field-height:34px}
 .paper .caption:not(.growAcross,.formattedTitle) {max-width:400px}
 .paper .check {min-height:17px;white-space:nowrap}
@@ -1060,8 +1061,8 @@ footer:has(.error) {
 .paper .input .spin {white-space:pre;font-size:9px;line-height:11px;text-align:center;background-image:linear-gradient(transparent 48%,#ccc 48% 52%,transparent 52%)}
 .paper .input .openRef {position:relative;font-size:0}
 .paper .input .openRef::before,.paper .input .openRef::after {content:"";position:absolute;width:4px;height:4px;border:1px solid #555}
-.paper .input .openRef::before {left:5px;top:10px}
-.paper .input .openRef::after {left:8px;top:7px;background:white}
+.paper .input .openRef::before {left:5px;top:calc(50% - 1.5px)}
+.paper .input .openRef::after {left:8px;top:calc(50% - 4.5px);background:white}
 .paper .input :is(.calendarButton,.calculator) {font-size:0;line-height:0;display:flex;align-items:center;justify-content:center}
 .paper .input .calendarButton::before {content:"";width:7px;height:5px;border:1px solid #555;border-top-width:3px;background:repeating-linear-gradient(white 0 1px,transparent 1px 2px),repeating-linear-gradient(90deg,transparent 0 1px,#666 1px 2px)}
 .paper .input .calculator::before {content:"";width:8px;height:9px;border:1px solid #555;border-top-width:3px;background:radial-gradient(#555 30%,transparent 40%) 0 0/2px 2px}

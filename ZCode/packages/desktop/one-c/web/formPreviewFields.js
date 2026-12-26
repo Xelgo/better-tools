@@ -92,6 +92,7 @@ window.formPreviewFields = function formPreviewFields({
     const tbl = document.createElement("table");
     const head = tbl.createTHead();
     const leaves = [];
+    let autoTreeColumn = false;
     const footers = [];
     const switches = new Set();
     const showColumn = (c) => visible(c) && !c.kind.endsWith("Addition") &&
@@ -198,6 +199,7 @@ window.formPreviewFields = function formPreviewFields({
           }
           const gutter = !leaves.length && !modern ? (x.RowPictureDataPath ? 50 : 20) : 0;
           const check = c.kind === "CheckBoxField";
+          if (!leaves.length) autoTreeColumn = !modern && x.Representation === "Tree" && !Number(c.Width);
           column(spec.width + gutter, spec.stretch, check);
           if (modern && check) switches.add(cell);
           cell.scope = "col";
@@ -211,7 +213,7 @@ window.formPreviewFields = function formPreviewFields({
     measure.font = font;
     if (leaves.length) {
       tbl.style.tableLayout = "fixed";
-      if (!modern && x.Representation === "Tree" && leaves.length === 1) columnsBox.firstElementChild.style.width = "100%";
+      if (autoTreeColumn && leaves.length === 1) columnsBox.firstElementChild.style.width = "100%";
       else if (split) tbl.classList.add("fitColumns");
       else columnsBox.append(document.createElement("col"));
     } else columnsBox.remove();
@@ -404,6 +406,8 @@ window.formPreviewFields = function formPreviewFields({
     // 增减按钮也用于字符串，只有数值类型才有零值。
     if (numeric && !x.InputHint) {
       const zero = make("zero", "0");
+      if (x.HorizontalAlign === "Center") zero.style.marginInline = "auto";
+      else if (x.HorizontalAlign === "Left" || (modern && x.HorizontalAlign !== "Right")) zero.style.marginInline = "0 auto";
       if (input.style.color) zero.style.color = "inherit";
       input.prepend(zero);
     }

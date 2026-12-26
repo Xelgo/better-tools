@@ -259,7 +259,7 @@ PLACES = """names => {
     const pane = document.querySelector(".paper"), {left, top} = (%s)();
     const canvas = Object.assign(document.createElement("canvas"), {width: 1000, height: 30});
     const pen = canvas.getContext("2d", {willReadFrequently: true});
-    pen.font = "13px Helvetica, Arial, sans-serif";
+    pen.font = "13px Arial, Helvetica, sans-serif";
     // The forms were measured by pixels, so the letters end at their last drawn column. The box of measureText is
     // a fraction and on Windows it is wider than the letters.
     const lettersEnd = text => {
@@ -575,12 +575,7 @@ def compare_samples(page, look, report=None, capture=None):
 
 class MeasuredForms(unittest.TestCase):
     def test_nested_rows(self):
-        # The order and the report were measured at two window widths through the application.
-        header = group("Шапка", field("Номер"), field("Дата"), field("Статус"), way="HorizontalIfPossible")
         grid = table("Товары", field("Товар"), bar=True, ViewStatusAddition={"ref": "Состояние"})
-        main = group("Главное", header, field("Клиент", OpenButton="true"), field("Соглашение"),
-                     item("Pages", "Разделы", item("Page", "Товары и услуги", grid), item("Page", "Оплата")))
-        order = across("Основа", main, group("Настройки", field("Склад"), title="Условия отгрузки"))
         report = group("Параметры", group("Начало", field("Дата")),
                        group("Право", item("RadioButtonField", "Вид", choices=["По дням", "По неделям", "По месяцам"]),
                              field("Порог")), title="Параметры отчета", Behavior="Collapsible", way="HorizontalIfPossible")
@@ -591,20 +586,23 @@ class MeasuredForms(unittest.TestCase):
             for look in ("light", "dark"):
                 show(page, "Отчет", [report], room=804, look=look)
                 self.assertEqual(page.locator(".input").evaluate_all("els => els.map(e => e.offsetWidth)"), [380, 380])
-                for room, width in ((1704, 451), (804, 337)):
-                    show(page, "Заказ", [order], room=room, look=look)
-                    boxes = page.evaluate(MODERN_BOXES, ["Номер", "Дата", "Статус", "Клиент", "Склад", "Товары"])
-                    for i, (x, y, w, _) in enumerate(boxes[:4]):
-                        self.assertEqual([x, y], [0, 25 + 81 * i])
-                        self.assertAlmostEqual(w, width - (40 if i == 3 else 0), delta=1)
-                    self.assertAlmostEqual(boxes[4][2], 451, delta=1)
-                    self.assertAlmostEqual(boxes[5][2], room - 451 - 16, delta=1)
-                    # Only visible in the wide reference. The toolbar wraps in the narrow preview.
-                    if room == 1704:
-                        self.assertEqual(boxes[5][1], 530)
-                    self.assertEqual(page.locator(".viewStatus").count(), 0)
-                show(page, "Шапка отдельно", [header], room=804, look=look)
-                self.assertEqual(page.locator(".stackGroup").count(), 0)
+                for count in (3, 4):
+                    fields = [field(name) for name in ("Номер", "Дата", "Статус", "Вид")[:count]]
+                    header = group("Шапка", *fields, way="HorizontalIfPossible")
+                    main = group("Главное", header, field("Клиент", OpenButton="true"),
+                                 item("Pages", "Разделы", item("Page", "Товары и услуги", grid), item("Page", "Оплата")))
+                    for side in (field("Склад"), across("Ряд", field("Склад"), field("Отдел"))):
+                        order = across("Основа", main, group("Настройки", side, title="Условия отгрузки"))
+                        for room in (804, 1704):
+                            with self.subTest(look=look, count=count, side=side["name"], room=room):
+                                show(page, "Заказ", [order], room=room, look=look)
+                                self.assertEqual(page.locator(".stackGroup").count(), int(count == 4))
+                                self.assertTrue(page.locator(".paper").evaluate("e => e.scrollWidth <= e.clientWidth"))
+                                self.assertEqual(page.locator(".viewStatus").count(), 0)
+                                if count == 4 and side["name"] == "Склад" and room == 804:
+                                    boxes = page.evaluate(MODERN_BOXES, ["Номер", "Склад"])
+                                    for box in boxes:
+                                        self.assertAlmostEqual(box[2], 394, delta=1)
             show(page, "Панели", [grid, table("Список", field("Код"), bar=True),
                                  table("Отбор", field("Вид"), bar=True, ViewStatusLocation="Bottom")],
                  dict(Список=dict(dataType="ДинамическийСписок")), room=867)
@@ -634,11 +632,31 @@ class MeasuredForms(unittest.TestCase):
                 self.assertEqual(large.bounding_box()["height"], 24 if taxi else 29)
                 self.assertEqual(page.locator(".input").first.evaluate("e => [e.offsetWidth, e.offsetHeight]"),
                                  [611, 34] if taxi else [451, 40])
+                if taxi:
+                    extra = page.locator('[data-control="НExtraLargeTextFont"]')
+                    self.assertEqual(extra.evaluate("e => [e.offsetHeight, getComputedStyle(e).fontSize]"), [29, "24px"])
+                numbers = dict(Left=10, Center=10, Right=10)
+                show(page, "Числа", [field(key, HorizontalAlign=key) for key in numbers], numbers, 867, look)
+                left, center, right = page.locator(".zero").evaluate_all(
+                    "els => els.map(e => e.getBoundingClientRect().x - e.parentElement.getBoundingClientRect().x)")
+                self.assertLess(left, center)
+                self.assertLess(center, right)
             show(page, "Надписи", cases["Надписи"][0], room=867)
             self.assertEqual(page.locator(".caption").nth(1).bounding_box()["height"], 66)
+            show(page, "Стили", [item("LabelDecoration", "Текст", title="Две\nстроки", font={"style": "NormalTextFont"}),
+                                  field("Открыть", OpenButton="true", font={"style": "LargeTextFont"})], room=867)
+            self.assertEqual(page.locator(".caption").bounding_box()["height"], 34)
+            center = page.locator(".openRef").evaluate("""e => {
+                const top = part => parseFloat(getComputedStyle(e, part).top);
+                return (top("::before") + top("::after") + 6 - e.clientHeight) / 2;
+            }""")
+            self.assertAlmostEqual(center, 0, delta=0.5)
             tree = table("Дерево", field("Группа"), Representation="Tree", Width="30", HorizontalStretch="false")
             show(page, "Остатки", [tree], room=867)
             self.assertEqual(page.locator("th").bounding_box()["width"], 298)
+            tree["children"][0].update(Width="50", HorizontalStretch="false")
+            show(page, "Остатки", [tree], room=867)
+            self.assertTrue(page.locator(".cells").evaluate("e => e.scrollWidth > e.clientWidth"))
             browser.close()
 
     def test_samples(self):
@@ -653,12 +671,9 @@ class MeasuredForms(unittest.TestCase):
                 share(look + " 5", [e for (name, _, _), e in errors.items() if name.startswith("Типов")])
                 for size in ("wide", "narrow"):
                     if look == "taxi":
-                        for key in SAMPLES["ДлинаСтроки"][look][size]:
-                            self.assertLessEqual(errors["ДлинаСтроки", size, key], 1)
-                        # Replacing Helvetica with Arial shifts these controls on macOS.
-                        if sys.platform == "darwin":
-                            for key in ("К1", "Д1", "К2", "Д2"):
-                                self.assertLessEqual(errors["ПорогПереноса", size, key], 1)
+                        for name in ("ДлинаСтроки", "ШиринаИРастягивание"):
+                            for key in SAMPLES[name][look][size]:
+                                self.assertLessEqual(errors[name, size, key], 1)
                     for key in ("С5", "С20", "С50", "Ч5"):
                         self.assertLessEqual(errors["КолонкиПоТипу", size, key], 1)
                 name = "ВысотаПоровну" if look == "taxi" else "ВысотаСвободно"

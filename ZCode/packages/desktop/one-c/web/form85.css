@@ -181,7 +181,7 @@
 }
 .modern .input .calendarButton::after {border-color:currentColor;width:6px;transform:translateY(-7px)}
 .modern .inputHint {color:var(--muted)}
-.modern .zero {color:inherit;margin:0 auto 0 0}
+.modern .zero {color:inherit}
 .modern .input:is(.readonly,.autoNumber) {background:var(--surface)}
 .modern .field.controlSelected .input {border-color:var(--focus-line);box-shadow:inset 0 0 0 1px var(--focus-line)}
 .modern .check,.modern .radio {min-height:24px}
