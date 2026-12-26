@@ -313,7 +313,7 @@ def document(dump, rel, raw, *, renames=(), copied=None):
             doc['picture'] = pictures.read(dump, rel)
         if not dump.external and doc['nodes'][0]['kind'] == 'ScheduledJob' and scheduled_jobs.matches(rel):
             doc['schedule'] = scheduled_jobs.read(dump, rel)
-        if not dump.external and 'Form' in creation.SEPARATE.get(doc['nodes'][0]['kind'], ()):
+        if 'Form' in creation.SEPARATE.get(doc['nodes'][0]['kind'], ()):
             doc['formSlots'] = managed_forms.default_slots(creation.xml(raw)[0])
         if rel.replace('\\','/').endswith('/Ext/Form.xml'):
             doc['stamp'] = metadata_stamp(dump, rel)
@@ -327,8 +327,7 @@ def document(dump, rel, raw, *, renames=(), copied=None):
             if b"Abs>" in raw and form_resources.valid_form(rel):
                 doc["pictureStamps"] = form_resources.picture_stamps(dump.root, rel, raw)
             extension_fields.annotate(dump, source, raw, doc)
-            if not dump.external:
-                doc['bindingInfo'] = form_commands.describe(dump, rel, raw, revision, source)
+            doc['bindingInfo'] = form_commands.describe(dump, rel, raw, revision, source)
         elif len(Path(rel).parts) == 2 and Path(rel).parts[0] == 'Catalogs':
             doc['catalogFields'] = list(managed_forms.catalog_fields(creation.xml(raw)[0]))
     return doc
@@ -1151,9 +1150,12 @@ class Handler(BaseHTTPRequestHandler):
                         workspace.check_removal(dump, body["path"])
                         payload = object_removal.archive(dump, body, commit, Conflict, lambda: workspace.release_indexer(dump))
                     elif self.path == '/api/create':
-                        if dump.external:
-                            raise ValueError('Для создания объекта выберите конфигурацию или расширение')
-                        payload=creation.create(dump,body,Conflict,lambda: workspace.release_indexer(dump))
+                        with workspace.guard if dump.external else nullcontext():
+                            payload=creation.create(dump,body,Conflict,lambda: workspace.release_indexer(dump))
+                            if dump.external:
+                                build = workspace.build_external(project)
+                                if build:
+                                    payload['build'] = build
                     elif self.path == '/api/support':
                         # 路径仅用于定位项目，不能作为规则字段传给严格校验器。
                         if dump.external or body.pop('path') != 'Configuration.xml':

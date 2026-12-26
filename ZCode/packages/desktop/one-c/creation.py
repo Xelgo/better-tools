@@ -23,7 +23,7 @@ from pathlib import Path
 from uuid import NAMESPACE_OID, uuid4, uuid5
 from xml.sax.saxutils import escape
 
-from metadata import GENERAL, LABELS, MODULES, SUBSYSTEM_KINDS, node, object_path, plural, xml
+from metadata import EXTERNAL_FORMATS, GENERAL, LABELS, MODULES, SUBSYSTEM_KINDS, node, object_path, plural, xml
 from properties import _apply_order, _spans, inspect_xml, patch_xml
 from xml_schema import REGISTERS, SECTIONS, initial_xml
 
@@ -65,6 +65,7 @@ CHILDREN = {
 }
 EMBEDDED = {
     **CHILDREN,
+    **dict.fromkeys(EXTERNAL_FORMATS, ("Attribute",)),
     "HTTPService": ["URLTemplate"],
     "URLTemplate": ["Method"],
     "WebService": ["Operation"],
@@ -77,6 +78,7 @@ EMBEDDED = {
     "Recalculation": ["Dimension"],
 }
 SEPARATE = {
+    **{kind: ["Form"] for kind in EXTERNAL_FORMATS},
     "Subsystem": ["Subsystem"],
     "ExternalDataSource": ["Table", "Cube"],
     "CalculationRegister": ["Recalculation"],
@@ -219,13 +221,14 @@ def descriptor(raw, spec, ancestors=(), owner_kind=None):
     root = xml(raw)
     cfg = root[0]
     header = re.match(rb".*?<MetaDataObject\b[^>]*>", raw, re.DOTALL)
-    if not header or cfg.tag != "Configuration":
+    external_form = cfg.tag in EXTERNAL_FORMATS and owner_kind == cfg.tag and spec["kind"] == "Form"
+    if not header or (cfg.tag != "Configuration" and not external_form):
         raise ValueError("Нужна выгрузка XML Конфигуратора")
     content = formatted(fragment(spec, cfg, ancestors=ancestors, owner_kind=owner_kind,
                                  version=root.get("version", "2.20")), 1)
     line = b"\r\n" if b"\r\n" in raw else b"\n"
     data = (
-        header.group()
+        (external_namespaces(header.group(), "app v8 xsi", root.get("version")) if external_form else header.group())
         + line
         + b"\t"
         + content.replace("\r\n", "\n").encode().replace(b"\n", line)
@@ -236,6 +239,13 @@ def descriptor(raw, spec, ancestors=(), owner_kind=None):
     if spec.get("properties"):
         data = patch_xml(data, property_changes(node, spec["properties"]))
     return data
+
+
+def external_namespaces(raw, prefixes, version):
+    header = re.match(rb".*?<MetaDataObject\b[^>]*>", raw, re.DOTALL)
+    missing = [p for p in prefixes.split() if f"xmlns:{p}=".encode() not in header.group()]
+    end = header.end() - 1
+    return raw[:end] + namespaces(" ".join(missing), version).encode() + raw[end:]
 
 
 def line_number_digits(dump):
@@ -294,6 +304,8 @@ def catalog(dump):
                    and cfg.find("Properties/ConfigurationExtensionPurpose") is None)
     groups = {k: LABELS[k] for kinds in EMBEDDED.values() for k in kinds}
     return dict(
+        **({"externalObject": dict(kind=cfg.tag, name=cfg.findtext("Properties/Name"), path=dump.external)}
+           if dump.external else {}),
         kinds=creatable_kinds(version),
         xmlVersion=version,
         conversionTargets=[v for v in VERSIONS if v != version] if convertible else [],
@@ -304,11 +316,12 @@ def catalog(dump):
         moduleLabels=MODULES,
         children=EMBEDDED,
         descriptors=SEPARATE,
-        formPurposes=managed_forms.PURPOSES,
+        formPurposes=(managed_forms.PURPOSES if not dump.external else
+                      {cfg.tag: managed_forms.purposes_for(cfg.tag)}),
         catalogFormFields=True,
         fileFolders={k: plural(k) for k in set(KINDS) | {c for kinds in SEPARATE.values() for c in kinds}},
         groups=groups,
-        typed=[] if dump.external else sorted(TYPED),
+        typed=["Attribute"] if dump.external else sorted(TYPED),
         refs=REFS,
         typeGroups=GROUPS,
         typeLabels={key: TYPE_NAMES[key] for key in (*PRIMITIVES, *GROUPS, "AnyIBRef")},
@@ -405,6 +418,17 @@ def companion(spec, version, owner, ancestors=()):
 
 
 def owner_chain(dump, rel):
+    if dump.external:
+        root = xml(dump.path(dump.external))[0]
+        name = root.findtext("Properties/Name")
+        if rel == dump.external:
+            return (name,)
+        parts = Path(rel).parts
+        if (len(parts) == 3 and parts[:2] == (Path(dump.external).stem, "Forms")
+                and rel.endswith(".xml") and Path(rel).stem in
+                [item.text for item in root.findall("ChildObjects/Form")]):
+            return name, validate_name(Path(rel).stem)
+        raise ValueError("Форма не зарегистрирована во внешнем объекте")
     parts = Path(rel).with_suffix("").parts
     if len(parts) < 2 or len(parts) % 2 or not rel.endswith(".xml"):
         raise ValueError("Нужен объект метаданных")
@@ -479,7 +503,10 @@ def replace_checked(source, target, verify, release=None):
 
 def create(dump, body, conflict, release=None):
     owner = body.get("path", "Configuration.xml")
-    top = owner == "Configuration.xml"
+    top = not dump.external and owner == "Configuration.xml"
+    kind = body.get("kind")
+    if dump.external and (owner != dump.external or kind != "Form"):
+        raise ValueError("Для внешнего объекта доступно создание управляемой формы")
     cfgfile = dump.path(owner)
     raw = cfgfile.read_bytes()
     data = dump.support
@@ -495,11 +522,10 @@ def create(dump, body, conflict, release=None):
     root = xml(raw)
     cfg = root[0]
     ancestors = () if top else owner_chain(dump, owner)
-    if not top and (
+    if not top and not dump.external and (
         ancestors[-1] != cfg.findtext("Properties/Name") or Path(owner).parent.name != plural(cfg.tag)
     ):
         raise ValueError("Путь не соответствует владельцу")
-    kind = body.get("kind")
     if "formFields" in body and (kind != "Form" or cfg.tag != "Catalog" or body.get("formType") != "OBJECT"):
         raise ValueError("Поля доступны для формы элемента справочника")
     allowed = creatable_kinds(root.get("version")) if top else SEPARATE.get(cfg.tag, ())
@@ -516,7 +542,7 @@ def create(dump, body, conflict, release=None):
         raise ValueError("Нет списка объектов конфигурации")
     if any((e.text or "").strip().casefold() == name.casefold() for e in children.findall(kind)):
         raise ValueError("Объект с таким именем уже существует")
-    header = raw if top else dump.path("Configuration.xml").read_bytes()
+    header = raw if top or dump.external else dump.path("Configuration.xml").read_bytes()
     copy_files = {}
     verify_copy = None
     if top and "copyFrom" in body:
@@ -754,9 +780,13 @@ def project_fields(dump, raw, draft, data, mode, rel, cleared=None):
     nodes = inspect_xml(raw)["nodes"]
     root = xml(raw)
     owner = root[0]
-    if root.tag != "MetaDataObject" or owner.tag not in KINDS and owner.tag not in NESTED_TYPES:
+    external = bool(dump.external and rel == dump.external and owner.tag in EXTERNAL_FORMATS)
+    if root.tag != "MetaDataObject" or (owner.tag not in KINDS and owner.tag not in NESTED_TYPES and not external):
         raise ValueError("Требуется описание объекта конфигурации")
-    cfg = xml(dump.path("Configuration.xml"))[0]
+    cfg = None if external else xml(dump.path("Configuration.xml"))[0]
+    # 早期导出未声明类型值所需的命名空间，补齐后再写入字段。
+    if external and (additions or types):
+        raw = external_namespaces(raw, "v8 xs xsi", root.get("version"))
     data.annotate(nodes, mode)
     writable = {n["id"] for n in nodes if n["support"]}
     criterion = owner.tag == "FilterCriterion"
@@ -926,7 +956,7 @@ def project_fields(dump, raw, draft, data, mode, rel, cleared=None):
         prop = next((p for p in nodes[0]["props"] if p["key"] == "Content"), None)
         raw = patch_subsystem(raw, owner, cfg, prop, draft["subsystemContent"])
     if "forms" in draft:
-        if "Form" not in SEPARATE.get(owner.tag, ()) or "0.0" not in writable or dump.external:
+        if "Form" not in SEPARATE.get(owner.tag, ()) or "0.0" not in writable:
             raise ValueError("Настройки форм недоступны для изменения")
         raw = managed_forms.patch_forms(raw, draft["forms"], owner_chain(dump, rel))
     return raw

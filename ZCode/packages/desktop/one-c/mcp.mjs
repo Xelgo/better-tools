@@ -12,6 +12,7 @@ import { registerDatabaseTools } from "./mcpDatabase.mjs";
 import { registerFormTools } from "./mcpForms.mjs";
 import {
   borrowMetadata,
+  changedObjectProject,
   changedProject,
   editMethod,
   listModules,
@@ -19,6 +20,7 @@ import {
   mainProject,
   metadataProject,
   moduleStructure,
+  objectProject,
   readModule,
   searchCode,
   writeModule,
@@ -73,13 +75,20 @@ const origin = (project, node) =>
     origin: node?.props.some((p) => p.key === "ObjectBelonging" && p.value === "Adopted") ? "borrowed" : "own",
   };
 async function resolve(schema, address, { api: read, missing } = { api }) {
-  if (!address)
+  const external = schema.externalObject;
+  if (!address && !external)
     return { path: "Configuration.xml", kind: "Configuration", revision: schema.revision };
   const parts = address.split(".");
   let path, doc, node, kind;
   for (let i = 0; i < parts.length; i += 2) {
     const [key, name] = parts.slice(i, i + 2);
-    if (i === 0 ? Object.hasOwn(schema.kinds, key) : schema.descriptors[kind]?.includes(key)) {
+    if (i === 0 && external) {
+      if (key !== external.kind || name !== external.name)
+        throw Error("Укажите имя и вид выбранного внешнего объекта.");
+      path = external.path;
+      doc = await read("document", path);
+      node = doc.nodes[0];
+    } else if (i === 0 ? Object.hasOwn(schema.kinds, key) : schema.descriptors[kind]?.includes(key)) {
       path = (path ? path.slice(0, -4) + "/" : "") + schema.fileFolders[key] + "/" + name + ".xml";
       doc = await read("document", path).catch((error) => {
         throw missing && /\[(?:Errno|WinError) [23]\]/.test(error.message) ? Error(missing(address)) : error;
@@ -167,6 +176,8 @@ async function change(
     address = kind + "." + name;
   }
   const ownerFqn = parts.slice(0, -2).join(".");
+  if (project.external && create && (parts.length !== 4 || !["Form", "Attribute"].includes(kind)))
+    throw Error("Создайте форму или реквизит внутри выбранного внешнего объекта.");
   const owner = await resolve(schema, create ? ownerFqn : address, project);
   const borrowed = origin(project, owner.node)?.origin === "borrowed";
   if (create && borrowed) {
@@ -191,7 +202,17 @@ async function change(
   for (const field of fields) {
     const k = field.name.toLowerCase(),
       v = field.value;
-    if (k === "type") {
+    if (project.external && !(
+      k === "synonym" || k === "comment" ||
+      (kind === "Attribute" && k === "type") ||
+      (!create && parts.length === 2 && k === "defaultform")
+    )) throw Error("Свойство недоступно для изменения во внешнем объекте: " + field.name);
+    if (project.external && k === "defaultform") {
+      if (v !== "" && (typeof v !== "string" || !v.startsWith(address + ".Form.") ||
+          (await resolve(schema, v, project)).kind !== "Form"))
+        throw Error("Укажите FQN управляемой формы этого внешнего объекта.");
+      body.structure = { forms: { defaults: { DefaultForm: v === "" ? "" : v.split(".").at(-1) } } };
+    } else if (k === "type") {
       if (!schema.typed.includes(kind)) throw Error("У объекта нет редактируемого типа.");
       if (create) Object.assign(spec, dataType(v));
       else if (borrowed)
@@ -292,7 +313,7 @@ tool("get_configuration_properties", "Свойства основной конф
 });
 tool(
   "get_metadata_objects",
-  "Список объектов верхнего уровня с фильтром и страницами. Для расширения origin: own - собственный, borrowed - заимствованный, unknown - описание объекта не прочитано.",
+  "Список объектов верхнего уровня с фильтром и страницами. Для внешнего проекта возвращает его отчёт или обработку. Для расширения origin: own - собственный, borrowed - заимствованный, unknown - описание объекта не прочитано.",
   {
     metadataType: z.string().default("all"),
     nameFilter: z.string().default(""),
@@ -311,15 +332,20 @@ tool(
         )
           objects.push({
             fqn: n.kind + "." + n.label,
-            path: project.local(n.path),
+            path: project.external ? n.path : project.local(n.path),
             ...(project.extension && { origin: n.extensionOrigin ?? "own" }),
           });
       }
     }
-    collect((await project.api("tree")).children);
+    if (project.external) {
+      const { externalObject: { kind, name, path } } = await project.api("metadata");
+      collect([{ kind, label: name, path }]);
+    } else {
+      collect((await project.api("tree")).children);
+    }
     return slice(objects, args);
   },
-  metadataProject,
+  objectProject,
 );
 function briefProperties(props) {
   const values = Object.create(null);
@@ -331,7 +357,7 @@ function briefProperties(props) {
 }
 tool(
   "get_metadata_details",
-  "Свойства, состав и редакция каждого объекта.",
+  "Свойства, состав и редакция каждого объекта. Для внешних объектов используйте ExternalReport.Имя или ExternalDataProcessor.Имя и имя проекта из list_projects.",
   {
     objectFqns: z.array(fqn).min(1).max(100),
     full: z.boolean().default(false),
@@ -360,7 +386,7 @@ tool(
     }
     return { objects };
   },
-  metadataProject,
+  objectProject,
 );
 const fieldNames = z.array(z.string().min(1).max(80)).min(1).max(128);
 const formOptions = {
@@ -385,10 +411,10 @@ const formOptions = {
 };
 tool(
   "create_metadata",
-  "Создать по FQN, например Catalog.Товары.Form.Карточка. properties — пары name/value. Для type укажите String(50), Number(15,2), Boolean, DateTime или CatalogRef.Имя. Дубликаты запрещены. В расширении имя нового объекта получает префикс расширения, итоговое имя - в fqn ответа.",
+  "Создать по FQN, например Catalog.Товары.Form.Карточка. Во внешнем отчёте или обработке доступны Form и Attribute внутри выбранного объекта. Для основной формы задайте formType=OBJECT и setAsDefault=true. properties — пары name/value, например type=String(50), Number(15,2), Boolean или DateTime. В конфигурациях также доступны ссылки, например CatalogRef.Имя. Дубликаты запрещены. В расширении итоговое имя с префиксом возвращается в fqn.",
   { ...edit, ...formOptions },
   (args, project) => change(args, true, project),
-  changedProject,
+  changedObjectProject,
 );
 tool(
   "borrow_metadata",
@@ -405,10 +431,10 @@ tool(
 );
 tool(
   "modify_metadata",
-  "Сохранить свойства объекта или поля по FQN. Для движений передайте RegisterRecords массивом ссылок.",
+  "Сохранить свойства объекта или поля по FQN. Во внешнем объекте укажите Synonym для заголовка или DefaultForm с FQN его существующей формы. Для движений документа передайте RegisterRecords массивом ссылок.",
   edit,
   (args, project) => change(args, false, project),
-  changedProject,
+  changedObjectProject,
 );
 tool(
   "apply_metadata_changes",

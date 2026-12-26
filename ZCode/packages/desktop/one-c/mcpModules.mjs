@@ -16,10 +16,12 @@ export async function mainProject(api, projectName) {
 }
 
 /** A configuration or an extension for the metadata tools. Its requests and answers use paths without a prefix. */
-export async function metadataProject(api, projectName, change = false) {
+export async function metadataProject(api, projectName, change = false, allowExternal = false) {
   const project = await findProject(api, projectName, change);
-  if (project.kind === "external")
-    throw Error("Метаданные внешних отчётов и обработок через MCP не меняются, доступны их модули и СКД.");
+  if (project.kind === "external") {
+    if (!allowExternal) throw Error("Инструмент недоступен для внешнего отчёта или обработки.");
+    return { ...scope(api, project), external: true };
+  }
   if (project.kind !== "extension") return scope(api, project);
   const { projects } = await api("workspace");
   const source = projects.find((p) => p.id === project.owner);
@@ -40,6 +42,8 @@ export async function metadataProject(api, projectName, change = false) {
 
 /** The same for the tools that change metadata. */
 export const changedProject = (api, projectName) => metadataProject(api, projectName, true);
+export const objectProject = (api, projectName) => metadataProject(api, projectName, false, true);
+export const changedObjectProject = (api, projectName) => metadataProject(api, projectName, true, true);
 
 const scope = (api, { prefix }) => ({
   api: (route, path = "Configuration.xml", body) => api(route, prefix + path, body),

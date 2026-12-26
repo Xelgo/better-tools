@@ -5,7 +5,7 @@ from xml.sax.saxutils import escape
 
 from designer_xml import ext_xml
 from properties import _spans
-from metadata import xml
+from metadata import EXTERNAL_FORMATS, xml
 
 PURPOSES = {
     **{
@@ -40,7 +40,7 @@ for kind in ("Catalog", "ChartOfCharacteristicTypes"):
 def slot(tag, purpose):
     if purpose in ("CUSTOM", "RECORD_SET"):
         return None
-    if tag in ("Report", "DataProcessor", "DocumentJournal", "FilterCriterion"):
+    if tag in ("Report", "DataProcessor", "DocumentJournal", "FilterCriterion") or tag in EXTERNAL_FORMATS:
         return "DefaultForm"
     return "Default" + purpose.title().replace("_", "") + "Form"
 
@@ -53,7 +53,11 @@ def reference(owner, ancestors):
 
 
 def purpose_for(spec, owner):
-    return spec.get("formType", "OBJECT" if owner.tag == "Document" else "CUSTOM")
+    return spec.get("formType", "OBJECT" if owner.tag == "Document" or owner.tag in EXTERNAL_FORMATS else "CUSTOM")
+
+
+def purposes_for(kind):
+    return ("OBJECT",) if kind in EXTERNAL_FORMATS else PURPOSES.get(kind, ())
 
 
 def list_settings(table):
@@ -120,7 +124,7 @@ def document_list(owner, name, purpose, form=()):
 
 def build(spec, owner, version, ancestors=()):
     purpose = purpose_for(spec, owner)
-    if purpose != "CUSTOM" and (spec["kind"] != "Form" or purpose not in PURPOSES.get(owner.tag, ())):
+    if purpose != "CUSTOM" and (spec["kind"] != "Form" or purpose not in purposes_for(owner.tag)):
         raise ValueError("Недопустимое назначение формы")
     # 平台根据 TableDataType 只注册 Object 或 RecordManager，错误的类型会导致 XDTO 导入失败。
     if owner.tag == "Table":
@@ -138,7 +142,7 @@ def build(spec, owner, version, ancestors=()):
             tag, name = "ExternalDataSourceTable", ".".join(ancestors)
         datatype = f"{tag}Object.{name}"
         attr = "Объект"
-        tail = "" if tag in ("Report", "DataProcessor") else "<SavedData>true</SavedData>"
+        tail = "" if tag in ("Report", "DataProcessor") or tag in EXTERNAL_FORMATS else "<SavedData>true</SavedData>"
         if purpose in ("LIST", "CHOICE", "FOLDER_CHOICE"):
             attr, datatype = "Список", "DynamicList"
             tail = list_settings(reference(owner, ancestors))
@@ -154,7 +158,7 @@ def build(spec, owner, version, ancestors=()):
         elif tag == "Document":
             settings = ("<AutoTime>CurrentOrLast</AutoTime><UsePostingMode>Auto</UsePostingMode>"
                         "<RepostOnWrite>true</RepostOnWrite>")
-        elif tag == "Report":
+        elif tag in ("Report", "ExternalReport"):
             settings = ("<ReportFormType>Main</ReportFormType><AutoShowState>Auto</AutoShowState>"
                         "<ReportResultViewMode>Auto</ReportResultViewMode>"
                         "<ViewModeApplicationOnSetReportResult>Auto</ViewModeApplicationOnSetReportResult>")
@@ -351,7 +355,7 @@ def _write_default(raw, owner, prop, value):
 
 
 def default_slots(owner):
-    purposes = PURPOSES.get(owner.tag, ())
+    purposes = purposes_for(owner.tag)
     if owner.tag == "Table":
         purposes = ("OBJECT", "LIST", "CHOICE") if owner.findtext("Properties/TableDataType") == "ObjectData" else ("RECORD", "LIST")
     order = ("OBJECT", "FOLDER", "RECORD", "LIST", "CHOICE", "FOLDER_CHOICE", "SAVE", "LOAD")
