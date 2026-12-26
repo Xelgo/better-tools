@@ -515,6 +515,17 @@ class McpModules(McpArea):
             self.assertNotIn("error", result)
             page.wait_for_function("active.model.getValue().includes('Процедура Проверка(')")
             self.assertEqual(page.evaluate("active.model.getValue(1)"), self.text(self.main, path))
+            # The next handler is created by the form editor, without an MCP event.
+            page.click("#formDesign")
+            page.click("#formEvents")
+            page.select_option("#bindEvent", "OnCreateAtServer")
+            page.click("#wsApply")
+            expect(page.locator("#wsApply")).not_to_be_visible()
+            page.wait_for_function("active.mode === 'bsl' && editor.getValue().includes('ПриСозданииНаСервере(')")
+            page.evaluate("editor.focus()")
+            page.keyboard.press("ControlOrMeta+z")
+            self.assertEqual(page.evaluate("editor.getValue()"), "// Черновик")
+            self.assertIn("ПриСозданииНаСервере(", self.text(self.main, path))
 
     def test_open_during_write(self):
         path = f"@{self.ws.state['projects'][-1]['id']}/{COMMON}"

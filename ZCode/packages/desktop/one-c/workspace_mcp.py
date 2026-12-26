@@ -18,6 +18,8 @@ DEFAULT_HASH_THREADS = 16
 class ModuleWindows:
     """One event stream per IDE window. Only check_module asks the windows about their tabs."""
 
+    timeout = 0.5
+
     def __init__(self):
         self.lock = threading.Lock()
         self.windows = set()
@@ -58,7 +60,7 @@ class ModuleWindows:
                     self.pending[key] = replies[key] = Future()
         if not replies:
             return []
-        wait(replies.values(), timeout=0.5)
+        wait(replies.values(), timeout=self.timeout)
         with self.lock:
             for key in replies:
                 self.pending.pop(key, None)

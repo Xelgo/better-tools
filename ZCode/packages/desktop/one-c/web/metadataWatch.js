@@ -22,45 +22,49 @@ window.refreshProjectTitle = (project, doc) => {
   paint();
 };
 
-function unchangedLines(from, to) {
-  let start = 0, end = 0;
-  const size = Math.min(from.length, to.length);
-  while (start < size && from[start] === to[start]) start++;
-  while (end < size - start && from.at(-1 - end) === to.at(-1 - end)) end++;
-  return { start, end };
-}
-
-/** Keep the user's edit when the two changed ranges in the saved text are disjoint. */
+/** Keep the draft if an unchanged line separates each pair of edits. */
 function mergeDraft(t, text) {
   const base = t.savedText.split(/\r\n?|\n/), mine = t.model.getLinesContent(), disk = text.split(/\r\n?|\n/);
-  const a = unchangedLines(base, mine), b = unchangedLines(base, disk);
-  if (a.start + b.end > base.length)
-    return disk.slice(0, disk.length - b.end).concat(mine.slice(base.length - b.end)).join("\n");
-  if (b.start + a.end > base.length)
-    return mine.slice(0, mine.length - a.end).concat(disk.slice(base.length - a.end)).join("\n");
-  return text;
+  const edits = window.moduleLineChanges(base, mine).concat(window.moduleLineChanges(base, disk));
+  const result = [];
+  let end = 0;
+  for (const edit of edits.sort((a, b) => a.from - b.from)) {
+    if (result.length && edit.from <= end) return text;
+    result.push(base.slice(end, edit.from), edit.part);
+    end = edit.to;
+  }
+  result.push(base.slice(end));
+  return result.flat().join("\n");
 }
 
 /** Show the text that another program has written. The cursor and the scroll position stay at their code. */
-window.reloadText = (t, text, undoable = false) => {
+window.reloadText = (t, text, undoable = false, join = false) => {
   const { model } = t;
   const from = model.getLinesContent(), to = text.split(/\r\n|\r|\n/);
-  const { start, end } = unchangedLines(from, to);
-  if (start === from.length && start === to.length) return false;
+  const changes = window.moduleLineChanges(from, to);
+  if (!changes.length) return false;
   const shown = active === t && editor.getModel() === model;
   const view = shown ? editor.saveViewState() : t.view;
-  const move = p => {
-    if (p && p.lineNumber > from.length - end) p.lineNumber += to.length - from.length;
+  // 单次整段替换会把中间未改动代码的标记留在错误的字符偏移。按原行号从后往前移动。
+  const move = (p, key = "lineNumber") => {
+    for (const edit of changes) if (p && p[key] > edit.to) p[key] += edit.delta;
   };
   for (const cursor of view?.cursorState || []) {
     move(cursor.selectionStart);
     move(cursor.position);
   }
   move(view?.viewState?.firstPosition);
+  const folding = view?.contributionsState?.["editor.contrib.folding"];
+  for (const region of folding?.collapsedRegions || []) {
+    move(region, "startLineNumber");
+    move(region, "endLineNumber");
+  }
+  if (folding) folding.lineCount = to.length;
   if (undoable) {
-    const edit = window.moduleLineEdit(model, start, from.length - end, to.slice(start, to.length - end));
-    model.pushStackElement();
-    model.pushEditOperations(shown ? editor.getSelections() : null, [edit], () => null);
+    const edits = changes.map(e => window.moduleLineEdit(model, e.from, e.to, e.part));
+    if (join) model.popStackElement();
+    else model.pushStackElement();
+    model.pushEditOperations(shown ? editor.getSelections() : null, edits, () => null);
     model.pushStackElement();
   } else model.setValue(text);
   if (shown) editor.restoreViewState(view);
@@ -75,17 +79,21 @@ window.reloadModule = (t, doc, agent = false) => {
   t.moduleEvents = doc.moduleEvents;
   const draft = agent && t.dirty;
   const text = draft ? mergeDraft(t, doc.text) : doc.text;
-  const changed = window.reloadText(t, text, agent);
+  // 内容变更通知会清除提示。保留被替换的草稿，直到用户编辑或保存，文件重载也并入同一步撤销。
+  const replaced = !t.dirty && t.mcpNotice;
+  const changed = window.reloadText(t, text, agent || replaced, replaced);
   t.savedText = doc.text;
   const merged = draft && text.replace(/\r\n?/g, "\n") !== doc.text.replace(/\r\n?/g, "\n");
   t.saved = merged ? null : t.model.getAlternativeVersionId();
-  if (agent) {
+  if (agent || replaced) {
     t.outside = false;
     delete t.autosaveError;
     debugTools.saved(t, doc.text, t.saved);
-    if (draft && changed) t.mcpNotice = merged
+    if (replaced) t.mcpNotice = replaced;
+    else if (draft && changed) t.mcpNotice = merged
       ? "MCP обновил модуль. Ваши правки остались во вкладке."
-      : "MCP обновил модуль. " + ideSettings.commandKey("Ctrl+Z") + " вернёт ваш черновик.";
+      : "MCP заменил черновик. " + ideSettings.commandKey("Ctrl+Z") + " вернёт его за один шаг.";
+    else if (!merged) delete t.mcpNotice;
   }
   mark(t);
   if (active === t) {
@@ -120,7 +128,7 @@ window.watchMetadata = () => {
     const { path, revision, check, digest } = JSON.parse(data);
     const t = tabs.find(tab => tab.mode === "bsl" && tab.path === path);
     if (check) {
-      let state = t ? "pending" : "closed";
+      let state = t?.loading ? "pending" : "closed";
       if (t?.ready) {
         const bytes = new TextEncoder().encode(t.model.getValue(monaco.editor.EndOfLinePreference.LF));
         const hash = await crypto.subtle.digest("SHA-256", bytes);

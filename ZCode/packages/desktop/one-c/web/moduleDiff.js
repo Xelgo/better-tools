@@ -41,8 +41,10 @@ function changes(center, side, column) {
   }
   const result = [];
   function gap(from, other) {
-    if (from !== a || other !== b)
-      result.push({ from, to: a, column, delta: b - other - (a - from) });
+    if (from === a && other === b) return;
+    const delta = b - other - (a - from);
+    if (column === undefined) result.push({ from, to: a, delta, part: side.slice(other, b) });
+    else result.push({ from, to: a, column, delta });
   }
   for (let item = tails.at(-1); item; item = item.prev) {
     gap(item.i + 1, item.j + 1);
@@ -89,7 +91,8 @@ function align(left, center, right) {
 }
 
 let leftLines, rightLines;
-self.onmessage = ({ data }) => {
+if (typeof window !== "undefined") window.moduleLineChanges = changes;
+else self.onmessage = ({ data }) => {
   if (data.left) {
     leftLines = data.left;
     rightLines = data.right;
