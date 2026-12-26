@@ -2,7 +2,6 @@
 
 import json
 import subprocess
-import unittest
 from xml.etree import ElementTree
 
 from check_forms import descriptor, write
