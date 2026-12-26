@@ -520,6 +520,9 @@
           </div>
           <div id="dbgPoints" class="wsColumn dbgPanel" role="region" aria-label="Точки останова" hidden>
             <div class="wsBar"><strong>Точки останова</strong><div class="fill"></div>
+              <button data-points-command="dbgDisableAll" data-icon="circle-off" title="Отключить все" aria-label="Отключить все" disabled></button>
+              <button data-points-command="dbgEnableAll" data-icon="circle-check" title="Включить все" aria-label="Включить все" disabled></button>
+              <button data-points-command="dbgRemoveAll" data-icon="trash-2" title="Убрать все точки останова" aria-label="Убрать все точки останова" disabled></button>
               <button id="dbgErrorRules" data-icon="octagon-alert" title="Остановка по ошибке…" aria-label="Остановка по ошибке…" aria-pressed="false"></button>
               <button class="dbgClose" data-icon="x" title="Скрыть панель" aria-label="Скрыть панель"></button>
             </div>
@@ -651,6 +654,7 @@
       <button id="dbgStep"><span data-icon="redo-dot"></span><span>Шаг через</span></button>
       <button id="dbgIn"><span data-icon="arrow-down-to-dot"></span><span>Шаг в</span></button>
       <button id="dbgOut"><span data-icon="arrow-up-from-dot"></span><span>Шаг из</span></button>
+      <button id="dbgCursor"><span data-icon="mouse-pointer-2"></span><span>Идти до курсора</span></button>
       <hr>
       <button id="dbgMeasure"><span data-icon="timer"></span><span>Начать замер</span></button>
       <button id="dbgDisconnect"><span data-icon="unplug"></span><span>Отключить</span></button>
@@ -658,6 +662,9 @@
       <hr>
       <button id="dbgShowTargets" aria-controls="dbgTargets"><span data-icon="monitor-dot"></span><span>Предметы отладки</span></button>
       <button id="dbgShowPoints" aria-controls="dbgPoints"><span data-icon="circle-dot"></span><span>Точки останова</span></button>
+      <button id="dbgDisableAll"><span data-icon="circle-off"></span><span>Отключить все точки останова</span></button>
+      <button id="dbgEnableAll"><span data-icon="circle-check"></span><span>Включить все точки останова</span></button>
+      <button id="dbgRemoveAll"><span data-icon="trash-2"></span><span>Убрать все точки останова</span></button>
       <button id="dbgShowErrors"><span data-icon="octagon-alert"></span><span>Остановка по ошибке…</span></button>
       <button id="dbgShowStack" aria-controls="dbgStack"><span data-icon="layers"></span><span>Стек вызовов</span></button>
       <button id="dbgShowLocals" aria-controls="dbgLocals"><span data-icon="variable"></span><span>Локальные переменные</span></button>

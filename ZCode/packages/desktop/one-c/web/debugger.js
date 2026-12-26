@@ -41,7 +41,8 @@ window.debugTools = (() => {
       "WebSocketFileMode",
       "OData",
     ]),
-    steps = { dbgContinue: "Continue", dbgStep: "Step", dbgIn: "StepIn", dbgOut: "StepOut" };
+    steps = { dbgContinue: "Continue", dbgStep: "Step", dbgIn: "StepIn", dbgOut: "StepOut", dbgCursor: "RunToCursor" };
+  const pointButtons = [...document.querySelectorAll("[data-points-command]")];
   let settings = {
     types: ["ManagedClient", "ServerEmulation", "Server"],
     users: [],
@@ -52,7 +53,7 @@ window.debugTools = (() => {
   let state = {},
     target = "",
     frame = 0,
-    menuState;
+    menuState, paused;
   let generation = 0, timer, pending = Promise.resolve();
   let saving = Promise.resolve(),
     loaded, // Without the stored points nothing may overwrite them.
@@ -186,16 +187,22 @@ window.debugTools = (() => {
     status(message, true);
   }
 
+  function updateMenu() {
+    const flags = [!!state.session, !!stop(), !!state.recording, !!state.canTerminate,
+      !$("dbgDisableAll").disabled, !$("dbgEnableAll").disabled];
+    if (menuState !== flags.join()) {
+      menuState = flags.join();
+      window.oneCDebugMenu?.update(...flags);
+    }
+  }
+
   function toolbar() {
     const connected = !!state.session;
     for (const id of Object.keys(steps)) $(id).disabled = !stop();
     $("dbgStart").disabled = $("dbgCustom").disabled = connected;
     $("dbgTerminate").disabled = !state.canTerminate;
-    const flags = [connected, !!stop(), !!state.recording, !!state.canTerminate];
-    if (menuState !== flags.join()) {
-      menuState = flags.join();
-      window.oneCDebugMenu?.update(...flags);
-    }
+    paused?.set(!!stop());
+    updateMenu();
     $("dbgDisconnect").disabled = $("dbgMeasure").disabled = !connected;
     $("dbgMeasure").children[1].textContent = state.recording ? "Завершить замер" : "Начать замер";
     $("wsDebug").disabled = connected || $("wsLaunch").disabled;
@@ -426,6 +433,29 @@ window.debugTools = (() => {
     sendPoints();
   }
 
+  function pointCommands() {
+    const all = tracker.all();
+    $("dbgRemoveAll").disabled = !all.length;
+    $("dbgDisableAll").disabled = !all.some((p) => p.enabled);
+    $("dbgEnableAll").disabled = !all.some((p) => !p.enabled);
+    for (const button of pointButtons) button.disabled = $(button.dataset.pointsCommand).disabled;
+    updateMenu();
+  }
+
+  async function changeAll(id) {
+    const all = tracker.all();
+    if (!all.length) return;
+    if (id === "dbgRemoveAll") {
+      if (!await ask(`Убрать все точки останова (${all.length})?`,
+        { title: "Точки останова", yes: "Убрать", danger: true })) return;
+      // Another window can add points while the question is open.
+      all.forEach(tracker.remove);
+    } else {
+      for (const point of all) point.enabled = id === "dbgEnableAll";
+    }
+    pointsChanged();
+  }
+
   function setCondition(point, condition, field) {
     if (condition === point.condition) return;
     point.condition = condition;
@@ -520,6 +550,14 @@ window.debugTools = (() => {
       contextMenuGroupId: "debug",
       run: addSelection,
     });
+    paused = editor.createContextKey("debugPaused", !!stop());
+    editor.addAction({
+      id: "debug.cursor",
+      label: "Идти до курсора",
+      precondition: "debugPaused && editorLangId == bsl",
+      contextMenuGroupId: "debug",
+      run: () => $("dbgCursor").click(),
+    });
     decorate();
   }
 
@@ -568,6 +606,7 @@ window.debugTools = (() => {
                 : "Запустите приложение с отладкой или подключитесь к серверу 1С.",
             ));
     } else if (tab === "points") {
+      pointCommands();
       if (typing) {
         typing.refresh = true;
         return;
@@ -654,6 +693,23 @@ window.debugTools = (() => {
 
   const moduleReady = () => active?.mode === "bsl" && !!active.ready && active.model === editor.getModel();
 
+  function step(action) {
+    const fields = {};
+    if (action === "RunToCursor") {
+      if (!moduleReady() || !$("gitDiff").hidden) return status("Откройте модуль", true);
+      const line = editor.getPosition().lineNumber;
+      const code = active.model.getLineContent(line).trim();
+      if (!code || /^(\/\/|#|&|\|)/.test(code)) return status("Выберите строку с кодом", true);
+      fields.path = active.path;
+      fields.line = tracker.baseLine({ path: active.path, line });
+      if (!fields.line) return status("Этой строки ещё нет в базе", true);
+    }
+    pressed = $("toolbar").contains(document.activeElement) ? document.activeElement : null;
+    ++generation;
+    debuggerValues.invalidate();
+    send(action, fields).catch(() => {});
+  }
+
   function editorCommand(id) {
     if (!moduleReady()) return;
     if (id === "watch") addSelection();
@@ -703,13 +759,11 @@ window.debugTools = (() => {
       const readRules = debugErrors.bind();
     };
     debugErrors.init();
-    for (const [id, action] of Object.entries(steps))
-      $(id).onclick = () => {
-        pressed = $("toolbar").contains(document.activeElement) ? document.activeElement : null;
-        ++generation;
-        debuggerValues.invalidate();
-        send(action).catch(() => {});
-      };
+    for (const [id, action] of Object.entries(steps)) $(id).onclick = () => step(action);
+    for (const button of pointButtons) {
+      const id = button.dataset.pointsCommand;
+      button.onclick = $(id).onclick = () => changeAll(id);
+    }
     $("dbgDisconnect").onclick = () => send("disconnect").catch(() => {});
     $("dbgTerminate").onclick = async () => {
       const { session } = state;
@@ -735,11 +789,13 @@ window.debugTools = (() => {
       if (name !== "watch" && name !== "locals" && name !== "collections") render(name);
     }
     bodies.points.oncontextmenu = (e) => {
+      if (e.defaultPrevented) return;
       const field = e.target.closest("tr")?.querySelector("[data-condition]");
       const point = field && shownPoints[field.dataset.condition];
-      if (!point) return;
       projects.menuAt(e, [
-        ["Редактировать условие", "pencil", () => openCondition(point)],
+        ...(point ? [["Редактировать условие", "pencil", () => openCondition(point)], null] : []),
+        ...pointButtons.map((b) => [b.getAttribute("aria-label"), b.dataset.icon, () => b.click(),
+          b.disabled, ideSettings.hint(b.dataset.pointsCommand)]),
       ]);
     };
     bodies.points.addEventListener("focusin", focusCondition);

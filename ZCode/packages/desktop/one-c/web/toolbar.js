@@ -9,7 +9,7 @@ window.buttonBar = (() => {
   const defaults = {
     development: ["save", "undoDraft", "redoDraft", line, "update", "wsDebug", "launch", line,
       "searchTree", "locate", "toggleProblems", "syntaxButton"],
-    debug: ["dbgContinue", "dbgStep", "dbgIn", "dbgOut", "dbgTerminate", line,
+    debug: ["dbgContinue", "dbgStep", "dbgIn", "dbgOut", "dbgCursor", "dbgTerminate", line,
       "point", "dbgShowErrors", "watch", "dbgMeasure", line, "save", "update"],
     git: ["gitRefresh", "gitFetch", "gitPull", "gitPush", line,
       "gitCommit", "gitCreate", "gitCompare", "gitStash", line, "save"],
@@ -43,6 +43,7 @@ window.buttonBar = (() => {
       dbgStep: { title: "Шаг через", icon: "redo-dot", off: stopped("dbgStep") },
       dbgIn: { title: "Шаг в", icon: "arrow-down-to-dot", off: stopped("dbgIn") },
       dbgOut: { title: "Шаг из", icon: "arrow-up-from-dot", off: stopped("dbgOut") },
+      dbgCursor: { title: "Идти до курсора", icon: "mouse-pointer-2", off: () => stopped("dbgCursor")() || module() },
       dbgTerminate: { title: "Завершить", icon: "square", color: "tree-rose", off: off("dbgTerminate",
         () => debugTools.connected() ? "Клиент запущен не из IDE" : "Отладка не запущена") },
       dbgDisconnect: { title: "Отключить отладчик", icon: "unplug", off: session("dbgDisconnect") },
@@ -403,7 +404,7 @@ window.buttonBar = (() => {
     const observer = new MutationObserver(refresh);
     const attributes = { attributes: true, attributeFilter: ["disabled", "hidden", "class", "aria-pressed", "aria-expanded"] };
     for (const id of ["wsUpdate", "wsDebug", "wsLaunch", "dbgContinue", "dbgStep", "dbgIn", "dbgOut", "dbgTerminate",
-      "dbgDisconnect", "dbgMeasure", "dbgErrorRules", "filter", "toggleProblems", "inspector",
+      "dbgCursor", "dbgDisconnect", "dbgMeasure", "dbgErrorRules", "filter", "toggleProblems", "inspector",
       "gitBar", "gitRefresh", "gitCommit", "gitCreate", "gitCompare"]) observer.observe($(id), attributes);
     observer.observe($("gitAction"), { ...attributes, subtree: true });
     observer.observe($("gitStatus"), { attributes: true, attributeFilter: ["title"] });

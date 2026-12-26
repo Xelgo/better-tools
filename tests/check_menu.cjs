@@ -165,7 +165,8 @@ async function check(tmp) {
       if (item.enabled) item.click({ triggeredByAccelerator: true }, win, win.webContents);
       return item.enabled;
     }, { win, label });
-    for (const label of ["Продолжить", "Шаг через", "Шаг в", "Шаг из", "Начать замер", "Отключить", "Завершить"])
+    for (const label of ["Продолжить", "Шаг через", "Шаг в", "Шаг из", "Идти до курсора", "Начать замер",
+      "Отключить", "Завершить", "Отключить все точки останова", "Включить все точки останова", "Убрать все точки останова"])
       assert.equal(await debug(label), false, label);
     for (const label of ["Предметы отладки", "Точки останова", "Стек вызовов", "Локальные переменные", "Табло", "Замеры"]) {
       assert.ok(await debug(label));

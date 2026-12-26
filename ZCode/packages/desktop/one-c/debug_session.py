@@ -81,6 +81,9 @@ class DebugSession:
         self.version = 0
         self.started = time()
         self.settings = {}
+        self.point_groups = {}  # Last permanent points sent, even if a module has since disappeared.
+        self.cursor = None
+        self.restore_pending = False
         self.quiet = set()  # The targets that an agent steps through.
         self.kept = None  # The last value that an agent reads in parts.
 
@@ -103,6 +106,46 @@ class DebugSession:
             self.close()
             raise
 
+    def send_points(self, groups):
+        if self.cursor:
+            _, key, line = self.cursor
+            # Only the wire copy replaces a condition. None means a temporary point.
+            groups = groups.copy()
+            groups[key] = [p for p in groups.get(key, []) if p[0] != line] + [(line, None)]
+        self.http.breakpoints(groups)
+        self.restore_pending = False
+
+    def set_points(self, rows):
+        groups = self.modules.points(rows)
+        self.send_points(groups)
+        self.point_groups = groups
+
+    def cancel_cursor(self, target=None):
+        if self.cursor and (target is None or self.cursor[0] == target):
+            self.cursor = None
+            self.restore_pending = True
+        if self.restore_pending:
+            try:
+                self.send_points(self.point_groups)
+            except ValueError as exc:
+                # Do not lose other events in this reply. Retry after the next successful ping.
+                self.listener_error = str(exc)
+
+    def run_to_cursor(self, uid, body):
+        line, path = body.get("line"), body.get("path")
+        if not isinstance(path, str) or type(line) is not int or line < 1:
+            raise ValueError("Выберите строку в модуле")
+        groups = self.modules.points([dict(path=path, line=line, condition="", enabled=True)])
+        if not groups:
+            raise ValueError("Отладка идёт в другом проекте")
+        self.cursor = uid, next(iter(groups)), line
+        try:
+            self.send_points(self.point_groups)
+            self.http.step(uid, "Continue")
+        except ValueError:
+            self.cancel_cursor()
+            raise
+
     def configure(self, changes):
         """Rules for errors come without the other settings, which stay as they are."""
         settings = {**self.settings, **changes}
@@ -112,7 +155,7 @@ class DebugSession:
         users = {u.strip().casefold() for u in settings["users"] if u.strip()}
         validate(settings)
         if "points" in changes:
-            self.http.breakpoints(self.modules.points(settings["points"]))
+            self.set_points(settings["points"])
         # A type-only subscription must never attach another user's session.
         self.http.auto([] if users else types)
         # The last one: after a refusal 1C has the old rules, as the window shows.
@@ -126,6 +169,7 @@ class DebugSession:
         for uid in excluded:
             self.connected.discard(uid)
             self.stops.pop(uid, None)
+            self.cancel_cursor(uid)
 
     def accept(self, target):
         return matches(target, self.types, self.users)
@@ -139,6 +183,8 @@ class DebugSession:
         available = {node.findtext("id"): target_info(node) for node in items}
         self.targets = {uid: t for uid, t in available.items() if uid and self.accept(t)}
         self.connected.intersection_update(available)
+        if self.cursor and self.cursor[0] not in self.connected:
+            self.cancel_cursor()
         self.excluded.intersection_update(available)
         for uid in self.stops.keys() - self.targets.keys():
             self.stops.pop(uid)
@@ -162,6 +208,7 @@ class DebugSession:
             except ValueError as exc:
                 with self.lock:
                     self.monitor_error = str(exc)
+                    self.cancel_cursor()
 
     def listen(self):
         while not self.done.is_set():
@@ -171,6 +218,8 @@ class DebugSession:
                     if self.done.is_set():
                         return
                     self.listener_error = ""
+                    if self.restore_pending:
+                        self.cancel_cursor()
                     self.failures.clear()
                     for event in reply.findall("result"):
                         self.event(event)
@@ -180,6 +229,7 @@ class DebugSession:
                 if not self.done.is_set():
                     with self.lock:
                         self.listener_error = str(exc)
+                        self.cancel_cursor()
                     self.done.wait(1)
 
     def event(self, event):
@@ -205,6 +255,7 @@ class DebugSession:
         target = target_info(node)
         uid = target["id"]
         if command == "targetQuit":
+            self.cancel_cursor(uid)
             self.connected.discard(uid)
             self.targets.pop(uid, None)
             self.stops.pop(uid, None)
@@ -234,6 +285,7 @@ class DebugSession:
                     }
                 )
             if frames:
+                self.cancel_cursor()
                 # The wire stack starts at the caller. Evaluation levels count from the callee.
                 frames.reverse()
                 newly_stopped = uid not in self.stops
@@ -388,13 +440,14 @@ class DebugSession:
                     self.excluded.add(uid)
                     self.connected.discard(uid)
                     self.stops.pop(uid, None)
+                    self.cancel_cursor(uid)
                     self.calculated.notify_all()
             elif op == "points":
-                self.http.breakpoints(self.modules.points(body["points"]))
+                self.set_points(body["points"])
                 self.settings["points"] = body["points"]
             elif op == "measure":
                 self.measure(body["enabled"] is True)
-            elif op in ("Step", "StepIn", "StepOut", "Continue", "evaluate", "modify"):
+            elif op in ("Step", "StepIn", "StepOut", "Continue", "RunToCursor", "evaluate", "modify"):
                 uid = body["target"]
                 stop = self.stops.get(uid)
                 if not stop or body.get("stop") != stop["id"]:
@@ -425,7 +478,12 @@ class DebugSession:
                     if expression is None and (path or view != "context"):
                         raise ValueError("Укажите выражение BSL")
                     return self.evaluate(uid, stop, frame, expression, path, view, offset)
-                self.http.step(uid, op)
+                if op == "RunToCursor":
+                    self.run_to_cursor(uid, body)
+                else:
+                    if self.restore_pending:
+                        self.send_points(self.point_groups)
+                    self.http.step(uid, op)
                 self.error = ""
                 self.stops.pop(uid)
                 self.calculated.notify_all()
@@ -495,7 +553,7 @@ class DebugSession:
         actions = [lambda: self.http.breakpoints({}), lambda: self.http.errors(False, []), self.release]
         if self.client is not None and self.client.poll() is not None:
             # The user has ended the client: its code on the server must not run on from the stop.
-            actions = []
+            actions = actions[:1] if self.cursor or self.restore_pending else []
         for action in (*actions, lambda: self.http.send("detachDebugUI")):
             try:
                 action()
@@ -527,3 +585,5 @@ class DebugSession:
                 self.finish_measure()
             self.calculated.notify_all()
             self.resources.close()
+            self.cursor = None
+            self.restore_pending = False
