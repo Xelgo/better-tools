@@ -237,8 +237,9 @@ class GitPanel(Tree):
         self.commit("Правка", COMMON, "// Правка")
         changed = file.read_bytes()
         with self.session() as page:
-            other = page.context.new_page()
-            other.goto(page.url)
+            with page.expect_popup() as window:
+                page.evaluate("() => { window.open(location.href) }")
+            other = window.value
             other.wait_for_function("() => window.openReference")
             open_module(other, COMMON)
             other.evaluate("""active.model.pushEditOperations([], [
