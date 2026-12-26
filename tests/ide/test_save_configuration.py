@@ -64,6 +64,28 @@ class SaveConfiguration(McpArea):
         page.wait_for_function("!projects.busy()")
         return job
 
+    def test_file_name_is_visible(self):
+        with self.page() as page:
+            page.set_viewport_size(dict(width=900, height=850))
+            self.open(page)
+            target = page.locator("#wsTarget")
+            for source, project, name in (("", self.main, "Учёт.cf"), ("Прокат", self.addon, "Аренда.cfe")):
+                if source:
+                    page.select_option("#wsSource", source)
+                path = str(project_data(project, self.ws) / "bin" / name)
+                expect(target).to_have_value(path)
+                with self.subTest(name=name):
+                    self.assertTrue(target.evaluate("e => e.scrollWidth > e.clientWidth && "
+                                                    "e.scrollLeft + e.clientWidth >= e.scrollWidth - 1"))
+                    expect(target).to_have_attribute("title", path)
+            expect(page.locator(".wsSelectionBar #wsReadExtensions")).to_be_visible()
+            other = project_data(self.main, self.ws) / "bin/Другой.cfe"
+            target.fill(str(other))
+            expect(target).to_have_attribute("title", str(other))
+            page.select_option("#wsSource", "")
+            expect(target).to_have_attribute("title", str(other.with_suffix(".cf")))
+            self.assertTrue(target.evaluate("e => e.scrollLeft + e.clientWidth >= e.scrollWidth - 1"))
+
     def test_configuration_and_extensions(self):
         file = project_data(self.main, self.ws) / "bin/Учёт.cf"
         addon = project_data(self.addon, self.ws) / "bin/Аренда.cfe"
