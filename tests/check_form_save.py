@@ -5,6 +5,7 @@ from tempfile import TemporaryDirectory
 from uuid import uuid4
 
 from check_forms import open_document, descriptor, expect, project, reader, sync_playwright, write
+from clean_dump import launch
 
 BOM = b"\xef\xbb\xbf"
 EXTERNAL = {"ExternalDataProcessor": "ВнешняяОбработкаОбъект", "ExternalReport": "ВнешнийОтчетОбъект"}
@@ -89,7 +90,7 @@ def exercise_external(page, url, file, form, caption):
     expect(page.locator('#formData [data-saved="Объект.Хранилище"]')).to_have_count(0)
     box.click()
     expect(box).to_be_checked()
-    page.keyboard.press("Control+s")
+    page.keyboard.press("ControlOrMeta+s")
     page.wait_for_function("!active.dirty && !active.saving")
     flag = "\r\n\t\t\t<SavedData>true</SavedData>".encode()
     assert form.read_bytes() == original.replace(flag, flag + saved("Объект.Порог").replace("\n", "\r\n").encode())
@@ -131,7 +132,7 @@ def exercise_type_change(page, url, data):
         expect(page.locator("#metadataDialog")).to_be_hidden()
 
     def save():
-        page.keyboard.press("Control+s")
+        page.keyboard.press("ControlOrMeta+s")
         page.wait_for_function("!active.dirty && !active.saving")
         return outside_type(data["file"].read_bytes(), "Период")
 
@@ -172,7 +173,7 @@ def exercise(page, url, data, shot=None):
         page.locator('#palette [data-key="SaveDataInSettings"] select').select_option(value)
 
     def save(expected):
-        page.keyboard.press("Control+s")
+        page.keyboard.press("ControlOrMeta+s")
         page.wait_for_function("!active.dirty && !active.saving")
         assert data["file"].read_bytes() == expected
 
@@ -291,7 +292,7 @@ if __name__ == "__main__":
         root = Path(tmp) / "src"
         data = prepare(root, "")
         with reader(root) as url:
-            browser = pw.chromium.launch(channel="msedge")
+            browser = launch(pw)
             page = browser.new_page(viewport={"width": 1570, "height": 940})
             page.set_default_timeout(20000)
             errors = []

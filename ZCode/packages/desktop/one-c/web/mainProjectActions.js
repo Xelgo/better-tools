@@ -1,5 +1,5 @@
 // Main configuration actions use the same reader for desktop and stdio.
-window.mainProjectActions = ({ modal, post, note, select, field, val, dialog, alertError }) => {
+window.mainProjectActions = ({ modal, post, note, select, val }) => {
   function validateConfiguration(n, installed) {
     const versions = [["", "Автоматически"], ...installed.map((v) => [v, v])];
     modal(
@@ -37,63 +37,8 @@ window.mainProjectActions = ({ modal, post, note, select, field, val, dialog, al
       },
     );
   }
-  function searchModules() {
-    modal(
-      "Найти в модулях",
-      field("Текст", "Query") +
-        '<label><input type="checkbox" id="wsCase"> Учитывать регистр</label>' +
-        '<div id="wsHits" aria-live="polite"></div>',
-      "Найти",
-      async () => {
-        const output = $("wsHits");
-        output.textContent = "Поиск в сохранённых модулях…";
-        try {
-          const { results, truncated } = await post(
-            {
-              query: $("wsQuery").value,
-              caseSensitive: $("wsCase").checked,
-              limit: 1000,
-            },
-            "search",
-          );
-          output.textContent = truncated
-            ? "Показаны первые 1000 строк"
-            : "Найдено строк — " + results.length;
-          for (const hit of results) {
-            const b = document.createElement("button");
-            b.type = "button";
-            b.textContent = hit.modulePath + " · " + hit.line + " · " + hit.text.trim();
-            b.onclick = async () => {
-              dialog.close();
-              try {
-                const node = await resolveFileNode(hit.modulePath);
-                const tab = await show(
-                  node || {
-                    kind: "bsl",
-                    label: hit.modulePath,
-                    path: hit.modulePath,
-                    workspaceId: "main",
-                  },
-                  "bsl",
-                );
-                if (tab?.ready && active === tab) jumpLine(hit.line, 1);
-              } catch (e) {
-                alertError(e);
-              }
-            };
-            output.append(b);
-          }
-          return false;
-        } catch (e) {
-          output.replaceChildren();
-          throw e;
-        }
-      },
-    );
-    $("wsQuery").focus();
-  }
   return (n, installed, busy) => [
-    ["Найти в модулях…", "search", searchModules, !!n.error],
+    ["Найти в модулях…", "search", () => moduleSearch.open(n), !!n.error],
     [
       "Проверить загрузку…",
       "database",

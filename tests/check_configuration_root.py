@@ -4,6 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from check_forms import descriptor, expect, name, reader, sync_playwright, write
+from clean_dump import launch
 from metadata import xml
 from platform1c import installed
 from properties import inspect_xml, patch_xml
@@ -68,7 +69,7 @@ def verify(browser, root, extension=False):
             expect(field("DefaultRoles")).to_have_value("Role.Администратор")
             field("Name").fill("НовоеИмя")
         with page.expect_response("**/api/save") as saved:
-            page.keyboard.press("Control+s")
+            page.keyboard.press("ControlOrMeta+s")
         assert saved.value.ok, saved.value.text()
         page.wait_for_function("active.ready && !active.dirty && !active.saving")
         assert not errors, errors
@@ -147,7 +148,7 @@ if __name__ == "__main__":
     os.environ["ONEC_NO_LSP"] = "1"
     check_profiles()
     with sync_playwright() as pw:
-        browser = pw.chromium.launch(channel="msedge")
+        browser = launch(pw)
         for version in dict.fromkeys(next((v for v in installed() if v.startswith(prefix)), None)
                                      for prefix in ("8.5.", "8.3.")):
             if version:

@@ -1076,7 +1076,8 @@ class Incremental(unittest.TestCase):
             with closing(review_incoming()) as view:
                 self.assertEqual((self.root / MODULE).read_bytes(), b"// first")
                 self.assertEqual(update.state_file("").read_bytes(), saved)
-                self.assertFalse(any(self.root.glob(".metadata/BetterTools/**/ObjectModule.bsl")))
+                backup = project_data(self.root) / "merge" / view.token / "0.copy"
+                self.assertFalse(backup.exists())
                 view.apply([view.rows[0]["id"]])
                 resume = view.update
             # Applying only to the project leaves the snapshot untouched until the next check.
@@ -1090,7 +1091,7 @@ class Incremental(unittest.TestCase):
             self.assertEqual((self.root / MODULE).read_bytes(), b"// remote")
             self.assertEqual((self.root / DESCRIPTOR).read_text(encoding="utf8"), XML)
             self.assertEqual(update.saved("")["generationId"], "b" * 40)
-            self.assertTrue(any(p.read_bytes() == b"// first" for p in self.root.glob(".metadata/BetterTools/**/ObjectModule.bsl")))
+            self.assertEqual(backup.read_bytes(), b"// first")
 
     def test_new_common_module_and_external_edits(self):
         manager = MODULE.replace("ObjectModule", "ManagerModule")

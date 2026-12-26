@@ -7,6 +7,7 @@ from tempfile import TemporaryDirectory
 
 sys.path[:0] = [".tools", "ZCode/packages/desktop/one-c"]
 from playwright.sync_api import expect, sync_playwright
+from clean_dump import launch
 from app import Conflict, Dump
 from creation import catalog, create
 from metadata import xml
@@ -133,11 +134,11 @@ def exercise(page, root, url):
     page.wait_for_function("() => active.mode === 'bsl' && editor.getPosition().lineNumber > 3")
     assert page.evaluate("editor.getValue()") == code
     page.click("#save")
-    expect(page.locator("#status")).to_contain_text("свойства")
+    expect(page.locator("#status")).to_contain_text("Сохраните также свойства сервиса")
     row("Чтение").click()
     expect(field("Handler")).to_have_value(GENERATED)
     assert before == path.read_bytes()
-    page.keyboard.press("Control+s")
+    page.keyboard.press("ControlOrMeta+s")
     expect(page.locator("#status")).to_contain_text("Сохранено")
     verify(root)
     page.reload()
@@ -208,7 +209,7 @@ def run(base, exe=None):
                             env=dict(os.environ, ZCODE_DATA_BASE_DIR=str(base / "profile"), ONEC_NO_LSP="1"))
     try:
         with sync_playwright() as pw:
-            browser = pw.chromium.launch(channel="msedge")
+            browser = launch(pw)
             exercise(browser.new_page(viewport={"width": 1420, "height": 820}), root, proc.stdout.readline().strip())
             browser.close()
     finally:

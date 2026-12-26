@@ -158,6 +158,7 @@ def exercise(browser, root, sources, name):
         field.press("Escape")
         expect(field).to_have_value("")
         field.fill("справочник . " + name.lower().replace("ё", "е"))
+        expect(choices.first).to_be_visible()
         field.press("Escape")
         field.press("Enter")
         expect(page.locator("#tree .selected .label mark")).to_have_text(name)
@@ -170,8 +171,11 @@ def exercise(browser, root, sources, name):
         field.fill("Справочник." + name)
         field.press("Control+Space")
         if sources:
+            expect(choices.locator("small").nth(1)).to_have_text(sources[-1].name)
             field.press("ArrowDown")
+            expect(choices.nth(1)).to_have_attribute("aria-selected", "true")
             field.press("Tab")
+            expect(page.locator("#treeHints")).to_be_hidden()
             field.press("Enter")
             expect(page.locator('#objectPage [data-key="Comment"] textarea')).to_have_value(sources[-1].name)
         else:
@@ -182,12 +186,16 @@ def exercise(browser, root, sources, name):
         expect(page.locator("#tree .selected .label mark")).to_have_text(name)
         if sources:
             field.fill("Справочник." + name)
+            expect(choices.locator("small").nth(1)).to_have_text(sources[-1].name)
             field.press("ArrowDown")
+            expect(choices.nth(1)).to_have_attribute("aria-selected", "true")
             field.press("Tab")
             field.press_sequentially(".Формы.")
             expect(choices.locator("small")).to_have_text([source.name for source in sources])
             field.press("ArrowDown")
+            expect(choices.nth(1)).to_have_attribute("aria-selected", "true")
             field.press("Tab")
+            expect(page.locator("#treeHints")).to_be_hidden()
             field.press("Enter")
             page.wait_for_function("label => active?.mode === 'form' && active.ready && "
                                    "projects.forPath(active.path).label === label", arg=sources[-1].name)

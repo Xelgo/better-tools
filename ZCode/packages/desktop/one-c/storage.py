@@ -2,6 +2,7 @@
 
 from contextlib import contextmanager
 from contextvars import ContextVar
+import errno
 from functools import wraps
 from hashlib import file_digest, sha256
 import shutil
@@ -28,20 +29,31 @@ def checked(path):
     return path
 
 
+class ProjectBusy(ValueError):
+    """Another writer or the platform is using the project."""
+
+
 @contextmanager
-def exclusive_lock(file, busy):
+def exclusive_lock(file, busy, *, project=False):
     """Hold a non-blocking process lock until the file handle closes."""
     checked(file).parent.mkdir(parents=True, exist_ok=True)
-    with file.open("a+b") as lock:
+    with file.open("rb" if project and file.name == ".gitignore" else "a+b") as lock:
         try:
             if os.name == "nt":
                 import msvcrt
+                if project:
+                    lock.seek(0, os.SEEK_END)
                 msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
             else:
                 import fcntl
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError as exc:
-            raise ValueError(busy) from exc
+            if not project:
+                raise ValueError(busy) from exc
+            # Some shared volumes have no locks. Ordinary saves must still work there.
+            # Windows can map ERROR_SHARING_BUFFER_EXCEEDED (36) to EACCES.
+            if exc.errno in (errno.EACCES, errno.EAGAIN) and getattr(exc, "winerror", None) not in (36, 50):
+                raise ProjectBusy(busy) from exc
         yield
 
 
@@ -170,6 +182,26 @@ def project_data(source, workspace=None, projects=None):
     return checked(ws.runtime / "projects" / root_key(source))
 
 
+def project_identity(root):
+    """A project may move, or another dump may take its place under the same name."""
+    ws = _workspace.get()
+    key = next((p["id"] for p in ws.state["projects"] if Path(p["path"]) == root), None) if ws else None
+    info = checked(root).stat()
+    return [key, str(root), info.st_dev, info.st_ino]
+
+
+def project_lock(root):
+    # All workspaces use the same settings folder. A queued merge can reach the
+    # project before its settings exist. Lock the ignore file at EOF, without changing it.
+    marker = local_dir(root) / ".gitignore"
+    if not marker.is_file():
+        if workspace_runtime():
+            prepare_private_dir(marker.parent)
+        else:
+            marker = runtime(root) / "write.lock"
+    return exclusive_lock(marker, "Другая операция записывает файлы проекта. Повторите позже.", project=True)
+
+
 def temp_parent():
     workspace = _workspace.get()
     if workspace is None:  # Standalone CLI tools have no active workspace.
@@ -222,9 +254,33 @@ def publish_copy(source, target, validate=None):
         shutil.copyfile(source, stage)
         if validate:
             validate(stage)
+        else:
+            shutil.copymode(source, stage)
         os.link(stage, target)
     finally:
         stage.unlink(missing_ok=True)
+
+
+def publish_base(source, target):
+    try:
+        publish_new(source, target)
+        return
+    except OSError as exc:
+        if exc.errno not in (errno.EPERM, errno.EACCES, errno.ENOTSUP, errno.ENOSYS, errno.EXDEV, errno.EINVAL):
+            raise
+    # Some volumes do not support hard links. Never open an existing base for writing.
+    with source.open("rb") as data:
+        created = None
+        try:
+            with target.open("xb") as out:
+                created = os.fstat(out.fileno())
+                if hasattr(os, "fchmod"):
+                    os.fchmod(out.fileno(), stat.S_IMODE(source.stat().st_mode))
+                shutil.copyfileobj(data, out)
+        except OSError:
+            if created and target.exists() and os.path.samestat(created, target.lstat()):
+                target.unlink()
+            raise
 
 
 def replace_file(source, target):
