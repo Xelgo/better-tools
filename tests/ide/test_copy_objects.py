@@ -179,6 +179,23 @@ class Objects(unittest.TestCase):
         self.assertRegex(" ".join(plan["blocked"]), "Обмен.*api")
         self.assertFalse((self.dst / object_path("HTTPService", "Обмен1")).exists())
 
+    def test_duplicate_service_address(self):
+        for kind, prop, suffix in (("HTTPService", "RootURL", ""), ("WebService", "DescriptorFileName", ".1cws")):
+            with self.subTest(kind=kind):
+                root = self.folder / kind
+                ws = self.area(configuration(root, [(kind, "Заявки"), (kind, "Склад")]))
+                for name, value in (("Заявки", "api"), ("Склад", "заявки1")):
+                    props = f"<{prop}>{value}{suffix}</{prop}>"
+                    write(root, object_path(kind, name), descriptor(kind, name, properties=props))
+                body = dict(path=CONFIG, duplicate=dict(kind=kind, name="Заявки"))
+                plan = execute(ws, dict(body, op="preview"))
+                self.assertEqual(plan["blocked"], [])
+                address = "Заявки11" + suffix
+                self.assertIn(address, plan["publication"])
+                execute(ws, dict(body, op="paste", digest=plan["digest"]))
+                for name, value in (("Заявки", "api" + suffix), ("Заявки1", address)):
+                    self.assertEqual(xml(root / object_path(kind, name)).findtext(".//" + prop), value)
+
     def test_whole_and_parts(self):
         ws = self.area(sample(self.src))
         data = self.copy(ws)
@@ -322,10 +339,12 @@ class Objects(unittest.TestCase):
         write(self.src, rel, descriptor(kind, name, children + "<Form>Вид</Form>"))
         form = rel[:-4] + "/Forms/Вид"
         write(self.src, form + ".xml", descriptor("Form", "Вид"))
+        item = (f'<Table name="Таблица" id="2"><DataPath>{attr}</DataPath>'
+                f'<RowPictureDataPath>{attr}.{column}</RowPictureDataPath></Table>' if column == "DefaultPicture" else
+                f'<LabelField name="Значение" id="2"><DataPath>{attr}.{column}</DataPath></LabelField>')
         write(self.src, form + "/Ext/Form.xml",
               '<Form xmlns:v8="v8" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" version="2.20">'
-              f'<ChildItems><LabelField name="Значение" id="2"><DataPath>{attr}.{column}</DataPath>'
-              f'</LabelField></ChildItems><Attributes><Attribute name="{attr}" id="1">'
+              f'<ChildItems>{item}</ChildItems><Attributes><Attribute name="{attr}" id="1">'
               f'<Type><v8:Type>cfg:{datatype}</v8:Type></Type><MainAttribute>true</MainAttribute>'
               f'{settings}</Attribute></Attributes></Form>')
         return ws, self.copy(ws, [dict(kind="Form", name="Вид")], rel)
@@ -333,6 +352,7 @@ class Objects(unittest.TestCase):
     def test_adopted_list_and_record_set(self):
         for kind, name, attr, datatype, tag in (
                 ("Catalog", "Товары", "Список", "DynamicList", "Attribute"),
+                ("DocumentJournal", "Доставка", "Список", "DynamicList", "Column"),
                 ("InformationRegister", "Цены", "Список", "DynamicList", "Dimension"),
                 ("InformationRegister", "Цены", "Набор", "InformationRegisterRecordSet.Цены", "Resource")):
             with self.subTest(kind=kind, attr=attr):
@@ -353,6 +373,46 @@ class Objects(unittest.TestCase):
                 self.assertFalse(rel.with_suffix("").exists())
                 write(self.dst, rel, before.replace("</ChildObjects>", member + "</ChildObjects>"))
                 self.assertEqual(self.paste(ws, data, path)["names"], ["Пр_Вид"])
+
+    def test_adopted_platform_paths(self):
+        for kind, name, columns in (
+                ("Catalog", "Маршруты", ["DefaultPicture", "SettingsComposer.Settings.Filter", "Filter", "Расчёт"]),
+                ("AccountingRegister", "Платежи", ["AccountDr", "ВалютаCr", "ВалютаDr"]),
+                ("CalculationRegister", "Тарифы", ["CalculationType", "RegistrationPeriod", "ActionPeriod", "ReversingEntry"])):
+            for column in columns:
+                with self.subTest(kind=kind, column=column):
+                    self.src, self.dst = self.folder / column, self.folder / ("Пр_" + column)
+                    settings = ('<Settings xsi:type="DynamicList"><ManualQuery>false</ManualQuery>'
+                                '<CalculatedField><dataPath>Расчёт</dataPath></CalculatedField>'
+                                f'<MainTable>{kind}.{name}</MainTable></Settings>')
+                    ws, data = self.form_source(kind, name, "Строки", "DynamicList", column, settings)
+                    path = self.adopted(ws, kind=kind, name=name)
+                    self.assertEqual(self.paste(ws, data, path)["names"], ["Пр_Вид"])
+
+    def test_adopted_record_set_paths(self):
+        for column in ("ExtDimensionDr1", "НеизвестноеПоле"):
+            with self.subTest(column=column):
+                self.src, self.dst = self.folder / column, self.folder / ("Пр_" + column)
+                ws, data = self.form_source("AccountingRegister", "Счета", "Строки", "AccountingRegisterRecordSet.Счета", column)
+                path = self.adopted(ws, kind="AccountingRegister", name="Счета")
+                self.assertEqual(self.paste(ws, data, path)["names"], ["Пр_Вид"])
+
+    def test_list_field_of_another_source(self):
+        settings = '<Settings xsi:type="DynamicList"><ManualQuery>false</ManualQuery><MainTable>Catalog.Прайс</MainTable></Settings>'
+        _, data = self.form_source("Catalog", "Прайс", "Ряды", "DynamicList", "Cost", settings, field("Cost"))
+        self.src = self.folder / "База"
+        ws = self.area(sample(self.src))
+        path = self.adopted(ws)
+        plan = execute(ws, dict(op="preview", path=path, paste=data))
+        self.assertIn("Ряды.Cost", " ".join(plan["blocked"]))
+
+    def test_list_common_attribute(self):
+        common = [("CommonAttribute", "Участок")]
+        settings = '<Settings xsi:type="DynamicList"><MainTable>Catalog.Товары</MainTable></Settings>'
+        ws, data = self.form_source("Catalog", "Товары", "Ряды", "DynamicList", "Участок", settings, extra=common)
+        path = self.adopted(ws, extra=common)
+        view = execute(ws, dict(op="preview", paste=data, path=path))
+        self.assertIn("Ряды.Участок", " ".join(view["blocked"]))
 
     def test_adopted_manual_query(self):
         settings = ('<Settings xsi:type="DynamicList"><ManualQuery>true</ManualQuery>'
@@ -449,6 +509,25 @@ class Objects(unittest.TestCase):
                 data = self.copy(ws, [dict(kind=kind, name="Новый")])
                 self.assertEqual(self.paste(target, data)["missing"], [label])
                 self.assertEqual(len(xml(self.dst / rel).find(".//" + tag)), 0)
+
+    def test_catalog_form_needs_one_owner(self):
+        owners = "<Owners>" + refs("Catalog.Страны", "Catalog.Округа") + "</Owners>"
+        ws = self.area(sample(self.src, owners))
+        form = (self.src / FORM).read_text("utf-8-sig")
+        item = '<InputField name="Группа" id="4"><DataPath>Объект.Owner</DataPath></InputField>'
+        write(self.src, FORM, form.replace("</ChildItems>", item + "</ChildItems>"))
+        data = self.copy(ws, ITEMS[1:])
+        target = self.area(configuration(self.dst))
+        plan = execute(target, dict(op="preview", path=CONFIG, paste=data))
+        self.assertIn("Объект.Owner", " ".join(plan["blocked"]))
+        with self.assertRaisesRegex(ValueError, "Карточка"):
+            execute(target, dict(op="paste", path=CONFIG, paste=data, digest=plan["digest"]))
+        self.assertFalse((self.dst / CAT).exists())
+        other = self.folder / "СВладельцем"
+        target = self.area(configuration(other, [("Catalog", "Округа")]))
+        write(other, "Catalogs/Округа.xml", descriptor("Catalog", "Округа"))
+        self.assertEqual(self.paste(target, data)["missing"], ["Catalog.Страны"])
+        self.assertEqual(xml(other / FORM).findtext(".//DataPath"), "Объект.Owner")
 
     def test_required_collections(self):
         cases = [
@@ -744,7 +823,10 @@ class Objects(unittest.TestCase):
         self.assertEqual((self.src / (origin[:-4] + picture)).read_bytes(), (self.dst / (origin[:-4] + picture)).read_bytes())
 
     def test_f9_warnings(self):
-        configuration(self.src, [("DocumentJournal", "Сводный"), ("Document", "Заказ"), ("AccumulationRegister", "Остатки")])
+        configuration(self.src, [("DocumentJournal", "Сводный"), ("Document", "Заказ"),
+                                 ("AccumulationRegister", "Остатки"), ("HTTPService", "Выгрузка")])
+        write(self.src, object_path("HTTPService", "Выгрузка"),
+              descriptor("HTTPService", "Выгрузка", properties="<RootURL>api</RootURL>"))
         journal(self.src)
         write(self.src, "AccumulationRegisters/Остатки.xml", descriptor("AccumulationRegister", "Остатки"))
         url = self.enterContext(reader(self.src))
@@ -753,7 +835,8 @@ class Objects(unittest.TestCase):
         page = browser.new_page(viewport=dict(width=1120, height=720))
         page.goto(url)
         tree = page.locator("#tree")
-        for name, message in (("Сводный", "Сводный1.Объём"), ("Остатки", "вместе с документом")):
+        for name, message in (("Сводный", "Сводный1.Объём"), ("Остатки", "вместе с документом"),
+                              ("Выгрузка", "Выгрузка1")):
             page.fill("#filter", name)
             tree.get_by_text(name, exact=True).first.click()
             page.click("#locate")
@@ -762,6 +845,12 @@ class Objects(unittest.TestCase):
             expect(page.locator("#wsFields")).to_contain_text(message)
             if name == "Сводный":
                 expect(page.locator("#wsApply")).to_have_text("Вставить без них")
+            elif name == "Выгрузка":
+                expect(page.locator("#wsFields")).to_contain_text("Корневой URL")
+                page.fill("#treeCopyName", "Доставка")
+                page.click("#wsApply")
+                expect(page.locator("#wsFields")).to_contain_text("Доставка")
+                self.assertFalse((self.src / object_path("HTTPService", "Доставка")).exists())
             else:
                 expect(page.locator("#wsApply")).to_be_hidden()
                 expect(page.locator("#wsFields")).not_to_contain_text("Нельзя удалить")
@@ -770,7 +859,12 @@ class Objects(unittest.TestCase):
                 for theme in ("light", "dark"):
                     page.evaluate("theme => ideTheme.set(theme)", theme)
                     page.screenshot(path=Path(shots) / f"{name}-{theme}.png")
-            page.click("#wsCancel")
+            if name == "Выгрузка":
+                page.click("#wsApply")
+                expect(tree.get_by_text("Доставка", exact=True)).to_be_visible()
+                self.assertEqual(xml(self.src / object_path("HTTPService", "Доставка")).findtext(".//RootURL"), "Доставка")
+            else:
+                page.click("#wsCancel")
 
     def test_navigator(self):
         sample(self.src, "<BasedOn><xr:Item>Document.Заказ</xr:Item></BasedOn>")
