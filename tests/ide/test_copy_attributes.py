@@ -10,6 +10,7 @@ from uuid import uuid4
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from check_forms import descriptor, expect, reader, sync_playwright, write
 import app
+import extension_borrow
 from designer_xml import namespaces
 from metadata import Dump, object_path, xml
 from properties import inspect_xml
@@ -31,15 +32,27 @@ def field(name, datatype=STRING, props="", kind="Attribute"):
             f'<Type>{datatype}</Type>{props}</Properties></{kind}>')
 
 
+def link(path):
+    return ('<ChoiceParameterLinks><xr:Link><xr:Name>Отбор.Ссылка</xr:Name>'
+            f'<xr:DataPath xsi:type="xs:string">{path}</xr:DataPath>'
+            '<xr:ValueChange>Clear</xr:ValueChange></xr:Link></ChoiceParameterLinks>')
+
+
 def fixture(root, extension=False):
     generated = "".join(f'<xr:GeneratedType name="Document{role}.Приход.Строки" category="{role}">'
                         f'<xr:TypeId>{uuid4()}</xr:TypeId><xr:ValueId>{uuid4()}</xr:ValueId></xr:GeneratedType>'
                         for role in ("TabularSection", "TabularSectionRow"))
-    columns = field("Артикул") + field("Вес", NUMBER) + field("Готов", "<v8:Type>xs:boolean</v8:Type>")
+    columns = field("Артикул", props=link("Document.Приход.TabularSection.Строки.Attribute.Вес"))
+    columns += field("Вес", NUMBER) + field("Готов", "<v8:Type>xs:boolean</v8:Type>")
     table = (f'<TabularSection uuid="{uuid4()}"><InternalInfo>{generated}</InternalInfo><Properties><Name>Строки</Name>'
-             f'<Synonym/><Comment/><LineNumberLength>9</LineNumberLength></Properties>'
+             '<Synonym/><Comment/><LineNumberLength>9</LineNumberLength><StandardAttributes>'
+             '<xr:StandardAttribute name="LineNumber"><xr:Synonym><v8:item><v8:lang>ru</v8:lang>'
+             '<v8:content>Позиция</v8:content></v8:item></xr:Synonym></xr:StandardAttribute></StandardAttributes></Properties>'
              f'<ChildObjects>{columns}</ChildObjects></TabularSection>')
     children = field("Марка", props="<Indexing>Index</Indexing>") + field("Масса", NUMBER)
+    children += field("Договор", props=link("Document.Приход.Attribute.Склад") +
+                      "<LinkByType><xr:DataPath>Document.Приход.Attribute.Марка</xr:DataPath>"
+                      "<xr:LinkItem>0</xr:LinkItem></LinkByType>")
     children += field("Склад", "<v8:Type>cfg:CatalogRef.Склады</v8:Type>") + table
     objects = [("Document", "Приход", children), ("Catalog", "Склады", ""),
                ("InformationRegister", "Цены", ""), ("AccumulationRegister", "Остатки", ""),
@@ -53,7 +66,7 @@ def fixture(root, extension=False):
     for kind, name, content in [*objects, ("Configuration", root.name, members)]:
         text = descriptor(kind, name, content, props if kind == "Configuration" else "")
         header = '<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" version="2.20"'
-        text = header + namespaces("v8 xr cfg xs xsi", "2.20") + text[text.index(">"):]
+        text = header + namespaces("app v8 xr cfg xs xsi", "2.20") + text[text.index(">"):]
         write(root, "Configuration.xml" if kind == "Configuration" else object_path(kind, name), text)
     return Dump(root)
 
@@ -65,7 +78,7 @@ def request(dump, path, preview=False, **body):
 
 def copy(dump, path, *names):
     nodes = inspect_xml(dump.path(path).read_bytes())["nodes"]
-    refs = [next(n["id"] for n in nodes if n["name"] == name) for name in names]
+    refs = [next(n["id"] for n in nodes if n["name"] == name and n["kind"] != "StandardAttribute") for name in names]
     items = request(dump, path, True, copyMembers=refs)["items"]
     return [dict(item, token=str(uuid4()), parent="0.0") for item in items]
 
@@ -91,17 +104,22 @@ class Clipboard(unittest.TestCase):
         table = children[1]
         self.assertEqual(table.findtext("Properties/LineNumberLength"), "5")
         self.assertEqual(table.findtext("Properties/Use"), "ForItem")
+        self.assertEqual(table.findtext("Properties/StandardAttributes/StandardAttribute/Synonym/item/content"), "Позиция")
         self.assertEqual([t.get("name") for t in table.findall("InternalInfo/GeneratedType")],
                          ["CatalogTabularSection.Склады.Строки", "CatalogTabularSectionRow.Склады.Строки"])
         cols = table.find("ChildObjects")
         self.assertEqual([c.findtext("Properties/Name") for c in cols], ["Артикул", "Вес", "Готов"])
         self.assertEqual(cols[1].findtext("Properties/Type/NumberQualifiers/FractionDigits"), "3")
         self.assertIsNone(cols[0].find("Properties/Use"))
+        self.assertEqual(cols[0].findtext(".//DataPath"), "Catalog.Склады.TabularSection.Строки.Attribute.Вес")
+        self.assertEqual(source.read_bytes(), before)
+        request(self.dump, DOC, structure=dict(add=items[:1]))
+        self.assertEqual(xml(source).findall(".//TabularSection")[-1].findtext(".//DataPath"),
+                         "Document.Приход.TabularSection.Строки1.Attribute.Вес")
         ids = [e.get("uuid") for e in [table, *cols]] + [e.text for e in table.findall("InternalInfo/GeneratedType/*")]
         self.assertEqual(len(set(ids)), 8)
         self.assertTrue(all(uid.encode() not in before for uid in ids))
         self.assertIn(table.get("uuid"), [n.get("supportId") for n in preview["nodes"]])
-        self.assertEqual(source.read_bytes(), before)
         col = copy(self.dump, DOC, "Артикул")[0]
         col["parent"] = next(n["id"] for n in inspect_xml(target.path(CAT).read_bytes())["nodes"]
                              if n["kind"] == "TabularSection")
@@ -118,7 +136,7 @@ class Clipboard(unittest.TestCase):
         request(self.dump, INFO, structure=dict(add=[resource, dim]))
         items = copy(self.dump, INFO, "Марка", "Масса")
         request(self.dump, ACC, structure=dict(add=items))
-        dimension, value = xml(self.dump.path(ACC))[0].find("ChildObjects")
+        value, dimension = xml(self.dump.path(ACC))[0].find("ChildObjects")
         self.assertEqual(dimension.tag, "Dimension")
         self.assertIsNone(dimension.find("Properties/Master"))
         self.assertEqual(dimension.findtext("Properties/UseInTotals"), "true")
@@ -129,6 +147,112 @@ class Clipboard(unittest.TestCase):
         first, second = xml(self.dump.path(ENUM))[0].find("ChildObjects")
         self.assertNotEqual(first.get("uuid"), second.get("uuid"))
         self.assertEqual(second.findtext("Properties/Name"), "Белый1")
+
+    def test_links_use_the_target_and_later_members(self):
+        items = copy(self.dump, DOC, "Договор", "Склад")
+        preview = request(self.dump, CAT, True, structure=dict(add=items))
+        self.assertEqual(preview["cleared"], {items[0]["token"]: ["Связь по типу у Договор"]})
+        request(self.dump, CAT, structure=dict(add=items))
+        props = xml(self.dump.path(CAT)).find(".//Attribute/Properties")
+        self.assertEqual(props.findtext("ChoiceParameterLinks/Link/DataPath"), "Catalog.Склады.Attribute.Склад")
+        self.assertEqual(len(props.find("LinkByType")), 0)
+        request(self.dump, CAT, structure=dict(add=copy(self.dump, DOC, "Марка", "Договор")))
+        props = xml(self.dump.path(CAT)).findall(".//Attribute/Properties")[-1]
+        self.assertEqual(props.findtext("LinkByType/DataPath"), "Catalog.Склады.Attribute.Марка")
+        self.assertEqual(props.findtext("ChoiceParameterLinks/Link/DataPath"), "Catalog.Склады.Attribute.Склад")
+
+    def test_choice_and_fill_values(self):
+        value = "Enum.Цвета.EnumValue.Белый"
+        form = "Catalog.Склады.Form.Подбор"
+        choice = ('<ChoiceParameters><app:item name="Отбор.Цвет">'
+                  f'<app:value xsi:type="xr:DesignTimeRef">{value}</app:value></app:item></ChoiceParameters>')
+        props = choice + f'<ChoiceForm>{form}</ChoiceForm><FillValue xsi:type="xr:DesignTimeRef">{value}</FillValue>'
+        data = field("Цвет", "<v8:Type>cfg:EnumRef.Цвета</v8:Type>", props)
+        data += field("Основной", props='<FillValue xsi:type="xr:DesignTimeRef">Catalog.Склады.PredefinedItem.Центр</FillValue>')
+        data += field("Текст", props='<FillValue xsi:type="xs:string">Enum.Цвета.EnumValue.Белый</FillValue>')
+        doc = self.dump.path(DOC)
+        doc.write_bytes(doc.read_bytes().replace(b"<ChildObjects>", ("<ChildObjects>" + data).encode(), 1))
+        items = copy(self.dump, DOC, "Цвет", "Основной", "Текст")
+        for present in (True, False):
+            target = fixture(self.folder / str(present))
+            if present:
+                path = target.path(CAT)
+                path.write_bytes(path.read_bytes().replace(b"<ChildObjects>", "<ChildObjects><Form>Подбор</Form>".encode()))
+                write(target.root, "Catalogs/Склады/Ext/Predefined.xml",
+                      "<PredefinedData><Item><Name>Центр</Name></Item></PredefinedData>")
+            else:
+                write(target.root, ENUM, descriptor("Enum", "Цвета"))
+            preview = request(target, CAT, True, structure=dict(add=items))
+            request(target, CAT, structure=dict(add=items))
+            color, main, text = xml(target.path(CAT)).findall(".//Attribute/Properties")
+            self.assertEqual(text.findtext("FillValue"), value)
+            if present:
+                self.assertNotIn("cleared", preview)
+                self.assertEqual(color.findtext("ChoiceParameters/item/value"), value)
+                self.assertEqual(color.findtext("ChoiceForm"), form)
+                self.assertEqual(color.findtext("FillValue"), value)
+                self.assertEqual(main.findtext("FillValue"), "Catalog.Склады.PredefinedItem.Центр")
+            else:
+                self.assertCountEqual(preview["cleared"][items[0]["token"]],
+                                      ["Параметры выбора у Цвет", "Форма выбора у Цвет", "Значение заполнения у Цвет"])
+                self.assertEqual(preview["cleared"][items[1]["token"]], ["Значение заполнения у Основной"])
+                self.assertEqual(len(color.find("ChoiceParameters")), 0)
+                self.assertEqual(color.findtext("ChoiceForm"), "")
+                self.assertEqual(color.findtext("FillValue"), "")
+                self.assertEqual(main.findtext("FillValue"), "")
+
+    def test_register_insertion_keeps_existing_order(self):
+        path = self.dump.path(INFO)
+        data = (field("Цена", NUMBER, kind="Resource") + field("Описание") + field("Товар", kind="Dimension")
+                + "<Recalculation>Итоги</Recalculation><Form>Список</Form>")
+        write(self.dump.root, INFO, descriptor("InformationRegister", "Цены", data))
+        original = path.read_bytes()
+        items = copy(self.dump, DOC, "Марка", "Масса")
+        items[1]["kind"] = "Resource"
+        for additions in (items, [dict(parent="0.0", name="Марка", kind="Attribute"),
+                                  dict(parent="0.0", name="Масса", kind="Resource")]):
+            path.write_bytes(original)
+            request(self.dump, INFO, structure=dict(add=additions))
+            self.assertEqual([e.findtext("Properties/Name") or e.text for e in xml(path)[0].find("ChildObjects")],
+                             ["Цена", "Масса", "Описание", "Марка", "Товар", "Итоги", "Список"])
+        borrowed = extension_borrow.insert_child(original, xml(original)[0], "0.0", "Attribute", field("Марка"))
+        self.assertEqual([e.tag for e in xml(borrowed)[0].find("ChildObjects")],
+                         ["Resource", "Attribute", "Attribute", "Dimension", "Recalculation", "Form"])
+
+    def test_standard_names(self):
+        data = "".join(field(name) for name in ("Код", "Наименование", "ТипЗначения", "ЭтотУзел", "Ссылка"))
+        write(self.dump.root, CAT, descriptor("Catalog", "Склады", data))
+        for kind, names in (("ChartOfCharacteristicTypes", ["Код", "Наименование", "ТипЗначения"]),
+                            ("ExchangePlan", ["Код", "ЭтотУзел"])):
+            path = object_path(kind, "План")
+            config = self.dump.path("Configuration.xml")
+            config.write_bytes(config.read_bytes().replace(b"</ChildObjects>", f"<{kind}>План</{kind}></ChildObjects>".encode()))
+            write(self.dump.root, path, descriptor(kind, "План"))
+            request(self.dump, path, structure=dict(add=copy(self.dump, CAT, *names)))
+            self.assertEqual([n.text for n in xml(self.dump.path(path)).findall(".//Attribute/Properties/Name")],
+                             [name + "1" for name in names])
+        col = copy(self.dump, CAT, "Ссылка")[0]
+        col["parent"] = next(n["id"] for n in inspect_xml(self.dump.path(DOC).read_bytes())["nodes"]
+                             if n["kind"] == "TabularSection")
+        request(self.dump, DOC, structure=dict(add=[col]))
+        self.assertEqual(xml(self.dump.path(DOC)).findall(".//TabularSection//Attribute/Properties/Name")[-1].text, "Ссылка1")
+
+    def test_all_invalid_fields_are_named(self):
+        data = field("Текст", STRING.replace(">25<", ">0<").replace("Fixed", "Variable"))
+        data += field("Файл", "<v8:Type>v8:ValueStorage</v8:Type>")
+        data += field("Строки", "<v8:Type>v8:ValueTable</v8:Type>") + field("Пункты", "<v8:Type>v8:ValueList</v8:Type>")
+        data += field("Номер", props="<Indexing>IndexWithAdditionalOrder</Indexing>")
+        write(self.dump.root, CAT, descriptor("Catalog", "Склады", data))
+        with self.assertRaisesRegex(ValueError, "Строки.*ValueTable.*Пункты.*ValueList"):
+            copy(self.dump, CAT, "Строки", "Пункты")
+        items = [dict(item, kind="Dimension") for item in copy(self.dump, CAT, "Текст", "Файл", "Номер")]
+        for path in (INFO, ACC):
+            before = self.dump.path(path).read_bytes()
+            with self.assertRaisesRegex(ValueError, "(?s)Текст.*неограниченной.*Файл.*Хранилище"):
+                request(self.dump, path, structure=dict(add=items))
+            self.assertEqual(self.dump.path(path).read_bytes(), before)
+        request(self.dump, ACC, structure=dict(add=items[-1:]))
+        self.assertEqual(xml(self.dump.path(ACC)).findtext(".//Dimension/Properties/Indexing"), "DontIndex")
 
     def test_invalid_batch_is_atomic(self):
         target = fixture(self.folder / "Дополнение", True)
@@ -208,8 +332,17 @@ class Clipboard(unittest.TestCase):
 
             show("Приход")
             page.locator("#objectTabs").get_by_text("Данные", exact=True).click()
-            card.get_by_text("Марка", exact=True).click()
-            card.get_by_text("Масса", exact=True).click(modifiers=["ControlOrMeta"])
+            for first, last in (("Строки", "Марка"), ("Марка", "Строки")):
+                card.get_by_text(first, exact=True).click()
+                card.get_by_text(last, exact=True).click(modifiers=["ControlOrMeta"])
+                key("ControlOrMeta+c")
+                key("ControlOrMeta+v")
+                page.wait_for_function("active.dirty && !active.previewing")
+                self.assertEqual(page.evaluate("active.structure.add.map(a => [a.kind,a.parent])"),
+                                 [["Attribute", "0.0"], ["TabularSection", "0.0"]])
+                page.click("#undoDraft")
+            card.get_by_text("Масса", exact=True).click()
+            card.get_by_text("Марка", exact=True).click(modifiers=["ControlOrMeta"])
             expect(card.locator(".picked")).to_have_count(2)
             key("ControlOrMeta+c")
             expect(page.locator("#status")).to_contain_text("Скопировано элементов — 2")
@@ -224,7 +357,10 @@ class Clipboard(unittest.TestCase):
             page.fill("#filterOutline", "")
             show("Цены")
             tree.get_by_text("Измерения", exact=True).first.click(button="right")
-            page.locator("#context").get_by_text("Вставить", exact=True).click()
+            mod = "Cmd+" if page.evaluate("/Mac/.test(navigator.platform)") else "Ctrl+"
+            paste = page.locator("#context").get_by_role("menuitem", name="Вставить", exact=True)
+            expect(paste.locator("small")).to_have_text(mod + "V")
+            paste.click()
             page.wait_for_function("active.dirty && !active.previewing && active.n.kind === 'InformationRegister'")
             self.assertEqual(page.evaluate("active.doc.nodes.filter(n => n.kind === 'Dimension').map(n => n.name)"),
                              ["Марка", "Масса"])
@@ -236,8 +372,11 @@ class Clipboard(unittest.TestCase):
             show("Приход")
             if not tree.get_by_text("Строки", exact=True).is_visible():
                 tree.get_by_text("Табличные части", exact=True).first.click()
-            tree.get_by_text("Строки", exact=True).first.click()
-            key("ControlOrMeta+c")
+            tree.get_by_text("Строки", exact=True).first.click(button="right")
+            menu = page.locator("#context")
+            expect(menu.get_by_role("menuitem", name="Создать копию…")).to_contain_text("F9")
+            expect(menu.get_by_role("menuitem", name="Копировать", exact=True)).to_contain_text(mod + "C")
+            menu.get_by_role("menuitem", name="Копировать", exact=True).click()
             expect(page.locator("#status")).to_contain_text("Скопировано элементов — 1")
             show("Склады")
             tree.focus()
@@ -245,7 +384,9 @@ class Clipboard(unittest.TestCase):
             page.wait_for_function("active.dirty && !active.previewing && active.n.kind === 'Catalog'")
             expect(card.locator(".picked")).to_have_text("Строки")
             card.get_by_text("Строки", exact=True).click(button="right")
-            page.locator("#wsMenu").get_by_text("Копировать", exact=True).click()
+            command = page.locator("#wsMenu").get_by_role("menuitem", name="Копировать", exact=True)
+            expect(command.locator("small")).to_have_text(mod + "C")
+            command.click()
             page.wait_for_function("document.getElementById('status').textContent.includes('Скопировано')")
             card.get_by_text("Строки", exact=True).click()
             key("ControlOrMeta+v")
@@ -254,6 +395,15 @@ class Clipboard(unittest.TestCase):
             page.click("#undoDraft")
             page.click("#undoDraft")
             self.assertFalse(page.evaluate("active.dirty"))
+            show("Приход")
+            card.get_by_text("Договор", exact=True).click()
+            key("ControlOrMeta+c")
+            expect(page.locator("#status")).to_contain_text("Скопировано элементов — 1")
+            show("Склады")
+            tree.focus()
+            key("ControlOrMeta+v")
+            expect(page.locator("#status")).to_contain_text("Очищено: Связи параметров выбора у Договор")
+            page.click("#undoDraft")
             page.evaluate("navigator.clipboard.writeText('Марка')")
             tree.focus()
             key("ControlOrMeta+v")

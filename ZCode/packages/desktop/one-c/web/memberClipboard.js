@@ -37,7 +37,11 @@ window.memberClipboard = (() => {
   }
 
   async function write(n, owner) {
-    const list = picked(n) ? [...multi] : [n];
+    const list = [];
+    walkTree(owner.children || [], item => {
+      if (picked(n) ? multi.has(item) : item === n) list.push(item);
+    });
+    if (list.length !== (picked(n) ? multi.size : 1)) throw Error("Выберите элементы заново.");
     const path = owner.path;
     const t = tabs.find(tab => tab.mode === "object" && tab.path === path);
     const doc = t?.doc || await api("document", path);
@@ -76,18 +80,20 @@ window.memberClipboard = (() => {
     if (request !== treeRequest || (tab && active !== tab)) return;
     const t = tab || await treeOperations.card(n, owner);
     if (!t.support || t.saving || t.previewing) throw Error("Сейчас объект нельзя изменить.");
-    const table = pathOf(n).find(p => p.kind === "TabularSection");
+    const attributes = items.every(item => item.kind === "Attribute");
+    const table = attributes && pathOf(n).find(p => p.kind === "TabularSection");
     const group = n.kind === "group" ? n.type : n.kind;
     const additions = items.map(({kind, paste}) => {
-      const column = table && kind === "Attribute";
-      if (column && t.byId.get(table.ref)?.name !== table.label)
+      if (table && t.byId.get(table.ref)?.name !== table.label)
         throw Error("Выберите табличную часть заново.");
-      const target = column ? kind : kinds.includes(group) ? group : kind;
-      return {kind:target, parent:column ? table.ref : t.doc.nodes[0].id, paste, token:crypto.randomUUID()};
+      const target = attributes && ["Dimension","Resource"].includes(group) ? group : kind;
+      return {kind:target, parent:table ? table.ref : t.doc.nodes[0].id, paste, token:crypto.randomUUID()};
     });
     try {
       t.previewing = metadataTools.paste(t, additions);
       await t.previewing;
+      const cleared = additions.flatMap(item => t.doc.cleared?.[item.token] || []);
+      if (cleared.length) status("Очищено: " + cleared.join(", "));
       multi.clear();
       if (tab) focusRow(t);
       else tree.focus({preventScroll:true});
@@ -101,8 +107,9 @@ window.memberClipboard = (() => {
         !(member(n) || n === owner || n.kind === "group" && kinds.includes(n.type))) return [];
     const locked = !owner.support || pathOf(n.parent).some(p => p.kind === "TabularSection" && !p.support);
     const items = [];
-    if (member(n)) items.push(["Копировать","copy",() => copy(n,owner)]);
-    items.push(["Вставить","clipboard-paste",() => paste(n,owner,tab),locked]);
+    const mod = /Mac/.test(navigator.platform) ? "Cmd+" : "Ctrl+";
+    if (member(n)) items.push(["Копировать","copy",() => copy(n,owner),false,mod+"C"]);
+    items.push(["Вставить","clipboard-paste",() => paste(n,owner,tab),locked,mod+"V"]);
     return items;
   }
 

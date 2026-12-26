@@ -206,9 +206,9 @@ function treeMenu(n) {
   const layout = isForm(n) && n.children?.find(c => c.kind === "xml" && isInlineModule(c));
   if (code && projects.borrowTargets(code).length)
     action("Добавить модуль в расширение", "file-plus", () => projects.borrow(code));
-  for (const [label,glyph,run,disabled] of memberClipboard.actions(n))
-    action(label, glyph, run, null, disabled);
-  if (classic) action("Скопировать", "copy-plus", () => treeOperations.copy(n, owner), "treeCopy",
+  for (const [label,glyph,run,disabled,shortcut] of memberClipboard.actions(n))
+    items.push({...command(label, glyph, run, null, disabled), shortcut});
+  if (classic) action("Создать копию…", "copy-plus", () => treeOperations.copy(n, owner), "treeCopy",
     !(file ? configuration : table ? owner : n.parent.parent).support || n.extensionOrigin === "borrowed");
   const remove = attributeRemoval.formAction(n);
   const canRemove = attributeRemoval.object(n) || attributeRemoval.available(n) || remove ||
@@ -327,7 +327,7 @@ function showTreeMenu(n, e) {
       const b = document.createElement("button");
       b.disabled = !!item.disabled;
       b.setAttribute("role", "menuitem");
-      const hint = !item.noHint && [item.primary && ideSettings.hint("treeAdd"), ideSettings.hint(item.id)].filter(Boolean).join(" / ");
+      const hint = item.shortcut || !item.noHint && [item.primary && ideSettings.hint("treeAdd"), ideSettings.hint(item.id)].filter(Boolean).join(" / ");
       b.innerHTML = (item.glyph ? icon(item.glyph) : "<i></i>") + "<span>" + esc(item.label) + "</span>" +
         (hint ? '<small aria-hidden="true">' + esc(hint) + '</small>' : "");
       if (item.id) b.dataset.command = item.id;

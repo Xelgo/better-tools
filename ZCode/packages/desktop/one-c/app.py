@@ -588,10 +588,13 @@ def save(dump, body, preview=False):
     elif preview or body.get('structure'):
         if path.suffix.lower()!='.xml' or spreadsheet.is_template(path):
             raise ValueError('Требуется описание объекта')
-        projected=creation.project(dump,raw,body['structure'],data,mode,rel,verify=not preview)
+        cleared = {}
+        projected = creation.project(dump, raw, body["structure"], data, mode, rel, verify=not preview, cleared=cleared)
         if preview:
             result=document(dump,rel,projected)
             result['revision']=revision(raw)
+            if cleared:
+                result["cleared"] = cleared
             if body.get("includeChildren") and rel != "Configuration.xml":
                 result["draftChildren"] = dump.children(rel, projected)
                 if body.get("includeOriginal"):
@@ -610,7 +613,7 @@ def save(dump, body, preview=False):
         updated = attribute_removal.checked_patch(projected, body.get("changes"), body.get("orders", {}),
                                                   data, mode, removals)
         if isinstance(body.get("structure"), dict):
-            updated = creation.attribute_order(updated, body["structure"])
+            updated = creation.attribute_order(updated, body["structure"], raw)
     if path.suffix.lower() == '.xml':
         creation.check_line_numbers(dump, raw, updated)
     # Re-read the projected model before committing, including the form layout.
