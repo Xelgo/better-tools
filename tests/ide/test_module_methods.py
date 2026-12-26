@@ -103,8 +103,10 @@ class ModuleMethods(unittest.TestCase):
             f"#Область Пустая\r\n\r\n{text}\r\n\r\n#КонецОбласти\r\n\r\n// Тело", result
         )
         self.assertEqual(shown(result, lines), text.split("\r\n"))
+        result, lines = change(RAW, "add", "Новая", new)
+        self.assertIn(f"#КонецЕсли\r\n\r\n{text}\r\n\r\n#КонецОбласти", result)
+        self.assertEqual(shown(result, lines), text.split("\r\n"))
         for place, message in (
-            ({}, "внутри #Если"),
             (dict(region="ОписаниеПеременных", after="Second"), "одно место"),
             (dict(region="Внутри"), "не найдена"),
             (dict(after="Нет"), "не найден"),
@@ -118,6 +120,7 @@ class ModuleMethods(unittest.TestCase):
         for text, expected in (
             ("", new.replace("\n", "\r\n") + "\r\n"),
             (old, old + "\n\n" + new),
+            ("#Если Сервер Тогда\n#КонецЕсли", f"#Если Сервер Тогда\n\n{new}\n\n#КонецЕсли"),
             ("А = 1;\n", new + "\n\nА = 1;\n"),
             ("Перем А;\n\n// Тело\nА = 1;", f"Перем А;\n\n{new}\n\n// Тело\nА = 1;"),
             (
@@ -134,13 +137,30 @@ class ModuleMethods(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(change(text, "add", "Б", new)[0], expected)
         for text, place, message in (
-            ("#Если Сервер Тогда\n#КонецЕсли", {}, "#Если"),
             ("А = 1;\n#Область Х\n#КонецОбласти", dict(region="Х"), "до кода тела"),
             ("#Область Х\n#КонецОбласти\nПерем А;", dict(region="Х"), "после объявлений"),
             ("#Область Х\n#КонецОбласти\n" * 2, dict(region="Х"), "несколько раз"),
         ):
             with self.subTest(text=text), self.assertRaisesRegex(ValueError, message):
                 change(text, "add", "Б", new, **place)
+
+    def test_conditional_last_method(self):
+        first = "Процедура А()\nКонецПроцедуры\n"
+        last = "#Если Клиент Тогда\nПроцедура Б()\nКонецПроцедуры\n#КонецЕсли"
+        new = "Процедура В()\nКонецПроцедуры"
+        for before, after in (
+            (first + last, "А = 1;"),
+            (last, "А = 1;"),
+            ("#If Server Then\n" + first + last, "#Else\nRaise 1;\n#EndIf"),
+            ("", "#Если Клиент Тогда\nА = 1;\n#КонецЕсли"),
+        ):
+            text = (before + "\n" if before else "") + after
+            prefix = before + "\n\n" if before else ""
+            with self.subTest(handler=True, text=text):
+                result = handler_source(text.encode(), "В", True, "НаКлиенте", "")
+                self.assertEqual(result.decode(), prefix + "&НаКлиенте\nПроцедура В()\n\t\nКонецПроцедуры\n\n" + after)
+            with self.subTest(handler=False, text=text):
+                self.assertEqual(change(text, "add", "В", new)[0], prefix + new + "\n\n" + after)
 
     def test_form_handler_before_module_body(self):
         head = "Перем Порог;\r\nПроцедура А()\r\nКонецПроцедуры"

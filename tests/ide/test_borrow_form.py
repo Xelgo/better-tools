@@ -285,6 +285,30 @@ class BorrowForm(McpArea):
             self.assertEqual(xml(self.ext / BODY).findtext("BaseForm/ChildItems/Table/DataPath"), "Список")
             self.assertEqual((self.ext / MODULE).read_bytes(), module)
 
+    def test_minimal_interception_with_english_annotations(self):
+        write(self.src, MODULE, "&AtClient\nProcedure ReadData()\nEndProcedure\n")
+
+        def intercept(call):
+            self.open_module(page, MODULE)
+            page.evaluate("jumpLine(2)")
+            page.keyboard.press("Alt+Shift+F2")
+            page.check(f'input[name="callType"][value="{call}"]')
+            page.click("#wsApply")
+            page.wait_for_selector("#wsDialog", state="hidden")
+            self.assertEqual(page.evaluate("active.path"), f"@{self.target}/{MODULE}")
+            return page.evaluate("editor.getValue()")
+
+        with self.page() as page:
+            for call, word, alias in (("instead", "Вместо", "Around"),
+                                      ("controlled", "ИзменениеИКонтроль", "ChangeAndValidate")):
+                with self.subTest(alias=alias):
+                    text = intercept(call)
+                    self.assertIn(f'&{word}("ReadData")', text)
+                    self.assertIsNone(xml(self.ext / BODY).find("BaseForm/ChildItems"))
+                    translated = text.replace("&" + word, "&" + alias)
+                    page.evaluate("text => editor.setValue(text)", translated)
+                    self.assertEqual(intercept(call), translated)
+
     def test_minimal_local_title(self):
         def titled(raw, title):
             value = f"<Title><v8:item><v8:lang>ru</v8:lang><v8:content>{title}</v8:content></v8:item></Title>"

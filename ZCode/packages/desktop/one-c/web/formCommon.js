@@ -65,7 +65,18 @@ globalThis.formHandler = (() => {
     const suffix = row.name + (borrowed ? calls[callType ?? "after"] : "");
     const prefix = (borrowed ? info.extensionPrefix || "" : "") + (target?.name || "");
     const reserve = row.context === contexts.client && generation !== "client" ? contexts[generation].length : 0;
-    return prefix.slice(0, Math.max(0, 80 - reserve - suffix.length)) + suffix;
+    const limit = 80 - reserve - suffix.length;
+    if (prefix.length <= limit) return prefix + suffix;
+    const bindings = target ? target.bindings[event] : row.bindings;
+    const current = bindings?.find(b => !borrowed || b.callType === (callType ?? "after"));
+    if (current?.handler) return current.handler;
+    const taken = new Set(info.methods.map(m => m.name.toLowerCase()));
+    let name = prefix.slice(0, limit) + suffix;
+    for (let i = 2; taken.has(name.toLowerCase()); i++) {
+      const number = String(i);
+      name = prefix.slice(0, limit - number.length) + suffix + number;
+    }
+    return name;
   }
   return { calls, contexts, generated };
 })();

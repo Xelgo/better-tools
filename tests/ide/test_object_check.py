@@ -411,6 +411,40 @@ class ObjectCheck(unittest.TestCase):
         for ide in (False, True):
             self.assertEqual(self.check("Document.Заказ", ide=ide)["findings"], [])
 
+    def test_subscription_server(self):
+        path = "CommonModules/Обмен.xml"
+        server_off = "<Server>false</Server>"
+        self.single("EventSubscription.Запись", path, "</Properties>",
+                    server_off + "<ExternalConnection>true</ExternalConnection></Properties>",
+                    "warning", "handler-context", "EventSubscription.Запись")
+        # In a file database the thick client can run the matching client module.
+        for flag in ("ClientManagedApplication", "ClientOrdinaryApplication"):
+            write(self.root, path, described("CommonModule", "Обмен", server_off + f"<{flag}>true</{flag}>"))
+            self.assertEqual(self.check("EventSubscription.Запись")["findings"], [], flag)
+        base = self.root.parent / "base"
+        write(base, "Configuration.xml", self.files["Configuration.xml"])
+        write(base, path, described("CommonModule", "Обмен", "<Server>0</Server>"))
+        write(base, COMMON, self.files[COMMON])
+        write(self.root, "Configuration.xml", self.files["Configuration.xml"].replace(
+            "</Properties>", "<ConfigurationExtensionPurpose>Customization</ConfigurationExtensionPurpose></Properties>"))
+        write(self.root, path, described("CommonModule", "Обмен", "<ObjectBelonging>Adopted</ObjectBelonging>"))
+        dump = app.Dump(self.root)
+        self.assertEqual(self.check("EventSubscription.Запись", dump)["findings"], [])
+        dump.base_dump = app.Dump(base)
+        rows = self.check("EventSubscription.Запись", dump)["findings"]
+        self.assertEqual([(r["severity"], r["code"]) for r in rows], [("warning", "handler-context")])
+        write(base, path, described("CommonModule", "Обмен", server_off + "<ClientManagedApplication>1</ClientManagedApplication>"))
+        self.assertEqual(self.check("EventSubscription.Запись", dump)["findings"], [])
+
+    def test_subscription_mixed_sources(self):
+        sources = "<v8:Type>cfg:DocumentObject.Заказ</v8:Type></Source>"
+        finding = self.single("EventSubscription.Запись", SUBSCRIPTION, "</Source><Event>BeforeWrite",
+                              sources + "<Event>Posting", "warning", "event", "EventSubscription.Запись")
+        self.assertIn("СправочникОбъект", finding["message"])
+        self.assertNotIn("ДокументОбъект", finding["message"])
+        write(self.root, SUBSCRIPTION, self.files[SUBSCRIPTION].replace("</Source>", sources))
+        self.assertEqual(self.check("EventSubscription.Запись")["findings"], [])
+
     def test_subscription_parameters(self):
         for signature in ("()", "(Источник)", "(Источник, Отказ, Замещение, Режим)"):
             write(self.root, COMMON, self.files[COMMON].replace("(Источник, Отказ)", signature))
