@@ -28,7 +28,7 @@ use std::{
         mpsc,
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tao::{
     dpi::LogicalSize,
@@ -339,7 +339,22 @@ fn run() -> Result<()> {
         let mut req = tempfile::NamedTempFile::new_in(&home)?;
         serde_json::to_writer(&mut req, &root)?;
         req.persist(&inbox)?;
-        return Ok(());
+        // The first starter may launch its IDE and exit without ever opening a window.
+        let start = Instant::now();
+        loop {
+            if !inbox.try_exists()? || start.elapsed() >= Duration::from_secs(60) {
+                return Ok(());
+            }
+            if let Some(lock) = try_lock(&home, WINDOW)? {
+                // It could have accepted the request just before releasing the lock.
+                if !inbox.try_exists()? {
+                    return Ok(());
+                }
+                fs::remove_file(&inbox)?;
+                break lock;
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
     };
     let mut app = app::App::new(home.clone())?;
     if let Some(exe) = app.update() {

@@ -454,6 +454,56 @@ class PythonForIde(Native):
             fake_python(other, (3, 13, 1))
             self.assertEqual(self.python(ONEC_PYTHON=str(other))["note"], str(other))
 
+    def test_two_launches(self):
+        first, second = self.root / "Один", self.root / "Два"
+        first.mkdir()
+        second.mkdir()
+        root = install(self.parent)
+        (self.home / "applications.json").write_text(
+            json.dumps(dict(directory=str(self.parent), ide={"1.2.3": str(self.parent)})), "utf8")
+        exe = root / packages.executable("ide")
+        program(exe, """
+import os
+from pathlib import Path
+(Path(os.environ["ZCODE_1C_ROOT"]) / "started").touch()
+""")
+        program(self.file, """
+import os, sys, time
+from pathlib import Path
+profile = Path(os.environ["ZCODE_DATA_BASE_DIR"])
+(profile / "ready").touch()
+for _ in range(500):
+    if (profile / "next").exists():
+        break
+    time.sleep(.02)
+exec(sys.argv[sys.argv.index("-c") + 1])
+""")
+        profile = self.home.parent
+        env = dict(os.environ, ZCODE_DATA_BASE_DIR=str(profile), PATH=str(self.folder))
+        inbox = self.home / "starter-request.json"
+
+        def wait_for(path):
+            end = time.monotonic() + 10
+            while not path.exists() and time.monotonic() < end:
+                time.sleep(.02)
+            self.assertTrue(path.exists(), path)
+
+        def start(area):
+            child = self.enterContext(subprocess.Popen([EXE, area], env=env))
+            self.addCleanup(child.terminate)
+            return child
+
+        a = start(first)
+        wait_for(profile / "ready")
+        b = start(second)
+        wait_for(inbox)
+        (profile / "next").touch()
+        self.assertEqual(a.wait(timeout=20), 0)
+        self.assertEqual(b.wait(timeout=20), 0)
+        self.assertFalse(inbox.exists())
+        wait_for(first / "started")
+        self.assert_started(exe, second / "started", "")
+
     def test_profile_launch(self):
         root = install(self.parent)
         exe, mark = root / packages.executable("ide"), self.root / "started"
