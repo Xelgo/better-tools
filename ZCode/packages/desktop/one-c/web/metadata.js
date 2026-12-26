@@ -284,6 +284,32 @@ window.metadataTools = (() => {
     const prop = editableType(t, node);
     if (prop) open(t, null, node, prop, focusType);
   }
+  function chooseSources(t, groups, initial, accept) {
+    const dialog = field("Dialog"), done = field("Done");
+    if (dialog.open || t.saving || active !== t) return;
+    dialog.classList.remove("formAttribute");
+    dialog.classList.add("withTypes");
+    dialog.querySelector(".metadataInputs").hidden = true;
+    field("TypeEditor").hidden = false;
+    field("Hint").hidden = field("Support").hidden = true;
+    field("Error").textContent = "";
+    field("Title").textContent = "Выбор источников";
+    field("Project").textContent = t.title;
+    field("Icon").innerHTML = nodeIcon("EventSubscription");
+    done.textContent = "ОК";
+    done.disabled = field("Cancel").disabled = false;
+    done.formNoValidate = true;
+    dialog.oncancel = null;
+    const editor = dataTypeEditor(schema, initial, { sourceGroups: groups });
+    field("Form").onsubmit = e => {
+      e.preventDefault();
+      const selection = editor.read();
+      dialog.close();
+      accept(selection);
+    };
+    dialog.showModal();
+    editor.focus();
+  }
   function open(t, preferred, editing, prop, focusType, columnParent) {
     if (t?.saving || t?.previewing) return;
     const formAttribute = t?.mode === "form";
@@ -297,6 +323,7 @@ window.metadataTools = (() => {
     const dialog = field("Dialog"),
       kind = field("Kind"),
       name = field("Name");
+    field("Done").formNoValidate = false;
     dialog.classList.remove("adoptedType");
     dialog.classList.toggle("formAttribute", formAttribute);
     const table = t && selectedTable(t);
@@ -409,7 +436,9 @@ window.metadataTools = (() => {
       const numeric = k === "Resource" && t?.n.kind !== "InformationRegister";
       const initial = prop?.types ?? [{ type: k === "Resource" ? "decimal" : "string" }];
       const objectOnly = formAttribute && editing && formProp(t, editing, "MainAttribute") === "true";
-      editor = hasType ? dataTypeEditor(schema, initial, numeric, focusType, formAttribute, objectOnly, prop?.adopted) : null;
+      editor = hasType ? dataTypeEditor(schema, initial, {
+        numeric, focusType, formAttribute, objectOnly, adopted: prop?.adopted,
+      }) : null;
       showField("Template", ["Template","CommonTemplate"].includes(k));
       template.onchange();
       const property = key => t?.doc.nodes[0].props.find(p => p.key === key);
@@ -603,5 +632,6 @@ window.metadataTools = (() => {
     movements,
     editableType,
     changeType,
+    chooseSources,
   };
 })();
