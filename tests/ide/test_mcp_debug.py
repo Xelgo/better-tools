@@ -1102,6 +1102,7 @@ class Window(Debugger):
         self.wait_1c(page)
         page.evaluate("jumpLine(4)")
         button.click()
+        expect(button).to_be_disabled()
         self.wait_1c(page, (3, None))
         self.stop(3)
         self.wait_1c(page)
