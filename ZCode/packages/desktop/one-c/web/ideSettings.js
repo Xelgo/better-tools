@@ -3,7 +3,7 @@ window.ideSettings = (() => {
     ["treeAdd", "Добавить", "Insert"],
     ["treeEdit", "Изменить", "F2"],
     ["treeBorrow", "Добавить в расширение", "Alt+Shift+F2"],
-    ["treeCopy", "Скопировать", "F9"],
+    ["treeCopy", "Создать копию…", "F9"],
     ["treeDelete", "Удалить", "Delete"],
     ["treeUp", "Переместить вверх", "Ctrl+Shift+ArrowUp"],
     ["treeDown", "Переместить вниз", "Ctrl+Shift+ArrowDown"],
