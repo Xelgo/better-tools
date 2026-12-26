@@ -65,6 +65,7 @@ async function saveTab(t, quiet = false) {
       t.saved = version;
       if (t.mode === "bsl") t.savedText = body.text;
       delete t.mcpNotice;
+      delete t.replacedDraft;
       moduleSearch.changed(t.path);
       debugTools.saved(t, body.text, version);
     } else {

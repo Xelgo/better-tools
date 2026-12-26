@@ -475,6 +475,41 @@ class McpModules(McpArea):
             expect(page.locator("#status")).not_to_contain_text(key)
             self.assertEqual(self.text(self.extension), source)
 
+    def test_new_methods_keep_their_order(self):
+        path = f"@{self.ws.state['projects'][-1]['id']}/{COMMON}"
+        # Without the last line end both insertions get the same position in the editor.
+        cases = [("", "Процедура А()\nКонецПроцедуры\n\nПроцедура Б()\nКонецПроцедуры"), ("// А\n", "// А\n// Б\n\n// В")]
+        for before, after in cases:
+            write(self.extension, COMMON, before)
+            with self.page() as page, self.subTest(before):
+                self.open_module(page, path)
+                self.assertEqual(page.evaluate("active.model.getValue(1)"), before)
+                self.ask("write_module_source", modulePath=COMMON, revision=self.revision(), source=after)
+                page.wait_for_function("s => active.model.getValue(1).length === s.length", arg=after)
+                self.assertEqual(page.evaluate("active.model.getValue(1)"), after)
+                self.assertFalse(page.evaluate("active.dirty"))
+
+    def test_closing_asks_about_a_replaced_draft(self):
+        path = f"@{self.ws.state['projects'][-1]['id']}/{COMMON}"
+        with self.page() as page:
+            self.open_module(page, path)
+            page.evaluate("editor.setValue('// Черновик')")
+            page.wait_for_function("active.dirty")
+            self.ask("write_module_source", modulePath=COMMON, revision=self.revision(), source=method("Агент"))
+            page.wait_for_function("s => !active.dirty && active.model.getValue(1) === s", arg=method("Агент"))
+            self.assertTrue(page.evaluate("!dispatchEvent(new Event('beforeunload', { cancelable: true }))"))
+            page.locator("#tabs [role=tab][aria-selected=true] .tabClose").click()
+            question = page.locator("dialog[open]")
+            expect(question).to_contain_text("черновик заменён MCP")
+            question.get_by_role("button", name="Отмена", exact=True).click()
+            # The window closes first, and gives the focus back to the tab when it is removed.
+            expect(page.locator("dialog.question")).to_have_count(0)
+            page.evaluate("editor.focus()")
+            page.keyboard.press("ControlOrMeta+z")
+            page.wait_for_function("active.dirty && editor.getValue() === '// Черновик'")
+            page.evaluate("saveActive()")
+            self.assertTrue(page.evaluate("dispatchEvent(new Event('beforeunload', { cancelable: true }))"))
+
     def test_external_reload_after_replacement(self):
         with self.page() as page:
             self.open_module(page, COMMON)

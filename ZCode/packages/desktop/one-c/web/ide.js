@@ -552,6 +552,7 @@ async function loadTab(t) {
       }
       t.model.onDidChangeContent(() => {
         delete t.mcpNotice;
+        delete t.replacedDraft;
         mark(t);
         if (t.mode !== "bsl") return;
         clearTimeout(t.parseTimer);
@@ -730,7 +731,7 @@ function locateActive() {
 }
 $("locate").onclick = locateActive;
 window.addEventListener("beforeunload", (e) => {
-  if ($("replaceProgress") || projects.busy() || supportEditor.dirty() || treeProperties.dirty() || tabs.some((t) => t.dirty || t.saving)) {
+  if ($("replaceProgress") || projects.busy() || supportEditor.dirty() || treeProperties.dirty() || tabs.some((t) => t.dirty || t.replacedDraft || t.saving)) {
     e.preventDefault();
     e.returnValue = false;
   }

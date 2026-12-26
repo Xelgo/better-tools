@@ -61,7 +61,8 @@ window.reloadText = (t, text, undoable = false, join = false) => {
   }
   if (folding) folding.lineCount = to.length;
   if (undoable) {
-    const edits = changes.map(e => window.moduleLineEdit(model, e.from, e.to, e.part));
+    // Changes come from the end. Monaco keeps the order of insertions at one position, so put them in reading order.
+    const edits = changes.map(e => window.moduleLineEdit(model, e.from, e.to, e.part)).reverse();
     if (join) model.popStackElement();
     else model.pushStackElement();
     model.pushEditOperations(shown ? editor.getSelections() : null, edits, () => null);
@@ -89,11 +90,16 @@ window.reloadModule = (t, doc, agent = false) => {
     t.outside = false;
     delete t.autosaveError;
     debugTools.saved(t, doc.text, t.saved);
+    // The tab has no edits now, but closing it would lose the replaced draft without a question.
+    if (draft && changed && !merged) t.replacedDraft = true;
     if (replaced) t.mcpNotice = replaced;
     else if (draft && changed) t.mcpNotice = merged
       ? "MCP обновил модуль. Ваши правки остались во вкладке."
       : "MCP заменил черновик. " + ideSettings.commandKey("Ctrl+Z") + " вернёт его за один шаг.";
-    else if (!merged) delete t.mcpNotice;
+    else if (!merged) {
+      delete t.mcpNotice;
+      delete t.replacedDraft;
+    }
   }
   mark(t);
   if (active === t) {
