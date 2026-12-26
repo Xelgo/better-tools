@@ -249,15 +249,19 @@ IDE читает настройки Git с указанием источника
 
 ## Подписки на события
 
-В карточке и панели свойств «Источник» выбирается по типу и имени метаданных. Для общего типа сохраняется v8:TypeSet, для конкретного объекта v8:Type. «Событие» показывает русские имена из справочника модулей, в XML записывается английское имя. Для нескольких источников предлагать общие события с совместимой сигнатурой. Смена источника и сброс несовместимого события отменяются вместе. Не менять существующую ссылку на обработчик при просмотре или смене источника.
+В карточке и панели свойств «Источник» можно изменить быстрым выбором или через общий редактор типов. В диалоге доступны поиск по типу и имени, раскрытие типов до объектов текущего проекта и независимые флажки. Уже выбранные объекты видны при открытии. Поиск сохраняет выбор за пределами видимого списка. Можно подтвердить пустой набор. Сохранённые ссылки, отсутствующие в списке доступных источников, показаны под исходными именами и удаляются только при явном снятии выбора или замене набора быстрым выбором. Подтверждение исходного набора, «Отмена» и Escape оставляют черновик без изменений.
 
-    источник → черновик подписки → доступные события → выбор события
+Для нового общего типа сохраняется v8:TypeSet, для конкретного объекта v8:Type. Для оставленных в наборе ссылок сохраняются исходные элементы XML. «Событие» показывает русские имена из справочника модулей, в XML записывается английское имя. Для нескольких источников предлагать общие события с совместимой сигнатурой. Смена источника и сброс несовместимого события отменяются вместе. Не менять существующую ссылку на обработчик при просмотре или смене источника.
+
+    флажки → выбор в диалоге → «Отмена» → закрытие без изменений
+                            → «ОК» → черновик подписки → доступные события
+    быстрый выбор → черновик подписки → Ctrl+S → проверка версии и прав → XML
     «Создать обработчик» → доступные серверные общие модули проекта → подтверждение
     повторная проверка модуля → черновик Monaco и ссылка в черновике подписки
 
 Читатель отбирает зарегистрированные общие модули с включённым свойством «Сервер» и разрешением на изменение по правилам поддержки. Пустой модуль допустим. Отмена, пустой список и изменение прав до подтверждения не создают процедуру или ссылку. Переход по существующей ссылке работает и для закрытого модуля. Новая экспортная процедура получает первым параметром Источник. Проверять совпадения имён в актуальном тексте модуля. Сохранение каждой вкладки отдельно по Ctrl+S с обычной проверкой версии и прав.
 
-Проверить на временной выгрузке объект и менеджер документа, набор записей перерасчёта, отбор серверных модулей, повторный переход без дублирования, отмену, сохранение и повторное открытие.
+На синтетической выгрузке проверить прямое открытие и открытие проекта вне Workspace. Проверить составной выбор без модификаторов, поиск, снятие выбора, отмену с неизвестной ссылкой, очистку, сохранение XML и повторное открытие, а также объект и менеджер документа, набор записей перерасчёта, пересечение событий, отбор серверных модулей и повторный переход без дублирования.
 
 ## Редактор HTTP-сервиса
 
@@ -328,6 +332,10 @@ IDE читает настройки Git с указанием источника
 ```
 
 Проверка - `tests/ide/test_update_unsaved.py`.
+
+### Категории дерева метаданных
+
+В навигаторе конфигурации и расширения показывать категории в установленном порядке. Пустые категории показывать для видов, доступных в мастере создания по версии XML выгрузки. Категории с объектами показывать для всех видов, включая неизвестные и недоступные для создания. Общие виды остаются в «Общих», нумераторы и последовательности — в «Документах». Пустая категория — узел без пути, дочерних объектов и записи в XML. Пустые категории не увеличивают счётчики и не добавляются в результаты поиска и отборов. Проверить прямое открытие пустых выгрузок 2.20 и 2.21, сохранение категорий с существующими объектами и частично заполненный проект вне рабочей области.
 
 ### Команды дерева метаданных
 
@@ -1249,14 +1257,31 @@ Exercise the desktop page on a disposable dump. Cancel, create a document, add a
 
 ## Navigator project assistant
 
-Offer direct creation of a configuration, extension, external data processor or report, a general project picker, import from an infobase, external file import, Git and folder discovery in the empty Navigator. Preserve access in a populated workspace. Git starts with a choice of local repository or URI. Back, cancellation, multiple selection and validation must work before committing changes.
+Offer direct creation of a configuration, extension or shared external objects folder, a general project picker, import from an infobase, external file import, Git and folder discovery in the empty Navigator. Preserve access in a populated workspace. Git starts with a choice of local repository or URI. Back, cancellation, multiple selection and validation must work before committing changes.
 
     Wizard draft → explicit finish → reader validates revision, names, version and optional owner
         → platform generates or exports sources into fresh directories → validate → workspace registers once
 
 Use the selected installed platform and a temporary database for new Designer configurations and extensions. Use independent object IDs for external XML. Set the name, synonym, comment and optional extension prefix in new sources. Keep the project label, version and optional base project in the workspace. Never overwrite existing sources. Offer a default location under the workspace or a user-selected parent.
 
-For database import allow selecting a launcher entry, version and optional extensions. Export only. For external import support folder recursion, XML, EPF and ERF and a base project. Never start a database update or build as a side effect. Verify creation of all four types, collisions, a disposable database export with extension, file selection, cancellation and profile persistence.
+For database import allow selecting a launcher entry, version and optional extensions. Export only. For external import support folder recursion, XML, EPF and ERF and a base project. Never start a database update or build as a side effect. Verify project creation, collisions, a disposable database export with extension, file selection, cancellation and profile persistence.
+
+### Общая папка внешних обработок и отчётов (#299)
+
+Команда «Создать внешние обработки/отчёты» доступна в пустом и заполненном навигаторе. Для папки выбирают имя, родительский каталог, установленную версию и необязательную базовую конфигурацию. Пустая папка открывается и сохраняется как один корень. Маркер `.BetterTools/external-folder.json` описывает формат и стартовые настройки для прямого открытия и обнаружения. Реестр рабочей области владеет регистрацией, привязкой и стабильными адресами дочерних объектов.
+
+Из корня можно создать обработку или отчёт, подключить XML из каталога объекта и импортировать EPF/ERF через существующий механизм выгрузки. У каждого объекта свой каталог `<папка>/<имя>/` с `<имя>.xml` и деревом исходников Конфигуратора, например `<папка>/<имя>/<имя>/Ext/ObjectModule.bsl`. Дочерний объект использует свой адрес для свойств, форм, макетов, модулей, поиска и записи, включая совпадающие внутренние пути. Соседние источники и оригиналы импорта сохраняются. Подключение проверяет XML, совпадения имён без учёта регистра, границы папки и ссылки. Имя `bin` зарезервировано. Эту папку `bin` исключить из обнаружения, повторного импорта, индексации и операций Git IDE с исходниками. Новая папка получает собственное правило Git `/bin/`.
+
+После успешной записи изменённого модуля объекта, модуля управляемой формы, разметки формы, свойства или макета очередь автоматически принимает только затронутый XML. Для привязанной конфигурации используется приложение по умолчанию с его платформой. Если приложение недоступно или не настроено, показать причину. Независимый объект собирается указанным Конфигуратором без ИБ. В ошибке сборки без ИБ указать, где настроить конфигурацию для доступа к её типам. Открытие, импорт, отмена, просмотр, конфликт и повторное сохранение без изменений не ставят сборку в очередь.
+
+    сохранение → реестр разрешает адрес и платформу → очередь по XML → DESIGNER в хранилище Workspace
+                → проверка результата и актуальности → публикация <папка>/bin/<имя>.epf или .erf → прогресс
+
+Создать `bin` при первой успешной публикации. В `bin` попадают только итоговые файлы, промежуточные данные и журнал принадлежат Workspace. На томах без жёстких ссылок первая публикация использует эксклюзивное создание файла и удаляет частичную запись при ошибке копирования. При замене предыдущего результата применяется атомарная публикация с учётом разных томов. Очередь объединяет ожидающие сохранения и сохраняет предыдущий успешный результат при ошибке. Заменять можно только собственный неизменённый результат IDE, определяемый по записи и контрольной сумме в хранилище известной рабочей области. Новая запись о публикации принадлежит активной области. Объект не запускается и ИБ не обновляется. Для отдельно подключённых объектов сохраняются прежние правила привязки, адреса и путь сборки.
+
+Маркер общей папки доступен в панели Git и при обычном `git add`. При создании и повторном открытии добавить недостающие правила для маркера и `bin`, сохранив пользовательские правила. Остальные файлы `.BetterTools` остаются приватными. После клонирования маркер позволяет открыть папку напрямую и обнаружить её как один проект. В навигаторе показывать ветку общего репозитория на строке папки. Подписи занимают одну строку и уступают место имени объекта в узкой панели.
+
+Проверить открытие и импорт в обоих форматах, прямое открытие после клонирования, добавление маркера из панели Git, узкий навигатор, сборку обоих объектов после правки четырёх видов документов, обратную выгрузку последних редакций и неизменность бинарника соседа. Проверить серию сохранений, отмену, конфликт и отсутствие изменений, первую запись без жёстких ссылок на одном и разных томах, отказ при сбое и сохранность чужого файла.
 
 Database import creates new projects only. One editable picker searches the launcher and workspace by name or address. Changing the connection invalidates old extension responses. Collapse connection settings by default. Place the optional main configuration (initially selected) and its project name above the extension table with «Имя расширения» and «Имя проекта» headings. Validate only selected rows, require at least one, and reject empty or duplicate project labels across the selection and workspace before starting any export. Display errors beside their fields. Automatically bind the source database to the new configuration and link all jointly imported extensions to it. No separate binding checkbox is shown. For an extensions-only import, use separate project folders under the selected parent. With no configuration, keep extensions independent. With one, link them silently. With several, require one explicit configuration choice for the batch before starting the export. Show project names and paths. Cancellation returns to the intact draft. Workspace verifies the owner at the admitted revision. Keep existing application connections unchanged.
 

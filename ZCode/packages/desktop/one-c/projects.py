@@ -30,10 +30,13 @@ from incremental import VersionIndex
 from git_connection import project_folder, repository_paths
 from source_git import export_commit, history
 from sources import configuration_descriptor, configuration_source, directory, discover, external_source, identify, selected_source
+from sources import (EXTERNAL_FOLDER, EXTERNAL_FOLDER_MARKER, external_bin, external_folder,
+                     external_member, external_members, external_tree)
 from platform1c import Platform, command_connection, connections, connection
 from creation import validate_name
 from project_setup import create_file_base, export_paths, export_xml, file_base_exists
 from project_setup import destination, export_projects, import_generation, list_extensions, new_project, export_supplier
+from project_setup import EXTERNAL, create_external_folder, external_destination, import_external_member
 from project_removal import delete_sources, removal_targets
 from reader_processes import BatchControl, OperationStopped
 from storage import checked, in_workspace, local_dir, prepare_private_dir, runtime, workspace_method
@@ -142,6 +145,8 @@ class Workspace:
                 project["kind"] = existing_kind(project)
                 projects.append(project)
             self.state = dict(workspacePath=str(dump.root), projects=projects, apps=[], defaults={}, revision=0)
+            if not projects and (dump.root / EXTERNAL_FOLDER_MARKER).is_file():
+                self.attach_external_folder(projects, dump.root, dump.root.name, "")
         normalize_contexts(self.state["projects"])
         self.hash_threads = workspace_threads(self.home, dump.root, self.state["projects"])
         for project in self.state["projects"]:
@@ -158,7 +163,8 @@ class Workspace:
             write_json(self.file, self.state)
         publish_registry(self.index, dump.root, self.file, self.state)
         self.migrate_connection(dump.root)
-        if any(p["id"] == "main" and Path(p["path"]) == dump.root for p in self.state["projects"]):
+        if any(p["id"] == "main" and p["kind"] != EXTERNAL_FOLDER and Path(p["path"]) == dump.root
+               for p in self.state["projects"]):
             self.dumps["main"] = dump
         self.events = EventLog(dump.root)
         self.main_connection = WorkspaceConnection(self.events, self.connection_extension_paths)
@@ -266,7 +272,8 @@ class Workspace:
 
     @workspace_method
     def start_guard(self):
-        self.sources = SourceGuard(self.state["projects"], self.runtime / "sync", self.events,
+        projects = [p for p in self.state["projects"] if p["kind"] != EXTERNAL_FOLDER]
+        self.sources = SourceGuard(projects, self.runtime / "sync", self.events,
                                    threads=self.hash_threads, on_hashes=self.bases_changed)
         if not self.base_status:
             self.base_status = BaseStatus(self)
@@ -295,6 +302,11 @@ class Workspace:
             raise ValueError("Недопустимый адрес файла")
         with self.guard:
             project = self.require(self.state["projects"], key)
+            if project["kind"] == EXTERNAL_FOLDER:
+                raise ValueError("Выберите обработку или отчёт внутри папки")
+            if project.get("externalFolder"):
+                parent = self.require(self.state["projects"], project["externalFolder"])
+                external_member(Path(parent["path"]), Path(project["path"]))
             if key not in self.dumps:
                 external = project["kind"] == "external"
                 root = external_source(project["path"]) if external else configuration_source(project["path"])[0]
@@ -447,10 +459,17 @@ class Workspace:
     @workspace_method
     def build_external(self, key):
         project = self.require(self.state["projects"], key)
+        if project["kind"] != "external":
+            return
         base = self.default_base(project["owner"])
-        if project["kind"] == "external" and base:
-            address = database_address(base)
-            worker = next((p for p in self.platforms() if p.sync_app and
+        group_id = project.get("externalFolder")
+        options = {}
+        if group_id:
+            group = self.require(self.state["projects"], group_id)
+            options.update(root=Path(group["path"]), version=group["version"], bound=bool(group["owner"]))
+        if base or options:
+            address = database_address(base) if base else None
+            worker = next((p for p in self.platforms() if address and p.sync_app and
                            database_address(p.sync_app["base"]) == address), self.platform)
             if not self.busy() and not any(p.review for p in self.platforms()):
                 self.parallel.clear()
@@ -462,7 +481,7 @@ class Workspace:
                     worker = Platform(self.guard, self.events, versions=self.platform.versions,
                                       on_finish=self.bases_changed)
                     self.parallel.append(worker)
-            worker.enqueue_build(Path(project["path"]), base)
+            worker.enqueue_build(Path(project["path"]), base, **options)
             return self.progress()
 
     def retry_analyzer(self, download, stream=None, size=0):
@@ -546,6 +565,7 @@ class Workspace:
                 base["hasPassword"] = True
         roots = {}
         for p in data["projects"]:
+            p["prefix"] = prefix(p["id"])
             folder = project_folder(p)
             try:
                 if folder not in roots:
@@ -553,8 +573,8 @@ class Workspace:
                 p["gitRoot"] = str(roots[folder][0] or "")
             except (OSError, ValueError):
                 p["gitRoot"] = ""
-            p["prefix"] = prefix(p["id"])
-            p["entry"] = Path(p["path"]).name if p["kind"] == "external" else "Configuration.xml"
+            p["entry"] = ("" if p["kind"] == EXTERNAL_FOLDER else
+                          Path(p["path"]).name if p["kind"] == "external" else "Configuration.xml")
         with self.guard:
             if self.state["revision"] == data["revision"]:
                 self.git_paths = roots
@@ -670,13 +690,18 @@ class Workspace:
         self.update_connection(previous_base)
 
     def project_source(self, path, kind, projects, project_label, owner, version=""):
+        if external_bin(path) or external_bin(path.resolve()):
+            raise ValueError("Каталог bin содержит готовые файлы сборки")
         if kind != "external":
             root, is_extension = configuration_source(path)
             if is_extension and kind != "extension":
                 raise ValueError("В этой папке расширение. Выберите вид «Расширение».")
             return root, None
         if path.suffix.lower() not in EXTERNAL_FORMATS.values() or path.is_dir():
-            return external_source(path), None
+            file = external_source(path)
+            if any((p / EXTERNAL_FOLDER_MARKER).is_file() for p in file.parents):
+                raise ValueError("Подключите папку внешних объектов целиком")
+            return file, None
         if not path.is_absolute() or not path.is_file():
             raise ValueError("Укажите полный путь к файлу .epf или .erf")
         source = path.resolve()
@@ -704,6 +729,59 @@ class Workspace:
         projects.append(item)
         return item
 
+    def attach_external_folder(self, projects, root, title, owner):
+        settings = external_folder(root)
+        group = self.attach(projects, root, EXTERNAL_FOLDER)
+        group.update(label=title, owner=owner, version=settings["version"])
+        for path, item in external_members(root):
+            self.attach_external_member(projects, group, path, item)
+        return group
+
+    def attach_external_member(self, projects, group, path, item, original=None):
+        name = path.stem.casefold()
+        if any(p.get("externalFolder") == group["id"] and Path(p["path"]).stem.casefold() == name
+               for p in projects):
+            raise ValueError(f"Объект «{path.stem}» уже подключён в этой папке")
+        member = self.attach(projects, path, "external")
+        member.update(label=label(item["name"]), owner=group["owner"], version=group["version"],
+                      externalFolder=group["id"], sourceUuid=item["uuid"])
+        if original:
+            member["source"] = str(original)
+        return member
+
+    def add_external_member(self, projects, body):
+        group = self.require(projects, body["id"])
+        if group["kind"] != EXTERNAL_FOLDER:
+            raise ValueError("Выберите общую папку внешних объектов")
+        root = checked(Path(group["path"]))
+        external_folder(root)
+        base = self.default_base(group["owner"])
+        version = base["version"] if base else group["version"]
+        original = None
+        if body["op"] == "newExternalMember":
+            if body["kind"] not in EXTERNAL:
+                raise ValueError("Выберите обработку или отчёт")
+            target = external_destination(root, validate_name(body["name"]))
+            item = new_project(self.platform, dict(body, version=version, synonym="", comment=""), target,
+                               external_member=True)
+            file = target / (target.name + ".xml")
+        else:
+            source = Path(body["path"])
+            if source.is_relative_to(root) and source.suffix.lower() == ".xml":
+                file = external_member(root, source)
+                if file.with_suffix("").exists() and not file.with_suffix("").is_dir():
+                    raise ValueError("Ожидается каталог исходников объекта")
+                for _ in external_tree(file.with_suffix("")):
+                    pass
+            else:
+                if source.suffix.lower() in EXTERNAL_FORMATS.values():
+                    original = checked(source)
+                    if any(p.get("source") == str(original) and p.get("externalFolder") == group["id"] for p in projects):
+                        raise ValueError("Этот файл уже импортирован в папку")
+                file = import_external_member(self.platform, root, source, version)
+            item = identify(root, file)
+        self.attach_external_member(projects, group, file, item, original)
+
     def import_projects(self, projects, body):
         root = directory(body["root"])
         items = body["items"]
@@ -720,6 +798,9 @@ class Workspace:
             if owner and (kind == "configuration" or owner not in owners):
                 raise ValueError("Выберите подключаемую или уже подключённую конфигурацию")
             title = label(row.get("label", source["name"]))
+            if kind == EXTERNAL_FOLDER:
+                self.attach_external_folder(projects, path, title, owners.get(owner, ""))
+                continue
             original = None
             if source.get("binary"):
                 path, original = self.project_source(path, kind, projects, title, owners.get(owner), version)
@@ -751,6 +832,14 @@ class Workspace:
                     compatibility = cfg.findtext("Properties/CompatibilityMode", "").strip()
                     if extension or not compatibility:
                         raise ValueError("Не найден режим совместимости базовой конфигурации")
+            if body["kind"] == EXTERNAL_FOLDER:
+                version = body["version"]
+                if not version:
+                    raise ValueError("Выберите установленную платформу 1С")
+                self.platform.version_folder(version)
+                create_external_folder(target, version)
+                self.attach_external_folder(projects, target, title, owner)
+                return
             source = new_project(self.platform, body, target, compatibility=compatibility)
             self.import_projects(projects, dict(root=target, items=[dict(source, label=title, owner=owner)],
                                                version=body["version"]))
@@ -899,7 +988,7 @@ class Workspace:
             self.release_indexer(dump)
 
     def compare(self, project, body):
-        if project["kind"] == "external":
+        if project["kind"] in ("external", EXTERNAL_FOLDER):
             raise ValueError("Выберите конфигурацию или расширение")
         root = Path(project["path"])
         if body["op"] == "commits":
@@ -1110,6 +1199,8 @@ class Workspace:
                 return self.setup(s, b)
             if op == "newProject":
                 self.setup(s, b)
+            elif op in ("newExternalMember", "importExternalMember"):
+                self.add_external_member(projects, b)
             elif op == "import":
                 self.import_projects(projects, b)
             elif op == "projectContext":
@@ -1125,11 +1216,13 @@ class Workspace:
                 owner = b.get("owner", item["owner"] if item else "")
                 # 扩展可以先加入工作区，不能用是否已绑定来推断新项目的类型。
                 kind = b.get("kind", item["kind"] if item else "extension" if owner else "configuration")
-                if kind not in ("configuration", "extension", "external") or not isinstance(owner, str):
+                if kind not in ("configuration", "extension", "external", EXTERNAL_FOLDER) or not isinstance(owner, str):
                     raise ValueError("Неверный вид проекта или конфигурация")
                 if owner and (kind == "configuration" or self.require(projects, owner)["kind"] != "configuration"):
                     raise ValueError("Выберите основную конфигурацию для привязки")
                 if item:
+                    if item.get("externalFolder"):
+                        raise ValueError("Настройки платформы и конфигурации принадлежат общей папке")
                     root = Path(item["path"])
                     path = Path(b["path"])
                     if kind != item["kind"] or not path.is_absolute() or (path != root and path.resolve() != root):
@@ -1138,19 +1231,36 @@ class Workspace:
                         for app in apps:
                             app["updates"] = [x for x in app["updates"] if x != item["id"]]
                 else:
-                    root, source = self.project_source(Path(b["path"]), kind, projects, b.get("label"), owner)
-                    item = self.attach(projects, root, kind)
-                    if source:
-                        item["source"] = str(source)
-                default_label = root.stem if kind == "external" else root.name
-                item.update(owner=owner, label=label(b.get("label", item.get("label")) or default_label))
+                    if kind == EXTERNAL_FOLDER:
+                        root = directory(b["path"])
+                        self.attach_external_folder(projects, root, label(b.get("label") or root.name), owner)
+                    else:
+                        root, source = self.project_source(Path(b["path"]), kind, projects, b.get("label"), owner)
+                        item = self.attach(projects, root, kind)
+                        if source:
+                            item["source"] = str(source)
+                if item:
+                    default_label = root.stem if kind == "external" else root.name
+                    item.update(owner=owner, label=label(b.get("label", item.get("label")) or default_label))
+                    if kind == EXTERNAL_FOLDER:
+                        version = b.get("version", item["version"])
+                        if version != item["version"]:
+                            if not version:
+                                raise ValueError("Выберите установленную платформу 1С")
+                            self.platform.version_folder(version)
+                        item["version"] = version
+                        for member in projects:
+                            if member.get("externalFolder") == item["id"]:
+                                member.update(owner=owner, version=version)
             elif op == "detach":
                 item = self.require(projects, b["id"])
                 if b.get("deleteSources") is True:
+                    if item["kind"] == EXTERNAL_FOLDER or item.get("externalFolder"):
+                        raise ValueError("Исходники общей папки сохраняются при отключении")
                     removal = removal_targets(self.state, item, self.index)
                 if item["id"] == "main":
                     s["mainRemoved"] = True
-                projects.remove(item)
+                projects[:] = [p for p in projects if p != item and p.get("externalFolder") != item["id"]]
                 for dependent in projects:
                     if dependent["owner"] == item["id"]:
                         dependent["owner"] = ""
@@ -1221,7 +1331,9 @@ class Workspace:
             self.save(s)
             self.platform.discard_review()
             if op == "detach":
-                self.release_project(b["id"])
+                existing = {p["id"] for p in self.state["projects"]}
+                for key in self.dumps.keys() - existing:
+                    self.release_project(key)
             failure = delete_sources(removal) if removal else None
             result = self.view()
             if failure:

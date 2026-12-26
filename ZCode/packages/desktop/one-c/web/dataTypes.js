@@ -1,11 +1,19 @@
 // The dialog owns the selection until OK. Filtering only changes visible rows.
-window.dataTypeEditor = (schema, initial, numeric, focusType, formAttribute, objectOnly = false, adopted = false) => {
+window.dataTypeEditor = (schema, initial, { numeric, focusType, formAttribute, objectOnly, adopted, sourceGroups }) => {
   const field = key => $("metadata" + key);
   const tree = field("Types"), search = field("Search"), compound = field("Compound");
-  const labels = { ...schema.typeLabels };
-  const groups = { ...schema.typeGroups };
-  const folders = new Set(["DefinedType", "Characteristic"]);
+  const labels = sourceGroups ? Object.create(null) : { ...schema.typeLabels };
+  const groups = sourceGroups ? Object.create(null) : { ...schema.typeGroups };
+  const folders = new Set(sourceGroups ? [] : ["DefinedType", "Characteristic"]);
   const enums = formAttribute ? schema.systemEnums : {};
+  if (sourceGroups) {
+    for (const [key, group] of sourceGroups) {
+      labels[key] = group.label;
+      if (group.names.length) groups[key] = group.kind;
+      if (!group.generic && !initial.some(item => item.type === key && !item.reference)) folders.add(key);
+    }
+    for (const item of initial) if (!item.reference) labels[item.type] = item.label;
+  }
   if (formAttribute) {
     for (const [key, label] of Object.entries(schema.formTypeLabels)) {
       labels[key] = label;
@@ -22,6 +30,10 @@ window.dataTypeEditor = (schema, initial, numeric, focusType, formAttribute, obj
   const modes = new Map(initial.map(item => [keyOf(item), item.mode]));
   const modeNames = { Extend:"＋ Расширяемое", Check:"✓✓ Проверять, не подключать", Notify:"✓ Проверять, подключать" };
   field("Dialog").classList.toggle("adoptedType", adopted);
+  field("TypeEditor").setAttribute("aria-label", sourceGroups ? "Источник" : "Тип данных");
+  tree.setAttribute("aria-label", sourceGroups ? "Источники" : "Типы данных");
+  search.setAttribute("aria-label", sourceGroups ? "Поиск источника" : "Поиск типа данных");
+  compound.parentElement.hidden = field("TypeEditor").querySelector(".typeOptions").hidden = !!sourceGroups;
   field("ModeHint").hidden = !adopted;
   const expanded = new Set(initial.filter(item => item.reference).map(item => item.type));
   if (initial.some(item => enums[item.type])) expanded.add("SystemEnums");
@@ -32,8 +44,8 @@ window.dataTypeEditor = (schema, initial, numeric, focusType, formAttribute, obj
   const number = initial.find(v => v.type === "decimal");
   const unlimited = field("Unlimited"), length = field("Length"), allowed = field("AllowedLength");
   search.value = "";
-  compound.checked = selected.size > 1 || (adopted && !numeric);
-  compound.disabled = numeric || objectOnly || adopted;
+  compound.checked = !!sourceGroups || selected.size > 1 || (adopted && !numeric);
+  compound.disabled = !!sourceGroups || numeric || objectOnly || adopted;
   length.value = string?.length || 10;
   allowed.value = string?.allowedLength || "Variable";
   unlimited.checked = string?.length === 0;
@@ -47,6 +59,7 @@ window.dataTypeEditor = (schema, initial, numeric, focusType, formAttribute, obj
   field("Fractions").value = initial.find(v => v.type === "dateTime")?.fractions || "DateTime";
 
   function read() {
+    if (sourceGroups) return [...selected];
     if (!selected.size) throw Error("Выберите хотя бы один тип данных");
     const entries = Array.from(selected, key => {
       const [type, reference] = key.split(".");
@@ -71,7 +84,7 @@ window.dataTypeEditor = (schema, initial, numeric, focusType, formAttribute, obj
 
   function refresh() {
     for (const [key, panel] of Object.entries(options)) {
-      panel.hidden = panel.disabled = key !== current || !selected.has(key);
+      panel.hidden = panel.disabled = !!sourceGroups || key !== current || !selected.has(key);
     }
     for (const row of tree.querySelectorAll("[data-type]")) {
       const key = row.dataset.type;
@@ -99,8 +112,9 @@ window.dataTypeEditor = (schema, initial, numeric, focusType, formAttribute, obj
     const folder = !name && folders.has(type);
     const branch = !name && (folder || groups[type]);
     const label = esc(title);
-    const glyph = nodeIcon(groups[type] || (enums[type] ? "Enum" : type));
-    const twist = branch ? '<button type="button" data-toggle="' + type + '" aria-expanded="' + open +
+    const kind = sourceGroups ? sourceGroups.get(type)?.kind || "Type" : groups[type] || (enums[type] ? "Enum" : type);
+    const glyph = nodeIcon(kind);
+    const twist = branch ? '<button type="button" data-toggle="' + esc(type) + '" aria-expanded="' + open +
       '" aria-label="' + (open ? "Свернуть " : "Развернуть ") + label + '">' +
       icon(open ? "circle-minus" : "circle-plus") + '</button>' : '<i></i>';
     const check = folder ? "" : '<input type="checkbox" value="' + key + '" aria-label="' +
@@ -113,9 +127,9 @@ window.dataTypeEditor = (schema, initial, numeric, focusType, formAttribute, obj
     const rows = [];
     for (const type of keys) {
       const label = labels[type];
-      const match = normalized(label).includes(query);
+      const match = normalized(label).includes(query) || (!!sourceGroups && normalized(type).includes(query));
       const open = query ? !collapsedSearch.has(type) : expanded.has(type);
-      if (type === "SystemEnums") {
+      if (!sourceGroups && type === "SystemEnums") {
         const items = Object.entries(enums).filter(([, text]) => match || normalized(text).includes(query));
         if (match || items.length) rows.push(row(type, label, "", open));
         if (open) for (const [key, text] of items) rows.push(row(key, text));
@@ -123,11 +137,15 @@ window.dataTypeEditor = (schema, initial, numeric, focusType, formAttribute, obj
       }
       let names = [];
       if (groups[type] && (open || query)) {
-        names = projects.objects(groups[type]).map(n => n.label);
-        for (const item of initial) {
-          if (item.type === type && item.reference && !names.includes(item.reference)) names.push(item.reference);
+        if (sourceGroups) names = sourceGroups.get(type).names;
+        else {
+          names = projects.objects(groups[type]).map(n => n.label);
+          for (const item of initial) {
+            if (item.type === type && item.reference && !names.includes(item.reference)) names.push(item.reference);
+          }
         }
-        if (!match) names = names.filter(n => normalized(label + "." + n).includes(query));
+        if (!match) names = names.filter(n => normalized(label + "." + n).includes(query) ||
+          (!!sourceGroups && normalized(type + "." + n).includes(query)));
       }
       if (!match && !names.length) continue;
       rows.push(row(type, label, "", open));
@@ -151,7 +169,7 @@ window.dataTypeEditor = (schema, initial, numeric, focusType, formAttribute, obj
       if (name) expanded.add(type);
       if (enums[type]) expanded.add("SystemEnums");
       // A whole reference family already covers every individual member.
-      if (groups[type]) {
+      if (!sourceGroups && groups[type]) {
         if (name) selected.delete(type);
         else for (const item of selected) if (item.startsWith(type + ".")) selected.delete(item);
       }
@@ -176,7 +194,7 @@ window.dataTypeEditor = (schema, initial, numeric, focusType, formAttribute, obj
       render();
       tree.querySelector('[data-toggle="' + key + '"]')?.focus({ preventScroll: true });
     } else {
-      choose(key, true);
+      choose(key, !sourceGroups || !selected.has(key));
       row.querySelector("input").focus({ preventScroll: true });
     }
   };

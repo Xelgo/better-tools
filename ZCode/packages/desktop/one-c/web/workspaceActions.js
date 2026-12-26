@@ -1,15 +1,17 @@
 // All metadata entry points resolve the current workspace binding on submission.
 window.workspaceActions = ({
   nodes, byId, currentRevision, isConfiguration, linkedExtension, forPath, post, busy,
-  appFor, externalName, popup, alertError, modal, note, select, val, change, objects, group, currentProject,
+  appFor, externalName, externalBuild, popup, alertError, modal, field, note, select, val, kinds,
+  change, objects, group, currentProject,
 }) => {
   function detail(n) {
     const b = appFor(n.project.owner || n.workspaceId)?.base;
     if (n.error) return '<small class="wsMissing">Недоступен</small>';
     if (n.project.kind === "external") {
-      const build = b ? " · база сборки «" + esc(b.name) + "»" : " · без сборки";
+      const build = b ? " · база сборки «" + esc(b.name) + "»" : " · " + externalBuild(n.project);
       return "<small>" + externalName(n) + build + "</small>";
     }
+    if (n.project.kind === "externalFolder") return "<small>" + n.children.length + "</small>";
     if (n.project.kind === "extension" && !n.project.owner) return "<small>Без конфигурации</small>";
     return n.project.owner
       ? '<small class="wsBound">↳ ' + esc(byId.get(n.project.owner)?.project.label) + "</small>"
@@ -242,6 +244,76 @@ window.workspaceActions = ({
     if (!e.repeat) borrow(n);
     return true;
   }
-  return {detail, menuAt, contextSettings, contextGroup, contextProjects, metadataTitle, metadataIcon, adopted,
+  function projectSettings(n, data, owner, buttons) {
+    const p = n?.project;
+    if (p?.externalFolder) return projectSettings(byId.get(p.externalFolder), data, owner, buttons);
+    const kind = p?.kind || "configuration";
+    const owners = data.projects
+      .filter((x) => x.kind === "configuration")
+      .map((x) => [x.id, x.label + " · " + x.path]);
+    modal(
+      p ? "Настройки проекта" : "Подключить проект",
+      select(
+        "Вид",
+        "Kind",
+        Object.entries(kinds).map(([key, [name]]) => [key, name]),
+        kind,
+      ) +
+        field("Папка", "Path", p?.path, p ? "" : "folder", "Папка с Configuration.xml") +
+        field("Название", "Label", p?.label, "", "По имени папки") +
+        select("Конфигурация", "Parent", [["", "Без конфигурации"], ...owners],
+          p ? p.owner : owner?.workspaceId || owners[0]?.[0] || "") +
+        (kind === "externalFolder" ? select("Платформа 1С", "Version",
+          [...new Set([p.version, ...data.versions])].map(v => [v, v]), p.version) : "") +
+        '<p id="wsHint"></p>',
+      p ? "Сохранить" : "Подключить",
+      async () => {
+        const importing = !p && val("Kind") === "external" && /\.e[pr]f$/i.test(val("Path"));
+        if (importing) $("wsApply").textContent = "Импорт…";
+        try {
+          await change({
+            op: "project",
+            kind: val("Kind"),
+            id: p?.id,
+            path: val("Path"),
+            label: val("Label"),
+            owner: val("Kind") !== "configuration" ? val("Parent") : "",
+            ...(p?.kind === "externalFolder" ? { version: val("Version") } : {}),
+          });
+        } finally {
+          if (importing) $("wsApply").textContent = "Подключить";
+        }
+      },
+    );
+    $("wsKind").disabled = !!p;
+    if (!p) $("wsFields").append(buttons());
+    $("wsPath").readOnly = !!p;
+    $("wsParent").disabled = !owners.length;
+    $("wsKind").onchange = () => {
+      const external = val("Kind") === "external", extension = val("Kind") === "extension",
+        folder = val("Kind") === "externalFolder";
+      $("wsPath").closest("label").firstElementChild.textContent = external ? "Объект" : "Папка";
+      $("wsPath").placeholder = external ? "Файл .xml, .epf, .erf или папка выгрузки" : folder
+        ? "Папка внешних объектов" : "Папка с Configuration.xml";
+      $("wsLabel").placeholder = external ? "По имени файла" : "По имени папки";
+      if (!p) $("wsPath").nextElementSibling.dataset.browse = external ? "processor" : "folder";
+      $("wsParent").parentElement.hidden = !extension && !external && !folder;
+      let hint = "Настройки сохраняются в .BetterTools рабочей области. Файлы проекта остаются на месте.";
+      if (extension) hint = owners.length
+        ? "Расширение использует базы выбранной конфигурации. Привязку можно изменить позже."
+        : "Можно работать с исходниками сразу. Когда добавите конфигурацию, выберите её в настройках расширения.";
+      if (external) {
+        hint = p?.source ? "Открыта XML-копия из " + p.source + ". "
+          : "Для .epf и .erf создаётся отдельная XML-копия в папке processors рабочей области. ";
+        hint += "При сохранении приложение по умолчанию выбранной конфигурации собирает файл в рабочей области. Путь к сборке указан в панели «Процессы». Без привязки сохраняются только исходники.";
+      }
+      if (folder) hint = "После сохранения готовые файлы появятся в bin. Без конфигурации используется выбранная платформа без ИБ.";
+      $("wsHint").textContent = n?.error || hint;
+    };
+    $("wsKind").onchange();
+    if (!p) $("wsPath").focus();
+    else if (kind !== "configuration" && owners.length) $("wsParent").focus();
+  }
+  return {detail, menuAt, contextSettings, contextGroup, contextProjects, metadataTitle, metadataIcon, adopted, projectSettings,
     originalAction, borrowTargets, borrow, borrowFormAttribute, borrowMenu, borrowShortcut};
 };

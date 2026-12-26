@@ -13,8 +13,8 @@ from data_types import ENUM_NAMES, FORM_GROUPS, FORM_NAMES, GROUPS, PRIMITIVES, 
 from designer_xml import ext_xml, formatted, namespaces
 from metadata import NAME as NAME, TYPE_NAMES, indexed, validate_name
 from module_slots import SLOTS
-from object_kinds import KINDS
-from xml_profiles import PROFILES, VERSIONS, active
+from object_kinds import KINDS as KINDS, creatable_kinds
+from xml_profiles import VERSIONS
 import re
 import shutil
 from storage import temporary_directory, publish_new, remember_source, replace_file
@@ -283,9 +283,7 @@ def property_changes(node, properties):
 
 
 def available(raw):
-    version = xml(raw).get("version")
-    excluded = {kind for p in PROFILES[len(active(version)):] for kind in p.kinds}
-    return {k: v for k, v in KINDS.items() if k not in excluded}
+    return creatable_kinds(xml(raw).get("version"))
 
 
 def catalog(dump):
@@ -296,7 +294,7 @@ def catalog(dump):
                    and cfg.find("Properties/ConfigurationExtensionPurpose") is None)
     groups = {k: LABELS[k] for kinds in EMBEDDED.values() for k in kinds}
     return dict(
-        kinds=available(raw),
+        kinds=creatable_kinds(version),
         xmlVersion=version,
         conversionTargets=[v for v in VERSIONS if v != version] if convertible else [],
         templateTypes=templates.TYPES,
@@ -504,7 +502,7 @@ def create(dump, body, conflict, release=None):
     kind = body.get("kind")
     if "formFields" in body and (kind != "Form" or cfg.tag != "Catalog" or body.get("formType") != "OBJECT"):
         raise ValueError("Поля доступны для формы элемента справочника")
-    allowed = available(raw) if top else SEPARATE.get(cfg.tag, ())
+    allowed = creatable_kinds(root.get("version")) if top else SEPARATE.get(cfg.tag, ())
     if kind not in allowed:
         raise ValueError("Недопустимый вид метаданных для этого владельца")
     name = validate_name(body.get("name"))
