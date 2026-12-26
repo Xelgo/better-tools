@@ -515,7 +515,7 @@ class Object:
         """Exported methods of a global module, they are called without its name."""
         rel, result = self.rel[:-4] + "/Ext/Module.bsl", {}
         for dump in dumps:
-            if dump.path(rel).is_file():
+            if not dump.external and dump.path(rel).is_file():
                 code = Code(dump.path(rel).read_text("utf-8-sig"))
                 methods = [Method(main, rel, name, commons, code) for name in code.names - {self.key}]
                 result.update((m.key, m) for m in methods if m.exported)
@@ -1069,7 +1069,7 @@ def start(workspace, body, key):
     if body.get("fqn") is not None:
         if body.get("method") is not None:
             raise ValueError("Укажите либо fqn объекта, либо modulePath и method.")
-        target = Object(main, body["fqn"], objects, [dump for dump, _, extends in dumps if extends], commons)
+        target = Object(main, body["fqn"], objects, [dump for dump, _, _ in dumps], commons)
         if "member" in body:
             target = Member(main, target, body)
     else:

@@ -575,6 +575,25 @@ class Usages(unittest.TestCase):
         self.assertEqual({(r["path"], r["line"], r.get("mentions", 1)) for r in result["results"]},
                          {(module, 3, 1), (form, 3, 1), (obj, 2, 1)})
 
+    def test_external_tabular_section_in_form_and_module(self):
+        root = self.base / "Основная"
+        write(root, "Catalogs/Товары.xml", descriptor("Catalog", "Товары", attribute("Артикул", "xs:string")))
+        nodes = inspect_xml((root / "Catalogs/Товары.xml").read_bytes())["nodes"]
+        ref = next(n["id"] for n in nodes if n["kind"] == "Attribute")
+        folder = self.base / "Обработки"
+        write(folder, "Обмен.xml", descriptor("ExternalDataProcessor", "Обмен",
+              "<TabularSection><Properties><Name>Товары</Name></Properties></TabularSection><Form>Загрузка</Form>"))
+        form = "Обмен/Forms/Загрузка/Ext/Form"
+        write(folder, form + ".xml", """<Form><DataPath>Объект.Товары.Артикул</DataPath>
+<DataPath>Объект.Товар.Артикул</DataPath></Form>""")
+        write(folder, form + "/Module.bsl", "Объект.Товары.Артикул;\nОбъект.Товар.Артикул;")
+        self.workspace.change(dict(op="project", revision=self.workspace.state["revision"], kind="external",
+                                   owner="main", path=str(folder / "Обмен.xml")))
+        result = self.find(fqn="Catalog.Товары", member="Артикул", ref=ref)
+        self.assertEqual(result["groups"], {"Возможно": 2})
+        self.assertEqual({(r["path"], r["line"], r.get("mentions", 1)) for r in result["results"]},
+                         {(form + ".xml", 2, 1), (form + "/Module.bsl", 2, 1)})
+
     def test_external_descriptor_and_unreadable_link(self):
         folder = self.base / "Обработки"
         write(folder, "Обмен.xml", descriptor("ExternalDataProcessor", "Обмен",
