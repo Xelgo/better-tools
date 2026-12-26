@@ -258,6 +258,21 @@ class Debugger(test_module_panel.Browser):
 
 
 class JointStops(Debugger):
+    def test_clients_on_the_same_line(self):
+        self.debug()
+        self.fake.targets = [
+            f"<id>{uid}</id><targetType>ManagedClient</targetType><userName/><seanceNo>{number}</seanceNo>"
+            for uid, number in (("t", 1), ("u", 3))
+        ]
+        self.post("/api/debug", op="configure", session=self.session1c.http.uid,
+                  settings=dict(types=["ManagedClient"], users=[], errors=False, filters=[]))
+        for target in reversed(self.fake.targets):
+            self.fake.stop(101, target=target)
+        self.wait(lambda: len(self.session1c.stops), 2)
+        stops = self.ask("read")["stops"]
+        self.assertEqual({s["stopId"]: s.get("number") for s in stops},
+                         {self.stop_of("t"): "1", self.stop_of("u"): "3"})
+
     def pair(self, *, kind="ManagedClient", bp=False, suspended=True, error=""):
         self.debug()
         first = TARGET.replace("Server", kind)
@@ -477,6 +492,15 @@ class Agent(Debugger):
         self.points("remove", 3)
         self.assertEqual(self.lines(), [])
 
+    def test_enabling_a_call_needs_consent(self):
+        self.debug()
+        self.points("set", 3, condition="Удалить(Текст)", enabled=False, confirm=True)
+        self.assertEqual(self.points("set", 3, enabled=True).get("error"), debug_agent.CONSENT)
+        self.assertEqual(self.lines(), [(3, "Удалить(Текст)", False)])
+        self.assertEqual(self.fake.points[-1], [])
+        self.points("set", 3, enabled=True, confirm=True)
+        self.assertEqual(self.fake.points[-1], [(3, "Удалить(Текст)")])
+
     def test_two_points_that_had_one_line(self):
         self.points("set", 3, condition="Текст = 1", enabled=False)
         self.shift()
@@ -580,11 +604,27 @@ class Agent(Debugger):
         with patch.object(self.session1c.http, "breakpoints", side_effect=ValueError("Нет ответа")):
             self.assertIn("Нет ответа", self.points("set", 3)["warning"])
         self.assertEqual(self.lines(), [(3, "", True)])
+        self.wait(lambda: self.fake.points[-1], [(3, None)])
         self.points("set", 7)
+        self.assertEqual(self.fake.points[-1], [(3, None), (7, None)])
         # The old line of the point is taken in the base: 1C keeps the point of the user.
         self.shift(4)
-        self.assertIn("не отправлена", self.points("set", 7)["warning"])
-        self.assertEqual(self.fake.points[-1], [(7, None)])
+        self.assertIn("не отправлена", self.points("set", 3)["warning"])
+        self.assertEqual(self.fake.points[-1], [(3, None), (7, None)])
+
+    def test_retry_removal_before_continue(self):
+        self.debug()
+        self.points("set", 3)
+        stop = self.stop(3)
+        session = self.session1c
+        with session.lock:
+            with patch.object(session.http, "breakpoints", side_effect=ValueError("Нет ответа")):
+                with self.assertRaisesRegex(ValueError, "Нет ответа"):
+                    session.command(dict(op="points", session=session.http.uid, points=[]))
+            self.fake.log.clear()
+            session.command(dict(op="Continue", session=session.http.uid, target="t", stop=stop["stopId"]))
+        self.assertEqual(self.fake.points[-1], [])
+        self.assertLess(self.fake.log.index("setBreakpoints"), self.fake.log.index("step"))
 
     def test_points_reach_the_running_session(self):
         self.points("set", 3)

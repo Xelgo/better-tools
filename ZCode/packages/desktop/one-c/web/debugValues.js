@@ -347,8 +347,8 @@ window.createDebugValues = ({ bodies, request, panel, debugContext, current, emp
     inspector.open(value);
   }
 
-  function modifyValue(value) {
-    const token = generation;
+  function modifyValue(value, token) {
+    if (generation !== token) throw Error("Остановка уже неактуальна");
     const data = { op: "modify", ...debugContext(), expression: value.expression, path: value.path };
     projects.modal("Установить новое значение", `<label class="dbgEdit">Выражение BSL для ${esc(value.name)}
       <textarea id="dbgNewValue" rows="4" required></textarea></label>`, "Установить", async () => {
@@ -407,12 +407,13 @@ window.createDebugValues = ({ bodies, request, panel, debugContext, current, emp
 
   function valueMenu(e, row, tab) {
     const v = row.value;
+    const token = generation;
     const watch = tab === "watch";
     const root = watch && !row.depth;
     projects.menuAt(e, [
       ...(root ? [["Изменить выражение…", "pencil", () => editWatch(v.name)], null] : []),
       ["Показать значение в отдельном окне", "maximize-2", () => displayValue(v), !v.type, "F2"],
-      ["Установить новое значение в виде выражения…", "pencil", () => modifyValue(v),
+      ["Установить новое значение в виде выражения…", "pencil", () => modifyValue(v, token),
         !stopped() || !v.expression || !v.type || v.type === "Ошибка" || v.writable === false],
       ["Вывести список…", "printer", () => printValues(tab)],
       ...(watch ? [null,

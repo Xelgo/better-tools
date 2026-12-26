@@ -114,7 +114,7 @@ window.createTabBar = function createTabBar(closeOwners) {
   window.addEventListener("beforeunload", () => void flush(true));
   window.addEventListener("pagehide", () => void flush(true));
   // The window waits for this before it closes.
-  window.flushTabs = () => Promise.all([flush(), buttonBar.flush()]);
+  window.flushTabs = () => Promise.all([flush(), buttonBar.flush(), debugTools.flushed()]);
 
   async function restoreSession(session) {
     let target, distance = Infinity;
