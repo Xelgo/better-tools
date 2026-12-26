@@ -80,6 +80,7 @@ window.formRemoval = (() => {
     if (!t.multi?.has(id)) selectItem(t, id, false, false);
     showMenu(t, e, action => {
       action("Добавить элемент…", "plus", $("addFormElement").disabled, () => formElementsDraft.open(t));
+      formClipboard.actions(t, e.currentTarget, action);
       action("Удалить с формы", "trash-2", !allowed(t), () => remove(t));
       action("Переместить вверх", "arrow-up", t.multi || $("moveUp").disabled, () => moveAdjacent(-1));
       action("Переместить вниз", "arrow-down", t.multi || $("moveDown").disabled, () => moveAdjacent(1));

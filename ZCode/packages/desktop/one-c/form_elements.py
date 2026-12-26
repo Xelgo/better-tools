@@ -6,6 +6,7 @@ from xml.sax.saxutils import escape
 import creation
 import dynamic_list
 import extension_forms
+import form_clipboard
 import form_controls
 import form_rename
 import managed_forms
@@ -397,7 +398,9 @@ def place(raw, spec, available):
     return raw, name
 
 
-def project(dump, rel, raw, structure, draft, support, mode, renames=None):
+def project(dump, rel, raw, structure, draft, support, mode, renames=None, pictures=None):
+    if pictures is None:
+        pictures = {}
     steps = structure.get("formSteps") if isinstance(structure, dict) else None
     if not isinstance(steps, list) or not steps or len(steps) > 128:
         raise ValueError("От 1 до 128 структурных изменений формы за одно сохранение")
@@ -463,6 +466,10 @@ def project(dump, rel, raw, structure, draft, support, mode, renames=None):
         elif "renameItem" in step:
             spec = step["renameItem"]
             raw, changes = form_rename.rename(dump, rel, raw, spec, support, mode)
+            for key in list(pictures):
+                owner, filename = key
+                if owner in changes:
+                    pictures[changes[owner], filename] = pictures.pop(key)
             if renames is not None:
                 renames.append((spec, changes))
             name = spec["newName"]
@@ -495,7 +502,13 @@ def project(dump, rel, raw, structure, draft, support, mode, renames=None):
                 support.annotate(nodes, mode)
                 if any(n["kind"] in form_controls.KINDS and n["name"] == element["parent"] and not n["support"] for n in nodes):
                     raise ValueError("Размещение в этом контейнере запрещено правилами поддержки")
-            raw, name = place(raw, element, available)
+            if isinstance(element, dict) and "paste" in element:
+                if not mode:
+                    raise ValueError("Форма доступна только для чтения")
+                root, parent, content, name = form_clipboard.paste(dump, rel, raw, element, available, pictures)
+                raw = insert(raw, root, parent, element.get("before", ""), content)
+            else:
+                raw, name = place(raw, element, available)
         # Later property and selection IDs are positional. Owner edits can change generated columns.
         if "previewRevision" in step and step["previewRevision"] != sha256(raw).hexdigest():
             raise ValueError("Состав реквизитов изменился. Отмените добавление элемента и повторите его.")

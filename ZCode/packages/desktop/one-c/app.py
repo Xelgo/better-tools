@@ -34,6 +34,7 @@ import rights
 import creation
 import xml_conversion
 import managed_forms
+import form_clipboard
 import form_commands
 import form_controls
 import form_elements
@@ -280,7 +281,7 @@ def read_layout(workspace):
         return None
 
 
-def document(dump, rel, raw, *, renames=()):
+def document(dump, rel, raw, *, renames=(), copied=None):
     data=dump.support
     mode,uid=dump.permission(rel,raw,data)
     doc = dict(revision=revision(raw),support=mode,supportId=uid)
@@ -317,7 +318,7 @@ def document(dump, rel, raw, *, renames=()):
             if not dump.external and re.fullmatch(r"Documents/[^/]+/Forms/[^/]+/Ext/Form\.xml", rel):
                 doc['documentPurpose'] = managed_forms.document_purpose(raw, rel.split("/")[1])
             source = extension_forms.describe(dump, rel, raw, doc)
-            doc['layout'] = dump.form(rel, raw, source=source, picture_sources=form_resources.picture_sources(renames))
+            doc['layout'] = dump.form(rel, raw, source=source, picture_sources=form_resources.picture_sources(renames), copied=copied)
             if b"Abs>" in raw and form_resources.valid_form(rel):
                 doc["pictureStamps"] = form_resources.picture_stamps(dump.root, rel, raw)
             extension_fields.annotate(dump, source, raw, doc)
@@ -553,6 +554,17 @@ def save(dump, body, preview=False):
     raw = path.read_bytes()
     data=dump.support
     mode,_=dump.permission(rel,raw,data)
+    if preview and "copyItems" in body:
+        if not rel.endswith("/Ext/Form.xml") or body.get("revision") != revision(raw):
+            raise Conflict(conflict)
+        renames, copied = [], {}
+        if body.get("structure"):
+            raw, _, _ = form_elements.project(dump, rel, raw, body["structure"], body.get("ownerDraft"),
+                                              data, mode, renames, copied)
+        removed = body.get("removed", [])
+        extension_forms.check_items(raw, removed, None)
+        raw = attribute_removal.checked_patch(raw, body.get("changes", {}), body.get("orders", {}), data, mode, removed)
+        return form_clipboard.copy_items(dump, rel, raw, body["copyItems"], renames, copied)
     if not mode:
         raise ValueError(data.error or 'Объект не редактируется по правилам поддержки')
     if body.get('revision') != revision(raw):
@@ -564,17 +576,17 @@ def save(dump, body, preview=False):
         result["stamp"] = metadata_stamp(dump, rel)
         return result
     added_name = method_lines = None
-    renames = []
+    renames, copied = [], {}
     skipped = []
     if rel.endswith('/Ext/Form.xml') and (preview or body.get('structure')):
         if "formFields" in body:
             raise ValueError("Сначала сохраните изменения формы")
         projected, added_name, available = form_elements.project(
-            dump, rel, raw, body.get("structure"), body.get('ownerDraft') if preview else None, data, mode, renames)
+            dump, rel, raw, body.get("structure"), body.get('ownerDraft') if preview else None, data, mode, renames, copied)
         if renames:
             module = form_rename.module_edits(dump, rel, renames, data, revision, preview, skipped)
         if preview:
-            result = document(dump, rel, projected, renames=renames)
+            result = document(dump, rel, projected, renames=renames, copied=copied)
             if renames and isinstance(module, dict):
                 result["renameReview"] = module
             result.update(revision=revision(raw), previewRevision=result["revision"],
@@ -619,7 +631,7 @@ def save(dump, body, preview=False):
     if path.suffix.lower() == '.xml':
         creation.check_line_numbers(dump, raw, updated)
     # Re-read the projected model before committing, including the form layout.
-    result = document(dump, rel, updated, renames=renames)
+    result = document(dump, rel, updated, renames=renames, copied=copied)
     if skipped:
         result["skippedReferences"] = skipped
     if method_lines:
@@ -636,12 +648,12 @@ def save(dump, body, preview=False):
         result['picture'] = pictures.publish(dump, rel, raw, updated, body['picture'], data, commit, Conflict, conflict)
     else:
         resources = nullcontext()
-        if renames or ("layout" in result and b"Abs>" in raw and raw != updated and form_resources.valid_form(rel)):
-            resources = form_resources.replace_pictures(dump.root, rel, raw, updated, body.get("pictureStamps"), Conflict, renames)
+        if copied or renames or ("layout" in result and b"Abs>" in raw and raw != updated and form_resources.valid_form(rel)):
+            resources = form_resources.replace_pictures(dump.root, rel, raw, updated, body.get("pictureStamps"), Conflict, renames, copied)
         with resources:
+            if (renames or copied) and "pictureStamps" in result:
+                result["pictureStamps"] = form_resources.picture_stamps(dump.root, rel, updated)
             if renames:
-                if "pictureStamps" in result:
-                    result["pictureStamps"] = form_resources.picture_stamps(dump.root, rel, updated)
                 form_commands.commit_pair(dump, rel, raw, updated, module, data, commit, conflict)
                 if "bindingInfo" in result and module[3] is not None:
                     result["bindingInfo"]["moduleRevision"] = revision(module[3])

@@ -1981,6 +1981,11 @@ diagnostics. Never invent XML event bindings for object or manager procedures.
 - Structural previews update the navigator and an open form's owner attributes immediately. Undo, redo, discard and save keep them consistent. Preserve independent form edits.
 - Delete and the form element context menu remove selected controls in the form draft. Undo and redo work before save. Both the editor and MCP remove_form_elements use a revision-checked XML patch that preserves owner attributes, form data, commands and module code. Reject protected nodes, invalid selections and implicit subtree deletion.
 
+### Копирование элементов формы
+- В дереве элементов и на предпросмотре Ctrl+C и Ctrl+V (Cmd на macOS) и контекстное меню работают с выделением. Текстовые поля и модуль используют обычный буфер.
+- Сервер подписывает снимок черновика с локальными картинками. В буфере также есть текст с именами. Вставка в другую форму или проект создаёт один шаг formSteps с новыми именами и идентификаторами. При совпадении имени добавляется номер. Копии выделены.
+- Внутренние ссылки ведут к копиям. Остальные проверяются по принимающей форме. Отсутствующие пути, команды, связи типов и обработчики очищаются с перечислением в сообщении. Условное оформление, команды и модуль не переносятся. В расширении копируются только собственные элементы. Проверки в tests/ide/test_copy_items.py.
+
 ### Add bound form controls
 - Реквизиты → Добавить реквизит формы → проверка имени, типа и квалификаторов → formSteps.attribute → предпросмотр. Вкладка формы владеет черновиком. Новый путь сразу доступен для вывода поля и перетаскивания. Реквизиты объекта при этом не меняются.
 - Обычная группа создаётся без пути к данным. Перенос в группу и обратно сохраняет порядок, привязки и свойства. Мастер формы элемента справочника предлагает и табличные части с колонками.
