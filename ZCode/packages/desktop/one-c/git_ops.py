@@ -10,7 +10,8 @@ from unicodedata import normalize
 from uuid import uuid4
 
 from git_command import status_rows
-from storage import is_service_path, temporary_directory
+from sources import git_excluded
+from storage import temporary_directory
 
 DIRTY = "Сначала зафиксируйте или спрячьте изменения"
 BUSY = "Сначала завершите текущую операцию Git"
@@ -78,7 +79,7 @@ class Operations:
 
     def outside(self, path):
         return (not path.startswith(self.prefix) or not self.in_project(path[len(self.prefix):])
-                or is_service_path(Path(path)) or path.endswith("/"))
+                or git_excluded(self.top / path) or path.endswith("/"))
 
     def blocked(self):
         if (self.directory / "index.lock").exists():
@@ -141,10 +142,11 @@ class Operations:
                 path = path.rsplit("/", 1)[0]
                 yield path
 
-        changed = {key(name) for name in paths if name}
+        names = {name: key(name) for name in paths if name}
+        changed = set(names.values())
         if not changed:
             return ""
-        blocked = set() if target else {p for p in changed if is_service_path(Path(p))}
+        blocked = set() if target else {folded for name, folded in names.items() if git_excluded(self.top / name)}
         # Keep the command short. A literal pathspec misses case variants and files in place of directories.
         scope = ()
         if not ignore_case and sum(len(p) + 3 for p in changed) < 8000:
