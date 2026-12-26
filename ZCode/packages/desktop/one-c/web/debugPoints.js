@@ -313,6 +313,17 @@ window.createDebugPoints = ({ changed, save }) => {
     points.push(p);
   }
 
+  // A replacement never inserts or removes lines. Keep points on the edited lines,
+  // even when none of the old code remains for the file watcher to recognise.
+  function replaced(path, text) {
+    if (modules.has(path) || !points.some(p => p.path === path)) return;
+    const lines = split(text);
+    for (const p of live(path)) p.code = lines[p.line - 1]?.trim() ?? p.code;
+    known(path, text);
+    changed();
+    persist();
+  }
+
   /** Files changed outside the editor. Open modules are reloaded by their tabs. */
   async function sourcesChanged(affected) {
     const paths = [...new Set(points.map((p) => p.path))].filter((path) => !modules.has(path) && affected(path));
@@ -455,6 +466,6 @@ window.createDebugPoints = ({ changed, save }) => {
     return locate(split(text), model.getLinesContent(), line) || Math.min(line, model.getLineCount());
   }
 
-  return { points, available, missing: (p) => missing.has(p.path), method, attach, saved, update, remove, restore, sourcesChanged, changes, merge, load, begin, resume, end, baseLine, wire,
+  return { points, available, missing: (p) => missing.has(p.path), method, attach, saved, replaced, update, remove, restore, sourcesChanged, changes, merge, load, begin, resume, end, baseLine, wire,
     shown, texts: () => new Map(texts) };
 };

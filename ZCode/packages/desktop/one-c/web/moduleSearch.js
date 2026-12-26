@@ -4,6 +4,7 @@ window.moduleSearch = (() => {
   const scope = $("searchScope"), history = $("searchHistory"), list = $("wsHits");
   const progress = $("searchProgress"), stop = $("searchStop");
   const groups = new Map(), recent = [];
+  const replace = createModuleReplace(moduleGroup);
   let request, snapshot, current, git = {};
 
   function open(project) {
@@ -52,7 +53,7 @@ window.moduleSearch = (() => {
   }
 
   function drafts() {
-    $("searchDraft").hidden = !tabs.some(t => t.dirty && includes(t.path));
+    replace.drafts(includes);
   }
 
   function changed(path) {
@@ -117,8 +118,7 @@ window.moduleSearch = (() => {
     return group(list, p.workspaceId, p.label, nodeIcon(p.type, "projectIcon"));
   }
 
-  function append(hit) {
-    const path = hit.modulePath;
+  function moduleGroup(path) {
     if (!projects.forPath(path)?.cfg) return;
     let module = groups.get(path);
     if (!module) {
@@ -127,6 +127,13 @@ window.moduleSearch = (() => {
       const object = group(project, info.object, info.objectName, nodeIcon({ kind: info.kind || "Object" }));
       module = group(object, path, info.moduleName, nodeIcon("bsl"));
     }
+    return module;
+  }
+
+  function append(hit) {
+    const path = hit.modulePath;
+    const module = moduleGroup(path);
+    if (!module) return;
     const button = document.createElement("button");
     const pos = hit.line + ":" + hit.column;
     button.title = path + " · " + pos;
@@ -134,13 +141,14 @@ window.moduleSearch = (() => {
       "<mark>" + esc(hit.match) + "</mark>" + esc(hit.after) + "</span>";
     button.onclick = () => navigate(button, hit);
     module.append(button);
+    replace.add(button, hit);
   }
 
   async function navigate(button, hit) {
     current?.removeAttribute("aria-current");
     current = button;
     current.setAttribute("aria-current", "true");
-    for (let group = button.parentElement; group !== list; group = group.parentElement) group.open = true;
+    for (let group = button.closest("details"); group !== list; group = group.parentElement) group.open = true;
     button.scrollIntoView({ block: "nearest" });
     const path = hit.modulePath;
     try {
@@ -235,14 +243,16 @@ window.moduleSearch = (() => {
     }
     try {
       remember(snapshot);
+      const texts = replace.start(includes);
       drafts();
       if (scope.value === "all") for (const p of projects.nodes) if (p.error) incomplete(p);
-      await read(snapshot, job.signal, batch => {
+      await read({ ...snapshot, drafts: texts }, job.signal, batch => {
         if (batch.failed) incomplete(projects.forPath(batch.failed));
+        replace.unavailable(batch.binaries);
         for (const hit of batch.results) append(hit);
         count += batch.results.length;
         $("searchNext").disabled = $("searchPrevious").disabled = !count;
-        const found = batch.truncated ? "Показаны первые 1000 совпадений" : "Совпадений — " + count;
+        const found = batch.truncated ? "Показаны первые 1000 совпадений. Остальные не будут заменены" : "Совпадений — " + count;
         progress.textContent = [!batch.done && "Идёт поиск…", found, "Проверено модулей — " + batch.checked,
           batch.unavailable && "Без исходного текста — " + batch.unavailable,
           batch.skipped && "Не удалось прочитать — " + batch.skipped,
@@ -255,8 +265,13 @@ window.moduleSearch = (() => {
         if (job.signal.aborted) progress.textContent = "Поиск остановлен · Совпадений — " + count;
         stop.hidden = true;
         request = null;
+        replace.finish();
       }
     }
   };
-  return { open, changed, drafts, sync };
+  function openReplace() {
+    open();
+    replace.show(true);
+  }
+  return { open, openReplace, changed, drafts, sync };
 })();

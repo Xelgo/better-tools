@@ -759,7 +759,7 @@ window.debugTools = (() => {
 
   return {
     init, launchDialog, quickOptions, started, startOrContinue, editorCommand, moduleReady, basesUpdated,
-    attach: tracker.attach, saved: tracker.saved, sourcesChanged: tracker.sourcesChanged,
+    attach: tracker.attach, saved: tracker.saved, replaced: tracker.replaced, sourcesChanged: tracker.sourcesChanged,
     syncPoints, pointsSeen: () => seen ?? "",
     connected: () => !!state.session,
     editorFocused: () => active?.mode === "bsl" && editor.hasTextFocus(),

@@ -67,6 +67,7 @@ window.ideSettings = (() => {
     ["panelToggle", "Свойства или структура модуля", "F4", "panelToggle"],
     ["toggleProblems", "Проблемы BSL", "Ctrl+Shift+M", "toggleProblems"],
     ["searchModules", "Найти в модулях", "Ctrl+Shift+F"],
+    ["replaceModules", "Заменить в модулях", "Ctrl+Shift+H"],
     ["searchNext", "Следующее совпадение в модулях", "F8", "searchNext"],
     ["searchPrevious", "Предыдущее совпадение в модулях", "Shift+F8", "searchPrevious"],
     ["locate", "Показать в дереве", "Ctrl+T", "locate"],
@@ -144,7 +145,7 @@ window.ideSettings = (() => {
     const key = keyName(e, navigator);
     if (!key) return;
     const command = commands.find(([id]) => bindings[id] === key && (inTree(id) ? navigator : !editorOnly(id) || !navigator)) ||
-      commands.find(([id]) => ["save", "locate", "toggleProblems", "searchModules"].includes(id) &&
+      commands.find(([id]) => ["save", "locate", "toggleProblems", "searchModules", "replaceModules"].includes(id) &&
         bindings[id] === defaults[id] && key.replace("Shift+Meta+", "Meta+Shift+") === defaults[id].replace("Ctrl+", "Meta+")) ||
       // A browser on Windows and Linux keeps Ctrl+T for its tabs, so the previous default still works.
       commands.find(([id]) => id === "locate" && bindings[id] === defaults[id] && key === "Ctrl+Alt+T");
@@ -173,6 +174,7 @@ window.ideSettings = (() => {
     else if (id === "update") projects.updateDefault();
     else if (id === "codeBack" || id === "codeForward") codeHistory.go(id === "codeBack" ? -1 : 1);
     else if (id === "searchModules") moduleSearch.open();
+    else if (id === "replaceModules") moduleSearch.openReplace();
     else if (id === "searchTree") {
       $("navigator").hidden = false;
       panelDock.refresh?.("navigator");

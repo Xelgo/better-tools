@@ -1,0 +1,255 @@
+"""Checked replacements in a snapshot of module search, with one undo per editor."""
+
+import codecs
+import time
+import unittest
+from unittest.mock import patch
+
+import test_breakpoints
+from test_module_panel import Browser, COMMON, MANAGER, descriptor, expect, open_module, write
+from test_questions import supported
+from test_tab_signs import connect
+from app import save, revision
+from bsl_service import search_code
+from metadata import Dump
+
+
+class ReplaceAll(Browser):
+    def search(self, page, query, text, whole=False):
+        page.keyboard.press("ControlOrMeta+Shift+h")
+        expect(page.locator("#replaceText")).to_be_focused()
+        page.fill("#wsQuery", query)
+        page.fill("#replaceText", text)
+        page.set_checked("#searchWord", whole)
+        page.click("#searchStart")
+        expect(page.locator("#searchStop")).to_be_hidden(timeout=30000)
+        expect(page.locator("#searchProgress")).to_contain_text("Проверено модулей")
+        return page.locator("#wsHits .replaceRow")
+
+    def apply(self, page, done, skipped=0):
+        page.click("#replaceApply")
+        page.click("dialog.question .yes")
+        self.report(page, done, skipped)
+
+    def report(self, page, done, skipped=0, undo=False):
+        title = "Отмена замены" if undo else "Замена"
+        expect(page.locator("#replaceReport summary")).to_have_text(
+            f"{title} · Изменено модулей — {done} · Пропущено — {skipped}", timeout=90000)
+
+    def test_preview_selection_word_and_bytes(self):
+        file = self.root / COMMON
+        before = codecs.BOM_UTF8 + "// 🍏 Метод МЕТОД методика\r\nМетод\n// конец\r\n".encode()
+        file.write_bytes(before)
+        with self.session() as page:
+            page.keyboard.press("ControlOrMeta+Shift+f")
+            expect(page.locator("#replaceText")).to_be_hidden()
+            page.fill("#wsQuery", "метод")
+            page.press("#wsQuery", "Enter")
+            expect(page.locator("#wsHits button")).to_have_count(4)
+            page.click("#toggleReplace")
+            page.fill("#replaceText", "МетодНовый")
+            boxes = page.locator("#wsHits summary input")
+            expect(boxes).to_have_count(3)
+            expect(page.locator("#wsHits ins")).to_have_text(["МетодНовый"] * 4)
+            for box in boxes.all():
+                box.uncheck()
+                expect(page.locator("#replaceApply")).to_be_disabled()
+                box.check()
+                expect(page.locator("#replaceApply")).to_have_text("Заменить (4)")
+            page.locator("#wsHits .replaceRow input").nth(1).uncheck()
+            self.assertTrue(boxes.first.evaluate("b => b.indeterminate"))
+            page.click("#replaceApply")
+            expect(page.locator("#questionText")).to_contain_text("Совпадений — 3, модулей — 1, проектов — 1")
+            page.keyboard.press("Escape")
+            expect(page.locator("dialog.question")).to_have_count(0)
+            self.assertEqual(file.read_bytes(), before)
+            self.apply(page, 1)
+            self.assertEqual(file.read_bytes(), codecs.BOM_UTF8 +
+                             "// 🍏 МетодНовый МЕТОД МетодНовыйика\r\nМетодНовый\n// конец\r\n".encode())
+            expect(page.locator("#searchStale")).to_be_visible()
+            page.click("#replaceUndo")
+            self.report(page, 1, undo=True)
+            self.assertEqual(file.read_bytes(), before)
+            rows = self.search(page, "метод", "", whole=True)
+            expect(rows).to_have_count(3)
+            self.apply(page, 1)
+            self.assertEqual(file.read_bytes(), codecs.BOM_UTF8 + "// 🍏   методика\r\n\n// конец\r\n".encode())
+
+    def test_casefold_offsets_empty_and_changed_revision(self):
+        file = self.root / COMMON
+        before = "🍏 ßSSß\r\nß\r\n".encode()
+        file.write_bytes(before)
+        with self.session() as page:
+            self.search(page, "ss", "")
+            self.apply(page, 1)
+            self.assertEqual(file.read_bytes(), "🍏 \r\n\r\n".encode())
+            page.click("#replaceUndo")
+            self.report(page, 1, undo=True)
+            self.assertEqual(file.read_bytes(), before)
+            self.search(page, "ss", "замена")
+            file.write_bytes(before + b"//")
+            self.apply(page, 0, 1)
+            expect(page.locator("#replaceReport")).to_contain_text(COMMON)
+            expect(page.locator("#replaceUndo")).to_be_hidden()
+            self.assertEqual(file.read_bytes(), before + b"//")
+
+    def test_draft_editor_undo_and_later_edits(self):
+        with self.session() as page:
+            open_module(page, MANAGER)
+            original = (self.root / MANAGER).read_bytes()
+            draft = "// Черновик черновик"
+            page.evaluate("s => active.model.setValue(s)", draft)
+            self.search(page, "черновик", "Правка")
+            expect(page.locator("#searchDraft")).to_contain_text("учитывает черновики")
+            self.apply(page, 1)
+            self.assertEqual(page.evaluate("active.model.getValue()"), "// Правка Правка")
+            self.assertEqual((self.root / MANAGER).read_bytes(), original)
+            page.evaluate("editor.focus()")
+            page.keyboard.press("ControlOrMeta+z")
+            page.wait_for_function("s => active.model.getValue() === s", arg=draft)
+            self.search(page, "Черновик", "Итог")
+            self.apply(page, 1)
+            page.click("#replaceUndo")
+            self.report(page, 1, undo=True)
+            self.assertEqual(page.evaluate("active.model.getValue()"), draft)
+            self.search(page, "Черновик", "Итог")
+            page.evaluate('active.model.setValue(active.model.getValue() + "!")')
+            self.apply(page, 0, 1)
+            self.assertEqual(page.evaluate("active.model.getValue()"), draft + "!")
+            self.assertEqual((self.root / MANAGER).read_bytes(), original)
+
+    def test_opened_after_search_and_undo_after_further_changes(self):
+        write(self.root, COMMON, "// Сигнал")
+        write(self.root, MANAGER, "// Сигнал")
+        with self.session() as page:
+            rows = self.search(page, "Сигнал", "Ответ")
+            rows.locator('button[title*="ManagerModule"]').click()
+            page.wait_for_function("p => active?.ready && active.path === p", arg=MANAGER)
+            self.apply(page, 2)
+            self.assertEqual(page.evaluate("active.model.getValue()"), "// Ответ")
+            self.assertEqual((self.root / MANAGER).read_text("utf-8-sig"), "// Сигнал")
+            self.assertEqual((self.root / COMMON).read_text("utf-8-sig"), "// Ответ")
+            page.evaluate('active.model.setValue("// Позже")')
+            write(self.root, COMMON, "// Другая версия")
+            page.click("#replaceUndo")
+            self.report(page, 0, 2, undo=True)
+            self.assertEqual(page.evaluate("active.model.getValue()"), "// Позже")
+            self.assertEqual((self.root / COMMON).read_text("utf-8-sig"), "// Другая версия")
+
+    def test_support_binary_busy_and_binding(self):
+        write(self.root, "Ext/SessionModule.bin", "")
+        hits = search_code(Dump(self.root.resolve()), "ЭтоЦифра", False, 10, panel=lambda *a, **kw: None, busy=True)
+        self.assertEqual(hits["results"][0]["reason"], "Проект занят")
+        supported(self.root)
+        rules = self.root / "Ext/ParentConfigurations.bin"
+        rules.write_bytes(rules.read_bytes().replace(b"{6,0,1,", b"{6,1,1,", 1))
+        with self.session() as page:
+            self.search(page, "ЭтоЦифра", "Нет")
+            expect(page.locator("#wsHits")).to_contain_text("правилами поддержки")
+            expect(page.locator("#wsHits")).to_contain_text("Нет исходного текста")
+            expect(page.locator("#wsHits input")).to_have_count(0)
+            expect(page.locator("#replaceApply")).to_be_disabled()
+            page.click("#toggleReplace")
+            page.click("#ideSettings")
+            page.click('[data-binding="replaceModules"]')
+            page.keyboard.press("Shift+F6")
+            page.click("#wsApply")
+            expect(page.locator("#wsDialog")).to_be_hidden()
+            page.keyboard.press("Shift+F6")
+            expect(page.locator("#replaceText")).to_be_focused()
+
+    def test_projects_failure_in_the_middle_and_undo(self):
+        addon, external = self.root / "addon", self.folder / "external"
+        write(addon, "Configuration.xml", descriptor("Configuration", "Дополнение",
+              "<CommonModule>ОбщегоНазначения</CommonModule>",
+              "<ConfigurationExtensionPurpose>Customization</ConfigurationExtensionPurpose>"))
+        write(addon, "CommonModules/ОбщегоНазначения.xml", descriptor("CommonModule", "ОбщегоНазначения"))
+        write(external, "Обмен.xml", descriptor("ExternalDataProcessor", "Обмен"))
+        outer = "Обмен/Ext/ObjectModule.bsl"
+        files = [self.root / COMMON, addon / COMMON, external / outer]
+        for file in files:
+            write(file.parent, file.name, "// Метка")
+        with self.session() as page:
+            extension = connect(page, addon, "extension", "Дополнение")
+            processing = connect(page, external, "external", "Обмен")
+            paths = [COMMON, extension + COMMON, processing + outer]
+            self.search(page, "Метка", "Замена")
+            requests = []
+
+            def intercept(route):
+                requests.append(route.request.post_data_json["path"])
+                if len(requests) == 2:
+                    route.fulfill(status=409, json={"error": "Отказ при записи"})
+                else:
+                    route.continue_()
+
+            page.route("**/api/save", intercept)
+            page.click("#replaceApply")
+            expect(page.locator("#questionText")).to_contain_text("Совпадений — 3, модулей — 3, проектов — 3")
+            page.click("dialog.question .yes")
+            self.report(page, 2, 1)
+            self.assertEqual(len(requests), 3)
+            for name in ("src", "Дополнение", "Обмен", "Отказ при записи"):
+                expect(page.locator("#replaceReport")).to_contain_text(name)
+            for path, file in zip(paths, files):
+                self.assertEqual(file.read_text("utf-8-sig"), "// Метка" if path == requests[1] else "// Замена")
+            page.click("#replaceUndo")
+            self.report(page, 2, undo=True)
+            self.assertTrue(all(f.read_text("utf-8-sig") == "// Метка" for f in files))
+            self.assertFalse(any((root / ".build").exists() for root in (self.root, external, addon)))
+
+    def test_closed_module_breakpoint_and_diagnostics(self):
+        write(self.root, COMMON, "Метка = 1;")
+        with self.session() as page:
+            open_module(page, COMMON)
+            points = test_breakpoints.Breakpoints()
+            points.point(page, 1)
+            points.wait(page, lambda: points.stored(page), [[1, "", True]])
+            points.close(page)
+            page.evaluate("""() => {
+                window.rechecked = [];
+                const check = bslDiagnostics.filesChanged;
+                bslDiagnostics.filesChanged = paths => { rechecked.push(...paths); return check(paths); };
+            }""")
+            self.search(page, "Метка", "Цена")
+            self.apply(page, 1)
+            page.wait_for_function("path => rechecked.includes(path)", arg=COMMON)
+
+            def code():
+                return page.request.get(page.url + "api/breakpoints").json()["points"][0]["code"]
+
+            points.wait(page, code, "Цена = 1;")
+            page.click("#replaceUndo")
+            self.report(page, 1, undo=True)
+            points.wait(page, code, "Метка = 1;")
+
+    def test_atomic_failure(self):
+        file = self.root / COMMON
+        raw = file.read_bytes()
+        with patch("creation.replace_checked", side_effect=PermissionError):
+            with self.assertRaises(PermissionError):
+                save(Dump(self.root.resolve()), dict(path=COMMON, revision=revision(raw), text="Строка"))
+        self.assertEqual(file.read_bytes(), raw)
+        self.assertFalse(list(file.parent.glob(".zcode-*")))
+
+    def test_limit_and_time(self):
+        files = [self.root / f"Batch{i}.bsl" for i in range(200)]
+        for file in files:
+            write(file.parent, file.name, "Мишень " * 5)
+        with self.session() as page:
+            start = time.monotonic()
+            self.search(page, "Мишень", "Мишень2")
+            expect(page.locator("#replaceApply")).to_have_text("Заменить (1000)")
+            preview = time.monotonic()
+            self.apply(page, 200)
+            print(f"1000/200 preview {preview - start:.2f}s, replace {time.monotonic() - preview:.2f}s")
+            self.assertTrue(all(file.read_text("utf-8-sig") == "Мишень2 " * 5 for file in files))
+            write(self.root, COMMON, "Ограничение " * 1002)
+            self.search(page, "Ограничение", "")
+            expect(page.locator("#searchProgress")).to_contain_text("Остальные не будут заменены")
+            self.apply(page, 1)
+            self.assertEqual((self.root / COMMON).read_text("utf-8-sig"), " " * 1000 + "Ограничение " * 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -603,7 +603,21 @@
   padding: 4px;
   background: var(--bg);
 }
-#wsQuery { flex: 1 1 12em; min-width: 7em; }
+#wsQuery, #replaceText { flex: 1 1 12em; min-width: 7em; }
+#toggleReplace[aria-expanded=true] { color: var(--accent); background: var(--active); }
+#replaceControls { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; flex-basis: 100%; }
+#replaceReport { padding: 4px 8px; overflow: auto; max-height: 35%; }
+#replaceReport summary { cursor: pointer; font-weight: 600; }
+#replaceReport div { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+#wsHits .replaceRow { display: flex; align-items: center; }
+#wsHits .replaceRow button { min-width: 0; }
+#wsHits .replaceReason { color: var(--tree-rose); }
+#wsHits .replaceBlocked summary { white-space: normal; }
+#wsHits ins { color: var(--green); font-weight: bold; }
+#wsHits ins::before { content: " → "; }
+#wsHits:not(.replacing) :is(input, ins, .replaceReason),
+#wsHits:not(.replacing) details:has(.replaceReason):not(:has(button)) { display: none; }
+#wsHits.replacing .replaceRow button span { white-space: pre-wrap; overflow-wrap: anywhere; text-align: left; }
 #searchHistory { width: 7em; }
 #moduleSearch label { display: flex; align-items: center; white-space: nowrap; }
 #moduleSearch button { color: var(--accent); background: var(--active); padding: 5px 10px; }

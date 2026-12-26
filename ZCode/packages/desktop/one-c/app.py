@@ -458,7 +458,7 @@ def module_update(raw, body):
     if not isinstance(text, str) or "\x00" in text:
         raise ValueError("Некорректный текст модуля")
     # 新建空模块没有可继承的换行符，首次写入和平台导出都使用 CRLF。
-    return encode_text(raw, text, empty_eol="\r\n"), None
+    return encode_text(raw, text, empty_eol="\r\n", keep_lines=True), None
 
 
 def save(dump, body, preview=False):
@@ -478,6 +478,8 @@ def save(dump, body, preview=False):
         if preview or set(body) - {"path", "treeProperty", "revision", "rows", "text"}:
             raise ValueError("Свойства дерева сохраняются отдельно")
         return tree_properties.Property(dump, rel, body["treeProperty"]).save(body, commit, conflict)
+    if preview and path.suffix.lower() == ".bsl":
+        conflict = "Модуль изменён на диске"
     if "method" in body:
         conflict = "Модуль изменён на диске, правка не записана. Прочитайте модуль заново и повторите с новой revision."
     if 'schedule' in body and (preview or dump.external or not scheduled_jobs.matches(rel)
@@ -551,6 +553,8 @@ def save(dump, body, preview=False):
         raise ValueError(data.error or 'Объект не редактируется по правилам поддержки')
     if body.get('revision') != revision(raw):
         raise Conflict(conflict)
+    if preview and path.suffix.lower() == ".bsl" and set(body) == {"path", "revision"}:
+        return document(dump, rel, raw)
     if 'bindCommand' in body:
         if preview or set(body) - {"path", "revision", "bindCommand"}:
             raise ValueError("Сначала сохраните форму")
@@ -742,6 +746,9 @@ class Handler(BaseHTTPRequestHandler):
     def search_panel(self, body, query, limit):
         workspace = self.server.workspace
         projects = body["projects"]
+        drafts = body.get("drafts", {})
+        if not isinstance(drafts, dict) or not all(isinstance(text, str) for text in drafts.values()):
+            raise ValueError("Проверьте тексты черновиков")
         opened = body.get("opened")
         folder = body.get("folder", "")
         if (not isinstance(projects, list) or not all(isinstance(p, str) for p in projects)
@@ -757,6 +764,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cross-Origin-Resource-Policy", "same-origin")
         self.end_headers()
         pending = []
+        binaries = []
         scanned = missed = unavailable_count = count = 0
         last = time.monotonic()
 
@@ -764,18 +772,22 @@ class Handler(BaseHTTPRequestHandler):
             nonlocal scanned, missed, unavailable_count, last, count
             scanned += checked
             missed += skipped
-            unavailable_count += unavailable
+            if unavailable:
+                unavailable_count += 1
+                binaries.append(unavailable)
             if hit:
                 pending.append(hit)
                 count += 1
             now = time.monotonic()
-            if not end and not (hit and count == 1) and len(pending) < 40 and now - last < 0.1:
+            if not end and not (hit and count == 1) and len(pending) + len(binaries) < 40 and now - last < 0.1:
                 return
             if self.gone():
                 raise ConnectionAbortedError
-            packet = dict(results=pending, checked=scanned, skipped=missed, unavailable=unavailable_count, **end)
+            packet = dict(results=pending, checked=scanned, skipped=missed, unavailable=unavailable_count,
+                          binaries=binaries, **end)
             self.wfile.write((json.dumps(packet, ensure_ascii=False) + "\n").encode())
             pending.clear()
+            binaries.clear()
             last = now
 
         try:
@@ -786,7 +798,8 @@ class Handler(BaseHTTPRequestHandler):
                     dump, _, scope = workspace.resolve(address)
                     result = search_code(dump, query, body.get("caseSensitive"), limit - count, workspace.nested(dump),
                                          panel=publish, scope=scope, folder=folder, opened=opened,
-                                         whole_word=body.get("wholeWord"))
+                                         whole_word=body.get("wholeWord"), drafts=drafts,
+                                         busy=workspace.busy(scope[1:-1] if scope else "main"))
                 except ConnectionError:
                     raise
                 except (OSError, ValueError, ET.ParseError):
@@ -998,7 +1011,7 @@ class Handler(BaseHTTPRequestHandler):
                     address=body['path'] if self.path in ('/api/save','/api/preview') else body.get('path','Configuration.xml')
                     dump,body['path'],scope=workspace.resolve(address)
                     project=scope[1:-1] if scope else 'main'
-                    if self.path!='/api/preview' and workspace.busy(project):
+                    if (self.path != '/api/preview' or body["path"].lower().endswith(".bsl")) and workspace.busy(project):
                         raise Conflict('Платформа читает файлы этого проекта. Повторите сохранение после завершения обновления.')
                     if self.path in ('/api/create', '/api/remove-object') or (
                             self.path == '/api/save' and body["path"].endswith(".xml")):
