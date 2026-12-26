@@ -159,10 +159,15 @@ def line_endings(fragment, target):
 XML_GAPS = re.compile(rb"<([\w:.]+)(?:\s[^<>]*)?(?<!/)>\s*</\1>|(?:^|(?<=>))\s+(?=<|$)")
 
 
-def xml_endings(fragment, target):
+def xml_endings(fragment, newline):
     """Only the line breaks between the tags. 1C keeps those inside of values as they are,
     so another ending there would be a change of the value."""
-    return XML_GAPS.sub(lambda gap: gap[0] if gap[1] else line_endings(gap[0], target), fragment)
+    def convert(gap):
+        if gap[1]:
+            return gap[0]
+        return gap[0].replace(b"\r\n", b"\n").replace(b"\n", newline)
+
+    return XML_GAPS.sub(convert, fragment)
 
 
 def normalized(el):
@@ -839,20 +844,22 @@ class Comparison:
                 if len(updated) > 8 * 1024 * 1024:
                     raise ValueError("Результат объединения модуля больше 8 МБ")
             elif any(c.position == DESCRIPTION for c in changes):
+                newline = line_endings(b"\n", a)
                 refs = [c.position for c in changes if isinstance(c.position, tuple)]
                 pos = composition_position(xml(a)[0])
                 start, end = composition_span(b)
                 old = composition_span(a)
                 if refs:
-                    contents = merge_references(a, b, pos, old, {rel for _, rel in refs})
+                    contents = merge_references(a, b, pos, old, {rel for _, rel in refs}, newline)
                 elif any(c.position == pos for c in changes):
-                    contents = xml_endings(b[start:end], a)
+                    contents = xml_endings(b[start:end], newline)
                 else:
                     contents = a[slice(*old)]
                 # Everything around the composition is the transferred description.
-                updated = xml_endings(b[:start], a) + contents + xml_endings(b[end:], a)
+                updated = xml_endings(b[:start], newline) + contents + xml_endings(b[end:], newline)
                 identities[project] = xml(b)[0].get("uuid").lower()
             elif first.position:
+                newline = line_endings(b"\n", a)
                 wanted = {c.position for c in changes if isinstance(c.position, str)}
                 refs = [c.position for c in changes if isinstance(c.position, tuple)]
                 if refs:
@@ -861,9 +868,10 @@ class Comparison:
                 updated = a
                 for pos in sorted(wanted, key=left.get, reverse=True):
                     start, end = left[pos]
-                    value = xml_endings(b[slice(*right[pos])], a)
                     if refs and pos == refs[0][0]:
-                        value = merge_references(a, b, pos, (start, end), {rel for _, rel in refs})
+                        value = merge_references(a, b, pos, (start, end), {rel for _, rel in refs}, newline)
+                    else:
+                        value = xml_endings(b[slice(*right[pos])], newline)
                     updated = updated[:start] + value + updated[end:]
             if updated is not None and rel.lower().endswith(".xml"):
                 ET.fromstring(updated)
@@ -889,7 +897,7 @@ def composition_span(raw):
     return _spans(raw, {pos}, True)[pos]
 
 
-def merge_references(a, b, pos, span, chosen):
+def merge_references(a, b, pos, span, chosen, newline):
     old, new = [references(xml(raw)[0].find("ChildObjects")) for raw in (a, b)]
     before, after = set(old), set(new)
     items = [s for s in old if s not in chosen or s in after]
@@ -914,7 +922,6 @@ def merge_references(a, b, pos, span, chosen):
     parts.update(chunks(a, old))
     element = a[slice(*span)]
     opening = element[: element.index(b">") + 1].replace(b"/>", b">")
-    newline = line_endings(b"\n", a)
     return (
         opening
         + b"".join(newline + b"\t\t\t" + parts[item] for item in result)
