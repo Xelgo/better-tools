@@ -578,6 +578,17 @@ class GitPanel(Tree):
             expect(page.locator(".gitDate")).to_have_text(expected)
             self.choose(page, "Первый коммит")
             expect(page.locator("#gitCommitInfo")).to_contain_text(expected)
+            since = page.locator("#gitSinceText")
+            expect(since).to_have_attribute("placeholder", "дд.мм.гггг")
+            since.fill("31.02.2026")
+            self.assertFalse(since.evaluate("e => e.validity.valid"))
+            since.fill("01.01.2027")
+            expect(self.subjects(page)).to_have_count(0)
+            page.fill("#gitSince", "2026-01-01")
+            expect(since).to_have_value("01.01.2026")
+            expect(self.subjects(page)).to_have_text(["Первый коммит"])
+            page.click("#gitResetFilter")
+            expect(since).to_have_value("")
 
     def test_no_repository(self):
         (self.root / ".git").rename(self.folder / "git")

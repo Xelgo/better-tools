@@ -247,6 +247,8 @@ window.ideSettings = (() => {
     }
     $("closeProblems").title = "Закрыть" + (bindings.toggleProblems ? " (" + hint("toggleProblems") + ")" : "");
     $("find").title = "Найти (" + commandKey("Ctrl+F") + ")";
+    if (mac) $("preSearch").nextElementSibling.textContent = "⌘F";
+    treeSearch.showShortcut();
     $("formatApplyKey").textContent = commandKey("Ctrl+Enter");
     $("formatApply").title = "Применить (" + commandKey("Ctrl+Enter") + ")";
     $("queryRevert").title = "Отменить последнее изменение текста (" + commandKey("Ctrl+Z") + ")";
@@ -769,7 +771,7 @@ window.ideSettings = (() => {
   }
 
   return {
-    init, open, dispatch, run, released, key: id => bindings[id], hint, commandKey,
+    init, open, dispatch, run, released, key: id => bindings[id], hint, commandKey, modifier: mac ? "⌘" : "Ctrl",
     matches(event, id) {
       const key = keyName(event, inTree(id));
       return !!key && (bindings[id] === key || commandAlias(id) === key);

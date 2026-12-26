@@ -241,7 +241,10 @@ window.gitHistory = (() => {
   /** Only a new filter changes the fields: the user may be typing in one of them. */
   function replaceFilter(values) {
     filter = { ...empty(), ...values };
-    for (const [key, id] of Object.entries(fields)) $(id).value = filter[key];
+    for (const [key, id] of Object.entries(fields)) {
+      $(id).value = filter[key];
+      if ($(id).type === "date") showDate($(id));
+    }
     clearTimeout(typing);
     drawFilter();
   }
@@ -670,14 +673,32 @@ window.gitHistory = (() => {
     replaceFilter();
     change();
   };
+  // Chromium formats date inputs in the system locale. Keep its calendar and edit the date separately.
+  function showDate(calendar) {
+    const text = $(calendar.id + "Text");
+    text.value = calendar.value.split("-").reverse().join(".");
+    text.setCustomValidity("");
+  }
   for (const [key, id] of Object.entries(fields)) {
     const apply = () => {
       clearTimeout(typing);
       if (filter[key] !== $(id).value.trim()) change({ [key]: $(id).value.trim() });
     };
     $(id).onchange = apply;
-    // The fields of the dates report every complete date themselves.
-    if (!["since", "until"].includes(key)) $(id).oninput = () => {
+    if ($(id).type === "date") {
+      const calendar = $(id), text = $(id + "Text");
+      calendar.onchange = () => {
+        showDate(calendar);
+        apply();
+      };
+      text.oninput = () => {
+        const value = text.value;
+        calendar.value = /^\d{2}\.\d{2}\.\d{4}$/.test(value) ? value.split(".").reverse().join("-") : "";
+        text.setCustomValidity(value && !calendar.value ? "Введите дату в формате дд.мм.гггг" : "");
+        if (text.validity.valid) apply();
+      };
+      text.onchange = () => text.reportValidity();
+    } else $(id).oninput = () => {
       clearTimeout(typing);
       typing = setTimeout(apply, 400);
     };

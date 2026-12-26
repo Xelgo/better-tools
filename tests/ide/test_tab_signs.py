@@ -125,7 +125,7 @@ class TabSigns(Browser):
             expect(recent.last.locator(".baseFormMark")).to_be_visible()
             expect(recent.last.locator(".tabExtension")).to_be_visible()
 
-    def test_form_waits_for_branch_without_resizing(self):
+    def test_form_icon_before_loading_its_branch(self):
         with self.session() as page:
             page.evaluate("path => openReference(path)", FORM_PATH + ".xml")
             open_module(page, COMMON)
@@ -134,7 +134,8 @@ class TabSigns(Browser):
             page.reload()
             wait_for_ide(page)
             tab = page.locator("#tabs .tab").filter(has_text=FORM)
-            expect(tab.locator(".tabSigns:empty")).to_have_count(1)
+            expect(tab.locator(".tabType.Form use")).to_have_attribute("href", "vendor/lucide-static/sprite.svg#panel-top")
+            expect(tab.locator(".supportIcon")).to_have_count(0)
             width = tab.locator("span").bounding_box()["width"]
             doc = f"Documents/{DOCUMENT}.xml"
             self.assertNotIn(doc, paths)

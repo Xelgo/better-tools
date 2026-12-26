@@ -99,6 +99,10 @@ class Toolbar(Browser):
     def test_search_and_sidebar_keys(self):
         with self.session() as page:
             open_module(page, COMMON)
+            shortcut = page.locator("#filter + kbd")
+            search = "⌘P" if sys.platform == "darwin" else "Ctrl P"
+            expect(shortcut).to_have_text(search)
+            expect(page.locator("#preSearch + kbd")).to_have_text("⌘F" if sys.platform == "darwin" else "Ctrl F")
             expect(page.locator("#find")).to_have_attribute("title", f"Найти ({MOD}F)")
             expect(page.locator("#sidebar")).to_have_attribute("title", f"Панель метаданных ({MOD}B)")
             page.evaluate("editor.focus()")
@@ -106,6 +110,9 @@ class Toolbar(Browser):
             expect(page.locator("#navigator")).to_be_hidden()
             page.keyboard.press("ControlOrMeta+p")
             expect(page.locator("#filter")).to_be_focused()
+            expect(shortcut).to_have_text("Ctrl Space")
+            page.evaluate("editor.focus()")
+            expect(shortcut).to_have_text(search)
             page.click("#ideSettings")
             expect(page.locator('[data-binding="toggleProblems"]')).to_have_text(PROBLEMS)
             expect(page.locator('[data-binding="searchTree"]')).to_have_text(MOD + "P")
@@ -113,6 +120,7 @@ class Toolbar(Browser):
             page.keyboard.press("Control+KeyJ")
             page.click("#wsApply")
             expect(self.tool(page, "searchTree").locator("kbd")).to_have_text("Ctrl+J")
+            expect(shortcut).to_have_text("Ctrl+J")
             page.evaluate("editor.focus()")
             page.keyboard.press("ControlOrMeta+p")
             expect(page.locator("#filter")).not_to_be_focused()
