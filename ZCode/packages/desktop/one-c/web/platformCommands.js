@@ -1,4 +1,25 @@
-window.platformMenu = (e, app, helpers) => {
+const projectCommand = command => ["update", "extension", "compare", "full"].includes(command);
+
+window.listedBaseRow = (base, kind, address, bind, menu) => {
+  const row = document.createElement("button");
+  row.dataset.base = base.listedId;
+  row.innerHTML = icon(base.kind === "file" ? "database" : "server") +
+    "<span>" + esc(base.name) + "</span><small>" + kind + "</small>";
+  row.title = address + (bind ? " · Двойной щелчок для привязки" : "");
+  row.ondblclick = bind;
+  row.oncontextmenu = menu;
+  row.onkeydown = e => {
+    if (e.key === "Enter") bind?.();
+    if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) {
+      e.preventDefault();
+      const rect = row.getBoundingClientRect();
+      menu(new MouseEvent("contextmenu", { clientX: rect.left, clientY: rect.bottom }));
+    }
+  };
+  return row;
+};
+
+window.platformMenu = (e, app, helpers, listed) => {
   const { operation, busy, menuAt, launch, change, appFor, modal, note, owner, bind, projectNode, data, linkedExtension, details } = helpers;
   function configure() {
     const options = data.projects.filter((p) => p.id === app.owner || linkedExtension(p, app.owner));
@@ -31,11 +52,25 @@ window.platformMenu = (e, app, helpers) => {
     );
   }
 
-  const cmd = (title, glyph, key, disabled = false) =>
-    [title, glyph, () => operation(app, key, title.replace("…", "")), disabled || busy(["update", "extension", "compare", "full"].includes(key) ? app : null)];
-  const key = app.owner;
-  menuAt(e, [
-    ["Запустить", "play", () => launch(app), busy()],
+  const key = owner?.workspaceId;
+  function cmd(title, glyph, command, disabled = false) {
+    const project = projectCommand(command);
+    const run = target => operation(target, command, title.replace("…", ""));
+    function start() {
+      if (!project || app.owner) return run(app);
+      modal("Привязать базу к проекту и продолжить?",
+        note('База "' + app.base.name + '" · проект "' + owner.label + '"'),
+        "Привязать и продолжить", () => helpers.bindListed(listed, run));
+    }
+    const reason = project && !key ? "Выберите конфигурацию" : "";
+    const update = command === "update";
+    return [title, glyph, start, disabled || !!reason || busy(project && app.owner ? app : null),
+      reason || (update && appFor(key) === app ? ideSettings.hint("update") : ""), update ? "wsUpdateIcon" : ""];
+  }
+  const management = listed ? [
+    ["Привязать к " + (owner?.label || "проекту"), "plug", () => helpers.bindListed(listed), !owner || !!app.owner],
+    ["Параметры подключения…", "settings", () => app.owner ? bind(app) : bind(null, listed), !owner],
+  ] : [
     cmd("Отладка…", "bug", "debug"),
     ["Назначить по умолчанию", "star", () => change({ op: "default", id: app.id }), appFor(key) === app],
     [
@@ -56,15 +91,18 @@ window.platformMenu = (e, app, helpers) => {
         ),
     ],
     ["Открыть свойства…", "settings", () => bind(app)],
+  ];
+  menuAt(e, [
+    ["Запустить", "play", () => launch(app), busy()],
+    ...management,
     null,
     ["Запустить Конфигуратор", "panels-top-left", () => launch(app, "designer"), busy()],
     null,
-    ["Обновить", "database", () => operation(app, "update", "Обновить"), busy(app),
-      appFor(key) === app ? ideSettings.hint("update") : "", "wsUpdateIcon"],
+    cmd("Обновить", "database", "update"),
     cmd("Полное сравнение с базой", "git-compare", "compare"),
     cmd("Полное обновление из проекта", "database", "full"),
     cmd("Обновить расширение…", projectNode("extension"), "extension", !data.projects.some((p) => linkedExtension(p, key))),
-    ["Настроить обновляемые проекты…", "list-checks", configure],
+    ...(listed ? [] : [["Настроить обновляемые проекты…", "list-checks", configure]]),
     null,
     cmd("Выгрузить конфигурацию/расширение в XML…", "folder-output", "exportXml"),
     cmd("Импортировать конфигурацию/расширение в проект…", "folder-input", "importProject"),
@@ -82,7 +120,7 @@ window.platformMenu = (e, app, helpers) => {
           cmd("Проверка целостности базы…", "database", "integrity"),
         ]),
     ],
-    ["Изменить размещение приложения…", "map-pin", () => bind(app)],
+    ...(listed ? [] : [["Изменить размещение приложения…", "map-pin", () => bind(app)]]),
   ]);
 };
 
@@ -133,13 +171,15 @@ function syncOperation(app, command, title, helpers) {
 
   if (command === "update") return direct();
   const extensions = projects.filter((p) => linkedExtension(p, app.owner));
-  if (command !== "extension" && !extensions.length) return direct(app.owner);
+  if (compare && !extensions.length) return direct(app.owner);
   const targets = extensions.map((p) => [p.id, "Расширение · " + p.label]);
   if (command !== "extension") {
     const owner = projects.find((p) => p.id === app.owner);
     targets.unshift([owner.id, "Конфигурация · " + owner.label]);
   }
-  const content = note(app.base.name + " · " + details(app.base)) +
+  const content = note(mode === "full"
+    ? 'В базе "' + app.base.name + '" будет заменена конфигурация или выбранное расширение. ' + details(app.base)
+    : app.base.name + " · " + details(app.base)) +
     select(compare ? "Что сравнить" : "Что обновить", "SyncTarget", targets, current.workspaceId) +
     '<div id="wsDrafts"></div>';
   const action = compare ? "Сравнить" : mode === "full" ? "Обновить полностью" : "Обновить";
@@ -155,7 +195,7 @@ function syncOperation(app, command, title, helpers) {
 }
 
 window.platformOperation = (app, command, title, helpers) => {
-  if (["update", "extension", "compare", "full"].includes(command))
+  if (projectCommand(command))
     return syncOperation(app, command, title, helpers);
 
   if (command === "debug") return debugTools.launchDialog(app, helpers);
@@ -170,9 +210,9 @@ window.platformOperation = (app, command, title, helpers) => {
   if (mode) content += field("Файл", "Target", "", mode);
   if (overwrite)
     content +=
-      '<label class="wsCheck warning"><input id="wsConfirm" required type="checkbox">Подтверждаю изменение базы «' +
+      '<label class="wsCheck warning"><input id="wsConfirm" required type="checkbox">Подтверждаю изменение базы "' +
       esc(app.base.name) +
-      "»</label>";
+      '"</label>';
   modal(title, content, overwrite ? "Выполнить" : "Начать", async () => {
     const target = mode ? val("Target") : "";
     await run(app, command, {

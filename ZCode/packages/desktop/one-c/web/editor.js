@@ -12,6 +12,8 @@ const monacoReady = new Promise((ok, fail) => {
 const bslOutlines = new WeakMap();
 const bslDeclaration =
   /^(\s*(?:(?:Асинх|Async)\s+)?(Процедура|Procedure|Функция|Function|#\s*(?:Область|Region))\s+)([\p{L}_][\p{L}\d_]*)/iu;
+// The annotations of the extensions, such as &После, do not say where the method runs.
+const bslDirective = /^\s*&\s*((?:НаКлиенте|НаСервере|AtClient|AtServer)\p{L}*)\s*(?:\/\/.*)?$/iu;
 const bslVarStart = /^\s*(?:Перем|Var)(?=\s|$)/i;
 const bslVariable = /(\s*)([\p{L}_][\p{L}\d_]*)(?:\s+(?:Экспорт|Export))?\s*([,;]|$)/iuy;
 const bslAssignment = /(?:^|;)\s*([\p{L}_][\p{L}\d_]*)\s*=\s*/gu;
@@ -90,11 +92,12 @@ function bslOutline(model) {
     const index = stack.findIndex((item) => item.kind === "Процедура" || item.kind === "Функция");
     if (index > 0) stack.length = index;
   }
-  let continuingVars = false;
+  let continuingVars = false, directive = "";
   for (let line = 1, count = model.getLineCount(); line <= count; line++) {
     const text = model.getLineContent(line);
     const startsVars = bslVarStart.test(text);
     if (continuingVars || startsVars) {
+      directive = "";
       continuingVars = readBslVariables(text, line, stack.at(-1).children, continuingVars, scope);
       if (continuingVars || startsVars) continue;
     }
@@ -109,7 +112,9 @@ function bslOutline(model) {
     }
     const match = bslDeclaration.exec(text);
     if (!match) {
-      if (parameters) {
+      const context = bslDirective.exec(text);
+      if (context) directive = context[1].toLowerCase();
+      else if (parameters) {
         parameters = readBslParameters(text, line, scope);
       } else if (text.includes("=") || /(?:Для|For)\s/iu.test(text)) {
         const code = bslCodeLine(text);
@@ -131,7 +136,8 @@ function bslOutline(model) {
     // 编辑中可能暂缺结束关键字，BSL 方法不能嵌套。
     if (kind !== "Область") {
       closeMethod(line);
-      scope = { line, end: count + 1, variables: new Map() };
+      scope = { name, directive, line, end: count + 1, variables: new Map() };
+      directive = "";
       routines.push(scope);
       const opening = text.indexOf("(", match[0].length);
       if (opening >= 0) parameters = readBslParameters(text.slice(opening), line, scope);

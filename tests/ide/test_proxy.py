@@ -952,7 +952,9 @@ class NativeProxies(Proxies):
                     self.settings(proxy=f"http=x.test:1;https={address}", detect=detect):
                 self.assertIn("1.2.3", self.install(digest)["ide"])
                 # Not for curl: the sign-in with NTLM and an exception for one name without the names below it.
-                self.assertEqual({host for host, _ in server.seen}, {"api.github.com:443"})
+                # These settings belong to the whole system: programs of Windows, such as Edge, come here too.
+                self.assertEqual({host for host, _ in server.seen if not host.endswith(".microsoft.com:443")},
+                                 {"api.github.com:443"})
                 self.assertEqual({*server.users}, {f"{os.environ['COMPUTERNAME']}\\{os.environ['USERNAME']}"})
                 self.starter("remove", "1.2.3")
         # This setting means SOCKS4, and the proxy of the test does not know it. Only curl tries.

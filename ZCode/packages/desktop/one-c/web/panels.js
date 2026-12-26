@@ -257,20 +257,22 @@ window.initPanels = function initPanels(saved) {
       if (!action) return;
       const ctrl = new AbortController();
       const options = {signal: ctrl.signal};
-      const capture = down.target.closest(".panelHandle") || handle;
+      const capture = down.target.closest(".panelHandle, #wsBases button") || handle;
       capture.setPointerCapture(down.pointerId);
       function end(cancelled) {
         ctrl.abort();
         if (capture.hasPointerCapture(down.pointerId)) capture.releasePointerCapture(down.pointerId);
         action.end(cancelled);
       }
-      handle.addEventListener("pointermove", e => {
+      // On the window: a list painted again takes the captured row away, and the events go to the element under the pointer.
+      window.addEventListener("pointermove", e => {
         if (e.pointerId === down.pointerId) action.move(e);
       }, options);
-      handle.addEventListener("pointerup", e => {
+      window.addEventListener("pointerup", e => {
         if (e.pointerId === down.pointerId) end(false);
       }, options);
-      handle.addEventListener("lostpointercapture", () => end(true), options);
+      window.addEventListener("pointercancel", () => end(true), options);
+      capture.addEventListener("lostpointercapture", () => end(true), options);
       window.addEventListener("blur", () => end(true), options);
       window.addEventListener("keydown", e => {
         if (e.key === "Escape") {
@@ -421,12 +423,13 @@ window.initPanels = function initPanels(saved) {
 
   function draggable(handle, button, destination, click) {
     let dragged = false;
-    button.onclick = e => {
+    if (button) button.onclick = e => {
       if (!dragged || !e.detail) click();
     };
     gesture(handle, down => {
-      const onButton = button.contains(down.target);
-      if (!onButton && down.target.closest("button, input, select, label, a")) return;
+      const row = down.target.closest("#wsBases button");
+      if (!button && !row?.ondblclick) return;
+      if (button && !button.contains(down.target) && down.target.closest("button, input, select, label, a")) return;
       dragged = false;
       let drop;
       return {
@@ -434,7 +437,7 @@ window.initPanels = function initPanels(saved) {
           if (!dragged && Math.hypot(e.clientX - down.clientX, e.clientY - down.clientY) < 5) return;
           dragged = true;
           document.body.classList.add("movingPanel");
-          drop = destination(e.clientX, e.clientY);
+          drop = destination(e.clientX, e.clientY, row);
           preview.hidden = !drop;
           if (drop) {
             preview.dataset.label = drop.label || "";
@@ -604,6 +607,22 @@ window.initPanels = function initPanels(saved) {
       return choices;
     }, destination, true);
   }
+  draggable($("wsBases"), null, (x, y, row) => {
+    const hit = document.elementFromPoint(x, y);
+    const tab = hit?.closest(".dockTab");
+    const target = tab || hit?.closest("#wsPanel");
+    if (!target || (tab && tab !== tabs.get("wsPanel"))) return;
+    return {
+      rect: target.getBoundingClientRect(),
+      label: "Привязать базу",
+      apply() {
+        const current = [...$("wsBases").children].find(el => el.dataset.base === row.dataset.base);
+        if (!current?.ondblclick || $("wsPanel").hidden) return;
+        if (tab) activate("wsPanel");
+        current.ondblclick();
+      },
+    };
+  });
   restore();
   panelDock.refresh = refreshPanels;
   panelDock.show = (id, open = true) => {

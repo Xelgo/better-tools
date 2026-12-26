@@ -224,22 +224,22 @@ function paintForm(t, focus = false) {
   }
   const pane = window.renderForm(layout, t.n, t.pages, window.formPreviewAttributes(t), look);
   $("preview").replaceChildren(pane);
+  // Marked before the sizes are read, otherwise the styles are calculated once more.
+  for (const el of chosenControls(pane, new Set([t.ref, ...t.multi || []]))) el.classList.add("controlSelected");
   pane.fitPages();
   highlightControl(t, focus);
 }
+const chosenControls = (pane, ids) =>
+  ids ? [...pane.querySelectorAll("[data-control]")].filter((el) => ids.has(el.dataset.control)) : [];
 function highlightControl(t, focus) {
   const pane = $("preview").firstElementChild;
   if (!pane) return;
-  pane.querySelectorAll(".controlSelected").forEach((el) => el.classList.remove("controlSelected"));
-  if (t.multi) {
-    for (const el of pane.querySelectorAll("[data-control]"))
-      if (t.multi.has(el.dataset.control)) el.classList.add("controlSelected");
-  }
+  const marked = new Set(chosenControls(pane, t.multi));
   const el = pane.revealControl?.(t.ref, focus) || pane.querySelector('[data-control="' + t.ref + '"]');
-  if (el) {
-    el.classList.add("controlSelected");
-    if (focus) el.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }
+  marked.add(el);
+  pane.querySelectorAll(".controlSelected").forEach((old) => marked.has(old) || old.classList.remove("controlSelected"));
+  for (const item of marked) item?.classList.add("controlSelected");
+  if (el && focus) el.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
 function selectItem(t, ref, focus = true, inspect = true, event, member = null, fieldSelection = null) {
   if (active !== t || !t.byId.has(ref)) return;

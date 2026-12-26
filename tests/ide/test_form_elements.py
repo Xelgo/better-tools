@@ -237,6 +237,8 @@ class AttributeSelection(unittest.TestCase):
         number.click(modifiers=["ControlOrMeta"])
         date.drag_to(page.locator('#outline [title^="Дата"]'), target_position={"x": 8, "y": 3})
         expect(self.picked).to_have_text(["Номер", "Дата1"])
+        # Both are marked in the preview as well, also when it is painted again.
+        expect(page.locator("#preview .controlSelected")).to_have_count(2)
         self.assertEqual(page.evaluate("active.doc.layout.children.map(n => n.name)"), ["Номер", "Дата1", "Дата"])
         page.evaluate("historyStep(false)")
         self.assertEqual(page.evaluate("active.doc.layout.children.map(n => n.name)"), ["Дата"])

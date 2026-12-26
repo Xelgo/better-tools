@@ -7,7 +7,7 @@ import templates
 from contextlib import contextmanager
 from copy import deepcopy
 from pathlib import Path
-from uuid import uuid4
+from uuid import NAMESPACE_URL, uuid4, uuid5
 from xml.etree import ElementTree as ET
 
 from bsl_install import AnalyzerInstall
@@ -27,7 +27,7 @@ from platform_execution import current_execution, execution_for
 from snapshot_cleanup import SnapshotCleanup
 from source_guard import SourceGuard
 from incremental import VersionIndex
-from git_connection import project_folder, repository
+from git_connection import project_folder, repository_paths
 from source_git import export_commit, history
 from sources import configuration_descriptor, configuration_source, directory, discover, external_source, identify, selected_source
 from platform1c import Platform, command_connection, connections, connection
@@ -38,6 +38,11 @@ from project_removal import delete_sources, removal_targets
 from reader_processes import BatchControl, OperationStopped
 from storage import checked, in_workspace, local_dir, prepare_private_dir, runtime, workspace_method
 from storage import initialize_registry, open_registry, prepare_source, profile, publish_registry, root_key, save_registry, write_json
+
+
+def listed_id(base):
+    # Confirmations belong to this launcher entry even if the list is reordered.
+    return "listed:" + uuid5(NAMESPACE_URL, repr(base)).hex
 
 
 def prefix(key):
@@ -108,6 +113,7 @@ class Workspace:
         self.extension_query = None
         self.compare_progress = None
         self.git_transfer = None
+        self.git_paths = {}
         self.dumps = {}
         self.languages = {}
         self.file = self.index
@@ -542,14 +548,39 @@ class Workspace:
             folder = project_folder(p)
             try:
                 if folder not in roots:
-                    roots[folder] = repository(folder)
-                p["gitRoot"] = str(roots[folder] or "")
+                    roots[folder] = repository_paths(folder)
+                p["gitRoot"] = str(roots[folder][0] or "")
             except (OSError, ValueError):
                 p["gitRoot"] = ""
             p["prefix"] = prefix(p["id"])
             p["entry"] = Path(p["path"]).name if p["kind"] == "external" else "Configuration.xml"
-        return dict(**data, bases=connections(), versions=list(self.platform.versions),
+        with self.guard:
+            if self.state["revision"] == data["revision"]:
+                self.git_paths = roots
+        bindings = {}
+        for app in data["apps"]:
+            bindings.setdefault(database_address(app["base"]), []).append(app["id"])
+        bases = [dict(base, listedId=listed_id(base),
+                      applicationIds=bindings.get(database_address(base), []) if bindings else [])
+                 for base in connections()]
+        return dict(**data, bases=bases, versions=list(self.platform.versions),
                     windowsAuthSupported=os.name == "nt")
+
+    def command_app(self, body):
+        key = body["id"]
+        if isinstance(key, str) and key.startswith("listed:"):
+            if body["op"] == "run" and body["command"] not in (
+                "launch", "designer", "cf", "backup", "restore", "check", "integrity",
+            ):
+                raise ValueError("Сначала привяжите базу к конфигурации")
+            for base in connections():
+                if listed_id(base) == key:
+                    return dict(id=key, base=base)
+            raise ValueError("Список баз изменился. Обновите его и повторите команду.")
+        app = self.require(self.state["apps"], key)
+        if self.require(self.state["projects"], app["owner"])["kind"] != "configuration":
+            raise ValueError("Выберите основную конфигурацию")
+        return app
 
     def requested_base(self, row):
         base = connection(row)
@@ -945,7 +976,7 @@ class Workspace:
             if self.busy() or (self.extension_query and not self.extension_query[1].stopped.is_set()):
                 raise ValueError("Дождитесь завершения команды платформы")
             if b.get("id"):
-                app = self.require(self.state["apps"], b["id"])
+                app = self.command_app(b)
                 base = command_connection(app["base"], dict(b, command="importExtension"))
             else:
                 base = self.requested_base(b["base"])
@@ -1020,9 +1051,7 @@ class Workspace:
             if op in ("compare", "commits"):
                 return self.compare(self.require(projects, b["id"]), b)
             if op == "run":
-                app = self.require(apps, b["id"])
-                if self.require(projects, app["owner"])["kind"] != "configuration":
-                    raise ValueError("Выберите основную конфигурацию")
+                app = self.command_app(b)
                 if b["command"] in ("debugCheck", "debug") and any(p.review for p in self.platforms()):
                     raise ValueError("Сначала завершите открытое сравнение")
                 if b["command"] == "debugCheck":
@@ -1045,7 +1074,7 @@ class Workspace:
                         self.events.add("warning", "1С", "Не удалось сохранить последний профиль отладки", str(exc))
                 return result
             if op == "databaseExport":
-                app = self.require(apps, b["id"])
+                app = self.command_app(b)
                 base = command_connection(app["base"], dict(b, command="import"))
                 self.release_connection(base)
                 paths = export_paths(b.get("targets"))

@@ -144,7 +144,7 @@
 .mergeRow.leaf > span:last-child {
   color: var(--muted);
 }
-.mergeRow:has(input:checked) > span:last-child,
+.mergeRow.accepted > span:last-child,
 #mergeSelected,
 #supplierCompare {
   color: var(--accent);

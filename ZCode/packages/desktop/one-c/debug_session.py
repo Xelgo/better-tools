@@ -6,9 +6,11 @@ from threading import Condition, Event, RLock, Thread
 from time import monotonic, sleep, time
 from uuid import uuid4
 
+import debug_measures
 from debug_http import DebugHTTP, decode, values
 from debug_modules import Modules
 from stop_rules import validate, wire
+from storage import workspace_runtime
 
 
 def target_info(node):
@@ -73,6 +75,7 @@ class DebugSession:
         self.monitor_error = ""
         self.listener_error = ""
         self.measure_id = ""
+        self.measure_error = ""
         self.recording = False
         self.rows = {}
         self.version = 0
@@ -189,8 +192,12 @@ class DebugSession:
                 self.calculated.notify_all()
             return
         if command == "measureResultProcessing":
+            version = self.version
             for report in event.findall("measure"):
                 self.report(report)
+            # The stop command can return before the reports from one or more targets.
+            if not self.recording and version != self.version:
+                self.save_measure()
             return
         node = event.find("targetID")
         if node is None:
@@ -251,11 +258,34 @@ class DebugSession:
             return
         uid = str(uuid4()) if enable else ""
         self.http.measure(uid)
+        self.recording = enable
         if enable:
             self.measure_id = uid
+            self.measure_runtime = workspace_runtime()
+            self.measure_date = time()
+            self.measure_saved = False
+            self.measure_error = ""
             self.rows.clear()
             self.version += 1
-        self.recording = enable
+        else:
+            self.finish_measure()
+
+    def finish_measure(self):
+        self.recording = False
+        self.measure_duration = max(0, time() - self.measure_date)
+        self.save_measure()
+
+    def save_measure(self):
+        if not self.rows or self.measure_runtime is None:
+            return
+        try:
+            debug_measures.save(self.measure_runtime, self.measure_id.replace("-", ""), self.application,
+                                self.measure_date, self.measure_duration, list(self.rows.values()),
+                                update=self.measure_saved)
+            self.measure_saved = True
+            self.measure_error = ""
+        except (ValueError, OSError) as exc:
+            self.measure_error = f"Не удалось сохранить замер. {exc}"
 
     def report(self, report):
         if not self.measure_id or report.findtext("sessionID") != self.measure_id:
@@ -409,13 +439,15 @@ class DebugSession:
                 "stops": dict(self.stops),
                 "error": self.listener_error or self.monitor_error or self.error,
                 "recording": self.recording,
+                "measureError": self.measure_error,
+                "measureId": self.measure_id.replace("-", ""),
                 "canTerminate": self.can_terminate(),
                 "version": self.version,
             }
             if self.error_view and not body.get("agent"):
                 # Given out once: a reload of the page must not open the module again.
                 result["errorView"], self.error_view = self.error_view, None
-            if body.get("version") != self.version or body.get("session") != self.http.uid:
+            if op == "measure" or body.get("version") != self.version or body.get("session") != self.http.uid:
                 result["rows"] = [dict(row) for row in self.rows.values()]
             if body.get("session") != self.http.uid:
                 result["settings"] = self.settings.copy()
@@ -491,5 +523,7 @@ class DebugSession:
             if self.done.is_set():
                 return
             self.done.set()
+            if self.recording:
+                self.finish_measure()
             self.calculated.notify_all()
             self.resources.close()
