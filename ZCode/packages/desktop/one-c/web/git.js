@@ -44,7 +44,9 @@ window.gitTree = (() => {
     if (!progress.hidden || button.hidden || !tree.clientHeight) return;
     // Recheck the viewport after each batch. New rows can push other objects off screen.
     const batch = [];
-    for (const { n, open } of rows.slice(first, last)) {
+    const visible = rows.slice(first, last);
+    if (first && last >= rows.length) visible.reverse();
+    for (const { n, open } of visible) {
       if (!open || n.children || !n.path?.endsWith(".xml") || n.kind === "CommonModule") continue;
       const { git, project } = pathOf(n)[0];
       const paths = git.branches ??= branches(git.marks);

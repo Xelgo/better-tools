@@ -47,6 +47,7 @@ function paint() {
   const changed = gitTree.filtering();
   const first = Math.floor(tree.scrollTop / rowHeight);
   const anchor = changed && first > 0 && rows[first]?.n;
+  const oldLength = rows.length;
   const bottom = anchor && tree.scrollHeight - tree.scrollTop <= tree.clientHeight + 1;
   rows = [];
   const drafts = new Map(tabs.filter(t => t.mode === "object" && Object.keys(t.orders).length)
@@ -85,8 +86,10 @@ function paint() {
   projects.nodes.filter(available).forEach((n) => append(n, 0, false));
   const index = anchor ? rows.findIndex(r => r.n === anchor) : -1;
   let top;
-  if (index >= 0) top = bottom ? Math.max(0, rows.length * rowHeight - tree.clientHeight)
-    : tree.scrollTop + (index - first) * rowHeight;
+  if (index >= 0) {
+    const shift = bottom ? rows.length - oldLength : index - first;
+    top = Math.max(0, tree.scrollTop + shift * rowHeight);
+  }
   renderTreeRows(true, top);
 }
 
