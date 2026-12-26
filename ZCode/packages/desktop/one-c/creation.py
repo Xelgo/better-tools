@@ -826,7 +826,7 @@ def project_fields(dump, raw, draft, data, mode, rel, cleared=None):
         uid = uuid5(NAMESPACE_OID, f"{owner.get('uuid')}:{base}:{kind}:{name}:{token}") if token else None
         copying = "copyFrom" in spec
         if pasted:
-            content = member_clipboard.render(pasted, kind, name, uid, owner, cfg, root.get("version", "2.20"),
+            content = member_clipboard.render(pasted, kind, name, uid, owner, cfg, dump, root.get("version", "2.20"),
                                               parent.tag == "TabularSection", internal, errors)
         elif copying:
             source = next((e for e in children if e.tag == kind and

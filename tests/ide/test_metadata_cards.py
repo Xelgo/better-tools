@@ -199,6 +199,24 @@ class Cards(unittest.TestCase):
         changes[ids["Comment"]] = comment
         self.assertEqual(patch_xml(raw, changes), raw.replace(b"<Comment/>", f"<Comment>{comment}</Comment>".encode()))
 
+    def test_paste_numeric_resource(self):
+        from test_copy_attributes import copy, field, request
+
+        self.configuration("<DefinedType>Сумма</DefinedType><AccumulationRegister>Приход</AccumulationRegister>"
+                           "<AccumulationRegister>Остатки</AccumulationRegister>")
+        src, dst = "AccumulationRegisters/Приход.xml", "AccumulationRegisters/Остатки.xml"
+        resource = field("Всего", "<v8:TypeSet>cfg:DefinedType.Сумма</v8:TypeSet>", kind="Resource")
+        write(self.root, src, descriptor("AccumulationRegister", "Приход", resource))
+        write(self.root, dst, descriptor("AccumulationRegister", "Остатки"))
+        items = copy(self.dump, src, "Всего")
+        write(self.root, "DefinedTypes/Сумма.xml", amount(["string"]))
+        with self.assertRaisesRegex(ValueError, "только число"):
+            request(self.dump, dst, structure=dict(add=items))
+        write(self.root, "DefinedTypes/Сумма.xml", amount())
+        request(self.dump, dst, structure=dict(add=items))
+        self.assertEqual(metadata.xml(self.dump.path(dst)).findtext(".//Resource/Properties/Type/TypeSet"),
+                         "cfg:DefinedType.Сумма")
+
     def test_numeric_resource(self):
         kinds = ("AccumulationRegister", "AccountingRegister", "CalculationRegister")
         self.configuration("<DefinedType>Сумма</DefinedType>" + "".join(f"<{k}>Итоги</{k}>" for k in kinds))
