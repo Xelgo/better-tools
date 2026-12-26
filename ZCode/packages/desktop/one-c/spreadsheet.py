@@ -5,7 +5,7 @@ from bisect import bisect_left, bisect_right
 from collections import Counter
 from xml.dom import minidom
 
-from metadata import localized, xml
+from metadata import localized
 from properties import _spans
 
 NS = 'http://v8.1c.ru/8.2/data/spreadsheet'
@@ -37,10 +37,17 @@ def integer(el, path, default=0):
 def project(raw):
     if b'<!DOCTYPE' in raw or b'\0' in raw or NS.encode() not in raw[:4096]:
         raise ValueError('Ожидался макет табличного документа')
-    root = xml(raw)
-    if root.tag != 'document':
+    root = ET.fromstring(raw)
+    if root.tag != f'{{{NS}}}document':
         raise ValueError('Ожидался табличный документ')
-    formats = [{}] + [{e.tag:e.text for e in f if e.text} for f in root.findall('format')]
+    for el in root.iter():
+        el.tag = el.tag.rpartition('}')[2]
+    formats = [{}]
+    for f in root.findall('format'):
+        props = {e.tag:e.text for e in f if e.text}
+        if f.find('format') is not None:
+            props['format'] = localized(f, 'format')
+        formats.append(props)
     fonts = [f.attrib for f in root.findall('font')]
     lines = [dict(style=e.findtext('style','Solid'), width=e.get('width','1')) for e in root.findall('line')]
     default = integer(root,'defaultFormatIndex')
@@ -164,7 +171,7 @@ def bounded(v, low, high):
 
 
 def verify_text(v):
-    if not isinstance(v,str) or len(v)>65535 or re.search(r'[\x00-\x08\x0b\x0c\x0e-\x1f]',v):
+    if not isinstance(v,str) or len(v)>65535 or re.search(r'[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]',v):
         raise ValueError('Недопустимое содержимое ячейки')
     return v
 
@@ -279,7 +286,7 @@ class SheetWriter:
         """Copy-on-write for shared fonts and formats. Index zero means no explicit format."""
         props=updates.get('borders',{}).copy()
         for key, attr in [('align','horizontalAlignment'),('wrap','textPlacement'),('type','fillType'),
-                          ('height','height'),('width','width')]:
+                          ('height','height'),('width','width'),('numberFormat','format')]:
             if key in updates:
                 props[attr]=updates[key]
         attrs={k:updates[k] for k in ('bold','italic','underline','size') if k in updates}
@@ -308,7 +315,11 @@ class SheetWriter:
                     remove(node,tag_name)
             for k,v in props.items():
                 if v is not None:
-                    put(node,k,v,FIELDS[FIELDS.index(k)+1:])
+                    before = FIELDS[FIELDS.index(k)+1:]
+                    if k == 'format':
+                        self.localized_text(node, k, v, before)
+                    else:
+                        put(node,k,v,before)
             signature=format_key(node)
             if not node.hasAttributes() and not children(node):
                 self.format_ids[signature]=0
@@ -318,6 +329,25 @@ class SheetWriter:
                 self.format_ids[signature]=len(self.formats)
             self.cache[key]=self.format_ids[signature]
         put(parent,tag,self.cache[key],('c','tl','v','parameter','detailParameter','pictureParameter'))
+
+    def localized_text(self, parent, tag, text, before=()):
+        field = ensure(parent, tag, before)
+        locales = children(field, 'item')
+        if tag == 'format':
+            # Designer accepts '#', but 1C does not apply a number format for that language.
+            locales = [el for el in locales if value(el, 'lang') != '#']
+        item = next((el for el in locales if value(el, 'lang') == 'ru'), locales[0] if locales else None)
+        if item is None:
+            if tag == 'format':
+                for old in list(field.childNodes):
+                    if old.nodeType in (old.TEXT_NODE, old.CDATA_SECTION_NODE):
+                        field.removeChild(old)
+            if self.root.getAttribute('xmlns:v8') != CORE:
+                field.setAttribute('xmlns:v8', CORE)
+            item = self.doc.createElement('v8:item')
+            field.appendChild(item)
+            put(item, 'v8:lang', 'ru')
+        put(item, 'v8:content', text)
 
     def row(self, r):
         if r in self.sheet['rows']:
@@ -379,8 +409,10 @@ class SheetWriter:
                 self.changed.add(node)
 
     def cell(self, r, c, updates):
-        if updates.keys()-{'type','value','align','wrap','detail','bold','italic','underline','size','borders'}:
+        if updates.keys()-{'type','value','align','wrap','detail','bold','italic','underline','size','borders','numberFormat'}:
             raise ValueError('Неизвестное свойство ячейки')
+        if 'numberFormat' in updates and not 1 <= len(verify_text(updates['numberFormat'])) <= 1024:
+            raise ValueError('Укажите формат длиной от 1 до 1024 символов')
         for k,modes in [('type',('Text','Parameter','Template')),('align',('Left','Center','Right')),
                         ('wrap',('Wrap','Cut','Auto'))]:
             if k in updates and updates[k] not in modes:
@@ -437,15 +469,7 @@ class SheetWriter:
                 put(cell,'parameter',text,('detailParameter',))
             else:
                 remove(cell,'parameter')
-                tl=ensure(cell,'tl',('detailParameter',))
-                locales=children(tl,'item')
-                lang=next((el for el in locales if value(el,'lang')=='ru'),locales[0] if locales else None)
-                if not lang:
-                    if self.root.getAttribute('xmlns:v8')!=CORE:
-                        tl.setAttribute('xmlns:v8',CORE)
-                    lang=ensure(tl,'v8:item')
-                    put(lang,'v8:lang','ru')
-                put(lang,'v8:content',text)
+                self.localized_text(cell, 'tl', text, ('detailParameter',))
         if 'detail' in updates:
             if updates['detail']:
                 put(cell,'detailParameter',verify_text(updates['detail']))
