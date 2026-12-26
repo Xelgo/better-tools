@@ -83,6 +83,7 @@ window.formElementsDraft = (() => {
       ownerDraft !== card?.structure
     )
       throw Error(tr("Форма изменилась. Повторите действие."));
+    if (operation.appearance && doc.previewRevision === (before.doc.previewRevision || t.revision)) return;
     step.previewRevision = doc.previewRevision;
     if (doc.clearedHandlers) step.element.clearedHandlers = doc.clearedHandlers;
     if (rename && doc.renameReview) {

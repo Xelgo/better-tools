@@ -1,0 +1,76 @@
+#wsDialog:has(#appearance) {width:min(96vw, 1020px)}
+#appearance {font-size:var(--control)}
+#appearance iframe {width:100%;height:min(69vh, 595px);display:block;border:none;margin-bottom:8px}
+#appearance > button {margin-right:6px;padding:5px 14px}
+#appearance .primary {background:var(--accent);color:var(--bg)}
+.apTools {display:flex;gap:4px;padding-bottom:7px;flex-wrap:wrap}
+.apTools button {color:var(--fg);border:1px solid var(--line);padding:4px 9px}
+.apTools button:disabled {opacity:.5;cursor:default}
+.apTools [data-op=add] {color:var(--accent);font-weight:600}
+.apList {overflow:auto;min-height:190px;max-height:45vh;border:1px solid var(--line)}
+.apList table {width:100%;border-collapse:collapse;table-layout:fixed}
+.apList tr:hover {background:var(--hover)}
+.apList tr.selected {background:var(--active)}
+.apList th,.apList td {text-align:left;vertical-align:top;border-bottom:1px solid var(--line);padding:7px;overflow-wrap:anywhere}
+.apList th {position:sticky;top:0;background:var(--sidebg)}
+.apList th:first-child {width:52px}
+.apList small {display:block;color:var(--muted);margin-top:3px}
+#wsFields .apList p {margin:48px auto;text-align:center}
+#appearance details,.apEditor details {margin-top:8px;color:var(--muted)}
+#appearance pre {height:20vh}
+#appearance pre,.apEditor pre {max-height:20vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+.apEditor {margin:0;font:13px system-ui;background:var(--bg);color:var(--fg)}
+.apEditor #form-preview.dcs-root {
+  --dcs-dialog:var(--bg);--dcs-border:var(--line);--dcs-frame-shadow:transparent;
+  --dcs-head:var(--sidebg);--dcs-head-line:var(--line);--dcs-head-bottom:var(--line);
+  --dcs-head-text:var(--fg);--dcs-grid-line:var(--line);--dcs-grid-vline:var(--line);
+  --dcs-select:var(--active);overflow:auto;display:block;color:var(--fg);font:inherit;
+}
+.apEditor :is(.dcs-caption,.dcs-tabs,.dcs-variants,.dcs-structure,.dcs-node-line,.dcs-modal-overlay,
+  .dcs-settings-right > .dcs-toolbar,.dcs-settings-list .dcs-tool:last-child) {display:none}
+.apEditor .dcs-window {height:235px;min-height:200px}
+.apEditor .dcs-page {padding:0 0 6px}
+.apEditor .dcs-settings-page>.dcs-available {flex:0 0 25%}
+.apEditor .dcs-settings-list table {width:100%!important}
+.apEditor .dcs-settings-list :is(col,td,th):last-child {display:none}
+.apEditor .dcs-settings-list col:nth-child(2) {width:40%!important}
+.apEditor .dcs-settings-list col:nth-child(3) {width:28%!important}
+.apEditor .dcs-settings-list col:nth-child(4) {width:32%!important}
+.apEditor :is(.dcs-grid,.dcs-rows-box,.dcs-add-form,.dcs-add-input,.dcs-rows-input,.dcs-cell-editor,.dcs-cell-choice,.apExtra input,.apExtra select,.apLeft) {
+  background:var(--bg);color:var(--fg);border-color:var(--line);font:inherit;
+}
+.apEditor .dcs-grid td,.apEditor .dcs-rows-cell {color:var(--fg);border-color:var(--line)}
+.apEditor .dcs-row:hover td {background:var(--hover)}
+.apEditor .dcs-grid .dcs-selected td,.apEditor .dcs-rows-row.dcs-selected td {background:var(--active);color:var(--fg)}
+.apEditor :is(.dcs-modal-caption,.dcs-add-label,.dcs-add-title,.dcs-root-name) {background:var(--bg);color:var(--fg)}
+.apEditor .dcs-settings-grid tr td {height:25px}
+.apEditor .apLeft {width:100%;border:0;background:transparent}
+.apEditor .dcs-ca-top {grid-template-columns:minmax(0, 3fr) minmax(0, 2fr)}
+.apEditor .dcs-ca-top:nth-child(2) {display:block}
+.apEditor .dcs-rows-box {min-height:74px;max-height:165px}
+.apEditor .dcs-tool {cursor:pointer}
+.apEditor .dcs-add-form {z-index:50;box-shadow:0 6px 22px #0004}
+.apEditor [inert] {opacity:.52}
+.apExtra {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px 15px;border-top:1px solid var(--line);padding-top:10px}
+.apExtra>div {display:grid;align-items:center;grid-template-columns:auto minmax(0,1fr);gap:4px}
+.apExtra :is(input,select) {min-width:0;padding:3px;border:1px solid var(--line);border-radius:3px}
+.apExtra label {display:flex;align-items:center;gap:4px}
+.apExtra>div:last-child {grid-column:1/-1;grid-template-columns:auto minmax(110px,1fr) auto}
+.apFont {display:flex;gap:5px;flex-wrap:wrap}
+.apFont input[type=number] {width:76px}
+@media (max-width:760px) {
+  .apExtra {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .apExtra>div:last-child {grid-template-columns:auto minmax(100px,1fr)}
+  .apFont {grid-column:1/-1}
+  .apEditor .dcs-ca-top {grid-template-columns:minmax(0, 1fr)}
+}
+.apEditor .dcs-settings-grid .dcs-row td:has(.apKind) {position:relative;padding-right:80px}
+.apEditor .apKind {position:absolute;right:1px;top:2px;width:73px;background:var(--sidebg);color:var(--muted);border:1px solid var(--line);font:inherit}
+.apEditor .dcs-settings-grid [hidden] {display:none}
+.apEditor .dcs-grid .dcs-root-row .dcs-root-name span {background:transparent;color:var(--fg)}
+.apEditor .dcs-settings-grid .dcs-row.dcs-selected .dcs-setting-name {color:var(--fg)}
+.apEditor .dcs-ca .dcs-rows-input,.apEditor .dcs-rows-table .dcs-head th {color:var(--fg);background:var(--bg)}
+.apEditor .dcs-ca .dcs-rows-row.dcs-selected input {background:var(--active)}
+.apExtra>div:nth-child(7) {grid-column:span 2}
+.apExtra>div:nth-child(7) select {max-width:220px}
+.apExtra>div:nth-child(10) {grid-column:span 2}

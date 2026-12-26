@@ -143,16 +143,19 @@ window.dcsEditor = (() => {
       draw(t);
     };
     // Содержимое макета передаётся парсеру как строка и никогда не вставляется в HTML.
-    frame.srcdoc = `<!doctype html><html lang="${document.documentElement.lang}"><head>
+    frame.srcdoc = frameSource();
+    pane.append(frame);
+  }
+  function frameSource() {
+    return `<!doctype html><html lang="${document.documentElement.lang}"><head>
       <meta charset="utf-8">
       <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'self' 'unsafe-inline'; script-src 'self'">
       <link rel="stylesheet" href="/dcs/core.min.css">
       </head><body><div id="form-preview" style="height:100%"></div>
       <script src="/dcs/core.min.js"></script></body></html>`;
-    pane.append(frame);
   }
   function refreshSupport(t) {
     if (t.dcsFrame?.contentWindow.DcsPreview && !t.pendingQuery) draw(t);
   }
-  return { prepare, render, history, flush, refreshSupport };
+  return { prepare, render, history, flush, refreshSupport, frameSource };
 })();
