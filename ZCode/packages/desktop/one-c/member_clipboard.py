@@ -124,6 +124,9 @@ def standard_names(kind):
         keys.add("Ref")
     names = {key.casefold() for key in keys}
     names.update(_STANDARD_NAMES[key].casefold().replace("ё", "е").replace(" ", "").replace("-", "") for key in keys)
+    if "SentNo" in keys:
+        # The labels of these two are longer than their names.
+        names.update(("номеротправленного", "номерпринятого"))
     return names
 
 

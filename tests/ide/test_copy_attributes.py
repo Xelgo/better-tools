@@ -220,10 +220,10 @@ class Clipboard(unittest.TestCase):
                          ["Resource", "Attribute", "Attribute", "Dimension", "Recalculation", "Form"])
 
     def test_standard_names(self):
-        data = "".join(field(name) for name in ("Код", "Наименование", "ТипЗначения", "ЭтотУзел", "Ссылка"))
+        data = "".join(field(name) for name in ("Код", "Наименование", "ТипЗначения", "ЭтотУзел", "НомерОтправленного", "НомерПринятого", "Ссылка"))
         write(self.dump.root, CAT, descriptor("Catalog", "Склады", data))
         for kind, names in (("ChartOfCharacteristicTypes", ["Код", "Наименование", "ТипЗначения"]),
-                            ("ExchangePlan", ["Код", "ЭтотУзел"])):
+                            ("ExchangePlan", ["Код", "ЭтотУзел", "НомерОтправленного", "НомерПринятого"])):
             path = object_path(kind, "План")
             config = self.dump.path("Configuration.xml")
             config.write_bytes(config.read_bytes().replace(b"</ChildObjects>", f"<{kind}>План</{kind}></ChildObjects>".encode()))
