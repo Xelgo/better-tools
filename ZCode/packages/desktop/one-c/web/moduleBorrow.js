@@ -80,7 +80,7 @@ window.moduleBorrow = (() => {
     const hit = methods.find(m => existing(m, model, call, name));
     if (hit) return window.jumpLine(hit.line, hit.column);
     if (tab.saving || tab.support === 0 || editor.getOption(monaco.editor.EditorOption.readOnly))
-      throw Error("Модуль расширения доступен только для чтения.");
+      throw Error(tr("Модуль расширения доступен только для чтения."));
     const annotation = calls[call][0];
     const base = (prefix || "Расш_") + name + (call === "before" || call === "after" ? annotation : "");
     const used = new Set(methods.map(m => m.name.toLowerCase()));
@@ -112,7 +112,7 @@ window.moduleBorrow = (() => {
     instance.onKeyDown(() => { click = undefined; });
     instance.addAction({
       id: "one-c.borrow-module",
-      label: "Добавить в расширение",
+      label: tr("Добавить в расширение"),
       contextMenuGroupId: "1_modification",
       contextMenuOrder: 0.4,
       precondition: "editorLangId == bsl && oneCBorrowModule",

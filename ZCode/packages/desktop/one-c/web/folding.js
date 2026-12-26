@@ -162,8 +162,8 @@ window.codeFolding = (() => {
   function install(editor) {
     // The same keys as the editor has for these commands.
     const bracket = monaco.KeyMod.CtrlCmd | (/Mac/.test(navigator.platform) ? monaco.KeyMod.Alt : monaco.KeyMod.Shift);
-    for (const [id, label, key] of [["fold", "Свернуть блок под курсором", monaco.KeyCode.BracketLeft],
-      ["unfold", "Развернуть блок под курсором", monaco.KeyCode.BracketRight]]) {
+    for (const [id, label, key] of [["fold", tr("Свернуть блок под курсором"), monaco.KeyCode.BracketLeft],
+      ["unfold", tr("Развернуть блок под курсором"), monaco.KeyCode.BracketRight]]) {
       editor.addAction({
         id: "one-c." + id, label, keybindings: [bracket | key], keybindingContext: "editorTextFocus",
         run: () => editor.getAction("editor." + id).run({
@@ -177,16 +177,16 @@ window.codeFolding = (() => {
       ({ MenuRegistry, MenuId }, { ContextKeyExpr }) => {
         const submenu = new MenuId("OneCFolding");
         MenuRegistry.appendMenuItem(MenuId.EditorContext, {
-          submenu, title: "Сворачивание", group: "2_folding",
+          submenu, title: tr("Сворачивание"), group: "2_folding",
           // Only modules of this editor, the menu registry is common to all editors of the page.
           when: ContextKeyExpr.and(ContextKeyExpr.equals("editorId", editor.getId()),
             ContextKeyExpr.equals("editorLangId", "bsl")),
         });
         const items = [
-          [editor.getAction("one-c.fold").id, "Свернуть", "fold", "1_block"],
-          [editor.getAction("one-c.unfold").id, "Развернуть", "unfold", "1_block"],
-          ["editor.foldAll", "Свернуть всё", "foldAll", "2_all"],
-          ["editor.unfoldAll", "Развернуть всё", "unfoldAll", "2_all"],
+          [editor.getAction("one-c.fold").id, tr("Свернуть"), "fold", "1_block"],
+          [editor.getAction("one-c.unfold").id, tr("Развернуть"), "unfold", "1_block"],
+          ["editor.foldAll", tr("Свернуть всё"), "foldAll", "2_all"],
+          ["editor.unfoldAll", tr("Развернуть всё"), "unfoldAll", "2_all"],
         ];
         items.forEach(([id, title, , group], order) =>
           MenuRegistry.appendMenuItem(submenu, { command: { id, title }, group, order }));

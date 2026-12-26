@@ -68,7 +68,7 @@ window.createDebugPoints = ({ changed, save }) => {
         options: {
           stickiness: monaco.editor.TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges,
           glyphMarginClassName: (p.condition ? "dbgConditional" : "dbgPlain") + (p.enabled ? "" : " dbgOff"),
-          glyphMarginHoverMessage: { value: p.condition || "Точка останова" },
+          glyphMarginHoverMessage: { value: p.condition || tr("Точка останова") },
         },
       };
     }));
@@ -431,7 +431,7 @@ window.createDebugPoints = ({ changed, save }) => {
     try {
       sessionStorage.setItem(key, JSON.stringify({ session, rows }));
     } catch {
-      status("Модули велики для запоминания. До конца отладки не обновляйте страницу: номера точек могут сбиться.", true);
+      status(tr("Модули велики для запоминания. До конца отладки не обновляйте страницу: номера точек могут сбиться."), true);
     }
   }
 

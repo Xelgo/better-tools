@@ -83,10 +83,10 @@ window.predefinedEditor = (() => {
     }
     visit("", 0);
     body.innerHTML = html.join("");
-    $("preCount").textContent = q ? "Найдено " + matches.size + " из " + rows.length : "Всего " + rows.length;
+    $("preCount").textContent = q ? tr("Найдено {size} из {length}", { size: (matches.size) + "", length: (rows.length) + "" }) : tr("Всего {length}", { length: (rows.length) + "" });
     $("preEmpty").hidden = !!html.length;
-    $("preEmpty").textContent = rows.length ? "Ничего не найдено" :
-      !t.support ? "Нет предопределённых данных" : "Список пуст. Нажмите «Элемент», чтобы добавить первую запись.";
+    $("preEmpty").textContent = rows.length ? tr("Ничего не найдено") :
+      !t.support ? tr("Нет предопределённых данных") : tr("Список пуст. Нажмите «Элемент», чтобы добавить первую запись.");
     const selected = document.getElementById("pre-" + t.selectedId);
     select(t, selected ? t.selectedId : body.firstElementChild?.dataset.id || "", reveal);
   }
@@ -131,8 +131,9 @@ window.predefinedEditor = (() => {
     const item = row || {id: crypto.randomUUID(), parent, folder, name: "", code: "", description: ""};
     const name = $("preName"), code = $("preCode"), description = $("preDescription");
     const parents = $("preParent"), types = $("preType");
-    $("preTitle").textContent = (row ? "Изменить " : "Добавить ") + (item.folder ? "группу" : "элемент");
-    $("preApply").textContent = row ? "Применить" : "Добавить";
+    $("preTitle").textContent = item.folder ? (row ? tr("Изменить группу") : tr("Добавить группу")) :
+      (row ? tr("Изменить элемент") : tr("Добавить элемент"));
+    $("preApply").textContent = row ? tr("Применить") : tr("Добавить");
     $("preError").textContent = "";
     name.value = item.name;
     code.value = item.code;
@@ -149,17 +150,17 @@ window.predefinedEditor = (() => {
     };
     const excluded = subtree(t, item.id);
     parents.parentElement.hidden = !model.hierarchy;
-    parents.replaceChildren(new Option("В корне", ""));
+    parents.replaceChildren(new Option(tr("В корне"), ""));
     for (const r of rows) if (canParent(r) && !excluded.has(r.id)) parents.add(new Option(r.name, r.id));
     parents.value = item.parent;
     const hasType = !item.folder && model.kind === "ChartOfCharacteristicTypes";
     types.parentElement.hidden = !hasType;
     types.replaceChildren();
-    if (row && item.typeIndex === undefined) types.add(new Option(item.typeLabel || "Без типа", "keep"));
-    if (model.types.length > 1) types.add(new Option("Все типы плана", "all"));
+    if (row && item.typeIndex === undefined) types.add(new Option(item.typeLabel || tr("Без типа"), "keep"));
+    if (model.types.length > 1) types.add(new Option(tr("Все типы плана"), "all"));
     model.types.forEach((label, i) => types.add(new Option(label, i)));
     if (item.typeIndex !== undefined) types.value = String(item.typeIndex);
-    if (!types.length) types.add(new Option("Без типа", "all"));
+    if (!types.length) types.add(new Option(tr("Без типа"), "all"));
     const account = model.kind === "ChartOfAccounts";
     for (const id of ["preAccount", "preOrder", "preOffBalance"]) $(id).parentElement.hidden = !account;
     $("preAccount").value = item.account || "Active";
@@ -177,16 +178,16 @@ window.predefinedEditor = (() => {
         field.focus();
       }
       if (!/^[\p{L}_][\p{L}\p{N}_]*$/u.test(next.name))
-        return error("Начните имя с буквы или _. Допустимы буквы, цифры и _.", name);
+        return error(tr("Начните имя с буквы или _. Допустимы буквы, цифры и _."), name);
       if (rows.some(r => r.id !== item.id && r.name.toLowerCase() === next.name.toLowerCase()))
-        return error("Такое имя уже используется", name);
+        return error(tr("Такое имя уже используется"), name);
       if (model.numeric && next.code && !/^\d+$/.test(next.code))
-        return error("Код должен состоять из цифр", code);
+        return error(tr("Код должен состоять из цифр"), code);
       const codeKey = s => model.numeric ? s.replace(/^0+(?=\d)/, "") : s.toLowerCase();
       const changedCode = next.code !== item.code || (model.perParent && next.parent !== item.parent);
       if (model.uniqueCodes && changedCode && next.code && rows.some(r => r.id !== item.id &&
           (!model.perParent || r.parent === next.parent) && codeKey(r.code) === codeKey(next.code)))
-        return error("Такой код уже используется", code);
+        return error(tr("Такой код уже используется"), code);
       if (hasType && types.value !== "keep") {
         next.typeIndex = types.value === "all" ? "all" : Number(types.value);
         next.typeLabel = types.selectedOptions[0].text;
@@ -206,8 +207,8 @@ window.predefinedEditor = (() => {
     const row = current(t);
     if (!row || locked(t)) return;
     const ids = subtree(t, row.id), modal = $("preRemoval");
-    $("preQuestion").textContent = "Удалить «" + row.name + "»" +
-      (ids.size > 1 ? " со всеми вложенными записями (" + (ids.size - 1) + ")" : "") + "?";
+    $("preQuestion").textContent = tr("Удалить «{name}»{value}?",
+      { name: (row.name) + "", value: (ids.size > 1 ? tr(" со всеми вложенными записями ({value})", { value: (ids.size - 1) + "" }) : "") + "" });
     $("preConfirm").onclick = () => {
       modal.close();
       if (active === t && !locked(t)) change(t, records(t).filter(r => !ids.has(r.id)), row.parent);

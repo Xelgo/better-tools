@@ -4,28 +4,28 @@ window.formRemoval = (() => {
 
   // 1C creates these parts together with their owner and restores them if they are missing in the XML.
   const parts = {
-    AutoCommandBar: "Положение командной панели",
-    SearchStringAddition: "Положение строки поиска",
-    ViewStatusAddition: "Положение состояния просмотра",
-    SearchControlAddition: "Положение управления поиском",
+    AutoCommandBar: tr("Положение командной панели"),
+    SearchStringAddition: tr("Положение строки поиска"),
+    ViewStatusAddition: tr("Положение состояния просмотра"),
+    SearchControlAddition: tr("Положение управления поиском"),
   };
   const subtree = (t, id) =>
     t.doc.nodes.filter((n) => n.orderGroup && (n.id === id || n.id.startsWith(id + "."))).map((n) => n.id);
 
   /** Why the selection cannot be removed, or an empty string. */
   function obstacle(t) {
-    if (!t.doc.canRemoveFormItems || !t.support) return "Форма доступна только для чтения";
+    if (!t.doc.canRemoveFormItems || !t.support) return tr("Форма доступна только для чтения");
     for (const id of selection(t)) {
       const node = t.byId.get(id);
       const owner = t.byId.get(node?.parent);
       if (owner && !node.orderGroup && ["Элементы", "Командная панель"].includes(node.group))
-        return (owner.id === "0" ? "Это часть формы" : 'Это часть элемента "' + owner.name + '", она удаляется вместе с ним') +
-          (parts[node.kind] ? '. Чтобы скрыть её, выберите "Нет" в свойстве "' + parts[node.kind] + '"' : "");
-      if (!node?.orderGroup) return "Выберите элемент, размещённый на форме";
-      if (t.removed.includes(id)) return "Элемент уже удалён";
+        return (owner.id === "0" ? tr("Это часть формы") : tr("Это часть элемента \"{name}\", она удаляется вместе с ним", { name: (owner.name) + "" })) +
+          (parts[node.kind] ? tr(". Чтобы скрыть её, выберите \"Нет\" в свойстве \"{value}\"", { value: (parts[node.kind]) + "" }) : "");
+      if (!node?.orderGroup) return tr("Выберите элемент, размещённый на форме");
+      if (t.removed.includes(id)) return tr("Элемент уже удалён");
       const nodes = subtree(t, id).map((ref) => t.byId.get(ref));
-      if (nodes.some((n) => !n.support)) return "Удаление запрещено правилами поддержки";
-      if (nodes.some((n) => n.extensionOrigin === "borrowed")) return "Элемент принадлежит основной форме, удалить его нельзя";
+      if (nodes.some((n) => !n.support)) return tr("Удаление запрещено правилами поддержки");
+      if (nodes.some((n) => n.extensionOrigin === "borrowed")) return tr("Элемент принадлежит основной форме, удалить его нельзя");
     }
     return "";
   }
@@ -38,7 +38,7 @@ window.formRemoval = (() => {
     button.hidden = t.mode !== "form" || t.leftPane === "interface";
     const reason = t.mode === "form" ? obstacle(t) : "";
     button.disabled = !!reason;
-    button.title = reason || "Удалить с формы (Delete)";
+    button.title = reason || tr("Удалить с формы (Delete)");
   }
 
   function history(t, h, redo) {
@@ -66,7 +66,7 @@ window.formRemoval = (() => {
     history(t, h, true);
     mark(t);
     paintDocument(t, true);
-    status("Удалено элементов с формы: " + (h.removed.length - h.previous.length) + ". Отменить — " + ideSettings.commandKey("Ctrl+Z"));
+    status(tr("Удалено элементов с формы: {value}. Отменить — {value2}", { value: (h.removed.length - h.previous.length) + "", value2: (ideSettings.commandKey("Ctrl+Z")) + "" }));
   }
   button.onclick = () => remove(active);
 
@@ -79,14 +79,14 @@ window.formRemoval = (() => {
     e.preventDefault();
     if (!t.multi?.has(id)) selectItem(t, id, false, false);
     showMenu(t, e, action => {
-      action("Добавить элемент…", "plus", $("addFormElement").disabled, () => formElementsDraft.open(t));
+      action(tr("Добавить элемент…"), "plus", $("addFormElement").disabled, () => formElementsDraft.open(t));
       formClipboard.actions(t, e.currentTarget, action);
-      action("Удалить с формы", "trash-2", !allowed(t), () => remove(t));
-      action("Переместить вверх", "arrow-up", t.multi || $("moveUp").disabled, () => moveAdjacent(-1));
-      action("Переместить вниз", "arrow-down", t.multi || $("moveDown").disabled, () => moveAdjacent(1));
+      action(tr("Удалить с формы"), "trash-2", !allowed(t), () => remove(t));
+      action(tr("Переместить вверх"), "arrow-up", t.multi || $("moveUp").disabled, () => moveAdjacent(-1));
+      action(tr("Переместить вниз"), "arrow-down", t.multi || $("moveDown").disabled, () => moveAdjacent(1));
       if (!t.multi && (id === "0" || t.doc.bindingInfo?.eventTargets?.[id]))
-        action("События…", "zap", false, () => formBindings.launch(t, "event", "", "", id));
-      action("Свойства", "sliders-horizontal", false, () => {
+        action(tr("События…"), "zap", false, () => formBindings.launch(t, "event", "", "", id));
+      action(tr("Свойства"), "sliders-horizontal", false, () => {
         if (t.panelClosed) $("panelToggle").click();
         $("filterProps").focus();
       });

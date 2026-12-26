@@ -5,11 +5,11 @@ window.createQueryHints = (ctx, ui, fetchTable) => {
   popup.id = "queryHints";
   popup.popover = "manual";
   const titles = {
-    field: "Выражение поля",
-    condition: "Условие",
-    join: "Условие соединения",
-    source: "Источник данных",
-    totals: "Итоги",
+    field: tr("Выражение поля"),
+    condition: tr("Условие"),
+    join: tr("Условие соединения"),
+    source: tr("Источник данных"),
+    totals: tr("Итоги"),
   };
   let current, last, choices, index, footer;
   function bind(node, kind = "field", options = {}) {
@@ -102,14 +102,14 @@ window.createQueryHints = (ctx, ui, fetchTable) => {
     popup.style.top = Math.max(8, above ? y - popup.offsetHeight - 6 : below) + "px";
     return line >= rect.top && line < rect.bottom && x >= rect.left && x <= rect.right;
   }
-  function render(request, error, category = "Все") {
+  function render(request, error, category = tr("Все")) {
     const { node, result } = request;
     const list = el("div", "qhList");
     list.setAttribute("role", "listbox");
-    list.setAttribute("aria-label", "Подсказки языка запросов");
+    list.setAttribute("aria-label", tr("Подсказки языка запросов"));
     list.id = "queryHintList";
     footer = el("div", "qhDetail");
-    const title = el("strong", "", titles[result.kind] || "Язык запросов");
+    const title = el("strong", "", titles[result.kind] || tr("Язык запросов"));
     popup.replaceChildren(
       ui.bar(title, el("span", "fill"), el("small", "", "↑ ↓   Enter   Esc")),
       list,
@@ -126,10 +126,10 @@ window.createQueryHints = (ctx, ui, fetchTable) => {
       syntax.append(")");
       list.before(syntax);
     }
-    const categories = new Set(result.groups.map((g) => g.category || "Данные"));
+    const categories = new Set(result.groups.map((g) => g.category || tr("Данные")));
     if (categories.size > 1) {
       const filters = el("div", "qhFilters");
-      for (const name of ["Все", ...categories]) {
+      for (const name of [tr("Все"), ...categories]) {
         const filter = button(name, () => render(request, null, name));
         filter.tabIndex = -1;
         filter.setAttribute("aria-pressed", String(name === category));
@@ -139,7 +139,7 @@ window.createQueryHints = (ctx, ui, fetchTable) => {
     }
     choices = [];
     for (const group of result.groups) {
-      if (category !== "Все" && (group.category || "Данные") !== category) continue;
+      if (category !== tr("Все") && (group.category || tr("Данные")) !== category) continue;
       const section = el("details");
       section.open = true;
       const heading = el("summary", "", group.title);
@@ -157,11 +157,11 @@ window.createQueryHints = (ctx, ui, fetchTable) => {
         section.append(row);
       }
       if (group.items.length > 150)
-        section.append(ui.empty("Уточните начало имени для остальных вариантов"));
+        section.append(ui.empty(tr("Уточните начало имени для остальных вариантов")));
       list.append(section);
     }
     if (!choices.length) {
-      list.append(ui.empty(error || "Нет подходящих вариантов"));
+      list.append(ui.empty(error || tr("Нет подходящих вариантов")));
       footer.hidden = true;
     }
     if (!popup.isConnected) {
@@ -193,7 +193,7 @@ window.createQueryHints = (ctx, ui, fetchTable) => {
     } catch {
       if (!valid(request)) return;
       request.result = { groups: [] };
-      render(request, "Не удалось прочитать метаданные");
+      render(request, tr("Не удалось прочитать метаданные"));
       return;
     }
     if (!valid(request)) return;
@@ -211,14 +211,14 @@ window.createQueryHints = (ctx, ui, fetchTable) => {
   }
   function trigger(node) {
     return button(
-      "Подсказки",
+      tr("Подсказки"),
       () => {
         const target = node || (last?.checkVisibility() && !last.disabled ? last : $("queryText"));
         target.focus();
         show(target);
       },
       "",
-      "Подсказки языка запросов (Ctrl+Пробел)",
+      tr("Подсказки языка запросов (Ctrl+Пробел)"),
     );
   }
   function install(dialog) {

@@ -77,19 +77,19 @@ window.subscriptions = (() => {
     if (value.includes("\n")) field.append(new Option(sources(value).map(v => entries.get(v)).join(", "), value));
     for (const [ref, title] of choices) field.append(new Option(title, ref));
     field.value = value;
-    field.title = field.selectedOptions[0]?.text || "Выбрать источник";
+    field.title = field.selectedOptions[0]?.text || tr("Выбрать источник");
     field.onchange = () => changeSource(t, node, p, field.value);
-    const more = button("Выбрать источники", "ellipsis", () => {
+    const more = button(tr("Выбрать источники"), "ellipsis", () => {
       const checked = new Set(sources(value));
-      projects.modal("Выбор источников",
-        '<input id="eventSearch" type="search" aria-label="Поиск источника" placeholder="Поиск источника">' +
-        '<select id="moduleEventList" multiple aria-label="Источники"></select>' +
-        '<div id="eventSignature"></div>', "ОК", () => {
+      projects.modal(tr("Выбор источников"),
+        `<input id="eventSearch" type="search" aria-label="${esc(tr("Поиск источника"))}" placeholder="${esc(tr("Поиск источника"))}">` +
+        `<select id="moduleEventList" multiple aria-label="${esc(tr("Источники"))}"></select>` +
+        '<div id="eventSignature"></div>', tr("ОК"), () => {
           if (field.isConnected) changeSource(t, node, p, [...checked].join("\n"));
         });
       const search = $("eventSearch"), list = $("moduleEventList");
-      const summary = () => $("eventSignature").textContent = "Выбрано источников — " + checked.size +
-        ". Удерживайте " + ideSettings.modifier + " для выбора нескольких строк.";
+      const summary = () => $("eventSignature").textContent = tr("Выбрано источников — {size}. Удерживайте {modifier} для выбора нескольких строк.",
+        { size: (checked.size) + "", modifier: (ideSettings.modifier) + "" });
       search.oninput = () => {
         const query = search.value.trim().toLowerCase();
         const fragment = document.createDocumentFragment();
@@ -117,8 +117,8 @@ window.subscriptions = (() => {
   function handlerField(t, node, p, field) {
     const box = document.createElement("div");
     box.className = "formatProperty";
-    const create = button("Создать обработчик", "ellipsis", () => chooseModule(t, node, p));
-    const go = button("Перейти к обработчику", "arrow-up-right", () => navigate(t, valueOfProp(t, p)));
+    const create = button(tr("Создать обработчик"), "ellipsis", () => chooseModule(t, node, p));
+    const go = button(tr("Перейти к обработчику"), "arrow-up-right", () => navigate(t, valueOfProp(t, p)));
     create.className = "createHandler";
     go.className = "goHandler";
     create.disabled = field.disabled || !selected(t, node);
@@ -135,18 +135,18 @@ window.subscriptions = (() => {
 
   async function navigate(t, reference) {
     const match = /^(?:CommonModule\.)?([^.]+)\.([^.]+)$/i.exec(reference.trim());
-    if (!match) throw Error("Укажите общий модуль и имя процедуры");
+    if (!match) throw Error(tr("Укажите общий модуль и имя процедуры"));
     const owner = projects.group("CommonModule", t.n).find(n => n.label.toLowerCase() === match[1].toLowerCase());
-    if (!owner) throw Error("Общий модуль не найден");
+    if (!owner) throw Error(tr("Общий модуль не найден"));
     const mod = await resolveFileNode(owner.path.slice(0, -4) + "/Ext/Module.bsl");
     if (active !== t) return;
-    if (!mod) throw Error("Модуль не найден в дереве конфигурации");
+    if (!mod) throw Error(tr("Модуль не найден в дереве конфигурации"));
     const tab = await show(mod);
     if (active !== tab || !tab?.ready) return;
     const method = bslOutline(tab.model).methods.find(m =>
       m.kind === "Процедура" && m.name.toLowerCase() === match[2].toLowerCase());
     if (method) window.jumpLine(method.line, method.column);
-    else status("Обработчик не найден в этом модуле · " + match[2], true);
+    else status(tr("Обработчик не найден в этом модуле · {value}", { value: (match[2]) + "" }), true);
   }
 
   function canEdit(item) {
@@ -169,31 +169,31 @@ window.subscriptions = (() => {
     if (active !== t || !valid()) return;
     const modules = (await api("subscription-modules", t.path)).filter(canEdit);
     if (active !== t || !valid() || $("wsDialog").open) return;
-    projects.modal("Выбор модуля",
-      '<label for="moduleEventList">Серверный общий модуль</label>' +
+    projects.modal(tr("Выбор модуля"),
+      `<label for="moduleEventList">${esc(tr("Серверный общий модуль"))}</label>` +
       '<select id="moduleEventList" size="9"></select>' +
-      '<label for="eventSearch">Имя процедуры</label><input id="eventSearch" autocomplete="off">' +
-      '<div id="eventSignature"></div>', "ОК", async () => {
+      `<label for="eventSearch">${esc(tr("Имя процедуры"))}</label><input id="eventSearch" autocomplete="off">` +
+      '<div id="eventSignature"></div>', tr("ОК"), async () => {
         const item = modules[list.selectedIndex];
         const name = input.value.trim();
-        if (!item || active !== t || !valid()) throw Error("Выберите модуль для текущего объекта");
-        if (!/^[\p{L}_][\p{L}\d_]*$/u.test(name)) throw Error("Укажите корректное имя процедуры");
+        if (!item || active !== t || !valid()) throw Error(tr("Выберите модуль для текущего объекта"));
+        if (!/^[\p{L}_][\p{L}\d_]*$/u.test(name)) throw Error(tr("Укажите корректное имя процедуры"));
         const mod = await resolveFileNode(item.path.slice(0, -4) + "/Ext/Module.bsl");
         const [allowed] = await api("subscription-modules", item.path);
         // 展开的树节点可能保留旧的锁状态。以重新读取的支持规则和编辑器的只读状态为准。
         if (!mod || allowed?.path !== item.path || !canEdit(item))
-          throw Error("Модуль больше недоступен для создания обработчика");
+          throw Error(tr("Модуль больше недоступен для создания обработчика"));
         if (active !== t || !valid() || !list.isConnected || !$("wsDialog").open) return;
         const tab = await show(mod);
         if (active !== tab || !tab?.ready || editor.getModel() !== tab.model || !valid() ||
             !list.isConnected || !$("wsDialog").open) return;
         if (tab.saving || tab.support === 0 || editor.getOption(monaco.editor.EditorOption.readOnly))
-          throw Error("Модуль доступен только для чтения");
+          throw Error(tr("Модуль доступен только для чтения"));
         const hit = bslOutline(tab.model).methods.find(m =>
           m.kind !== "Область" && m.name.toLowerCase() === name.toLowerCase());
         if (hit) {
           window.jumpLine(hit.line, hit.column);
-          status("Имя уже занято в модуле · " + hit.name, true);
+          status(tr("Имя уже занято в модуле · {name}", { name: (hit.name) + "" }), true);
           return;
         }
         const pos = moduleEvents.insert(editor, tab.model, { name, args, exported: true });
@@ -218,7 +218,7 @@ window.subscriptions = (() => {
     list.ondblclick = () => $("wsApply").click();
     if (!modules.length) {
       $("wsApply").disabled = input.disabled = true;
-      $("wsError").textContent = "Нет доступных для изменения серверных общих модулей";
+      $("wsError").textContent = tr("Нет доступных для изменения серверных общих модулей");
     }
     list.focus();
   }

@@ -1,7 +1,7 @@
 // The choice of subsystems for the navigator and the problem list: {names, children, parents, none}.
 window.subsystemFilter = (() => {
   const empty = { names: [], children: true, parents: false, none: false };
-  const noneLabel = "Не входящие в подсистемы";
+  const noneLabel = tr("Не входящие в подсистемы");
   const active = (choice) => choice.none || choice.names.length > 0;
   const full = (name) => name.replaceAll(".", " › ");
 
@@ -47,13 +47,13 @@ window.subsystemFilter = (() => {
 
   function label({ names, none }) {
     if (!names.length) return noneLabel;
-    return (names.length === 1 ? full(names[0]) : "Подсистемы · " + names.length) + (none ? " и не входящие" : "");
+    return (names.length === 1 ? full(names[0]) : tr("Подсистемы · {length}", { length: (names.length) + "" })) + (none ? tr(" и не входящие") : "");
   }
 
   function title(choice) {
     const lines = choice.names.map(full);
-    if (choice.names.length && choice.children) lines.push("Включая объекты подчинённых подсистем");
-    if (choice.names.length && choice.parents) lines.push("Включая объекты родительских подсистем");
+    if (choice.names.length && choice.children) lines.push(tr("Включая объекты подчинённых подсистем"));
+    if (choice.names.length && choice.parents) lines.push(tr("Включая объекты родительских подсистем"));
     if (choice.none) lines.push(noneLabel);
     return lines.join("\n");
   }
@@ -121,7 +121,7 @@ window.subsystemFilter = (() => {
       '</span><input type="checkbox" tabindex="-1" aria-hidden="true"><span>' +
       (node.hit ? highlightMatch(node.label, query) : esc(node.label)) +
       "</span><small>" + (nested ? node.item.paths : node.item.ownPaths).length + "</small></div>",
-    ).join("") || "<p>" + (list.length ? "Подсистемы не найдены" : "Нет подсистем") + "</p>";
+    ).join("") || "<p>" + (list.length ? tr("Подсистемы не найдены") : tr("Нет подсистем")) + "</p>";
     mark();
     move(Math.max(0, rows.findIndex((row) => row.node.name === current)), false);
   }
@@ -235,7 +235,7 @@ window.subsystemFilter = (() => {
     $("subNoneCount").textContent = "";
     $("offSub").disabled = !active(choice);
     $("applySub").disabled = true;
-    tree.textContent = "Чтение подсистем…";
+    tree.textContent = tr("Чтение подсистем…");
     dialog.showModal();
     try {
       const items = await reading;

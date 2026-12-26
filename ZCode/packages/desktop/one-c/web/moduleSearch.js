@@ -29,20 +29,20 @@ window.moduleSearch = (() => {
     let folder = "", opened;
     if (area === "open") {
       opened = tabs.filter(t => t.mode === "bsl").map(t => t.path);
-      if (!opened.length) throw Error("Откройте модуль");
+      if (!opened.length) throw Error(tr("Откройте модуль"));
       targets = targets.filter(p => opened.some(path => projects.forPath(path) === p));
     } else if (area !== "all") {
       targets = targets.filter(p => p.cfg.path === configuration?.path);
       if (area === "object") {
         const path = selected?.path || selected?.owner;
         const project = targets[0];
-        if (!project || !path || projects.forPath(path) !== project) throw Error("Выберите объект в навигаторе");
+        if (!project || !path || projects.forPath(path) !== project) throw Error(tr("Выберите объект в навигаторе"));
         const object = moduleInfo.objectPath(path, project);
         if (project.project.kind !== "external")
           folder = object === project.cfg.path ? project.project.prefix + "Ext/" : object.slice(0, -4) + "/";
       }
     }
-    if (!targets.length && (area !== "all" || !projects.nodes.length)) throw Error("Нет доступных проектов");
+    if (!targets.length && (area !== "all" || !projects.nodes.length)) throw Error(tr("Нет доступных проектов"));
     return { query: query.value, caseSensitive: $("wsCase").checked, wholeWord: $("searchWord").checked,
       limit: 1000, projects: targets.map(p => p.cfg.path), folder, opened };
   }
@@ -62,7 +62,7 @@ window.moduleSearch = (() => {
     history.length = 1;
     for (const r of recent) {
       const label = scope.querySelector('[value="' + r.area + '"]').textContent;
-      history.add(new Option([r.query, label, r.word && "Слово целиком", r.exact && "Регистр"].filter(Boolean).join(" · ")));
+      history.add(new Option([r.query, label, r.word && tr("Слово целиком"), r.exact && tr("Регистр")].filter(Boolean).join(" · ")));
     }
     history.disabled = false;
   }
@@ -96,7 +96,7 @@ window.moduleSearch = (() => {
     let rest = "";
     while (!signal.aborted) {
       const { done, value } = await reader.read();
-      if (done) throw Error("Поиск прерван");
+      if (done) throw Error(tr("Поиск прерван"));
       const lines = (rest + value).split("\n");
       rest = lines.pop();
       for (const line of lines) {
@@ -126,15 +126,15 @@ window.moduleSearch = (() => {
     const job = new AbortController();
     request = job;
     results.reset(snapshot.projects);
-    progress.textContent = "Идёт поиск…";
+    progress.textContent = tr("Идёт поиск…");
     stop.hidden = false;
     let count = 0;
-    let note = "Проверены не все модули. Замена затронет только найденные совпадения.\n";
+    let note = tr("Проверены не все модули. Замена затронет только найденные совпадения.\n");
     const failed = [];
     function incomplete(p) {
       if (!p) return;
       failed.push(p.label);
-      results.projectGroup(p).firstElementChild.append(" — Не удалось проверить полностью");
+      results.projectGroup(p).firstElementChild.append(tr(" — Не удалось проверить полностью"));
     }
     try {
       remember(snapshot);
@@ -146,19 +146,19 @@ window.moduleSearch = (() => {
         replace.unavailable(batch.binaries);
         for (const hit of batch.results) append(hit);
         count += batch.results.length;
-        const found = batch.truncated ? "Показаны первые 1000 совпадений. Остальные не будут заменены" : "Совпадений — " + count;
+        const found = batch.truncated ? tr("Показаны первые 1000 совпадений. Остальные не будут заменены") : tr("Совпадений — {count}", { count: (count) + "" });
         if (batch.truncated) note = found + ".\n";
         else if (batch.done && !failed.length && !batch.skipped) note = "";
-        progress.textContent = [!batch.done && "Идёт поиск…", found, "Проверено модулей — " + batch.checked,
-          batch.unavailable && "Без исходного текста — " + batch.unavailable,
-          batch.skipped && "Не удалось прочитать — " + batch.skipped,
-          failed.length && "Не удалось проверить полностью — " + failed.join(", ")].filter(Boolean).join(" · ");
+        progress.textContent = [!batch.done && tr("Идёт поиск…"), found, tr("Проверено модулей — {checked}", { checked: (batch.checked) + "" }),
+          batch.unavailable && tr("Без исходного текста — {unavailable}", { unavailable: (batch.unavailable) + "" }),
+          batch.skipped && tr("Не удалось прочитать — {skipped}", { skipped: (batch.skipped) + "" }),
+          failed.length && tr("Не удалось проверить полностью — {value}", { value: (failed.join(", ")) + "" })].filter(Boolean).join(" · ");
       });
     } catch (error) {
       if (job === request) progress.textContent = error.message;
     } finally {
       if (job === request) {
-        if (job.signal.aborted) progress.textContent = "Поиск остановлен · Совпадений — " + count;
+        if (job.signal.aborted) progress.textContent = tr("Поиск остановлен · Совпадений — {count}", { count: (count) + "" });
         stop.hidden = true;
         request = null;
         replace.finish(note);

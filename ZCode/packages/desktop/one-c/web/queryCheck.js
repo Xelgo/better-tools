@@ -152,9 +152,9 @@ window.queryCheck = (() => {
   // Returns the laid out text or throws an error with the reason.
   function layout(text) {
     const broken = syntax(text).find((x) => x.error);
-    if (broken) throw Error("Сначала исправьте ошибку. " + broken.error.message);
+    if (broken) throw Error(tr("Сначала исправьте ошибку. {message}", { message: (broken.error.message) + "" }));
     const result = print(text);
-    if (stream(result) !== stream(text)) throw Error("Не удалось расставить отступы, не изменив запрос.");
+    if (stream(result) !== stream(text)) throw Error(tr("Не удалось расставить отступы, не изменив запрос."));
     return result;
   }
 
@@ -190,7 +190,7 @@ window.queryCheck = (() => {
       const result = attempt(source), { error } = result;
       if (error) error.message = error.message.replace(/в строке (\d+), колонке (\d+)/, (_, line, column) => {
         const before = text.slice(0, start).split(/\r\n|\r|\n/);
-        return "в строке " + (before.length - 1 + +line) + ", колонке " + (line === "1" ? before.at(-1).length + +column : column);
+        return tr("в строке {value}, колонке {value2}", { value: (before.length - 1 + +line) + "", value2: (line === "1" ? before.at(-1).length + +column : column) + "" });
       });
       const template = result.refused || (error && unsure(tokens, error.at));
       return { start, text: source, tokens, ...(template ? { template: true } : result) };
@@ -343,7 +343,7 @@ window.queryCheck = (() => {
     function object(parts) {
       if (!kinds.has(low(parts[0].name)) || !parts[1]) return {};
       const info = tables.get(low(parts[0].name + "." + parts[1].name)) || {};
-      if (info.missing) unknown("Нет в метаданных:", parts[1], info.names);
+      if (info.missing) unknown(tr("Нет в метаданных:"), parts[1], info.names);
       return info;
     }
     function field(node, scope) {
@@ -354,7 +354,7 @@ window.queryCheck = (() => {
         const source = part && s.sources.get(key), list = [...s.sources.values()];
         if (source) {
           const clash = list.some((x) => x !== source && x.fields?.has(key));
-          if (source.fields && part.name !== "*" && !clash && !source.fields.has(low(part.name))) unknown("Поле не найдено:", part, source.fields.values());
+          if (source.fields && part.name !== "*" && !clash && !source.fields.has(low(part.name))) unknown(tr("Поле не найдено:"), part, source.fields.values());
           return;
         }
         const automatic = s.automatic?.some((x) => key.startsWith(x) && /^\d*$/.test(key.slice(x.length)));
@@ -362,8 +362,8 @@ window.queryCheck = (() => {
         aliases.push(...s.names);
         fields.push(...list.flatMap((x) => [...x.fields.values()]), ...(s.automatic ? s.outputs.values() : []));
       }
-      if (part) unknown("Нет таблицы с псевдонимом", root, [...aliases, ...fields]);
-      else unknown("Поле не найдено:", root, fields);
+      if (part) unknown(tr("Нет таблицы с псевдонимом"), root, [...aliases, ...fields]);
+      else unknown(tr("Поле не найдено:"), root, fields);
     }
     function walk(node, scope) {
       if (!node || typeof node !== "object") return;
@@ -381,7 +381,7 @@ window.queryCheck = (() => {
       } else if (node.type === "FunctionCall" && /^(значение|value|тип|type)$/i.test(node.name)) {
         const { values } = target(node.args[0]), value = read(node.args[0]?.parts?.[2] || "");
         if (values && value.name && !values.has(low(value.name)) && !/^(пустаяссылка|emptyref)$/i.test(value.name))
-          unknown("Нет в метаданных:", value, values.values());
+          unknown(tr("Нет в метаданных:"), value, values.values());
       } else if (node.type === "FunctionCall" && /^(выразить|cast)$/i.test(node.name)) {
         walk(node.args[0], scope);
         target(node.args[1]);
@@ -390,7 +390,7 @@ window.queryCheck = (() => {
     function twice(list, what) {
       const seen = new Set();
       for (const { name, at } of list) {
-        if (seen.has(low(name)) && at !== undefined) report(at, name.length, what + ' "' + name + '" повторяется');
+        if (seen.has(low(name)) && at !== undefined) report(at, name.length, tr("{what} \"{name}\" повторяется", { what: (what) + "", name: (name) + "" }));
         seen.add(low(name));
       }
     }
@@ -413,7 +413,7 @@ window.queryCheck = (() => {
           if (!known) scope.sources.set(low(parts[0].name), info);
         } else {
           info = tables.get(low(clean(from.name))) || {};
-          if (info.missing !== undefined) unknown("Таблица не найдена:", parts[info.missing], info.names);
+          if (info.missing !== undefined) unknown(tr("Таблица не найдена:"), parts[info.missing], info.names);
         }
       }
       if (known) {
@@ -432,9 +432,9 @@ window.queryCheck = (() => {
     function select(node, outer, head) {
       const scope = { sources: new Map(), aliases: [], names: [], outer, open: !node.from }, conditions = [];
       for (const item of node.from || []) sources(item, scope, conditions);
-      twice(scope.aliases, "Псевдоним таблицы");
+      twice(scope.aliases, tr("Псевдоним таблицы"));
       walk([node.fields.map((f) => f.expression), conditions, node.where], scope);
-      twice(node.fields.filter((f) => f.alias).map((f) => read(f.alias)), "Псевдоним поля");
+      twice(node.fields.filter((f) => f.alias).map((f) => read(f.alias)), tr("Псевдоним поля"));
       const outputs = node.fields.map(({ expression: e, alias }) =>
         alias ? read(alias).name : read(e.name && e.type === "Identifier" ? e.name : e.parts?.length === 2 ? e.parts[1] : "").name);
       const known = node.fields.some(stars) || outputs.includes("") || new Set(outputs.map(low)).size < outputs.length ? undefined : index(outputs);
@@ -457,7 +457,7 @@ window.queryCheck = (() => {
         select(statement, outer, scope);
         if (statement.fields.length === count || [...node.fields, ...statement.fields].some(stars)) continue;
         const word = start(statement);
-        report(word.offset, word.raw.length, "Разное количество полей в объединении: в первом запросе " + count + ", в этом " + statement.fields.length);
+        report(word.offset, word.raw.length, tr("Разное количество полей в объединении: в первом запросе {count}, в этом {length}", { count: (count) + "", length: (statement.fields.length) + "" }));
       }
       return known;
     }
@@ -481,7 +481,7 @@ window.queryCheck = (() => {
         if (!found.has(at)) found.set(at, { at, length, message, fix: fix && { start: start + fix.start, end: start + fix.end, text: fix.text } });
       };
       for (const t of part.tokens || [])
-        if (t.raw === "!=") report(t.offset, 2, 'Вместо "!=" в запросе пишут "<>"', { start: t.offset, end: t.offset + 2, text: "<>" });
+        if (t.raw === "!=") report(t.offset, 2, tr('Вместо "!=" в запросе пишут "<>"'), { start: t.offset, end: t.offset + 2, text: "<>" });
       if (part.error) report(part.error.at, part.error.length, part.error.message, correction(part));
       else if (!part.template) part.tree = parse(part.text, mark);
     }

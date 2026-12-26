@@ -108,13 +108,13 @@ window.searchResults = (() => {
         const node = await resolveFileNode(path);
         if (current !== button) return;
         const project = projects.forPath(path);
-        if (!project?.cfg) return status("Проект отключён", true);
+        if (!project?.cfg) return status(tr("Проект отключён"), true);
         const tab = await show(node || { kind: mode, label: path, path, workspaceId: project.workspaceId }, mode);
         if (current !== button || !tab || active !== tab) return;
         if (!tab.ready || tab.revision?.startsWith("missing:")) {
           changed(path);
-          return status(mode === "bsl" ? "Не удалось открыть файл модуля. Повторите поиск." :
-            "Не удалось открыть файл XML. Повторите поиск.", true);
+          return status(mode === "bsl" ? tr("Не удалось открыть файл модуля. Повторите поиск.") :
+            tr("Не удалось открыть файл XML. Повторите поиск."), true);
         }
         jumpLine(hit.line, hit.column);
         const range = new monaco.Range(hit.line, hit.column, hit.line, hit.column + hit.match.length);

@@ -7,7 +7,7 @@ window.formDrag = (() => {
     if (t.dataPane === "Команды" && t.doc.bindingInfo)
       for (const el of $("formData").querySelectorAll("[data-field]")) {
         el.draggable = true;
-        el.title = "Перетащите на форму для создания кнопки";
+        el.title = tr("Перетащите на форму для создания кнопки");
       }
   }
   function clear() {
@@ -50,7 +50,7 @@ window.formDrag = (() => {
           active.byId.get(id)?.orderGroup !== node.orderGroup || !active.byId.get(id)?.support,
       )
     ) {
-      status("Можно перетащить вместе только доступные элементы одной группы.", true);
+      status(tr("Можно перетащить вместе только доступные элементы одной группы."), true);
       e.preventDefault();
       return;
     }
@@ -149,7 +149,7 @@ window.formDrag = (() => {
     for (const [index, item] of list.entries()) {
       const slot = original[index].id;
       if (!item.support && slot !== item.id)
-        return status("Перемещение запрещено правилами поддержки.", true);
+        return status(tr("Перемещение запрещено правилами поддержки."), true);
       if (slot === item.id) delete next[item.id];
       else next[item.id] = slot;
     }

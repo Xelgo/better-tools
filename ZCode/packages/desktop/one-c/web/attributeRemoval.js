@@ -171,7 +171,7 @@ window.attributeRemoval = (() => {
     for (const row of report.results) {
       const item = document.createElement("button");
       const category = document.createElement("span");
-      category.textContent = (row.draft ? tr("Черновик · ") : "") + row.kind;
+      category.textContent = (row.draft ? tr("Черновик · ") : "") + tr(row.kind);
       if (row.kind === "По имени") category.className = "possible";
       const excerpt = document.createElement("code");
       excerpt.textContent = row.text;
