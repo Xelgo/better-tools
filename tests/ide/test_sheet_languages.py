@@ -5,6 +5,7 @@ from test_sheet_borders import SAMPLES, save
 from check_forms import descriptor, expect, write
 from metadata import xml
 import app
+import creation
 import spreadsheet
 
 
@@ -49,6 +50,26 @@ class SheetLanguages(McpArea):
         edited = spreadsheet.patch(raw, {"0:0": dict(value="Preis")})
         self.assertEqual(xml(edited).findtext(".//tl/item/lang"), "de")
 
+    def test_mcp_repairs_text_and_number_formats_in_configuration_language(self):
+        fqn = "CommonTemplate.Печать"
+        self.assertNotIn("error", self.ask("create_metadata", self.main.name, fqn=fqn))
+        path = self.main / "CommonTemplates/Печать/Ext/Template.xml"
+        path.write_bytes(SAMPLES["Новый"].replace(b"</document>",
+            b"<format><format><v8:item><v8:lang>ru</v8:lang><v8:content>NFD=1</v8:content>"
+            b"</v8:item></format></format></document>"))
+        before = self.ask("read_sheet_template", self.main.name, fqn=fqn)
+        change = dict(op="setCell", row=20, column=1, type="Text", value="Price", numberFormat="NFD=2")
+        saved = self.ask("edit_sheet_template", self.main.name, fqn=fqn, revision=before["revision"],
+                         operations=[change])
+        self.assertTrue(saved.get("changed"), saved)
+        raw = path.read_bytes()
+        self.check_language(raw)
+        self.assertEqual(xml(raw).findtext(".//tl/item/lang"), "en")
+        self.assertEqual([i.text for i in xml(raw).findall("format/format/item/lang")], ["en", "en"])
+        view = self.ask("read_sheet_template", self.main.name, fqn=fqn,
+                        range=dict(row=20, column=1, endRow=20, endColumn=1))
+        self.assertEqual(view["cells"][0]["numberFormat"], "NFD=2")
+
     def test_old_sheet_repaired_on_change_only(self):
         path = "Documents/Заказ/Templates/Печать/Ext/Template.xml"
         raw = SAMPLES["Новый"].replace(b"<empty>true</empty>",
@@ -84,6 +105,12 @@ class SheetLanguages(McpArea):
         for kind, name in (("ExternalReport", "Продажи"), ("ExternalDataProcessor", "Обмен")):
             write(self.folder, name + ".xml", descriptor(kind, name))
             self.attach("external", self.folder / (name + ".xml"), owner="main")
+            dump = app.Dump(self.folder, external=name + ".xml")
+            catalog = creation.catalog(dump)
+            self.assertEqual(set(catalog["descriptors"][kind]), {"Form", "Template"})
+            self.assertEqual(list(catalog["templateTypes"]), ["SpreadsheetDocument"])
+            with self.assertRaisesRegex(ValueError, "табличный макет"):
+                creation.create(dump, dict(path=dump.external, kind="Template", templateType="TextDocument"), ValueError)
         with self.page() as page:
             for name in ("Продажи", "Обмен"):
                 page.locator("#tree .row").filter(has_text=name).last.click(button="right")

@@ -6,6 +6,7 @@ import subprocess
 
 BRAND = Path(__file__).resolve().parents[1] / "ZCode/packages/desktop/one-c/web/brand"
 ICON = "better-tools.icns"
+LANGUAGES = ["ru", "en"]
 # Pixel size of an image: its types in the icns container. A retina type stores the doubled size.
 TYPES = {32: (b"ic11",), 64: (b"ic12",), 128: (b"ic07",), 256: (b"ic08", b"ic13"), 512: (b"ic09", b"ic14")}
 
@@ -26,10 +27,11 @@ def write_resources(app, name):
     folder = app / "Contents/Resources"
     folder.mkdir(parents=True, exist_ok=True)
     (folder / ICON).write_bytes(icns())
-    # A real resource keeps ru.lproj in the ZIP and in the installed application.
-    russian = folder / "ru.lproj"
-    russian.mkdir(exist_ok=True)
-    (russian / "InfoPlist.strings").write_text(f'CFBundleDisplayName = "{name}";\n', encoding="utf8")
+    # A real resource keeps each localization in the ZIP and in the installed application.
+    for language in LANGUAGES:
+        localized = folder / f"{language}.lproj"
+        localized.mkdir(exist_ok=True)
+        (localized / "InfoPlist.strings").write_text(f'CFBundleDisplayName = "{name}";\n', encoding="utf8")
 
 
 def edit_plist(app, **values):
@@ -54,7 +56,7 @@ def brand(app, name, identifier, version):
                    CFBundleVersion=version, CFBundleShortVersionString=version)
         rename(helper, helper.stem.replace("Electron", name, 1))
     edit_plist(app, CFBundleIdentifier=identifier, CFBundleIconFile=ICON,
-               CFBundleLocalizations=["ru"], CFBundleDevelopmentRegion="ru",
+               CFBundleLocalizations=LANGUAGES, CFBundleDevelopmentRegion="en",
                CFBundleVersion=version, CFBundleShortVersionString=version)
     write_resources(app, name)
     return rename(app, name)

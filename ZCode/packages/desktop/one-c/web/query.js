@@ -13,7 +13,7 @@ window.queryEditor = (() => {
     const clauses = last && split(last, ["ПОМЕСТИТЬ", "INTO", "ДОБАВИТЬ", "APPEND TO", "ИТОГИ", "TOTALS"]);
     if (!clauses || !/^(ВЫБРАТЬ|SELECT)\s/iu.test(last) ||
         clauses.some(([key]) => ["ПОМЕСТИТЬ", "INTO", "ДОБАВИТЬ", "APPEND TO"].includes(key))) {
-      message("Последний запрос пакета должен возвращать выборку.");
+      message(tr("Последний запрос пакета должен возвращать выборку."));
       return;
     }
     const { model, processingRange } = target;
@@ -69,25 +69,25 @@ window.queryEditor = (() => {
     $("queryMessage").title = value;
   }
   function validate(draft) {
-    if (draft.mode && !ident.test(draft.temp)) return "Укажите имя временной таблицы";
+    if (draft.mode && !ident.test(draft.temp)) return tr("Укажите имя временной таблицы");
     if (draft.mode === "УНИЧТОЖИТЬ") return "";
     if (
       draft.sets.length &&
       draft.fields.some((f) => !f.fn && !draft.sets.some((set) => set.includes(f)))
     )
-      return "Включите каждое поле в группировку";
+      return tr("Включите каждое поле в группировку");
     if (!draft.tables.length && !draft.fields.length)
-      return "Выберите таблицу или введите выражение";
+      return tr("Выберите таблицу или введите выражение");
     if (draft.fields.some((f) => f.fn || f.group) && draft.fields.some((f) => !f.fn && !f.group))
-      return "Укажите группировку для остальных полей";
+      return tr("Укажите группировку для остальных полей");
     if (draft.tables.slice(1).some((t) => t.join && !t.on.trim()))
-      return "Укажите условие на вкладке «Связи»";
+      return tr("Укажите условие на вкладке «Связи»");
     if (draft.fields.some((f) => !f.expr.trim() || (f.alias && !ident.test(f.alias))))
-      return "Проверьте выражения и псевдонимы";
+      return tr("Проверьте выражения и псевдонимы");
     const names = draft.fields.map((f) => normalized(f.alias)).filter(Boolean);
-    if (names.length !== new Set(names).size) return "Псевдонимы полей должны различаться";
+    if (names.length !== new Set(names).size) return tr("Псевдонимы полей должны различаться");
     if (draft.top && !/^[1-9]\d{0,8}$/.test(draft.top))
-      return "Проверьте ограничение количества строк";
+      return tr("Проверьте ограничение количества строк");
     return "";
   }
 
@@ -241,33 +241,33 @@ window.queryEditor = (() => {
   }
   function formatText() {
     const field = $("queryText"), text = field.value;
-    if (!text.trim()) return message("В тексте нет запроса.");
+    if (!text.trim()) return message(tr("В тексте нет запроса."));
     let next;
     try {
       next = window.queryCheck.layout(text);
     } catch (err) {
-      return message("Текст не изменён. " + err.message);
+      return message(tr("Текст не изменён. {message}", { message: (err.message) + "" }));
     }
-    if (next === text) return message("Отступы уже расставлены.");
+    if (next === text) return message(tr("Отступы уже расставлены."));
     // The cursor stays at the same word.
     const passed = text.slice(0, field.selectionStart).replace(/\s/g, "").length;
     let caret = 0;
     for (let n = 0; n < passed; caret++) if (/\S/.test(next[caret])) n++;
     type({ start: 0, end: text.length, text: next });
     reveal(caret);
-    message('Изменены только пробелы и переносы строк. Для возврата к полям нажмите "Разобрать текст".');
+    message(tr('Изменены только пробелы и переносы строк. Для возврата к полям нажмите "Разобрать текст".'));
   }
   function finding(text, { at, length, message: reason, fix }) {
     const row = el("div", "qfinding");
     const line = text.slice(0, at).split("\n").length;
-    row.append(button("Строка " + line + ". " + reason, () => reveal(at, at + length), "", "Показать место в тексте"));
+    row.append(button(tr("Строка {line}. {reason}", { line: (line) + "", reason: (reason) + "" }), () => reveal(at, at + length), "", tr("Показать место в тексте")));
     if (!fix) return row;
     const from = text.lastIndexOf("\n", fix.start - 1) + 1, next = window.queryCheck.edit(text, fix);
     const to = (value, end) => value.slice(from, (value + "\n").indexOf("\n", end)).trim();
     row.append(
       el("del", "", to(text, fix.end)),
       el("ins", "", to(next, fix.start + fix.text.length)),
-      button("Исправить", () => {
+      button(tr("Исправить"), () => {
         type(fix);
         verify();
       }),
@@ -281,9 +281,9 @@ window.queryEditor = (() => {
     try {
       list = window.queryBatch.read(field.value);
     } catch (err) {
-      return message("Схему не построить. " + err.message.replace(/[«»]/g, '"'));
+      return message(tr("Схему не построить. {value}", { value: (err.message.replace(/[«»]/g, '"')) + "" }));
     }
-    if (!list.length) return message("В тексте нет запроса.");
+    if (!list.length) return message(tr("В тексте нет запроса."));
     dialog.showModal();
     const at = list.findLastIndex((item) => item.start <= field.selectionStart);
     window.queryBatch.draw(area, list, ui, {
@@ -300,16 +300,16 @@ window.queryEditor = (() => {
   }
   async function findErrors() {
     const text = $("queryText").value, serial = loading;
-    if (!text.trim()) return message("В тексте нет запроса.");
+    if (!text.trim()) return message(tr("В тексте нет запроса."));
     const { findings, partial } = await window.queryCheck.check(text, { inventory, ...metadata });
     if (serial !== loading || !dialog.open || $("queryText").value !== text) return;
     const shown = findings.slice(0, 100);
     $("queryFindings").replaceChildren(...shown.map((item) => finding(text, item)));
     $("queryFindings").hidden = !findings.length;
-    let result = findings.length ? "Найдено ошибок: " + findings.length + "." : "Ошибок не найдено.";
-    if (shown.length < findings.length) result += " Показаны первые " + shown.length + ".";
-    if (partial) result += " Часть текста не проверена: в нём есть подстановки или запрос не удалось разобрать.";
-    if (!metadata.complete) result += " Таблицы и поля не сверены: в проекте не вся конфигурация.";
+    let result = findings.length ? tr("Найдено ошибок: {length}.", { length: (findings.length) + "" }) : tr("Ошибок не найдено.");
+    if (shown.length < findings.length) result += tr(" Показаны первые {length}.", { length: (shown.length) + "" });
+    if (partial) result += tr(" Часть текста не проверена: в нём есть подстановки или запрос не удалось разобрать.");
+    if (!metadata.complete) result += tr(" Таблицы и поля не сверены: в проекте не вся конфигурация.");
     message(result);
   }
   function preview() {
@@ -318,7 +318,7 @@ window.queryEditor = (() => {
     let problem = "";
     for (const s of batch) {
       if (s.some((q) => q.fields.length !== s[0].fields.length))
-        problem = "Проверьте количество полей в объединении";
+        problem = tr("Проверьте количество полей в объединении");
       for (const q of s) problem ||= validate(q);
     }
     $("queryText").value = encode(batch);
@@ -333,7 +333,7 @@ window.queryEditor = (() => {
     $("queryWorkspace").inert = $("queryTabs").inert = $("queryBranches").inert = on;
     dialog.classList.toggle("expanded", on);
     if (on) {
-      message("Для возврата к полям нажмите «Разобрать текст».");
+      message(tr("Для возврата к полям нажмите «Разобрать текст»."));
       $("queryApply").disabled = !$("queryText").value.trim();
     }
   }
@@ -342,7 +342,7 @@ window.queryEditor = (() => {
     loadQuery(text, opening, serial).catch(err => {
       if (serial === loading && dialog.open) {
         textMode(true);
-        message("Исходный текст не изменён. " + err.message.replace(/[«»]/g, '"'));
+        message(tr("Исходный текст не изменён. {value}", { value: (err.message.replace(/[«»]/g, '"')) + "" }));
       }
     });
   }
@@ -357,7 +357,7 @@ window.queryEditor = (() => {
     } catch {
       if (serial === loading) {
         textMode(true);
-        message("Таблица недоступна. Проверьте текст запроса.");
+        message(tr("Таблица недоступна. Проверьте текст запроса."));
       }
       return;
     }
@@ -410,11 +410,11 @@ window.queryEditor = (() => {
     target = { project, source: drafts.get(project) || "" };
     start(project.cfg, project.label);
   }
-  function start(source = active.n, title = active.title) {
+  function start(source = active.n, title = tabCaption(active)) {
     const extra = new Map(projects.contextProjects(source).map(n => [n.workspaceId, n.label]));
     inventory = Object.entries(types).flatMap(([kind, prefix]) =>
       bslContext.group(kind, source).map((node) => ({ node, name: prefix + "." + node.label,
-        tip: extra.has(node.workspaceId) ? "Из расширения «" + extra.get(node.workspaceId) + "» · наличие в ИБ не проверено" : "" })),
+        tip: extra.has(node.workspaceId) ? tr("Из расширения «{value}» · наличие в ИБ не проверено", { value: (extra.get(node.workspaceId)) + "" }) : "" })),
     );
     // An extension holds only a part of the metadata, and a visible extension can add fields to any table.
     const project = projects.forPath(source.path)?.project;
@@ -423,20 +423,20 @@ window.queryEditor = (() => {
       common: bslContext.group("CommonAttribute", source).map((node) => node.label),
     };
     clearFindings();
-    $("queryHeading").textContent = target.project ? "Консоль запросов" : "Конструктор запроса";
+    $("queryHeading").textContent = target.project ? tr("Консоль запросов") : tr("Конструктор запроса");
     const origin = $("querySourceFile");
-    origin.textContent = title + (extra.size ? " · Контекст IDE · наличие таблиц в ИБ не проверено" : "");
+    origin.textContent = title + (extra.size ? tr(" · Контекст IDE · наличие таблиц в ИБ не проверено") : "");
     origin.title = [origin.textContent, ...extra.values()].join("\n");
-    $("queryApply").textContent = target.project ? "Оставить черновик" : "ОК";
+    $("queryApply").textContent = target.project ? tr("Оставить черновик") : tr("ОК");
     $("queryProcessingOption").hidden = !target.processingRange;
     $("queryProcessing").checked = false;
     $("queryHint").textContent = target.project
-      ? "Только проектирование · черновик хранится до закрытия окна IDE"
+      ? tr("Только проектирование · черновик хранится до закрытия окна IDE")
       : target.list
-      ? "Изменения попадут в настройки списка · Ctrl+Enter"
+      ? tr("Изменения попадут в настройки списка · Ctrl+Enter")
       : target.accept
-      ? "Изменения попадут в черновик СКД · Ctrl+Enter"
-      : "Изменения попадут в черновик модуля · Ctrl+Enter";
+      ? tr("Изменения попадут в черновик СКД · Ctrl+Enter")
+      : tr("Изменения попадут в черновик модуля · Ctrl+Enter");
     $("queryText").value = target.source;
     $("queryApply").disabled = true;
     original = true;
@@ -455,8 +455,8 @@ window.queryEditor = (() => {
     }
     if (target.accept) {
       if (!original && !target.accept($("queryText").value)) {
-        message(target.list ? "Форма изменилась. Скопируйте текст и откройте список заново."
-          : "Схема изменилась. Скопируйте текст и откройте конструктор заново.");
+        message(target.list ? tr("Форма изменилась. Скопируйте текст и откройте список заново.")
+          : tr("Схема изменилась. Скопируйте текст и откройте конструктор заново."));
         return;
       }
       dialog.close();
@@ -469,7 +469,7 @@ window.queryEditor = (() => {
       active.saving ||
       editor.getOption(monaco.editor.EditorOption.readOnly)
     ) {
-      message("Модуль изменился. Скопируйте текст и откройте конструктор заново.");
+      message(tr("Модуль изменился. Скопируйте текст и откройте конструктор заново."));
       return;
     }
     if (!original) {
@@ -490,7 +490,7 @@ window.queryEditor = (() => {
     loading = 0;
     instance.addAction({
       id: "one-c.query",
-      label: "Конструктор запроса…",
+      label: tr("Конструктор запроса…"),
       contextMenuGroupId: "1_modification",
       contextMenuOrder: 1,
       precondition: "editorLangId == bsl && !editorReadonly",
@@ -538,27 +538,27 @@ window.queryEditor = (() => {
       const d = $("querySub");
       d.onkeydown = (e) => e.stopPropagation();
       d.replaceChildren(
-        bar(el("strong", "", "Конструктор запроса")),
+        bar(el("strong", "", tr("Конструктор запроса"))),
         empty(
-          "Дважды щёлкните по таблице, затем по полю. Перетащите таблицу на другую для настройки связи. Стрелки переносят один или все элементы.",
+          tr("Дважды щёлкните по таблице, затем по полю. Перетащите таблицу на другую для настройки связи. Стрелки переносят один или все элементы."),
         ),
         empty(
-          "В «Дополнительно» задайте тип запроса. Для создания временной таблицы доступна вкладка «Индекс». Добавьте следующий запрос на вкладке «Пакет запросов» и переключайтесь справа.",
+          tr("В «Дополнительно» задайте тип запроса. Для создания временной таблицы доступна вкладка «Индекс». Добавьте следующий запрос на вкладке «Пакет запросов» и переключайтесь справа."),
         ),
         empty(
-          "В выражении или тексте запроса нажмите Ctrl+Пробел. После точки появятся поля. Стрелки выбирают вариант, Enter или Tab вставляет его, Esc закрывает список.",
+          tr("В выражении или тексте запроса нажмите Ctrl+Пробел. После точки появятся поля. Стрелки выбирают вариант, Enter или Tab вставляет его, Esc закрывает список."),
         ),
         empty(
-          'Кнопка "Форматировать" меняет только отступы и переносы строк. Кнопка "Проверить" находит ошибки. Нажмите на ошибку, чтобы увидеть её место. Исправление показано до того, как вы его примете.',
+          tr('Кнопка "Форматировать" меняет только отступы и переносы строк. Кнопка "Проверить" находит ошибки. Нажмите на ошибку, чтобы увидеть её место. Исправление показано до того, как вы его примете.'),
         ),
         empty(
-          'На вкладке "Пакет запросов" показана схема: какой запрос создаёт временную таблицу и где она нужна. Нажмите на блок, чтобы открыть запрос. Кнопка "Поля" показывает, откуда берётся каждое поле.',
+          tr('На вкладке "Пакет запросов" показана схема: какой запрос создаёт временную таблицу и где она нужна. Нажмите на блок, чтобы открыть запрос. Кнопка "Поля" показывает, откуда берётся каждое поле.'),
         ),
-        empty("Кнопка «Запрос» разворачивает текст. После ручного изменения нажмите «Разобрать текст». " +
-          (target.project ? "Ctrl+Enter оставляет черновик для этого проекта до закрытия окна IDE. " :
-            "Ctrl+Enter применяет изменения в черновике. ") +
-          "Esc отменяет изменения. Выполнение запроса недоступно."),
-        button("Закрыть", () => d.close()),
+        empty(tr(
+          "Кнопка «Запрос» разворачивает текст. После ручного изменения нажмите «Разобрать текст». {value}Esc отменяет изменения. Выполнение запроса недоступно.", { value: (target.project ? tr("Ctrl+Enter оставляет черновик для этого проекта до закрытия окна IDE. ") :
+            tr("Ctrl+Enter применяет изменения в черновике. ")) + "" }
+        )),
+        button(tr("Закрыть"), () => d.close()),
       );
       d.showModal();
     };
@@ -580,7 +580,7 @@ window.queryEditor = (() => {
     $("queryAddFilter").onclick = () => {
       const left = $("queryOperand").value,
         op = $("queryCompare").value;
-      if (!left) return message("Выберите таблицу");
+      if (!left) return message(tr("Выберите таблицу"));
       const value = $("queryValue").value.trim() || "&" + left.split(".").pop();
       const right = op.startsWith("ЕСТЬ")
         ? ""

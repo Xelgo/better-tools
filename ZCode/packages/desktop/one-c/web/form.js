@@ -28,37 +28,37 @@ window.renderForm = function renderForm(root, n, state = {}, fields = [], look =
   const controls = new Map();
   const owner = n.kind === "Form" ? n.parent?.parent : n;
   const captions = {
-    Number: "Номер",
-    Date: "Дата",
-    Description: "Наименование",
-    Code: "Код",
-    Ref: "Ссылка",
-    Presentation: "Представление",
+    Number: tr("Номер"),
+    Date: tr("Дата"),
+    Description: tr("Наименование"),
+    Code: tr("Код"),
+    Ref: tr("Ссылка"),
+    Presentation: tr("Представление"),
     LineNumber: "N",
-    DeletionMark: "Пометка удаления",
-    Posted: "Проведён",
-    Parent: "Родитель",
-    Owner: "Владелец",
-    Add: "Добавить",
-    Create: "Создать",
-    Change: "Изменить",
-    Delete: "Удалить",
-    MoveUp: "Вверх",
-    MoveDown: "Вниз",
-    Copy: "Скопировать",
-    Refresh: "Обновить",
-    Find: "Найти",
-    Close: "Закрыть",
-    Select: "Выбрать",
-    WriteAndClose: "Записать и закрыть",
-    Cancel: "Отмена",
-    Help: "Справка",
-    ShowInList: "Показать в списке",
-    PostAndClose: "Провести и закрыть",
-    Post: "Провести",
-    Save: "Записать",
-    Write: "Записать",
-    SaveAndClose: "Записать и закрыть",
+    DeletionMark: tr("Пометка удаления"),
+    Posted: tr("Проведён"),
+    Parent: tr("Родитель"),
+    Owner: tr("Владелец"),
+    Add: tr("Добавить"),
+    Create: tr("Создать"),
+    Change: tr("Изменить"),
+    Delete: tr("Удалить"),
+    MoveUp: tr("Вверх"),
+    MoveDown: tr("Вниз"),
+    Copy: tr("Скопировать"),
+    Refresh: tr("Обновить"),
+    Find: tr("Найти"),
+    Close: tr("Закрыть"),
+    Select: tr("Выбрать"),
+    WriteAndClose: tr("Записать и закрыть"),
+    Cancel: tr("Отмена"),
+    Help: tr("Справка"),
+    ShowInList: tr("Показать в списке"),
+    PostAndClose: tr("Провести и закрыть"),
+    Post: tr("Провести"),
+    Save: tr("Записать"),
+    Write: tr("Записать"),
+    SaveAndClose: tr("Записать и закрыть"),
   };
   const attributes = new Map();
   function indexAttributes(parent, prefix) {
@@ -122,7 +122,7 @@ window.renderForm = function renderForm(root, n, state = {}, fields = [], look =
     // In a borrowed form the command of a source button is stored in the main configuration.
     if (x.kind === "Button" && x.CommandName === "0" && active?.byId?.get(x.ref)?.extensionOrigin !== "borrowed") {
       el.classList.add("noCommand");
-      el.title += " · Нет команды, 1С не покажет эту кнопку";
+      el.title += tr(" · Нет команды, 1С не покажет эту кнопку");
     }
     return el;
   }
@@ -252,8 +252,8 @@ window.renderForm = function renderForm(root, n, state = {}, fields = [], look =
     const summary = document.createElement("summary");
     summary.className = "cmd";
     if (more) {
-      summary.textContent = modern ? "⋮" : "Еще ▾";
-      summary.setAttribute("aria-label", "Ещё");
+      summary.textContent = modern ? "⋮" : tr("Еще ▾");
+      summary.setAttribute("aria-label", tr("Ещё"));
     }
     else {
       summary.append(...button(x, inMenu).childNodes);
@@ -273,8 +273,8 @@ window.renderForm = function renderForm(root, n, state = {}, fields = [], look =
   }
   function searchBox(inBar = false) {
     const box = make(modern && inBar ? "cmd search-placeholder" : "input search-placeholder");
-    if (modern && inBar) box.append(picture({}, "search"), "Поиск");
-    else box.append(make("inputHint", "Поиск (Ctrl+F)"), make("chooser", "×"));
+    if (modern && inBar) box.append(picture({}, "search"), tr("Поиск"));
+    else box.append(make("inputHint", tr("Поиск (Ctrl+F)")), make("chooser", "×"));
     return box;
   }
   function commandLine(items, source, auto = false, host = {}) {
@@ -285,7 +285,7 @@ window.renderForm = function renderForm(root, n, state = {}, fields = [], look =
     const extra = [], existing = new Set(host.excluded || []);
     let help, search, searchControl, formGroup, rowGroup, globalGroup;
     const basisButton = (item) => item.canCreateBasedOn && !existing.has("InputOnBasis") &&
-      !existing.has("CreateBasedOn") && command("Создать на основании ▾");
+      !existing.has("CreateBasedOn") && command(tr("Создать на основании ▾"));
     const importantButtons = () => {
       const actions = source === "list" ? listSource?.globalCommands : root.globalCommands;
       return (actions || []).filter((action) => !existing.has(action.CommandName)).map((action) => button(action));
@@ -389,7 +389,7 @@ window.renderForm = function renderForm(root, n, state = {}, fields = [], look =
       // 表格的自动命令由自身的 CommandSet 决定，与对象的全局标准命令开关无关。
       const standard = [];
       if (auto && host.ChangeRowSet !== "false" && !existing.has("Add") && !existing.has("Create")) {
-        const add = command(list ? "Создать" : "Добавить", documentList ? "file-plus" : null, list && !documentList);
+        const add = command(list ? tr("Создать") : tr("Добавить"), documentList ? "file-plus" : null, list && !documentList);
         if (modern && !list) add.prepend(picture({}, "plus"));
         standard.push(add);
       }
@@ -408,7 +408,7 @@ window.renderForm = function renderForm(root, n, state = {}, fields = [], look =
       line.prepend(...standard);
     }
     if (auto && documentList && !existing.has("SetDateInterval")) {
-      const period = command("Установить период", "calendar-days");
+      const period = command(tr("Установить период"), "calendar-days");
       period.append(" ▾");
       line.append(period);
     }
@@ -423,7 +423,7 @@ window.renderForm = function renderForm(root, n, state = {}, fields = [], look =
     if (host.SearchControlLocation === "CommandBar" || (source === "list" && search && host.SearchControlLocation !== "None"))
       searchControl ??= host.SearchControlAddition || (host.SearchControlLocation === "CommandBar" && {});
     if (searchControl && visible(searchControl) && !existing.has("Find")) {
-      const control = command("Управление поиском", "search");
+      const control = command(tr("Управление поиском"), "search");
       control.append(" ▾");
       line.append(bind(control, searchControl));
     }
@@ -729,12 +729,12 @@ window.renderForm = function renderForm(root, n, state = {}, fields = [], look =
       el = radioButtons(x, label);
       paintColors(el, x);
     } else if (kind === "SearchStringAddition") {
-      el = make("input search-placeholder", "Поиск");
+      el = make("input search-placeholder", tr("Поиск"));
     } else if (kind === "ViewStatusAddition") {
       el = make("viewStatus");
-      el.append(make("filterTag", "Состояние просмотра"));
+      el.append(make("filterTag", tr("Состояние просмотра")));
     } else if (kind.endsWith("Addition")) {
-      el = make("cmd", kind === "SearchControlAddition" ? "Управление поиском ▾" : label);
+      el = make("cmd", kind === "SearchControlAddition" ? tr("Управление поиском ▾") : label);
       paintCaption(el, x);
     } else {
       el = inputField(x, label);
@@ -784,7 +784,7 @@ window.renderForm = function renderForm(root, n, state = {}, fields = [], look =
   if (Number(root.Height)>0) pane.style.minHeight=Number(root.Height) * (modern ? metrics.field : 26)+"px";
   if (Number(root.Width) > 0)
     pane.style.setProperty("--design-width", Math.max(240, Number(root.Width) * metrics.unit + (modern ? 50 : 35)) + "px");
-  if (pane.children.length === 1) pane.append(make("caption", "В форме нет видимых элементов."));
+  if (pane.children.length === 1) pane.append(make("caption", tr("В форме нет видимых элементов.")));
   pane.revealControl = (ref, fromOutline) => {
     // A lazy page can itself contain tabs. Activate its ancestors outside-in.
     let key = "", changed = false;

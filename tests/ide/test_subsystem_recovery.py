@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import patch
 
 import test_subsystem_filter as fixture
+import language
 from metadata import Dump
 import project_writes
 from projects import Workspace
@@ -40,12 +41,15 @@ class SubsystemRecovery(unittest.TestCase):
 
         raw = (root / DOCUMENT).read_bytes()
         with workspace_scope(workspace), project_lock(root), patch.object(project_writes, "put", crash):
-            with self.assertRaises(KeyboardInterrupt):
+            with language.using("en"), self.assertRaises(KeyboardInterrupt):
                 subsystem_memberships.publish(dump, DOCUMENT, raw, raw, changes, dump.support)
         self.assertNotEqual(before, {path: (root / path).read_bytes() for path in before})
 
         [row] = project_writes.unfinished(workspace)
         self.assertEqual((row["title"], row["done"], row["total"]), ("Изменение подсистем объекта", 1, 2))
+        with language.using("en"):
+            [translated] = project_writes.unfinished(workspace)
+            self.assertEqual(translated, dict(row, title="Change object subsystems"))
         project_writes.finish(workspace, row)
         self.assertEqual(before, {path: (root / path).read_bytes() for path in before})
         self.assertEqual(project_writes.unfinished(workspace), [])

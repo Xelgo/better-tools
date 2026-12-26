@@ -1,5 +1,6 @@
 """Workspace measurements. Read just the first line for the list, inflate rows only on open."""
 
+from language import tr
 from datetime import datetime
 import json
 import math
@@ -15,7 +16,7 @@ _lock = Lock()  # Late reports, rename and deletion can come from different thre
 
 def path_for(runtime, uid):
     if not isinstance(uid, str) or not re.fullmatch("[0-9a-f]{32}", uid):
-        raise ValueError("Неверный номер замера")
+        raise ValueError(tr("Неверный номер замера"))
     return checked(runtime / "measures" / (uid + ".btm"))
 
 
@@ -25,7 +26,7 @@ def header(stream):
             or not all(type(info.get(k)) in (float, int) and math.isfinite(info[k])
                        for k in ("date", "duration", "count", "size"))
             or not 0 <= info["date"] <= 8640000000000):
-        raise ValueError("Повреждён заголовок замера")
+        raise ValueError(tr("Повреждён заголовок замера"))
     return info
 
 
@@ -80,11 +81,11 @@ def command(runtime, body):
                 try:
                     return zlib.decompress(stream.read())
                 except zlib.error as exc:
-                    raise ValueError("Не удалось прочитать замер") from exc
+                    raise ValueError(tr("Не удалось прочитать замер")) from exc
         if action == "rename":
             name = body["name"].strip()
             if not name or len(name) > 120 or not name.isprintable():
-                raise ValueError("Введите название длиной до 120 символов")
+                raise ValueError(tr("Введите название длиной до 120 символов"))
             path = path_for(runtime, body["id"])
             with path.open("rb") as stream:
                 info, payload = header(stream), stream.read()
@@ -94,5 +95,5 @@ def command(runtime, body):
             for path in paths:
                 path.unlink(missing_ok=True)
         elif action != "list":
-            raise ValueError("Неизвестная команда замеров")
+            raise ValueError(tr("Неизвестная команда замеров"))
         return dict(items=history(runtime))

@@ -1,5 +1,6 @@
 """Sessions of the application whose platform command failed to acquire a lock."""
 
+from language import tr
 import re
 import subprocess
 import threading
@@ -48,16 +49,16 @@ def lock_error(message):
 def rac(folder, host, *args, activity=None):
     if activity:
         action = " ".join(arg for arg in args if not arg.startswith("--"))
-        activity.step("Получение сеансов базы", "rac " + action)
+        activity.step(tr("Получение сеансов базы"), "rac " + action)
     try:
         result = reader_processes.run_batch([folder / program("rac"), *args, host], capture_output=True, timeout=6)
     except (OSError, subprocess.TimeoutExpired) as exc:
-        raise ValueError("Нет связи с сервером администрирования 1С. Проверьте rac и RAS.") from exc
+        raise ValueError(tr("Нет связи с сервером администрирования 1С. Проверьте rac и RAS.")) from exc
     if activity:
         activity.returned(result.returncode)
     text = command_output(result).strip()
     if result.returncode:
-        raise ValueError(f"rac · код {result.returncode} · " + text[:500])
+        raise ValueError(tr("rac · код {returncode} · {value}", {'returncode': format(result.returncode), 'value': text[:500]}))
     return text
 
 
@@ -75,7 +76,7 @@ def records(output):
 def unique_id(entries, key):
     ids = [str(UUID(r[key])) for r in entries if r.get(key)]
     if len(ids) != 1:
-        raise ValueError("Не удалось однозначно определить кластер и базу. Проверьте доступ к RAS.")
+        raise ValueError(tr("Не удалось однозначно определить кластер и базу. Проверьте доступ к RAS."))
     return ids[0]
 
 
@@ -112,8 +113,8 @@ def session_label(item):
 
 def autonomous_session_command(agent, action, *options, activity):
     if not agent.alive():
-        raise ValueError("Автономный сервер завершил работу")
-    title = "Получение сеансов базы" if action == "list" else "Завершение сеанса автономного сервера"
+        raise ValueError(tr("Автономный сервер завершил работу"))
+    title = tr("Получение сеансов базы") if action == "list" else tr("Завершение сеанса автономного сервера")
     activity.step(title, "ibcmd session " + action)
     args = [agent.folder / program("ibcmd"), "session", action, *options, f"--pid={agent.process.pid}"]
     # PID 只定位服务器，不会继承现有 SSH 会话的登录身份。
@@ -126,9 +127,9 @@ def autonomous_session_command(agent, action, *options, activity):
         activity.returned(exc.code)
         raise
     except subprocess.TimeoutExpired as exc:
-        raise ValueError(f"ibcmd session {action} · Автономный сервер не ответил за 20 секунд") from exc
+        raise ValueError(tr("ibcmd session {action} · Автономный сервер не ответил за 20 секунд", {'action': format(action)})) from exc
     except OSError as exc:
-        raise ValueError(f"Не удалось запустить ibcmd session {action} · {exc}") from exc
+        raise ValueError(tr("Не удалось запустить ibcmd session {action} · {exc}", {'action': format(action), 'exc': format(exc)})) from exc
     activity.returned(result.returncode)
     output = command_output(result)
     if ibcmd_auth.DENIED.search(output):
@@ -136,7 +137,7 @@ def autonomous_session_command(agent, action, *options, activity):
     if result.returncode:
         if password:
             output = output.replace(password.decode(), "[скрыто]")
-        raise ValueError(f"ibcmd session {action} · код {result.returncode} · " + output[:500])
+        raise ValueError(tr("ibcmd session {action} · код {returncode} · {value}", {'action': format(action), 'returncode': format(result.returncode), 'value': output[:500]}))
     return output
 
 
@@ -171,7 +172,7 @@ def diagnose(folder, base, failure, activity, for_apply=False):
     """None denotes no session question. A file lock may have an explicit report without details."""
     message = str(failure)
     if designer_busy(failure.output):
-        return "Не удалось открыть базу на конфигурирование.\n" + message, None
+        return tr("Не удалось открыть базу на конфигурирование.\n{message}", {'message': message}), None
     locked = lock_error(failure.output)
     reported = reports_sessions(failure.output)
     if for_apply and not locked and not reported:
@@ -187,9 +188,9 @@ def diagnose(folder, base, failure, activity, for_apply=False):
             rows = cluster_sessions(folder, base, activity, for_apply=for_apply)
             activity.close_step("done")
             if rows is None:
-                return "Не удалось открыть базу на конфигурирование.\n" + message, None
+                return tr("Не удалось открыть базу на конфигурирование.\n{message}", {'message': message}), None
         except (ValueError, OSError) as error:
-            message += "\nСписок сеансов недоступен. " + str(error)
+            message += tr("\nСписок сеансов недоступен. {str}", {'str': (str(error))})
     elif base.get("useStandalone"):
-        message = "Не удалось открыть базу на конфигурирование через ibcmd.\n" + message
+        message = tr("Не удалось открыть базу на конфигурирование через ibcmd.\n{message}", {'message': message})
     return message, rows or None

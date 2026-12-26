@@ -1,4 +1,5 @@
 """Designer tree operations on registered objects and embedded members."""
+from language import tr
 import hashlib
 import re
 from pathlib import Path
@@ -14,20 +15,20 @@ def reorder(dump, raw, edit, data):
     cfg = xml(raw)[0]
     kind = edit.get("kind") if isinstance(edit, dict) else None
     if cfg.tag != "Configuration" or kind not in ("Catalog", "Document") or dump.external:
-        raise ValueError("Выберите документы или справочники конфигурации")
+        raise ValueError(tr("Выберите документы или справочники конфигурации"))
     slots = [(item.text, path) for item, path in indexed(cfg, "0.0", "ChildObjects") if item.tag == kind]
     names = [label for label, path in slots]
     after = edit.get("after")
     if (not isinstance(after, list) or not all(isinstance(name, str) for name in after)
             or names != edit.get("before") or len(set(names)) != len(names) or sorted(names) != sorted(after)):
-        raise ValueError("Состав конфигурации изменился. Обновите дерево.")
+        raise ValueError(tr("Состав конфигурации изменился. Обновите дерево."))
     refs = dict(slots)
     moves = {}
     for name, (_, slot) in zip(after, slots):
         if refs[name] == slot:
             continue
         if not dump.permission(object_path(kind, validate_name(name)), support=data)[0]:
-            raise ValueError("Перемещение запрещено правилами поддержки")
+            raise ValueError(tr("Перемещение запрещено правилами поддержки"))
         moves[refs[name]] = slot
     return _apply_order(raw, [{"id": ref, "orderGroup": kind} for ref in refs.values()], moves)
 
@@ -50,7 +51,7 @@ def _identifiers(obj, seed, ids):
         else:
             continue
         if not _UUID.fullmatch(old.encode()):
-            raise ValueError("Недопустимый идентификатор в XML объекта.")
+            raise ValueError(tr("Недопустимый идентификатор в XML объекта."))
         ids[old.lower()] = str(uuid5(seed, old.lower()))
 
 
@@ -63,7 +64,7 @@ def _remap(raw, ids):
 
 def clone_member(raw, source, ref, name, seed):
     if source.tag not in ("Attribute", "TabularSection") or source.findtext("Properties/ObjectBelonging") == "Adopted":
-        raise ValueError("Копировать можно собственный реквизит или табличную часть")
+        raise ValueError(tr("Копировать можно собственный реквизит или табличную часть"))
     ids = {}
     _identifiers(source, seed, ids)
     updated = _rename(raw, ref, source, name)
@@ -85,16 +86,16 @@ def clone_object(dump, cfg, body):
     data = collect(dump, CONFIG, source, local=True)
     path = checked(dump.root / object_path(kind, old))
     if hashlib.sha256(path.read_bytes()).hexdigest() != body.get("sourceRevision"):
-        raise ValueError("Проверьте версию исходного объекта")
+        raise ValueError(tr("Проверьте версию исходного объекта"))
     writes, view = prepare(dump, data, CONFIG, body["name"])
     if view["missing"] or view["blocked"]:
-        raise ValueError("Проверьте ссылки объекта: " + ", ".join(view["missing"] + view["blocked"]))
+        raise ValueError(tr("Проверьте ссылки объекта: {links}", {"links": ", ".join(view["missing"] + view["blocked"])}))
     file = object_path(kind, body["name"])
     extra = {Path(rel[len(file) - 3:]): value for rel, (_, value) in writes.items() if rel not in (file, CONFIG)}
 
     def verify():
         if collect(dump, CONFIG, source, local=True) != data:
-            raise ValueError("Исходный объект изменился во время копирования")
+            raise ValueError(tr("Исходный объект изменился во время копирования"))
 
     return writes[file][1], extra, verify
 
@@ -105,7 +106,7 @@ def links(dump, rel, ref):
 
     path = dump.path(rel)
     if path != dump.root / rel or path.suffix != ".xml" or not re.fullmatch(r"0\.0(?:\.\d+)*", ref):
-        raise ValueError("Выберите объект или его реквизит")
+        raise ValueError(tr("Выберите объект или его реквизит"))
     raw = path.read_bytes()
     root = xml(raw)
     owner = root[0]
@@ -113,7 +114,7 @@ def links(dump, rel, ref):
              for e in xml(dump.path("Configuration.xml"))[0].findall("ChildObjects/*") if e.tag in SINGULAR}
     here = owner.tag, owner.findtext("Properties/Name", "").casefold()
     if here not in known or rel != object_path(owner.tag, known[here]):
-        raise ValueError("Проверьте регистрацию объекта")
+        raise ValueError(tr("Проверьте регистрацию объекта"))
     aliases = {name.casefold(): key for key in SINGULAR for name in (*SINGULAR[key], *PLURAL[key])}
     suffix = re.compile(r"(?:" + SUFFIXES + r")$", re.I)
     found = {}
@@ -129,7 +130,7 @@ def links(dump, rel, ref):
     if ref != "0.0":
         span = _spans(raw, {ref}, whole=True).get(ref)
         if not span:
-            raise ValueError("Обновите состав объекта")
+            raise ValueError(tr("Обновите состав объекта"))
         raw = raw[slice(*span)]
     scan(raw.decode("utf-8-sig"), rel)
     folder = checked(path.with_suffix(""))

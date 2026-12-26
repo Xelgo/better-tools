@@ -155,10 +155,15 @@ class McpExtension(McpArea):
         self.silent("Catalog.Товары", "Catalog.Виды")
 
     def test_borrow_after_rename(self):
+        from extension_borrow import BorrowPlan
+        from language import using
+
         self.borrow(fqn="Catalog.Виды")
         for path in ("Configuration.xml", "Catalogs/Виды.xml", CATALOG):
             write(self.main, path, self.text(self.main, path).replace("Виды", "Группы"))
         (self.main / "Catalogs/Виды.xml").rename(self.main / "Catalogs/Группы.xml")
+        with using("en"), self.assertRaisesRegex(ValueError, 'Use Designer to rename "Виды" to "Группы"'):
+            BorrowPlan(Dump(self.main), Dump(self.extension)).ensure("Catalogs/Группы.xml")
         for fqn in ("Catalog.Группы", "Catalog.Товары.Attribute.Вид"):
             self.refused('Переименуйте "Виды" в "Группы"', "borrow_metadata", fqn=fqn)
 
@@ -366,7 +371,7 @@ class McpExtension(McpArea):
         root = self.folder / "Обработки"
         write(root, "Обмен.xml", descriptor("ExternalDataProcessor", "Обмен"))
         self.attach("external", root / "Обмен.xml", owner="main")
-        self.refused("внешних отчётов", "create_metadata", "Обмен", fqn="ExternalDataProcessor.Обмен.Attribute.Дата")
+        self.refused("форму или реквизит", "create_metadata", "Обмен", fqn="ExternalDataProcessor.Обмен.Template.Данные")
         self.refused("не расширение", "borrow_metadata", "Обмен", fqn="Catalog.Товары")
         alone = self.folder / "Отдельное"
         configuration(alone, "Отдельное", PURPOSE)

@@ -6,7 +6,12 @@ import type { Readable, Writable } from "node:stream";
 type Analyzer = ChildProcessByStdio<Writable, Readable, null>;
 
 // The private reader pipes carry ASCII frames. LSP content stays opaque here.
-export function createBslHost(output: Writable, cwd: string, temp: string) {
+export function createBslHost(
+  output: Writable,
+  cwd: string,
+  temp: string,
+  translator: typeof import("./language.js").translator,
+) {
   const children = new Map<string, Analyzer>();
   let closed = false;
 
@@ -35,9 +40,10 @@ export function createBslHost(output: Writable, cwd: string, temp: string) {
     if (children.has(id)) return;
     // 旧版在 Windows 上总是启动 .node，导致已验证的官方应用无法运行。
     // 只有私有 reader 管道能指定已解析的文件，命令参数由宿主固定。
-    const [provider, file] = JSON.parse(Buffer.from(value, "base64").toString("utf8"));
+    const [provider, file, language] = JSON.parse(Buffer.from(value, "base64").toString("utf8"));
+    const tr = translator(cwd, language);
     if (!["module", "upstream", "legacy", "override"].includes(provider) || !isAbsolute(file)) {
-      throw new Error("Неверная команда запуска BSL Analyzer");
+      throw new Error(tr("Неверная команда запуска BSL Analyzer"));
     }
     const embedded = provider === "module";
     const exe = embedded ? process.execPath : file;
@@ -69,9 +75,12 @@ export function createBslHost(output: Writable, cwd: string, temp: string) {
     const name = embedded ? "better-tools-bsl.node" : "BSL Analyzer";
     const onError = (error: Error) => ended(name + " · " + error.message);
     child.once("error", onError);
-    child.once("close", (code, signal) =>
-      ended(name + (signal ? " · сигнал " + signal : " · код завершения " + code)),
-    );
+    child.once("close", (code, signal) => {
+      if (children.get(id) !== child) return;
+      stop(id);
+      const status = Buffer.from(JSON.stringify([name, String(code), signal])).toString("base64");
+      if (!closed) output.write(id + " exit " + status + "\n");
+    });
     child.stdin.on("error", onError);
     child.stdout.on("error", onError);
     child.stdout.on("data", (chunk: Buffer) => {
