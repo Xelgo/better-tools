@@ -146,7 +146,10 @@ class ChangedTree(Tree):
                 expect(button).to_have_attribute("aria-pressed", "false")
                 expect(page.locator("#status")).to_contain_text('Снят отбор "Только изменённые"')
                 expect(page.locator("#tree .selected .label")).to_have_text("ОбщегоНазначения")
-                self.toggle(page)
+                with page.expect_response(lambda r: r.url.endswith("/api/layout") and
+                                          r.request.post_data_json.get("changedOnly")):
+                    self.toggle(page)
+            page.evaluate("() => window.flushTabs()")
             page.reload()
             page.wait_for_function("path => active?.ready && active.path === path", arg=COMMON)
             expect(button).to_have_attribute("aria-pressed", "true")
@@ -227,18 +230,16 @@ class ChangedTree(Tree):
         names = self.changed_forms(100)
         with self.session() as page:
             expect(page.locator("#tree .gitBranch")).to_be_visible(timeout=15000)
-            pending, requests = [], []
-            page.route("**/api/branch?*", lambda route: pending.append(route))
+            requests = []
             page.on("request", lambda r: requests.append(r.url) if "/api/branch?" in r.url else None)
-            self.toggle(page)
-            with self.subTest("loading"):
-                expect(page.locator("#branchLoading")).to_be_visible()
-            page.unroute("**/api/branch?*")
-            for route in pending:
-                route.continue_()
+            self.assertTrue(page.evaluate("""() => {
+                $("changedOnly").click();
+                return !!$("branchLoading")?.offsetHeight;
+            }"""))
             expect(self.row(page, names[0] + "Форма")).to_be_visible(timeout=15000)
             expect(page.locator("#branchLoading")).to_be_hidden()
             self.assertLess(len(requests), 40)
             page.locator("#tree").evaluate("el => el.scrollTop = el.scrollHeight")
-            page.wait_for_function("name => rows.some(r => r.n.label === name)", arg=names[-1] + "Форма")
+            expect(self.row(page, names[-1] + "Форма")).to_be_in_viewport()
+            expect(page.locator("#branchLoading")).to_be_hidden()
             self.assertLess(len(requests), 80)

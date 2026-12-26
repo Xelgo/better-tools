@@ -45,14 +45,16 @@ function paint() {
   window.bslDiagnostics?.selectionChanged();
   const q = treeSearch.query;
   const changed = gitTree.filtering();
-  const lazy = [];
+  const first = Math.floor(tree.scrollTop / rowHeight);
+  const anchor = changed && first > 0 && rows[first]?.n;
+  const bottom = anchor && tree.scrollHeight - tree.scrollTop <= tree.clientHeight + 1;
   rows = [];
   const drafts = new Map(tabs.filter(t => t.mode === "object" && Object.keys(t.orders).length)
     .map(t => [t.path, t]));
   function append(n, depth, match) {
     if (isInlineModule(n)) return;
     if (subsystemPaths && (n.top || isSubgroup(n)) && !available(n)) return;
-    if (changed && !gitTree.marked(n, lazy)) return;
+    if (changed && !gitTree.marked(n)) return;
     const hit = treeSearch.hit(n);
     const filtering = q && !match && !hit;
     if (filtering && !n.children?.length) return;
@@ -72,7 +74,8 @@ function paint() {
       if (changed) row.count = count;
     }
     const empty = rows.length === pos + 1;
-    if (empty && (filtering || (changed && n.kind === "group"))) rows.pop();
+    const keepProject = n.project && !q && !subsystemPaths;
+    if (empty && (filtering || (changed && n.kind === "group" && !keepProject))) rows.pop();
     else if (changed ? gitTree.folded.has(n) : filtering && n.foldQuery === q) {
       rows.length = pos + 1;
       row.open = false;
@@ -80,17 +83,21 @@ function paint() {
     if (changed) row.leaf = empty;
   }
   projects.nodes.filter(available).forEach((n) => append(n, 0, false));
-  renderTreeRows(true);
-  if (changed) void gitTree.loadBranches(lazy);
+  const index = anchor ? rows.findIndex(r => r.n === anchor) : -1;
+  let top;
+  if (index >= 0) top = bottom ? Math.max(0, rows.length * rowHeight - tree.clientHeight)
+    : tree.scrollTop + (index - first) * rowHeight;
+  renderTreeRows(true, top);
 }
 
 const rowHeight = 27;
 tree.style.setProperty("--tree-row-height", rowHeight + "px");
 let windowStart, windowEnd;
-function renderTreeRows(force = false) {
+function renderTreeRows(force = false, scrollTop) {
   // 常用单字可能命中上万行。只创建可视区及缓冲行，否则后台检索后仍会阻塞输入。
-  const first = Math.floor(tree.scrollTop / rowHeight);
+  const first = Math.floor((scrollTop ?? tree.scrollTop) / rowHeight);
   const last = first + Math.ceil(tree.clientHeight / rowHeight) + 1;
+  if (gitTree.changedOnly) void gitTree.loadBranches(first, last);
   if (!force && first >= windowStart && (last <= windowEnd || windowEnd === rows.length)) return;
   const start = Math.max(0, Math.min(first, rows.length) - 16);
   const end = Math.min(rows.length, last + 16);
@@ -157,6 +164,7 @@ function renderTreeRows(force = false) {
   }
   for (let i = start; i < end; i++) html += rowHtml(i);
   tree.innerHTML = rows.length ? html + spacer(rows.length - end) : gitTree.empty();
+  if (scrollTop !== undefined) tree.scrollTop = scrollTop;
   window.thumbnails.paint(rows);
   const shifts = [];
   for (const mark of tree.querySelectorAll("mark:first-of-type")) {
@@ -277,6 +285,17 @@ async function choose(n, arrow = false, raw = false) {
     paint();
   }
 }
+// Tab activation also calls locate. Only an explicit request may clear the Git filter.
+async function showInTree(n, open = false) {
+  if (!n) return;
+  const target = isInlineModule(n) ? n.parent : n;
+  const clear = gitTree.filtering() && !gitTree.marked(target);
+  if (clear) $("changedOnly").click();
+  else for (const parent of pathOf(target)) gitTree.folded.delete(parent);
+  locate(n);
+  if (open) await choose(n);
+  if (clear && (!open || !$("status").classList.contains("error"))) status('Снят отбор "Только изменённые"');
+}
 function locate(n) {
   if (!n) return;
   if (subsystemPaths && !pathOf(n).some((p) => subsystemPaths.has(p.path)))
@@ -305,8 +324,7 @@ window.openReference = async function openReference(path) {
     status("Объект отсутствует в дереве", true);
     return;
   }
-  locate(n);
-  await choose(n);
+  await showInTree(n, true);
 };
 window.installTreeActions();
 function reveal() {
@@ -684,7 +702,7 @@ function locateActive() {
   const n = active.n;
   const nested =
     active.mode === "object" && walkTree(n.children || [], (c) => c.ref === active.ref);
-  locate(nested || n);
+  void showInTree(nested || n);
 }
 $("locate").onclick = locateActive;
 window.addEventListener("beforeunload", (e) => {

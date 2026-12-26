@@ -92,11 +92,9 @@ window.installTreeActions = function installTreeActions() {
   tree.onkeydown = (e) => {
     if (!rows.length || e.target.closest("button")) return;
     const current = treeSelection();
-    if (memberClipboard.key(e,current)) return;
-    const focusIndex = Math.max(
-      0,
-      rows.findIndex((r) => r.n === current),
-    );
+    const index = rows.findIndex(r => r.n === current);
+    if (index >= 0 && memberClipboard.key(e, current)) return;
+    const focusIndex = Math.max(0, index);
     const n = rows[focusIndex].n;
     if (e.altKey || e.ctrlKey || e.metaKey || e.isComposing || e.defaultPrevented) return;
     if (n.kind === "Configuration" && (e.key === "ContextMenu" || e.shiftKey && e.key === "F10")) {
@@ -141,12 +139,10 @@ window.installTreeActions = function installTreeActions() {
   }
   $("clear").onclick = clearSearch;
   $("collapse").onclick = () => {
-    if (gitTree.filtering()) {
-      projects.nodes.forEach(n => gitTree.folded.add(n));
-      return clearSearch();
-    }
+    const changed = gitTree.filtering();
     function fold(n) {
-      n.open = false;
+      if (changed && n.children) gitTree.folded.add(n);
+      if (!changed) n.open = false;
       n.children?.forEach(fold);
     }
     projects.nodes.forEach(fold);

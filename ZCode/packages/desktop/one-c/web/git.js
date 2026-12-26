@@ -5,13 +5,17 @@ window.gitTree = (() => {
   const pending = new Set();
   let running = false, nextPoll = 0;
   const button = $("changedOnly");
-  let folded = new WeakSet(), loading = false;
+  let folded = new WeakSet();
+
+  function unfold() {
+    folded = new WeakSet();
+  }
 
   function initFilter(enabled, save) {
     button.ariaPressed = String(!!enabled);
     button.onclick = () => {
       button.ariaPressed = String(!gitTree.changedOnly);
-      folded = new WeakSet();
+      unfold();
       paint();
       save();
     };
@@ -35,25 +39,31 @@ window.gitTree = (() => {
     return paths;
   }
 
-  async function loadBranches(nodes) {
-    if (!nodes.length || loading) return;
-    loading = true;
-    // Limit concurrent reads and repaint once per level, including nested subsystems.
-    while (nodes.length && filtering()) {
-      await Promise.allSettled(nodes.splice(-6).map(({ n, paths, path }) => {
-        paths.delete(path);
-        return bslContext.expandMetadata(n);
-      }));
+  async function loadBranches(first, last) {
+    const progress = $("branchLoading");
+    if (!progress.hidden || button.hidden || !tree.clientHeight) return;
+    // Recheck the viewport after each batch. New rows can push other objects off screen.
+    const batch = [];
+    for (const { n, open } of rows.slice(first, last)) {
+      if (!open || n.children || !n.path?.endsWith(".xml") || n.kind === "CommonModule") continue;
+      const { git, project } = pathOf(n)[0];
+      const paths = git.branches ??= branches(git.marks);
+      if (paths.delete(n.path.slice(project.prefix.length))) batch.push(n);
+      if (batch.length === 6) break;
     }
-    loading = false;
+    if (!batch.length) return;
+    progress.hidden = false;
+    await Promise.allSettled(batch.map(n => bslContext.expandMetadata(n)));
+    progress.hidden = true;
     if (filtering()) paint();
   }
 
   function empty() {
-    if (!filtering() || projects.nodes.some(n => n.git?.count)) return "<p>Объекты не найдены</p>";
+    if (!filtering()) return "<p>Объекты не найдены</p>";
     const repos = projects.nodes.filter(n => n.project.gitRoot);
     let message = "Незакоммиченных изменений нет";
-    if (repos.some(n => !n.git)) message = "Проверяем изменения Git…";
+    if (repos.some(n => n.git?.count)) message = "Объекты не найдены";
+    else if (repos.some(n => !n.git)) message = "Проверяем изменения Git…";
     else if (repos.some(n => !n.git.branch)) message = "Не удалось получить изменения Git";
     return '<p>' + message + '</p><button id="showAll">Показать всё</button>';
   }
@@ -94,6 +104,7 @@ window.gitTree = (() => {
           if (roots.has(root)) pending.add(root);
           continue;
         }
+        if (!item && n.git?.root === root && n.git.branch) continue;
         n.git = { root, stamp: changes.git?.[root], ...item, marks: new Set(item?.marks) };
         updated = true;
       }
@@ -106,22 +117,14 @@ window.gitTree = (() => {
     }
   }
 
-  function marked(n, lazy) {
+  function marked(n) {
     let project = n;
     while (project.parent) project = project.parent;
     const { git } = project;
     if (!git?.count || git.root !== project.project.gitRoot) return false;
     if (n === project) return true;
     const relative = path => path.slice(project.project.prefix.length);
-    if (n.path) {
-      const path = relative(n.path);
-      if (!git.marks.has(path)) return false;
-      if (lazy && !loading && !n.children && n.kind !== "CommonModule" && path.endsWith(".xml")) {
-        const paths = git.branches ??= branches(git.marks);
-        if (paths.has(path)) lazy.push({ n, paths, path });
-      }
-      return true;
-    }
+    if (n.path) return git.marks.has(relative(n.path));
     if (n.kind === "group") {
       const base = n.parent.path ? relative(n.parent.path).slice(0, -4) + "/" : "";
       return git.marks.has(base + n.type);
@@ -132,7 +135,7 @@ window.gitTree = (() => {
 
   show();
   return {
-    colors, refresh, initFilter, filtering, marked, loadBranches, empty,
+    colors, refresh, initFilter, filtering, marked, loadBranches, empty, unfold,
     changed: n => !settings.off && marked(n),
     get changedOnly() { return button.ariaPressed === "true"; },
     get folded() { return folded; },
