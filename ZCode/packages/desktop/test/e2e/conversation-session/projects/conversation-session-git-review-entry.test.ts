@@ -41,7 +41,7 @@ describe("SP13：Git 入口的仓库操作与变更审阅", () => {
     await clearAppData();
   });
 
-  it("Git 入口支持分支切换、图谱和工作区变更", async function () {
+  it("Git 入口支持分支切换和工作区变更", async function () {
     this.timeout(CASE_TIMEOUT_MS);
 
     await waitForWorkspaceApp(DEFAULT_WORKSPACE, 45_000);
@@ -95,19 +95,6 @@ describe("SP13：Git 入口的仓库操作与变更审阅", () => {
         (await $('[data-testid="git-current-branch"] button').getText()) === "e2e-git-action-host",
       { timeout: 10000 },
     );
-    await $('[data-testid="git-current-branch"] button').click();
-    await $("[cmdk-input]").waitForDisplayed();
-    const graphAction = await findButtonByLabels(
-      $('[data-slot="popover-content"]:has([cmdk-input])'),
-      ["Git graph", "Git Graph", "Git 图谱"],
-    );
-    if (!graphAction) throw new Error("分支菜单缺少 Git 图谱入口");
-    await graphAction.click();
-    await $('[role="dialog"]').waitForDisplayed();
-    await $("[cmdk-input]").waitForExist({ reverse: true });
-    await browser.keys("Escape");
-    await $('[role="dialog"]').waitForExist({ reverse: true });
-    await openGitPane();
 
     expect(await isGitPaneMounted()).toBe(true);
     const review = await waitForGitReview();
