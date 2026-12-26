@@ -131,10 +131,17 @@ body.dark {
 #gitRefList button:has(.gitCurrent) > span {
   font-weight: 600;
 }
+.gitTrack,
 .gitCurrent {
   margin-left: auto;
   flex: none;
+}
+.gitCurrent {
   color: var(--accent);
+}
+#gitAmendMessage {
+  width: 100%;
+  resize: vertical;
 }
 #gitRefList button:hover,
 .gitCommitRow:hover,

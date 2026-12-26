@@ -222,7 +222,8 @@ window.gitHistory = (() => {
       const pane = $("gitRefList").querySelector('[data-kind="' + kind + '"]');
       const open = term || (pane ? pane.open : kind !== "tags" || all.length <= 10);
       html += '<details data-kind="' + kind + '"' + (open ? " open" : "") + "><summary>" + title + " <small>" + found.length +
-        "</small></summary>" + found.slice(0, REFS).map((ref) => button(ref.name, refName(ref.name), ref.name !== current ? "" :
+        "</small></summary>" + found.slice(0, REFS).map((ref) => button(ref.name, refName(ref.name), ref.name !== current ?
+          (ref.track ? '<small class="gitTrack" title="К отправке и получению">' + esc(ref.track) + "</small>" : "") :
           '<small class="gitCurrent" title="' + esc(!info.upstream ? "Текущая ветка" : "Текущая ветка. К отправке: " + info.ahead +
             ", к получению: " + info.behind + " (" + refName(info.upstream) + ")") + '">' +
           (info.upstream ? "↑" + info.ahead + " ↓" + info.behind : "текущая") + "</small>")).join("") +
@@ -498,6 +499,15 @@ window.gitHistory = (() => {
   }
 
   $("gitCommits").addEventListener("scroll", () => void loadNext());
+  $("gitCommits").oncontextmenu = (e) => {
+    const value = e.target.closest("[data-hash]")?.dataset.hash;
+    if (value) gitTools.historyMenu(e, { hash: value });
+  };
+  $("gitRefList").oncontextmenu = (e) => {
+    const ref = e.target.closest("[data-ref]")?.dataset.ref;
+    const target = info?.refs.find((item) => item.name === ref);
+    if (target) gitTools.historyMenu(e, { hash: target.hash, ref });
+  };
   $("gitCommits").onclick = (e) => {
     const value = e.target.closest("[data-hash]")?.dataset.hash;
     if (value) (e.ctrlKey || e.metaKey ? chooseSecond : choose)(value);

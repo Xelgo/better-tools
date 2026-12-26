@@ -143,6 +143,7 @@ window.gitTools = (() => {
     if (error) status(text, true);
   }
 
+  const historyOps = window.createGitOps({ current: () => !writing && snapshot, request, mutate, message });
   const indexPanel = window.createGitIndex({
     change: mutate,
     inspect(file, staged) {
@@ -166,7 +167,8 @@ window.gitTools = (() => {
     ])
       $(id).disabled = !ready;
     indexPanel.controls(ready);
-    $("gitCommit").disabled = !ready || !snapshot.stagedChanges.length;
+    historyOps.controls(snapshot, ready);
+    $("gitCommit").disabled = !ready || !!snapshot.pending || !snapshot.stagedChanges.length;
     $("gitRestore").disabled =
       !ready || !path() || ["file", ":staged"].includes($("gitSource").value);
     $("gitConflict").hidden =
@@ -178,13 +180,15 @@ window.gitTools = (() => {
     $("gitConnect").disabled = !!current?.error || writing;
     for (const option of $("gitAction").options) {
       const op = option.value;
-      option.disabled = !ready ||
+      option.disabled = !ready || (!!snapshot.pending && !["sync", "patch"].includes(op)) ||
         (["fetch", "pull"].includes(op) && !snapshot.remotes.length) ||
         (["stashDrop", "stashApply"].includes(op) && !snapshot.stashes.length) ||
         (op === "apply" && current?.project.kind === "external") ||
         (op === "deleteBranch" && !snapshot.branches.some((branch) => !branch.isCurrent));
     }
     $("gitProject").disabled = writing;
+    if (snapshot?.pending)
+      for (const id of ["gitBranch", "gitCreate", "gitPushHead", "gitRestore"]) $(id).disabled = true;
     $("gitRefresh").disabled = writing || !project;
     $("gitRefresh").title = disabled.has(project) ? "Подключить Git" : "Обновить состояние Git";
     $("gitRef").hidden = !["custom", "file"].includes($("gitSource").value);
@@ -307,7 +311,7 @@ window.gitTools = (() => {
           snapshot.summary.branchName !== branchName)
         return message("Состояние Git изменилось. Повторите операцию.", true);
     }
-    const modifiesFiles = ![
+    const modifiesFiles = op === "historyAction" ? ["switch", "pick", "revert"].includes(data.action) : ![
       "stage",
       "stageProject",
       "unstageProject",
@@ -320,15 +324,18 @@ window.gitTools = (() => {
       "remoteAdd",
       "stashDrop",
     ].includes(op);
-    if (modifiesFiles && tabs.some((t) => t.dirty || t.saving))
-      return message("Сначала сохраните изменения в редакторе.", true);
+    if ((modifiesFiles || ["historyAction", "stashDrop", "fetch"].includes(op)) && historyOps.unsaved()) {
+      message(historyOps.unsaved(), true);
+      return historyOps.unsaved();
+    }
     writing = true;
     ++sequence;
     controls();
     message("Выполняется операция Git…");
-    let error;
+    let error, pending;
     try {
       const result = await request(op, { ...data, confirm: true });
+      pending = result.pending;
       onSuccess?.(result);
       if (op === "commit") $("gitMessage").value = "";
       if (modifiesFiles) $("reload").click();
@@ -338,6 +345,15 @@ window.gitTools = (() => {
       await refresh();
       writing = false;
       controls();
+    }
+    if (pending) {
+      panel("gitChanges");
+      panel("gitDiff");
+      gitHistory.closePair();
+      $("gitPath").value = pending.path;
+      $("gitSource").value = "HEAD";
+      controls();
+      if (pending.path) void preview();
     }
     if (error) message(error, true);
     return error;
@@ -419,9 +435,12 @@ window.gitTools = (() => {
     } else if (op === "create") fields = input("gitTarget", "Название новой ветки");
     else if (op === "apply")
       fields = '<input id="gitUpload" required type="file" accept=".patch,.diff">';
+    else if (op === "stash")
+      fields = '<label class="wsField"><span>Сообщение</span><input id="gitStashMessage"></label>';
     else if (["stashApply", "stashDrop"].includes(op)) {
       if (!stashes.length) return message("Нет сохранённых изменений");
       fields = selectField("gitRevision", "Сохранённые изменения", stashes);
+      if (op === "stashDrop") fields += "<p>Удалить выбранную запись? Вернуть её из списка не получится.</p>";
     } else if (["merge", "rebase", "reset"].includes(op)) {
       fields = input("gitRevision", "Ветка, метка или коммит", "", "gitRefs");
       if (op === "reset")
@@ -429,19 +448,22 @@ window.gitTools = (() => {
           "<p>Ветка переместится на выбранный коммит. Индекс будет сброшен, рабочие файлы сохранятся.</p>";
     } else {
       const [yes, danger] = {
-        stash: ["Спрятать"],
         mergeAbort: ["Прервать слияние", true],
         rebaseContinue: ["Продолжить"],
         rebaseAbort: ["Прервать перебазирование", true],
       }[op] || ["Выполнить"];
       return mutate(op, {}, { text: title + " · " + summary.branchName + "?", title: "Git", yes, danger });
     }
+    const asked = snapshot;
     projects.modal(
       title,
       "<p>" + esc(summary.repoRoot) + "</p>" + fields,
-      "Выполнить",
+      op === "stashDrop" ? "Удалить" : op === "stash" ? "Спрятать" : "Выполнить",
       async () => {
+        if (snapshot !== asked) throw Error("Состояние Git изменилось. Откройте окно заново.");
         const data = {
+          message: $("gitStashMessage")?.value,
+          stashHash: snapshot.stashHashes?.[$("gitRevision")?.selectedIndex],
           remote: $("gitRemote")?.value,
           branch: $("gitTarget")?.value,
           address: $("gitAddress")?.value,
@@ -670,5 +692,6 @@ window.gitTools = (() => {
         yes: "Зафиксировать",
       },
     );
-  return { open, select, projectsChanged, commands, showComparison, showPatch, showHistory, showCommit, run, unavailable };
+  return { open, select, projectsChanged, commands, showComparison, showPatch, showHistory, showCommit, run, unavailable,
+    historyMenu: historyOps.menu };
 })();

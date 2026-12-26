@@ -1,0 +1,93 @@
+// The history uses the same writer, confirmation window and conflict view as the index.
+window.createGitOps = ({ current, request, mutate, message }) => {
+  const labels = {
+    branch: ["Создать ветку здесь…", "git-branch", "Создать"],
+    tag: ["Создать метку…", "tag", "Создать"],
+    switch: ["Перейти на ветку", "arrow-right", "Перейти"],
+    pick: ["Перенести в текущую ветку", "git-commit-horizontal", "Перенести"],
+    revert: ["Отменить коммит", "undo-2", "Отменить коммит"],
+    amend: ["Изменить последний коммит…", "pencil", "Изменить"],
+    delete: ["Удалить ветку", "trash-2", "Удалить"],
+  };
+  const title = (action, info) => action === "delete" && info.tag ? "Удалить метку" : labels[action][0];
+  const unsaved = () => tabs.some(t => t.dirty || t.saving) ? "Сохраните изменения в редакторе" : "";
+
+  function confirm(action, target, info, snapshot) {
+    if (current() !== snapshot) throw Error("Откройте меню заново.");
+    const ref = info.ref.replace(/^refs\/(heads|tags)\//, "");
+    const explanation = {
+      pick: "Git перенесёт изменения в ветку " + info.branch + " отдельным коммитом.",
+      revert: "Git создаст в ветке " + info.branch + " новый коммит с обратными изменениями.",
+      switch: "Перейти на ветку " + ref + "?",
+      delete: "Удалить " + (info.tag ? "метку " : "ветку ") + ref + " только на этом компьютере?",
+    };
+    let fields = "<p>" + esc(snapshot.summary.repoRoot) + "</p><p><code>" + target.hash.slice(0, 10) +
+      "</code> · " + esc(info.message.split("\n")[0]) + "</p>";
+    if (action === "branch" || action === "tag")
+      fields += '<label class="wsField"><span>' + (action === "tag" ? "Имя метки" : "Имя ветки") +
+        '</span><input id="gitNewName" required autocomplete="off"></label>';
+    else if (action === "amend")
+      fields += "<p>Git проверит серверы и заменит последний коммит ветки " + esc(info.branch) + ".</p>" +
+        '<textarea id="gitAmendMessage" aria-label="Сообщение коммита" rows="5" required>' + esc(info.message) +
+        "</textarea><p>" + (info.staged.length ? "В коммит войдут файлы из индекса</p><ul>" +
+          info.staged.map(name => "<li>" + esc(name) + "</li>").join("") + "</ul>" : "Индекс пуст. Изменится только сообщение.</p>");
+    else fields += "<p>" + esc(explanation[action]) + "</p>";
+    projects.modal(title(action, info), fields, labels[action][2], async () => {
+      if (current() !== snapshot) throw Error("Откройте меню заново.");
+      const error = await mutate("historyAction", {
+        ...target, action, token: info.token, name: $("gitNewName")?.value, message: $("gitAmendMessage")?.value,
+      });
+      if (error) throw Error(error);
+    });
+  }
+
+  let serial = 0;
+  async function menu(event, target) {
+    event.preventDefault();
+    const snapshot = current(), id = ++serial;
+    if (!snapshot) return message("Дождитесь обновления Git.", true);
+    try {
+      const info = await request("historyOptions", target);
+      if (id !== serial || current() !== snapshot || $("wsDialog").open) return;
+      const items = Object.keys(labels).map(action => {
+        const reason = unsaved() || info.reasons[action];
+        return [title(action, info), labels[action][1], () => confirm(action, target, info, snapshot), !!reason, reason];
+      });
+      projects.menuAt(event, items);
+      for (const hint of $("wsMenu").querySelectorAll("small")) {
+        hint.parentElement.title = hint.textContent;
+        hint.parentElement.setAttribute("aria-description", hint.textContent);
+      }
+    } catch (error) {
+      if (id === serial && current() === snapshot) message(error.message, true);
+    }
+  }
+
+  function controls(snapshot, ready) {
+    const pending = snapshot?.pending;
+    $("gitPending").hidden = !pending;
+    if (!pending) return;
+    const names = { pick: "Перенос коммита", revert: "Отмена коммита", stash: "Спрятанные изменения" };
+    $("gitPendingText").textContent = names[pending.action] + (pending.files.length ? " · " + pending.files.join(", ") : "");
+    const reason = unsaved() || (!ready ? "Выполняется операция Git" : "");
+    $("gitAbort").title = reason;
+    $("gitAbort").disabled = !!reason;
+    $("gitContinue").title = reason || (snapshot.unstagedChanges.some(c => c.isConflicted)
+      ? "Разрешите конфликты и добавьте файлы в индекс" : "");
+    $("gitContinue").disabled = !!$("gitContinue").title;
+    $("gitContinue").textContent = pending.action === "stash" ? "Готово" : "Продолжить";
+  }
+
+  function finish(abort) {
+    const pending = current()?.pending;
+    if (!pending) return;
+    return mutate(abort ? "abortHistory" : "finishHistory", { pendingId: pending.id }, {
+      title: "Git", text: abort ? "Прервать операцию и вернуть файлы в прежнее состояние?"
+        : pending.action === "stash" ? "Завершить разрешение конфликтов?" : "Продолжить операцию с содержимым индекса?",
+      yes: abort ? "Прервать" : "Завершить", danger: abort,
+    });
+  }
+  $("gitAbort").onclick = () => finish(true);
+  $("gitContinue").onclick = () => finish(false);
+  return { menu, controls, unsaved };
+};

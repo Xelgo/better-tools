@@ -156,14 +156,17 @@ class History:
         current = stamp(self.workspace, self.project["id"])
         head = self.git("rev-parse", "--revs-only", "HEAD").strip()
         branch = self.git("branch", "--show-current").strip()
-        refs, upstream = {}, ""
+        refs, tracks, upstream = {}, {}, ""
         fields = "%(refname)%00%(symref)%00%(objecttype)%00%(objectname)%00%(*objecttype)%00%(*objectname)%00%(upstream)"
-        for line in self.git("for-each-ref", "--format=" + fields, "refs/heads", "refs/remotes", "refs/tags",
-                             limit=STATUS_LIMIT).splitlines():
-            name, symref, kind, value, target, peeled, tracked = line.split("\0")
+        for line in self.git("for-each-ref", "--format=" + fields + "%00%(upstream:track,nobracket)",
+                             "refs/heads", "refs/remotes", "refs/tags", limit=STATUS_LIMIT, english=True).splitlines():
+            name, symref, kind, value, target, peeled, tracked, track = line.split("\0")
             if symref or "commit" not in (kind, target):
                 continue
             refs[name] = value if kind == "commit" else peeled
+            if tracked and track != "gone":
+                counts = dict(re.findall(r"(ahead|behind) (\d+)", track))
+                tracks[name] = "↑" + counts.get("ahead", "0") + " ↓" + counts.get("behind", "0")
             if name == "refs/heads/" + branch:
                 upstream = tracked
         ahead = behind = 0
@@ -172,7 +175,7 @@ class History:
                 "rev-list", "--left-right", "--count", head + "..." + refs[upstream], "--").split())
         return dict(stamp=current, head=head, branch=branch, shallow=shallow == "true", root=self.top.name,
                     prefix=self.prefix, upstream=upstream if upstream in refs else "", ahead=ahead, behind=behind,
-                    refs=[dict(name=name, hash=value) for name, value in refs.items()])
+                    refs=[dict(name=name, hash=value, track=tracks.get(name, "")) for name, value in refs.items()])
 
     def log(self, body):
         """One page. The tips are fixed by the page, so new commits do not move the next pages."""
