@@ -453,7 +453,9 @@ class Usages(unittest.TestCase):
     def test_english_notes_keep_the_original_search_keys(self):
         rows = self.find(limit=1000, **TARGETS["common"])["results"]
         with language.using("en"):
-            translated = self.find(limit=1000, **TARGETS["common"])["results"]
+            report = self.find(limit=1000, **TARGETS["common"])
+        self.assertTrue(report["excluded"].startswith("Search excludes"))
+        translated = report["results"]
         keys = ("path", "group", "kind", "line", "text")
         self.assertEqual([[row[k] for k in keys] for row in translated],
                          [[row[k] for k in keys] for row in rows])

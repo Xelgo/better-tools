@@ -1711,6 +1711,7 @@
   "Подтвердите объединение": "Confirm merge",
   "Подчинение регистратору": "Subordinate to recorder",
   "Позиция кнопки изменилась": "Button position changed",
+  "Поиск не учитывает несохранённые правки, защищённые модули без текста, обычные формы (Form.bin) и имена, собранные из частей.": "Search excludes unsaved edits, protected modules without text, ordinary forms (Form.bin) and names assembled from parts.",
   "Поиск остановлен.": "Search stopped.",
   "Поиск относится к другому проекту.": "This search belongs to another project.",
   "Поиск при вводе по строке": "Search method for input by string",
