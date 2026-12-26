@@ -349,7 +349,7 @@ function paintOutline(t, focus = false) {
     let extra = "";
     for (const [group, nodes] of groups.get(n.id) || []) {
       const content = nodes
-        .map((c) => item(c, level + 1, (match && n !== root) || normalized(group).includes(q)))
+        .map((c) => item(c, level + 1, (match && n !== root) || normalized(group).includes(q) || normalized(tr(group)).includes(q)))
         .join("");
       if (!content) continue;
       const id = n.id + ":" + group;

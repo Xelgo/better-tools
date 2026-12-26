@@ -5,15 +5,20 @@ from base64 import b64decode
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 import json
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import threading
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import test_language as ui
 import test_module_panel as browser
 from bsl_host import ElectronHost
+from bsl_service import LanguageServer
+import debug_agent
+from debug_http import DebugHTTP
+from debug_session import DebugSession
 from event_log import EventLog
 import git_history
 import git_ops
@@ -66,6 +71,19 @@ class ServerLanguage(unittest.TestCase):
             self.assertEqual(props[1]["choices"], {"true": "Yes"})
             self.assertEqual(props[2]["choices"], {"Russian": "Russian", "English": "English"})
         self.assertEqual(inspect_xml(raw), original)
+
+    def test_meanings_in_the_property_palette(self):
+        source = {"Enter": "Вход", "EnterOnInput": "Вход при вводе", "PostalCode": "Индекс",
+                  "Row": "Строка", "Send": "Отправить", "None": "Нет", "false": "Нет"}
+        props = [dict(key="Type", label="Вид", choices=source), dict(key="View", label="Вид"),
+                 dict(key="RowSelectionMode", label="Имя", value="Row", display="Строка", choices=source)]
+        with language.using("en"):
+            translate_properties([dict(kind="Form", props=props)])
+        self.assertEqual([p["label"] for p in props], ["Type", "View", "Name"])
+        self.assertEqual(props[0]["choices"], {"Enter": "Enter", "EnterOnInput": "Enter on input",
+                         "PostalCode": "Postal code", "Row": "Row", "Send": "Send", "None": "None", "false": "No"})
+        self.assertEqual(props[2]["display"], "Row")
+        self.assertEqual(source["Row"], "Строка")
 
     def test_role_labels_leave_object_addresses_intact(self):
         with TemporaryDirectory() as folder:
@@ -120,7 +138,9 @@ class ServerLanguage(unittest.TestCase):
             dump.support_path.parent.mkdir()
             dump.support_path.write_bytes(b"invalid")
             with language.using("en"):
-                self.assertTrue(dump.support.error.startswith("Read-only."))
+                cached = dump.support
+                self.assertTrue(cached.error.startswith("Read-only."))
+            self.assertIs(dump.support, cached)
             self.assertTrue(dump.support.error.startswith("Только чтение."))
 
     def test_queue_and_history(self):
@@ -160,6 +180,31 @@ class ServerLanguage(unittest.TestCase):
             finally:
                 resume.set()
                 log.close()
+
+    def test_analyzer_failure_seen_by_mcp(self):
+        with TemporaryDirectory() as folder, patch.dict(os.environ, ONEC_NO_LSP="1"):
+            service = LanguageServer(Dump(folder))
+            self.addCleanup(service.close)
+            with language.using("en"):
+                service._start()
+                self.assertNotIn("отключён", service.status()["reason"])
+            for action in ("status", "checkFile"):
+                self.assertEqual(service.assist(dict(action=action))["reason"], "Анализатор отключён переменной ONEC_NO_LSP.")
+
+    def test_debugger_failure_seen_by_mcp(self):
+        workspace = Mock(guard=threading.Lock(), points=[], agent_points={})
+        session = Mock(lock=threading.Lock(), targets={}, connected=set(), stops={}, listener_error="",
+                       monitor_error="", error="", cursor=None, restore_pending=True, application="Test")
+        http = DebugHTTP("//:1", "test")
+        http.connection = Mock()
+        http.connection.return_value.request.side_effect = OSError("external")
+        session.send_points.side_effect = lambda _: http.send("test")
+        with language.using("en"):
+            DebugSession.restore_points(session)
+            self.assertNotIn("Нет ответа", session.listener_error)
+        self.assertEqual(debug_agent.state(workspace, session)["error"], "Нет ответа сервера отладки 1С (test) · external")
+        session.listener_error = "External 1C message"
+        self.assertEqual(debug_agent.state(workspace, session)["error"], "External 1C message")
 
     def test_analyzer_language_on_start(self):
         host = ElectronHost()

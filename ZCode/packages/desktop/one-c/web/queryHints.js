@@ -102,7 +102,7 @@ window.createQueryHints = (ctx, ui, fetchTable) => {
     popup.style.top = Math.max(8, above ? y - popup.offsetHeight - 6 : below) + "px";
     return line >= rect.top && line < rect.bottom && x >= rect.left && x <= rect.right;
   }
-  function render(request, error, category = tr("Все")) {
+  function render(request, error, category = null) {
     const { node, result } = request;
     const list = el("div", "qhList");
     list.setAttribute("role", "listbox");
@@ -129,8 +129,8 @@ window.createQueryHints = (ctx, ui, fetchTable) => {
     const categories = new Set(result.groups.map((g) => g.category || tr("Данные")));
     if (categories.size > 1) {
       const filters = el("div", "qhFilters");
-      for (const name of [tr("Все"), ...categories]) {
-        const filter = button(name, () => render(request, null, name));
+      for (const name of [null, ...categories]) {
+        const filter = button(name ?? tr("Все"), () => render(request, null, name));
         filter.tabIndex = -1;
         filter.setAttribute("aria-pressed", String(name === category));
         filters.append(filter);
@@ -139,7 +139,7 @@ window.createQueryHints = (ctx, ui, fetchTable) => {
     }
     choices = [];
     for (const group of result.groups) {
-      if (category !== tr("Все") && (group.category || tr("Данные")) !== category) continue;
+      if (category !== null && (group.category || tr("Данные")) !== category) continue;
       const section = el("details");
       section.open = true;
       const heading = el("summary", "", group.title);

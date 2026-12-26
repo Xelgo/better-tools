@@ -114,18 +114,20 @@ class DebugHTTP:
             reply = client.getresponse()
             raw = reply.read(64 * 1024 * 1024 + 1)
             if len(raw) > 64 * 1024 * 1024:
-                raise ValueError(tr("Ответ отладчика превышает 64 МБ"))
+                raise ValueError(tr.shared("Ответ отладчика превышает 64 МБ"))
             if b"<!DOCTYPE" in raw:
-                raise ValueError(tr("Недопустимый XML отладчика"))
+                raise ValueError(tr.shared("Недопустимый XML отладчика"))
             root = ET.fromstring(raw) if raw.strip() else ET.Element("response")
             for element in root.iter():
                 element.tag = element.tag.rpartition("}")[2]
             if reply.status not in (200, 204) or root.tag != "response":
-                detail = root.findtext(".//descr", tr("Ошибка сервера отладки"))
-                raise ValueError(f"{command} · HTTP {reply.status} · {detail[:500]}")
+                detail = root.findtext(".//descr")
+                raise ValueError(tr.shared("{command} · HTTP {status} · {detail}", {
+                    "command": command, "status": reply.status,
+                    "detail": detail[:500] if detail is not None else tr.shared("Ошибка сервера отладки")}))
             return root
         except (HTTPException, OSError, ET.ParseError) as exc:
-            raise ValueError(tr("Нет ответа сервера отладки 1С ({command}) · {exc}", {'command': format(command), 'exc': format(exc)})) from exc
+            raise ValueError(tr.shared("Нет ответа сервера отладки 1С ({command}) · {exc}", {'command': format(command), 'exc': format(exc)})) from exc
         finally:
             client.close()
 
@@ -136,7 +138,7 @@ class DebugHTTP:
         add(add(node, "options"), "foregroundAbility", False)
         result = self.send("attachDebugUI", node).findtext("result")
         if result != "registered":
-            raise ValueError(tr("Сервер отладки отклонил подключение ({result}). Проверьте псевдоним и пароль.", {'result': format(result)}))
+            raise ValueError(tr.shared("Сервер отладки отклонил подключение ({result}). Проверьте псевдоним и пароль.", {'result': format(result)}))
 
     def initial(self):
         node = self.request()

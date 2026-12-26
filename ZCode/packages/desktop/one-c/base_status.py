@@ -3,7 +3,7 @@
 The calculation compares source hashes with the confirmed snapshot of the base. It never starts 1C.
 """
 
-from language import localized, tr
+from language import current, error_text, render, tr
 import threading
 from hashlib import sha256
 from pathlib import Path
@@ -117,7 +117,7 @@ class BaseStatus:
         self.snapshots = {}
         self.structure = None
         self.descriptions = {}
-        self.worker = threading.Thread(target=in_workspace(localized(self.run)), name="base-status", daemon=True)
+        self.worker = threading.Thread(target=in_workspace(self.run), name="base-status", daemon=True)
         self.worker.start()
         self.changed()
 
@@ -144,10 +144,27 @@ class BaseStatus:
 
     def view(self):
         with self.wake:
-            return {"revision": self.revision, "bases": [
+            result = {"revision": self.revision, "bases": [
                 dict(self.results.get(a["id"]) or {"state": "unknown", "mode": update_mode(a["base"]), "groups": []},
                      applicationId=a["id"], calculating=a["id"] in self.calculating)
                 for a in self.workspace.state["apps"]]}
+
+        if current.get() == "en":
+            for base in result["bases"]:
+                base["groups"] = [self.translated(group) for group in base["groups"]]
+        return result
+
+    @staticmethod
+    def translated(group):
+        result = group.copy()
+        for name in ("reasons", "unjudged"):
+            if name in group:
+                result[name] = [dict(object=render(row["object"]), text=render(row["text"])) for row in group[name]]
+        if "kinds" in group:
+            result["kinds"] = [dict(row, title=tr(row["title"])) for row in group["kinds"]]
+        if "details" in group:
+            result["details"] = render(group["details"])
+        return result
 
     def changes(self, key, project, version, kind, owner, offset, limit):
         """One page of the diagram. Pages of different calculations are never mixed."""
@@ -379,7 +396,7 @@ class BaseStatus:
                 result.update(changes=changes, version=changes.version, kinds=changes.kinds)
         except Exception as error:
             # Любая ошибка чтения оставляет состояние неизвестным. Поток нужен остальным базам.
-            return dict(group, problem="failed", details=str(error))
+            return dict(group, problem="failed", details=error_text(error))
         return dict(group, state="changed" if objects else "none", files=sum(map(len, objects.values())),
                     counts=dict(count_changes(objects, saved.files, hashes), restructure=len(forecast.objects)),
                     baselineAt=saved.stamp[1] / 1e9, **result)

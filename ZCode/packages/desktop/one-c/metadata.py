@@ -1,5 +1,5 @@
 """Read a hierarchical Designer XML export. No writes into the configuration."""
-from language import current as ui_language, tr
+from language import error_text, render, tr
 from pathlib import Path
 import xml.etree.ElementTree as ET
 from collections import defaultdict
@@ -45,7 +45,7 @@ def _support_tail(raw, offset):
         token = _TOKEN.match(raw, offset)
         if (not token or token[2] != (b'}' if last else b',')
                 or not re.fullmatch(pattern, token[1])):
-            raise ValueError(tr('Повреждены параметры поддержки формата 6'))
+            raise ValueError(tr.shared('Повреждены параметры поддержки формата 6'))
         offset = token.end()
         return token[1]
 
@@ -65,7 +65,7 @@ def _support_tail(raw, offset):
         take(rb'[01]')
         take(rb'-?\d+', last=index == 3)
     if raw[offset:].strip():
-        raise ValueError(tr('Неизвестные данные после параметров поддержки'))
+        raise ValueError(tr.shared('Неизвестные данные после параметров поддержки'))
     return update_available, warning_mode
 
 
@@ -81,14 +81,13 @@ class Support:
         self.parent_id = self.version_id = ''
         self.new_warning_mode = None
         self.update_available = False
-        self.error = ''
-        self.error_language = ui_language.get()
+        self._error = ''
         self.version = self.vendor = self.name = ''
         if raw is None:
             return
         header = _HEADER.match(raw)
         if not header:
-            raise ValueError(tr('Ожидается одна поставка формата 6.'))
+            raise ValueError(tr.shared('Ожидается одна поставка формата 6.'))
         # File state and storage mode are independent. Changing the mode cannot create the supplier CF.
         self.file_state = 'Normal' if header[1] == b'0' else 'Distributive'
         self.parent_id = header[2].decode().lower()
@@ -99,17 +98,25 @@ class Support:
         for _ in range(int(header[6])):
             item = _RULE.match(raw, offset)
             if not item:
-                raise ValueError(tr('Не удалось прочитать правила поддержки'))
+                raise ValueError(tr.shared('Не удалось прочитать правила поддержки'))
             uid = item[3].decode().lower()
             if uid in self.rules:
-                raise ValueError(tr('Повторяющийся объект поставки'))
+                raise ValueError(tr.shared('Повторяющийся объект поставки'))
             if item[3].lower() != item[4].lower():
                 self.parent_ids[uid] = item[4].decode().lower()
             self.rules[uid] = (int(item[1]), int(item[2]), offset)
             offset = item.end()
         if not self.rules:
-            raise ValueError(tr('В поставке отсутствуют правила объектов'))
+            raise ValueError(tr.shared('В поставке отсутствуют правила объектов'))
         self.update_available, self.new_warning_mode = _support_tail(raw, offset)
+
+    @property
+    def error(self):
+        return render(self._error)
+
+    @error.setter
+    def error(self, value):
+        self._error = value
 
     @property
     def locked(self):
@@ -362,12 +369,12 @@ class Dump:
                 except FileNotFoundError:
                     stamp=()
                 if file.resolve()!=file or file.is_symlink():
-                    raise ValueError(tr('Недопустимая ссылка на файл поддержки'))
+                    raise ValueError(tr.shared('Недопустимая ссылка на файл поддержки'))
                 index=self.root/'ConfigDumpInfo.xml'
                 if stamp and index.is_file():
                     stat=index.stat()
                     stamp+=stat.st_mtime_ns,stat.st_size,stat.st_ino
-                if stamp==self._stamp and (not self._support.error or self._support.error_language == ui_language.get()):
+                if stamp==self._stamp:
                     return self._support
                 data=Support(file.read_bytes() if stamp else None)
                 if data.rules and index.resolve()==index:
@@ -376,7 +383,7 @@ class Dump:
                 return data
             except (OSError,ValueError,csv.Error) as exc:
                 data=Support()
-                data.error=tr("Только чтение. {str}", {'str': (str(exc))})
+                data.error=tr.shared("Только чтение. {str}", {'str': error_text(exc)})
                 self._support,self._stamp=data,stamp if isinstance(exc,(ValueError,csv.Error)) else None
                 return data
 

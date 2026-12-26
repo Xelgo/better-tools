@@ -21,7 +21,7 @@ window.supportEditor = (() => {
     2:tr("Изменения запрещены"), "-1":tr("По умолчанию не включается")};
   const label = mode => labels[mode] || "";
   const badge = mode => cubes[mode] || "";
-  const count = n => n.toLocaleString("ru");
+  const count = n => n.toLocaleString(document.documentElement.lang);
   const pageSize = 100;
   let delivery, target, rows, groups, shown, matching, page, saving, timer, history, pending;
   const dirty = () => dialog.open && (saving || !!pending?.size);

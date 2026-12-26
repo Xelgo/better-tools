@@ -1,6 +1,6 @@
 """One debugger per desktop workspace. Only the listener consumes server events."""
 
-from language import localized, tr
+from language import error_text, localized, tr
 from contextlib import ExitStack
 from subprocess import TimeoutExpired
 from threading import Condition, Event, RLock, Thread
@@ -155,7 +155,7 @@ class DebugSession:
                 self.send_points(self.point_groups)
             except ValueError as exc:
                 # Do not lose other events in this reply. Retry after the next successful ping.
-                self.listener_error = str(exc)
+                self.listener_error = error_text(exc)
 
     def run_to_cursor(self, uid, body):
         line, path = body.get("line"), body.get("path")
@@ -243,7 +243,7 @@ class DebugSession:
                     self.monitor_error = ""
             except ValueError as exc:
                 with self.lock:
-                    self.monitor_error = str(exc)
+                    self.monitor_error = error_text(exc)
                     self.cancel_cursor(interrupted=True)
 
     def listen(self):
@@ -263,7 +263,7 @@ class DebugSession:
             except (ValueError, OSError, AttributeError, KeyError, ArithmeticError) as exc:
                 if not self.done.is_set():
                     with self.lock:
-                        self.listener_error = str(exc)
+                        self.listener_error = error_text(exc)
                         self.cancel_cursor(interrupted=True)
                     self.done.wait(1)
 
@@ -337,7 +337,7 @@ class DebugSession:
                 if newly_stopped and self.on_stop and uid not in self.quiet:
                     self.on_stop()
         elif command in ("rteProcessing", "rteOnBPConditionProcessing"):
-            message = event.findtext(".//descr") or event.findtext(".//message", tr("Ошибка 1С"))
+            message = event.findtext(".//descr") or event.findtext(".//message", tr.shared("Ошибка 1С"))
             # 1C sends the stack and its error as two events of one reply, in any order.
             self.failures[uid] = message
             if uid in self.stops:
@@ -471,7 +471,7 @@ class DebugSession:
                     try:
                         self.discover()
                     except ValueError as exc:
-                        self.monitor_error = str(exc)
+                        self.monitor_error = error_text(exc)
             elif op == "target":
                 uid = body["target"]
                 if uid not in self.targets:
@@ -537,7 +537,7 @@ class DebugSession:
                     self.refresh_stops()
                 except ValueError as exc:
                     # The command succeeded. Keep unconfirmed stops until the next target poll.
-                    self.monitor_error = str(exc)
+                    self.monitor_error = error_text(exc)
                 # A target may not have picked up the command yet.
                 self.recheck_stops = bool(self.stops)
             elif op != "state":
@@ -590,7 +590,7 @@ class DebugSession:
                 try:
                     self.discover()
                 except ValueError as exc:
-                    self.monitor_error = str(exc)
+                    self.monitor_error = error_text(exc)
             self.terminate_client()
             self.close()
 

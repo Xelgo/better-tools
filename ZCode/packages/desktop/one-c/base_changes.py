@@ -1,6 +1,6 @@
 """Change tree for one project in one base. Built once per calculation and never changed after that."""
 
-from language import tr
+from language import render, tr
 from hashlib import sha256
 
 from metadata import EXTRAS, MODULES
@@ -48,13 +48,13 @@ def named(mark):
     """In the row of the whole object a reason of a recalculation needs its name."""
     verdict, text, place = mark
     match = RECALCULATION.fullmatch(place) if isinstance(place, str) else None
-    return (verdict, f"{tr(PARTS['Recalculations'])} {match[3]}: {text}", place) if match else mark
+    return (verdict, f"{tr(PARTS['Recalculations'])} {match[3]}: {render(text)}", place) if match else mark
 
 
 def marked(marks, limit=MAX_MARKS):
     """Reasons of a restructuring go first."""
     rows = sorted(marks, key=lambda mark: mark[0] != YES)
-    return dict(marks=[dict(restructure=verdict == YES, text=text) for verdict, text, _ in rows[:limit]],
+    return dict(marks=[dict(restructure=verdict == YES, text=render(text)) for verdict, text, _ in rows[:limit]],
                 marksTotal=len(rows))
 
 
@@ -91,9 +91,9 @@ class ChangeList:
         counts = dict(added=0, changed=0, deleted=0)
         for owner in owners:
             counts[self.change(owner)] += 1
-        root = tr("Расширение") if self.extension else tr("Конфигурация")
+        root = tr.mark("Расширение") if self.extension else tr.mark("Конфигурация")
         return dict(counts, kind=folder, type=KIND.get(folder, "Extension" if self.extension else "Configuration"),
-                    title=tr(LABELS[KIND[folder]]) if folder in KIND and KIND[folder] in LABELS else folder or root,
+                    title=LABELS.get(KIND.get(folder), folder or root),
                     restructure=sum(owner in restructured for owner in owners),
                     unjudged=sum(any(mark[0] == UNKNOWN for mark in self.marks.get(owner, ())) for owner in owners))
 
@@ -157,8 +157,9 @@ class ChangeList:
             title = (tr("Описание объекта") if owner != ROOT else
                      tr("Описание расширения") if self.extension else tr("Описание конфигурации"))
             rows.append((title, "changed", common, "xml", [owner]))
-        rows += [(title[:1].upper() + title[1:], change, marks, tag, [owner])
-                 for (title, change, tag), marks in elements.items()]
+        for (label, change, tag), marks in elements.items():
+            title = render(label)
+            rows.append((title[:1].upper() + title[1:], change, marks, tag, [owner]))
         for key, (title, paths, marks, tag) in files.items():
             # У формы и макета есть файл описания: без его появления или удаления изменилось только содержимое.
             changes = {self.change(path) for path in paths}

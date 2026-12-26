@@ -2,7 +2,7 @@
 window.gitBlame = (() => {
   let session, stamps = {};
   const draft = tr("Не зафиксировано");
-  const date = new Intl.DateTimeFormat("ru", { dateStyle: "short" });
+  const date = new Intl.DateTimeFormat(document.documentElement.lang, { dateStyle: "short" });
 
   function changed() {
     session?.dispose();

@@ -135,7 +135,7 @@ window.gitHistory = (() => {
     $("gitAuthors").innerHTML = [...new Set(commits.map((c) => c.author))].slice(0, 200)
       .map((name) => "<option>" + esc(name) + "</option>").join("");
     list.draw();
-    const count = commits.length.toLocaleString("ru");
+    const count = commits.length.toLocaleString(document.documentElement.lang);
     if (commits.length) note(more ? tr("Загружено {count}, при прокрутке загрузятся следующие", { count }) :
       info.shallow ? tr("Всего {count}. Копия неполная: более старых коммитов на этом компьютере нет", { count }) : tr("Всего {count}", { count }));
     else note(filtered() ? tr("По этому отбору ничего не найдено") : tr("Коммитов ещё нет"));
@@ -357,8 +357,8 @@ window.gitHistory = (() => {
     $("gitCommitInfo").innerHTML = (d.compare ? comparedSides() : commitProperties()) +
       '<div class="gitRow gitViews">' + (d.cut ? "" : '<button data-files="" aria-pressed="' + !byFiles +
         `">${esc(tr("Объекты"))}</button><button data-files="1" aria-pressed="` + byFiles + `">${esc(tr("Файлы"))}</button><small>` +
-        esc(d.total > d.files.length ? tr("Показаны первые {count} файлов из {total}", { count: d.files.length.toLocaleString("ru"), total: d.total.toLocaleString("ru") }) :
-          tr("Файлов: {count}", { count: d.total.toLocaleString("ru") })) + "</small>") + '<span class="fill"></span>' + (d.compare
+        esc(d.total > d.files.length ? tr("Показаны первые {count} файлов из {total}", { count: d.files.length.toLocaleString(document.documentElement.lang), total: d.total.toLocaleString(document.documentElement.lang) }) :
+          tr("Файлов: {count}", { count: d.total.toLocaleString(document.documentElement.lang) })) + "</small>") + '<span class="fill"></span>' + (d.compare
         ? action("data-swap", tr("Поменять стороны местами"), "arrow-left-right")
         : action("data-copy=hash", tr("Копировать хеш"), "hash") + action("data-copy=message", tr("Копировать сообщение"), "copy") +
           (d.cut ? "" : action("data-patch", tr("Весь патч"), "file-diff"))) + "</div>" +

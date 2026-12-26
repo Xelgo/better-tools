@@ -129,8 +129,8 @@ window.createMerge = ({ post, modal, field, select, note, val, progress, refresh
                 tr(
                   "Сравнение метаданных · {value} из {value2} файлов · {value3} %",
                   {
-                    value: (done.toLocaleString("ru")) + "",
-                    value2: (total.toLocaleString("ru")) + "", value3: (Math.floor((100 * done) / total)) + ""
+                    value: (done.toLocaleString(document.documentElement.lang)) + "",
+                    value2: (total.toLocaleString(document.documentElement.lang)) + "", value3: (Math.floor((100 * done) / total)) + ""
                   }
                 );
           } catch {
@@ -335,7 +335,7 @@ window.createMerge = ({ post, modal, field, select, note, val, progress, refresh
     const pages = Math.max(1, Math.ceil(visible.length / size));
     page = Math.min(page, pages - 1);
     $("mergeCount").textContent =
-      tr("{value} из {value2}", { value: (rows.length.toLocaleString("ru")) + "", value2: (current.rows.length.toLocaleString("ru")) + "" });
+      tr("{value} из {value2}", { value: (rows.length.toLocaleString(document.documentElement.lang)) + "", value2: (current.rows.length.toLocaleString(document.documentElement.lang)) + "" });
     $("mergeSelected").textContent = tr("Выбрано · {size}", { size: (selected.size) + "" });
     $("mergePage").textContent = page + 1 + " / " + pages;
     $("mergePrev").disabled = !page;

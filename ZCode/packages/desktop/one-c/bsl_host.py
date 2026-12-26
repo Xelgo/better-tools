@@ -1,5 +1,5 @@
 """The private desktop reader pipe and Electron-owned BSL analyzer channels."""
-from language import current, tr
+from language import Message, current, tr, using
 from base64 import b64decode, b64encode
 from io import BufferedReader, RawIOBase
 from itertools import count
@@ -33,6 +33,7 @@ class AnalyzerChannel:
     def __init__(self, host, key):
         self.host = host
         self.key = key
+        self.language = current.get()
         self.reason = ""
         self.stream = ChannelInput()
         self.stdout = BufferedReader(self.stream)
@@ -43,7 +44,7 @@ class AnalyzerChannel:
 
     def send(self, data):
         if self.closed:
-            raise RuntimeError(self.reason or tr("Канал BSL Analyzer закрыт"))
+            raise RuntimeError(self.reason or tr.shared("Канал BSL Analyzer закрыт"))
         for start in range(0, len(data), 49152):
             self.host.send(self.key, b"data " + b64encode(data[start:start + 49152]))
 
@@ -93,7 +94,8 @@ class ElectronHost:
             channel = self.channels.pop(key, None)
             if channel is None:
                 return
-            channel.reason = reason
+            with using(channel.language):
+                channel.reason = tr.shared(reason.key, reason.values) if isinstance(reason, Message) else reason
             channel.closed = True
             channel.stream.queue.put(None)
         if notify and not self.closed:
@@ -108,6 +110,11 @@ class ElectronHost:
                 key, op, *payload = line.rstrip().split(b" ", 2)
                 if op == b"close":
                     reason = b64decode(payload[0]).decode("utf-8", "replace") if payload else ""
+                    self.finish(key, reason=reason)
+                elif op == b"exit" and payload:
+                    name, code, signal = json.loads(b64decode(payload[0]))
+                    reason = (tr.shared("{name} · сигнал {signal}", dict(name=name, signal=signal)) if signal else
+                              tr.shared("{name} · код завершения {code}", dict(name=name, code=code)))
                     self.finish(key, reason=reason)
                 elif op == b"data" and payload:
                     with self.guard:

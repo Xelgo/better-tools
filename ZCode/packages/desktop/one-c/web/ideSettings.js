@@ -686,7 +686,7 @@ window.ideSettings = (() => {
         : `<p>${tr("По умолчанию запускается тонкий клиент с авторизацией из свойств приложения. Добавьте профиль, чтобы выбрать другой клиент или способ входа.")}</p>`);
     $("profileAdd").onclick = () => {
       let number = list.length + 1;
-      while (list.some((item) => item.name === tr("Профиль {number}", { number }))) number++;
+      while (list.some(item => item.name === "Профиль " + number || item.name === "Profile " + number)) number += 1;
       draft.selected = list.push({ name: tr("Профиль {number}", { number }), client: "thin", auth: "application",
         user: "", parameter: "", url: "", alias: "" }) - 1;
       profiles(host, draft);

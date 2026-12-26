@@ -992,6 +992,17 @@ def inspect_xml(raw: bytes) -> dict:
     return {"nodes": nodes}
 
 
+_CHOICE_MEANINGS = {
+    ("Enter", "Вход"): "edit", ("EnterOnInput", "Вход при вводе"): "edit",
+    ("PostalCode", "Индекс"): "postal", ("Row", "Строка"): "row", ("Send", "Отправить"): "send",
+    ("None", "Нет"): "none", ("Group", "Группа"): "form",
+}
+
+
+def _choice(key, label):
+    return tr(label, meaning=_CHOICE_MEANINGS.get((key, label)))
+
+
 def translate_properties(nodes):
     """Only the outgoing document. Checks, copying and sparse XML edits use the original projection."""
     if current.get() != "en":
@@ -1009,7 +1020,11 @@ def translate_properties(nodes):
             node["name"] = lookup(node["name"], node["name"])
         for prop in node["props"]:
             label = prop["label"]
-            if "language" in prop:
+            if label == "Вид" and prop["key"] == "View":
+                prop["label"] = tr("Вид", {}, "view")
+            elif label == "Группа":
+                prop["label"] = tr("Группа", {}, "form")
+            elif "language" in prop:
                 title, _, suffix = label.rpartition(" (")
                 prop["label"] = lookup(title, title) + " (" + suffix
             else:
@@ -1020,7 +1035,7 @@ def translate_properties(nodes):
                     source = prop["choices"]
                     ident = id(source)
                     if ident not in choices:
-                        choices[ident] = {k: lookup(v, v) for k, v in source.items()}
+                        choices[ident] = {k: _choice(k, v) for k, v in source.items()}
                     prop["choices"] = choices[ident]
                 continue
             key = prop["key"]
@@ -1040,7 +1055,7 @@ def translate_properties(nodes):
                     prop["display"] = ", ".join(tr(_STANDARD_NAMES[n]) if n in _STANDARD_NAMES else n
                                                 for n in (i["name"].split(".")[-1] for i in prop["items"]))
                 else:
-                    prop["display"] = lookup(value, value)
+                    prop["display"] = _choice(prop["value"], value) if "choices" in prop else lookup(value, value)
             if "choices" not in prop:
                 continue
             source = prop["choices"]
@@ -1053,7 +1068,7 @@ def translate_properties(nodes):
             elif key == "InputByString":
                 prop["choices"] = {k: ", ".join(map(tr, v.split(", "))) for k, v in source.items()}
             else:
-                prop["choices"] = {k: lookup(v, v) for k, v in source.items()}
+                prop["choices"] = {k: _choice(k, v) for k, v in source.items()}
 
 
 def _spans(raw, wanted, whole=False):

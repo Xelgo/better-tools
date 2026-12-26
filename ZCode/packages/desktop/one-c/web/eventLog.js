@@ -3,7 +3,7 @@ window.eventLog = (() => {
   const search = $("eventSearch"), level = $("eventLevel"), dialog = $("eventDialog");
   const labels = {info: tr.mark("Информация"), warning: tr.mark("Предупреждение"), error: tr.mark("Ошибка")};
   const icons = {info: "info", warning: "triangle-alert", error: "circle-x"};
-  const clock = new Intl.DateTimeFormat("ru-RU", {
+  const clock = new Intl.DateTimeFormat(document.documentElement.lang, {
     day: "2-digit", month: "2-digit", year: "numeric",
     hour: "2-digit", minute: "2-digit", second: "2-digit", fractionalSecondDigits: 3,
   });
@@ -206,7 +206,7 @@ window.eventLog = (() => {
     $("eventFiltered").hidden = !useFilters.checked;
     $("eventRetention").hidden = snapshot.length < limit;
     $("eventRetention").textContent = tr("Доступны последние {value} событий с {value2}",
-      { value: (limit.toLocaleString("ru-RU")) + "", value2: (timestamp(snapshot[0].time)) + "" });
+      { value: (limit.toLocaleString(document.documentElement.lang)) + "", value2: (timestamp(snapshot[0].time)) + "" });
     preset();
     dialog.showModal();
   };

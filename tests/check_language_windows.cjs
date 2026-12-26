@@ -16,7 +16,7 @@ function page(lang) {
     document, kindNames: {}, dataEditors: {}, $: () => ({}), matchMedia: () => ({ addEventListener() {} }),
   });
   context.window = context;
-  for (const file of ["theme", "oneCColors", "workspaceActions", "metadata", "formCommon", "queryModel", "querySyntax", "tabs"]) {
+  for (const file of ["theme", "oneCColors", "workspaceActions", "metadata", "formCommon", "queryModel", "querySyntax", "tabs", "scheduledJobs"]) {
     vm.runInContext(read(file + ".js"), context, { filename: file + ".js" });
   }
   return context;
@@ -24,7 +24,7 @@ function page(lang) {
 
 for (const lang of ["ru", "en"]) {
   const en = lang === "en";
-  const { tr, metadataTools, kindNames, workspaceActions, oneCColors, formHandler, querySyntax, tabCaption } = page(lang);
+  const { tr, metadataTools, kindNames, workspaceActions, oneCColors, formHandler, querySyntax, tabCaption, scheduledJobs } = page(lang);
   metadataTools.init({ kinds: { Catalog: "Справочник" } });
   assert.equal(metadataTools.title("Catalog"), en ? "Catalog" : "Справочник");
   assert.equal(kindNames.Catalog, "Справочник");
@@ -48,6 +48,16 @@ for (const lang of ["ru", "en"]) {
     en ? /Event unavailable for this form/ : /Событие недоступно для этой формы/);
   assert.equal(tr("с", {}, "from"), en ? "from" : "с");
   assert.equal(tr("с"), en ? "s" : "с");
+  const schedule = scheduledJobs.property({ doc: { schedule: { value: {
+    DaysRepeatPeriod: 1, WeekDays: [1], Months: [1, 3], DetailedDailySchedules: [],
+  } } } });
+  assert.equal(schedule.group, "Основные");
+  assert.equal(schedule.label, en ? "Schedule" : "Расписание");
+  assert.ok(schedule.value.includes(en ? "January, March" : "январь, март"));
+  assert.equal(tr("Поведение"), en ? "Behavior" : "Поведение");
+  assert.equal(oneCColors.resolve("StyleColors.BorderColor").label, en ? "Border color" : "Рамка");
+  const other = querySyntax.expressions().find(g => g.items.some(i => i.label === "СГРУППИРОВАНОПО"));
+  assert.equal(other.title, en ? "Other" : "Прочее");
   assert.equal(querySyntax.clauses.category, en ? "Query" : "Запрос");
   assert.equal(querySyntax.clauses.items[0].label, "ВЫБРАТЬ");
   assert.deepEqual([0, 1, 2, 11, 21].map(n => tr.n(n, "байт|байт|байт")),

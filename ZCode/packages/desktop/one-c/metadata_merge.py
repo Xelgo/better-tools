@@ -672,7 +672,7 @@ class Comparison:
                         groups[folder[0] + ".xml"].append(index)
                     elif is_xml:
                         groups[rel].append(index)
-                if rel == CONFIG and replace_identity and trail == ["Состав и порядок"]:
+                if rel == CONFIG and replace_identity and isinstance(pos, str) and pos == composition_position(_cfg):
                     before, after = (set(references(xml(raw)[0].find("ChildObjects"))) for raw in (left, right))
                     for member in before ^ after:
                         members[member].append(index)

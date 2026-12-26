@@ -9,6 +9,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ZCode/packages/desktop/one-c"))
+import language
 import project_writes
 from metadata_merge import Comparison, RULES
 from object_kinds import plural
@@ -135,6 +136,21 @@ class TransferFiles(unittest.TestCase):
                         with self.assertRaisesRegex(ValueError, "связанные"):
                             review.apply([row["id"] for row in review.rows if row["file"] != rel])
             self.assertEqual(self.content(local), before)
+
+    def test_reordered_extension_links_its_composition_in_both_languages(self):
+        a, b, added, removed = list(OBJECTS)[:4]
+        local = self.tree({a: {}, b: {}, removed: {}}, extension=True)
+        remote = self.tree({b: {}, a: {}, added: {}}, extension=True)
+        config = remote / "Configuration.xml"
+        config.write_bytes(config.read_bytes().replace(ROOT.encode(), VENDOR.encode()))
+        for lang, label in (("ru", "Состав и порядок"), ("en", "Content and order")):
+            with self.subTest(lang=lang), language.using(lang):
+                review = self.compare(local, remote, extension=True)
+                row = next(r for r in review.rows if r["path"][-1] == label)
+                self.assertEqual({review.rows[i]["file"] for i in row["linked"]},
+                                 {"Configuration.xml", base_of(added) + ".xml", base_of(removed) + ".xml"})
+                with self.assertRaises(ValueError):
+                    review.selection([row["id"]])
 
     def test_picture_changes_its_format(self):
         key = ("CommonPicture", "Logo")

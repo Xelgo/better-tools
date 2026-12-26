@@ -1,6 +1,6 @@
 window.createDebugMeasures = ({ body, request, navigate, label, serverTypes, empty, table, cell, fail }) => {
   const api = (action, fields) => request({ op: "measures", action, ...fields });
-  const date = new Intl.DateTimeFormat("ru", { dateStyle: "short", timeStyle: "medium" });
+  const date = new Intl.DateTimeFormat(document.documentElement.lang, { dateStyle: "short", timeStyle: "medium" });
   const collator = new Intl.Collator("ru", { sensitivity: "base" });
   const selected = new Set();
   let items = [], anchor, cursor, ticket = 0, revision = 0, live, scroll = 0;

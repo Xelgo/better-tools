@@ -346,7 +346,7 @@ function formDataRows(t, groups, focus) {
     const subs = fromOwner ? [...(n.kind === "TabularSection" ? standard(n.owner) : []), ...formObjectFields(n, true)] : [...(groups.get(n.id)?.get("Колонки")||[])];
     if (fromOwner) {
       const props = [["Name", tr("Имя"), name], ["Title", tr("Заголовок"), title], ["Type", tr("Тип"), type]]
-        .map(([key,label,value]) => ({ id: id+"@"+key, key, label, value, kind:"readonly", group:tr("Основные") }));
+        .map(([key,label,value]) => ({ id: id+"@"+key, key, label, value, kind:"readonly", group:tr.mark("Основные") }));
       members.set(id, { id, parent:root.extensionOrigin === "source" ? root.parent : root.id,
         field:n, kind:n.kind, name, path, props, support:0, extensionOrigin:n.extensionOrigin });
     } else {
@@ -365,16 +365,21 @@ function formDataRows(t, groups, focus) {
     if (!inner && q && !normalized([name,type,title].join(" ")).includes(q)) return "";
     const arrow = (t.changedFormOnly ? inner : subs.length) ? '<button class="twist" data-expand="'+esc(path)+'" aria-expanded="'+open+'" title="'+(open?tr("Свернуть"):tr("Развернуть"))+'">'+icon(open?"chevron-down":"chevron-right")+'</button>' : '<i></i>';
     const used = get("UseAlways")==="true" || t.doc.layout.always?.includes(path);
-    const text = (cmd ? type : tr(type)).replace(/ \([0-9, ]+\)| \(неограниченная\)/g,"");
+    const short = type.replace(/ \([0-9, ]+\)| \(неограниченная\)/g, "");
+    const translateType = part => tr(part);
+    const english = !cmd && document.documentElement.lang === "en";
+    const text = english ? short.split(", ").map(translateType).join(", ") : short;
+    const tooltip = english ? type.replace(/(^|, )([^,(]+?)(?= \(|, |$)/g, (_, sep, part) => sep + tr(part))
+      .replaceAll(" (неограниченная)", " (" + tr("неограниченная") + ")") : type;
     const drag = attr && t.support && ((fromOwner && !borrowedForm(t)) || Object.hasOwn(t.doc.formPaths || {},path))
       ? ' draggable="true" data-form-path="'+esc(path)+'"' : attr ? ' data-unavailable="'+esc(path)+'"' : '';
     const hint = [title || name, formOrigin(n)].filter(Boolean).join(" · ");
     return '<div'+drag+' class="dataRow '+(inherited ? "inheritedField " : "")+(selected.has(id)?"picked ":"")+(primary?"mainAttribute":"")+'" style="--level:'+depth+'">'+
       '<div>'+arrow+'<button data-field="'+esc(id)+'" title="'+esc(hint)+'">'+formNodeIcon(t,n)+'<span>'+esc(name)+'</span></button></div>'+
-      (attr?'<span class="usage">'+(used?"☑":/^(Строка|ФорматированнаяСтрока|Число)/.test(text)?"▫":"")+'</span>':"")+
+      (attr?'<span class="usage">'+(used?"☑":/^(Строка|ФорматированнаяСтрока|Число)/.test(type)?"▫":"")+'</span>':"")+
       (listed?savedCell(n,depth,path,root,type):"")+
       (cmd && type && !inherited ? '<button class="formActionLink" data-handler="'+esc(type)+`" title="${esc(tr("Открыть обработчик · {handler}", { handler: type }))}`+'"><span>'+esc(type)+'</span>'+icon("arrow-up-right")+'</button>' :
-      '<span title="'+esc(cmd ? type : tr(type))+'">'+esc(primary?"("+text+")":text)+'</span>')+'</div>'+(open ? inner : "");
+      '<span title="'+esc(tooltip)+'">'+esc(primary?"("+text+")":text)+'</span>')+'</div>'+(open ? inner : "");
   }
   host.classList.toggle("attributeList",attr);
   host.classList.toggle("withSaved",listed);

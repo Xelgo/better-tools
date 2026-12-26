@@ -75,11 +75,12 @@ export function createBslHost(
     const name = embedded ? "better-tools-bsl.node" : "BSL Analyzer";
     const onError = (error: Error) => ended(name + " · " + error.message);
     child.once("error", onError);
-    child.once("close", (code, signal) =>
-      ended(signal
-        ? tr("{name} · сигнал {signal}", { name, signal })
-        : tr("{name} · код завершения {code}", { name, code: String(code) })),
-    );
+    child.once("close", (code, signal) => {
+      if (children.get(id) !== child) return;
+      stop(id);
+      const status = Buffer.from(JSON.stringify([name, String(code), signal])).toString("base64");
+      if (!closed) output.write(id + " exit " + status + "\n");
+    });
     child.stdin.on("error", onError);
     child.stdout.on("error", onError);
     child.stdout.on("data", (chunk: Buffer) => {

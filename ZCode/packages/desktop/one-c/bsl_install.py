@@ -147,7 +147,7 @@ class AnalyzerInstall:
 
     def select(self):
         if os.environ.get("ONEC_NO_LSP"):
-            raise FileNotFoundError(tr("Анализатор отключён переменной ONEC_NO_LSP."))
+            raise FileNotFoundError(tr.shared("Анализатор отключён переменной ONEC_NO_LSP."))
         home = Path(os.getenv("LOCALAPPDATA") or Path.home())
         legacy = home / "BetterTools" / "bsl-analyzer" / ("v" + VERSION)
         module = legacy / "better-tools-bsl.node"
@@ -158,16 +158,16 @@ class AnalyzerInstall:
         if override:
             file = Path(override)
             if not file.is_file():
-                raise FileNotFoundError(tr("Файл из ONEC_BSL_ANALYZER не найден."))
+                raise FileNotFoundError(tr.shared("Файл из ONEC_BSL_ANALYZER не найден."))
             return "override", file.resolve()
         if not self.asset:
-            raise FileNotFoundError(tr("Нет готовой сборки для {platform} {machine}.", {'platform': format(sys.platform), 'machine': format(platform.machine())}))
+            raise FileNotFoundError(tr.shared("Нет готовой сборки для {platform} {machine}.", {'platform': format(sys.platform), 'machine': format(platform.machine())}))
         if self.installed():
             return "upstream", self.path
         old = legacy / "bsl-analyzer-app.exe"
         if old.is_file() and (not self.electron or sys.platform != "win32"):
             return "legacy", old.resolve()
-        raise FileNotFoundError(tr("BSL Analyzer не установлен. Доступны локальные подсказки."))
+        raise FileNotFoundError(tr.shared("BSL Analyzer не установлен. Доступны локальные подсказки."))
 
     def installed(self):
         if not checked(self.path).exists():

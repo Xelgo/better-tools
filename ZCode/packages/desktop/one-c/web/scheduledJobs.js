@@ -140,7 +140,7 @@ window.scheduledJobs = (() => {
       s.DaysRepeatPeriod === 1 ? tr("ежедневно") : tr("каждые {DaysRepeatPeriod} дн.", { DaysRepeatPeriod: (s.DaysRepeatPeriod) + "" }));
     if (s.WeekDays.length !== 7) calendar.push(s.WeekDays.map(n => week[n - 1]).join(", ") || tr("дни недели не выбраны"));
     if (s.WeeksPeriod > 1) calendar.push(tr("каждые {WeeksPeriod} нед.", { WeeksPeriod: (s.WeeksPeriod) + "" }));
-    if (s.Months.length !== 12) calendar.push(s.Months.map(n => months[n - 1].toLowerCase()).join(", ") || tr("месяцы не выбраны"));
+    if (s.Months.length !== 12) calendar.push(s.Months.map(n => document.documentElement.lang === "en" ? months[n - 1] : months[n - 1].toLowerCase()).join(", ") || tr("месяцы не выбраны"));
     for (const [n, title] of [[s.DayInMonth, tr("день месяца")], [s.WeekDayInMonth, tr("день недели в месяце")]]) {
       if (n) calendar.push(n < 0 ? tr("{day}-й {title} с конца", { day: -n, title }) : tr("{day}-й {title}", { day: n, title }));
     }
@@ -148,7 +148,7 @@ window.scheduledJobs = (() => {
   }
 
   function property(t) {
-    return {id: "jobScheduleField", key: "Schedule", group: tr("Основные"), label: tr("Расписание"),
+    return {id: "jobScheduleField", key: "Schedule", group: tr.mark("Основные"), label: tr("Расписание"),
       kind: "schedule", value: t.doc.schedule.error || summary(current(t))};
   }
 

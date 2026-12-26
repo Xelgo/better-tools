@@ -4,7 +4,7 @@ A snapshot holds only file hashes. The previous description of an object comes f
 and filled in the background while the files still match a snapshot.
 """
 
-from language import tr
+from language import error_text, tr, using
 import json
 import re
 import sqlite3
@@ -56,7 +56,7 @@ def described(path):
 def content(node, depth=0):
     """Text of a property, or a list of its text and tagged parts."""
     if depth > MAX_DEPTH:
-        raise ValueError(tr("Слишком большая вложенность"))
+        raise ValueError(tr.shared("Слишком большая вложенность"))
     value = (node.text or "").strip()
     if node.tag in ("Type", "TypeSet"):
         # Префикс пространства имён платформа выбирает заново при каждой выгрузке.
@@ -97,7 +97,7 @@ def describe(raw):
     """Everything in the description that is not known to be harmless."""
     root = xml(raw)
     if root.tag != "MetaDataObject" or len(root) != 1:
-        raise ValueError(tr("Не описание объекта метаданных"))
+        raise ValueError(tr.shared("Не описание объекта метаданных"))
     elements = {}
 
     def visit(node, owner):
@@ -167,27 +167,30 @@ def differences(kind, old, new, extension=False, names=None):
                 if (a if key in a else b)[key] == default(key, tag, owner, in_section):
                     continue
                 verdict = UNKNOWN
-            phrase = tr(PHRASES[key]) if key in PHRASES else tr("изменено свойство \"{value}\"", {'value': tr(PROPERTY_LABELS.get(key) or _LABELS.get(key, key))})
-            yield verdict, phrase + suffix, place
+            phrase = tr.shared(PHRASES[key]) if key in PHRASES else tr.shared("изменено свойство \"{value}\"", {'value': tr.shared(PROPERTY_LABELS.get(key) or _LABELS.get(key, key))})
+            yield verdict, joined(phrase, suffix) if suffix else phrase, place
+
+    def joined(left, right):
+        return tr.shared("{left} {right}", {"left": left, "right": right})
 
     def title(node, nodes, case):
-        name = tr(element_rule(kind, node["tag"])[case]) + " " + node["properties"].get("Name", "")
+        name = joined(tr.shared(element_rule(kind, node["tag"])[case]), node["properties"].get("Name", ""))
         owner = nodes.get(node["owner"])
-        return name + (" " + title(owner, nodes, 3) if owner else "")
+        return joined(name, title(owner, nodes, 3)) if owner else name
 
     if old and new:
         if not incomplete:
             yield from compare(old["properties"], new["properties"])
     elif (old or new)["properties"].get("Type"):
-        yield property_rule(kind, "Type"), tr(PHRASES["Type"]), None
+        yield property_rule(kind, "Type"), tr.shared(PHRASES["Type"]), None
     for uid in [*after, *(key for key in before if key not in after)]:
         a, b = before.get(uid), after.get(uid)
         if a and b:
             place = title(b, after, 2), "changed", b["tag"]
-            yield from compare(a["properties"], b["properties"], " " + title(b, after, 3), place,
+            yield from compare(a["properties"], b["properties"], title(b, after, 3), place,
                                b["tag"], kind, bool(b["owner"]))
             if a["owner"] != b["owner"]:
-                yield UNKNOWN, tr("перемещён {value}", {'value': place[0]}), place
+                yield UNKNOWN, tr.shared("перемещён {value}", {'value': place[0]}), place
             continue
         node, nodes, verb = (b, after, ADDED) if b else (a, before, DELETED)
         owner = nodes.get(node["owner"])
@@ -196,19 +199,19 @@ def differences(kind, old, new, extension=False, names=None):
         place = title(node, nodes, 2), "added" if b else "deleted", node["tag"]
         if borrowed(node):
             if node["properties"].get("Type"):
-                yield property_rule(kind, "Type"), tr(PHRASES["Type"]) + " " + title(node, nodes, 3), place
+                yield property_rule(kind, "Type"), joined(tr.shared(PHRASES["Type"]), title(node, nodes, 3)), place
             continue
         verdict, gender, *_ = element_rule(kind, node["tag"])
         if a and incomplete and extension:
             # Индекс не отличает собственный реквизит расширения от заимствованного.
             verdict = UNKNOWN
-        yield verdict, tr(verb[gender]) + " " + place[0], place
+        yield verdict, joined(tr.shared(verb[gender]), place[0]), place
     if old and new and not incomplete:
         for tag, phrase in ORDERED.items():
             rows = [[uid for uid, node in side.items() if node["tag"] == tag and uid in other]
                     for side, other in ((before, after), (after, before))]
             if rows[0] != rows[1]:
-                yield YES, tr(phrase), None
+                yield YES, tr.shared(phrase), None
 
 
 class StructureCache:
@@ -240,7 +243,7 @@ class StructureCache:
                 db.execute(f"PRAGMA user_version={VERSION}")
             # Обрезанный файл SQLite местами читает без ошибки и возвращает пустые значения.
             if db.execute("PRAGMA quick_check(1)").fetchone()[0] != "ok":
-                raise sqlite3.DatabaseError(tr("Кеш описаний повреждён"))
+                raise sqlite3.DatabaseError(tr.shared("Кеш описаний повреждён"))
             self.known = {row[0].hex() for row in db.execute("SELECT hash FROM structure")}
         except BaseException:
             db.close()
@@ -313,19 +316,19 @@ class StructureCache:
             with open_shared(root / path) as stream:
                 raw = stream.read(MAX_SIZE + 1)
         except OSError:
-            raise ValueError(tr("не удалось прочитать файл описания")) from None
+            raise ValueError(tr.shared("не удалось прочитать файл описания")) from None
         if len(raw) > MAX_SIZE:
             self.known.add(digest)
-            raise ValueError(tr("файл описания больше 8 МБ"))
+            raise ValueError(tr.shared("файл описания больше 8 МБ"))
         actual = sha256(raw).hexdigest()
         try:
             description = describe(raw)
         except (ValueError, LookupError, ET.ParseError, RecursionError):
             self.known.add(actual)
-            raise ValueError(tr("не удалось разобрать файл описания")) from None
+            raise ValueError(tr.shared("не удалось разобрать файл описания")) from None
         self.put(actual, description)
         if actual != digest:
-            raise ValueError(tr("файл описания изменился во время расчёта"))
+            raise ValueError(tr.shared("файл описания изменился во время расчёта"))
         return description
 
 
@@ -342,6 +345,7 @@ class Forecast:
         self.names = {}
         self.renames = {}
 
+    @using("ru")  # The change list and its version are shared by all windows.
     def result(self, objects):
         """Judge the changed files grouped by their top-level description."""
         self.saved.recall([path for paths in objects.values() for path in paths if described(path)
@@ -384,7 +388,7 @@ class Forecast:
         if found := self.cache.get(self.current[path]):
             return found
         if self.read >= MAX_OBJECTS:
-            raise ValueError(tr("слишком много изменённых описаний"))
+            raise ValueError(tr.shared("слишком много изменённых описаний"))
         self.read += 1
         if not self.read % 100:
             self.cache.commit()
@@ -422,9 +426,9 @@ class Forecast:
         folder, _, name = owner.partition("/")
         kind = "Configuration" if not name else KIND.get(folder)
         name = name.removesuffix(".xml")
-        title = f"{TITLES[kind]} {name}" if name and kind else owner
+        title = tr.shared("{kind} {name}", {"kind": tr.shared(TITLES[kind]), "name": name}) if name and kind else owner
         if not name:
-            title = tr("Свойства расширения") if self.extension else tr("Свойства конфигурации")
+            title = tr.shared("Свойства расширения") if self.extension else tr.shared("Свойства конфигурации")
         if kind and object_rule(kind) == NO and not described(owner):
             return
         if owner in files:
@@ -441,17 +445,17 @@ class Forecast:
         for path, (match, nested) in parts.items():
             if path in nested:
                 before = previous.removesuffix(".xml") + path[len(owner.removesuffix(".xml")):]
-                self.description(owner, tr("Перерасчёт {value} регистра расчёта {value2}", {'value': format(match[3]), 'value2': format(match[2])}), "Recalculation", path, before)
+                self.description(owner, tr.shared("Перерасчёт {value} регистра расчёта {value2}", {'value': format(match[3]), 'value2': format(match[2])}), "Recalculation", path, before)
 
     def file(self, owner, title, path):
         for pattern, verdict, text in FILE_RULES:
             if pattern.fullmatch(path):
-                text = tr(text)
+                text = tr.shared(text)
                 if verdict == YES and self.names and path in self.current and self.mentions_renamed(path):
-                    verdict, text = UNKNOWN, tr("{text}, возможно, только из-за переименования", {'text': text})
+                    verdict, text = UNKNOWN, tr.shared("{text}, возможно, только из-за переименования", {'text': text})
                 self.add(owner, title, verdict, text, path)
                 return
-        self.add(owner, title, UNKNOWN, tr("изменён файл {value}", {'value': (path.rpartition("/")[2])}), path)
+        self.add(owner, title, UNKNOWN, tr.shared("изменён файл {value}", {'value': (path.rpartition("/")[2])}), path)
 
     def mentions_renamed(self, path):
         """The previous file is not kept, so a new name in the current one may be the whole difference."""
@@ -468,12 +472,12 @@ class Forecast:
         place = None if path == owner else path
         before, after = previous in self.saved.files, path in self.current
         if before != after and not self.extension:
-            self.add(owner, title, object_rule(kind), tr("новый объект") if after else tr("объект удалён"), place)
+            self.add(owner, title, object_rule(kind), tr.shared("новый объект") if after else tr.shared("объект удалён"), place)
             return
         try:
             new = self.new(path) if after else None
         except ValueError as error:
-            self.add(owner, title, UNKNOWN, str(error), place)
+            self.add(owner, title, UNKNOWN, error_text(error), place)
             return
         old = self.old(previous) if before else None
         if before and (not old or not new and old.get("outline")):
@@ -489,7 +493,7 @@ class Forecast:
             elif not any(row[0] == YES for row in rows):
                 self.unknown_before(owner, title, place)
         else:
-            self.add(owner, title, object_rule(kind), tr("новый объект") if after else tr("объект удалён"), place)
+            self.add(owner, title, object_rule(kind), tr.shared("новый объект") if after else tr.shared("объект удалён"), place)
 
     def replaced(self, owner, title, kind, old, new, place):
         """Another object took the name. True if its parts need no comparison."""
@@ -497,12 +501,12 @@ class Forecast:
         if old["uuid"] == new["uuid"] != "" or borrowed(new) and (borrowed(old) or old.get("outline")):
             return False
         if not old["uuid"] or not new["uuid"]:
-            self.add(owner, title, UNKNOWN, tr("не удалось сравнить UUID объекта"), place)
+            self.add(owner, title, UNKNOWN, tr.shared("не удалось сравнить UUID объекта"), place)
             return False
         verdict = YES if object_rule(kind) == YES else UNKNOWN
-        self.add(owner, title, verdict, tr("объект заменён другим с тем же именем"), place)
+        self.add(owner, title, verdict, tr.shared("объект заменён другим с тем же именем"), place)
         return verdict == YES
 
     def unknown_before(self, owner, title, place):
         self.unlearned = True
-        self.add(owner, title, UNKNOWN, tr("прежнее описание неизвестно"), place)
+        self.add(owner, title, UNKNOWN, tr.shared("прежнее описание неизвестно"), place)

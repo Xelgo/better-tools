@@ -190,7 +190,7 @@ window.queryCheck = (() => {
       const result = attempt(source), { error } = result;
       if (error) error.message = error.message.replace(/в строке (\d+), колонке (\d+)/, (_, line, column) => {
         const before = text.slice(0, start).split(/\r\n|\r|\n/);
-        return tr("в строке {value}, колонке {value2}", { value: (before.length - 1 + +line) + "", value2: (line === "1" ? before.at(-1).length + +column : column) + "" });
+        return `в строке ${before.length - 1 + +line}, колонке ${line === "1" ? before.at(-1).length + +column : column}`;
       });
       const template = result.refused || (error && unsure(tokens, error.at));
       return { start, text: source, tokens, ...(template ? { template: true } : result) };

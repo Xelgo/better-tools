@@ -1,5 +1,5 @@
 """One LSP client per project, over Electron channels or standalone stdio."""
-from language import localized, tr
+from language import error_text, localized, render, tr
 from concurrent.futures import Future
 from hashlib import sha256
 from pathlib import Path
@@ -279,7 +279,7 @@ class LanguageServer:
                     self.activity.log.step(tr("Проверка файла анализатора"))
                 threading.Thread(target=in_workspace(localized(self._start)), daemon=True).start()
             return dict(state=self.state, version=self.version, diagnostics=self.diagnostics,
-                        reason=self.reason, provider=self.provider, release=VERSION,
+                        reason=render(self.reason), provider=self.provider, release=VERSION,
                         asset=self.install.asset.name if self.install.available() and self.provider != "module" else "")
 
     def _fail(self, reason, state="failed"):
@@ -348,10 +348,10 @@ class LanguageServer:
     def _analysis_root(self):
         folder = self.dump.source_root
         if not folder.is_dir() or folder.resolve() != folder:
-            raise ValueError(tr("Недоступна папка модулей"))
+            raise ValueError(tr.shared("Недоступна папка модулей"))
         base = self.base_dump.source_root if self.base_dump is not None else folder
         if self.base_dump is not None and (not base.is_dir() or base.resolve() != base):
-            raise ValueError(tr("Недоступна основная конфигурация"))
+            raise ValueError(tr.shared("Недоступна основная конфигурация"))
 
         # 直接打开配置时，创建扩展的临时数据库也在源码目录下。Rust 的文件监听器
         # 会被这些事件阻塞，即使状态仍为 ready 也无法响应补全请求。
@@ -421,10 +421,10 @@ class LanguageServer:
                 source = tomllib.loads(config.read_text("utf-8-sig")).get("source", {})
                 entries = source.get("exclude", [])
                 if not isinstance(entries, list):
-                    raise ValueError(tr("Ожидается список путей в source.exclude"))
+                    raise ValueError(tr.shared("Ожидается список путей в source.exclude"))
                 for entry in entries:
                     if not isinstance(entry, str) or not entry.strip() or Path(entry).anchor:
-                        raise ValueError(tr("Неверный путь в source.exclude"))
+                        raise ValueError(tr.shared("Неверный путь в source.exclude"))
                     excluded.append(folder / entry)
             # exclude 只接受相对配置文件的目录。服务目录和临时配置始终在工作区的同一卷上。
             paths = [Path(os.path.relpath(path, root)).as_posix() for path in excluded]
@@ -439,7 +439,7 @@ class LanguageServer:
             try:
                 self.provider, executable = self.install.select()
             except FileNotFoundError as exc:
-                self._fail(str(exc), "missing")
+                self._fail(error_text(exc), "missing")
                 return
             with self.lifecycle:
                 if self.closed:
@@ -478,15 +478,15 @@ class LanguageServer:
                 if self.activity and self.state == "starting":
                     self.activity.log.step(tr("Индексация модулей и метаданных"))
             if not self.loaded.wait(300):
-                raise RuntimeError(tr('Истекло время загрузки проекта BSL Analyzer.'))
+                raise RuntimeError(tr.shared('Истекло время загрузки проекта BSL Analyzer.'))
             with self.lifecycle:
                 if not self.closed and self.state == 'starting':
                     self.state = 'ready'
                     if self.activity:
                         self.activity.finish("done", tr("BSL Analyzer {version} готов", {'version': self.version}))
         except (OSError, ValueError, RuntimeError, AttributeError) as exc:
-            reason = str(exc) or tr("Истекло время ожидания ответа BSL Analyzer.")
-            self._fail(tr("Не удалось запустить BSL Analyzer. {reason}", {'reason': format(reason)}))
+            reason = error_text(exc) or tr.shared("Истекло время ожидания ответа BSL Analyzer.")
+            self._fail(tr.shared("Не удалось запустить BSL Analyzer. {reason}", {'reason': reason}))
             self.close()
 
     def close(self):
@@ -587,14 +587,14 @@ class LanguageServer:
                     else:
                         future.set_result(msg.get('result'))
         except (ValueError, OSError, RuntimeError) as exc:
-            reason = str(exc)
+            reason = error_text(exc)
         finally:
             replies.put(None)
             if not self.closed:
                 reason = reason or getattr(self.process, "reason", "")
                 code = self.process.poll()
-                self._fail(reason or (tr("BSL Analyzer завершился с кодом {code}.", {'code': format(code)}) if code is not None
-                                      else tr("BSL Analyzer закрыл канал связи.")))
+                self._fail(reason or (tr.shared("BSL Analyzer завершился с кодом {code}.", {'code': format(code)}) if code is not None
+                                      else tr.shared("BSL Analyzer закрыл канал связи.")))
             self.loaded.set()
             for future in list(self.pending.values()) + list(self.reports.values()):
                 if not future.done():
@@ -709,7 +709,7 @@ class LanguageServer:
         if action == 'status':
             return self.status()
         if self.state != 'ready':
-            return dict(state=self.state, reason=self.reason)
+            return dict(state=self.state, reason=render(self.reason))
         if action in ('diagnostic', 'projectFiles', 'checkFile') and not self.diagnostics:
             return dict(state='unsupported')
         if action == 'projectFiles':

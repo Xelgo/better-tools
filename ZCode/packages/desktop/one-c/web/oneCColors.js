@@ -196,7 +196,8 @@ window.oneCColors = (() => {
   function index(rows) {
     const colors = new Map();
     for (const [name, label, hex, alias] of rows) {
-      const color = { label: window.tr ? tr(label) : label, hex };
+      const title = window.tr && (name === "BorderColor" ? tr("Рамка", {}, "color") : tr(label));
+      const color = { label: title || label, hex };
       for (const key of [name, label, alias, label + " (" + name + ")"])
         if (key) colors.set(normalize(key), color);
     }

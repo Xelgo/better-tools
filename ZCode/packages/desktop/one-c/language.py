@@ -77,11 +77,30 @@ def count(number, forms):
     return words[0 if n % 10 == 1 else 1 if 2 <= n % 10 <= 4 else 2]
 
 
+class Message(str):
+    """Keep the key and arguments of a shared message. Logs keep the text at creation."""
+    def __new__(cls, text, values=None):
+        value = super().__new__(cls, tr(text, values))
+        value.key, value.values = text, values
+        return value
+
+
+def render(value):
+    if not isinstance(value, Message):
+        return value
+    return tr(value.key, {k: render(v) for k, v in value.values.items()} if value.values else None)
+
+
+def error_text(exc):
+    return exc.args[0] if len(exc.args) == 1 and isinstance(exc.args[0], Message) else str(exc)
+
+
 def mark(text):
     """A key kept in Russian until the point of display."""
     return text
 
 
+tr.shared = Message
 tr.mark = mark
 tr.n = count
 

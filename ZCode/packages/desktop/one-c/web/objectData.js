@@ -205,7 +205,7 @@
     for (const title of titles) {
       const tables = title === "Табличные части";
       const items = rootGroups.get(title) || [];
-      const all = !q || normalized(title).includes(q);
+      const all = !q || normalized(title).includes(q) || normalized(tr(title)).includes(q);
       if (!all && !items.some(n=>match(n) || children(n).some(match))) continue;
       if (focus && standard(t.byId.get(t.ref)) === isStandard && items.some(n=>lineage.has(n.id))) {
         t.fieldOpen.set(prefix+title,true);

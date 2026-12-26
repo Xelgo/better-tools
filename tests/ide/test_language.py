@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -60,7 +61,7 @@ def reader_keys():
                 method = getattr(func, "id", "") if isinstance(func, ast.Name) else ""
                 if isinstance(func, ast.Attribute) and getattr(func.value, "id", "") == "tr":
                     method = func.attr
-                if method in ("tr", "mark", "n"):
+                if method in ("tr", "mark", "n", "shared"):
                     first = node.args[1 if method == "n" else 0]
                     if isinstance(first, ast.Constant) and isinstance(first.value, str):
                         yield language.translation_key(first.value, node.args[2].value if len(node.args) > 2 else None)
@@ -76,10 +77,24 @@ def reader_keys():
                     yield node.value
     for profile in json.loads((READER / "form_schema.json").read_text("utf8")).values():
         for values in [profile.get("labels", {}), *profile.get("enums", {}).values()]:
-            yield from values.values()
+            for value in values.values():
+                yield language.translation_key(value, "form" if value == "Группа" else None)
 
 
 class Dictionaries(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("node"), "Window checks need Node.js")
+    def test_window_scripts(self):
+        subprocess.run(["node", "tests/check_language_windows.cjs"], cwd=ROOT, check=True)
+
+    def test_shared_translations(self):
+        page, reader = language.dictionary("web"), language.dictionary("")
+        self.assertEqual({key: (page[key], reader[key]) for key in page.keys() & reader.keys()
+                          if page[key] != reader[key]}, {})
+        for group in ("Основные", "Оформление", "Формы", "Поведение", "Данные"):
+            self.assertIn(group, page)
+        self.assertEqual(reader["Определяемые типы"], "Type collections")
+        self.assertEqual(reader["Перечисления"], "Enumerations")
+
     def test_translator_name(self):
         for name in ("rights.js", "treeProperties.js"):
             with self.subTest(name=name):
@@ -233,6 +248,36 @@ class Workspace(browser.Browser):
             self.assertEqual(page.evaluate("() => [1,2,5,11,21].map(n => tr.n(n, 'модуль|модуля|модулей'))"),
                              ["модуль", "модуля", "модулей", "модулей", "модуль"])
 
+    def test_form_type_names_and_usage(self):
+        path = self.root / f"Documents/{browser.DOCUMENT}/Forms/{browser.FORM}/Ext/Form.xml"
+        fields = "".join(f'<Attribute name="Field{i}" id="{i}"><Type><v8:Type>xs:{kind}</v8:Type>{size}</Type></Attribute>'
+                         for i, (kind, size) in enumerate([("string", ""), ("decimal", ""),
+                             ("string", "<v8:StringQualifiers><v8:Length>10</v8:Length></v8:StringQualifiers>")], 2))
+        path.write_text(path.read_text("utf8").replace("</Attributes>", fields + "</Attributes>"), "utf8")
+        with self.window() as page:
+            self.open_form(page)
+            rows = page.locator("#formData .dataRow").filter(has_text=re.compile("Field[234]"))
+            expect(rows).to_have_count(3)
+            self.assertEqual(rows.evaluate_all("""rows => rows.map(row => [
+                row.querySelector(".usage").textContent, row.lastChild.textContent, row.lastChild.title])"""),
+                [["▫", "String", "String"], ["▫", "Number", "Number"], ["▫", "String", "String (10)"]])
+
+    def test_borrowed_event_labels_follow_the_call_table(self):
+        with self.window() as page:
+            labels = page.evaluate("""() => {
+                const info = {borrowed: true, methods: [], events: [{name: "ПриОткрытии", event: "Open"}], eventTargets: {}};
+                const t = {doc: {bindingInfo: info}};
+                function label(callType) {
+                    const signature = {event: "Open", bindings: [{handler: "Test", callType}]};
+                    const row = formPropertyGroups.row(t, {id: "0"}, {key: "Open", label: "Open", signature});
+                    return [row.querySelector(".callTypeMark")?.title, row.querySelector("select").getAttribute("aria-label")];
+                }
+                // A second code for the same call must use the same label in both pickers.
+                formHandler.calls.alias = formHandler.calls.after;
+                return [label("after"), label("alias"), formHandler.generated(info, {event: "Open"})];
+            }""")
+            self.assertEqual(labels, [["Call after", "Open · After"]] * 2 + ["ПриОткрытииПосле"])
+
     def test_context_and_early_call(self):
         with self.window() as page:
             script = (WEB / "theme.js").read_text("utf8")
@@ -326,6 +371,9 @@ class Workspace(browser.Browser):
             expect(page.locator("#wsLanguage")).to_have_value("en")
             page.click('[data-section="debug"]')
             expect(page.locator("#wsProfileName")).to_have_value(profile["name"])
+            page.fill("#wsProfileName", "Профиль 2")
+            page.click("#profileAdd")
+            expect(page.locator("#wsProfileName")).to_have_value("Profile 3")
             page.click('[data-section="interface"]')
             page.select_option("#wsLanguage", "system")
             page.click("#wsApply")

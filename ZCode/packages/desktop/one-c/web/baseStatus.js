@@ -13,7 +13,7 @@ window.createBaseStatus = ({ modal, projects }) => {
     agent: tr("через постоянное соединение с Конфигуратором IDE запускает его без динамического обновления"),
   };
   const kinds = { added: tr("Добавлено"), changed: tr("Изменено"), deleted: tr("Удалено") };
-  const time = new Intl.DateTimeFormat("ru-RU", { dateStyle: "short", timeStyle: "short" });
+  const time = new Intl.DateTimeFormat(document.documentElement.lang, { dateStyle: "short", timeStyle: "short" });
   const buttons = new Map();
   const diagram = window.createBaseChanges({ kinds, refresh: () => {
     retry();
@@ -41,7 +41,7 @@ window.createBaseStatus = ({ modal, projects }) => {
     if (base.state === "unknown") return unknownText(base);
     const unjudged = base.groups.reduce((sum, g) => sum + (g.unjudgedTotal || 0), 0);
     return tr(
-      "Ожидают изменения: {value}{value2}{value3}", { value: (total(base.counts).toLocaleString("ru")) + "", value2: (base.state === "restructure" ? tr(". Ожидается реструктуризация базы") : "") + "", value3: (unjudged ? tr(". Реструктуризацию оценить не удалось: {value}", { value: (unjudged.toLocaleString("ru")) + "" }) : "") + "" }
+      "Ожидают изменения: {value}{value2}{value3}", { value: (total(base.counts).toLocaleString(document.documentElement.lang)) + "", value2: (base.state === "restructure" ? tr(". Ожидается реструктуризация базы") : "") + "", value3: (unjudged ? tr(". Реструктуризацию оценить не удалось: {value}", { value: (unjudged.toLocaleString(document.documentElement.lang)) + "" }) : "") + "" }
     );
   }
   function badge(base) {

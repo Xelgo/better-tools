@@ -6,8 +6,8 @@ window.createBaseChanges = ({ kinds: words, refresh, retry, done }) => {
     unknown: tr("Список свойств и реквизитов может быть неполным."),
     skipped: tr("Для этого вида доступны только файлы и формы."),
   };
-  const time = new Intl.DateTimeFormat("ru-RU", { timeStyle: "medium" });
-  const number = (value) => value.toLocaleString("ru");
+  const time = new Intl.DateTimeFormat(document.documentElement.lang, { timeStyle: "medium" });
+  const number = (value) => value.toLocaleString(document.documentElement.lang);
 
   function make(tag, className, html = "") {
     const element = document.createElement(tag);

@@ -186,7 +186,7 @@ zh_TW`.split(/\s+/);
             input.focus();
           };
         }
-        const languages = key === "Л" && new Intl.DisplayNames("ru", { type: "language" });
+        const languages = key === "Л" && new Intl.DisplayNames(document.documentElement.lang, { type: "language" });
         for (const item of options) {
           const [value, name] = Array.isArray(item) ? item : [item, item];
           const caption = languages

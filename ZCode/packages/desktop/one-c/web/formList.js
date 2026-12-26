@@ -56,7 +56,7 @@ window.formList = (() => {
       if (!s.table) rows.push(["KeyField", tr("Поля ключа"), s.keys.join(", ") || tr("Не выбраны")]);
     }
     return rows.map(([key, label, value, removeAlways]) =>
-      ({ key, label, value, removeAlways, group: tr("Динамический список"), kind: "formDetail", list: true }));
+      ({ key, label, value, removeAlways, group: tr.mark("Динамический список"), kind: "formDetail", list: true }));
   }
   function open(t, node, focus) {
     const doc = t.doc, s = settings(t, node);

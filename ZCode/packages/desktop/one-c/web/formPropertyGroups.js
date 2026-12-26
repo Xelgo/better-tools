@@ -179,7 +179,6 @@ window.formPropertyGroups = (() => {
     div.classList.toggle("boundEvent", bound.some(b => b.handler));
     const list = document.createElement("div");
     list.className = "eventBindings";
-    const calls = {before:tr("Перед"), after:tr("После"), instead:tr("Вместо")};
     const count = event.args ? event.args.split(",").length : 0;
     const locked = node.support === 0 || t.support === 0;
     for (const [index, binding] of bound.entries()) {
@@ -187,7 +186,7 @@ window.formPropertyGroups = (() => {
       const box = document.createElement("div");
       box.className = "eventPicker eventBinding";
       box.dataset.callType = callType;
-      const call = calls[callType];
+      const call = callType && tr(formHandler.calls[callType]);
       if (call) {
         const mark = document.createElement("i");
         mark.className = "callTypeMark";

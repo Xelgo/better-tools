@@ -34,7 +34,7 @@ function rebuildMenu() {
       { type: "separator" }, { label: tr("Вырезать"), role: "cut" }, { label: tr("Копировать"), role: "copy" },
       { label: tr("Вставить"), role: "paste" }, { label: tr("Выделить всё"), role: "selectAll" },
     ] },
-    { label: tr("Вид"), submenu: [
+    { label: tr("Вид", {}, "view"), submenu: [
       { label: tr("Увеличить масштаб"), role: "zoomIn" }, { label: tr("Уменьшить масштаб"), role: "zoomOut" },
       // The role answers only to Ctrl+Shift+=, the hidden item adds the same key without Shift.
       { label: tr("Увеличить масштаб"), role: "zoomIn", accelerator: "CmdOrCtrl+=", visible: false },
@@ -43,7 +43,7 @@ function rebuildMenu() {
     oneCDebugMenu(),
     { label: tr("Окно"), submenu: [
       oneCPanelsMenu(), oneCToolbarMenu(), { type: "separator" },
-      { label: tr("Свернуть"), role: "minimize" }, { label: tr("Развернуть"), role: "zoom" },
+      { label: tr("Свернуть", {}, "window"), role: "minimize" }, { label: tr("Развернуть", {}, "window"), role: "zoom" },
     ] },
     { label: tr("Справка"), submenu: [{ label: tr("О программе"), role: "about" }] },
   ]));

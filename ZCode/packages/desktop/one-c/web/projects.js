@@ -148,7 +148,7 @@ window.projects = (() => {
     configuration = p.cfg;
     const external = p.project.kind === "external";
     $("createObject").disabled = $("subsystems").disabled = external;
-    $("total").textContent = external ? externalName(p) : tr("{value} объектов метаданных", { value: (configuration.count.toLocaleString("ru")) + "" });
+    $("total").textContent = external ? externalName(p) : tr("{value} объектов метаданных", { value: (configuration.count.toLocaleString(document.documentElement.lang)) + "" });
     document.title = product + " — " + p.project.label;
     metadataTools.init(p.schema);
     supportEditor.init(p.data);

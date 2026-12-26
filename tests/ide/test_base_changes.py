@@ -14,6 +14,7 @@ import test_base_status as status
 import test_restructure as forecast
 import app
 import base_changes
+import language
 import check_forms
 from base_changes import MAX_PAGE, PAGE, ChangeList
 from check_forms import descriptor as metadata, expect, sync_playwright
@@ -41,6 +42,28 @@ class RowsTest(unittest.TestCase):
         page = changes.page(kind, owner, 0, MAX_PAGE)
         self.assertEqual(page["total"], len(page["rows"]))
         return [(row["title"], row["change"], [mark["text"] for mark in row["marks"]]) for row in page["rows"]]
+
+    def test_one_forecast_for_two_languages(self):
+        original = metadata("Catalog", "Товары", member("Attribute", "Артикул", STRING % 10))
+        sides = {CATALOG: original}, {CATALOG: original.replace(">10<", ">20<")}
+        changes = self.list(*sides)
+        result = self.forecast(*sides)[0]
+        group = dict(reasons=result.reasons, kinds=changes.kinds)
+        reader = status.BaseStatus.__new__(status.BaseStatus)
+        reader.workspace = unittest.mock.Mock(state={"apps": [{"id": "app"}]})
+        reader.wake, reader.revision, reader.calculating = threading.Lock(), 1, set()
+        reader.results = {"app": {"groups": [group]}}
+        with language.using("en"):
+            self.assertEqual(self.list(*sides).version, changes.version)
+            summary = reader.view()["bases"][0]["groups"][0]
+            self.assertEqual(summary["kinds"][0]["title"], "Catalogs")
+            self.assertEqual(summary["reasons"][0]["object"], "Catalog Товары")
+            title, _, marks = self.rows(changes, owner=CATALOG)[0]
+            self.assertEqual(title, "Attribute Артикул")
+            self.assertEqual(marks, ["type changed attribute Артикул"])
+            self.assertEqual(summary["reasons"][0]["text"], marks[0])
+        self.assertEqual(self.rows(changes, owner=CATALOG)[0][2], ["изменён тип реквизита Артикул"])
+        self.assertEqual(group["kinds"][0]["title"], "Справочники")
 
     def test_parts_of_an_object(self):
         section = member("TabularSection", "Состав", children=member("Attribute", "Цена", STRING % 5))
