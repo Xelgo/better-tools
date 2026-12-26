@@ -9,7 +9,7 @@ import shutil
 import subprocess
 import threading
 from storage import (checked, is_service_path, local_dir, move_verified, prepare_private_dir,
-                     publish_base, temporary_directory, write_json)
+                     prepare_external_ignores, publish_base, temporary_directory, write_json)
 from uuid import uuid4
 from xml.sax.saxutils import escape
 
@@ -322,7 +322,7 @@ def create_external_folder(target, version, *, register=None):
         staging = Path(tmp)
         prepare_private_dir(local_dir(staging))
         write_json(staging / EXTERNAL_FOLDER_MARKER, dict(format=1, version=version))
-        (staging / ".gitignore").write_text("/bin/\n", encoding="ascii")
+        prepare_external_ignores(staging)
         publish_project_tree(staging, target, register=register)
 
 
