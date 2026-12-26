@@ -344,6 +344,20 @@ class Reader(unittest.TestCase):
             ["CommonModule", "FilterCriterion"],
         )
 
+    def test_fetch_leaves_writer_free_but_pull_needs_it(self):
+        calls = []
+
+        def run(root, args):
+            if args[0] in ("fetch", "pull"):
+                calls.append((args[0], self.server.writer.locked()))
+            return "origin\n" if args == ("remote",) else ""
+
+        body = dict(project="main", remote="origin", confirm=True)
+        with patch.object(app.git_workspace, "run", run):
+            self.api("git", dict(body, op="fetch"))
+            self.api("git", dict(body, op="pull", branch="main"))
+        self.assertEqual(calls, [("fetch", False), ("pull", True)])
+
     def test_module_save_and_conflict(self):
         key = name()
         self.api(
