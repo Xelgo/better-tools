@@ -1,5 +1,6 @@
 """Create new Designer projects or export an infobase without modifying it."""
 
+from language import localized, tr
 from concurrent.futures import Future
 from contextlib import ExitStack, contextmanager, suppress
 import os
@@ -35,10 +36,10 @@ EXTERNAL = {
 def destination(parent, name):
     if (not name or not name.isprintable() or name.rstrip(". ") != name
             or re.search(r'[<>:"/\\|?*]', name) or name.lower() == ".git"):
-        raise ValueError("Укажите допустимое имя папки проекта")
+        raise ValueError(tr("Укажите допустимое имя папки проекта"))
     target = directory(parent) / name
     if target.exists() or target.is_symlink():
-        raise ValueError("Папка уже существует. Выберите другое имя проекта или расположение.")
+        raise ValueError(tr("Папка уже существует. Выберите другое имя проекта или расположение."))
     return target
 
 
@@ -62,14 +63,14 @@ def run(args, cwd, log=None, on_return=None, *, base=None, timeout=None):
     try:
         result = reader_processes.run_batch(args, cwd=cwd, capture_output=True, timeout=timeout, client_base=base)
     except subprocess.TimeoutExpired:
-        raise ValueError(f"Превышено время ожидания платформы 1С ({timeout} с). Запрос остановлен.") from None
+        raise ValueError(tr("Превышено время ожидания платформы 1С ({timeout} с). Запрос остановлен.", {'timeout': format(timeout)})) from None
     if on_return:
         on_return(result.returncode)
     if result.returncode:
         details = log.read_text("utf-8-sig", errors="replace") if log and log.is_file() else standalone.command_output(result)
         details = client_auth.redact(base, details)
         check_windows_login(args, details)
-        raise PlatformFailure("Ошибка 1С. " + details[-1400:], details)
+        raise PlatformFailure(tr("Ошибка 1С. {value}", {'value': details[-1400:]}), details)
 
 
 def run_local_ibcmd(exe, tmp, *args):
@@ -88,17 +89,17 @@ def file_base_exists(target, *, require_empty=False, existing_only=False):
             elif existing_only:
                 result.set_result(False)
             elif any(target.iterdir()):
-                result.set_exception(ValueError("Папка не пуста. Выберите пустую папку для новой базы."))
+                result.set_exception(ValueError(tr("Папка не пуста. Выберите пустую папку для новой базы.")))
             else:
                 result.set_result(False)
         except OSError:
-            result.set_exception(ValueError("Папка недоступна. Выберите другую папку."))
+            result.set_exception(ValueError(tr("Папка недоступна. Выберите другую папку.")))
 
-    threading.Thread(target=probe, daemon=True).start()
+    threading.Thread(target=localized(probe), daemon=True).start()
     try:
         return result.result(timeout=3)
     except TimeoutError:
-        raise ValueError("Папка базы не отвечает. Проверьте подключение или выберите другую папку.") from None
+        raise ValueError(tr("Папка базы не отвечает. Проверьте подключение или выберите другую папку.")) from None
 
 
 def create_file_base(folder, base, activity):
@@ -107,16 +108,16 @@ def create_file_base(folder, base, activity):
     with temporary_directory(prefix="bt-create-") as tmp:
         db = Path(tmp) / "db"
         if base.get("useStandalone"):
-            activity.step("Создание пустой базы", "ibcmd infobase create")
+            activity.step(tr("Создание пустой базы"), "ibcmd infobase create")
             run_local_ibcmd(folder / program("ibcmd"), tmp, "infobase", "create")
         else:
-            activity.step("Создание пустой базы", "1cv8 CREATEINFOBASE")
+            activity.step(tr("Создание пустой базы"), "1cv8 CREATEINFOBASE")
             log = Path(tmp) / "designer.log"
             run([folder / program("1cv8"), "CREATEINFOBASE", *arguments(dict(kind="file", folder=db), create=True),
                  "/DisableStartupDialogs", "/DisableStartupMessages", "/Out", log], tmp, log, activity.returned)
         source = db / "1Cv8.1CD"
         if not source.is_file() or not source.stat().st_size:
-            raise ValueError("1С не создала файл базы 1Cv8.1CD")
+            raise ValueError(tr("1С не создала файл базы 1Cv8.1CD"))
         file_base_exists(target, require_empty=True)
         activity.control.check()
         publish_base(source, target / source.name)
@@ -171,7 +172,7 @@ def generation_id(folder, base, name, activity, label, *, timeout=None):
     if name:
         command += " --extension" if autonomous else " -Extension"
     if activity:
-        activity.step(label + " · Поколение", command)
+        activity.step(tr("{label} · Поколение", {'label': label}), command)
     callback = activity.returned if activity else None
     try:
         if autonomous:
@@ -204,11 +205,11 @@ def generation_id(folder, base, name, activity, label, *, timeout=None):
 @contextmanager
 def import_generation(folder, base, name, activity):
     # 导出期间数据库可能被其他会话更新，不能把旧文件与导出后的新代次配对。
-    label = name or "Основная конфигурация"
+    label = name or tr("Основная конфигурация")
     before = generation_id(folder, base, name, activity, label)
     yield before
     if before and generation_id(folder, base, name, activity, label + " · Сверка") != before:
-        raise ValueError(f"Во время выгрузки изменились данные в базе · {label}. Повторите импорт.")
+        raise ValueError(tr("Во время выгрузки изменились данные в базе · {label}. Повторите импорт.", {'label': format(label)}))
 
 
 def export_delta(folder, base, output, name, previous, callback):
@@ -239,7 +240,7 @@ def list_extensions(platform, base):
             # 顶层 extension list 不支持 --user，必须用 config 子命令才能按绑定的用户登录。
             return standalone.run(folder, base, "config", "extension", "list", timeout=EXTENSION_TIMEOUT)
         except subprocess.TimeoutExpired:
-            raise ValueError(f"1С не вернула список расширений за {EXTENSION_TIMEOUT} с. Запрос остановлен.") from None
+            raise ValueError(tr("1С не вернула список расширений за {EXTENSION_TIMEOUT} с. Запрос остановлен.", {'EXTENSION_TIMEOUT': format(EXTENSION_TIMEOUT)})) from None
     # Read extension names directly from Designer to avoid a separate connection per request.
     with temporary_directory(prefix="bt-ext-") as tmp:
         log = Path(tmp) / "designer.log"
@@ -249,7 +250,7 @@ def list_extensions(platform, base):
         try:
             lines = log.read_text("utf-8-sig").splitlines()
         except (FileNotFoundError, UnicodeError):
-            raise ValueError("Не удалось прочитать ответ 1С со списком расширений") from None
+            raise ValueError(tr("Не удалось прочитать ответ 1С со списком расширений")) from None
         return sorted(name for line in lines if (name := line.strip()))
 
 
@@ -315,9 +316,9 @@ def publish_project_tree(staging, target, *, register=None):
 
 def create_external_folder(target, version, *, register=None):
     if is_service_path(target):
-        raise ValueError("Выберите папку вне служебных каталогов IDE")
+        raise ValueError(tr("Выберите папку вне служебных каталогов IDE"))
     if external_bin(target) or any((p / EXTERNAL_FOLDER_MARKER).is_file() for p in target.parents):
-        raise ValueError("Выберите расположение вне другой папки внешних объектов")
+        raise ValueError(tr("Выберите расположение вне другой папки внешних объектов"))
     with temporary_directory(prefix="bt-external-folder-") as tmp:
         staging = Path(tmp)
         prepare_private_dir(local_dir(staging))
@@ -329,14 +330,14 @@ def create_external_folder(target, version, *, register=None):
 def external_destination(root, name):
     target = root / external_member_name(name)
     if any(p.name.casefold() == name.casefold() for p in root.iterdir()):
-        raise ValueError(f"Папка или файл «{name}» уже существует")
+        raise ValueError(tr("Папка или файл «{name}» уже существует", {"name": name}))
     return checked(target)
 
 
 def import_external_member(platform, root, source, version):
     if (not source.is_absolute() or source.resolve() != source or source.is_symlink()
             or not source.is_file() or is_service_path(source) or external_bin(source)):
-        raise ValueError("Выберите исходный файл .xml, .epf или .erf вне служебных каталогов и bin")
+        raise ValueError(tr("Выберите исходный файл .xml, .epf или .erf вне служебных каталогов и bin"))
     with temporary_directory(prefix="bt-external-source-") as tmp:
         staging = Path(tmp) / "src"
         file = source
@@ -349,7 +350,7 @@ def import_external_member(platform, root, source, version):
         shutil.copyfile(file, staging / (name + ".xml"))
         subtree = file.with_suffix("")
         if subtree.exists() and not subtree.is_dir():
-            raise ValueError(f"Ожидается каталог исходников · {subtree.name}")
+            raise ValueError(tr("Ожидается каталог исходников · {name}", {"name": subtree.name}))
         for entry in external_tree(subtree):
             output = staging / name / entry.relative_to(subtree)
             if entry.is_dir():
@@ -364,7 +365,7 @@ def new_project(platform, body, target, *, compatibility=None, external_member=F
     kind, name = body["kind"], validate_name(body["name"])
     folder = platform.version_folder(body["version"])
     if kind not in ("configuration", "extension", *EXTERNAL):
-        raise ValueError("Выберите вид проекта")
+        raise ValueError(tr("Выберите вид проекта"))
     values = dict(Name=name, Comment=escape(body["comment"]), Synonym="")
     if body["synonym"]:
         values["Synonym"] = ("<v8:item><v8:lang>ru</v8:lang><v8:content>" +
@@ -374,7 +375,7 @@ def new_project(platform, body, target, *, compatibility=None, external_member=F
         if "purpose" in body:
             purpose = body["purpose"]
             if not isinstance(purpose, str) or purpose not in EXTENSION_PURPOSES:
-                raise ValueError("Выберите назначение расширения: Patch, Customization или AddOn")
+                raise ValueError(tr("Выберите назначение расширения: Patch, Customization или AddOn"))
             values["ConfigurationExtensionPurpose"] = purpose
         if compatibility:
             build = build_number(folder)
@@ -382,12 +383,13 @@ def new_project(platform, body, target, *, compatibility=None, external_member=F
             modes = compatibility_modes(build.startswith("8.5."))
             if (compatibility not in modes or compatibility.startswith("Version")
                     and tuple(map(int, compatibility[7:].split("_"))) > release):
-                raise ValueError("Режим совместимости базовой конфигурации недоступен в выбранной платформе")
+                raise ValueError(tr("Режим совместимости базовой конфигурации недоступен в выбранной платформе"))
             values["ConfigurationExtensionCompatibilityMode"] = compatibility
     exe = folder / program("ibcmd")
     if kind not in EXTERNAL and not available(exe):
-        raise ValueError(f"В платформе 1С {build_number(folder)} нет ibcmd. "
-                         "Для создания проекта выберите установленную версию с ibcmd.")
+        raise ValueError(tr("В платформе 1С {build} нет ibcmd. "
+                            "Для создания проекта выберите установленную версию с ibcmd.",
+                            {"build": build_number(folder)}))
 
     with temporary_directory(prefix="bt-project-") as staging:
         output = Path(staging) / "src"
@@ -415,7 +417,7 @@ def new_project(platform, body, target, *, compatibility=None, external_member=F
             raw, count = re.subn(fr"<{key}(?:\s*/>|>.*?</{key}>)", lambda _: f"<{key}>{value}</{key}>",
                                  raw, count=1, flags=re.S)
             if not count:
-                raise ValueError("В выгрузке платформы нет свойства " + key)
+                raise ValueError(tr("В выгрузке платформы нет свойства {key}", {'key': key}))
         file.write_text(raw, "utf-8-sig")
         if kind == "extension" and base:
             from extension_borrow import initialize_language
@@ -423,7 +425,7 @@ def new_project(platform, body, target, *, compatibility=None, external_member=F
             initialize_language(base, Dump(output))
         source = identify(output, file if kind in EXTERNAL else output)
         if source["name"] != name or source["kind"] != ("external" if kind in EXTERNAL else kind):
-            raise ValueError("Проверьте вид и имя созданного проекта")
+            raise ValueError(tr("Проверьте вид и имя созданного проекта"))
         if register:
             prepare_private_dir(local_dir(output))
             publish_project_tree(output, target, register=lambda commit: register(source, commit))
@@ -438,13 +440,13 @@ def export_object(folder, base, output, path, name, activity):
     autonomous = base.get("useStandalone")
     command = "ibcmd config export" if autonomous else "1cv8 DESIGNER /DumpConfigToFiles"
     if name:
-        activity.step("Выгрузка расширения · " + name, command + (" --extension" if autonomous else " -Extension"))
+        activity.step(tr("Выгрузка расширения · {name}", {'name': name}), command + (" --extension" if autonomous else " -Extension"))
     else:
-        activity.step("Выгрузка конфигурации", command)
+        activity.step(tr("Выгрузка конфигурации"), command)
     export(folder, base, path, extension=name, on_return=activity.returned)
     source = identify(output, path)
     if source["kind"] != ("extension" if name else "configuration") or (name and source["name"] != name):
-        raise ValueError("Не удалось проверить выгрузку из базы")
+        raise ValueError(tr("Не удалось проверить выгрузку из базы"))
     activity.done += 1
     return source
 
@@ -453,29 +455,29 @@ def check_export_path(path):
     if (not path.is_absolute() or path == path.parent or is_service_path(path)
             or any(part.lower() == ".git" or part.endswith((" ", ".")) or not part.isprintable()
                    or re.search(r'[<>:"/\\|?*]', part) for part in path.parts[1:])):
-        raise ValueError(f"Укажите полный путь к папке XML вне служебных каталогов · {path}")
+        raise ValueError(tr("Укажите полный путь к папке XML вне служебных каталогов · {path}", {'path': format(path)}))
     checked(path)
     if path.exists() and (not path.is_dir() or any(path.iterdir())):
-        raise ValueError(f"Выберите новую или пустую папку XML · {path}")
+        raise ValueError(tr("Выберите новую или пустую папку XML · {path}", {'path': format(path)}))
     if any(parent.exists() and not parent.is_dir() for parent in path.parents):
-        raise ValueError(f"Проверьте родительскую папку · {path}")
+        raise ValueError(tr("Проверьте родительскую папку · {path}", {'path': format(path)}))
 
 
 def export_paths(rows):
     if not isinstance(rows, list) or not rows:
-        raise ValueError("Выберите основную конфигурацию или расширение")
+        raise ValueError(tr("Выберите основную конфигурацию или расширение"))
     paths, names = {}, set()
     for row in rows:
         if not isinstance(row, dict) or not isinstance(row.get("path"), str):
-            raise ValueError("Укажите папку для каждого объекта")
+            raise ValueError(tr("Укажите папку для каждого объекта"))
         name = "" if row.get("name") == "" else validate_name(row.get("name"))
         if name.casefold() in names:
-            raise ValueError("Объект выбран повторно")
+            raise ValueError(tr("Объект выбран повторно"))
         names.add(name.casefold())
         path = Path(row["path"].strip())
         check_export_path(path)
         if any(path.is_relative_to(other) or other.is_relative_to(path) for other in paths.values()):
-            raise ValueError("Папки выгрузки не должны совпадать или находиться одна внутри другой")
+            raise ValueError(tr("Папки выгрузки не должны совпадать или находиться одна внутри другой"))
         paths[name] = path
     return paths
 
@@ -490,7 +492,7 @@ def export_xml(folder, base, paths, activity):
             check_export_path(target)
         activity.control.commit()
         for index, target in enumerate(paths.values()):
-            activity.step("Запись XML · " + str(target))
+            activity.step(tr("Запись XML · {str}", {'str': (str(target))}))
             check_export_path(target)
             source = output / str(index)
             if target.exists():
@@ -517,7 +519,7 @@ def export_projects(folder, base, parent, paths, activity):
                 generations[name] = generation
                 # Включаем настройки нового проекта в публикацию и её откат.
                 prepare_private_dir(local_dir(path))
-            activity.step("Подключение проектов")
+            activity.step(tr("Подключение проектов"))
             # 独立扩展可能有多个目标目录，整批校验成功后再发布。
             staged = list(dict.fromkeys(output / target.relative_to(parent).parts[0] for target in paths.values()))
             for child in staged:
@@ -533,10 +535,10 @@ def export_supplier(platform, root, output, version):
 
     rules = Dump(root).support
     if rules.store_mode != "File" or not rules.name.isidentifier() or rules.error:
-        raise ValueError("Нет отдельной поставки. Выберите папку типовой конфигурации или коммит.")
+        raise ValueError(tr("Нет отдельной поставки. Выберите папку типовой конфигурации или коммит."))
     source = checked(root/"Ext/ParentConfigurations"/(rules.name+".cf"))
     if not source.is_file() or not source.stat().st_size:
-        raise ValueError("Файл поставщика не найден")
+        raise ValueError(tr("Файл поставщика не найден"))
     exe = platform.version_folder(version) / program("ibcmd")
     with temporary_directory(prefix="bt-supplier-") as tmp:
         run_local_ibcmd(exe, tmp, "infobase", "create")

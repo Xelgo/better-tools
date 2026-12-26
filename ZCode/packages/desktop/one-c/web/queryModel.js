@@ -1,4 +1,6 @@
 // SDBL model shared by visual pages and the text editor. The CDT 41 core parses and writes the text.
+// The model also runs on its own, without the IDE page and its dictionary.
+window.tr ??= (text, values) => values ? text.replace(/\{(\w+)\}/g, (_, key) => values[key]) : text;
 window.queryModel = (() => {
   const core = window.BslQueryBuilderCore;
   const types = {
@@ -218,7 +220,7 @@ window.queryModel = (() => {
       }
     });
     const tree = core.parseSdbl(mark(hidden));
-    if (tree._runtimeTemplate) throw Error("Подстановки %1, #Имя и &Текст можно править только в тексте.");
+    if (tree._runtimeTemplate) throw Error(tr("Подстановки %1, #Имя и &Текст можно править только в тексте."));
     const [query] = tree.queries;
     const last = branches(query).at(-1);
     if (append) query.extensions = [{ after: "afterFields", raw: "ДОБАВИТЬ " + append }, ...(query.extensions || [])];
@@ -232,7 +234,7 @@ window.queryModel = (() => {
       // The core keeps {…} as text, a comment there has no place in the tree.
       for (const text of [node.raw, node.annotation])
         if (text?.includes("//") && core.tokenizeSdbl(text).some((t) => t.type === "Comment"))
-          throw Error("Комментарий внутри {…} можно править только в тексте.");
+          throw Error(tr("Комментарий внутри {…} можно править только в тексте."));
       if (node.type === "FunctionCall" && node.name === setsName.replace(" ", "_")) {
         node.name = setsName;
         node.args = node.args.map((x) =>
@@ -282,9 +284,9 @@ window.queryModel = (() => {
     writeQuery({ type: "Select", fields: [], ...part }).replace(/^ВЫБРАТЬ\s+\*\s+\S+\s+/, "");
   const fieldName = (f) => f.alias || write(f.expression).split(".").at(-1);
   function table({ source, alias }, inventory) {
-    if (source.type === "JoinedTable") throw Error("Соединения внутри соединений можно править только в тексте.");
+    if (source.type === "JoinedTable") throw Error(tr("Соединения внутри соединений можно править только в тексте."));
     if (source.type === "Subquery") {
-      if (!alias) throw Error("У вложенного запроса нет псевдонима.");
+      if (!alias) throw Error(tr("У вложенного запроса нет псевдонима."));
       const fields = source.query.fields.map((f) => ({ name: fieldName(f) }));
       return { name: "(" + writeQuery(source.query) + ")", alias, fields };
     }
@@ -292,7 +294,7 @@ window.queryModel = (() => {
     const pieces = name.split(".");
     const parent = pieces.slice(0, 2).join(".").toLowerCase();
     const found = inventory.find((s) => s.name.toLowerCase() === parent);
-    if (!found && pieces.length > 1) throw Error("Таблица не найдена: " + name + ".");
+    if (!found && pieces.length > 1) throw Error(tr("Таблица не найдена: {name}.", { name: (name) + "" }));
     return {
       ...(found || { fields: [] }),
       name,
@@ -306,7 +308,7 @@ window.queryModel = (() => {
     const name = key?.toUpperCase().replace(/\s+/g, " ");
     const owner = /^(ИТОГИ|УПОРЯДОЧИТЬ)/u.test(name) ? result : q;
     const list = value && split(value, [","]);
-    if (!list || owner.builder[name]) throw Error("Раздел построителя можно править только в тексте: " + raw);
+    if (!list || owner.builder[name]) throw Error(tr("Раздел построителя можно править только в тексте: {raw}", { raw: (raw) + "" }));
     owner.builder[name] = list.map((x) => x[1]);
   }
   function indexes(select, result) {
@@ -319,7 +321,7 @@ window.queryModel = (() => {
       if (multi) names = names.slice(1, -1);
       const fields = names.split(/\s*,\s*/).map((name) => {
         const field = result.fields.find((f) => output(f).toLowerCase() === name.toLowerCase());
-        if (!field) throw Error("Поля индекса нет среди выбранных: " + name + ".");
+        if (!field) throw Error(tr("Поля индекса нет среди выбранных: {name}.", { name: (name) + "" }));
         return field;
       });
       result.indexes.push({ fields, unique: /\s+УНИКАЛЬНО$/iu.test(part) });
@@ -328,16 +330,18 @@ window.queryModel = (() => {
   function visual(select, inventory, first) {
     const q = blank(),
       result = first || q;
-    const find = (owner, expression, place) => {
+    const find = (owner, expression, grouping) => {
       const name = write(expression).toLowerCase();
       const field = owner.fields.find((f) => names(f).includes(name));
-      if (!field) throw Error("Поля " + place + " нет среди выбранных: " + write(expression) + ".");
+      if (!field) throw Error(grouping
+        ? tr("Поля группировки нет среди выбранных: {field}.", { field: write(expression) })
+        : tr("Поля порядка нет среди выбранных: {field}.", { field: write(expression) }));
       return field;
     };
     q.allowed = !!select.allowed;
     q.distinct = !!select.distinct;
     q.top = String(select.top ?? "");
-    if (/\D/.test(q.top)) throw Error("Количество записей задано параметром, его можно править только в тексте.");
+    if (/\D/.test(q.top)) throw Error(tr("Количество записей задано параметром, его можно править только в тексте."));
     for (const { expression: e, alias = "" } of select.fields) {
       if (select.fields.length === 1 && e.name === "*") break;
       const fn = e.type === "Aggregate" ? write(e).split("(")[0] : "";
@@ -347,7 +351,7 @@ window.queryModel = (() => {
     for (const source of select.from || []) {
       q.tables.push({ ...table(source, inventory), join: "", on: "", optional: false });
       for (const j of source.joins || []) {
-        if (!j.optional !== !j.optionalEnd) throw Error("Несколько соединений в одних скобках {…} можно править только в тексте.");
+        if (!j.optional !== !j.optionalEnd) throw Error(tr("Несколько соединений в одних скобках {…} можно править только в тексте."));
         const join = joinTypes[["Left", "Inner", "Right", "Full"].indexOf(j.joinType)];
         q.tables.push({ ...table(j, inventory), join, on: write(j.on), optional: !!j.optional });
       }
@@ -362,10 +366,10 @@ window.queryModel = (() => {
       if (raw.startsWith("ДОБАВИТЬ ")) [q.mode, q.temp] = raw.split(" ");
       else builder(q, result, raw);
     }
-    if (first && q.mode) throw Error("Временную таблицу задаёт первый запрос объединения.");
+    if (first && q.mode) throw Error(tr("Временную таблицу задаёт первый запрос объединения."));
     const groups = select.groupBy || [];
     const group = (e) => {
-      const f = find(q, e, "группировки");
+      const f = find(q, e, true);
       f.group = true;
       f.groupText ||= write(e);
       f.groupOf = f.expr;
@@ -374,7 +378,7 @@ window.queryModel = (() => {
     if (groups[0]?.name === setsName) q.sets = groups[0].args.map((set) => (set.items || []).map(group));
     else groups.forEach(group);
     for (const item of select.orderBy || [])
-      result.sort.push({ field: find(result, item.expression, "порядка"), text: write(item.expression), desc: item.direction === "Desc", asc: item.direction === "Asc", hierarchy: item.hierarchy });
+      result.sort.push({ field: find(result, item.expression, false), text: write(item.expression), desc: item.direction === "Desc", asc: item.direction === "Asc", hierarchy: item.hierarchy });
     if (select.autoOrder) result.auto = true;
     if (select.totals) result.totals = clause({ totals: select.totals });
     if (select.forUpdate) {
@@ -398,12 +402,12 @@ window.queryModel = (() => {
     } catch {
       // The reason below is clearer than an error in the rebuilt text.
     }
-    if (!same) throw Error("Конструктор не может показать этот запрос без потерь.");
+    if (!same) throw Error(tr("Конструктор не может показать этот запрос без потерь."));
     return stmt;
   }
 
   // Errors of the core and the builder explain the reason, any other one comes from the browser.
-  const known = (err) => (err.name === "Error" ? err : Error("Конструктор не смог обработать запрос. Его можно править только в тексте."));
+  const known = (err) => (err.name === "Error" ? err : Error(tr("Конструктор не смог обработать запрос. Его можно править только в тексте.")));
 
   function sources(batch, active, inventory) {
     const temps = new Map();
@@ -450,7 +454,7 @@ window.queryModel = (() => {
       return batch;
     }
     const { list, rest } = chunks(text);
-    if (!list.length) throw Error("В тексте нет запроса.");
+    if (!list.length) throw Error(tr("В тексте нет запроса."));
     for (const { start, ...part } of list) {
       // Blank text before the query keeps the line and column of an error.
       const tree = parse(text.slice(0, start).replace(/[^\r\n]/g, " ") + part.source);
@@ -598,7 +602,7 @@ window.queryModel = (() => {
     const same = (x, y) => x.length === y.length && x.every((item, i) => item === y[i]);
     const all = (texts) => texts.flatMap((x) => comments(x).map((c) => c.text)).sort((x, y) => x.localeCompare(y));
     if (!same(code(result).map(key), words.map(key)) || !same(all([result]), all(sources)))
-      throw Error("Не удалось сохранить комментарии запроса.");
+      throw Error(tr("Не удалось сохранить комментарии запроса."));
     return { result, moved };
   }
   // Write a changed query. stmt.notice explains what the user should check.
@@ -625,8 +629,8 @@ window.queryModel = (() => {
     try {
       const { result, moved } = place(text, [origin, sql]);
       if (moved.length) {
-        const more = moved.length > 3 ? " и ещё " + (moved.length - 3) : "";
-        stmt.notice ||= "Проверьте место комментариев: " + moved.slice(0, 3).join("; ") + more;
+        const more = moved.length > 3 ? tr(" и ещё {value}", { value: (moved.length - 3) + "" }) : "";
+        stmt.notice ||= tr("Проверьте место комментариев: {value}{more}", { value: (moved.slice(0, 3).join("; ")) + "", more: (more) + "" });
       }
       return result;
     } catch (err) {

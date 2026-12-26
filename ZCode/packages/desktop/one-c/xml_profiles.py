@@ -1,5 +1,6 @@
 """Ordered Designer formats. Each profile describes the changes from its predecessor."""
 
+from language import tr
 from dataclasses import dataclass, field
 
 
@@ -65,10 +66,10 @@ VERSIONS = tuple(p.version for p in PROFILES)
 def route(source, target, profiles=PROFILES):
     versions = tuple(p.version for p in profiles)
     if len(set(versions)) != len(versions):
-        raise ValueError("Повтор версии XML в реестре")
+        raise ValueError(tr("Повтор версии XML в реестре"))
     for version in (source, target):
         if version not in versions:
-            raise ValueError(f"Нет профиля XML {version}. Доступны {', '.join(versions)}")
+            raise ValueError(tr("Нет профиля XML {version}. Доступны {join}", {'version': format(version), 'join': format(', '.join(versions))}))
     start, end = versions.index(source), versions.index(target)
     step = 1 if start <= end else -1
     return tuple(profiles[i] for i in range(start, end + step, step))
@@ -84,7 +85,7 @@ def defaults(kind, values, version):
         for anchor, fields in profile.additions.get(kind, {}).items():
             # Name, Synonym and Comment are already emitted by the descriptor.
             if anchor != "Comment" and anchor not in values:
-                raise ValueError(f"Отсутствует свойство {kind}.{anchor}")
+                raise ValueError(tr("Отсутствует свойство {kind}.{anchor}", {'kind': format(kind), 'anchor': format(anchor)}))
             after = 0 if anchor == "Comment" else list(values).index(anchor) + 1
             pairs = list(values.items())
             values = dict(pairs[:after] + list(fields.items()) + pairs[after:])

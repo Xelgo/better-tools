@@ -2,6 +2,7 @@
 
 urllib signs in to a proxy only with Basic and has no SOCKS, so requests through a proxy go to curl.
 """
+from language import tr
 import base64
 from http.client import HTTPConnection, HTTPException, parse_headers
 from io import BytesIO
@@ -55,7 +56,7 @@ def security(*args, **options):
     try:
         return subprocess.run(["/usr/bin/security", *args], capture_output=True, encoding="utf8", timeout=60, **options)
     except subprocess.TimeoutExpired:
-        raise ProxyError("Связка ключей не ответила. Повторите попытку.") from None
+        raise ProxyError(tr("Связка ключей не ответила. Повторите попытку.")) from None
 
 
 def protect(password):
@@ -72,7 +73,7 @@ def unprotect(secret):
     if sys.platform == "darwin":
         text = security("find-generic-password", "-a", root_key(profile()), "-s", KEYCHAIN, "-w").stdout
         if not text:
-            raise ValueError("Нет пароля в связке ключей.")
+            raise ValueError(tr("Нет пароля в связке ключей."))
         return base64.b64decode(text).decode()
     from ibcmd_auth import crypt
     return crypt(KEYCHAIN.encode(), base64.b64decode(secret), False).decode()
@@ -89,7 +90,7 @@ def load():
     except FileNotFoundError:
         return {"mode": "system"}
     except (ValueError, KeyError, TypeError):
-        raise ProxyError('Настройки прокси повреждены. Сохраните их заново в стартере: "Настройки" → "Прокси".') from None
+        raise ProxyError(tr('Настройки прокси повреждены. Сохраните их заново в стартере: "Настройки" → "Прокси".')) from None
 
 
 def current():
@@ -109,10 +110,10 @@ def saved_password(settings):
             return unprotect(settings["secret"])
         except (OSError, ValueError):
             if not temporary:
-                raise ProxyError("Не удалось прочитать пароль прокси. Введите его заново в стартере.") from None
+                raise ProxyError(tr("Не удалось прочитать пароль прокси. Введите его заново в стартере.")) from None
     if temporary:
-        raise ProxyError('Введите пароль прокси в стартере ("Настройки" → "Прокси") и скачайте BSL Analyzer там же: '
-                         "IDE этот пароль не знает.")
+        raise ProxyError(tr('Введите пароль прокси в стартере ("Настройки" → "Прокси") и скачайте BSL Analyzer там же: '
+                         "IDE этот пароль не знает."))
     return ""
 
 
@@ -124,17 +125,17 @@ def prepare(data):
     settings = {"mode": "manual", **{name: str(data.get(name) or "").strip() for name in FIELDS}}
     login, password = settings["login"], data.get("password") or ""
     if mode != "manual" or settings["type"] not in TYPES:
-        raise ValueError("Выберите тип прокси.")
+        raise ValueError(tr("Выберите тип прокси."))
     if settings["host"].count(":") > 1 and settings["host"][0] != "[":
         settings["host"] = f"[{settings['host']}]"  # IPv6
     if not HOST.fullmatch(settings["host"]):
-        raise ValueError("Введите адрес прокси без http:// и порта.")
+        raise ValueError(tr("Введите адрес прокси без http:// и порта."))
     if not re.fullmatch("[0-9]{1,5}", settings["port"]) or not 0 < int(settings["port"]) < 65536:
-        raise ValueError("Введите порт от 1 до 65535.")
+        raise ValueError(tr("Введите порт от 1 до 65535."))
     if ":" in login or not TEXT.fullmatch(login) or not TEXT.fullmatch(password):
-        raise ValueError("Недопустимый логин или пароль прокси.")
+        raise ValueError(tr("Недопустимый логин или пароль прокси."))
     if password and not login:
-        raise ValueError("Введите логин прокси.")
+        raise ValueError(tr("Введите логин прокси."))
     old = current()
     if login and not password and all(old.get(name) == settings[name] for name in FIELDS):
         password = saved_password(old)
@@ -175,9 +176,9 @@ def test(data):
     except ProxyError:
         raise
     except HTTPError as error:
-        raise ProxyError(f"GitHub ответил ошибкой HTTP {error.code}.") from None
+        raise ProxyError(tr("GitHub ответил ошибкой HTTP {code}.", {'code': format(error.code)})) from None
     except (OSError, HTTPException):
-        raise ProxyError("GitHub недоступен. Проверьте сеть или укажите прокси.") from None
+        raise ProxyError(tr("GitHub недоступен. Проверьте сеть или укажите прокси.")) from None
     return {"ok": True}
 
 
@@ -195,7 +196,7 @@ def system_proxy(host):
 class HttpsRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         if not newurl.lower().startswith("https://"):
-            raise ValueError("GitHub вернул небезопасную ссылку для скачивания.")
+            raise ValueError(tr("GitHub вернул небезопасную ссылку для скачивания."))
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
@@ -245,7 +246,7 @@ def urlopen(request, timeout, form=None):
         handler = ProxyHandler({} if settings["mode"] == "none" else None)
         return build_opener(handler, HttpsRedirect()).open(request, timeout=timeout)
     if not program:
-        raise ProxyError("Для своего прокси нужна программа curl. Установите её и повторите попытку.")
+        raise ProxyError(tr("Для своего прокси нужна программа curl. Установите её и повторите попытку."))
     try:
         return Curl(program, request, timeout, address, direct, credentials, "proxy-anyauth")
     except SignInError:
@@ -260,14 +261,14 @@ def urlopen(request, timeout, form=None):
                     pass
         if "ntlm" in ways and not ways & {"digest", "basic"}:
             if not has_ntlm(program):
-                raise SignInError("Прокси не принял вход. Способ NTLM программа curl на этом компьютере "
-                                  "не поддерживает.") from None
+                raise SignInError(tr("Прокси не принял вход. Способ NTLM программа curl на этом компьютере "
+                                  "не поддерживает.")) from None
             if login and not login.isascii():
-                raise SignInError("Прокси не принял логин и пароль. Для входа NTLM в них допустимы только латинские "
-                                  "буквы, цифры и знаки.") from None
+                raise SignInError(tr("Прокси не принял логин и пароль. Для входа NTLM в них допустимы только латинские "
+                                  "буквы, цифры и знаки.")) from None
         if settings.get("session") and not session:
-            raise SignInError("Прокси не принял сохранённый пароль. Если пароль изменился, скачайте BSL Analyzer "
-                              "из стартера: IDE новый пароль не знает.") from None
+            raise SignInError(tr("Прокси не принял сохранённый пароль. Если пароль изменился, скачайте BSL Analyzer "
+                              "из стартера: IDE новый пароль не знает.")) from None
         raise
 
 
@@ -305,7 +306,7 @@ class Curl:
                 line = self.process.stdout.readline()
                 if not line.startswith(b"HTTP/"):
                     self.finish()
-                    raise ProxyError("GitHub недоступен через прокси.")
+                    raise ProxyError(tr("GitHub недоступен через прокси."))
                 self.status = int(line.split()[1])
                 self.headers = parse_headers(self.process.stdout)
             if self.status >= 400:
@@ -345,13 +346,13 @@ def failure(code, errors):
     # Some versions of curl also use code 7 when the proxy has answered.
     answered = refused or "SOCKS" in errors
     if refused and refused[1] == "407" or code in (7, 97) and re.search("rejected|authentication", errors, re.I):
-        return SignInError("Прокси требует вход. Проверьте логин и пароль в настройках прокси.")
+        return SignInError(tr("Прокси требует вход. Проверьте логин и пароль в настройках прокси."))
     if code == 5 or code == 7 and not answered:
-        return ProxyError("Прокси недоступен. Проверьте адрес и порт.")
+        return ProxyError(tr("Прокси недоступен. Проверьте адрес и порт."))
     if code == 28:
-        return ProxyError("Прокси не ответил вовремя. Проверьте адрес и порт или повторите попытку.")
+        return ProxyError(tr("Прокси не ответил вовремя. Проверьте адрес и порт или повторите попытку."))
     if code == 1:
-        return ProxyError("GitHub вернул небезопасную ссылку для скачивания.")
+        return ProxyError(tr("GitHub вернул небезопасную ссылку для скачивания."))
     if code == 60:
-        return ProxyError("Не удалось проверить сертификат GitHub. Возможно, прокси подменяет его своим.")
-    return ProxyError(f"GitHub недоступен через прокси (curl {code}).")
+        return ProxyError(tr("Не удалось проверить сертификат GitHub. Возможно, прокси подменяет его своим."))
+    return ProxyError(tr("GitHub недоступен через прокси (curl {code}).", {'code': format(code)}))

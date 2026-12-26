@@ -1,5 +1,6 @@
 """Plan adoption from the linked Designer dump. Only the extension is a write target."""
 
+from language import tr
 import re
 from hashlib import sha256
 from pathlib import Path
@@ -29,9 +30,9 @@ GATES = {
     "ChartOfCharacteristicTypes": {"CodeLength", "CodeAllowedLength"},
 }
 CONTAINERS = {"Catalog", "ChartOfCharacteristicTypes"}
-SEPARATELY = ("Отдельно можно добавить объект, его форму, реквизит, табличную часть, измерение, ресурс или значение "
-              "перечисления. Команда добавляется вместе с её модулем.")
-STALE = "Состав метаданных изменился. Обновите дерево и повторите заимствование."
+SEPARATELY = (tr.mark("Отдельно можно добавить объект, его форму, реквизит, табличную часть, измерение, ресурс или значение "
+              "перечисления. Команда добавляется вместе с её модулем."))
+STALE = tr.mark("Состав метаданных изменился. Обновите дерево и повторите заимствование.")
 
 
 def field_chain(obj, wanted, parent="0.0", *, members_only=True):
@@ -42,7 +43,7 @@ def field_chain(obj, wanted, parent="0.0", *, members_only=True):
             return [(child, ref)]
         if (not members_only or child.tag == "TabularSection") and wanted.startswith(ref + "."):
             return [(child, ref), *field_chain(child, wanted, ref, members_only=members_only)]
-    raise ValueError(STALE)
+    raise ValueError(tr(STALE))
 
 
 def object_name(obj):
@@ -57,13 +58,13 @@ def verify_adoption(target, source):
     if (target.tag != source.tag or object_name(target) != object_name(source)
             or target.findtext("Properties/ObjectBelonging") != "Adopted"
             or target.findtext("Properties/ExtendedConfigurationObject", "").lower() != adoption_id(source)):
-        raise ValueError("В расширении уже есть другой объект с именем " + object_name(source))
+        raise ValueError(tr("В расширении уже есть другой объект с именем {object_name}", {'object_name': (object_name(source))}))
 
 
 def insert_child(raw, parent, ref, kind, content):
     children = parent.find("ChildObjects")
     if children is None:
-        raise ValueError("В расширении нет списка дочерних объектов")
+        raise ValueError(tr("В расширении нет списка дочерних объектов"))
     before = creation.child_position(parent.tag, children, kind)
     return creation.insert(raw, ref + "." + str(list(parent).index(children)), content, before)
 
@@ -90,7 +91,7 @@ class Descriptor:
     def __init__(self, raw):
         root = xml(raw)
         if root.tag != "MetaDataObject" or len(root) != 1:
-            raise ValueError("Не найдено описание объекта конфигурации")
+            raise ValueError(tr("Не найдено описание объекта конфигурации"))
         self.obj = root[0]
         self.raw = raw
         self.spans = None
@@ -131,7 +132,7 @@ class Descriptor:
         names = self.owner_properties(shell) if ref == "0.0" else set()
         if kind in FORMS:
             if obj.findtext("Properties/FormType", "Managed") != "Managed":
-                raise ValueError("В расширение можно добавить только управляемую форму")
+                raise ValueError(tr("В расширение можно добавить только управляемую форму"))
             if property_state:
                 info = ("<InternalInfo><xr:PropertyState><xr:Property>Form</xr:Property>"
                         "<xr:State>Extended</xr:State></xr:PropertyState></InternalInfo>")
@@ -174,9 +175,9 @@ def missing_language(dump):
             return {}
     except (OSError, ValueError, ET.ParseError):
         return {}
-    return dict(languageWarning=dict(name=name, message=(
-        f'В расширении нет языка "{name}". 1С может показать имена вместо заголовков. '
-        'В основной конфигурации выберите язык и нажмите "Добавить в расширение" (Alt+Shift+F2).')))
+    return dict(languageWarning=dict(name=name, message=tr(
+        'В расширении нет языка "{name}". Конфигуратор покажет имена вместо заголовков. '
+        'В основной конфигурации выберите язык и нажмите "Добавить в расширение" (Alt+Shift+F2).', {"name": name})))
 
 
 class BorrowPlan:
@@ -196,7 +197,7 @@ class BorrowPlan:
                 or base.find("Properties/ConfigurationExtensionPurpose") is not None
                 or root[0].tag != "Configuration"
                 or root[0].find("Properties/ConfigurationExtensionPurpose") is None):
-            raise ValueError("Ожидаются основная конфигурация и её расширение")
+            raise ValueError(tr("Ожидаются основная конфигурация и её расширение"))
         self.default_language = base.findtext("Properties/DefaultLanguage", "")
         self.names = {(c.tag, c.text) for c in base.findall("ChildObjects/*")}
         self.property_state = tuple(map(int, root.get("version", "2.20").split("."))) >= (2, 19)
@@ -217,14 +218,14 @@ class BorrowPlan:
         if rel not in self.descriptors:
             doc = Descriptor(self.input(rel))
             if object_path(doc.obj.tag, object_name(doc.obj)) != "/".join(rel.split("/")[-2:]):
-                raise ValueError(STALE)
+                raise ValueError(tr(STALE))
             self.descriptors[rel] = doc
         return self.descriptors[rel]
 
     def dependency(self, kind, name):
         rel = object_path(kind, name)
         if (kind, name) not in self.names or not checked(self.source.root / rel).is_file():
-            raise ValueError(f"Зависимость отсутствует в основной конфигурации: {kind}.{name}")
+            raise ValueError(tr("Зависимость отсутствует в основной конфигурации: {kind}.{name}", {'kind': format(kind), 'name': format(name)}))
         return self.ensure(rel, shell=True)
 
     def option_location(self, location):
@@ -238,7 +239,7 @@ class BorrowPlan:
                 if member.tag == parts[2] and object_name(member) == parts[3]:
                     self.field(rel, [(member, ref)])
                     return
-        raise ValueError("Не найдено место хранения функциональной опции: " + location)
+        raise ValueError(tr("Не найдено место хранения функциональной опции: {location}", {"location": location}))
 
     def ensure(self, rel, shell=False):
         if rel in self.adopted:
@@ -250,16 +251,16 @@ class BorrowPlan:
         if len(Path(rel).parts) > 2:
             owner = self.ensure(rel.rsplit("/", 2)[0] + ".xml", shell=shell)
             if not any(e.text == name for e in self.descriptor(owner).obj.findall("ChildObjects/" + kind)):
-                raise ValueError(STALE)
+                raise ValueError(tr(STALE))
         elif (kind, name) not in self.names:
-            raise ValueError(STALE)
+            raise ValueError(tr(STALE))
         raw = self.current(rel)
         parent_raw = self.current(owner)
         parent = xml(parent_raw)[0]
         siblings = parent.findall("ChildObjects/" + kind)
         registered = any((item.text or "").casefold() == name.casefold() for item in siblings)
         if registered != (raw is not None):
-            raise ValueError("Нарушена регистрация объекта расширения: " + name)
+            raise ValueError(tr("Нарушена регистрация объекта расширения: {name}", {'name': name}))
         if raw is not None:
             verify_adoption(xml(raw)[0], obj)
         else:
@@ -268,10 +269,11 @@ class BorrowPlan:
                 previous = existing_name((item.text or "").strip())
                 other = self.current(Path(rel).with_name(previous + ".xml").as_posix())
                 if other and xml(other).findtext(f"{kind}/Properties/ExtendedConfigurationObject", "").strip().lower() == uid:
-                    raise ValueError(f'Объект уже заимствован. Переименуйте "{previous}" в "{name}" в расширении через Конфигуратор.')
+                    raise ValueError(tr('Объект уже заимствован. Переименуйте "{previous}" в "{name}" в расширении через Конфигуратор.',
+                                        {"previous": previous, "name": name}))
             folder = checked(self.target.root / rel[:-4])
             if folder.exists() and any(folder.iterdir()):
-                raise ValueError("Каталог объекта уже содержит файлы: " + name)
+                raise ValueError(tr("Каталог объекта уже содержит файлы: {name}", {'name': name}))
             content = doc.fragment(obj, "0.0", self.property_state, shell).replace("\r\n", "\n").encode()
             self.files[rel] = (self.header + self.line + b"\t" + content.replace(b"\n", self.line)
                                + self.line + b"</MetaDataObject>")
@@ -323,7 +325,7 @@ class BorrowPlan:
                             or c.findtext("Properties/ExtendedConfigurationObject", "").lower() == uid)]
             if matches:
                 if len(matches) != 1:
-                    raise ValueError("Повторяющийся реквизит расширения: " + name)
+                    raise ValueError(tr("Повторяющийся реквизит расширения: {name}", {'name': name}))
                 parent, ref = matches[0]
                 verify_adoption(parent, obj)
                 continue
@@ -398,7 +400,7 @@ class BorrowPlan:
                     self.field(path, [(member, ref)])
                     pending.remove(object_name(member))
             if pending:
-                raise ValueError("Не найдены значения перечисления " + name + ": " + ", ".join(sorted(pending)))
+                raise ValueError(tr("Не найдены значения перечисления {name}: {join}", {'name': name, 'join': (", ".join(sorted(pending)))}))
 
     def form_links(self, body, projected):
         from extension_forms import form_dependencies
@@ -419,11 +421,11 @@ class BorrowPlan:
             if self.current(item) is not None:
                 continue
             if not safe_file(self.source.root, item).is_file():
-                missing.append("Не найдена картинка исходной формы · " + item)
+                missing.append(tr("Не найдена картинка исходной формы · {item}", {"item": item}))
             else:
                 self.files[item] = self.input(item)
         if missing:
-            raise ValueError("Не удалось добавить в расширение\n" + "\n".join(missing))
+            raise ValueError(tr("Не удалось добавить в расширение\n{details}", {"details": "\n".join(missing)}))
 
     def form(self, rel, mode, attribute, updating=False, *, minimal=False):
         from extension_forms import borrowed_form_xml, form_attribute_paths, refresh
@@ -433,7 +435,7 @@ class BorrowPlan:
         data = xml(self.input(body))
         existing = self.current(body)
         if self.original[rel] is None and existing is not None:
-            raise ValueError("Каталог формы уже существует")
+            raise ValueError(tr("Каталог формы уже существует"))
         if updating:
             projected = refresh(source, existing)
             mode = "Form" if any(a.findtext("MainAttribute") == "true" for a in
@@ -463,22 +465,22 @@ class BorrowPlan:
 
     def module(self, rel, mode):
         if mode and not rel.endswith("/Ext/Form/Module.bsl"):
-            raise ValueError("Выберите модуль формы")
+            raise ValueError(tr("Выберите модуль формы"))
         if rel.startswith("Ext/"):
             if rel not in module_slots.ROOT_MODULES:
-                raise ValueError("Неизвестный модуль конфигурации")
+                raise ValueError(tr("Неизвестный модуль конфигурации"))
             self.input(rel)
         else:
             owner, obj, command = module_slots.module_owner(self.source, rel)
             self.ensure(owner, shell=not mode)
             doc = self.descriptor(owner)
             if adoption_id(obj) != adoption_id(doc.obj):
-                raise ValueError(STALE)
+                raise ValueError(tr(STALE))
             if command:
                 match = next(((child, ref) for child, ref in indexed(doc.obj, "0.0", "ChildObjects")
                               if child.tag == "Command" and object_name(child) == command), None)
                 if not match:
-                    raise ValueError(STALE)
+                    raise ValueError(tr(STALE))
                 self.field(owner, [match])
             elif obj.tag in FORMS and (mode or self.current(owner[:-4] + "/Ext/Form.xml") is None):
                 self.form(owner, mode, "", minimal=not mode)
@@ -498,15 +500,15 @@ class BorrowPlan:
             # A file without a saved owner belongs to a new object, whose parent is checked by its own file.
             allowed, uid = self.target.permission(rel, old)
             if not allowed and (old is not None or uid or self.target.support.error):
-                raise ValueError("Изменение расширения запрещено правилами поддержки")
+                raise ValueError(tr("Изменение расширения запрещено правилами поддержки"))
             writes[self.target.root / rel] = (old, new)
         if not writes:
             return []
         validate_structure(self.target.root, writes)
         if any(checked(self.source.root / rel).read_bytes() != raw for rel, raw in self.inputs.items()):
-            raise ValueError(STALE)
+            raise ValueError(tr(STALE))
         if any(read(self.target.root, rel) != raw for rel, raw in self.original.items()):
-            raise ValueError(STALE)
+            raise ValueError(tr(STALE))
         if not preview:
             commit(writes, uuid4().hex)
         return [p.relative_to(self.target.root).as_posix() for p in writes]
@@ -518,7 +520,7 @@ def initialize_language(source, extension):
         return
     kind, _, name = plan.default_language.partition(".")
     if kind != "Language":
-        raise ValueError("Проверьте основной язык конфигурации")
+        raise ValueError(tr("Проверьте основной язык конфигурации"))
     plan.dependency(kind, creation.validate_name(name))
     # 此时项目仍在临时目录内，随整个项目一次发布。
     for rel in plan.publish(preview=True):
@@ -545,29 +547,29 @@ def borrow(source, extension, rel, body, *, preview=False):
     parts = rel.removesuffix(".xml").split("/")
     if (not rel.endswith(".xml") or len(parts) < 2 or len(parts) % 2
             or not all(creation.NAME.fullmatch(p) for p in parts)):
-        raise ValueError("Ожидается путь к объекту основной конфигурации")
+        raise ValueError(tr("Ожидается путь к объекту основной конфигурации"))
     plan = BorrowPlan(source, extension)
     doc = plan.descriptor(rel)
     if "sourceRevision" in body and body["sourceRevision"] != sha256(doc.raw).hexdigest():
-        raise ValueError(STALE)
+        raise ValueError(tr(STALE))
     obj = doc.obj
     if len(parts) == 2 and obj.tag not in KINDS:
-        raise ValueError("Этот вид объекта нельзя добавить в расширение")
+        raise ValueError(tr("Этот вид объекта нельзя добавить в расширение"))
     if len(parts) > 2 and obj.tag != "Form":
-        raise ValueError(SEPARATELY)
+        raise ValueError(tr(SEPARATELY))
     ref = body.get("ref", "")
     if ref and body["kind"] not in FIELDS:
-        raise ValueError(SEPARATELY)
+        raise ValueError(tr(SEPARATELY))
     chain = field_chain(obj, ref) if ref else []
     chosen = chain[-1][0] if chain else obj
     if (chosen.tag, object_name(chosen)) != (body["kind"], body["name"]):
-        raise ValueError(STALE)
+        raise ValueError(tr(STALE))
     attribute = body.get("formAttribute", "")
     if (mode or attribute) and chosen.tag not in FORMS:
-        raise ValueError("Выберите форму")
+        raise ValueError(tr("Выберите форму"))
     if attribute:
         creation.validate_name(attribute)
-    plan.ensure(rel)
+    plan.ensure(rel, shell=body.get("typeOnly") is True and not ref and len(parts) == 2)
     result_ref = plan.field(rel, chain) if chain else ""
     if chosen.tag in FORMS:
         plan.form(rel, mode, attribute)
@@ -598,20 +600,20 @@ def form_stamp(dump, body):
 
 def refresh_form(source, extension, body, request):
     if not re.fullmatch(r"(?:\w+/\w+/)*\w+/\w+/Ext/Form\.xml", body):
-        raise ValueError("Выберите управляемую форму расширения")
+        raise ValueError(tr("Выберите управляемую форму расширения"))
     descriptor = body.removesuffix("/Ext/Form.xml") + ".xml"
     stamp = form_stamp(extension, body)
     plan = BorrowPlan(source, extension)
     existing = plan.current(body)
     raw = plan.current(descriptor)
     if not raw or not existing or xml(raw)[0].tag not in FORMS or xml(existing).find("BaseForm") is None:
-        raise ValueError("Обновление доступно только для заимствованной формы")
+        raise ValueError(tr("Обновление доступно только для заимствованной формы"))
     if request.get("stamp") != stamp or request.get("formRevision") != sha256(existing).hexdigest():
-        raise ValueError("Форма или её оригинал изменились. Перечитайте форму перед обновлением.")
+        raise ValueError(tr("Форма или её оригинал изменились. Перечитайте форму перед обновлением."))
     plan.ensure(descriptor)
     plan.form(descriptor, "", "", updating=True)
     if form_stamp(extension, body) != stamp:
-        raise ValueError(STALE)
+        raise ValueError(tr(STALE))
     changed = plan.publish()
     return dict(path=body, paths=changed, updated=bool(changed))
 
@@ -622,44 +624,44 @@ def original_location(extension, rel, request):
     parts = rel.removesuffix(".xml").split("/")
     if (not rel.endswith(".xml") or len(parts) < 2 or len(parts) % 2
             or not all(creation.NAME.fullmatch(p) for p in parts)):
-        raise ValueError("Выберите заимствованный объект расширения")
+        raise ValueError(tr("Выберите заимствованный объект расширения"))
     ext = xml(extension.path(CONFIG))[0]
     origin = xml(source.path(CONFIG))[0]
     if (ext.find("Properties/ConfigurationExtensionPurpose") is None
             or origin.find("Properties/ConfigurationExtensionPurpose") is not None):
-        raise ValueError("Неверная привязка расширения к основной конфигурации")
+        raise ValueError(tr("Неверная привязка расширения к основной конфигурации"))
     for index in range(0, len(parts), 2):
         path = "/".join(parts[:index + 2]) + ".xml"
         name = creation.validate_name(parts[index + 1])
         for dump, owner in ((extension, ext), (source, origin)):
             if not any(item.text == name and object_path(item.tag, name) == "/".join(parts[index:index+2]) + ".xml"
                        for item in owner.findall("ChildObjects/*")):
-                raise ValueError("Объект не зарегистрирован у владельца: " + name)
+                raise ValueError(tr("Объект не зарегистрирован у владельца: {name}", {'name': name}))
         try:
             ext = xml(extension.path(path))[0]
             origin = xml(source.path(path))[0]
         except (OSError, IndexError, ValueError) as error:
-            raise ValueError("Не удалось прочитать описание объекта или его оригинала: " + name) from error
+            raise ValueError(tr("Не удалось прочитать описание объекта или его оригинала: {name}", {'name': name})) from error
         if object_path(ext.tag, object_name(ext)) != "/".join(parts[index:index + 2]) + ".xml":
-            raise ValueError(STALE)
+            raise ValueError(tr(STALE))
         if (ext.findtext("Properties/ObjectBelonging") != "Adopted" or ext.tag != origin.tag
                 or object_name(origin) != name
                 or ext.findtext("Properties/ExtendedConfigurationObject", "").lower() != adoption_id(origin)):
-            raise ValueError("Не подтверждена связь с оригиналом по UUID: " + name)
+            raise ValueError(tr("Не подтверждена связь с оригиналом по UUID: {name}", {'name': name}))
     ref = request.get("ref", "")
     original_ref = "0.0"
     if ref:
         for ext, _ in field_chain(ext, ref, members_only=False):
             uid = ext.findtext("Properties/ExtendedConfigurationObject", "").lower()
             if ext.findtext("Properties/ObjectBelonging") != "Adopted" or not uid:
-                raise ValueError("Выбран собственный реквизит расширения")
+                raise ValueError(tr("Выбран собственный реквизит расширения"))
             matches = [(node, key) for node, key in indexed(origin, original_ref, "ChildObjects")
                        if node.tag == ext.tag and node.get("uuid", "").lower() == uid]
             if len(matches) != 1:
-                raise ValueError("Не найден однозначный оригинал реквизита по UUID: " + object_name(ext))
+                raise ValueError(tr("Не найден однозначный оригинал реквизита по UUID: {object_name}", {'object_name': (object_name(ext))}))
             origin, original_ref = matches[0]
     if (ext.tag, object_name(ext)) != (request["kind"], request["name"]):
-        raise ValueError(STALE)
+        raise ValueError(tr(STALE))
     result = dict(path=rel, ref=original_ref if ref else "", name=object_name(origin), kind=origin.tag,
                   uuid=adoption_id(origin))
     if request.get("members"):

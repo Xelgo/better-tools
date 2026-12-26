@@ -23,6 +23,7 @@
 # SOFTWARE.
 
 
+from language import tr
 import json
 import re
 from pathlib import Path
@@ -76,14 +77,14 @@ def owner_kind(root, source=None):
 
 def target(root, ref):
     if not isinstance(ref, str) or not re.fullmatch(r"0(?:\.\d+)*", ref):
-        raise ValueError("Неверный адрес элемента")
+        raise ValueError(tr("Неверный адрес элемента"))
     item = root
     for part in ref.split(".")[1:]:
         if int(part) >= len(item) or item.tag in ("BaseForm", "Attributes", "Commands", "CommandInterface"):
-            raise ValueError("Элемент формы недоступен")
+            raise ValueError(tr("Элемент формы недоступен"))
         item = item[int(part)]
     if item.tag not in CATALOG or (item.tag == "Form" and item is not root):
-        raise ValueError("Для элемента нет обработчиков")
+        raise ValueError(tr("Для элемента нет обработчиков"))
     return item
 
 
@@ -97,17 +98,19 @@ def definitions(root, kind, owner):
         if key not in records:
             continue
         name, context, args, since, owners = records[key]
-        if isinstance(args, list):
-            variants = zip(args[::2], args[1::2])
-            args = next((params for platform, params in reversed(list(variants))
-                         if version >= FORMATS[platform]), args[1])
         if since and version < FORMATS[since]:
             continue
         if kind == "Table" and owner == "Unbound" and key not in UNBOUND_TABLE_EVENTS:
             continue
         if owners and owner not in owners.split(", "):
             continue
-        yield dict(event=key, name=name, context=context, args=args)
+        row = dict(event=key, name=name, context=context, args=args)
+        if isinstance(args, list):
+            # 旧处理器保留原有参数，新过程使用当前版本的签名。
+            variants = [params for platform, params in zip(args[::2], args[1::2]) if version >= FORMATS[platform]]
+            row["args"] = variants[-1] if variants else args[1]
+            row["alternatives"] = variants[:-1]
+        yield row
 
 
 def table_source(item, types, table_paths):

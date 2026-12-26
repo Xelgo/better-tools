@@ -3,6 +3,7 @@
 from contextlib import contextmanager
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -84,8 +85,8 @@ class SheetTemplateReader(unittest.TestCase):
             before = seed_sheet(file.read_bytes())
             file.write_bytes(before)
             body = dict(path=SHEET, revision=revision(before), sheetChanges=PRINT)
-            with self.assertRaisesRegex(ValueError, 'диапазона'):
-                save(dump, dict(body, sheetChanges=PRINT + [dict(PRINT[0], row=1000)]))
+            with self.assertRaisesRegex(ValueError, 'Размер листа'):
+                save(dump, dict(body, sheetChanges=PRINT + [dict(PRINT[0], row=1000, column=1000)]))
             self.assertEqual(file.read_bytes(), before)
             saved = save(dump, body)
             raw = file.read_bytes()
@@ -199,7 +200,7 @@ class SheetTemplateMcp(unittest.TestCase):
             before = file.read_bytes()
             for case, expected, base, ops in (
                 ('stale', 'Файл изменён', rev, PRINT),
-                ('column', 'диапазона', current, [PRINT[0], dict(PRINT[1], column=1000)]),
+                ('size', 'Размер листа', current, [PRINT[0], dict(PRINT[1], row=1000, column=1000)]),
                 ('duplicate cell', 'Повторная операция', current, [PRINT[0], dict(PRINT[0], value='Другое')]),
                 ('duplicate name', 'уникальным', current, [PRINT[0], dict(PRINT[3], name='шапка')]),
                 ('reversed range', 'диапазона', current, [PRINT[0], dict(PRINT[4], name='Итог', endRow=1)]),
@@ -226,12 +227,53 @@ class SheetTemplateMcp(unittest.TestCase):
             self.refused(mcp, 'edit_sheet_template', 'правилам поддержки', **args,
                          revision=view['revision'], operations=PRINT)
 
+    def test_sparse_growth_and_area_persist_after_restart(self):
+        file = self.addon / SHEET
+        with self.connect(self.area) as mcp:
+            create_print(mcp, 'Прокат')
+            file.write_bytes(seed_sheet(file.read_bytes()))
+            original = file.read_bytes()
+            initial = self.read(mcp)
+            self.assertEqual((initial['editableRows'], initial['rows'][0]['editableColumns']), (12, 12))
+            saved = self.edit(mcp, initial['revision'], [
+                dict(op='setCell', row=20, column=15, type='Text', value='Итог'),
+                dict(op='addArea', name='Итоги', row=20, endRow=24, column=15, endColumn=18),
+            ])
+            self.assertTrue(saved['changed'])
+            written = file.read_bytes()
+            source_row = re.search(rb'<rowsItem>\s*<index>5</index>.*?</rowsItem>', original, re.S).group()
+            self.assertIn(source_row, written)
+            doc = xml(written)
+            self.assertEqual((doc.findtext('height'), doc.findtext('vgRows'), doc.findtext('columns/size')),
+                             ('24', '24', '18'))
+            self.assertEqual(doc.findall('rowsItem')[-1].findtext('index'), '19')
+            self.assertEqual(len(doc.findall('rowsItem')), len(xml(original).findall('rowsItem')) + 1)
+            remote = self.read(mcp, range=dict(row=20, column=15, endRow=24, endColumn=18))
+            self.assertEqual(remote['revision'], saved['revision'])
+
+        with self.connect(self.area) as mcp:
+            reopened = self.read(mcp, range=remote['range'])
+            self.assertEqual(reopened, remote)
+            self.assertEqual([(cell['row'], cell['column'], cell['value']) for cell in reopened['cells']],
+                             [(20, 15, 'Итог')])
+            area = next(a for a in reopened['areas']['items'] if a['name'] == 'Итоги')
+            self.assertEqual((area['row'], area['endRow'], area['column'], area['endColumn']), (20, 24, 15, 18))
+            # Each operation fits on its own. Their combined dimensions exceed the limit.
+            self.refused(mcp, 'edit_sheet_template', 'Размер листа', revision=saved['revision'], operations=[
+                dict(op='setCell', row=200, column=15, type='Text', value='Строка'),
+                dict(op='addArea', name='Широкая', column=15, endColumn=1000),
+            ])
+            self.assertEqual(file.read_bytes(), written)
+            self.assertEqual(self.read(mcp)['revision'], saved['revision'])
+
     def test_direct_open(self):
         with self.connect(self.main) as mcp:
             fqn = 'CommonTemplate.Печать'
             mcp.call('create_metadata', fqn=fqn)
             current = mcp.call('read_sheet_template', fqn=fqn)
-            mcp.call('edit_sheet_template', fqn=fqn, revision=current['revision'], operations=PRINT)
-            self.assertEqual(mcp.call('read_sheet_template', fqn=fqn)['areas']['total'], 2)
+            areas = PRINT + [dict(op='addArea', name='Примечания', row=20)]
+            mcp.call('edit_sheet_template', fqn=fqn, revision=current['revision'], operations=areas)
+            opened = mcp.call('read_sheet_template', fqn=fqn)
+            self.assertEqual((opened['areas']['total'], opened['height']), (3, 20))
         self.assertTrue((runtime(self.main) / 'tmp').is_dir())
         self.assertFalse((self.main / '.build').exists())

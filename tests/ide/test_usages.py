@@ -15,6 +15,7 @@ sys.path.insert(
     0, str(Path(__file__).resolve().parents[2] / "ZCode/packages/desktop/one-c")
 )
 import app
+import language
 import usages
 from check_forms import descriptor, write
 from properties import inspect_xml
@@ -449,6 +450,17 @@ class Usages(unittest.TestCase):
                 kinds = [r["kind"] for r in found["results"]]
                 self.assertEqual(kinds, sorted(kinds, key=lambda k: (k == "возможно", k == "свой состав", k)))
 
+    def test_english_notes_keep_the_original_search_keys(self):
+        rows = self.find(limit=1000, **TARGETS["common"])["results"]
+        with language.using("en"):
+            report = self.find(limit=1000, **TARGETS["common"])
+        self.assertTrue(report["excluded"].startswith("Search excludes"))
+        translated = report["results"]
+        keys = ("path", "group", "kind", "line", "text")
+        self.assertEqual([[row[k] for k in keys] for row in translated],
+                         [[row[k] for k in keys] for row in rows])
+        self.assertIn("unknown value type", [row["note"] for row in translated])
+
     def test_context_of_a_row(self):
         rows = self.find(limit=1000, **TARGETS["common"])["results"]
         places = {(r["path"].split("/")[1], r.get("project", ""), r["line"]): r.get("method") for r in rows}
@@ -535,17 +547,95 @@ class Usages(unittest.TestCase):
 Б = "Код, Комментарий";
 З = "ВЫБРАТЬ С.Комментарий
     |ИЗ Справочник.Склады КАК С";
-З = "SELECT P.Комментарий FROM Catalog.Товары AS P";
-З = "ВЫБРАТЬ Х.Комментарий ИЗ Данные КАК Х";''')
+З = "SELECT P.Комментарий AS Комментарий FROM Catalog.Товары AS P";
+З = "ВЫБРАТЬ Х.Комментарий ИЗ Данные КАК Х";
+З = "ВЫБРАТЬ &Комментарий ИЗ Справочник.Товары";
+З = "ВЫБРАТЬ 1 Как
+    |Комментарий ИЗ Справочник.Товары";
+З = "SELECT 1 as Комментарий FROM Data";''')
         write(root, "Reports/Продажи/Templates/Схема/Ext/Template.xml", """<DataCompositionSchema>
 <query>ВЫБРАТЬ Л.Комментарий ИЗ Справочник.Люди КАК Л</query>
 <query>ВЫБРАТЬ Х.Комментарий ИЗ Данные КАК Х</query>
-<query>ВЫБРАТЬ Т.Комментарий ИЗ Справочник.Товары КАК Т</query></DataCompositionSchema>""")
+<query>ВЫБРАТЬ Т.Комментарий ИЗ Справочник.Товары КАК Т</query>
+<query>ВЫБРАТЬ &amp;Комментарий ИЗ Справочник.Товары</query>
+<query>ВЫБРАТЬ 1 КАК Комментарий ИЗ Справочник.Товары</query></DataCompositionSchema>""")
         result = self.find(fqn="Catalog.Товары", member="Комментарий", ref=ref)
         self.assertEqual(result["groups"], {"Код": 1, "Запросы": 2, "Возможно": 4})
+        self.assertEqual([(r["line"], r.get("mentions", 1)) for r in result["results"] if r["kind"] == "запрос"],
+                         [(10, 1), (4, 1)])
         self.assertEqual([(r["line"], r["note"], r.get("mentions", 1)) for r in result["results"][3:]],
                          [(4, "совпало имя поля", 2), (6, "имя в строке", 2),
                           (11, "совпало имя поля в запросе", 1), (3, "совпало имя поля в запросе", 1)])
+
+    def article_ref(self):
+        root = self.base / "Основная"
+        write(root, "Catalogs/Товары.xml", descriptor("Catalog", "Товары", attribute("Артикул", "xs:string")))
+        nodes = inspect_xml((root / "Catalogs/Товары.xml").read_bytes())["nodes"]
+        return next(n["id"] for n in nodes if n["kind"] == "Attribute")
+
+    def test_query_field_after_commented_alias_keyword(self):
+        ref = self.article_ref()
+        write(self.base / "Основная", "CommonModules/Другой/Ext/Module.bsl", '''З = "ВЫБРАТЬ Т.Код, // так же как
+    |Артикул ИЗ Справочник.Товары КАК Т";
+З = "ВЫБРАТЬ Т.Код Как
+    |Артикул ИЗ Справочник.Товары КАК Т";''')
+        result = self.find(fqn="Catalog.Товары", member="Артикул", ref=ref)
+        self.assertEqual([(r["kind"], r["line"]) for r in result["results"]], [("запрос", 2)])
+
+    def test_field_through_reference_in_code_and_form(self):
+        root = self.base / "Основная"
+        ref = self.article_ref()
+        write(root, "Documents/Заказ.xml", descriptor("Document", "Заказ", attribute("Товар", "cfg:CatalogRef.Товары")
+              + "<TabularSection><Properties><Name>Строки</Name></Properties></TabularSection>"))
+        module = TARGETS["form"]["modulePath"]
+        form = module.removesuffix("/Module.bsl") + ".xml"
+        obj = TARGETS["object"]["modulePath"]
+        write(root, obj, "ЭтотОбъект.Артикул;\nЭтотОбъект.Товар.Артикул;")
+        write(root, module, "Объект.Артикул;\nОбъект.строки.Артикул;\nОбъект.Товар.Артикул;")
+        write(root, form, """<Form><DataPath>Объект.Артикул</DataPath>
+<DataPath>Объект.Строки.Артикул</DataPath>
+<DataPath>Объект.Товар.Артикул</DataPath></Form>""")
+        result = self.find(fqn="Catalog.Товары", member="Артикул", ref=ref)
+        self.assertEqual(result["groups"], {"Возможно": 3})
+        self.assertEqual({(r["path"], r["line"], r.get("mentions", 1)) for r in result["results"]},
+                         {(module, 3, 1), (form, 3, 1), (obj, 2, 1)})
+
+    def test_external_tabular_section_in_form_and_module(self):
+        ref = self.article_ref()
+        folder = self.base / "Обработки"
+        write(folder, "Обмен.xml", descriptor("ExternalDataProcessor", "Обмен",
+              "<TabularSection><Properties><Name>Товары</Name></Properties></TabularSection><Form>Загрузка</Form>"))
+        form = "Обмен/Forms/Загрузка/Ext/Form"
+        write(folder, form + ".xml", """<Form><DataPath>Объект.Товары.Артикул</DataPath>
+<DataPath>Объект.Товар.Артикул</DataPath></Form>""")
+        write(folder, form + "/Module.bsl", "Объект.Товары.Артикул;\nОбъект.Товар.Артикул;")
+        self.workspace.change(dict(op="project", revision=self.workspace.state["revision"], kind="external",
+                                   owner="main", path=str(folder / "Обмен.xml")))
+        result = self.find(fqn="Catalog.Товары", member="Артикул", ref=ref)
+        self.assertEqual(result["groups"], {"Возможно": 2})
+        self.assertEqual({(r["path"], r["line"], r.get("mentions", 1)) for r in result["results"]},
+                         {(form + ".xml", 2, 1), (form + "/Module.bsl", 2, 1)})
+
+    def test_external_files_of_one_name(self):
+        ref = self.article_ref()
+        section = "<TabularSection><Properties><Name>Товар</Name></Properties></TabularSection>"
+        field = attribute("Товар", "cfg:CatalogRef.Товары")
+        for folder, content in ("Первая", section), ("Вторая", field):
+            write(self.base / folder, "Обмен.xml", descriptor("ExternalDataProcessor", "Обмен", content + "<Form>Загрузка</Form>"))
+            write(self.base / folder, "Обмен/Forms/Загрузка/Ext/Form.xml", "<Form><DataPath>Объект.Товар.Артикул</DataPath></Form>")
+            self.workspace.change(dict(op="project", revision=self.workspace.state["revision"], kind="external",
+                                       owner="main", path=str(self.base / folder / "Обмен.xml")))
+        result = self.find(fqn="Catalog.Товары", member="Артикул", ref=ref)
+        self.assertIn("Обмен/Forms/Загрузка/Ext/Form.xml", {r["path"] for r in result["results"]})
+
+    def test_query_field_after_address_in_quotes(self):
+        ref = self.article_ref()
+        write(self.base / "Основная", "CommonModules/Другой/Ext/Module.bsl", '''З = "ВЫБРАТЬ 1 ИЗ Справочник.Товары КАК Т
+    |ГДЕ Т.Сайт = ""http://a"" И Т.Артикул = 1";
+З = "ВЫБРАТЬ ""http://a"" КАК
+    |Артикул ИЗ Справочник.Товары КАК Т";''')
+        result = self.find(fqn="Catalog.Товары", member="Артикул", ref=ref)
+        self.assertEqual([(r["kind"], r["line"]) for r in result["results"]], [("запрос", 2)])
 
     def test_external_descriptor_and_unreadable_link(self):
         folder = self.base / "Обработки"

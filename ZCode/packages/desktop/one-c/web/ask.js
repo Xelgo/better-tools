@@ -3,7 +3,7 @@
 window.ask = (() => {
   let last = Promise.resolve();
   // With a choice the answer "yes" is the number of the chosen option as text, the first one is the default.
-  function show(text, { title, yes, no = "Отмена", danger = false, choice }) {
+  function show(text, { title, yes, no = tr("Отмена"), danger = false, choice }) {
     return new Promise((resolve) => {
       const focused = document.activeElement;
       const box = document.createElement("dialog");

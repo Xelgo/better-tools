@@ -75,6 +75,9 @@
 .typeRow :is(button, i) { width: 18px; flex: none; padding: 2px; }
 .typeRow :is(button, i) svg { width: 14px; height: 14px; }
 .typeRow.child { padding-left: 20px; }
+.typeCandidate {flex-wrap: wrap; cursor: default; padding-block: 3px}
+.typeCandidate small {color: var(--muted)}
+.typeCandidate button {width: auto; color: var(--accent); margin-left: auto; padding: 4px 6px}
 .typeRow span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .typeEmpty { padding: 6px 25px; color: var(--muted); }
 .typeOptions { min-height: 2.25em; flex: none; }

@@ -160,6 +160,6 @@ def changes(sheet, operations):
 
 
 def patch(raw, operations):
-    updated = spreadsheet.patch(raw, changes(spreadsheet.project(raw), operations))
+    updated = spreadsheet.patch(raw, changes(spreadsheet.project(raw), operations), expand=True)
     spreadsheet.project(updated)
     return updated

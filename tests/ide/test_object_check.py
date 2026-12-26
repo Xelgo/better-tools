@@ -445,6 +445,21 @@ class ObjectCheck(unittest.TestCase):
         write(self.root, SUBSCRIPTION, self.files[SUBSCRIPTION].replace("</Source>", sources))
         self.assertEqual(self.check("EventSubscription.Запись")["findings"], [])
 
+    def test_subscription_language(self):
+        from language import using
+
+        write(self.root, "CommonModules/Обмен.xml", described("CommonModule", "Обмен", "<Server>false</Server>"))
+        sources = "<v8:Type>cfg:DocumentObject.Заказ</v8:Type></Source>"
+        subscription = self.files[SUBSCRIPTION].replace("BeforeWrite", "Posting")
+        with using("en"):
+            write(self.root, SUBSCRIPTION, subscription)
+            row, = self.check("EventSubscription.Запись", ide=True)["findings"]
+            self.assertEqual(row["message"], 'Subscription source has no event "Posting".')
+            write(self.root, SUBSCRIPTION, subscription.replace("</Source>", sources))
+            messages = {r["code"]: r["message"] for r in self.check("EventSubscription.Запись")["findings"]}
+            self.assertIn('common module "Обмен"', messages["handler-context"])
+            self.assertIn('"Posting" event: CatalogObject.', messages["event"])
+
     def test_subscription_parameters(self):
         for signature in ("()", "(Источник)", "(Источник, Отказ, Замещение, Режим)"):
             write(self.root, COMMON, self.files[COMMON].replace("(Источник, Отказ)", signature))

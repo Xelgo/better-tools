@@ -30,7 +30,7 @@ function formStandardFields(t, prefix, owner) {
 async function openFormSource(target) {
   if (!target.parent && (target.owner || target.path)) {
     const owner = await resolveFileNode(target.owner || target.path);
-    if (!owner) return status("Объект отсутствует в дереве", true);
+    if (!owner) return status(tr("Объект отсутствует в дереве"), true);
     if (!owner.children) await expand(owner);
     const member = walkTree(owner.children, n => n.ref === target.ref && n.label === target.label);
     target = member || owner;
@@ -74,7 +74,7 @@ window.formPreviewAttributes = function (t) {
 window.formResetButton = function (row, label, text, hidden, onReset) {
   const reset = document.createElement("button");
   reset.className = "resetProperty";
-  reset.title = "Вернуть значение по умолчанию — " + text;
+  reset.title = tr("Вернуть значение по умолчанию — {text}", { text: (text) + "" });
   reset.setAttribute("aria-label", reset.title);
   reset.innerHTML = icon("rotate-ccw");
   reset.hidden = hidden;
@@ -91,10 +91,10 @@ function paneTabs(host, selected) {
   }
 }
 function formOrigin(node) {
-  if (node.extensionOrigin === "source" && node.group) return "Из основной конфигурации · Только чтение";
-  return ({source: node.owner ? "Основная конфигурация" : "Основная конфигурация · доступно заимствование",
-    borrowed: "Заимствовано из основной конфигурации", own: "Добавлено в расширении",
-    extension: "Форма заимствована из основной конфигурации"})[node.extensionOrigin] || "";
+  if (node.extensionOrigin === "source" && node.group) return tr("Из основной конфигурации · Только чтение");
+  return ({source: node.owner ? tr("Основная конфигурация") : tr("Основная конфигурация · доступно заимствование"),
+    borrowed: tr("Заимствовано из основной конфигурации"), own: tr("Добавлено в расширении"),
+    extension: tr("Форма заимствована из основной конфигурации")})[node.extensionOrigin] || "";
 }
 function borrowedForm(t) {
   const project = projects.forPath(t.path)?.project;
@@ -123,28 +123,28 @@ function updateFormActions(t) {
   }
   toggle.setAttribute("aria-pressed", String(!!t.changedFormOnly));
   const state = t.doc.extensionForm;
-  const unavailable = state?.reason || "Нет связи с основной конфигурацией";
-  const message = !state?.available ? unavailable : state.minimal ? "Заимствован только модуль" :
-    state.outdated ? "Основная форма изменилась" : "Основа актуальна";
+  const unavailable = state?.reason || tr("Нет связи с основной конфигурацией");
+  const message = !state?.available ? unavailable : state.minimal ? tr("Заимствован только модуль") :
+    state.outdated ? tr("Основная форма изменилась") : tr("Основа актуальна");
   const removed = (state?.removed || []).map(item => item.name).filter(Boolean);
-  badge.textContent = message + (removed.length ? " · Удалено объектов " + removed.length : "");
+  badge.textContent = message + (removed.length ? tr(" · Удалено объектов {length}", { length: (removed.length) + "" }) : "");
   badge.title = [message, ...removed].join("\n");
   reload.hidden = !!state.minimal;
   if (state.minimal) {
     const note = document.createElement("div");
-    note.textContent = "Разметка из основной конфигурации · Только чтение";
+    note.textContent = tr("Разметка из основной конфигурации · Только чтение");
     badge.append(note);
     const add = document.createElement("button");
-    add.textContent = "Добавить разметку";
-    add.title = t.dirty ? "Сначала сохраните изменения формы" : "Заимствовать элементы формы и используемые поля";
+    add.textContent = tr("Добавить разметку");
+    add.title = t.dirty ? tr("Сначала сохраните изменения формы") : tr("Заимствовать элементы формы и используемые поля");
     add.disabled = !t.support || t.dirty || t.saving || !!t.previewing;
     add.onclick = () => projects.borrowFormAttribute(t, "", "Form").catch(err => status(err.message, true));
     badge.append(add);
   }
   badge.classList.toggle("outdated", !state?.available || state.outdated);
   reload.disabled = !state?.available || !state.outdated || !t.support || t.dirty || t.saving || !!t.previewing || !!t.refreshingForm;
-  reload.title = !state?.available ? unavailable : t.dirty ? "Сначала сохраните изменения формы" :
-    !state.outdated ? "Основа актуальна" : "Обновить форму";
+  reload.title = !state?.available ? unavailable : t.dirty ? tr("Сначала сохраните изменения формы") :
+    !state.outdated ? tr("Основа актуальна") : tr("Обновить форму");
 }
 $("changedFormOnly").onclick = () => {
   if (!active || !borrowedForm(active)) return;
@@ -156,17 +156,17 @@ $("refreshExtensionForm").onclick = () => {
   if (!t || !borrowedForm(t) || !t.doc.extensionForm?.outdated || $("refreshExtensionForm").disabled) return;
   const revision = t.revision, stamp = t.doc.stamp;
   const project = projects.forPath(t.path);
-  projects.modal("Обновить форму", "<p>Применить изменения основной формы «" + esc(t.n.label) +
-    "» к расширению «" + esc(project.project.label) + "»? Изменения будут записаны в файлы расширения.</p>",
-    "Обновить", async () => {
+  projects.modal(tr("Обновить форму"), `<p>${esc(tr("Применить изменения основной формы «{value}» к расширению «{value2}»? Изменения будут записаны в файлы расширения.", { value: String((t.n.label) ?? ""), value2: String((project.project.label) ?? "") })
+    )}</p>`,
+    tr("Обновить", {}, "update"), async () => {
       if (active !== t || t.revision !== revision || t.dirty || t.previewing || t.saving || t.refreshingForm)
-        throw Error("Вкладка изменилась. Проверьте и сохраните изменения формы.");
+        throw Error(tr("Вкладка изменилась. Проверьте и сохраните изменения формы."));
       t.refreshingForm = true;
       updateFormActions(t);
       try {
         const result = await projects.post({op:"refreshForm", path:t.path, formRevision:revision, stamp});
         await window.refreshBorrowedMetadata(project, result.paths);
-        status(result.updated ? "Форма обновлена · " + t.n.label : "Основа актуальна");
+        status(result.updated ? tr("Форма обновлена · {label}", { label: (t.n.label) + "" }) : tr("Основа актуальна"));
       } finally {
         t.refreshingForm = false;
         if (active === t) updateFormActions(t);
@@ -178,11 +178,12 @@ function formElements(t, groups, lineage, focus) {
   const outline = $("outline");
   const scroll = outline.scrollTop;
   const commands = t.leftPane === "interface";
-  $("outlineTitle").textContent = commands ? "Интерфейс" : "Элементы";
+  $("outlineTitle").textContent = commands ? tr("Интерфейс") : tr("Элементы");
   paneTabs("elementTabs", t.leftPane);
   for (const id of ["moveUp", "moveDown", "foldOutline"]) $(id).hidden = commands;
   function item(n, depth, matched) {
-    const name = ({AutoCommandBar:"Командная панель", ContextMenu:"Контекстное меню", ExtendedTooltip:"Подсказка"})[n.kind] || n.name;
+    const name = n.kind === "Form" && n.name === "Форма" ? tr("Форма") :
+      ({AutoCommandBar:tr("Командная панель"), ContextMenu:tr("Контекстное меню"), ExtendedTooltip:tr("Подсказка")})[n.kind] || n.name;
     const tip = [name, formProp(t,n,"DataPath"),formProp(t,n,"Title"),formOrigin(n)].filter(Boolean).join(" · ");
     const hit = matched || !q || normalized(tip).includes(q);
     const children = Array.from(groups.get(n.id) || []).filter(([key]) =>
@@ -192,13 +193,13 @@ function formElements(t, groups, lineage, focus) {
     if (!nested && depth && (!hit || (t.changedFormOnly && !changed))) return "";
     if (focus && lineage.has(n.id) && n.id !== t.ref) t.collapsed.delete(n.id);
     const closed = !q && t.collapsed.has(n.id);
-    const marker = nested ? '<button class="twist" data-fold="'+n.id+'" aria-expanded="'+!closed+'" title="'+(closed?"Развернуть":"Свернуть")+'">'+icon(closed?"chevron-right":"chevron-down")+'</button>' : '<i></i>';
+    const marker = nested ? '<button class="twist" data-fold="'+n.id+'" aria-expanded="'+!closed+'" title="'+(closed?tr("Развернуть"):tr("Свернуть"))+'">'+icon(closed?"chevron-right":"chevron-down")+'</button>' : '<i></i>';
     return '<div class="elementLine" style="--level:'+depth+'">'+marker+
       '<button data-ref="'+n.id+'" class="part '+(n.id===t.ref || t.multi?.has(n.id)?"picked ":"")+(changed?"modified":"")+'" title="'+esc(tip)+'">'+
-      formNodeIcon(t,n)+'<span>'+esc(name)+(n.extensionOrigin==="extension"?" (расширение)":"")+'</span></button></div>'+(closed?"":nested);
+      formNodeIcon(t,n)+'<span>'+esc(name)+(n.extensionOrigin==="extension"?tr(" (расширение)"):"")+'</span></button></div>'+(closed?"":nested);
   }
   if (commands) {
-    const panels = {NavigationPanel:"Панель навигации",CommandBar:"Командная панель"};
+    const panels = {NavigationPanel:tr("Панель навигации"),CommandBar:tr("Командная панель")};
     const commands = [...(t.doc.layout.interface || [])];
     const seen = new Set(commands.map(c=>c.command));
     for (const n of t.doc.nodes) {
@@ -210,7 +211,7 @@ function formElements(t, groups, lineage, focus) {
     outline.innerHTML = commands.filter(c=>(!t.changedFormOnly || (c.ref && changedFormNode(t,t.byId.get(c.ref)))) &&
       normalized(c.command+" "+(panels[c.panel] || c.panel)).includes(q)).map(c=>
       '<button class="part" '+(c.ref?'data-ref="'+c.ref+'"':"disabled")+'>'+formNodeIcon(t,t.byId.get(c.ref),"Command")+
-      '<span>'+esc(c.command==="1"?"Авто · "+c.index:c.command)+'</span><small>'+esc(panels[c.panel]||c.panel)+(c.visible==="false"?" · скрыта":"")+'</small></button>').join("") || '<p>Нет команд</p>';
+      '<span>'+esc(c.command==="1"?tr("Авто · {index}", { index: (c.index) + "" }):c.command)+'</span><small>'+esc(panels[c.panel]||c.panel)+(c.visible==="false"?tr(" · скрыта"):"")+'</small></button>').join("") || `<p>${esc(tr("Нет команд"))}</p>`;
   } else {
     outline.innerHTML = item(t.doc.nodes[0],0,false);
   }
@@ -286,22 +287,22 @@ function attributeActions(t, node, member) {
     const borrow = mode => projects.borrowFormAttribute(t, member.name, mode)
       .catch(err => status(err.message, true));
     return [
-      ["Заимствовать", "file-plus", disabled, () => borrow(main ? "Form" : ""), "Alt+Shift+F2"],
-      ...(main ? [["Заимствовать со всеми реквизитами объекта", "list-tree", disabled, () => borrow("All")]] : []),
-      ["Свойства", "sliders-horizontal", false, properties, "Alt+Enter"],
+      [tr("Заимствовать"), "file-plus", disabled, () => borrow(main ? "Form" : ""), "Alt+Shift+F2"],
+      ...(main ? [[tr("Заимствовать со всеми реквизитами объекта"), "list-tree", disabled, () => borrow("All")]] : []),
+      [tr("Свойства"), "sliders-horizontal", false, properties, "Alt+Enter"],
     ];
   }
   const remove = () => formElementsDraft.removeAttribute(t, { name: node.name, table: column ? root.name : undefined })
     .catch(err => status(err.message, true));
   return [
-    ["Добавить реквизит", "plus", $("addFormAttribute").disabled, () => metadataTools.add(t, "Attribute")],
-    ["Добавить колонку реквизита", "plus", !writable || !(table || section), () => metadataTools.addFormColumn(t, section ? {name: member.path} : root)],
+    [tr("Добавить реквизит"), "plus", $("addFormAttribute").disabled, () => metadataTools.add(t, "Attribute")],
+    [tr("Добавить колонку реквизита"), "plus", !writable || !(table || section), () => metadataTools.addFormColumn(t, section ? {name: member.path} : root)],
     local && formList.settings(t, node)
-      ? ["Настройки списка…", "pencil", !writable, () => formList.open(t, node), "F2"]
-      : ["Изменить", "pencil", !local || !metadataTools.editableType(t, node), () => metadataTools.changeType(t, node), "F2"],
-    ["Удалить", "trash-2", !local || !writable || (column && !table) || !!bound || formProp(t,node,"MainAttribute") === "true", remove, "Alt+Shift+Del"],
-    ["Перейти к реквизиту", "arrow-up-right", !node, go, "F12"],
-    ["Свойства", "sliders-horizontal", !node, properties, "Alt+Enter"],
+      ? [tr("Настройки списка…"), "pencil", !writable, () => formList.open(t, node), "F2"]
+      : [tr("Изменить"), "pencil", !local || !metadataTools.editableType(t, node), () => metadataTools.changeType(t, node), "F2"],
+    [tr("Удалить"), "trash-2", !local || !writable || (column && !table) || !!bound || formProp(t,node,"MainAttribute") === "true", remove, "Alt+Shift+Del"],
+    [tr("Перейти к реквизиту"), "arrow-up-right", !node, go, "F12"],
+    [tr("Свойства"), "sliders-horizontal", !node, properties, "Alt+Enter"],
   ];
 }
 
@@ -313,7 +314,7 @@ function formDataRows(t, groups, focus) {
   const cmd = tab==="Команды";
   const q = normalized(t.dataQuery);
   paneTabs("dataTabs", tab);
-  $("dataTitle").textContent = tab;
+  $("dataTitle").textContent = tr(tab);
   $("addFormAttribute").hidden = !attr;
   $("addFormAttribute").disabled = !t.support || !t.doc.formPaths;
   $("editFormAttribute").hidden = !attr;
@@ -344,10 +345,10 @@ function formDataRows(t, groups, focus) {
     if (!suitable && !checked && !partial) return '<span class="saved"></span>';
     const available = t.support && root.support && prop?.savedFields && (suitable || checked) &&
       (!depth || !borrowedForm(t) || Object.hasOwn(t.doc.formPaths || {},path));
-    const hint = "Сохранение · " + path + (nested.length ? " · Вложенные поля — " + nested.join(", ") : "");
+    const hint = tr("Сохранение · {path}{value}", { path: (path) + "", value: (nested.length ? tr(" · Вложенные поля — {value}", { value: (nested.join(", ")) + "" }) : "") + "" });
     return '<span class="saved"><input type="checkbox" data-saved="'+esc(path)+'" data-root="'+esc(root.id)+'"'+
       (checked?" checked":"")+(partial?' data-partial':"")+(available?"":" disabled")+
-      ' title="'+esc(hint)+'" aria-label="'+esc("Сохранение · "+path)+'"></span>';
+      ' title="'+esc(hint)+'" aria-label="'+esc(tr("Сохранение · {path}", { path: (path) + "" }))+'"></span>';
   }
   function row(n, depth=0, prefix="", root=n) {
     const fromOwner = !!n.owner;
@@ -355,7 +356,7 @@ function formDataRows(t, groups, focus) {
     const name = fromOwner ? n.label : n.name;
     const path = prefix ? prefix+"."+(n.dataName || name) : name;
     const id = fromOwner ? "owner-" + root.id + "-" + path : n.id;
-    const type = cmd ? get("Action") : n.dataType || get("Type") || (n.kind==="TabularSection"?"Табличная часть":"Произвольный");
+    const type = cmd ? get("Action") : n.dataType || get("Type") || (n.kind==="TabularSection"?tr.mark("Табличная часть"):tr.mark("Произвольный"));
     const title = get("Title") || n.synonym || "";
     const primary = !fromOwner && main(n);
     const inherited = n.extensionOrigin === "source";
@@ -368,8 +369,8 @@ function formDataRows(t, groups, focus) {
       if (extra) subs.push(...columns(extra.id));
     }
     if (fromOwner) {
-      const props = [["Name", "Имя", name], ["Title", "Заголовок", title], ["Type", "Тип", type]]
-        .map(([key,label,value]) => ({ id: id+"@"+key, key, label, value, kind:"readonly", group:"Основные" }));
+      const props = [["Name", tr("Имя"), name], ["Title", tr("Заголовок"), title], ["Type", tr("Тип"), type]]
+        .map(([key,label,value]) => ({ id: id+"@"+key, key, label, value, kind:"readonly", group:tr.mark("Основные") }));
       members.set(id, { id, parent:root.extensionOrigin === "source" ? root.parent : root.id,
         field:n, kind:n.kind, name, path, props, support:0, extensionOrigin:n.extensionOrigin });
     } else {
@@ -386,24 +387,29 @@ function formDataRows(t, groups, focus) {
     const inner = open || t.changedFormOnly ? subs.map(c=>row(c,depth+1,path,root)).join("") : "";
     if (t.changedFormOnly && !inner && !changedFormNode(t,n)) return "";
     if (!inner && q && !normalized([name,type,title].join(" ")).includes(q)) return "";
-    const arrow = (t.changedFormOnly ? inner : subs.length) ? '<button class="twist" data-expand="'+esc(path)+'" aria-expanded="'+open+'" title="'+(open?"Свернуть":"Развернуть")+'">'+icon(open?"chevron-down":"chevron-right")+'</button>' : '<i></i>';
+    const arrow = (t.changedFormOnly ? inner : subs.length) ? '<button class="twist" data-expand="'+esc(path)+'" aria-expanded="'+open+'" title="'+(open?tr("Свернуть"):tr("Развернуть"))+'">'+icon(open?"chevron-down":"chevron-right")+'</button>' : '<i></i>';
     const used = get("UseAlways")==="true" || t.doc.layout.always?.includes(path);
-    const text = type.replace(/ \([0-9, ]+\)| \(неограниченная\)/g,"");
+    const short = type.replace(/ \([0-9, ]+\)| \(неограниченная\)/g, "");
+    const english = !cmd && document.documentElement.lang === "en";
+    const translateType = value => value.replace(/(^|, )([^,(.]+?)(?= \(|, |\.|$)/g,
+      (_, separator, kind) => separator + tr(kind));
+    const text = english ? translateType(short) : short;
+    const tooltip = english ? translateType(type).replaceAll(" (неограниченная)", " (" + tr("неограниченная") + ")") : type;
     const drag = attr && t.support && ((fromOwner && !borrowedForm(t)) || Object.hasOwn(t.doc.formPaths || {},path) || Object.hasOwn(t.doc.mainPaths || {},path))
       ? ' draggable="true" data-form-path="'+esc(path)+'"' : attr ? ' data-unavailable="'+esc(path)+'"' : '';
     const hint = [title || name, formOrigin(n)].filter(Boolean).join(" · ");
     return '<div'+drag+' class="dataRow '+(inherited ? "inheritedField " : "")+(selected.has(id)?"picked ":"")+(primary?"mainAttribute":"")+'" style="--level:'+depth+'">'+
       '<div>'+arrow+'<button data-field="'+esc(id)+'" title="'+esc(hint)+'">'+formNodeIcon(t,n)+'<span>'+esc(name)+'</span></button></div>'+
-      (attr?'<span class="usage">'+(used?"☑":/^(Строка|ФорматированнаяСтрока|Число)/.test(text)?"▫":"")+'</span>':"")+
+      (attr?'<span class="usage">'+(used?"☑":/^(Строка|ФорматированнаяСтрока|Число)/.test(type)?"▫":"")+'</span>':"")+
       (listed?savedCell(n,depth,path,root,type):"")+
-      (cmd && type && !inherited ? '<button class="formActionLink" data-handler="'+esc(type)+'" title="Открыть обработчик · '+esc(type)+'"><span>'+esc(type)+'</span>'+icon("arrow-up-right")+'</button>' :
-      '<span title="'+esc(type)+'">'+esc(primary?"("+text+")":text)+'</span>')+'</div>'+(open ? inner : "");
+      (cmd && type && !inherited ? '<button class="formActionLink" data-handler="'+esc(type)+`" title="${esc(tr("Открыть обработчик · {handler}", { handler: type }))}`+'"><span>'+esc(type)+'</span>'+icon("arrow-up-right")+'</button>' :
+      '<span title="'+esc(tooltip)+'">'+esc(primary?"("+text+")":text)+'</span>')+'</div>'+(open ? inner : "");
   }
   host.classList.toggle("attributeList",attr);
   host.classList.toggle("withSaved",listed);
-  host.innerHTML = '<div class="dataRow dataHead"><span>'+(attr?"Реквизит":cmd?"Команда":"Параметр")+'</span>'+
-    (attr?'<span>Использовать всегда</span>':"")+(listed?'<span>Сохранение</span>':"")+'<span>'+(cmd?"Действие":"Тип")+'</span></div>'+
-    (entries.map(n=>row(n)).join("") || '<p>'+(q?"Ничего не найдено":"Нет записей")+'</p>');
+  host.innerHTML = '<div class="dataRow dataHead"><span>'+(attr?tr("Реквизит"):cmd?tr("Команда"):tr("Параметр"))+'</span>'+
+    (attr?`<span>${esc(tr("Использовать всегда"))}</span>`:"")+(listed?`<span>${esc(tr("Сохранение"))}</span>`:"")+'<span>'+(cmd?tr("Действие"):tr("Тип"))+'</span></div>'+
+    (entries.map(n=>row(n)).join("") || '<p>'+(q?tr("Ничего не найдено"):tr("Нет записей"))+'</p>');
   for (const box of host.querySelectorAll("[data-partial]")) box.indeterminate = true;
   if (loading.size && t.loadingAttributeSources !== t.doc) {
     const doc = t.doc;
@@ -546,15 +552,15 @@ formLook.onchange = () => {
   const value = formLook.value;
   if (active?.mode === "form") paintForm(active);
   savingLook = savingLook.then(() => projects.post({ formLook: value }, "form-look"))
-    .catch(error => status("Не удалось сохранить вид формы. " + error.message, true));
+    .catch(error => status(tr("Не удалось сохранить вид формы. {message}", { message: (error.message) + "" }), true));
 };
 function previewLook(layout) {
   const legacy = layout.previewInterface === "legacy";
   const auto = legacy ? "taxi" : layout.previewInterface || "taxi";
   const choice = formLook.querySelector('[value="' + auto + '"]');
-  formLook.options[0].text = "Авто: " + choice.text;
+  formLook.options[0].text = tr("Авто: {text}", { text: (choice.text) + "" });
   formLook.title = legacy && formLook.value === "auto"
-    ? "Вместо интерфейса 8.2 показано Такси" : "Вид формы для всей рабочей области";
+    ? tr("Вместо интерфейса 8.2 показано Такси") : tr("Вид формы для всей рабочей области");
   return formLook.value === "auto" ? auto : formLook.value;
 }
 

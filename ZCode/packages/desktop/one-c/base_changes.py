@@ -1,5 +1,6 @@
 """Change tree for one project in one base. Built once per calculation and never changed after that."""
 
+from language import render, tr
 from hashlib import sha256
 
 from metadata import EXTRAS, MODULES
@@ -16,8 +17,8 @@ MAX_MARKS = 50
 ROOT = "Configuration.xml"
 ORDER = {kind: index for index, kind in enumerate(LABELS)}
 # Каталоги, в которых у части объекта есть свои файлы.
-PARTS = {"Forms": "Форма", "Templates": "Макет", "Commands": "Модуль команды", "Subsystems": "Подсистема",
-         "Recalculations": "Перерасчёт", "Tables": "Таблица", "Cubes": "Куб", "DimensionTables": "Таблица измерений"}
+PARTS = {"Forms": tr.mark("Форма"), "Templates": tr.mark("Макет"), "Commands": tr.mark("Модуль команды"), "Subsystems": tr.mark("Подсистема"),
+         "Recalculations": tr.mark("Перерасчёт"), "Tables": tr.mark("Таблица"), "Cubes": tr.mark("Куб"), "DimensionTables": tr.mark("Таблица измерений")}
 
 
 def part(owner, path):
@@ -27,7 +28,7 @@ def part(owner, path):
     label, title = "", []
     while len(names) > 1 and names[0] in PARTS:
         folder = names[0]
-        label = PARTS[folder]
+        label = tr(PARTS[folder])
         title.append(names[1].removesuffix(".xml"))
         prefix += names[0] + "/" + title[-1] + "/"
         names = names[2:]
@@ -36,7 +37,7 @@ def part(owner, path):
     name = "/".join(names)
     stem, _, suffix = names[-1].rpartition(".")
     known = {"bsl": MODULES, "xml": EXTRAS}.get(suffix, {}) if names[:-1] == ["Ext"] else {}
-    return path, known.get(stem) or "Файл " + name, "bsl" if suffix == "bsl" else "xml"
+    return path, tr(known[stem]) if stem in known else tr("Файл {name}", {'name': name}), "bsl" if suffix == "bsl" else "xml"
 
 
 def folder_of(owner):
@@ -47,13 +48,13 @@ def named(mark):
     """In the row of the whole object a reason of a recalculation needs its name."""
     verdict, text, place = mark
     match = RECALCULATION.fullmatch(place) if isinstance(place, str) else None
-    return (verdict, f"{PARTS['Recalculations']} {match[3]}: {text}", place) if match else mark
+    return (verdict, f"{tr(PARTS['Recalculations'])} {match[3]}: {render(text)}", place) if match else mark
 
 
 def marked(marks, limit=MAX_MARKS):
     """Reasons of a restructuring go first."""
     rows = sorted(marks, key=lambda mark: mark[0] != YES)
-    return dict(marks=[dict(restructure=verdict == YES, text=text) for verdict, text, _ in rows[:limit]],
+    return dict(marks=[dict(restructure=verdict == YES, text=render(text)) for verdict, text, _ in rows[:limit]],
                 marksTotal=len(rows))
 
 
@@ -90,9 +91,9 @@ class ChangeList:
         counts = dict(added=0, changed=0, deleted=0)
         for owner in owners:
             counts[self.change(owner)] += 1
-        root = "Расширение" if self.extension else "Конфигурация"
+        root = tr.mark("Расширение") if self.extension else tr.mark("Конфигурация")
         return dict(counts, kind=folder, type=KIND.get(folder, "Extension" if self.extension else "Configuration"),
-                    title=LABELS.get(KIND.get(folder), folder) or root,
+                    title=LABELS.get(KIND.get(folder), folder or root),
                     restructure=sum(owner in restructured for owner in owners),
                     unjudged=sum(any(mark[0] == UNKNOWN for mark in self.marks.get(owner, ())) for owner in owners))
 
@@ -109,7 +110,7 @@ class ChangeList:
         """Objects of a kind, or parts of an object."""
         offset, limit = max(offset, 0), min(max(limit, 1), MAX_PAGE)
         if kind not in self.folders or owner and (owner not in self.objects or folder_of(owner) != kind):
-            raise ValueError("Нет такой строки в списке изменений")
+            raise ValueError(tr("Нет такой строки в списке изменений"))
         result = dict(version=self.version, offset=offset)
         if owner:
             rows = self.parts(owner)
@@ -125,7 +126,7 @@ class ChangeList:
         change = self.change(owner)
         title = owner.partition("/")[2].removesuffix(".xml")
         if not title:
-            title = "Свойства расширения" if self.extension else "Свойства конфигурации"
+            title = tr("Свойства расширения") if self.extension else tr("Свойства конфигурации")
         row = dict(id=owner, title=title, change=change,
                    **marked(map(named, self.marks.get(owner, ())), SHORT_MARKS if change == "changed" else MAX_MARKS))
         if change != "changed":
@@ -153,10 +154,12 @@ class ChangeList:
                 elements.setdefault(place, []).append(mark)
         rows = []
         if common or owner in self.objects[owner] and not elements:
-            title = "Описание " + ("объекта" if owner != ROOT else "расширения" if self.extension else "конфигурации")
+            title = (tr("Описание объекта") if owner != ROOT else
+                     tr("Описание расширения") if self.extension else tr("Описание конфигурации"))
             rows.append((title, "changed", common, "xml", [owner]))
-        rows += [(title[:1].upper() + title[1:], change, marks, tag, [owner])
-                 for (title, change, tag), marks in elements.items()]
+        for (label, change, tag), marks in elements.items():
+            title = render(label)
+            rows.append((title[:1].upper() + title[1:], change, marks, tag, [owner]))
         for key, (title, paths, marks, tag) in files.items():
             # У формы и макета есть файл описания: без его появления или удаления изменилось только содержимое.
             changes = {self.change(path) for path in paths}
