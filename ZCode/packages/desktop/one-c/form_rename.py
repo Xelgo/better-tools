@@ -6,7 +6,7 @@ from collections import Counter
 import extension_forms
 import form_commands
 import form_controls
-from metadata import validate_name, xml
+from metadata import existing_name, validate_name, xml
 from module_methods import TOKEN, line_end, line_number, line_start
 from properties import _ITEM_REFERENCES, _spans, inspect_xml, item_links
 
@@ -14,8 +14,8 @@ PARTS = {tag for tag, _ in (*form_controls.TABLE, *form_controls.ADDITIONS.value
 PARTS.update(("SelectedItemsActionsPanel", "RowActionsPanel"))
 
 
-def name_edit(raw, start, end, new_name):
-    match = re.match(rb"""<[^\s>]+(?:\s+[^\s=]+\s*=\s*(?:"[^"]*"|'[^']*'))*?\s+name\s*=\s*(["'])(.*?)\1""",
+def name_edit(raw, start, end, new_name, attribute=b"name"):
+    match = re.match(rb"""<[^\s>]+(?:\s+[^\s=]+\s*=\s*(?:"[^"]*"|'[^']*'))*?\s+""" + attribute + rb"""\s*=\s*(["'])(.*?)\1""",
                      raw[start:end])
     if not match:
         raise ValueError("Не найдено имя узла в XML")
@@ -83,7 +83,7 @@ def reference(parent, node, names, links):
 def rename(dump, rel, raw, spec, support, mode):
     if not isinstance(spec, dict) or spec.keys() - {"name", "newName", "moduleRevision", "selected"}:
         raise ValueError("Укажите элемент формы и новое имя")
-    name, new = validate_name(spec.get("name")), validate_name(spec.get("newName"))
+    name, new = existing_name(spec.get("name")), validate_name(spec.get("newName"))
     root = xml(raw)
     source = extension_forms.original(dump, rel) if root.find("BaseForm") is not None else None
     changes = replacements(root, name, new, source)

@@ -994,7 +994,7 @@ def inspect_xml(raw: bytes) -> dict:
 
 
 def _spans(raw, wanted, whole=False):
-    """Locate a complete element for a move, or one leaf's text for editing."""
+    """Locate leaf text or, for all or selected paths, complete elements."""
     parser = expat.ParserCreate()
     stack, spans = [], {}
 
@@ -1016,7 +1016,7 @@ def _spans(raw, wanted, whole=False):
         if not opening:
             raise ValueError("Не найдено начало элемента XML")
         empty = raw[opening.end()-2:opening.end()] == b"/>"
-        if whole:
+        if whole is True or whole and path in whole:
             spans[path] = (pos, stop if empty else raw.index(b">", stop) + 1)
         elif empty:
             spans[path] = (stop-2, stop, b">", b"</" + tag.encode() + b">")

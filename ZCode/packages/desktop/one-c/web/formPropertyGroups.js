@@ -49,6 +49,12 @@ window.formPropertyGroups = (() => {
         }))
       : [];
   }
+  function parameters(event, method) {
+    if (method?.context !== event.context) return;
+    if (!method.count && method.name === event.parameterless) return "";
+    return [event.args, ...(event.alternatives || [])].find(
+      args => (args ? args.split(",").length : 0) === method.count);
+  }
   function caption(name) {
     return name
       .replace(/([а-яёa-z])([А-ЯЁA-Z])/g, "$1 $2")
@@ -180,7 +186,6 @@ window.formPropertyGroups = (() => {
     const list = document.createElement("div");
     list.className = "eventBindings";
     const calls = {before:"Перед", after:"После", instead:"Вместо"};
-    const count = event.args ? event.args.split(",").length : 0;
     const locked = node.support === 0 || t.support === 0;
     for (const [index, binding] of bound.entries()) {
       const {handler, callType} = binding;
@@ -200,13 +205,14 @@ window.formPropertyGroups = (() => {
       if (!index) label.htmlFor = select.id;
       select.setAttribute("aria-label", p.label + (call ? " · " + call : ""));
       select.title = (call ? call + " · " : "") + "&" + event.context + " · " +
-        (handler || event.name) + "(" + event.args + ")";
+        (handler || event.name) + "(" +
+        (parameters(event, info.methods.find(m => m.name === handler)) ?? event.args) + ")";
       label.title += "\n" + select.title;
       select.add(new Option(handler, ""));
       select.add(new Option(handler ? "Изменить обработчик…" : "Создать обработчик…", "edit"));
       if (bound.length === 1 && call) select.add(new Option("Добавить обработчик…", "new"));
       for (const method of info.methods) {
-        if (method.context === event.context && method.count === count && method.name !== handler)
+        if (method.name !== handler && parameters(event, method) !== undefined)
           select.add(new Option(method.name, "use:" + method.name));
       }
       if (handler) select.add(new Option("Снять привязку…", "remove"));
@@ -279,5 +285,5 @@ window.formPropertyGroups = (() => {
     }
     return {changed, decorate, only: !!t.changedPropsOnly};
   }
-  return { events, properties, row, comparison };
+  return { events, parameters, properties, row, comparison };
 })();
