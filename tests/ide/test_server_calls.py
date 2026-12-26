@@ -213,16 +213,21 @@ class ServerCalls(Browser):
         text = (self.root / catalog).read_text("utf-8-sig")
         write(self.root, catalog, text.replace("<ChildObjects>", '<ChildObjects><Command uuid="'
               '11111111-2222-3333-4444-555555555555"><Properties><Name>Печать</Name></Properties></Command>', 1))
-        for path, code, calls in (
-                ("CommonModules/РаботаКлиент/Ext/Module.bsl", client, True),
-                ("CommonModules/РаботаКлиентСервер/Ext/Module.bsl", client, True),
-                (COMMAND, command, True), (APPLICATION, client, True),
-                ("CommonModules/РаботаСервер/Ext/Module.bsl", client, False), (OBJECT, FORM_CODE, False)):
+        modules = (
+            ("CommonModules/РаботаКлиент/Ext/Module.bsl", client, True),
+            ("CommonModules/РаботаКлиентСервер/Ext/Module.bsl", client, True),
+            (COMMAND, command, True), (APPLICATION, client, True),
+            ("CommonModules/РаботаСервер/Ext/Module.bsl", client, False), (OBJECT, FORM_CODE, False))
+        for path, code, _ in modules:
             write(self.root, path, code)
-            with self.subTest(path), self.session() as page:
-                open_module(page, path)
-                page.wait_for_timeout(500)
-                self.marked(page, expected(code) if calls else [])
+        with self.session() as page:
+            for path, code, calls in modules:
+                with self.subTest(path):
+                    open_module(page, path)
+                    if not calls:
+                        # Give delayed marks a chance to appear before checking their absence.
+                        page.wait_for_timeout(500)
+                    self.marked(page, expected(code) if calls else [])
 
     def test_extension(self):
         addon = self.folder / "addon"

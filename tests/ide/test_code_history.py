@@ -217,8 +217,9 @@ class CodeHistory(Browser):
             "comparison": (comparison, FILLING, 1),
             "dialog": (dialog, FILLING, 1),
         }
+        url = self.enterContext(self.reader_url())
         for name, (act, path, line) in actions.items():
-            with self.subTest(name), self.session() as page:
+            with self.subTest(name), self.page_at(url) as page:
                 if name == "comparison":
                     page.click("#perspective button[value=git]")
                 open_module(page, MANAGER)

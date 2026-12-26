@@ -19,13 +19,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: &shards [native, a, b, c]
+        shard: &shards [native, ide]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env: &test-env
       PYTHONUTF8: "1"
       ONEC_NO_LSP: "1"
       BT_TEST_SHARD: ${{ matrix.shard }}
+      BT_TEST_JOBS: "3"
     steps: &tests
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -59,7 +60,7 @@ jobs:
             ~/.cargo/registry
             ${{ runner.temp }}/starter-target
             ${{ runner.temp }}/reader-workspace/.metadata/BetterTools/rust-core/target
-      # Other groups need the same Rust reader, but must not save a cache without the starter.
+      # Both groups need the Rust reader, but only native saves the starter cache.
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: matrix.shard != 'native' && matrix.shard != 'all'
         with: *cargo

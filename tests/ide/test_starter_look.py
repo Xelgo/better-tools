@@ -151,9 +151,10 @@ class Look(starter.Window):
                             ("load-unknown", dict(step=step, done=1 << 20, total=0))):
             self.reply(0, progress=event)
             if event.get("done"):  # The speed needs more than a second.
-                self.page.wait_for_timeout(1100)
+                self.page.clock.fast_forward(1100)
                 self.reply(0, progress=dict(event, done=8 << 20))
-                self.page.wait_for_timeout(600)
+                self.page.clock.fast_forward(600)
+                expect(self.page.locator("#updates .numbers")).to_contain_text("/с")
             self.shot(name)
         self.page.click("#cancel")
         self.shot("cancelling")
@@ -176,6 +177,7 @@ class Look(starter.Window):
         self.shot("proxy-error")
 
     def test_states(self):
+        self.page.clock.install()
         for theme in ("light", "dark"):
             self.page.emulate_media(color_scheme=theme)
             for width, height in ((620, 600), (510, 390)):

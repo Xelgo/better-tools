@@ -48,14 +48,22 @@ registerHooks({ resolve(name, context, next) {
   return next(name, name === "zod" ? { ...context, parentURL: zod } : context);
 } });
 await import(new URL("mcp.mjs", process.argv[1]));
-const answers = [];
-for (const [name, args] of calls) {
+async function invoke([name, args]) {
   const { inputSchema, run } = tools.get(name);
   const parsed = inputSchema.safeParse(args);
   const reply = parsed.success ? await run(parsed.data, {}) : { refused: parsed.error.issues.map((issue) => issue.path.join()) };
-  answers.push(reply.refused ? reply : reply.isError ? { error: reply.content[0].text } : reply.structuredContent);
+  return reply.refused ? reply : reply.isError ? { error: reply.content[0].text } : reply.structuredContent;
 }
-console.log(JSON.stringify(answers));"""
+async function batch(requests) {
+  const answers = [];
+  for (const request of requests) answers.push(await invoke(request));
+  console.log(JSON.stringify(answers));
+}
+if (calls) await batch(calls);
+else {
+  const { createInterface } = await import("node:readline");
+  for await (const line of createInterface({ input: process.stdin })) await batch(JSON.parse(line));
+}"""
 TARGET = "<id>t</id><targetType>Server</targetType><userName>Проба</userName><seanceNo>7</seanceNo>"
 OTHER = TARGET.replace("<id>t<", "<id>u<")
 LONG = "0123456789" * 1000

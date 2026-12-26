@@ -37,24 +37,35 @@ class Browser(unittest.TestCase):
     @contextmanager
     def session(self, width=1500):
         """Start the reader and a clean page. The next session sees what this one has saved."""
+        with self.reader_url() as url, self.page_at(url, width) as page:
+            yield page
+
+    @contextmanager
+    def reader_url(self):
         reader = subprocess.Popen(
             [sys.executable, "-I", "-X", "utf8", "ZCode/packages/desktop/one-c/app.py", str(self.root), "--port", "0"],
             stdout=subprocess.PIPE, text=True, cwd=ROOT,
             env=dict(os.environ, ZCODE_DATA_BASE_DIR=str(self.folder / "profile"), ONEC_NO_LSP="1"))
+        try:
+            yield reader.stdout.readline().strip()
+        finally:
+            reader.terminate()
+            reader.wait()
+            reader.stdout.close()
+
+    @contextmanager
+    def page_at(self, url, width=1500):
         page = self.browser.new_page(viewport={"width": width, "height": 900})
         errors = []
         page.on("pageerror", lambda exc: errors.append(str(exc)))
         page.set_default_timeout(20000)
         try:
-            page.goto(reader.stdout.readline().strip())
+            page.goto(url)
             wait_for_ide(page)
             yield page
             self.assertEqual(errors, [])
         finally:
             page.close()
-            reader.terminate()
-            reader.wait()
-            reader.stdout.close()
 
     def layout(self, page, **body):
         url = page.url + "api/layout"

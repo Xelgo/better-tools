@@ -13,7 +13,14 @@ from tempfile import TemporaryFile
 from time import monotonic
 
 TESTS = Path("tests/ide")
-SHARDS = ("native", "a", "b", "c")
+SHARDS = ("native", "ide")
+# Slow files first, from the Ubuntu and Windows logs. Leave room in native for the starter build.
+NATIVE = ("proxy", "code_history", "starter_areas", "outside_changes", "toolbar", "subsystem_filter",
+          "live_refresh", "breakpoints", "debug_menu", "mcp_extension", "starter_look", "update_unsaved",
+          "form_looks", "theme", "reader", "starter_contract", "starter_analyzer", "starter_install")
+IDE = ("module_panel", "server_calls", "git_panel", "session_tabs", "mcp_debug", "fold_module",
+       "base_changes", "import_window", "questions", "stop_on_error", "git_window", "mcp_dcs",
+       "debug_measures", "show_panel", "autosave", "git_blame", "mcp_check", "git_history", "git_tree")
 LIMIT = 480  # Seconds for one file. A hanging test must show its output before CI stops the job.
 SUMMARY = re.compile(rb"\n-{70}\nRan (\d+) tests? in \S+\n\n(?:OK|FAILED|NO TESTS RAN)(?: \((.*)\))?\n")
 
@@ -51,21 +58,27 @@ def test_files(shard):
     files = sorted(TESTS.glob("test_*.py"))
     if shard == "all":
         return files
-    # Only one runner builds the starter. Partition by name, independent of checkout order and line endings.
-    native = [file for file in files if file.name.startswith("test_starter_") or file.name == "test_proxy.py"]
-    if shard == "native":
-        return native
-    groups = SHARDS[1:]
-    return [file for file in files if file not in native][groups.index(shard)::len(groups)]
+    if shard not in SHARDS:
+        raise ValueError(f"Unknown test shard: {shard}")
+    # Only one runner builds the starter. New starter tests always belong there.
+    native = [file for file in files if file.name.startswith("test_starter_") or file.stem.removeprefix("test_") in NATIVE]
+    return native if shard == "native" else [file for file in files if file not in native]
+
+
+def priority(file):
+    name = file.stem.removeprefix("test_")
+    for order in (NATIVE, IDE):
+        if name in order:
+            return order.index(name), 0
+    return max(len(NATIVE), len(IDE)), -file.stat().st_size
 
 
 def main(options=(), files=None):
     """`options` go to Python before "-m unittest". Return whether all tests have passed."""
     start, total, counts, failed = monotonic(), 0, {}, []
-    # The largest files first: the longest of them must not start last.
     if files is None:
         files = test_files("all")
-    files = sorted(files, key=lambda file: -file.stat().st_size)
+    files = sorted(files, key=priority)
     with ThreadPoolExecutor(int(os.environ.get("BT_TEST_JOBS") or os.cpu_count())) as pool:
         # Edge also uses the system proxy. Start it only after test_proxy restores the settings.
         proxy = TESTS / "test_proxy.py"

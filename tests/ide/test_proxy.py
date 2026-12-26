@@ -250,7 +250,8 @@ class Proxies(unittest.TestCase):
             vars(server).update(options)
             if context:
                 server.socket = context.wrap_socket(server.socket, server_side=True)
-            threading.Thread(target=server.serve_forever, daemon=True).start()
+            # Check for shutdown promptly even when the client made just one request.
+            threading.Thread(target=server.serve_forever, args=(0.02,), daemon=True).start()
             try:
                 yield server
             finally:

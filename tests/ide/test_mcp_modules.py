@@ -46,7 +46,17 @@ class McpArea(unittest.TestCase):
         thread.start()
         self.addCleanup(thread.join)
         self.addCleanup(server.shutdown)
-        self.origin, self.key = f"http://127.0.0.1:{server.server_port}", server.workspace_key
+        self.origin = f"http://127.0.0.1:{server.server_port}"
+        # Register the tools and load their schemas once for this workspace.
+        self.node = self.enterContext(subprocess.Popen(
+            ["node", "--input-type=module", "-e", TOOLS, (app.WEB.parent / "mcpReader.mjs").as_uri(), self.origin,
+             server.workspace_key, json.dumps(dict(zod=ZOD.as_uri()))],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, encoding="utf8"))
+        self.addCleanup(self.close_node)
+
+    def close_node(self):
+        self.node.stdin.close()
+        self.assertEqual(self.node.wait(timeout=40), 0)
 
     def attach(self, kind, path, **values):
         self.ws.change(dict(op="project", revision=self.ws.state["revision"], kind=kind, path=str(path), **values))
@@ -54,12 +64,13 @@ class McpArea(unittest.TestCase):
 
     def call(self, *calls):
         """The tools of mcp.mjs with their schemas."""
-        result = subprocess.run(
-            ["node", "--input-type=module", "-e", TOOLS, (app.WEB.parent / "mcpReader.mjs").as_uri(), self.origin,
-             self.key, json.dumps(dict(calls=calls, zod=ZOD.as_uri()))],
-            stdin=subprocess.DEVNULL, capture_output=True, encoding="utf8", timeout=40)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        return json.loads(result.stdout)
+        timer = threading.Timer(40, self.node.kill)
+        timer.start()
+        try:
+            print(json.dumps(calls), file=self.node.stdin, flush=True)
+            return json.loads(self.node.stdout.readline())
+        finally:
+            timer.cancel()
 
     def ask(self, tool, project="Дополнение", **args):
         return self.call((tool, dict(projectName=project, **args)))[0]
