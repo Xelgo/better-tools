@@ -364,7 +364,8 @@ export function registerFormTools(tool, { fqn, properties, fieldNames, resolve, 
       const file = await formFile(project, formPath);
       const { revision } = await api("workspace");
       const result = await project.api("workspace", file, { op: "refreshForm", revision, formRevision, stamp });
-      return { formPath, updated: result.updated, files: result.paths.map(project.local) };
+      return { formPath, updated: result.updated, files: result.paths.map(project.local),
+        ...(result.listWarning && { hint: result.listWarning }) };
     },
     changedProject,
   );

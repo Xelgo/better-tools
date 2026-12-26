@@ -51,7 +51,9 @@ def _attribute_paths(root, main, *, virtual=False):
             paths.update(e.text[len(prefix):] for e in root.iter("DataPath") if (e.text or "").startswith(prefix))
     settings = main.find("Settings")
     if settings is not None:
-        if virtual or main.findtext("MainAttribute") != "true" or settings.findtext("MainTable", "").startswith("AccountingRegister."):
+        main_table = settings.findtext("MainTable", "")
+        accounting = main_table.startswith("AccountingRegister.")
+        if virtual or main.findtext("MainAttribute") != "true" or accounting:
             for field in settings.findall("Field/field"):
                 if field.text:
                     paths.add(field.text.removeprefix(name + "."))
@@ -60,14 +62,16 @@ def _attribute_paths(root, main, *, virtual=False):
                 if field.text:
                     paths.add(field.text.removeprefix(name + "."))
         query = settings.findtext("QueryText", "")
-        owner = settings.findtext("MainTable", "").partition(".")[2]
+        owner = main_table.partition(".")[2]
         if query and owner:
             # 限于动态列表主表自己的别名，连接的表可能有同名字段。
             query = re.sub(r'//[^\n]*|"(?:[^"]|"")*"', " ", query)
             table = re.escape(owner)
             if virtual:
                 # В запросе имя виртуальной таблицы может быть русским, а в XML оно английское.
-                table = re.escape(owner.partition(".")[0]) + r"\.\w+(?:\s*\([^)]*\))?"
+                # В параметрах оборотов встречается отбор "В (&Список)" перед псевдонимом таблицы.
+                arguments = r"(?:[^()]|\([^()]*\))*" if accounting else r"[^)]*"
+                table = re.escape(owner.partition(".")[0]) + rf"\.\w+(?:\s*\({arguments}\))?"
             aliases = re.findall(r"\b\w+\." + table + r"\s+(?:КАК|AS)\s+(\w+)", query, re.I)
             for alias in aliases or [owner]:
                 paths.update(re.findall(r"\b" + re.escape(alias) + r"\.(\w+)", query, re.I))
@@ -98,7 +102,7 @@ def list_field_paths(base):
         if not virtual and attr.findtext("MainAttribute") == "true":
             continue  # The ordinary main table follows the form's Form/All mode.
         paths = _attribute_paths(base, attr, virtual=bool(virtual))
-        yield kind, name, virtual, {tuple(p.casefold().split(".")) for p in paths}
+        yield kind, name, virtual, {tuple(p.split(".")) for p in paths}
 
 
 def form_dependencies(raw: bytes, declared: set[tuple[str, str]] | None = None) -> set[tuple[str, str]]:

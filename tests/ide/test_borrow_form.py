@@ -99,19 +99,121 @@ class BorrowForm(McpArea):
         self.assertEqual([p.text for p in register.findall("ChildObjects/*/Properties/Name")], ["Вес", "Место"])
         self.assertEqual(self.ask("borrow_metadata", fqn=FQN)["files"], [])
 
-    def accounting_form(self, fields, *lists, main=False, existing=""):
+    def accounting_form(self, fields, *lists, main=False, existing="", layout=False):
         self.register_form(*lists, main=main)
         config = "Configuration.xml"
-        members = "<ChartOfAccounts>План</ChartOfAccounts><AccountingRegister>Счета</AccountingRegister>"
+        members = ("<ChartOfAccounts>План</ChartOfAccounts><AccountingRegister>Счета</AccountingRegister>"
+                   "<ChartOfCharacteristicTypes>Виды</ChartOfCharacteristicTypes><CommonAttribute>Область</CommonAttribute>")
         write(self.src, config, self.text(self.src, config).replace("</ChildObjects>", members + "</ChildObjects>"))
-        describe(self.src, "ChartsOfAccounts/План.xml", descriptor("ChartOfAccounts", "План"))
+        describe(self.src, "CommonAttributes/Область.xml", descriptor("CommonAttribute", "Область", BOOLEAN))
+        describe(self.src, "ChartsOfCharacteristicTypes/Виды.xml", descriptor("ChartOfCharacteristicTypes", "Виды", BOOLEAN))
+        describe(self.src, "ChartsOfAccounts/План.xml", descriptor("ChartOfAccounts", "План",
+                 "<ExtDimensionTypes>ChartOfCharacteristicTypes.Виды</ExtDimensionTypes>"
+                 "<MaxExtDimensionCount>3</MaxExtDimensionCount>"))
         path = "AccountingRegisters/Счета.xml"
         props = "<ChartOfAccounts>ChartOfAccounts.План</ChartOfAccounts><Correspondence>true</Correspondence>"
+        props += "<PeriodAdjustmentLength>2</PeriodAdjustmentLength>"
         describe(self.src, path, descriptor("AccountingRegister", "Счета", props, fields))
         if existing:
             self.assertTrue(self.ask("borrow_metadata", fqn="AccountingRegister.Счета." + existing)["created"])
-        self.add(fqn=FQN)
+        if layout:
+            return self.add(fqn=FQN, mainAttribute="Layout")
+        self.reply = self.ask("borrow_metadata", fqn=FQN)
+        self.assertTrue(self.reply.get("created"), self.reply)
         return xml(self.ext / path)[0]
+
+    def test_accounting_account(self):
+        register = self.accounting_form("", ("Остатки", "AccountingRegister.Счета.Balance", "Account", ""), main=True)
+        self.assertEqual(register.findtext("Properties/ChartOfAccounts"), "ChartOfAccounts.План")
+        self.assertIsNone(register.find("Properties/Correspondence"))
+        self.assertIsNone(xml(self.ext / "ChartsOfAccounts/План.xml")[0].find("Properties/ExtDimensionTypes"))
+        self.assertFalse((self.ext / "ChartsOfCharacteristicTypes/Виды.xml").exists())
+
+    def test_accounting_balanced_account(self):
+        register = self.accounting_form("", ("Итоги", "AccountingRegister.Счета.Turnovers", "BalancedAccount", ""))
+        self.assertEqual(register.findtext("Properties/ChartOfAccounts"), "ChartOfAccounts.План")
+        self.assertEqual(register.findtext("Properties/Correspondence"), "true")
+
+    def test_accounting_balanced_turnovers(self):
+        columns = ("ОбъёмКорОборот", "ВесКорОборотДт", "СуммаКорОборотКт",
+                   "ДлинаBalancedTurnover", "ЦенаBalancedTurnoverDr", "РостBalancedTurnoverCr")
+        resources = ["Объём", "Вес", "Сумма", "Длина", "Цена", "Рост"]
+        fields = "".join(descriptor("Resource", key, "<Balance>false</Balance>") for key in resources)
+        fields += "".join(descriptor("Dimension", key, "<Balance>false</Balance>") for key in ("Валюта", "Склад"))
+        query = "<QueryText>ВЫБРАТЬ А.СкладBalanced ИЗ РегистрБухгалтерии.Счета.Обороты() КАК А</QueryText>"
+        settings = "".join(f"<Field><field>{name}</field></Field>" for name in columns)
+        register = self.accounting_form(fields, ("Итоги", "AccountingRegister.Счета.Turnovers", "ВалютаКор", query + settings))
+        self.assertCountEqual([p.text for p in register.findall("ChildObjects/*/Properties/Name")],
+                              [*resources, "Валюта", "Склад"])
+        self.assertEqual(register.findtext("Properties/Correspondence"), "true")
+        self.assertIsNone(register.find("Properties/ChartOfAccounts"))
+        self.assertNotIn("hint", self.reply)
+
+    def test_accounting_ext_dimension(self):
+        register = self.accounting_form("", ("Остатки", "AccountingRegister.Счета.Balance", "ExtDimension1", ""))
+        self.assertIsNone(register.find("Properties/Correspondence"))
+        self.assertEqual(register.findtext("Properties/ChartOfAccounts"), "ChartOfAccounts.План")
+        chart = xml(self.ext / "ChartsOfAccounts/План.xml")[0]
+        self.assertEqual(chart.findtext("Properties/ExtDimensionTypes"), "ChartOfCharacteristicTypes.Виды")
+        self.assertEqual(chart.findtext("Properties/MaxExtDimensionCount"), "3")
+        self.assertTrue((self.ext / "ChartsOfCharacteristicTypes/Виды.xml").is_file())
+        self.assertEqual(self.ask("borrow_metadata", fqn=FQN)["files"], [])
+
+    def test_accounting_ext_dimension_sides(self):
+        register = self.accounting_form("",
+            ("Остатки", "AccountingRegister.Счета.Balance", "Счет", ""),
+            ("Записи", "AccountingRegister.Счета.RecordsWithExtDimensions", "ExtDimensionDr1",
+             "<Field><field>ВидСубконтоКт2</field></Field><Field><field>ExtDimensionTypeDr1</field></Field>"),
+            ("Итоги", "AccountingRegister.Счета.Turnovers", "КорСубконто1",
+             "<Field><field>BalancedExtDimension2</field></Field>"),
+            ("Проводки", "AccountingRegister.Счета.DrCrTurnovers", "СубконтоДт3", ""))
+        self.assertEqual(register.findtext("Properties/Correspondence"), "true")
+        self.assertTrue((self.ext / "ChartsOfCharacteristicTypes/Виды.xml").is_file())
+        self.assertNotIn("hint", self.reply)
+
+    def test_accounting_unknown_columns(self):
+        columns = ("Period", "Регистратор", "LineNumber", "УточнениеПериода", "Область", "HourPeriod", "ПериодДекада",
+                   "Субконто1", "Счет", "НеизвестноеПоле", "ExtDimension0")
+        settings = "".join(f"<Field><field>{name}</field></Field>" for name in columns)
+        query = ("<QueryText>SELECT A.МойПоказатель FROM AccountingRegister.Счета.BalanceAndTurnovers"
+                 "(,,,,,, Место IN (&amp;Список)) AS A</QueryText>")
+        register = self.accounting_form(descriptor("Resource", "Вес"),
+            ("Данные", "AccountingRegister.Счета.BalanceAndTurnovers", "ВесОборот", settings + query), main=True)
+        self.assertEqual(register.findtext("ChildObjects/Resource/Properties/Name"), "Вес")
+        state = self.ask("get_form_layout_snapshot", formPath=FQN)
+        refreshed = self.ask("refresh_form", formPath=FQN, revision=state["revision"], stamp=state["stamp"])
+        for answer in (self.reply, self.ask("borrow_metadata", fqn=FQN), refreshed):
+            hint = answer.get("hint", "")
+            for unknown in ("НеизвестноеПоле", "МойПоказатель", "ExtDimension0"):
+                self.assertIn(unknown, hint, answer)
+            for known in columns[:-2]:
+                self.assertNotIn(known, hint)
+        self.assertEqual(register.findtext("Properties/PeriodAdjustmentLength"), "2")
+        self.assertTrue((self.ext / "CommonAttributes/Область.xml").is_file())
+
+    def test_accounting_without_correspondence(self):
+        self.accounting_form("", ("Строки", "AccountingRegister.Счета", "Счет",
+            "<Field><field>ВидДвижения</field></Field><Field><field>PointInTime</field></Field>"), main=True, layout=True)
+        rel = "AccountingRegisters/Счета.xml"
+        write(self.src, rel, self.text(self.src, rel).replace("<Correspondence>true", "<Correspondence>false"))
+        result = self.ask("borrow_metadata", fqn=FQN)
+        self.assertNotIn("hint", result)
+        register = xml(self.ext / rel)[0]
+        self.assertEqual(register.findtext("Properties/ChartOfAccounts"), "ChartOfAccounts.План")
+        self.assertNotEqual(register.findtext("Properties/Correspondence"), "true")
+
+    def test_accounting_warning_in_editor(self):
+        self.accounting_form(descriptor("Attribute", "Текст"),
+            ("Записи", "AccountingRegister.Счета", "ЛишняяКолонка",
+             "<Field><field>Текст</field></Field><Field><field>Активность</field></Field>"), layout=True)
+        with self.page() as page:
+            page.evaluate("path => window.openReference(path)", f"@{self.target}/{FORM}.xml")
+            page.locator("#formData [data-field]").get_by_text("Записи", exact=True).click(button="right")
+            page.locator("#context").get_by_text("Заимствовать", exact=True).click()
+            expect(page.locator("#status")).to_contain_text("ЛишняяКолонка")
+            self.assertNotIn("Активность", page.locator("#status").inner_text())
+        register = xml(self.ext / "AccountingRegisters/Счета.xml")[0]
+        self.assertEqual(register.findtext("ChildObjects/Attribute/Properties/Name"), "Текст")
 
     def test_accounting_list_and_unknown_table(self):
         register = self.accounting_form(

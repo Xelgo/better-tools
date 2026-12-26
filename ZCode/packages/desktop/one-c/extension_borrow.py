@@ -92,15 +92,25 @@ def references(obj):
                 yield pair
 
 
-ACCOUNT_COLUMNS = {"accountdr", "accountcr", "счетдт", "счеткт", "счётдт", "счёткт"}
+# 1С 8.5.1, справка по таблицам регистра бухгалтерии с корреспонденцией и без неё.
+RECORDS = {"", "RecordsWithExtDimensions"}
+TURNOVER_TABLES = {"Turnovers", "BalanceAndTurnovers", "DrCrTurnovers"}
+PERIOD_COLUMNS = {
+    "secondperiod", "minuteperiod", "hourperiod", "dayperiod", "weekperiod", "tendaysperiod",
+    "monthperiod", "quarterperiod", "halfyearperiod", "yearperiod",
+    "периодсекунда", "периодминута", "периодчас", "периоддень", "периоднеделя", "периоддекада",
+    "периодмесяц", "периодквартал", "периодполугодие", "периодгод",
+}
 SIDES = ("dr", "cr", "дт", "кт")
+BALANCED = ("balanced", "кор")
+BALANCED_TURNOVERS = ("balancedturnover", "balancedturnoverdr", "balancedturnovercr",
+                      "короборот", "короборотдт", "коробороткт")
 BALANCES = (
     "balance", "balancedr", "balancecr", "splittedbalancedr", "splittedbalancecr",
     "остаток", "остатокдт", "остатоккт", "развернутыйостатокдт", "развернутыйостатоккт",
     "развёрнутыйостатокдт", "развёрнутыйостатоккт",
 )
-TURNOVERS = ("turnover", "turnoverdr", "turnovercr", "receipt", "expense",
-             "оборот", "оборотдт", "обороткт", "приход", "расход")
+TURNOVERS = ("turnover", "turnoverdr", "turnovercr", "оборот", "оборотдт", "обороткт")
 RESOURCE_SUFFIXES = {
     "Balance": BALANCES,
     "Turnovers": TURNOVERS,
@@ -112,27 +122,81 @@ RESOURCE_SUFFIXES = {
 }
 
 
+def accounting_columns(table):
+    """Standard fields by table. # stands for a positive ExtDimension number."""
+    chart = ("ChartOfAccounts",)
+    extra = (*chart, "ExtDimensionTypes")
+    columns = {}
+
+    def add(names, *properties):
+        columns.update(dict.fromkeys(names, properties))
+
+    if table != "Balance":
+        add(("period", "период", "recorder", "регистратор", "linenumber", "номерстроки"))
+        add(("periodadjustment", "уточнениепериода"), "PeriodAdjustmentLength")
+    if table in RECORDS:
+        add(("active", "активность", "pointintime", "моментвремени"))
+    if table in TURNOVER_TABLES:
+        add(PERIOD_COLUMNS)
+    if not table:
+        add(("recordtype", "виддвижения"))
+    if table != "DrCrTurnovers":
+        add(("account", "счет"), *chart)
+        if table:
+            add(("extdimension#", "субконто#"), *extra)
+    if table in RECORDS or table == "DrCrTurnovers":
+        add(("accountdr", "accountcr", "счетдт", "счеткт"), *chart, "Correspondence")
+    if table in ("RecordsWithExtDimensions", "DrCrTurnovers"):
+        add(("extdimensiondr#", "extdimensioncr#", "субконтодт#", "субконтокт#"), *extra, "Correspondence")
+    if table == "RecordsWithExtDimensions":
+        add(("extdimensiontype#", "видсубконто#"), *extra)
+        add(("extdimensiontypedr#", "extdimensiontypecr#", "видсубконтодт#", "видсубконтокт#"), *extra, "Correspondence")
+    if table == "Turnovers":
+        add(("balancedaccount", "корсчет"), *chart, "Correspondence")
+        add(("balancedextdimension#", "корсубконто#"), *extra, "Correspondence")
+    return columns
+
+
+def register_suffixes(accounting, table, kind):
+    if kind not in ("Resource", "Dimension"):
+        return ()
+    suffixes = RESOURCE_SUFFIXES.get(table, ()) if kind == "Resource" else ()
+    if not accounting:
+        if table in TURNOVER_TABLES and kind == "Resource":
+            suffixes += ("receipt", "expense", "приход", "расход")
+    elif table == "Turnovers":
+        suffixes += BALANCED_TURNOVERS if kind == "Resource" else BALANCED
+    elif table in RECORDS or table == "DrCrTurnovers":
+        suffixes += SIDES
+    return suffixes
+
+
 def register_paths(obj, paths, virtual):
     """Match whole generated names. A literal field wins, then the longest suffix."""
     fields = {object_name(c).casefold(): c.tag for c in obj.findall("ChildObjects/*") if c.tag in FIELDS}
     columns = {}
-    sides = obj.tag == "AccountingRegister" and virtual in ("", "RecordsWithExtDimensions", "DrCrTurnovers")
-    required = set()
-    names = {p[0] for p in paths if p} - fields.keys()
-    if virtual == "DrCrTurnovers":
-        required.add("Correspondence")
-    if sides and names & ACCOUNT_COLUMNS:
-        required.update({"ChartOfAccounts", "Correspondence"})
+    accounting = obj.tag == "AccountingRegister"
+    required = {"Correspondence"} if virtual == "DrCrTurnovers" else set()
+    names = {p[0].casefold() for p in paths if p} - fields.keys()
     for name in sorted(fields, key=len):
-        suffixes = RESOURCE_SUFFIXES.get(virtual, ()) if fields[name] == "Resource" else ()
-        if sides and fields[name] in ("Dimension", "Resource"):
-            suffixes += SIDES
-        for suffix in suffixes:
-            if name + suffix in names:
-                columns.setdefault(name + suffix, name)
-                if suffix in SIDES:
-                    required.add("Correspondence")
-    return {(columns.get(p[0], p[0]), *p[1:]) for p in paths if p}, required
+        for suffix in register_suffixes(accounting, virtual, fields[name]):
+            column = name + suffix
+            if column not in names:
+                continue
+            names.remove(column)
+            columns[column] = name
+            if suffix in SIDES + BALANCED + BALANCED_TURNOVERS:
+                required.add("Correspondence")
+    unknown = set()
+    if accounting:
+        standard = accounting_columns(virtual)
+        for name in names:
+            key = re.sub(r"(?<!\d)[1-9][0-9]*$", "#", name.replace("ё", "е"))
+            if key in standard:
+                required.update(standard[key])
+            else:
+                unknown.add(name)
+    return {(columns.get(p[0].casefold(), p[0]), *p[1:]) for p in paths if p}, required, unknown
 
 
 class Descriptor:
@@ -240,6 +304,7 @@ class BorrowPlan:
         self.descriptors = {}
         self.adopted = {}
         self.objects = []
+        self.unknown_columns = set()
         base = xml(self.input(CONFIG))[0]
         cfg = self.current(CONFIG)
         root = xml(cfg)
@@ -407,22 +472,48 @@ class BorrowPlan:
         anchor = next((i for i, child in enumerate(props) if child.tag in ("RegisterRecords", "Correspondence")), None)
         key = "0.0." + str(list(parent).index(props))
         self.files[rel] = creation.insert(raw, key, formatted(parts, 3), anchor)
-        if "ChartOfAccounts" in missing:
-            pair = reference(doc.obj.findtext("Properties/ChartOfAccounts", ""))
-            if pair:
-                self.dependency(*pair)
         if "Owners" in missing:
             for item in doc.obj.findall("Properties/Owners/Item"):
                 pair = reference(item.text or "")
                 if pair:
                     self.dependency(*pair)
 
-    def form_fields(self, rel, paths, all_members, *, virtual=""):
+    def accounting_links(self, obj, required, unknown, paths):
+        if unknown:
+            common = {name.casefold(): name for kind, name in self.names if kind == "CommonAttribute"}
+            for key in sorted(unknown & common.keys()):
+                self.dependency("CommonAttribute", common[key])
+            unknown.difference_update(common)
+            self.unknown_columns.update(p[0] for p in paths if p and p[0].casefold() in unknown)
+        if "ChartOfAccounts" not in required:
+            return
+        pair = reference(obj.findtext("Properties/ChartOfAccounts", ""))
+        if not pair:
+            raise ValueError(tr(STALE))
+        chart = self.dependency(*pair)
+        if "ExtDimensionTypes" in required:
+            required.remove("ExtDimensionTypes")
+            doc = self.descriptor(chart)
+            self.form_owner(chart, doc, {"ExtDimensionTypes", "MaxExtDimensionCount"})
+            types = reference(doc.obj.findtext("Properties/ExtDimensionTypes", ""))
+            if types:
+                self.dependency(*types)
+
+    def list_warning(self):
+        if not self.unknown_columns:
+            return {}
+        return dict(listWarning=tr("Проверьте поля списка регистра бухгалтерии. IDE не распознала {fields}.",
+                                   {"fields": ", ".join(sorted(self.unknown_columns))}))
+
+    def form_fields(self, rel, paths, all_members, *, virtual=None):
         doc = self.descriptor(rel)
         required = set()
         if doc.obj.tag == "AccountingRegister" or (virtual and doc.obj.tag == "AccumulationRegister"):
-            paths, required = register_paths(doc.obj, paths, virtual)
+            paths, required, unknown = register_paths(doc.obj, paths, virtual or "")
+            if doc.obj.tag == "AccountingRegister":
+                self.accounting_links(doc.obj, required, unknown if virtual is not None else set(), paths)
         self.form_owner(rel, doc, required)
+        paths = {tuple(part.casefold() for part in path) for path in paths}
         for obj, ref in indexed(doc.obj, "0.0", "ChildObjects"):
             if obj.tag not in FIELDS or obj.tag == "EnumValue":
                 continue
@@ -514,16 +605,19 @@ class BorrowPlan:
             main = next((a for a in data.findall("Attributes/Attribute")
                          if a.findtext("MainAttribute") == "true"), None)
             if main is not None:
-                paths = {tuple(p.casefold().split(".")) for p in form_attribute_paths(source)}
+                paths = form_attribute_paths(source)
                 value = main.findtext("Type/Type", "")
                 if value == "cfg:ConstantsSet":
+                    names = {p.casefold() for p in paths}
                     for kind, name in sorted(self.names):
-                        if kind == "Constant" and (mode == "All" or (name.casefold(),) in paths):
+                        if kind == "Constant" and (mode == "All" or name.casefold() in names):
                             self.dependency(kind, name)
                 else:
-                    pair = reference(main.findtext("Settings/MainTable", "") or value)
+                    table = main.findtext("Settings/MainTable", "")
+                    pair = reference(table or value)
                     if pair:
-                        self.form_fields(self.dependency(*pair), paths, mode == "All")
+                        fields = {tuple(p.split(".")) for p in paths}
+                        self.form_fields(self.dependency(*pair), fields, mode == "All", virtual="" if table else None)
         if existing is None:
             module = body[:-4] + "/Module.bsl"
             if self.current(module) is None:
@@ -613,7 +707,7 @@ def borrow(source, extension, rel, body, *, preview=False):
         plan = BorrowPlan(source, extension)
         prefix = plan.module(rel, mode)
         changed = plan.publish(preview=preview)
-        return dict(path=rel, prefix=prefix, created=bool(changed), paths=changed, objects=plan.objects,
+        return dict(path=rel, prefix=prefix, created=bool(changed), paths=changed, objects=plan.objects, **plan.list_warning(),
                     **(missing_language(extension) if rel.endswith("/Ext/Form/Module.bsl") else {}))
     parts = object_parts(rel, tr("Ожидается путь к объекту основной конфигурации"))
     plan = BorrowPlan(source, extension)
@@ -642,7 +736,7 @@ def borrow(source, extension, rel, body, *, preview=False):
     if chosen.tag in FORMS:
         plan.form(rel, mode, attribute)
     changed = plan.publish(preview=preview)
-    return dict(path=rel, ref=result_ref, created=bool(changed), paths=changed, objects=plan.objects,
+    return dict(path=rel, ref=result_ref, created=bool(changed), paths=changed, objects=plan.objects, **plan.list_warning(),
                 **(missing_language(extension) if chosen.tag in FORMS and not attribute else {}))
 
 
@@ -692,7 +786,7 @@ def refresh_form(source, extension, body, request):
     if form_stamp(extension, body) != stamp:
         raise ValueError(tr(STALE))
     changed = plan.publish()
-    return dict(path=body, paths=changed, updated=bool(changed))
+    return dict(path=body, paths=changed, updated=bool(changed), **plan.list_warning())
 
 
 def original_location(extension, rel, request):
