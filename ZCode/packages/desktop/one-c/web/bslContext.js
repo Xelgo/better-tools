@@ -534,10 +534,10 @@ window.bslContext = (() => {
         for (const n of doc.nodes) {
           if ((elements && n.group==="Элементы") || (commands && n.kind==="Command") ||
               (!attribute && n.kind==="Attribute" && n.parent==="0"))
-            add(n.name,k.Field,n.props.find(p=>p.key==="Type")?.value || n.group);
+            add(n.name,k.Field,n.props.find(p=>p.key==="Type")?.value || tr(n.group));
         }
         if (!attribute) for (const label of ["Элементы","Команды","Параметры","Модифицированность"])
-          add(label,k.Property,"Форма");
+          add(label,k.Property,tr("Форма"));
         return;
       }
     }
@@ -584,7 +584,7 @@ window.bslContext = (() => {
         const filterText = word && id.startsWith(key(word)) ? word + name.slice(word.length) : name;
         suggestions.set(id, {
           label: name, insertText: name, filterText, kind: monaco.languages.CompletionItemKind.Variable,
-          detail: (typed && old.detail) || (kind === "Параметр" ? kind : "Переменная") + " · " + variable.line,
+          detail: (typed && old.detail) || (kind === "Параметр" ? tr("Параметр") : tr("Переменная")) + " · " + variable.line,
           documentation: typed ? old.documentation : undefined, sortText: priority + id, range,
         });
       }
@@ -669,7 +669,7 @@ window.bslContext = (() => {
     if(!dot) {
       for(const n of group("CommonModule",t?.n)) if (!word || key(n.label).includes(key(word))) add(n.label,kinds.Module,tr("Общий модуль"));
       if (scope && t) for (const method of bslOutline(source).methods) {
-        if (method.kind !== "Область") add(method.name, kinds.Method, method.kind + " · " + method.line, true);
+        if (method.kind !== "Область") add(method.name, kinds.Method, tr(method.kind) + " · " + method.line, true);
       }
     }
     try {if (t) await members(t,before,add,source,line);} catch { /* Incomplete export: keep server results. */ }

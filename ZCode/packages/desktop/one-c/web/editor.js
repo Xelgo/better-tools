@@ -3,7 +3,7 @@ let editor;
 const monacoReady = new Promise((ok, fail) => {
   require.config({
     paths: { vs: "vendor/monaco-editor/min/vs" },
-    "vs/nls": { availableLanguages: { "*": "ru" } },
+    "vs/nls": document.documentElement.lang === "en" ? {} : { availableLanguages: { "*": "ru" } },
   });
   require(["vs/editor/editor.main"], ok, fail);
 });
@@ -233,9 +233,9 @@ function bslCompletions(model, position, source) {
     });
   }
   for (const item of bslOutline(model).methods) {
-    if (item.kind !== "Область") add(item.name, kinds.Method, item.kind + " · " + item.line);
+    if (item.kind !== "Область") add(item.name, kinds.Method, tr(item.kind) + " · " + item.line);
   }
-  for (const label of Object.keys(bslCollections)) add(label, kinds.Module, "Метаданные");
+  for (const label of Object.keys(bslCollections)) add(label, kinds.Module, tr("Метаданные"));
   for (const label of [
     "Перем",
     "Экспорт",

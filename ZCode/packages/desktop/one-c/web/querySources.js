@@ -119,7 +119,7 @@ window.createQuerySources = (ctx, ui, views) => {
         const items = list.filter((x) => (x.node?.kind || "Temporary") === kind);
         if (!items.length) continue;
         const details = el("details"),
-          summary = el("summary", "", tr(label));
+          summary = el("summary", "", document.documentElement.lang === "en" && kind !== "Temporary" ? metadataTools.title(kind) : label);
         summary.insertAdjacentHTML("afterbegin", icon("chevron-right") + nodeIcon(kind));
         details.append(summary);
         details.ontoggle = () => {
