@@ -298,7 +298,21 @@ impl App {
             self.cat.home.join("windows").join(&id[..24]),
         );
         // The IDE needs Python. Say that it is missing before the IDE starts.
-        python::select(&mut command, python::find(&self.cat.home, dir)?.line);
+        let found = python::find(&self.cat.home, dir)?;
+        python::select(&mut command, found.line);
+        if found.direct {
+            #[cfg(windows)]
+            {
+                let file = dir.join(apps::resources("ide")).join("package.json");
+                let package = std::fs::read(file).ok().and_then(|data| apps::read(&data));
+                ensure!(
+                    package.is_some_and(|p| p["profilePython"] == true),
+                    "Обновите IDE и выберите новую версию для этой рабочей области. Старая версия требует команду py."
+                );
+            }
+            #[cfg(not(windows))]
+            command.env("ONEC_PYTHON", found.path);
+        }
         #[cfg(not(windows))]
         start_ide(
             &mut command,

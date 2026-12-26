@@ -1224,12 +1224,14 @@ exec(sys.argv[sys.argv.index("-c") + 1])
         install = ("pythonInstall", str(self.root))
         for answer, message in (((200, {}, data[:-1] + b"?"), "SHA-256"), ((200, {}, data + b"?"), "SHA-256"),
                                 ((200, {"X-Broken": 1}, data), "GitHub недоступен"), ((404, {}, b""), "HTTP 404"),
+                                ((429, {}, b""), "установите Python вручную"),
                                 ((200, {"X-Silent": 1}, data), "^Установка отменена")):
             GitHub.answers[url] = answer
             events, code, error, seconds = self.watch(*install, cancel=lambda e: "X-Silent" in answer[1])
             with self.subTest(message):
                 self.assertEqual(code, 1, events)
                 self.assertRegex(error, message)
+                self.assertNotIn("Из папки", error)
                 self.assertLess(seconds or 0, 5)
                 self.assertFalse(parent.exists())
         GitHub.answers[url] = (200, {}, data)
@@ -1246,6 +1248,79 @@ exec(sys.argv[sys.argv.index("-c") + 1])
         self.assertEqual(self.starter(*install)["note"], str(other))
         self.assertEqual(GitHub.requests, [])
 
+    def test_python_setup_beside_another(self):
+        parent = self.python_profile()
+        self.python_archive("3.14.1")
+        old = self.root / "bin" / ("python.exe" if os.name == "nt" else "python3")
+        for code in ("import sys\nsys.exit(2)", None):
+            with self.subTest(code):
+                if code:
+                    contract.program(old, code)
+                else:
+                    contract.fake_python(old, (3, 9, 13))
+                before = old.read_bytes()
+                state = self.starter("pythonInstall", str(self.root))
+                self.assertEqual(state["status"], "3.14.1")
+                self.assertTrue(Path(state["note"]).is_relative_to(parent))
+                self.assertEqual(old.read_bytes(), before)
+                self.assertEqual(self.starter("python", str(self.root)), state)
+                parent.rename(parent.with_name("installed-" + str(bool(code))))
+
+    def test_python_cleanup(self):
+        parent = self.python_profile()
+        self.python_archive("3.13.1")
+        install = ("pythonInstall", str(self.root))
+        self.starter(*install)
+        current = parent / "current"
+        old = parent / current.read_text()
+        busy = parent / "3.12.1-20251201-xyz123"
+        shutil.copytree(old, busy)
+        exe = busy / self.program
+        if os.name == "nt":
+            contract.program(exe, "import sys\nprint('ready', flush=True)\nsys.stdin.read()")
+        else:
+            # An executable script would keep only the system interpreter busy.
+            shutil.copy("/bin/sleep", exe)
+        interrupted = parent / "3.14.1-20261215-abc123"
+        (interrupted / "python").mkdir(parents=True)
+        (interrupted / "python/partial").touch()
+        foreign = parent / "3.14.1-20261215-abc124"
+        foreign.mkdir()
+        (foreign / "mine").touch()
+        outside = self.root / "outside"
+        (outside / "python").mkdir(parents=True)
+        contract.link(parent / "3.14.1-20261215-abc125", outside)
+        self.python_archive("3.14.1")
+        with subprocess.Popen([exe, "60"], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as process:
+            try:
+                if os.name == "nt":
+                    self.assertEqual(process.stdout.readline().strip(), b"ready")
+                self.starter(*install)
+                self.assertIsNone(process.poll())
+                self.assertTrue(exe.is_file())
+                self.assertFalse(interrupted.exists())
+                self.assertEqual(old.exists(), sys.platform == "darwin")
+            finally:
+                if os.name == "nt":
+                    process.stdin.close()
+                else:
+                    process.terminate()
+                process.wait(timeout=10)
+        self.python_archive("3.14.2")
+        self.starter(*install)
+        self.assertFalse(busy.exists())
+        self.assertFalse(old.exists())
+        self.assertTrue((outside / "python").is_dir())
+        self.assertTrue((foreign / "mine").is_file())
+
+    def test_python_publication_error(self):
+        parent = self.python_profile()
+        self.python_archive("3.14.1")
+        (parent / "current").mkdir(parents=True)
+        with self.assertRaisesRegex(StarterError, "Не удалось сохранить .*current"):
+            self.starter("pythonInstall", str(self.root))
+        self.assertEqual(list(parent.iterdir()), [parent / "current"])
+
     def test_python_update(self):
         parent = self.python_profile()
         current = parent / "current"
@@ -1258,18 +1333,24 @@ exec(sys.argv[sys.argv.index("-c") + 1])
         (cache / "sample.cpython-313.pyc").touch()
         for name, error in (("python/../../outside", "распаковать"), ("python/other", "не запускается")):
             self.python_archive("3.14.1", name)
-            with self.assertRaisesRegex(StarterError, error):
+            with self.assertRaisesRegex(StarterError, error) as failure:
                 self.starter(*install)
+            message = str(failure.exception)
+            self.assertNotIn("Python.:", message)
+            if name == "python/other":
+                self.assertIn("Скачанный Python не запускается", message)
+                self.assertNotIn(str(parent), message)
             self.assertEqual(set(parent.iterdir()), {old, current})
             self.assertEqual(self.starter("python", str(self.root))["status"], "3.13.1")
         self.python_archive("3.14.1")
         self.assertEqual(self.starter("python", str(self.root))["install"]["version"], "3.14.1")
         self.assertEqual(self.starter(*install)["status"], "3.14.1")
-        self.assertFalse(old.exists())
+        self.assertEqual(old.exists(), sys.platform == "darwin")
         file = parent / current.read_text() / "user.txt"
         file.write_bytes(b"mine")
         self.python_archive("3.14.2")
         self.assertEqual(self.starter(*install)["status"], "3.14.2")
+        self.assertFalse(old.exists())
         self.assertEqual(file.read_bytes(), b"mine")
         self.python_archive("3.14.1")
         self.assertNotIn("install", self.starter(*install))

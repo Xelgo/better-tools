@@ -576,6 +576,7 @@ class Dialog(Window):
         expect(dialog).to_contain_text("Установить Python 3.14.11?")
         expect(dialog).to_contain_text("Astral с GitHub (23\xa0МБ)")
         expect(dialog).to_contain_text("в профиль Better Tools")
+        expect(dialog).to_contain_text("Лицензия Python — PSF")
         expect(page.locator("#pythonNext")).to_be_hidden()
         self.screenshot("python-consent.png")
         page.click("#pythonCancel")
@@ -644,7 +645,7 @@ class Dialog(Window):
         self.page.click("#launch")
         self.reply(self.request("launch", "/areas/0"), entries=AREAS, info=INFO, selected="/areas/0", offer=self.OFFER)
         dialog = self.page.locator("#pythonSetup")
-        expect(dialog).to_contain_text("После установки откроется IDE.")
+        expect(dialog).to_contain_text("После установки стартер попробует открыть IDE.")
         self.page.click("#pythonCancel")
         # The same offer when the starter is opened with a path.
         self.reply(0, entries=AREAS, info=INFO, selected="/areas/1", offer=self.OFFER)

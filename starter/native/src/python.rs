@@ -18,8 +18,11 @@ pub const LINES: [&str; 4] = ["3.14", "3.13", "3.12", "3.11"];
 /// The IDE cannot work without them, but the user or a distribution can leave them out.
 const MODULES: &str = "_ctypes _sqlite3";
 // Bytes, because the encoding of the output depends on the system.
-const CODE: &str = "import sys; from importlib.util import find_spec; \
+const CODE: &str = "import os, sys, sysconfig; from importlib.util import find_spec; \
+                    cpu = sysconfig.get_platform() if os.name == 'nt' else os.uname().machine; \
+                    compatible = sys.maxsize > 2**32 and cpu in TARGETS; \
                     lost = ' '.join(n[1:] for n in 'MODULES'.split() if not find_spec(n)); \
+                    lost = lost if compatible else 'architecture'; \
                     sys.stdout.buffer.write(('%d.%d.%d\\n%s\\n%s' % \
                     (*sys.version_info[:3], lost, sys.executable)).encode('utf8', 'replace'))";
 /// `py` has found no Python: RC_NO_PYTHON and RC_NO_PYTHON_AT_ALL of the launcher,
@@ -29,7 +32,9 @@ const NO_PYTHON: [u32; 5] = [103, 112, 0xA000_0004, 0xA000_0005, 0xA000_0006];
 pub struct Python {
     /// Only for `py`, when its own choice is not suitable.
     pub line: Option<&'static str>,
-    path: String,
+    pub path: String,
+    /// A copy from the profile or python.exe without py. Older Windows IDEs require py.
+    pub direct: bool,
     pub version: String,
     pub update: bool,
 }
@@ -171,8 +176,14 @@ fn candidates() -> Vec<PathBuf> {
 /// Err holds what is wrong on the first line and what to do on the second one.
 pub fn check(program: PathBuf, line: Option<&'static str>, folder: &Path) -> Result<Python> {
     let broken = || format!("Найденный Python не запускается.\n{}", repair(&program));
+    let targets = match env::consts::ARCH {
+        "x86_64" => "('x86_64', 'win-amd64')",
+        "aarch64" => "('arm64', 'aarch64', 'win-arm64')",
+        _ => "(cpu,)",
+    };
+    let code = CODE.replace("MODULES", MODULES).replace("TARGETS", targets);
     let mut child = command(&program, line)
-        .args(["-I", "-c", &CODE.replace("MODULES", MODULES)])
+        .args(["-I", "-c", &code])
         .current_dir(folder)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -207,11 +218,15 @@ pub fn check(program: PathBuf, line: Option<&'static str>, folder: &Path) -> Res
         let text = format!("Найден Python {version}, нужен 3.11 или новее.");
         return Err(missing(&text));
     }
+    if lost == "architecture" {
+        return Err(missing("Архитектура Python не подходит для этой IDE."));
+    }
     if !lost.is_empty() {
         let text = format!("В Python {version} не хватает модулей: {lost}.");
         return Err(missing(&text));
     }
     Ok(Python {
+        direct: cfg!(windows) && program.ends_with("python.exe"),
         path: if cfg!(windows) {
             path.into()
         } else {
@@ -266,6 +281,9 @@ pub fn find(home: &Path, folder: &Path) -> Result<Python> {
     if chosen().is_none() {
         if let Some(found) = setup::installed(home, folder) {
             return Ok(found);
+        }
+        if let Some(e) = problem {
+            return Err(Missing(e.to_string()).into());
         }
     }
     match problem {

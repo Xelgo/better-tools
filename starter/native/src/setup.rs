@@ -18,7 +18,7 @@ use std::{
 use tempfile::NamedTempFile;
 
 const BUILD: &str = "20261215";
-const REFUSED: &str = "Не удалось распаковать архив Python.";
+const REFUSED: &str = "Не удалось распаковать архив Python";
 const PROGRAM: &str = if cfg!(windows) {
     "python/python.exe"
 } else {
@@ -74,10 +74,7 @@ fn parent(home: &Path) -> PathBuf {
     home.join("tools/python").join(apps::target())
 }
 
-/// The file holds only the name of a sibling directory. Never take a path from a project.
-fn current(home: &Path) -> Option<(PathBuf, bool)> {
-    let folder = parent(home);
-    let name = fs::read_to_string(checked(&folder.join("current")).ok()?).ok()?;
+fn build_name(name: &str) -> Option<([u32; 3], &str)> {
     let (version, rest) = name.split_once('-')?;
     let version = parse(version)?;
     let (build, suffix) = rest.split_once('-')?;
@@ -86,6 +83,14 @@ fn current(home: &Path) -> Option<(PathBuf, bool)> {
     {
         return None;
     }
+    Some((version, build))
+}
+
+/// The file holds only the name of a sibling directory. Never take a path from a project.
+fn current(home: &Path) -> Option<(PathBuf, bool)> {
+    let folder = parent(home);
+    let name = fs::read_to_string(checked(&folder.join("current")).ok()?).ok()?;
+    let (version, build) = build_name(&name)?;
     let update = release().is_some_and(|r| (parse(&r.version), BUILD) > (Some(version), build));
     Some((checked(&folder.join(name)).ok()?, update))
 }
@@ -99,6 +104,7 @@ pub fn installed(home: &Path, folder: &Path) -> Option<python::Python> {
         return None;
     }
     let mut found = python::check(file, None, folder).ok()?;
+    found.direct = true;
     found.update = update;
     Some(found)
 }
@@ -165,48 +171,97 @@ fn unpack(data: &[u8], root: &Path) -> Result<()> {
     Ok(())
 }
 
+#[cfg(target_os = "macos")]
+fn idle(program: &Path) -> bool {
+    // macOS allows opening a running executable for writing. lsof returns 1 for no matches.
+    std::process::Command::new("/usr/sbin/lsof")
+        .args(["-nP", "-t"]).arg(program).output()
+        .is_ok_and(|out| out.status.code() == Some(1) && out.stdout.is_empty() && out.stderr.is_empty())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn idle(program: &Path) -> bool {
+    File::options().write(true).open(program).is_ok()
+}
+
 /// Never touch a user's system Python, an extra file or a running interpreter.
 fn remove_old(root: &Path) {
     let marker = fs::read(root.join(MARKER)).ok().and_then(|bytes| apps::read(&bytes));
     if marker.is_some_and(|m| m["kind"] == "python")
-        && File::options().write(true).open(root.join(PROGRAM)).is_ok()
+        && idle(&root.join(PROGRAM))
         && package::check_own(root).is_ok()
     {
         let _ = fs::remove_dir_all(root);
     }
 }
 
+/// The profile lock excludes other unpackers. Retry busy copies and interrupted extractions.
+fn clean(parent: &Path) {
+    let current = match fs::read_to_string(parent.join("current")) {
+        Ok(name) => name,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(_) => return,
+    };
+    for item in fs::read_dir(parent).into_iter().flatten().flatten() {
+        let name = item.file_name();
+        let name = name.to_str().unwrap_or("");
+        if name.eq_ignore_ascii_case(&current) || build_name(name).is_none()
+            || !item.file_type().is_ok_and(|t| t.is_dir()) || checked(&item.path()).is_err()
+        {
+            continue;
+        }
+        let root = item.path();
+        if root.join(MARKER).symlink_metadata().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
+            // Only the archive payload can be here before the marker is written.
+            if fs::read_dir(&root).is_ok_and(|mut entries| entries.all(|e| e.is_ok_and(|f| f.file_name() == "python"))) {
+                let _ = fs::remove_dir_all(root);
+            }
+        } else {
+            remove_old(&root);
+        }
+    }
+}
+
 /// The window or the CLI holds the profile lock. A failure before publication leaves the old Python available.
 pub fn run(home: &Path, session: &str, folder: &Path, report: &dyn Fn(Value)) -> Result<()> {
+    let parent = checked(&parent(home))?;
+    clean(&parent);
     match python::find(home, folder) {
         Ok(found) if !found.update => return Ok(()),
         Err(e) if !e.is::<python::Missing>() => return Err(e),
         _ => (),
     }
     let asset = release().context("Для этой системы нет сборки Python.")?;
-    let parent = checked(&parent(home))?;
+    #[cfg(not(target_os = "macos"))]
     let previous = current(home);
     let data = download(&asset, proxy::saved_route(home, session)?, report)?;
     check()?;
     report(progress("Распаковываем Python…", 0, 0));
     fs::create_dir_all(&parent).with_context(|| at("Не удалось создать папку", &parent))?;
     let prefix = format!("{}-{BUILD}-", asset.version);
-    let place = tempfile::Builder::new().prefix(&prefix).tempdir_in(&parent)?;
+    let place = tempfile::Builder::new().prefix(&prefix).tempdir_in(&parent)
+        .with_context(|| at("Не удалось создать временную папку в", &parent))?;
     if let Err(e) = unpack(&data, place.path()) {
         check()?;
-        return Err(e.context(REFUSED));
+        return Err(if e.to_string() == REFUSED { e } else { e.context(REFUSED) });
     }
     report(progress("Проверяем Python…", 0, 0));
     let program = place.path().join(PROGRAM);
-    let found = python::check(program, None, folder)?;
+    let found = python::check(program, None, folder).map_err(|_| {
+        anyhow!("Скачанный Python не запускается. Возможно, его блокирует политика безопасности или антивирус.")
+    })?;
     ensure!(found.version == asset.version, "Версия Python не совпадает с выпуском.");
-    let mut next = NamedTempFile::new_in(&parent)?;
+    let current = parent.join("current");
+    let failed = || at("Не удалось сохранить", &current);
+    let mut next = NamedTempFile::new_in(&parent).with_context(failed)?;
     let name = place.path().file_name().and_then(|n| n.to_str()).context(REFUSED)?;
-    next.write_all(name.as_bytes())?;
+    next.write_all(name.as_bytes()).with_context(failed)?;
     check()?;
     report(last_stage("Завершаем установку…"));
-    next.persist(parent.join("current"))?;
+    next.persist(&current).map_err(|e| e.error).with_context(failed)?;
     let _ = place.keep();
+    // On macOS keep the last copy until the next installation, even between two Python processes.
+    #[cfg(not(target_os = "macos"))]
     if let Some((old, _)) = previous {
         remove_old(&old);
     }

@@ -123,6 +123,14 @@ class Archive(Folder):
                          dict(name="better-tools-starter", version="1.2.3", main="starter/main.cjs", type="module"))
         self.assertEqual((app / "starter/main.cjs").read_bytes(), (BASE / "starter/native/legacy.cjs").read_bytes())
 
+    def test_ide_accepts_profile_python(self):
+        app = self.root / "app"
+        reader = self.root / "reader"
+        (reader / "web").mkdir(parents=True)
+        with patch.object(build, "READER", reader), patch.object(build, "bundle"):
+            build.build_app(app, "ide", "1.2.3")
+        self.assertTrue(json.loads((app / "package.json").read_bytes())["profilePython"])
+
 
 class Runtime(Folder):
     def test_version_matches_the_desktop(self):
@@ -265,6 +273,17 @@ class Python(Folder):
         file.write_text(f"#!/bin/sh\nexit {code}\n")
         file.chmod(0o755)
         return str(file)
+
+    @POSIX
+    def test_mcp_default_profile(self):
+        name = "3.14.11-20261215-abc123"
+        folder = self.root / "BetterTools/one-c/tools/python" / f"linux-{packages.ARCH}"
+        (folder / name / "python/bin").mkdir(parents=True)
+        python = self.fake(folder / name / "python/bin", "python3", 0)
+        (folder / "current").write_text(name)
+        self.assertEqual(self.find("", XDG_CONFIG_HOME=str(self.root))[0], python)
+        self.assertIn("Python 3.11", self.find("", XDG_CONFIG_HOME=str(self.root),
+                                               ZCODE_DATA_BASE_DIR=str(self.root / "other"))[0])
 
     @POSIX
     def test_old_python_is_skipped(self):

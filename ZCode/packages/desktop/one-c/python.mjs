@@ -9,8 +9,11 @@ const MAC_FOLDERS = ["/opt/homebrew/bin", "/usr/local/bin", "/Library/Frameworks
 // or later. In Windows PY_PYTHON takes such a line: a setting of the user can choose an old Python, and `py`
 // of Python 3.9 and older compares versions as text, so 3.9 is newer than 3.14 for it.
 const LINES = ["3.14", "3.13", "3.12", "3.11"];
-const CHECK = "import sys; from importlib.util import find_spec; "
-  + "sys.exit(sys.version_info < (3, 11) or not (find_spec('_ctypes') and find_spec('_sqlite3')))";
+const targets = { x64: ["x86_64", "win-amd64"], arm64: ["arm64", "aarch64", "win-arm64"] };
+const CHECK = "import os, sys, sysconfig; from importlib.util import find_spec; "
+  + "cpu = sysconfig.get_platform() if os.name == 'nt' else os.uname().machine; "
+  + `sys.exit(sys.version_info < (3, 11) or sys.maxsize <= 2**32 or cpu not in ${JSON.stringify(targets[process.arch]) || "[cpu]"} `
+  + "or not (find_spec('_ctypes') and find_spec('_sqlite3')))";
 const MISSING = "Не найден Python 3.11 или новее. Установите его и запустите Better Tools снова.";
 
 // A signal or a time-out gives null.
@@ -45,9 +48,17 @@ export function extendPath(env = process.env, platform = process.platform) {
   env.PATH = [...folders, ...MAC_FOLDERS.filter((folder) => !folders.includes(folder))].join(delimiter);
 }
 
+// A standalone MCP client can start the reader without the starter or Electron.
+function defaultProfile(env, platform) {
+  if (platform === "win32") return env.APPDATA && join(env.APPDATA, "BetterTools");
+  const folder = platform === "darwin" ? "Library/Application Support" : ".config";
+  const config = (platform === "linux" && env.XDG_CONFIG_HOME) || (env.HOME && join(env.HOME, folder));
+  return config && join(config, "BetterTools");
+}
+
 // The starter publishes this name only after checking the archive and starting Python.
 function profilePython(env, platform) {
-  const profile = env.ZCODE_DATA_BASE_DIR;
+  const profile = env.ZCODE_DATA_BASE_DIR || defaultProfile(env, platform);
   if (!profile || !isAbsolute(profile)) return;
   const system = { win32: "win", darwin: "mac", linux: "linux" }[platform];
   try {

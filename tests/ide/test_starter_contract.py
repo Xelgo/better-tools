@@ -316,13 +316,17 @@ class PythonForIde(Native):
         self.assertEqual(self.python()["note"], str(python))
         self.assert_ide(python)
 
-    def test_profile(self):
+    def profile_python(self):
         folder = self.home / "tools/python" / packages.TARGET
         name = "3.14.11-20261215-abc123"
         program = "python/python.exe" if os.name == "nt" else "python/bin/python3"
         python = fake_python(folder / name / program, (3, 14, 11))
         current = folder / "current"
         current.write_text(name)
+        return python, current, folder, name
+
+    def test_profile(self):
+        python, current, folder, name = self.profile_python()
         self.assertEqual(self.python()["note"], str(python))
         self.assert_ide(python)
         fake_python(self.file, (3, 11, 0))
@@ -351,6 +355,25 @@ class PythonForIde(Native):
             file = fake_python(self.folder / "python3.12", (3, 12, 1))
             self.assertEqual(self.python()["note"], str(file))
             self.assert_ide(file)
+
+    def test_python2_in_path(self):
+        # Python 2.7 exits before running the probe because it does not understand -I.
+        file = self.folder / ("python.exe" if os.name == "nt" else "python3")
+        program(file, "import sys\nif '-I' in sys.argv: sys.exit(2)\nprint('Python 2.7.18')")
+        self.assertIn("install", self.python())
+        if os.name != "nt":
+            self.assertNotIn("install", self.python(ONEC_PYTHON=str(file)))
+        python, *_ = self.profile_python()
+        self.assertEqual(self.python()["note"], str(python))
+
+    def test_incompatible_python(self):
+        file = self.folder / ("python.exe" if os.name == "nt" else "python3")
+        for change in ("sys.maxsize = 2**31 - 1",
+                       "sysconfig.get_platform = lambda: 'other'\nos.uname = lambda: type('U', (), dict(machine='other'))"):
+            with self.subTest(change):
+                program(file, f"import os, sys, sysconfig\n{change}\nexec(sys.argv[-1])")
+                self.assert_error("Архитектура Python", "без прав администратора")
+                self.assert_ide(None)
 
     @unittest.skipUnless(os.name == "nt", "The command py exists only in Windows")
     def test_old_launcher(self):
@@ -427,6 +450,27 @@ class PythonForIde(Native):
             fake_python(other, (3, 13, 1))
             self.assertEqual(self.python(ONEC_PYTHON=str(other))["note"], str(other))
 
+    def test_profile_launch(self):
+        root = install(self.parent)
+        exe, mark = root / packages.executable("ide"), self.root / "started"
+        program(exe, f"import os\nopen({str(mark)!r}, 'wb').write(os.environ.get('ONEC_PYTHON', '').encode())")
+        (self.home / "applications.json").write_text(
+            json.dumps(dict(directory=str(self.parent), ide={"1.2.3": str(self.parent)})), "utf8")
+        python, *_ = self.profile_python()
+        if os.name == "nt":
+            for source in ("profile", "path"):
+                with self.subTest(source):
+                    if source == "path":
+                        fake_python(self.folder / "python.exe", (3, 11, 0))
+                    result = self.run_starter("open", self.root)
+                    self.assertIn("Обновите IDE", result.stderr)
+                    self.assertFalse(mark.exists())
+            (root / packages.resources("ide") / "package.json").write_text('{"profilePython": true}')
+        result = self.run_starter("launch", self.root)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        if os.name != "nt":
+            self.assertEqual(mark.read_text("utf8"), str(python))
+
     def test_launch(self):
         root = install(self.parent)
         exe, mark = root / packages.executable("ide"), self.root / "started"
@@ -449,9 +493,11 @@ class PythonForIde(Native):
         self.assertEqual(state["offer"]["install"], dict(version="9.9.9", size=1))
         self.assertEqual([state["selected"]], [row["path"] for row in state["entries"]])
         self.assertTrue((self.home / "launcher.json").exists())
+        program(self.file, "raise SystemExit(1)")
+        offer = json.loads(self.run_starter("open", project).stdout)["offer"]
+        self.assertIn("не запускается", offer["status"])
+        self.assertIn("install", offer)
         if os.name == "nt":
-            program(self.file, "raise SystemExit(1)")  # A new Python would not help here.
-            self.assertIn("не запускается", self.run_starter("open", project).stderr)
             old_launcher(self.file, "3.9.13", "3.14.1")
         else:
             fake_python(self.file, (3, 11, 0))
