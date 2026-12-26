@@ -157,7 +157,7 @@ $("refreshExtensionForm").onclick = () => {
       }
     });
 };
-function formElements(t, groups, lineage, focus) {
+function formElements(t, groups, lineage, focus, needElements) {
   const q = normalized(t.outlineQuery);
   const outline = $("outline");
   const scroll = outline.scrollTop;
@@ -165,6 +165,7 @@ function formElements(t, groups, lineage, focus) {
   $("outlineTitle").textContent = commands ? "Интерфейс" : "Элементы";
   paneTabs("elementTabs", t.leftPane);
   for (const id of ["moveUp", "moveDown", "foldOutline"]) $(id).hidden = commands;
+  if (t.onlyPreview && !needElements) return;
   function item(n, depth, matched) {
     const name = ({AutoCommandBar:"Командная панель", ContextMenu:"Контекстное меню", ExtendedTooltip:"Подсказка"})[n.kind] || n.name;
     const tip = [name, formProp(t,n,"DataPath"),formProp(t,n,"Title"),formOrigin(n)].filter(Boolean).join(" · ");
@@ -304,6 +305,8 @@ function formDataRows(t, groups, focus) {
   $("editFormAttribute").disabled = !!t.formMember || !metadataTools.editableType(t, t.byId.get(t.ref));
   $("editFormAttribute").onclick = () => metadataTools.changeType(t, t.byId.get(t.ref));
   $("dataFilter").value = t.dataQuery || "";
+  if (!attr) t.fieldSelection = null;
+  if (t.onlyPreview) return;
   const entries = (groups.get("0")?.get(tab) || []).filter(n => !attr || n.kind === "Attribute");
   if (attr) entries.push(...(t.doc.baseFormAttributes || []));
   else entries.push(...(t.doc.baseFormMembers || []).filter(n => n.kind === (cmd ? "Command" : "Parameter")));
@@ -311,7 +314,6 @@ function formDataRows(t, groups, focus) {
   const listed = attr && formProp(t,t.doc.nodes[0],"SaveDataInSettings") === "UseList";
   entries.sort((a,b)=>Number(main(b))-Number(main(a)) || a.name.localeCompare(b.name,"ru"));
   const members = new Map();
-  if (!attr) t.fieldSelection = null;
   const current = t.formMember?.id || t.ref;
   const selected = t.fieldSelection?.ids || new Set([current]);
   const loading = new Set();
@@ -488,14 +490,19 @@ function formDataRows(t, groups, focus) {
     } else pick(e,id,attr || members.has(id));
   };
 }
-window.paintFormPanels = (t,groups,lineage,focus) => {
+window.paintFormPanels = (t,groups,lineage,focus,needElements) => {
   updateFormActions(t);
   t.openFields ??= new Set();
   t.leftPane ??= "elements";
   t.dataPane ??= "Реквизиты";
-  formElements(t,groups,lineage,focus);
+  formElements(t,groups,lineage,focus,needElements);
   formDataRows(t,groups,focus);
-  formDrag.prepare(t);
+  if (!t.onlyPreview) formDrag.prepare(t);
+};
+$("layoutToggle").onclick = () => {
+  active.onlyPreview = !active.onlyPreview;
+  $("work").classList.toggle("onlyPreview", active.onlyPreview);
+  if (!active.onlyPreview) paintOutline(active, true);
 };
 for (const id of ["elementTabs","dataTabs"]) {
   $(id).onclick = e => {
@@ -557,6 +564,8 @@ new ResizeObserver(() => {
 }).observe($("preview"));
 $("preview").onclick = (e) => {
   const c = e.target.closest("[data-control]");
+  // Shift selects the range in the current outline, even when it is collapsed.
+  if (c && e.shiftKey && active?.onlyPreview) paintOutline(active, false, true);
   if (c && active?.byId?.has(c.dataset.control)) selectItem(active, c.dataset.control, false, true, e);
 };
 document.addEventListener("keydown", (event) => {

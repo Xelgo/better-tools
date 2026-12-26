@@ -71,10 +71,6 @@ $("filterOutline").oninput = () => {
   active.outlineQuery = $("filterOutline").value;
   paintOutline(active);
 };
-$("layoutToggle").onclick = () => {
-  active.onlyPreview = !active.onlyPreview;
-  $("work").classList.toggle("onlyPreview", !!active.onlyPreview);
-};
 $("foldOutline").onclick = () => {
   if (!$("objectOtherFields").hidden) {
     window.toggleDataGroups(active);
@@ -82,6 +78,7 @@ $("foldOutline").onclick = () => {
   }
   if (active.collapsed.size) active.collapsed.clear();
   else if (active.mode === "form") {
+    if (active.onlyPreview) paintOutline(active, false, true);
     for (const el of $("outline").querySelectorAll("[data-fold]"))
       if (el.dataset.fold !== "0") active.collapsed.add(el.dataset.fold);
   }
@@ -285,6 +282,7 @@ function selectItem(t, ref, focus = true, inspect = true, event, member = null, 
   if (t.mode === "form") highlightControl(t, focus);
 }
 function paintDocument(t, focus = false) {
+  clearTimeout(t.previewTimer);
   if (!t.byId.has(t.ref)) t.ref = t.doc.nodes[0].id;
   if (t.mode === "object") window.renderObjectEditor(t);
   paintOutline(t, true);
@@ -295,7 +293,7 @@ function paintDocument(t, focus = false) {
     paintForm(t, focus);
   }
 }
-function paintOutline(t, focus = false) {
+function paintOutline(t, focus = false, needElements = false) {
   if ($("elementsPane").hidden) return;
   const q = normalized(t.outlineQuery),
     root = t.doc.nodes[0],
@@ -324,7 +322,7 @@ function paintOutline(t, focus = false) {
   $("moveUp").disabled = idx <= 0 || !current.support || !siblings[idx - 1]?.support;
   $("moveDown").disabled = idx < 0 || !current.support || !siblings[idx + 1]?.support;
   if (t.mode === "form") {
-    window.paintFormPanels(t, groups, lineage, focus);
+    window.paintFormPanels(t, groups, lineage, focus, needElements);
     return;
   }
   for (const id of ["moveUp","moveDown","foldOutline"]) $(id).hidden = false;
@@ -766,13 +764,16 @@ function propertyRow(t, node, p, central) {
           other.classList.toggle("modified", p.id in t.changes);
         }
       }
-      if (t.frame) cancelAnimationFrame(t.frame);
-      t.frame = requestAnimationFrame(() => {
+      clearTimeout(t.previewTimer);
+      cancelAnimationFrame(t.frame);
+      const redraw = () => {
         if (active !== t) return;
         if (t.n.kind === "HTTPService" && t.mode === "object") updateHttpRoutes(t);
         paintOutline(t);
         if (t.mode === "form") paintForm(t);
-      });
+      };
+      if (t.mode === "form" && ["text", "multiline"].includes(p.kind)) t.previewTimer = setTimeout(redraw, 120);
+      else t.frame = requestAnimationFrame(redraw);
     };
     if (p.kind === "picture") {
       row.append(pictureEditor.reference(t, p, field));
