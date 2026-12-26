@@ -12,9 +12,9 @@ window.formClipboard = (() => {
 
   async function paste(t) {
     const {doc, ref} = t;
-    const {paste, kinds} = await ideClipboard.read(mime, "Скопируйте элементы формы в IDE.");
+    const {paste, kinds} = await ideClipboard.read(mime, tr("Скопируйте элементы формы в IDE."));
     if (!Array.isArray(kinds) || !kinds.length || typeof paste !== "string")
-      throw Error("Скопируйте элементы формы заново.");
+      throw Error(tr("Скопируйте элементы формы заново."));
     if (active !== t || doc !== t.doc || ref !== t.ref) return;
     const target = t.byId.get(ref);
     const allowed = t.doc.formElementKinds;
@@ -34,10 +34,10 @@ window.formClipboard = (() => {
     const node = t.byId.get(t.ref);
     if (!node || !t.doc.formElementKinds || (host === $("outline") && t.leftPane === "interface")) return;
     if (node.orderGroup)
-      action("Копировать", "copy", !!t.previewing, () => run(t, host, true), ideSettings.commandKey("Ctrl+C"));
+      action(tr("Копировать"), "copy", !!t.previewing, () => run(t, host, true), ideSettings.commandKey("Ctrl+C"));
     const locked = !t.support || !!t.previewing || (!node.orderGroup && !node.support);
     if (node.orderGroup || t.doc.formElementKinds[node.kind])
-      action("Вставить", "clipboard-paste", locked, () => run(t, host, false), ideSettings.commandKey("Ctrl+V"));
+      action(tr("Вставить"), "clipboard-paste", locked, () => run(t, host, false), ideSettings.commandKey("Ctrl+V"));
   }
 
   for (const host of [$("outline"), $("preview")]) {

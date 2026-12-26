@@ -386,11 +386,13 @@ function buildImmediateFailureResult(params: {
 
 export function createGitCommandProvider(options?: {
   environmentProvider?: GitEnvironmentProvider;
+  tr?: (text: string) => string;
   platform?: NodeJS.Platform;
   timeoutKillGraceMs?: number;
   timeoutForceKillGraceMs?: number;
 }): GitCommandProvider {
   const environmentProvider = options?.environmentProvider ?? createGitEnvironmentProvider();
+  const tr = options?.tr ?? ((text: string) => text);
   const platform = options?.platform ?? process.platform;
   const timeoutKillGraceMs = options?.timeoutKillGraceMs ?? DEFAULT_TIMEOUT_KILL_GRACE_MS;
   const timeoutForceKillGraceMs =
@@ -633,7 +635,7 @@ export function createGitCommandProvider(options?: {
             args: command.args,
             stderr:
               probe.exitCode === 129
-                ? "Для чтения настроек нужен Git 2.26 или новее."
+                ? tr("Для чтения настроек нужен Git 2.26 или новее.")
                 : probe.stderr.trim() ||
                   "Failed to inspect Git filter configuration before read-only Git command.",
             exitCode: probe.exitCode === 0 ? -1 : probe.exitCode,
@@ -654,7 +656,7 @@ export function createGitCommandProvider(options?: {
             binaryPath,
             cwd: command.cwd,
             args: command.args,
-            stderr: "Проверьте настройки Git и кодировку имён фильтров (UTF-8).",
+            stderr: tr("Проверьте настройки Git и кодировку имён фильтров (UTF-8)."),
             exitCode: -1,
             startedAt,
           });

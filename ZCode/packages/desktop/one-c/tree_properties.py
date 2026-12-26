@@ -1,4 +1,5 @@
 """Revision-checked editors for Designer properties and external resources."""
+from language import tr
 import hashlib
 import re
 from uuid import UUID, uuid4
@@ -60,12 +61,12 @@ def tables(obj):
 
 def read_characteristic(entry):
     if entry.tag != "Characteristic" or sorted(el.tag for el in entry) != sorted(tag for tag, _ in GROUPS.values()):
-        raise ValueError("Формат характеристики не поддерживается. Исходные данные сохранены.")
+        raise ValueError(tr("Формат характеристики не поддерживается. Исходные данные сохранены."))
     row = {}
     for key, (tag, keys) in GROUPS.items():
         part = entry.find(tag)
         if part is None or any(el.tag not in keys or len(el) for el in part):
-            raise ValueError("Формат характеристики не поддерживается. Исходные данные сохранены.")
+            raise ValueError(tr("Формат характеристики не поддерживается. Исходные данные сохранены."))
         row[key] = part.get("from", "")
         for name in keys:
             value = part.findtext(name, "")
@@ -80,25 +81,25 @@ def characteristic(row, sources):
     for key, (tag, keys) in GROUPS.items():
         source = row.get(key, "")
         if not isinstance(source, str) or source not in sources:
-            raise ValueError("Выберите источник видов и значений характеристик")
+            raise ValueError(tr("Выберите источник видов и значений характеристик"))
         children = []
         for name in keys:
             value = row.get(name, "")
             if not isinstance(value, str):
-                raise ValueError("Проверьте поля характеристики")
+                raise ValueError(tr("Проверьте поля характеристики"))
             if name == "TypesFilterValue":
                 typ = row.get("valueType", "xs:string")
                 if not re.fullmatch(r"(?:xs|xr|v8|cfg):\w+(?:\.\w+)*", typ):
-                    raise ValueError("Неверный тип значения отбора")
+                    raise ValueError(tr("Неверный тип значения отбора"))
                 if value and not row.get("TypesFilterField"):
-                    raise ValueError("Выберите поле отбора видов")
+                    raise ValueError(tr("Выберите поле отбора видов"))
                 if not value:
                     children.append('<xr:TypesFilterValue xsi:nil="true"/>')
                     continue
                 children.append(f'<xr:{name} xsi:type="{typ}">{escape(value)}</xr:{name}>')
             else:
                 if value and value not in sources[source] or not value and name in REQUIRED:
-                    raise ValueError("Укажите ключ, объект, вид и значение из выбранных источников")
+                    raise ValueError(tr("Укажите ключ, объект, вид и значение из выбранных источников"))
                 children.append(f"<xr:{name}>{escape(value or '-1')}</xr:{name}>")
         parts.append(f'<xr:{tag} from={quoteattr(source)}>{"".join(children)}</xr:{tag}>')
     return "<xr:Characteristic>" + "".join(parts) + "</xr:Characteristic>"
@@ -106,13 +107,13 @@ def characteristic(row, sources):
 
 def indexes(root):
     if root.tag != "AdditionalIndexes":
-        raise ValueError("Неизвестный формат списка индексов")
+        raise ValueError(tr("Неизвестный формат списка индексов"))
     result = []
     for item in root:
         if (item.tag != "AdditionalIndex" or set(item.attrib) != {"id"}
                 or any(el.tag not in ("Name", "Table", "IndexedFields", "AdditionalFields") for el in item)
                 or any(el.tag != "Field" for el in item.findall("*/*"))):
-            raise ValueError("Неподдерживаемое описание индекса. Исходные данные сохранены.")
+            raise ValueError(tr("Неподдерживаемое описание индекса. Исходные данные сохранены."))
         result.append(dict(id=item.get("id"), name=item.findtext("Name"), table=item.findtext("Table"),
                            indexed=[e.text for e in item.findall("IndexedFields/Field")],
                            additional=[e.text for e in item.findall("AdditionalFields/Field")]))
@@ -125,22 +126,22 @@ def index_xml(rows, available, existing, version):
         name = validate_name(row.get("name"))
         uid = str(UUID(row["id"])) if row.get("id") else str(uuid4())
         if name.casefold() in names or uid in ids or row.get("id") and uid not in existing:
-            raise ValueError("Проверьте имена и идентификаторы индексов")
+            raise ValueError(tr("Проверьте имена и идентификаторы индексов"))
         names.add(name.casefold())
         ids.add(uid)
         table = row.get("table")
         fields = available.get(table)
         if not fields or not row.get("indexed"):
-            raise ValueError("Выберите таблицу и хотя бы одно индексируемое поле")
+            raise ValueError(tr("Выберите таблицу и хотя бы одно индексируемое поле"))
         used = set()
         parts.append(f'<AdditionalIndex id="{uid}"><Name>{name}</Name><Table>{escape(table)}</Table>')
         for key, tag in (("indexed", "IndexedFields"), ("additional", "AdditionalFields")):
             parts.append("<" + tag + ">")
             if not isinstance(row.get(key), list):
-                raise ValueError("Нужен список полей индекса")
+                raise ValueError(tr("Нужен список полей индекса"))
             for field in row[key]:
                 if not isinstance(field, str) or field not in fields or field in used:
-                    raise ValueError("Проверьте доступность полей индекса и повторы")
+                    raise ValueError(tr("Проверьте доступность полей индекса и повторы"))
                 used.add(field)
                 parts.append(f"<Field>{escape(field)}</Field>")
             parts.append("</" + tag + ">")
@@ -153,7 +154,7 @@ class Property:
         self.dump, self.rel, self.kind = dump, rel, kind
         self.owner = dump.path(rel)
         if dump.external or self.owner != dump.root / rel or self.owner.stat().st_nlink != 1:
-            raise ValueError("Проверьте путь владельца")
+            raise ValueError(tr("Проверьте путь владельца"))
         self.source = self.owner.read_bytes()
         root = xml(self.source)
         self.obj, self.version = root[0], root.get("version", "2.20")
@@ -161,7 +162,7 @@ class Property:
         cfg = xml(dump.path("Configuration.xml"))[0]
         if (self.obj.tag not in ("Document", "Catalog") or rel != object_path(self.obj.tag, validate_name(name))
                 or not any(el.text == name for el in cfg.findall("ChildObjects/" + self.obj.tag))):
-            raise ValueError("Выберите документ или справочник конфигурации")
+            raise ValueError(tr("Выберите документ или справочник конфигурации"))
         self.support = dump.support
         mode, _ = dump.permission(rel, self.source, self.support)
         self.cfg = cfg
@@ -177,26 +178,26 @@ class Property:
             help_doc = xml(raw) if raw is not None else None
             pages = [p.text for p in help_doc.findall("Page")] if help_doc is not None else []
             if help_doc is not None and (help_doc.tag != "Help" or not pages):
-                raise ValueError("Неизвестный формат списка страниц справки")
+                raise ValueError(tr("Неизвестный формат списка страниц справки"))
             lang = cfg.findtext("Properties/DefaultLanguage", "").split(".")[-1]
             language = dump.path(object_path("Language", lang)) if lang.isidentifier() else None
             default = xml(language)[0].findtext("Properties/LanguageCode") if language and language.is_file() else "ru"
             self.language = default if default in pages or not pages else pages[0]
             if not re.fullmatch(r"[\w-]+", self.language or ""):
-                raise ValueError("Проверьте язык справки")
+                raise ValueError(tr("Проверьте язык справки"))
             self.page = "Help/" + self.language + ".html"
             content = self.resource(self.page)
             self.data.update(language=self.language, text=(content or b"").decode("utf-8-sig"))
         elif kind == "Characteristics":
             self.data.update(rows=[read_characteristic(el) for el in self.obj.findall("Properties/Characteristics/*")])
         else:
-            raise ValueError("Неизвестное свойство")
+            raise ValueError(tr("Неизвестное свойство"))
         self.data["revision"] = self.digest.hexdigest()
 
     def resource(self, file):
         path = checked(self.ext / file)
         if path.exists() and (not path.is_file() or path.stat().st_nlink != 1):
-            raise ValueError("Недопустимый файл свойства")
+            raise ValueError(tr("Недопустимый файл свойства"))
         raw = path.read_bytes() if path.exists() else None
         self.raw[file] = raw
         self.digest.update(b"\0" if raw is None else b"\1" + hashlib.sha256(raw).digest())
@@ -222,12 +223,12 @@ class Property:
             for key in GROUPS:
                 source = row.get(key)
                 if not isinstance(source, str) or not re.fullmatch(r"\w+\.\w+(?:\.TabularSection\.\w+)?", source):
-                    raise ValueError("Укажите источник характеристики")
+                    raise ValueError(tr("Укажите источник характеристики"))
                 kind, name = source.split(".")[:2]
                 if source in cache:
                     continue
                 if not any(e.tag == kind and e.text == name for e in self.cfg.findall("ChildObjects/*")):
-                    raise ValueError("Источник отсутствует в конфигурации")
+                    raise ValueError(tr("Источник отсутствует в конфигурации"))
                 owner = xml(self.dump.path(object_path(kind, name)))[0]
                 for path, options in tables(owner).items():
                     cache[path] = {path + "." + v["kind"] + "." + k for k, v in options.items()}
@@ -245,9 +246,9 @@ class Property:
 
     def save(self, body, commit, conflict):
         if not self.data["support"]:
-            raise ValueError("Изменение запрещено правилами поддержки")
+            raise ValueError(tr("Изменение запрещено правилами поддержки"))
         if self.data["revision"] != body.get("revision"):
-            raise ValueError("Свойство изменилось на диске. Откройте редактор заново.")
+            raise ValueError(tr("Свойство изменилось на диске. Откройте редактор заново."))
         def publish(file, content):
             path = checked(self.ext / file)
             commit(self.dump, path.relative_to(self.dump.root).as_posix(), path, self.raw[file], content,
@@ -255,7 +256,7 @@ class Property:
         if self.kind == "Help":
             text = body.get("text")
             if not isinstance(text, str) or "\0" in text:
-                raise ValueError("Проверьте текст справки")
+                raise ValueError(tr("Проверьте текст справки"))
             content = text.encode("utf-8-sig")
             publish(self.page, content)
             if self.raw["Help.xml"] is None:
@@ -270,7 +271,7 @@ class Property:
         else:
             rows = body.get("rows")
             if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
-                raise ValueError("Ожидается список свойств")
+                raise ValueError(tr("Ожидается список свойств"))
             if self.kind == "Characteristics":
                 updated = self.characteristics(rows)
                 commit(self.dump, self.rel, self.owner, self.source, updated, self.support, conflict)

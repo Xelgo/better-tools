@@ -135,6 +135,8 @@ main > [data-dock-edge] .dock > aside { min-height: 170px; }
   .problemColumns span, .problemEntry > span { padding-inline: 4px; }
 }
 @container (width < 320px) {
+  html[lang="en"] #navigator .bar { flex-wrap: wrap; height: auto; padding-block: 4px; }
+  html[lang="en"] #navigator .dockTabs { flex-basis: calc(100% - 28px); }
   .dock .bar button { padding-inline: 3px; }
   .dock #wsOwner { max-width: 30%; }
 }

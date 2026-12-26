@@ -1,5 +1,6 @@
 """Command and debug transports for one selected 1C connection."""
 
+from language import tr
 from pathlib import Path
 
 import client_auth
@@ -46,7 +47,7 @@ class DesignerBatch(Execution):
             output = client_auth.redact(base, output)
             if result.returncode:
                 check_windows_login(args, output)
-                raise PlatformFailure(f"{title} · код {result.returncode}. " + output[-2500:], output)
+                raise PlatformFailure(tr("{title} · код {returncode}. {value}", {'title': format(title), 'returncode': format(result.returncode), 'value': output[-2500:]}), output)
             return [title + (" — " + output[-2500:] if output else "")]
 
 
@@ -64,7 +65,7 @@ class IbcmdBatch(Execution):
 
         warnings = standalone.run(folder, base, *flags, on_return=activity.returned)
         if warnings:
-            event("warning", "Предупреждения ibcmd", "\n".join(warnings))
+            event("warning", tr("Предупреждения ibcmd"), "\n".join(warnings))
         return ["ibcmd · " + title, *warnings]
 
 
@@ -106,15 +107,15 @@ class IbsrvAgent(AgentExecution):
     def debug_target(self, folder, kind, common, address, alias):
         agent = self.session
         if not agent.alive():
-            raise ValueError("Автономный сервер завершил работу")
+            raise ValueError(tr("Автономный сервер завершил работу"))
         if kind != "thin":
-            raise ValueError("Для отладки через автономный сервер выберите тонкий клиент")
+            raise ValueError(tr("Для отладки через автономный сервер выберите тонкий клиент"))
         if folder != agent.folder:
-            raise ValueError("Версия клиента должна совпадать с версией автономного сервера")
+            raise ValueError(tr("Версия клиента должна совпадать с версией автономного сервера"))
         if address and address != agent.debug_url:
-            raise ValueError("Для запуска через автономный сервер оставьте адрес отладки пустым")
+            raise ValueError(tr("Для запуска через автономный сервер оставьте адрес отладки пустым"))
         if alias and alias != agent.debug_alias:
-            raise ValueError("Псевдоним отладки автономного сервера · " + agent.debug_alias)
+            raise ValueError(tr("Псевдоним отладки автономного сервера · {debug_alias}", {'debug_alias': agent.debug_alias}))
         common[:2] = ["/WS", agent.client_url]
         return agent.debug_url, agent.debug_alias, agent
 

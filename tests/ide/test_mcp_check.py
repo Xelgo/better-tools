@@ -38,9 +38,10 @@ for (const args of JSON.parse(process.argv[4]))
 console.log(JSON.stringify(answers));"""
 # The real host of Electron starts Node.js instead of the analyzer: the file "lsp" of the current folder.
 HOST = """const { createBslHost } = await import(process.argv[1]);
+const { translator } = await import(new URL("language.ts", process.argv[1]));
 const [folder, temp] = process.argv.slice(2);
 const output = { on() {}, write(line) { process.stdout.write(line); return true; } };
-createBslHost(output, folder, temp).receive(
+createBslHost(output, folder, temp, translator).receive(
   "1 start " + Buffer.from(JSON.stringify(["override", process.execPath])).toString("base64"));"""
 
 
@@ -166,9 +167,13 @@ class McpCheck(unittest.TestCase):
         self.write("ОШИБКА")
         self.check()
         self.assertEqual(self.draft("ВНИМАНИЕ"), ["ВНИМАНИЕ"])
-        self.refused(self.check(), "draft")
+        self.assertEqual(self.codes(self.check()), ["ОШИБКА"])
+        self.assertEqual(self.language.versions[(self.root / self.module).as_uri()][1], "ВНИМАНИЕ")
+        with patch.object(bsl_service.LanguageServer, "_diagnose", side_effect=TimeoutError()):
+            self.refused(self.check(), "failed")
         self.assertEqual(self.language.versions[(self.root / self.module).as_uri()][1], "ВНИМАНИЕ")
         self.assertEqual(self.draft("ВНИМАНИЕ"), ["ВНИМАНИЕ"])
+        self.assertEqual(sum(row["method"] == "initialize" for row in self.log()), 1)
 
     def test_open_tab_without_changes(self):
         self.serve()
@@ -461,6 +466,8 @@ class McpCheck(unittest.TestCase):
             stdin=subprocess.DEVNULL, capture_output=True, encoding="utf8", timeout=40)
         data = [line.split()[2] for line in result.stdout.splitlines() if line.startswith("1 data ")]
         self.assertEqual(b64decode("".join(data)).decode(), str(self.ws.runtime / "platform-help"), result.stderr)
+        exits = [line.split()[2] for line in result.stdout.splitlines() if line.startswith("1 exit ")]
+        self.assertEqual([json.loads(b64decode(data)) for data in exits], [["BSL Analyzer", "0", None]])
 
 
 if __name__ == "__main__":

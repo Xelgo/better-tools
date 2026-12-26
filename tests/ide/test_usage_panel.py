@@ -301,20 +301,20 @@ class UsagePanel(Browser):
             page.wait_for_function("editor.getSelection()?.startLineNumber === 1001")
 
     def test_stop_before_registration(self):
-        with self.session() as page:
+        held = []
+
+        def hold_start(route):
+            if route.request.post_data_json.get("stop"):
+                route.fulfill(json={})
+            else:
+                held.append(route)
+
+        with self.session(route=("**/api/usages", hold_start)) as page:
             open_module(page, CALLER)
             self.at(page, 3, "Валюты")
-            held = []
-
-            def hold_start(route):
-                if route.request.post_data_json.get("stop"):
-                    route.fulfill(json={})
-                else:
-                    held.append(route)
-
-            page.route("**/api/usages", hold_start)
-            with page.expect_request("**/api/usages"):
+            with page.expect_request("**/api/usages") as start:
                 page.keyboard.press("Shift+F12")
+            self.assertEqual(start.value.post_data_json["wait"], 0)
             with page.expect_response("**/api/usages"):
                 page.click("#usageStop")
             with page.expect_request(lambda r: r.url.endswith("/api/usages") and r.post_data_json.get("stop")) as stop:

@@ -11,7 +11,7 @@ const esc = (v) =>
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;");
 async function api(op, path = "") {
-  const r = await fetch("/api/" + op + "?path=" + encodeURIComponent(path));
+  const r = await apiFetch(op + "?path=" + encodeURIComponent(path));
   const data = await r.json();
   if (!r.ok) throw Object.assign(Error(data.error), { status: r.status });
   return data;
@@ -124,7 +124,7 @@ function renderTreeRows(force = false, scrollTop) {
     const git = n.git?.branch && n.git.root === n.project.gitRoot && n.git;
     const sharedFolder = n.project?.kind === "externalFolder";
     const branchLabel = git && !n.collection && (sharedFolder ? git.branch : `[${git.folder} ${git.branch}]`);
-    const info = git ? "\nGit · " + git.root + "\nВетка · " + git.branch + "\nИзменено файлов · " + git.count : "";
+    const info = git ? tr("\nGit · {root}\nВетка · {branch}\nИзменено файлов · {count}", { root: (git.root) + "", branch: (git.branch) + "", count: (git.count) + "" }) : "";
     return (
       '<div role="treeitem" aria-level="' +
       (depth + 1) +
@@ -156,10 +156,9 @@ function renderTreeRows(force = false, scrollTop) {
         : detail
           ? '<small class="typeLabel">' + detail + "</small>"
           : "") +
-      (n.project ? '<button class="removeProject" title="Удалить проект…" aria-label="Удалить проект «' +
-        esc(n.label) + '»">' + icon("trash-2") + "</button>" : "") +
+      (n.project ? `<button class="removeProject" title="${esc(tr("Удалить проект…"))}" aria-label="${esc(tr("Удалить проект «{label}»", { label: n.label }))}">` + icon("trash-2") + "</button>" : "") +
       (n.path?.endsWith(".xml") && n.kind !== "xml" && n.exists !== false
-        ? '<button class="source" title="Посмотреть XML">' + nodeIcon("xml") + "</button>"
+        ? `<button class="source" title="${esc(tr("Посмотреть XML"))}">` + nodeIcon("xml") + "</button>"
         : "") +
       "</div>"
     );
@@ -315,7 +314,7 @@ async function showInTree(n, open = false) {
   else for (const parent of navigatorPath(target)) gitTree.folded.delete(parent);
   locate(n);
   if (open) await choose(n);
-  if (clear && (!open || !$("status").classList.contains("error"))) status('Снят отбор "Только изменённые"');
+  if (clear && (!open || !$("status").classList.contains("error"))) status(tr('Снят отбор "Только изменённые"'));
 }
 function locate(n) {
   if (!n) return;
@@ -342,7 +341,7 @@ const walkTree = (list, fn) => {
 window.openReference = async function openReference(path) {
   const n = await resolveFileNode(path);
   if (!n) {
-    status("Объект отсутствует в дереве", true);
+    status(tr("Объект отсутствует в дереве"), true);
     return;
   }
   await showInTree(n, true);
@@ -393,10 +392,10 @@ function closeOwners(owners, next, reopening = false){
       $("preview").replaceChildren();
       $("formData").replaceChildren();
       $("palette").replaceChildren();
-      notice("Выберите объект в навигаторе");
+      notice(tr("Выберите объект в навигаторе"));
       gitTools.showComparison();
       showInspector(false);
-      status("Локальная выгрузка");
+      status(tr("Локальная выгрузка"));
     }
   }
   for(const t of closed){
@@ -412,12 +411,12 @@ function closeOwners(owners, next, reopening = false){
 }
 function getDraft(n, mode) {
   if (projects.replacing(n.workspaceId)) {
-    status("Документы этого проекта будут доступны после переключения на новую выгрузку.");
+    status(tr("Документы этого проекта будут доступны после переключения на новую выгрузку."));
     return;
   }
   const path = mode === "form" && !n.deferred ? n.children.find((c) => c.kind === "xml")?.path : n.path;
   if (!path) {
-    status("Нет связанного файла", true);
+    status(tr("Нет связанного файла"), true);
     return;
   }
   const key = mode + ":" + n.path;
@@ -504,10 +503,10 @@ function mark(t) {
   if (active === t) {
     status(
       t.dirty
-        ? t.outside || t.autosaveError?.reason || "Есть изменения · " + ideSettings.saveHint()
+        ? t.outside || t.autosaveError?.reason || t.mcpNotice || tr("Есть изменения · {key}", { key: ideSettings.saveHint() })
         : t.mode === "xml"
-          ? "Исходный XML · только чтение"
-          : supportEditor.label(t.byId?.get(t.ref)?.support ?? t.support) || "Локальная выгрузка",
+          ? tr("Исходный XML · только чтение")
+          : t.mcpNotice || supportEditor.label(t.byId?.get(t.ref)?.support ?? t.support) || tr("Локальная выгрузка"),
     );
     refreshActions();
   }
@@ -523,7 +522,7 @@ function updateMethods(t) {
   serverCalls.paint(t);
   $("methods").hidden = !t.methods.length;
   $("methods").replaceChildren(
-    new Option("Структура · " + t.methods.length, ""),
+    new Option(tr("Структура · {length}", { length: (t.methods.length) + "" }), ""),
     ...t.methods.map((m) => new Option((m.kind === "Область" ? "# " : "") + m.name, m.line)),
   );
   if (!$("inspector").hidden) paintPalette(t);
@@ -546,10 +545,13 @@ async function loadTab(t) {
       t.revision = data.revision;
       t.saved = t.model.getAlternativeVersionId();
       if (t.mode === "bsl") {
+        t.savedText = data.text;
         bslContext.attach(t);
         debugTools.attach(t, data.missing);
       }
       t.model.onDidChangeContent(() => {
+        delete t.mcpNotice;
+        delete t.replacedDraft;
         mark(t);
         if (t.mode !== "bsl") return;
         clearTimeout(t.parseTimer);
@@ -629,7 +631,7 @@ async function activate(t, jump = false, restoring = false) {
   drawTabs();
   $("tools").style.visibility = "visible";
   $("crumbs").innerHTML = navigatorPath(n)
-    .map((x) => "<span>" + esc(x.label) + "</span>")
+    .map((x) => "<span>" + esc(projects.metadataLabel(x)) + "</span>")
     .join(icon("chevron-right"));
   for (const id of visualFiles) $(id).hidden = mode !== id;
   $("editor").hidden = visual;
@@ -650,11 +652,11 @@ async function activate(t, jump = false, restoring = false) {
   $("formDesign").setAttribute("aria-selected", String(form));
   $("formModule").setAttribute("aria-selected", String(!!t.formTab));
   $("formModule").disabled = !formCode;
-  $("formModule").title = formCode ? "Открыть модуль формы" : "В выгрузке отсутствует модуль формы";
+  $("formModule").title = formCode ? tr("Открыть модуль формы") : tr("В выгрузке отсутствует модуль формы");
   $("formDesign").onclick = () => { if (!form) activate(parent).catch(e => notice(e.message)); };
   $("formPurpose").hidden = $("formEvents").hidden = $("bindCommand").hidden = $("placeFormFields").hidden = true;
   $("formDescriptor").hidden = !form;
-  $("formDescriptor").title = "Свойства описания формы в отдельном файле";
+  $("formDescriptor").title = tr("Свойства описания формы в отдельном файле");
   $("formDescriptor").onclick = () => show(n, "object");
   $("formModule").onclick = () => { if (form && formCode) show(formCode).catch(e => notice(e.message)); };
   $("raw").hidden = !visual || n.exists === false;
@@ -663,15 +665,15 @@ async function activate(t, jump = false, restoring = false) {
   $("find").hidden = visual;
   $("bslStatus").hidden = mode !== "bsl";
   $("language").textContent = {
-    form: "Управляемая форма",
-    dcs: "Схема компоновки данных",
-    sheet: "Макет MXL",
-    plaintext: "Текстовый документ",
+    form: tr("Управляемая форма"),
+    dcs: tr("Схема компоновки данных"),
+    sheet: tr("Макет MXL"),
+    plaintext: tr("Текстовый документ"),
     html: "HTML",
-    rights: "Права роли", predefined: "Предопределённые данные",
-    exchange: "Состав плана обмена",
-    xdto: "Пакет XDTO",
-    object: "Метаданные",
+    rights: tr("Права роли"), predefined: tr("Предопределённые данные"),
+    exchange: tr("Состав плана обмена"),
+    xdto: tr("Пакет XDTO"),
+    object: tr("Метаданные"),
     bsl: "BSL",
     xml: "XML",
   }[mode];
@@ -680,7 +682,7 @@ async function activate(t, jump = false, restoring = false) {
   $("filterProps").value = t.propQuery || "";
   showInspector(false);
   refreshActions();
-  notice("Загрузка…");
+  notice(tr("Загрузка…"));
   try {
     if (mode === "bsl" && !t.formTab) {
       window.showModuleSections(t).catch(e => {
@@ -706,7 +708,7 @@ async function activate(t, jump = false, restoring = false) {
       codeHistory.opened(t);
       if (mode === "bsl") updateMethods(t);
       const p = editor.getPosition();
-      $("position").textContent = "Стр " + p.lineNumber + "   Стлб " + p.column;
+      $("position").textContent = tr("Стр {line}   Стлб {column}", { line: p.lineNumber, column: p.column });
     }
     mark(t);
     return t;
@@ -728,9 +730,10 @@ function locateActive() {
 }
 $("locate").onclick = locateActive;
 window.addEventListener("beforeunload", (e) => {
-  if ($("replaceProgress") || projects.busy() || supportEditor.dirty() || treeProperties.dirty() || tabs.some((t) => t.dirty || t.saving)) {
+  if (ideLanguage.hasDrafts() || $("replaceProgress") || projects.busy() || supportEditor.dirty() || treeProperties.dirty() || tabs.some((t) => (t.dirty && !ideLanguage.kept(t)) || t.replacedDraft || t.saving)) {
     e.preventDefault();
     e.returnValue = false;
+    ideLanguage.cancelReload();
   }
 });
 document.addEventListener(
@@ -766,8 +769,8 @@ ideTheme.showMode();
 async function init() {
   const [session, layout, breakpoints] = await Promise.all([
     api("session").catch(() => ({ pins: [] })),
-    api("layout").catch(() => status("Не удалось загрузить расположение панелей", true)),
-    api("breakpoints").catch(() => status("Не удалось загрузить точки останова. Изменения в них не сохранятся.", true)),
+    api("layout").catch(() => status(tr("Не удалось загрузить расположение панелей"), true)),
+    api("breakpoints").catch(() => status(tr("Не удалось загрузить точки останова. Изменения в них не сохранятся."), true)),
     projects.init(),
   ]);
   initPanels(layout);
@@ -779,10 +782,11 @@ async function init() {
   const first = projects.nodes.find(p => p.cfg && !p.data.delivery.locked && !p.data.delivery.error);
   if (first) void bslContext.ensureStarted(first.cfg.path);
   if (await supportEditor.restore()) return;
-  if (await tabBar.restoreSession(session) || active) return;
+  const restored = await tabBar.restoreSession(session);
+  if (restored || active) return;
   $("tools").style.visibility = "hidden";
   drawTabs();
   refreshActions();
-  notice("Выберите объект в навигаторе");
+  notice(tr("Выберите объект в навигаторе"));
 }
-init().catch((e) => notice(e.message));
+init().finally(ideLanguage.restore).catch((e) => notice(e.message));

@@ -1,14 +1,43 @@
 (() => {
+  // At EOF the newline preceding the block belongs to the edit.
+  window.moduleLineEdit = (model, start, end, part) => {
+    const last = model.getLineCount(), eof = end === last, before = eof && start > 0;
+    const range = new monaco.Range(
+      before ? start : start + 1,
+      before ? model.getLineMaxColumn(start) : 1,
+      eof ? last : end + 1,
+      eof ? model.getLineMaxColumn(last) : 1,
+    );
+    const text = part.length ? (before ? "\n" : "") + part.join("\n") + (eof ? "" : "\n") : "";
+    return { range, text };
+  };
+
   const lineHeight = 20;
   const labels = {
-    preferLeft: "Приоритет слева",
-    preferRight: "Приоритет справа",
-    manual: "Ручное",
+    preferLeft: tr("Приоритет слева"),
+    preferRight: tr("Приоритет справа"),
+    manual: tr("Ручное"),
   };
   const guarded =
     /^\s*#\s*(?:Если|If|Иначе|Else|КонецЕсли|EndIf|Вставка|Удаление|Insert|Delete)(?=\s|$)/i;
   const endMethod =
     /^\s*(?:КонецПроцедуры|EndProcedure|КонецФункции|EndFunction)\s*;?\s*(?:\/\/.*)?$/i;
+  const inlineVariable = /^&\s*[\p{L}_][\p{L}\d_]*\s+(?:Перем|Var)\s/iu;
+
+  // An annotation left outside a recognised method may hide a whole declaration.
+  // Only directives on module variables are safe to leave behind.
+  function detached(lines, from, to) {
+    let variable = false;
+    for (let i = to - 1; i >= from; i--) {
+      const line = lines[i].trimStart();
+      if (!line || line.startsWith("//")) continue;
+      if (line.startsWith("&")) {
+        if (inlineVariable.test(line)) continue;
+        if (!variable || !bslDirective.test(line)) return true;
+      } else variable = bslVarStart.test(line);
+    }
+    return false;
+  }
 
   // A routine moves with its annotations. Never detach it from a conditional
   // compilation branch or insert it after executable module initialization.
@@ -20,7 +49,7 @@
       cursor = 0;
     const unsafe = () => {
       throw new Error(
-        "Есть условные, повторяющиеся или неполные методы. Используйте ручное объединение.",
+        tr("Есть условные, повторяющиеся или неполные методы. Используйте ручное объединение."),
       );
     };
     for (const method of bslOutline(model).methods) {
@@ -32,28 +61,31 @@
       for (let i = start - 1; i >= cursor; i--) {
         const line = lines[i].trimStart();
         if (!line) continue;
-        if (!line.startsWith("&") && !line.startsWith("//")) break;
+        if (line.startsWith("&")) {
+          if (inlineVariable.test(line)) break;
+          if (/(?:Процедура|Функция|Procedure|Function)\s/i.test(bslCodeLine(line))) unsafe();
+        } else if (!line.startsWith("//")) break;
         // Only a directive binds the intervening blank lines to the method.
         if (i === start - 1 || line.startsWith("&")) start = i;
       }
-      if (lines.slice(cursor, start).some((line) => guarded.test(line))) unsafe();
+      if (detached(lines, cursor, start) || lines.slice(cursor, start).some((line) => guarded.test(line)))
+        unsafe();
       while (end < lines.length && !endMethod.test(lines[end])) end++;
       if (end === lines.length) unsafe();
       names.add(key);
       methods.push({ key, text: lines.slice(start, end + 1).join("\n") });
       cursor = insert = end + 1;
     }
+    if (detached(lines, cursor, lines.length)) unsafe();
     if (!methods.length) {
-      while (
-        insert < lines.length &&
-        /^\s*(?:$|\/\/|(?:Перем|Var)\s+.*;\s*(?:\/\/.*)?$)/i.test(lines[insert])
-      )
-        insert++;
-      if (
-        insert < lines.length &&
-        (/^\s*(?:Перем|Var)\s/i.test(lines[insert]) || guarded.test(lines[insert]))
-      )
-        unsafe();
+      for (; insert < lines.length; insert++) {
+        const line = lines[insert].trimStart();
+        if (!line || line.startsWith("//") || bslDirective.test(line)) continue;
+        if (/^#\s*(?:Область|КонецОбласти|Region|EndRegion)(?=[\s/]|$)/i.test(line)) continue;
+        if (guarded.test(line)) unsafe();
+        if (!bslVarStart.test(line) && !inlineVariable.test(line)) break;
+        if (!/^[^;]*;\s*$/.test(bslCodeLine(line))) unsafe();
+      }
     }
     return { lines, methods, names, insert };
   }
@@ -77,36 +109,36 @@
   dialog.innerHTML =
     '<div class="mergeBar">' +
     icon("git-merge") +
-    '<b id="moduleTitle">Объединение модуля</b><span id="modulePath"></span><div class="fill"></div>' +
-    '<button id="moduleClose" title="Закрыть без изменений">' +
+    `<b id="moduleTitle">${esc(tr("Объединение модуля"))}</b><span id="modulePath"></span><div class="fill"></div>` +
+    `<button id="moduleClose" title="${esc(tr("Закрыть без изменений"))}">` +
     icon("x") +
     "</button></div>" +
-    '<div class="mergeBar moduleTools"><select id="moduleMode" aria-label="Способ объединения">' +
-    '<option value="skip">Не объединять</option><option value="right">Взять справа</option>' +
-    '<option value="preferLeft">Объединить с приоритетом главного источника</option>' +
-    '<option value="preferRight">Объединить с приоритетом второго источника</option>' +
-    '<option value="manual">Ручное объединение</option></select><div class="fill"></div>' +
-    '<button id="modulePrev" title="Предыдущее различие">' +
+    `<div class="mergeBar moduleTools"><select id="moduleMode" aria-label="${esc(tr("Способ объединения"))}">` +
+    `<option value="skip">${esc(tr("Не объединять"))}</option><option value="right">${esc(tr("Взять справа"))}</option>` +
+    `<option value="preferLeft">${esc(tr("Объединить с приоритетом главного источника"))}</option>` +
+    `<option value="preferRight">${esc(tr("Объединить с приоритетом второго источника"))}</option>` +
+    `<option value="manual">${esc(tr("Ручное объединение"))}</option></select><div class="fill"></div>` +
+    `<button id="modulePrev" title="${esc(tr("Предыдущее различие"))}">` +
     icon("chevron-up") +
     "</button>" +
     '<span id="moduleCounter" role="status"></span>' +
-    '<button id="moduleNext" title="Следующее различие">' +
+    `<button id="moduleNext" title="${esc(tr("Следующее различие"))}">` +
     icon("chevron-down") +
     "</button>" +
-    '<button id="moduleTakeLeft" title="Перенести выделенный блок слева в результат">Взять слева ' +
+    `<button id="moduleTakeLeft" title="${esc(tr("Перенести выделенный блок слева в результат"))}">${esc(tr("Взять слева"))} ` +
     icon("arrow-right") +
     "</button>" +
-    '<button id="moduleTakeRight" title="Перенести выделенный блок справа в результат">' +
+    `<button id="moduleTakeRight" title="${esc(tr("Перенести выделенный блок справа в результат"))}">` +
     icon("arrow-left") +
-    " Взять справа</button></div>" +
-    '<div class="moduleColumns"><div><b>Рабочий каталог</b><div id="moduleLeft"></div></div>' +
+    ` ${esc(tr("Взять справа"))}</button></div>` +
+    `<div class="moduleColumns"><div><b>${esc(tr("Рабочий каталог"))}</b><div id="moduleLeft"></div></div>` +
     '<div class="moduleMiddle"><b>' +
     nodeIcon("bsl") +
-    " Результат объединения</b>" +
+    ` ${esc(tr("Результат объединения"))}</b>` +
     '<aside id="moduleLeftArrows"></aside><div id="moduleResult"></div><aside id="moduleRightArrows"></aside></div>' +
     '<div><b id="moduleSource"></b><div id="moduleRight"></div></div></div>' +
     '<div class="mergeBar"><span id="moduleHint"></span><div class="fill"></div>' +
-    '<button id="moduleCancel">Отмена</button><button id="moduleOK">ОК</button></div>';
+    `<button id="moduleCancel">${esc(tr("Отмена"))}</button><button id="moduleOK">${esc(tr("ОК"))}</button></div>`;
   document.body.append(dialog);
 
   window.openModuleMerge = ({ pair, row, source, mode, draft, accept }) => {
@@ -122,7 +154,7 @@
     for (const opt of select.options) opt.disabled = !writable && !!labels[opt.value];
     select.value = mode;
     ok.hidden = locked;
-    $("moduleCancel").textContent = locked ? "Закрыть" : "Отмена";
+    $("moduleCancel").textContent = locked ? tr("Закрыть") : tr("Отмена");
     const left = pair.left.replace(/\r\n?/g, "\n"),
       right = pair.right.replace(/\r\n?/g, "\n");
     const initial = mode === "skip" ? left : (draft?.text ?? right);
@@ -171,30 +203,30 @@
       anchor = 0;
     function explain() {
       hint.textContent = locked
-        ? "Только просмотр. Изменение модуля запрещено правилами поддержки."
+        ? tr("Только просмотр. Изменение модуля запрещено правилами поддержки.")
         : row.exact && !removing
-          ? "Модуль на поддержке можно принять из базы целиком или оставить версию проекта."
+          ? tr("Модуль на поддержке можно принять из базы целиком или оставить версию проекта.")
           : removing
             ? mode === "right"
-              ? "Файл будет удалён при применении изменений."
-              : "В правом источнике модуля нет. Файл останется в проекте."
+              ? tr("Файл будет удалён при применении изменений.")
+              : tr("В правом источнике модуля нет. Файл останется в проекте.")
             : mode.startsWith("prefer")
-              ? "Одноимённые методы и код вне методов берутся " +
-                (mode === "preferLeft" ? "слева" : "справа") +
-                ". Уникальные методы сохраняются с обеих сторон."
+              ? mode === "preferLeft"
+                ? tr("Одноимённые методы и код вне методов берутся слева. Уникальные методы сохраняются с обеих сторон.")
+                : tr("Одноимённые методы и код вне методов берутся справа. Уникальные методы сохраняются с обеих сторон.")
               : mode === "right"
-                ? "Весь модуль будет взят из правого источника."
+                ? tr("Весь модуль будет взят из правого источника.")
                 : mode === "manual"
-                  ? "ОК сохранит результат для применения к проекту."
-                  : "Измените текст в центре или перенесите выделенный блок стрелками.";
+                  ? tr("ОК сохранит результат для применения к проекту.")
+                  : tr("Измените текст в центре или перенесите выделенный блок стрелками.");
     }
     function controls() {
       const block = blocks[active];
       $("moduleCounter").textContent = !ready
-        ? "Сравнение…"
+        ? tr("Сравнение…")
         : block
-          ? "Различие " + (active + 1) + " из " + blocks.length
-          : "Нет различий";
+          ? tr("Различие {active} из {length}", { active: (active + 1) + "", length: (blocks.length) + "" })
+          : tr("Нет различий");
       $("moduleNext").disabled = $("modulePrev").disabled = !ready || blocks.length < 2;
       $("moduleTakeLeft").disabled = !ready || !writable || !block?.changed[0];
       $("moduleTakeRight").disabled = !ready || !writable || !block?.changed[2];
@@ -228,7 +260,7 @@
             gutter.append(button);
           }
           button.dataset.index = String(i);
-          button.title = (col ? "Взять справа" : "Взять слева") + " · Различие " + (i + 1);
+          button.title = tr("{value} · Различие {i}", { value: (col ? tr("Взять справа") : tr("Взять слева")) + "", i: (i + 1) + "" });
           button.classList.toggle("picked", i === active);
           button.style.top = Math.max(0, b.visual * lineHeight - top) + "px";
         }
@@ -273,7 +305,7 @@
       // Unlike a command, an action belongs to its editor only: Escape of other editors stays theirs.
       ed.addAction({
         id: "moduleMergeClose",
-        label: "Закрыть объединение модуля",
+        label: tr("Закрыть объединение модуля"),
         keybindings: [monaco.KeyCode.Escape],
         keybindingContext:
           "!findWidgetVisible && !suggestWidgetVisible && !inSnippetMode && !renameInputVisible && !parameterHintsVisible && !editorHasMultipleSelections",
@@ -338,7 +370,7 @@
       first = false;
     };
     worker.onerror = () => {
-      $("moduleCounter").textContent = "Ошибка сравнения";
+      $("moduleCounter").textContent = tr("Ошибка сравнения");
     };
     result.onDidChangeModelContent(() => {
       if (!switching) {
@@ -364,17 +396,7 @@
         end = start + block.counts[1],
         from = block.starts[col];
       const part = models[col].getLinesContent().slice(from, from + block.counts[col]);
-      // At EOF the newline preceding the block belongs to the edit.
-      const last = center.getLineCount(),
-        eof = end === last;
-      const before = eof && start > 0;
-      const range = new monaco.Range(
-        before ? start : start + 1,
-        before ? center.getLineMaxColumn(start) : 1,
-        eof ? last : end + 1,
-        eof ? center.getLineMaxColumn(last) : 1,
-      );
-      const text = part.length ? (before ? "\n" : "") + part.join("\n") + (eof ? "" : "\n") : "";
+      const { text, range } = window.moduleLineEdit(center, start, end, part);
       replace(text, range);
       result.setPosition({ lineNumber: Math.min(start + 1, center.getLineCount()), column: 1 });
       result.focus();

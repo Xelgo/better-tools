@@ -3,6 +3,7 @@
 from uuid import uuid4
 
 import creation
+from language import tr
 from metadata import object_path, xml
 import project_writes
 from properties import inspect_xml
@@ -15,7 +16,7 @@ def reference(dump, rel, raw, cfg):
         ref = f"{owner.tag}.{name}"
         if ref in creation.subsystem_refs(cfg) and rel == object_path(owner.tag, name):
             return ref
-    raise ValueError("Объект недоступен для включения в подсистему")
+    raise ValueError(tr("Объект недоступен для включения в подсистему"))
 
 
 def read(dump, rel):
@@ -41,17 +42,17 @@ def read(dump, rel):
 
 def changes_by_path(changes):
     if not isinstance(changes, list) or not changes:
-        raise ValueError("Укажите изменённые подсистемы")
+        raise ValueError(tr("Укажите изменённые подсистемы"))
     paths = {}
     for change in changes:
         if (not isinstance(change, dict) or set(change) != {"name", "include", "revision"}
                 or not isinstance(change["name"], str) or type(change["include"]) is not bool
                 or not isinstance(change["revision"], str)):
-            raise ValueError("Неверное изменение состава подсистемы")
+            raise ValueError(tr("Неверное изменение состава подсистемы"))
         parts = [creation.validate_name(name) for name in change["name"].split(".")]
         rel = "/".join(object_path("Subsystem", name).removesuffix(".xml") for name in parts) + ".xml"
         if rel in paths:
-            raise ValueError("Подсистема указана несколько раз")
+            raise ValueError(tr("Подсистема указана несколько раз"))
         paths[rel] = change
     return paths
 
@@ -77,16 +78,16 @@ def publish(dump, rel, raw, updated, changes, support, resources=()):
     for path, change in entries.items():
         file = dump.path(path)
         if file != dump.root / path or not project_writes.inspect(file, True):
-            raise project_writes.Changed("Подсистема недоступна для записи. " + path)
+            raise project_writes.Changed(tr("Подсистема недоступна для записи. {path}", {"path": path}))
         old = file.read_bytes()
         if project_writes.digest(old) != change["revision"]:
-            raise project_writes.Changed("Подсистема изменена на диске. " + path)
+            raise project_writes.Changed(tr("Подсистема изменена на диске. {path}", {"path": path}))
         name = creation.owner_chain(dump, path)[-1]
         owner = xml(old)[0]
         if owner.tag != "Subsystem" or owner.findtext("Properties/Name") != name:
-            raise ValueError("Требуется описание подсистемы")
+            raise ValueError(tr("Требуется описание подсистемы"))
         if not dump.permission(path, old, support)[0]:
-            raise ValueError("Состав подсистемы недоступен по правилам поддержки. " + path)
+            raise ValueError(tr("Состав подсистемы недоступен по правилам поддержки. {path}", {"path": path}))
         refs = creation.content_refs(owner)
         existing = set(refs)
         include = change["include"]
@@ -103,9 +104,9 @@ def publish(dump, rel, raw, updated, changes, support, resources=()):
     def verify(_):
         if (dump.support is not support or
                 any(project_writes.fingerprint(file) != expected for file, expected in guards.items())):
-            raise project_writes.Changed("Правила поддержки или исходники изменены на диске.")
+            raise project_writes.Changed(tr("Правила поддержки или исходники изменены на диске."))
 
     verify(None)
-    project_writes.commit(writes, uuid4().hex, source=dump.root, parent=rel, held=True,
-                          title="Изменение подсистем объекта", guard=(verify, verify))
+    project_writes.commit(writes, uuid4().hex, source=dump.root, held=True,
+                          title=project_writes.SUBSYSTEM_TITLE, guard=(verify, verify))
     return affected

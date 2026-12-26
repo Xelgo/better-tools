@@ -3,12 +3,13 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
+from check_forms import name as synthetic_name, write
 from check_metadata_scenarios import expect, reader, sync_playwright, xml
 from clean_dump import launch
 from designer_xml import namespaces
 
 
-def fixture(folder, extension=False, ids=()):
+def fixture(folder, extension=False, ids=(), subscription=""):
     folder.mkdir()
     headers = namespaces("v8 xr cfg xs xsi", "2.21")
     root = f'<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses"{headers} version="2.21">'
@@ -22,9 +23,15 @@ def fixture(folder, extension=False, ids=()):
         return (f"<ObjectBelonging>Adopted</ObjectBelonging><Name>{title}</Name>"
                 f"<ExtendedConfigurationObject>{ids[key]}</ExtendedConfigurationObject>")
 
+    children = f"<Catalog>{name}</Catalog>"
+    if subscription:
+        children += f"<EventSubscription>{subscription}</EventSubscription>"
+        write(folder, f"EventSubscriptions/{subscription}.xml",
+              f'{root}<EventSubscription uuid="{uuid4()}"><Properties><Name>{subscription}</Name>'
+              '<Source/><Event/><Handler/></Properties></EventSubscription></MetaDataObject>')
     (folder / "Configuration.xml").write_text(
         f'{root}<Configuration uuid="{uuid4()}"><Properties><Name>{folder.name}</Name>{purpose}</Properties>'
-        f'<ChildObjects><Catalog>{name}</Catalog></ChildObjects></Configuration></MetaDataObject>', encoding="utf8")
+        f'<ChildObjects>{children}</ChildObjects></Configuration></MetaDataObject>', encoding="utf8")
     catalogs = folder / "Catalogs"
     catalogs.mkdir()
     forms = ""
@@ -55,7 +62,7 @@ def fixture(folder, extension=False, ids=()):
     return owner, attr
 
 
-def exercise(page, url, folder):
+def exercise(page, url, folder, subscription):
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.set_default_timeout(7000)
@@ -105,6 +112,18 @@ def exercise(page, url, folder):
     data = page.locator("#objectTabs").get_by_text("Данные", exact=True)
     data.click()
     attr = page.locator("#outline .part").get_by_text("Контроль", exact=True)
+    dialog = page.locator("#metadataDialog")
+    adopted_dialog = page.locator("#metadataDialog.adoptedType")
+
+    def edit_type(adopted):
+        attr.dblclick()
+        expect(dialog).to_be_visible()
+        if adopted:
+            expect(adopted_dialog).to_be_visible()
+        else:
+            expect(adopted_dialog).to_have_count(0)
+        expect(page.locator("#metadataCompound")).to_be_visible()
+
     attr.click(button="right")
     page.locator("#wsMenu").get_by_text("Добавить в расширение", exact=False).click()
     expect(page.locator("#wsBorrowTarget option")).to_have_count(2)
@@ -123,9 +142,10 @@ def exercise(page, url, folder):
     target = folder / "Дополнение/Catalogs/Задания.xml"
     assert xml(target)[0].findtext("ChildObjects/Attribute[2]/Properties/Name") == "Готовность"
     assert len(xml(folder / "Одиночное/Catalogs/Задания.xml")[0].findall("ChildObjects/Attribute")) == 1
-    attr.dblclick()
-    expect(page.locator(".typeMode")).to_have_count(0)
-    page.click("#metadataCancel")
+    for _ in range(2):
+        edit_type(False)
+        expect(page.locator(".typeMode")).to_have_count(0)
+        page.click("#metadataCancel")
     before = target.read_bytes()
     page.fill("#filter", "Задания")
     row.first.click(button="right")
@@ -138,7 +158,7 @@ def exercise(page, url, folder):
         projects.forPath(active.path).label === 'Дополнение'""")
     data.click()
     expect(extra).to_be_visible()
-    attr.dblclick()
+    edit_type(True)
     mode = lambda name: page.locator(f'[data-type="{name}"] .typeMode')
     expect(mode("boolean")).to_have_value("Check")
     mode("boolean").select_option("Notify")
@@ -158,11 +178,11 @@ def exercise(page, url, folder):
     assert field.findtext("CheckValue/Type") == "xs:dateTime"
     assert field.findtext("NotifyValue/Type") == "xs:boolean"
     assert field.findtext("ExtendValue/StringQualifiers/Length") == "45"
-    attr.dblclick()
+    edit_type(True)
     for key, value in (("string", "Extend"), ("boolean", "Notify"), ("dateTime", "Check")):
         expect(mode(key)).to_have_value(value)
     page.click("#metadataCancel")
-    attr.dblclick()
+    edit_type(True)
     page.locator('[data-type="string"] input').uncheck()
     mode("boolean").select_option("Check")
     page.click("#metadataDone")
@@ -172,19 +192,35 @@ def exercise(page, url, folder):
     item = xml(target)[0].find("ChildObjects/Attribute")
     assert item.find("InternalInfo/PropertyState") is None
     assert [x.text for x in item.findall("Properties/Type/Type")] == ["xs:dateTime", "xs:boolean"]
+
+    page.fill("#filter", subscription)
+    page.locator("#tree .label").get_by_text(subscription, exact=True).click()
+    sources = page.locator('#objectPage [title="Выбрать источники"]')
+    for _ in range(2):
+        sources.click()
+        expect(dialog).to_be_visible()
+        expect(adopted_dialog).to_have_count(0)
+        expect(page.locator("#metadataCompound")).to_be_hidden()
+        page.click("#metadataCancel")
+    page.fill("#filter", "Задания")
+    row.first.click()
+    data.click()
+    edit_type(False)
+    page.click("#metadataCancel")
     assert not errors, errors
 
 
 if __name__ == "__main__":
     with TemporaryDirectory() as temp, sync_playwright() as playwright:
         base = Path(temp)
-        ids = fixture(base / "Основа")
+        subscription = synthetic_name()
+        ids = fixture(base / "Основа", subscription=subscription)
         for label in ("Дополнение", "Другое", "Одиночное"):
             fixture(base / label, True, ids)
         original = (base / "Основа/Catalogs/Задания.xml").read_bytes()
         with reader(base / "Основа") as url:
             browser = launch(playwright)
-            exercise(browser.new_page(viewport={"width": 1500, "height": 930}), url, base)
+            exercise(browser.new_page(viewport={"width": 1500, "height": 930}), url, base, subscription)
             browser.close()
         assert (base / "Основа/Catalogs/Задания.xml").read_bytes() == original
         print("Extension type modes and command routing OK")

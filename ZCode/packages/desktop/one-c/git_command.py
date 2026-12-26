@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 from typing import NamedTuple
 
+from language import tr
 from platform_paths import executable
 from storage import process_env
 
@@ -41,7 +42,7 @@ def worktree_root(cwd):
         if (head.is_file() or head.is_symlink()) and ((folder / "commondir").is_file()
                                                       or (folder / "objects").is_dir() and (folder / "refs").is_dir()):
             break
-    raise ValueError("Проверьте рабочее дерево Git.")
+    raise ValueError(tr("Проверьте рабочее дерево Git."))
 
 
 def stamps(files):
@@ -93,9 +94,9 @@ def read_settings(top):
                             cwd=top, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=15,
                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     if result.returncode == 129:
-        raise ValueError("Для чтения настроек нужен Git 2.26 или новее.")
+        raise ValueError(tr("Для чтения настроек нужен Git 2.26 или новее."))
     if result.returncode:
-        raise ValueError("Не удалось прочитать настройки Git.")
+        raise ValueError(tr("Не удалось прочитать настройки Git."))
     directory = top / ".git"
     files = {global_config, system_config, xdg / "git/config"}
     if directory.is_file():
@@ -118,7 +119,7 @@ def read_settings(top):
             try:
                 drivers.add(key[7:key.rindex(b".")].decode("utf8"))
             except UnicodeDecodeError:
-                raise ValueError("Сохраните имя фильтра Git в кодировке UTF-8.") from None
+                raise ValueError(tr("Сохраните имя фильтра Git в кодировке UTF-8.")) from None
         if origin.startswith(b"file:"):
             source = top / os.fsdecode(origin[5:])
             files.add(source)
@@ -170,7 +171,7 @@ def git_command(root, args, *, protocol="https:ssh:file"):
     if command in CONVERT:
         for driver in settings.drivers:
             if not settings.supports_config_count and "=" in driver:
-                raise ValueError("Для имени фильтра с символом = нужен Git 2.31 или новее.")
+                raise ValueError(tr("Для имени фильтра с символом = нужен Git 2.31 или новее."))
             for name in ("clean", "process", "smudge", "required"):
                 key = f"filter.{driver}.{name}"
                 value = "false" if name == "required" else ""

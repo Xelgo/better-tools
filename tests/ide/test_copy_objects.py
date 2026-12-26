@@ -17,6 +17,7 @@ sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "ZCode/packages/desktop/one-c")]
 from check_forms import descriptor, expect, project, reader, sync_playwright, write
 import clipboard_data
 import creation
+import language
 from designer_xml import namespaces
 from metadata import Dump, object_path, xml
 import object_check
@@ -192,6 +193,11 @@ class Objects(unittest.TestCase):
                 self.assertEqual(plan["blocked"], [])
                 address = "Заявки11" + suffix
                 self.assertIn(address, plan["publication"])
+                with language.using("en"):
+                    english = execute(ws, dict(body, op="preview"))
+                label = "Publication file" if suffix else "Root URL"
+                self.assertEqual(english["publication"], f'{label} "{address}"')
+                self.assertEqual(english["digest"], plan["digest"])
                 execute(ws, dict(body, op="paste", digest=plan["digest"]))
                 for name, value in (("Заявки", "api" + suffix), ("Заявки1", address)):
                     self.assertEqual(xml(root / object_path(kind, name)).findtext(".//" + prop), value)
@@ -795,6 +801,22 @@ class Objects(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "поддержки"):
             execute(ws, dict(op="preview", path=CAT, paste=self.copy(ws, [dict(kind="Form", name="Карточка")], CAT)))
 
+    def test_interrupted_paste_title(self):
+        data = self.copy(self.area(sample(self.src)))
+        target = self.area(configuration(self.dst))
+        original_put = project_writes.put
+
+        def interrupt(path, old, new, **opts):
+            if path.name == CONFIG:
+                raise KeyboardInterrupt
+            original_put(path, old, new, **opts)
+
+        with patch.object(project_writes, "put", interrupt), self.assertRaises(KeyboardInterrupt):
+            self.paste(target, data)
+        with language.using("en"):
+            self.assertEqual(project_writes.unfinished(target)[0]["title"], "Paste objects")
+        self.assertEqual(project_writes.unfinished(target)[0]["title"], "Вставка объектов")
+
     def test_profile(self):
         with ThreadPoolExecutor(8) as pool:
             values = list(pool.map(lambda _: clipboard_data.pack("objects", {}), range(24)))
@@ -893,6 +915,7 @@ class Objects(unittest.TestCase):
         def select(name):
             page.fill("#filter", name)
             tree.get_by_text(name, exact=True).first.click()
+            page.wait_for_function("path => active?.ready && active.path === path", arg=MOD if name == "Обмен" else CAT)
             page.click("#locate")
             tree.focus()
 

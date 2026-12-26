@@ -3,6 +3,8 @@ import codecs
 import re
 from dataclasses import dataclass
 
+from language import tr
+
 # A string continues on the next line with "|". Comments and directives may stand in between.
 TOKEN = re.compile(r"""//[^\r\n]*|\#[^\r\n]*|["|](?:[^"\r\n]|"")*(?P<close>"?)|'[^'\r\n]*'|\w+|[^\w\s]""")
 EOL = re.compile(r"\r\n|\r|\n")
@@ -248,22 +250,31 @@ def insertion(module, after, region):
         pos = line_end(text, len(text[:found[0].stop].rstrip()))
     elif module.methods:
         last = module.methods[-1]
-        conditions = {b for b in last.blocks if b.kind == "if"}
-        if any(not conditions <= set(m.blocks) for m in module.methods):
-            raise ValueError("Последний метод находится внутри #Если. Укажите место через after или region.")
         pos = module.lines(last)[1]
+        for depth, block in enumerate(last.blocks):
+            if block.kind != "if":
+                continue
+            # A branch can stop at #Else. Only #EndIf leaves the condition.
+            close = next(t for t in module.tokens if t.start >= block.stop and len(t.blocks) == depth)
+            if block not in module.methods[0].blocks or module.body and module.body.start > close.start:
+                pos = close.end
+                break
     else:
-        if any(DIRECTIVES.get(w.casefold(), ("",))[0] == "if" for w in
-               (re.match(r"#\s*(\w*)", text[t.start:t.end])[1] for t in module.tokens if t.word == "#")):
-            raise ValueError("В модуле без методов есть #Если. Укажите место через region.")
         before = text
         if module.body:
-            outer = module.body.blocks[0].start if module.body.blocks else module.body.start
+            # Stay inside a branch or region that also declares variables.
+            outer = next((b.start for b in module.body.blocks if b.start >= module.variables), module.body.start)
             before = text[:comment_start(text, line_start(text, outer))]
+        elif module.tokens and all(t.blocks for t in module.tokens[:-1]):
+            # Only the final #EndIf leaves a guard around the entire template.
+            blocks = module.tokens[0].blocks
+            if blocks and blocks[0].kind == "if":
+                stop = blocks[0].stop
+                before = text[:stop if stop >= module.variables else module.tokens[-1].start]
         before = before.rstrip()
         pos = line_end(text, len(before)) if before else 0
     if pos < module.variables or module.body and pos > module.body.start:
-        raise ValueError("Метод должен стоять после объявлений переменных и до кода тела модуля. Укажите другое место.")
+        raise ValueError(tr("Метод должен стоять после объявлений переменных и до кода тела модуля. Укажите другое место."))
     return pos
 
 
