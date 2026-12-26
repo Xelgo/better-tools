@@ -295,6 +295,9 @@ class HistoryData(Repository):
         # A file that left only the index has not left the working copy.
         git(self.repo, "rm", "-q", "--cached", "cf/Roles/Общая.xml")
         self.assertEqual(rows(self.ask("compare", **{"from": last, "to": "work"}))[path], "M")
+        (self.root / "Roles/Общая.xml").write_bytes(subprocess.check_output(["git", "-C", str(self.repo), "show", last + ":" + path]))
+        self.assertNotIn(path, rows(self.ask("compare", **{"from": last, "to": "work"})))
+        (self.root / "Roles/Общая.xml").write_bytes("один\r\nчетыре\r\n".encode("utf-8-sig"))
         with self.assertRaises(ValueError):
             self.ask("compare", **{"from": last, "to": last})
         for bad in ("../secret.txt", "/etc/hosts", "C:/secret.txt", ".git/config"):

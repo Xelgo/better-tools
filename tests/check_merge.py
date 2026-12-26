@@ -247,7 +247,7 @@ def exercise(base):
             ),
         )
         try:
-            browser = pw.chromium.launch(channel="msedge")
+            browser = pw.chromium.launch()
             page = browser.new_page(viewport={"width": 1120, "height": 670})
             page.set_default_timeout(10000)
             errors = []
@@ -322,7 +322,7 @@ def exercise(base):
             page.screenshot(path=".tools/bt-module-merge.png")
             page.locator("#moduleRightArrows button").last.click()
             assert result() == incoming.replace('"Источник"', '"Проект"'), result()
-            page.keyboard.press("Control+z")
+            page.keyboard.press("ControlOrMeta+z")
             assert result() == local
             page.locator("#moduleRightArrows button").first.click()
             assert result() == local.replace('"Проект"', '"Источник"'), result()
@@ -332,7 +332,7 @@ def exercise(base):
             page.click("#moduleTakeLeft")
             assert result() == local
             page.click("#moduleTakeRight")
-            page.keyboard.press("Control+End")
+            page.keyboard.press("Meta+ArrowDown" if sys.platform == "darwin" else "Control+End")
             page.keyboard.insert_text("// Итог")
             target = local.replace('"Проект"', '"Источник"') + "// Итог"
             assert result() == target, result()
@@ -426,6 +426,6 @@ def exercise(base):
 if __name__ == "__main__":
     check_folder_picker()
     with tempfile.TemporaryDirectory() as tmp:
-        check_form_selection(Path(tmp))
-        exercise(Path(tmp))
+        check_form_selection(Path(tmp).resolve())
+        exercise(Path(tmp).resolve())
     print("merge OK")
