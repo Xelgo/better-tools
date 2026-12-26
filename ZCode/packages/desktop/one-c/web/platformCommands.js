@@ -200,7 +200,7 @@ function saveConfiguration(app, title, helpers) {
     .map(p => projects.nodes.find(n => n.workspaceId === p.id)?.data?.name).filter(Boolean);
   modal(title, note(app.base.name + " · " + details(app.base)) +
     select(tr("Что сохранить"), "Source", [], "") +
-    `<button type="button" id="wsReadExtensions">${esc(tr("Получить список расширений базы"))}</button>` +
+    `<div class="wsSelectionBar"><button type="button" id="wsReadExtensions">${esc(tr("Получить список расширений базы"))}</button></div>` +
     (app.base.kind === "file" ? select(tr("Выполнить через"), "Engine", engines, app.base.useStandalone ? "ibcmd" : "designer") : "") +
     field(tr("Файл"), "Target", "", "cf") +
     `<label class="wsCheck warning" hidden><input id="wsReplace" type="checkbox">${esc(tr("Заменить существующий файл"))}</label>`,
@@ -227,22 +227,30 @@ function saveConfiguration(app, title, helpers) {
     replace.checked = false;
     replace.closest("label").hidden = true;
   }
+  function showPath(path) {
+    target.title = target.value = path;
+    target.scrollLeft = target.scrollWidth;
+  }
   async function propose() {
     const extension = source.value;
     ask();
     target.nextElementSibling.dataset.browse = extension ? "cfe" : "cf";
     const own = target.value !== proposed;
-    if (own) target.value = target.value.replace(/\.cfe?$/i, extension ? ".cfe" : ".cf");
+    if (own) showPath(target.value.replace(/\.cfe?$/i, extension ? ".cfe" : ".cf"));
     try {
       const { path } = await post({ op: "dumpFile", id: app.id, extension });
       if (!target.isConnected || source.value !== extension || own || target.value !== proposed) return;
-      target.value = proposed = path;
+      proposed = path;
+      showPath(path);
     } catch (error) {
       if (target.isConnected) $("wsError").textContent = error.message;
     }
   }
   source.onchange = propose;
-  target.oninput = ask;
+  target.oninput = () => {
+    target.title = target.value;
+    ask();
+  };
   function stop() {
     if (!reading) return;
     const requestId = reading;
