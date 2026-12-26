@@ -76,11 +76,14 @@ class ProjectIndex:
             if path.is_file():
                 files.add(rel)
                 continue
+            directory = path.is_dir()
             if rel in self.hashes:
                 removed.add(rel)
+                if not directory:
+                    continue
             prefix = rel + "/"
             removed.update(name for name in self.hashes if name.startswith(prefix))
-            if path.is_dir():
+            if directory:
                 files.update(inventory(path, full_copy=True, prefix=prefix, stop=activity.control.stopped))
         for rel in removed:
             del self.hashes[rel]
@@ -325,9 +328,9 @@ class SourceGuard:
             if batch is None or self.stopped.is_set():
                 return
             key = batch.key
-            paths, marker = batch.paths, batch.marker
             item = self.projects[key]
             with self.lock:
+                paths, marker = batch.paths, batch.marker
                 if self.pending.get(key) is batch:
                     del self.pending[key]
                 item.working = not item.external and not marker
