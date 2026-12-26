@@ -18,6 +18,7 @@ import { metadataOrderRevision, registerMetadataOrderTools } from "./mcpMetadata
 import {
   borrowMetadata,
   changedObjectProject,
+  borrowReferenceHint,
   changedProject,
   createExternalMember,
   editMethod,
@@ -182,6 +183,16 @@ async function fullNames(operations, project) {
   }
   return result;
 }
+async function writeMetadata(project, route, path, body) {
+  try {
+    return await project.api(route, path, body);
+  } catch (error) {
+    const hint = await borrowReferenceHint(resolve, project, error.missingTypeReference).catch(() => undefined);
+    if (hint) throw Error(hint);
+    throw error;
+  }
+}
+
 async function change(
   { fqn: address, revision, properties: fields = [], formType, formFields, setAsDefault },
   create,
@@ -274,7 +285,7 @@ async function change(
   if (create) {
     if (Object.keys(values).length) spec.properties = values;
     if (owner.kind === "Configuration" || schema.descriptors[owner.kind]?.includes(kind)) {
-      const res = await api("create", owner.path, { ...spec, revision: body.revision });
+      const res = await writeMetadata(project, "create", owner.path, { ...spec, revision: body.revision });
       return {
         fqn: address,
         path: project.local(res.item.path),
@@ -287,7 +298,7 @@ async function change(
       throw Error("Недопустимый вид для " + owner.kind);
     body.structure = { add: [{ ...spec, parent: owner.node.id }] };
   }
-  const res = await api("save", owner.path, body);
+  const res = await writeMetadata(project, "save", owner.path, body);
   return { fqn: address, path: owner.path, revision: res.revision, ...origin(project, create ? undefined : owner.node) };
 }
 const edit = { fqn, revision: z.string().optional(), properties: properties.optional() };
@@ -471,9 +482,10 @@ const formOptions = {
   setAsDefault: z.boolean().optional(),
 };
 const numberTypeGuide = 'Для неотрицательного числа передайте в properties {"name":"type","value":"Number(15,2,Nonnegative)"}. Number(15,2,Any) разрешает любой знак, как и Number(15,2). Также принимаются Число, Неотрицательный, Неотрицательное и Любой.';
+const referenceHintGuide = " Если тип ссылается на объект, доступный для заимствования из связанной конфигурации, ошибка покажет её имя и вызов borrow_metadata. Выполните его и повторите операцию.";
 tool(
   "create_metadata",
-  "Создать по FQN, например Catalog.Товары.Form.Карточка. Во внешнем отчёте или обработке доступны Form и Attribute внутри выбранного объекта. Для основной формы задайте formType=OBJECT и setAsDefault=true. properties — пары name/value, например type=String(50), Number(15,2), Boolean или DateTime. В конфигурациях также доступны ссылки, например CatalogRef.Имя. " + numberTypeGuide + " Дубликаты запрещены. В расширении итоговое имя с префиксом возвращается в fqn.",
+  "Создать по FQN, например Catalog.Товары.Form.Карточка. Во внешнем отчёте или обработке доступны Form и Attribute внутри выбранного объекта. Для основной формы задайте formType=OBJECT и setAsDefault=true. properties — пары name/value, например type=String(50), Number(15,2), Boolean или DateTime. В конфигурациях также доступны ссылки, например CatalogRef.Имя. " + numberTypeGuide + " Дубликаты запрещены. В расширении итоговое имя с префиксом возвращается в fqn." + referenceHintGuide,
   { ...edit, ...formOptions },
   (args, project) => change(args, true, project),
   changedObjectProject,
@@ -505,7 +517,7 @@ tool(
 );
 tool(
   "modify_metadata",
-  "Сохранить свойства объекта или поля по FQN. Во внешнем объекте укажите Synonym для заголовка или DefaultForm с FQN его существующей формы. " + numberTypeGuide + " При смене знака укажите текущую длину и точность числа. Для движений документа передайте RegisterRecords массивом ссылок.",
+  "Сохранить свойства объекта или поля по FQN. Во внешнем объекте укажите Synonym для заголовка или DefaultForm с FQN его существующей формы. " + numberTypeGuide + " При смене знака укажите текущую длину и точность числа. Для движений документа передайте RegisterRecords массивом ссылок." + referenceHintGuide,
   edit,
   (args, project) => change(args, false, project),
   changedObjectProject,
