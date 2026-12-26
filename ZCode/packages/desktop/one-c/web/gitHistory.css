@@ -131,10 +131,37 @@ body.dark {
 #gitRefList button:has(.gitCurrent) > span {
   font-weight: 600;
 }
+.gitTrack,
 .gitCurrent {
   margin-left: auto;
   flex: none;
+}
+.gitCurrent {
   color: var(--accent);
+}
+#gitAmendMessage {
+  width: 100%;
+  resize: vertical;
+}
+#wsMenu button:disabled[aria-description] {
+  opacity: 1;
+  color: var(--muted);
+}
+#wsMenu button:disabled[aria-description] small {
+  color: var(--fg);
+  white-space: normal;
+}
+#wsMenu:has([aria-description]) {
+  max-width: calc(100vw - 12px);
+}
+#gitPendingText {
+  overflow-wrap: anywhere;
+  max-height: 5em;
+  overflow: auto;
+}
+#wsDialog:has(#gitRevision, #gitNewName, #gitAmendMessage) #wsError {
+  max-height: 25vh;
+  overflow: auto;
 }
 #gitRefList button:hover,
 .gitCommitRow:hover,
