@@ -47,7 +47,7 @@ const scope = (api, { prefix }) => ({
 });
 
 /** Runs the command "Добавить в расширение" of the IDE. All its rules are in extension_borrow.py. */
-export async function borrowMetadata(api, resolve, { projectName, fqn, modulePath }) {
+export async function borrowMetadata(api, resolve, { projectName, fqn, modulePath, mainAttribute }) {
   if (!fqn === !modulePath) throw Error("Укажите fqn или modulePath.");
   const target = await findProject(api, projectName, true);
   if (target.kind !== "extension")
@@ -58,7 +58,7 @@ export async function borrowMetadata(api, resolve, { projectName, fqn, modulePat
     throw Error(`Расширение "${projectName}" не связано с основной конфигурацией. Попросите пользователя связать их в IDE: "Настроить проект…".`);
   const source = { ...scope(api, owner), missing: (address) => `В конфигурации "${owner.label}" нет ${address}.` };
   let path = modulePath;
-  let item = { kind: "bsl" };
+  let item = { kind: "bsl", mainAttribute };
   if (fqn) {
     const found = await resolve(await source.api("metadata"), fqn, source);
     path = found.path;
@@ -68,7 +68,7 @@ export async function borrowMetadata(api, resolve, { projectName, fqn, modulePat
       name: found.node.name,
       ref: found.node.parent ? found.node.id : "",
       sourceRevision: found.revision,
-      mainAttribute: ["Form", "CommonForm"].includes(found.kind) ? "Form" : "",
+      mainAttribute: mainAttribute ?? (["Form", "CommonForm"].includes(found.kind) ? "Form" : ""),
     };
   }
   const result = await source.api("workspace", path, { op: "borrow", revision, id: target.id, ...item });
@@ -77,6 +77,8 @@ export async function borrowMetadata(api, resolve, { projectName, fqn, modulePat
     origin: "borrowed",
     created: result.created,
     message: result.created ? "Добавлено в расширение." : "Уже есть в расширении, ничего не изменено.",
+    fileCount: result.paths.length,
+    objects: result.objects,
     files: result.paths.map(scope(api, target).local),
   };
 }
