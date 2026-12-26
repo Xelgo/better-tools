@@ -522,7 +522,7 @@ function paintPalette(t) {
       : list;
   }
   if (code) {
-    subject.textContent = t.title;
+    subject.textContent = tabCaption(t);
     subject.title = t.path;
     paintModuleStructure(t, arranged, q);
     const click = ideSettings.commandKey(tr("Ctrl+клик"));

@@ -102,7 +102,7 @@ async function saveTab(t, quiet = false) {
     if (data.build) projects.progress(data.build);
     if (data.skippedReferences?.length)
       status(tr("Форма сохранена. Проверьте пропущенные замены в модуле · {value}", { value: (data.skippedReferences.join(", ")) + "" }), true);
-    else if (!quiet && !data.build) status(tr("Сохранено · {title}{value}", { title: (t.title) + "", value: (moduleEvents.serviceSaveNote(t)) + "" }));
+    else if (!quiet && !data.build) status(tr("Сохранено · {title}{value}", { title: tabCaption(t), value: (moduleEvents.serviceSaveNote(t)) + "" }));
   } catch (e) {
     if (!quiet) status(e.message, true);
     return e.message;
@@ -146,7 +146,7 @@ async function autosave() {
 }
 
 /** The module of a form shares the tab of the form, so its own title does not name the owner. */
-const draftName = t => t.formTab ? tr("Модуль · {title}", { title: (t.formTab.title) + "" }) : t.title;
+const draftName = t => t.formTab ? tr("Модуль · {title}", { title: (t.formTab.title) + "" }) : tabCaption(t);
 /** The documents of these projects with unsaved changes. */
 const unsavedTabs = ids => tabs.filter(t => (t.dirty || t.saving) && ids.includes(t.n.workspaceId));
 // Only a window knows its drafts. The windows of one workspace have the same address and ask each other.

@@ -1,11 +1,11 @@
 window.treeProperties = (() => {
-  const titles = {Characteristics:"Дополнительные характеристики объекта метаданных",
-    Indexes:"Дополнительные индексы", Help:"Справочная информация"};
-  const tool = (id, glyph, label) => '<button type="button" id="' + id + '" title="' + label +
-    '" aria-label="' + label + '">' + icon(glyph) + '</button>';
-  const editTools = id => tool(id+"Add","circle-plus","Добавить") + tool(id+"Copy","copy-plus","Скопировать") +
-    (id === "characteristic" ? tool(id+"Edit","pencil","Изменить") : "") + tool(id+"Delete","x","Удалить");
-  const arrows = id => tool(id+"Up","arrow-up","Переместить вверх") + tool(id+"Down","arrow-down","Переместить вниз");
+  const titles = {Characteristics:tr("Дополнительные характеристики объекта метаданных"),
+    Indexes:tr("Дополнительные индексы"), Help:tr("Справочная информация")};
+  const tool = (id, glyph, label) => '<button type="button" id="' + id + '" title="' + esc(label) +
+    '" aria-label="' + esc(label) + '">' + icon(glyph) + '</button>';
+  const editTools = id => tool(id+"Add","circle-plus",tr("Добавить")) + tool(id+"Copy","copy-plus",tr("Скопировать")) +
+    (id === "characteristic" ? tool(id+"Edit","pencil",tr("Изменить")) : "") + tool(id+"Delete","x",tr("Удалить"));
+  const arrows = id => tool(id+"Up","arrow-up",tr("Переместить вверх")) + tool(id+"Down","arrow-down",tr("Переместить вниз"));
   const option = (value, text, selected) => '<option value="' + esc(value) + '"' +
     (selected === value ? " selected" : "") + ">" + esc(text) + "</option>";
   function move(list, index, delta) {
@@ -18,14 +18,14 @@ window.treeProperties = (() => {
     const rows = data.rows, tables = Object.keys(data.tables);
     let index = rows.length ? 0 : -1, field, group = "indexed", position = -1;
     host.innerHTML = '<div class="indexLayout"><section><header>' + editTools("index") + arrows("index") +
-      '</header><b>Индекс</b><div id="indexList"></div></section>' +
-      '<section><header><select id="indexTable" aria-label="Таблица">' +
+      `</header><b>${esc(tr("Индекс"))}</b><div id="indexList"></div></section>` +
+      `<section><header><select id="indexTable" aria-label="${esc(tr("Таблица"))}">` +
       tables.map(path => option(path, path.split(".").slice(1).filter(s=>s!=="TabularSection").join(" › "))).join("") +
-      '</select></header><b>Доступные поля</b><div id="indexAvailable"></div></section>' +
-      '<aside>' + tool("takeField","chevron-right","Добавить поле") + tool("takeAll","chevrons-right","Добавить все поля") +
-      tool("dropField","chevron-left","Убрать поле") + tool("dropAll","chevrons-left","Убрать все поля") +
-      '</aside><section><header>' + arrows("field") + tool("fieldDelete","x","Удалить поле") +
-      '</header><b>Выбранные поля</b><div id="indexPicked"></div></section></div>';
+      `</select></header><b>${esc(tr("Доступные поля"))}</b><div id="indexAvailable"></div></section>` +
+      '<aside>' + tool("takeField","chevron-right",tr("Добавить поле")) + tool("takeAll","chevrons-right",tr("Добавить все поля")) +
+      tool("dropField","chevron-left",tr("Убрать поле")) + tool("dropAll","chevrons-left",tr("Убрать все поля")) +
+      '</aside><section><header>' + arrows("field") + tool("fieldDelete","x",tr("Удалить поле")) +
+      `</header><b>${esc(tr("Выбранные поля"))}</b><div id="indexPicked"></div></section></div>`;
     function select(i) {
       index = i;
       field = null;
@@ -53,7 +53,7 @@ window.treeProperties = (() => {
       const input = document.createElement("input");
       input.defaultValue = row.name;
       input.maxLength = 80;
-      input.setAttribute("aria-label", "Имя индекса");
+      input.setAttribute("aria-label", tr("Имя индекса"));
       item.replaceChildren(input);
       input.onclick = e => e.stopPropagation();
       input.onblur = () => {
@@ -91,7 +91,7 @@ window.treeProperties = (() => {
       picked.innerHTML = ["indexed","additional"].map(key =>
         '<button type="button" class="indexGroup' + (key === group && position < 0 ? " picked" : "") +
         '" data-fields="' + key + '">' + icon("chevron-down") +
-        (key === "indexed" ? "Индексируемые поля" : "Дополнительные поля") + '</button>' +
+        (key === "indexed" ? tr("Индексируемые поля") : tr("Дополнительные поля")) + '</button>' +
         (row?.[key] || []).map((k,i) => '<button type="button" data-picked="' + i + '" data-group="' + key +
           '" class="' + (key === group && position === i ? "picked" : "") + '">' + esc(fields[k]?.label || k) + '</button>').join("")
       ).join("");
@@ -155,10 +155,10 @@ window.treeProperties = (() => {
     return rename;
   }
   const fieldNames = {
-    KeyField:"Поле ключа", TypesFilterField:"Поле отбора видов", TypesFilterValue:"Значение отбора видов",
-    DataPathField:"Поле пути к данным", MultipleValuesUseField:"Поле использования множественных значений",
-    ObjectField:"Поле объекта", TypeField:"Поле вида", ValueField:"Поле значения",
-    MultipleValuesKeyField:"Поле ключа множественных значений", MultipleValuesOrderField:"Поле порядка множественных значений",
+    KeyField:tr("Поле ключа"), TypesFilterField:tr("Поле отбора видов"), TypesFilterValue:tr("Значение отбора видов"),
+    DataPathField:tr("Поле пути к данным"), MultipleValuesUseField:tr("Поле использования множественных значений"),
+    ObjectField:tr("Поле объекта"), TypeField:tr("Поле вида"), ValueField:tr("Поле значения"),
+    MultipleValuesKeyField:tr("Поле ключа множественных значений"), MultipleValuesOrderField:tr("Поле порядка множественных значений"),
   };
   const groups = ["types","values"];
   function characteristics(host, data, n) {
@@ -174,8 +174,8 @@ window.treeProperties = (() => {
     const sources = new Map([...paths.keys()].map(key => [localized(key), key]));
     let index = rows.length ? 0 : -1;
     host.innerHTML = '<header>' + editTools("characteristic") + '</header><div class="charScroll"><table><thead>' +
-      '<tr><th colspan="5">Виды характеристик</th><th colspan="5">Значения характеристик</th></tr><tr>' +
-      Object.values(fieldNames).map(label => '<th title="'+label+'">'+label+'</th>').join("") +
+      `<tr><th colspan="5">${esc(tr("Виды характеристик"))}</th><th colspan="5">${esc(tr("Значения характеристик"))}</th></tr><tr>` +
+      Object.values(fieldNames).map(label => '<th title="'+esc(label)+'">'+esc(label)+'</th>').join("") +
       '</tr></thead><tbody id="charList"></tbody></table></div><datalist id="charSources"></datalist>';
     const options = $("charSources");
     function suggestions() {
@@ -232,9 +232,9 @@ window.treeProperties = (() => {
           cell.colSpan = 5;
           const input = document.createElement("input");
           input.dataset.source = key;
-          input.setAttribute("aria-label", j ? "Значения характеристик" : "Виды характеристик");
+          input.setAttribute("aria-label", j ? tr("Значения характеристик") : tr("Виды характеристик"));
           input.setAttribute("list","charSources");
-          input.placeholder = "Выберите источник или введите путь к табличной части";
+          input.placeholder = tr("Выберите источник или введите путь к табличной части");
           input.defaultValue = localized(row[key] || "");
           cell.append(input);
           const fields = [];
@@ -250,9 +250,9 @@ window.treeProperties = (() => {
               td.className = "charValue";
               control.value = row[name] || "";
               const type = document.createElement("select");
-              type.setAttribute("aria-label","Тип значения отбора");
-              for (const [k,title] of [["xs:string","Строка"],["xr:DesignTimeRef","Предопределённое значение"],
-                ["xs:boolean","Булево"],["xs:decimal","Число"]]) type.add(new Option(title,k));
+              type.setAttribute("aria-label",tr("Тип значения отбора"));
+              for (const [k,title] of [["xs:string",tr("Строка")],["xr:DesignTimeRef",tr("Предопределённое значение")],
+                ["xs:boolean",tr("Булево")],["xs:decimal",tr("Число")]]) type.add(new Option(title,k));
               if (row.valueType && ![...type.options].some(o=>o.value === row.valueType))
                 type.add(new Option(row.valueType,row.valueType));
               type.value = row.valueType || "xs:string";
@@ -301,7 +301,7 @@ window.treeProperties = (() => {
   }
   function help(host, data) {
     host.innerHTML = '<header>HTML · ' + esc(data.language) + '</header>' +
-      '<textarea id="helpSource" spellcheck="false" aria-label="Текст справки"></textarea>';
+      `<textarea id="helpSource" spellcheck="false" aria-label="${esc(tr("Текст справки"))}"></textarea>`;
     const text = $("helpSource");
     text.value = data.text;
     const source = data.text, shown = text.value;
@@ -311,8 +311,8 @@ window.treeProperties = (() => {
     return $("wsDialog").open && !!$("propertyEditor")?.dirty?.();
   }
   function warning() {
-    const save = ideSettings.hint("save") || '"ОК"';
-    return "Изменения не записаны. " + save + " сохранит, ещё раз Esc закроет без записи.";
+    const save = ideSettings.hint("save") || tr('"ОК"');
+    return tr("Изменения не записаны. {save} сохранит, ещё раз Esc закроет без записи.", { save });
   }
   document.addEventListener("keydown", e => {
     if (e.key !== "Escape" || e.isComposing || e.defaultPrevented || !dirty()) return;
@@ -331,21 +331,21 @@ window.treeProperties = (() => {
     if (request !== treeRequest || projects.forPath(n.path) !== project) return;
     const title = titles[kind] + " · " + n.label;
     const original = JSON.stringify(data);
-    projects.modal(title, '<div class="treeProperty" id="propertyEditor"></div>', data.support ? "ОК" : "",
+    projects.modal(title, '<div class="treeProperty" id="propertyEditor"></div>', data.support ? tr("ОК") : "",
       async () => {
         if (!data.support || original === JSON.stringify(data)) return;
         if (projects.forPath(n.path) !== project || tabs.some(t => t.path === n.path && (t.saving || t.dirty || t.previewing)))
-          throw Error("Сначала сохраните изменения объекта.");
+          throw Error(tr("Сначала сохраните изменения объекта."));
         await metadataTools.post("save", {path:n.path, treeProperty:kind, revision:data.revision, rows:data.rows, text:data.text});
         await window.refreshBorrowedMetadata(project,[n.path]);
-        status("Сохранено · " + title);
+        status(tr("Сохранено · {title}", { title: (title) + "" }));
       });
     const host = $("propertyEditor");
     const edit = ({Indexes:indices, Characteristics:characteristics, Help:help})[kind](host,data,n);
     if (!data.support) {
       for (const el of host.querySelectorAll("header,aside,#indexAvailable")) el.inert = true;
       for (const el of host.querySelectorAll("input,select,textarea,header button,aside button")) el.disabled = true;
-      $("wsError").textContent = "Только просмотр. Изменение запрещено правилами поддержки.";
+      $("wsError").textContent = tr("Только просмотр. Изменение запрещено правилами поддержки.");
       return;
     }
     host.dirty = () => {

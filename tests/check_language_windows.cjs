@@ -13,10 +13,10 @@ function page(lang) {
     body: { classList: { toggle() {} } },
   };
   const context = vm.createContext({
-    document, kindNames: {}, $: () => ({}), matchMedia: () => ({ addEventListener() {} }),
+    document, kindNames: {}, dataEditors: {}, $: () => ({}), matchMedia: () => ({ addEventListener() {} }),
   });
   context.window = context;
-  for (const file of ["theme", "oneCColors", "workspaceActions", "metadata", "formCommon", "queryModel", "querySyntax"]) {
+  for (const file of ["theme", "oneCColors", "workspaceActions", "metadata", "formCommon", "queryModel", "querySyntax", "tabs"]) {
     vm.runInContext(read(file + ".js"), context, { filename: file + ".js" });
   }
   return context;
@@ -24,7 +24,7 @@ function page(lang) {
 
 for (const lang of ["ru", "en"]) {
   const en = lang === "en";
-  const { tr, metadataTools, kindNames, workspaceActions, oneCColors, formHandler, querySyntax } = page(lang);
+  const { tr, metadataTools, kindNames, workspaceActions, oneCColors, formHandler, querySyntax, tabCaption } = page(lang);
   metadataTools.init({ kinds: { Catalog: "Справочник" } });
   assert.equal(metadataTools.title("Catalog"), en ? "Catalog" : "Справочник");
   assert.equal(kindNames.Catalog, "Справочник");
@@ -32,6 +32,11 @@ for (const lang of ["ru", "en"]) {
   const { metadataLabel } = workspaceActions({});
   assert.equal(metadataLabel({ kind: "group", label: "Справочники" }), en ? "Catalogs" : "Справочники");
   assert.equal(metadataLabel({ kind: "Catalog", label: "Справочники" }), "Справочники");
+  const moduleTab = { n: { kind: "bsl", label: "Модуль объекта", parent: { label: "Форма" } },
+    mode: "bsl", title: "Модуль объекта · Форма" };
+  assert.equal(tabCaption(moduleTab), en ? "Object module · Форма" : "Модуль объекта · Форма");
+  assert.equal(moduleTab.title, "Модуль объекта · Форма");
+  assert.equal(tabCaption({ ...moduleTab, n: { kind: "Form", parent: {} } }), moduleTab.title);
   const color = oneCColors.resolve("ЦветаСтиля.ЦветФонаФормы");
   assert.equal(color.label, en ? "Form background" : "Фон формы");
   assert.equal(color, oneCColors.resolve("Фон формы"));

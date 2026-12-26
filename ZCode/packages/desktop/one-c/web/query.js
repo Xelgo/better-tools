@@ -410,7 +410,7 @@ window.queryEditor = (() => {
     target = { project, source: drafts.get(project) || "" };
     start(project.cfg, project.label);
   }
-  function start(source = active.n, title = active.title) {
+  function start(source = active.n, title = tabCaption(active)) {
     const extra = new Map(projects.contextProjects(source).map(n => [n.workspaceId, n.label]));
     inventory = Object.entries(types).flatMap(([kind, prefix]) =>
       bslContext.group(kind, source).map((node) => ({ node, name: prefix + "." + node.label,

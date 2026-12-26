@@ -2,6 +2,16 @@ function ownerTab(t) {
   return t?.formTab || t?.objectTab || t;
 }
 
+// Keep the original title for the session, history and search.
+function tabCaption(t) {
+  const { n, title } = t;
+  if (!n.parent || document.documentElement.lang !== "en") return title;
+  if (n.kind === "bsl" && n.label !== "Модуль") return tr(n.label) + " · " + n.parent.label;
+  if (dataEditors[t.mode]) return n.parent.label + " · " + tr(n.label);
+  if (n.kind === "xml") return tr(n.label) + ".xml";
+  return title;
+}
+
 window.createTabBar = function createTabBar(closeOwners) {
   const strip = $("tabs"),
     fixed = $("pinnedTabs"),
@@ -38,7 +48,7 @@ window.createTabBar = function createTabBar(closeOwners) {
     const origin = extension && n && !n.deferred && n.extensionOrigin !== "unknown" &&
       (projects.adopted(n) ? tr("Заимствовано из основной конфигурации") : tr("Свой объект расширения"));
     const owner = extension && projects.ownerLabel(project);
-    const lines = [t.title, projects.displayPath(t.path), project && projects.projectTitle(project),
+    const lines = [tabCaption(t), projects.displayPath(t.path), project && projects.projectTitle(project),
       extension && (owner ? tr("Основная конфигурация {owner}", { owner: (owner) + "" }) : tr("Без привязки к конфигурации")),
       supportEditor.label(support), origin].filter(Boolean);
     const title = lines.join("\n");
@@ -228,7 +238,7 @@ window.createTabBar = function createTabBar(closeOwners) {
         icon(pin ? "pin-off" : "pin", "pinAction") +
         (pin ? icon("pin", "pinMark") : "") +
         "</button>" + el.signs + "<span>" +
-        esc(repeated.has(t.title) ? t.title + " · " + projects.forPath(t.path).label : t.title) +
+        esc(tabCaption(t) + (repeated.has(t.title) ? " · " + projects.forPath(t.path).label : "")) +
         "</span>" +
         (pin
           ? ""
@@ -275,7 +285,7 @@ window.createTabBar = function createTabBar(closeOwners) {
         tr(
           "Закрыть без сохранения изменений?\n\n{value}{value2}", { value: (pending
           .slice(0, 5)
-          .map((t) => "«" + t.title + "»")
+          .map((t) => "«" + tabCaption(t) + "»")
           .join("\n")) + "", value2: (pending.length > 5 ? tr("\nЕщё вкладок: {value}", { value: (pending.length - 5) + "" }) : "") + "" }
         );
       if (!await ask(question, { title: tr("Несохранённые изменения"), yes: tr("Закрыть без сохранения"), danger: true }))
@@ -343,7 +353,7 @@ window.createTabBar = function createTabBar(closeOwners) {
     const available = docs.filter((n) => !n.pinned);
     const title = document.createElement("div");
     title.className = "tabMenuTitle";
-    title.textContent = t?.title || tr("Вкладки");
+    title.textContent = (t && tabCaption(t)) || tr("Вкладки");
     title.title = t?.path || "";
     menu.append(title);
     function add(id, name, glyph, run, disabled = false, key = "") {
@@ -447,7 +457,7 @@ window.createTabBar = function createTabBar(closeOwners) {
       b.innerHTML =
         b.signs +
         "<span>" +
-        esc(t.title) +
+        esc(tabCaption(t)) +
         "</span>" +
         (t.pinned ? icon("pin") : "") +
         (b.changed ? icon("circle-dot", "changed") : "") +

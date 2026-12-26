@@ -70,7 +70,7 @@ window.ideLanguage = (() => {
   const pending = new Map();
   const stored = () => document.documentElement.dataset.language && sessionStorage.getItem(key);
   const hasDrafts = () => !pending.size && !!stored();
-  const busy = () => $("replaceProgress") || projects.busy() || supportEditor.dirty() ||
+  const busy = () => $("replaceProgress") || projects.busy() || supportEditor.dirty() || treeProperties.dirty() ||
     tabs.some(tab => tab.saving || (tab.dirty && tab.mode !== "bsl"));
 
   async function change(language) {
