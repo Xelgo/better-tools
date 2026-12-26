@@ -31,6 +31,7 @@ import pictures
 import scheduled_jobs
 import xdto
 import rights
+import role_right_edits
 import creation
 from data_types import MissingTypeReference
 import member_clipboard
@@ -486,6 +487,12 @@ def save(dump, body, preview=False):
         raise ValueError("Укажите элементы одной управляемой формы")
     path = dump.path(rel)
     conflict = 'Файл изменён на диске. Ваши правки сохранены во вкладке. Сверьте версии перед записью.'
+    role_flags = "roleRightChanges" in body
+    if role_flags:
+        if (preview or dump.external or not rights.matches(Path(rel))
+                or set(body) != {"path", "revision", "roleRightChanges"}):
+            raise ValueError("Флаги прав сохраняются отдельно в карточке роли")
+        conflict = "Файл прав изменён на диске. Перечитайте роль через get_role_rights и повторите с новой revision."
     memberships = 'subsystemMemberships' in body
     if memberships and (preview or dump.external or not rel.endswith(".xml") or rel.count("/") != 1
                         or set(body) - {"path", "revision", "changes", "orders", "structure",
@@ -549,7 +556,10 @@ def save(dump, body, preview=False):
             raise Conflict(conflict)
         if raw is not None and path.stat().st_nlink != 1:
             raise ValueError('Файл является ссылкой')
-        result = model.patch(body['changes']['rows'] if isinstance(model, predefined.Predefined) else body['changes'])
+        if role_flags:
+            result = role_right_edits.patch(model, body["roleRightChanges"])
+        else:
+            result = model.patch(body['changes']['rows'] if isinstance(model, predefined.Predefined) else body['changes'])
         commit(dump, rel, path, raw, model.raw, model.support, conflict, model)
         return result
     if not path.exists() and rel.endswith(".bsl") and not preview:
