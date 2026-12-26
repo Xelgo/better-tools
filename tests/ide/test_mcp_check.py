@@ -462,6 +462,8 @@ class McpCheck(unittest.TestCase):
             stdin=subprocess.DEVNULL, capture_output=True, encoding="utf8", timeout=40)
         data = [line.split()[2] for line in result.stdout.splitlines() if line.startswith("1 data ")]
         self.assertEqual(b64decode("".join(data)).decode(), str(self.ws.runtime / "platform-help"), result.stderr)
+        exits = [line.split()[2] for line in result.stdout.splitlines() if line.startswith("1 exit ")]
+        self.assertEqual([json.loads(b64decode(data)) for data in exits], [["BSL Analyzer", "0", None]])
 
 
 if __name__ == "__main__":

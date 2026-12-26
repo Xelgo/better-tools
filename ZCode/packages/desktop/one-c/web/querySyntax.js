@@ -52,7 +52,7 @@ window.querySyntax = (() => {
   };
   const groups = Object.entries(functions).map(([title, signatures]) => ({
     title,
-    category: tr("Функции"),
+    category: tr.mark("Функции"),
     items: signatures.map((detail) => {
       const distinct = detail.includes("РАЗЛИЧНЫЕ");
       const name = detail.split("(")[0];
@@ -111,7 +111,7 @@ window.querySyntax = (() => {
     ],
   };
   const literals = words(tr("Значения"), ["ИСТИНА", "ЛОЖЬ", "NULL", "НЕОПРЕДЕЛЕНО"]);
-  for (const group of [arithmetic, logical, other]) group.category = tr("Операторы");
+  for (const group of [arithmetic, logical, other]) group.category = tr.mark("Операторы");
   const clauses = words(tr("Конструкции запроса"), [
     "ВЫБРАТЬ",
     "РАЗРЕШЕННЫЕ",
@@ -138,7 +138,7 @@ window.querySyntax = (() => {
     "УНИЧТОЖИТЬ",
     "ДЛЯ ИЗМЕНЕНИЯ",
   ]);
-  clauses.category = tr("Запрос");
+  clauses.category = tr.mark("Запрос");
   const periods = words(tr("Период"), [
     "ГОД",
     "КВАРТАЛ",

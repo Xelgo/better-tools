@@ -149,6 +149,8 @@ class TransferFiles(unittest.TestCase):
                 row = next(r for r in review.rows if r["path"][-1] == label)
                 self.assertEqual({review.rows[i]["file"] for i in row["linked"]},
                                  {"Configuration.xml", base_of(added) + ".xml", base_of(removed) + ".xml"})
+                added_row = next(r for r in review.rows if r["kind"] == "add")
+                self.assertTrue(added_row["right"].endswith(" B" if lang == "en" else " Б"))
                 with self.assertRaises(ValueError):
                     review.selection([row["id"]])
 

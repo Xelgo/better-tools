@@ -558,7 +558,7 @@ function paintPalette(t) {
     if (compare?.only && !compare.changed(p)) continue;
     const value = valueOfProp(t, p);
     if (!match(p.label + " " + p.key + " " + value + " " + (p.choices?.[value] || p.display || ""))) continue;
-    const group = t.alphabetical ? tr("Все свойства") : p.group;
+    const group = t.alphabetical ? tr.mark("Все свойства") : p.group;
     if (!groups.has(group)) {
       const g = document.createElement("details");
       g.open = !!q || !!compare?.only || ![tr.mark("Служебные"),tr.mark("Дополнительно")].includes(group);

@@ -126,11 +126,11 @@ window.createQueryHints = (ctx, ui, fetchTable) => {
       syntax.append(")");
       list.before(syntax);
     }
-    const categories = new Set(result.groups.map((g) => g.category || tr("Данные")));
+    const categories = new Set(result.groups.map((g) => g.category || tr.mark("Данные")));
     if (categories.size > 1) {
       const filters = el("div", "qhFilters");
       for (const name of [null, ...categories]) {
-        const filter = button(name ?? tr("Все"), () => render(request, null, name));
+        const filter = button(name ? tr(name) : tr("Все"), () => render(request, null, name));
         filter.tabIndex = -1;
         filter.setAttribute("aria-pressed", String(name === category));
         filters.append(filter);
@@ -139,7 +139,7 @@ window.createQueryHints = (ctx, ui, fetchTable) => {
     }
     choices = [];
     for (const group of result.groups) {
-      if (category !== null && (group.category || tr("Данные")) !== category) continue;
+      if (category !== null && (group.category || tr.mark("Данные")) !== category) continue;
       const section = el("details");
       section.open = true;
       const heading = el("summary", "", group.title);

@@ -53,6 +53,9 @@ def keys(text):
 
 
 def reader_keys():
+    from properties import _CHOICE_MEANINGS
+    for (_, label), meaning in _CHOICE_MEANINGS.items():
+        yield language.translation_key(label, meaning)
     # Adjacent string literals form one Python key. Tables are looked up only when an answer is ready.
     for path in [*READER.glob("*.py"), Path(__file__).with_name("test_language_server.py")]:
         for node in ast.walk(ast.parse(path.read_bytes())):
@@ -92,6 +95,8 @@ class Dictionaries(unittest.TestCase):
                           if page[key] != reader[key]}, {})
         for group in ("Основные", "Оформление", "Формы", "Поведение", "Данные"):
             self.assertIn(group, page)
+        menu = re.findall(r'tr\.mark\([^)]+\)', source(WEB / "showPanel.js"))
+        self.assertFalse(set(keys("\n".join(menu))) - reader.keys())
         self.assertEqual(reader["Определяемые типы"], "Type collections")
         self.assertEqual(reader["Перечисления"], "Enumerations")
 
@@ -261,6 +266,12 @@ class Workspace(browser.Browser):
             self.assertEqual(rows.evaluate_all("""rows => rows.map(row => [
                 row.querySelector(".usage").textContent, row.lastChild.textContent, row.lastChild.title])"""),
                 [["▫", "String", "String"], ["▫", "Number", "Number"], ["▫", "String", "String (10)"]])
+            expect(page.locator("#formData .mainAttribute > span:last-child")).to_have_attribute(
+                "title", f"DocumentObject.{browser.DOCUMENT}")
+            expect(page.locator('#outline [data-ref="0"]')).to_have_text("Form")
+            page.keyboard.press("F4")
+            expect(page.locator("#inspector")).to_be_visible()
+            self.assertGreaterEqual(page.locator("#filterOutline").evaluate("input => input.clientWidth"), 120)
 
     def test_borrowed_event_labels_follow_the_call_table(self):
         with self.window() as page:

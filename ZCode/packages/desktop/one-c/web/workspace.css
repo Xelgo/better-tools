@@ -607,6 +607,9 @@ footer:has(.error) {
 }
 .withForm .outlineBar button {padding:5px}
 .withForm .outlineBar input {max-width:260px;flex:1}
+html[lang="en"] .withForm #elementsPane .outlineBar {gap:2px;overflow-x:auto;scrollbar-width:thin}
+html[lang="en"] .withForm #elementsPane .outlineBar button {padding-inline:3px}
+html[lang="en"] .withForm #filterOutline {min-width:125px}
 #changedFormOnly[aria-pressed=true] { background:var(--active); color:var(--accent); }
 #extensionFormStatus {
   flex:none;
@@ -715,6 +718,11 @@ footer:has(.error) {
 .dataRow.dataHead>span {
   display:flex;align-items:center;white-space:normal;border-right:1px solid var(--line)
 }
+html[lang="en"] .attributeList:not(.withSaved) .dataRow {
+  min-width:320px;
+  grid-template-columns:minmax(110px,38fr) 80px minmax(120px,62fr);
+}
+html[lang="en"] .attributeList .dataRow>span:last-child {white-space:normal;overflow-wrap:anywhere}
 .dataRow.mainAttribute {font-weight:600}
 .dataRow.inheritedField:not(.picked), .dataRow.inheritedField:not(.picked) button {color:var(--muted)}
 .dataRow.inheritedField:not(.picked) svg {color:var(--muted)}

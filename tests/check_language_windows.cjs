@@ -58,7 +58,8 @@ for (const lang of ["ru", "en"]) {
   assert.equal(oneCColors.resolve("StyleColors.BorderColor").label, en ? "Border color" : "Рамка");
   const other = querySyntax.expressions().find(g => g.items.some(i => i.label === "СГРУППИРОВАНОПО"));
   assert.equal(other.title, en ? "Other" : "Прочее");
-  assert.equal(querySyntax.clauses.category, en ? "Query" : "Запрос");
+  assert.equal(querySyntax.clauses.category, "Запрос");
+  assert.equal(tr(querySyntax.clauses.category), en ? "Query" : "Запрос");
   assert.equal(querySyntax.clauses.items[0].label, "ВЫБРАТЬ");
   assert.deepEqual([0, 1, 2, 11, 21].map(n => tr.n(n, "байт|байт|байт")),
     en ? ["bytes", "byte", "bytes", "bytes", "bytes"] : Array(5).fill("байт"));

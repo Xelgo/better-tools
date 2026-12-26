@@ -166,7 +166,8 @@ function formElements(t, groups, lineage, focus) {
   paneTabs("elementTabs", t.leftPane);
   for (const id of ["moveUp", "moveDown", "foldOutline"]) $(id).hidden = commands;
   function item(n, depth, matched) {
-    const name = ({AutoCommandBar:tr("Командная панель"), ContextMenu:tr("Контекстное меню"), ExtendedTooltip:tr("Подсказка")})[n.kind] || n.name;
+    const name = n.kind === "Form" && n.name === "Форма" ? tr("Форма") :
+      ({AutoCommandBar:tr("Командная панель"), ContextMenu:tr("Контекстное меню"), ExtendedTooltip:tr("Подсказка")})[n.kind] || n.name;
     const tip = [name, formProp(t,n,"DataPath"),formProp(t,n,"Title"),formOrigin(n)].filter(Boolean).join(" · ");
     const hit = matched || !q || normalized(tip).includes(q);
     const children = Array.from(groups.get(n.id) || []).filter(([key]) =>
@@ -366,11 +367,11 @@ function formDataRows(t, groups, focus) {
     const arrow = (t.changedFormOnly ? inner : subs.length) ? '<button class="twist" data-expand="'+esc(path)+'" aria-expanded="'+open+'" title="'+(open?tr("Свернуть"):tr("Развернуть"))+'">'+icon(open?"chevron-down":"chevron-right")+'</button>' : '<i></i>';
     const used = get("UseAlways")==="true" || t.doc.layout.always?.includes(path);
     const short = type.replace(/ \([0-9, ]+\)| \(неограниченная\)/g, "");
-    const translateType = part => tr(part);
     const english = !cmd && document.documentElement.lang === "en";
-    const text = english ? short.split(", ").map(translateType).join(", ") : short;
-    const tooltip = english ? type.replace(/(^|, )([^,(]+?)(?= \(|, |$)/g, (_, sep, part) => sep + tr(part))
-      .replaceAll(" (неограниченная)", " (" + tr("неограниченная") + ")") : type;
+    const translateType = value => value.replace(/(^|, )([^,(.]+?)(?= \(|, |\.|$)/g,
+      (_, separator, kind) => separator + tr(kind));
+    const text = english ? translateType(short) : short;
+    const tooltip = english ? translateType(type).replaceAll(" (неограниченная)", " (" + tr("неограниченная") + ")") : type;
     const drag = attr && t.support && ((fromOwner && !borrowedForm(t)) || Object.hasOwn(t.doc.formPaths || {},path))
       ? ' draggable="true" data-form-path="'+esc(path)+'"' : attr ? ' data-unavailable="'+esc(path)+'"' : '';
     const hint = [title || name, formOrigin(n)].filter(Boolean).join(" · ");

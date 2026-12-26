@@ -1,7 +1,7 @@
 """Language of the reader, including requests sharing one workspace and jobs sharing one worker."""
 
 import ast
-from base64 import b64decode
+from base64 import b64decode, b64encode
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 import json
@@ -212,9 +212,14 @@ class ServerLanguage(unittest.TestCase):
         host.send = lambda key, frame: frames.append(frame)
         for lang in ("ru", "en"):
             with language.using(lang):
-                host.open("module", "file")
+                channel = host.open("module", "file")
         self.assertEqual([json.loads(b64decode(frame.split()[1])) for frame in frames],
                          [["module", "file"], ["module", "file", "en"]])
+        frame = channel.key + b" exit " + b64encode(b'["BSL Analyzer","7",null]')
+        with patch("sys.stdin", Mock(buffer=[frame])):
+            host.serve()
+        self.assertEqual(channel.reason, "BSL Analyzer · exit code 7")
+        self.assertEqual(language.render(channel.reason), "BSL Analyzer · код завершения 7")
 
     def test_report_unwrapped_messages(self):
         # Advisory. Data, source code and protocol tokens may legitimately be in Russian.

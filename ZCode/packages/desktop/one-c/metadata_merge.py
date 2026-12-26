@@ -627,7 +627,7 @@ class Comparison:
                     reason = ""
 
                 def value(raw):
-                    return "—" if raw is None else f"{len(raw):,} Б".replace(",", " ")
+                    return "—" if raw is None else tr("{size} Б", {"size": f"{len(raw):,}".replace(",", " ")})
 
                 items = [([], None, value(left), value(right), False)]
             origin = ""
