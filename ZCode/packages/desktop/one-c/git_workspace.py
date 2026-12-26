@@ -448,6 +448,8 @@ def execute(workspace, body, *, gone=None):
         raise ValueError("Файл не найден")
     if op in ("create", "switch"):
         git("check-ref-format", "--branch", name_arg(body["branch"]))
+        if op == "switch" and (warning := git_ops.check_switch(git)):
+            return warning
     if op == "deleteBranch":
         branch = name_arg(body["branch"])
         git("check-ref-format", "--branch", branch)

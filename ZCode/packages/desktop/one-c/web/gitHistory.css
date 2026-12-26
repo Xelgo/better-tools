@@ -156,6 +156,12 @@ body.dark {
 }
 #gitPendingText {
   overflow-wrap: anywhere;
+  max-height: 5em;
+  overflow: auto;
+}
+#wsDialog:has(#gitRevision, #gitNewName, #gitAmendMessage) #wsError {
+  max-height: 25vh;
+  overflow: auto;
 }
 #gitRefList button:hover,
 .gitCommitRow:hover,

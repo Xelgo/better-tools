@@ -775,7 +775,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply(result)
                 return
             if self.path == '/api/git':
-                if body.get("op") == "blame":
+                if body.get("op") in ("blame", "historyOptions"):
                     try:
                         self.reply(git_workspace.execute(workspace, body, gone=self.gone))
                     except git_workspace.Cancelled:

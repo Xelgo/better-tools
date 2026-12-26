@@ -1,5 +1,5 @@
 // The history uses the same writer, confirmation window and conflict view as the index.
-window.createGitOps = ({ current, request, mutate, message }) => {
+window.createGitOps = ({ current, project, request, mutate, message }) => {
   const labels = {
     branch: ["Создать ветку здесь…", "git-branch", "Создать"],
     tag: ["Создать метку…", "tag", "Создать"],
@@ -12,8 +12,9 @@ window.createGitOps = ({ current, request, mutate, message }) => {
   const title = (action, info) => action === "delete" && info.tag ? "Удалить метку" : labels[action][0];
   const unsaved = () => tabs.some(t => t.dirty || t.saving) ? "Сохраните изменения в редакторе" : "";
 
-  function confirm(action, target, info, snapshot) {
+  function confirm(action, target, info, snapshot, lost) {
     if (current() !== snapshot) throw Error("Откройте меню заново.");
+    const id = project();
     const ref = info.ref.replace(/^refs\/(heads|tags)\//, "");
     const explanation = {
       pick: "Git перенесёт изменения в ветку " + info.branch + " отдельным коммитом.",
@@ -21,8 +22,10 @@ window.createGitOps = ({ current, request, mutate, message }) => {
       switch: "Перейти на ветку " + ref + "?",
       delete: "Удалить " + (info.tag ? "метку " : "ветку ") + ref + " только на этом компьютере?",
     };
-    let fields = "<p>" + esc(snapshot.summary.repoRoot) + "</p><p><code>" + target.hash.slice(0, 10) +
-      "</code> · " + esc(info.message.split("\n")[0]) + "</p>";
+    let fields = "<p>" + esc(snapshot.summary.repoRoot) + "</p>";
+    if (lost) fields += "<p>После перехода эти коммиты останутся без ветки и метки. Создать для них ветку?</p><ul>" +
+      lost.map(line => "<li>" + esc(line) + "</li>").join("") + "</ul>";
+    else fields += "<p><code>" + target.hash.slice(0, 10) + "</code> · " + esc(info.message.split("\n")[0]) + "</p>";
     if (action === "branch" || action === "tag")
       fields += '<label class="wsField"><span>' + (action === "tag" ? "Имя метки" : "Имя ветки") +
         '</span><input id="gitNewName" required autocomplete="off"></label>';
@@ -32,13 +35,22 @@ window.createGitOps = ({ current, request, mutate, message }) => {
         "</textarea><p>" + (info.staged.length ? "В коммит войдут файлы из индекса</p><ul>" +
           info.staged.map(name => "<li>" + esc(name) + "</li>").join("") + "</ul>" : "Индекс пуст. Изменится только сообщение.</p>");
     else fields += "<p>" + esc(explanation[action]) + "</p>";
-    projects.modal(title(action, info), fields, labels[action][2], async () => {
-      if (current() !== snapshot) throw Error("Откройте меню заново.");
+    projects.modal(lost ? "Коммиты вне ветки" : title(action, info), fields, lost ? "Создать ветку" : labels[action][2], async () => {
+      const state = current();
+      if (!state || project() !== id || state.summary.repoRoot !== snapshot.summary.repoRoot ||
+          state.summary.branchName !== snapshot.summary.branchName) throw Error("Откройте меню заново.");
       const error = await mutate("historyAction", {
         ...target, action, token: info.token, name: $("gitNewName")?.value, message: $("gitAmendMessage")?.value,
       });
       if (error) throw Error(error);
     });
+  }
+
+  async function saveDetached({ head, lost }) {
+    const snapshot = current(), target = { hash: head };
+    const info = await request("historyOptions", target);
+    if (!snapshot) throw Error("Обновите состояние Git.");
+    confirm("branch", target, info, snapshot, lost);
   }
 
   let serial = 0;
@@ -53,7 +65,7 @@ window.createGitOps = ({ current, request, mutate, message }) => {
       const info = await request("historyOptions", target);
       if (id !== serial || current() !== snapshot || $("wsDialog").open) return;
       const items = Object.keys(labels).map(action => {
-        const reason = unsaved() || info.reasons[action];
+        const reason = info.reasons[action] || (!["branch", "tag"].includes(action) && unsaved());
         return [title(action, info), labels[action][1], () => confirm(action, target, info, snapshot), !!reason, reason];
       });
       projects.menuAt(event, items);
@@ -70,15 +82,14 @@ window.createGitOps = ({ current, request, mutate, message }) => {
     const pending = snapshot?.pending;
     $("gitPending").hidden = !pending;
     if (!pending) return;
-    const names = { pick: "Перенос коммита", revert: "Отмена коммита", stash: "Спрятанные изменения" };
-    $("gitPendingText").textContent = names[pending.action] + (pending.files.length ? " · " + pending.files.join(", ") : "");
+    const names = { pick: "Перенос коммита", revert: "Отмена коммита" };
+    $("gitPendingText").textContent = [names[pending.action], ...pending.files, pending.error].filter(Boolean).join(" · ");
     const reason = unsaved() || (!ready ? "Выполняется операция Git" : "");
     $("gitAbort").title = reason || pending.abortReason || "";
     $("gitAbort").disabled = !!$("gitAbort").title;
     $("gitContinue").title = reason || (pending.files.length
       ? "Разрешите конфликты и добавьте файлы в индекс" : "");
     $("gitContinue").disabled = !!$("gitContinue").title;
-    $("gitContinue").textContent = pending.action === "stash" ? "Готово" : "Продолжить";
   }
 
   function finish(abort) {
@@ -86,7 +97,7 @@ window.createGitOps = ({ current, request, mutate, message }) => {
     if (!pending) return;
     return mutate(abort ? "abortHistory" : "finishHistory", { pendingId: pending.id }, {
       title: "Git", text: abort ? "Прервать операцию и вернуть файлы в прежнее состояние?"
-        : pending.action === "stash" ? "Завершить разрешение конфликтов?" : "Продолжить операцию с содержимым индекса?",
+        : "Продолжить операцию с содержимым индекса?",
       yes: abort ? "Прервать" : "Завершить", danger: abort,
     });
   }
@@ -102,5 +113,5 @@ window.createGitOps = ({ current, request, mutate, message }) => {
     if (op === "stashApply" && dirty) return "Сначала зафиксируйте или спрячьте изменения";
     return "";
   }
-  return { menu, controls, unsaved, unavailable };
+  return { menu, controls, unsaved, unavailable, saveDetached };
 };

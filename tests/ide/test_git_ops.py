@@ -2,6 +2,7 @@
 
 import os
 from pathlib import Path
+import subprocess
 
 from test_git_history import Repository, git, git_workspace, write
 from test_git_window import Browser, SNAPSHOT, expect
@@ -10,6 +11,13 @@ from test_git_window import Browser, SNAPSHOT, expect
 def configure(repo):
     git(repo, "config", "user.name", "Test")
     git(repo, "config", "user.email", "test@example.invalid")
+
+
+def shots(page, name):
+    if os.getenv("GIT_OPS_SHOTS"):
+        for theme in ("light", "dark"):
+            page.evaluate("dark => document.body.classList.toggle('dark', dark)", theme == "dark")
+            page.screenshot(path=Path(os.environ["GIT_OPS_SHOTS"]) / (name + "-" + theme + ".png"))
 
 
 class Operations(Repository):
@@ -37,8 +45,8 @@ class Operations(Repository):
     def test_names_and_merged_refs(self):
         head = self.change("Файл")
         for action in ("branch", "tag"):
-            for name in ("--help", "a..b", "@{-1}"):
-                with self.assertRaises(ValueError):
+            for name in ("--help", "a..b", "@{-1}", "с пробелом"):
+                with self.assertRaisesRegex(ValueError, "имя ветки или метки"):
                     self.action(action, name=name)
             self.action(action, name="первая")
             with self.assertRaises(ValueError):
@@ -46,12 +54,12 @@ class Operations(Repository):
         self.assertEqual(git(self.repo, "rev-parse", "HEAD"), head)
         self.action("switch", ref="refs/heads/первая")
         self.assertFalse(self.file.exists())
-        with self.assertRaises(ValueError):
+        with self.assertRaisesRegex(ValueError, "Текущая ветка"):
             self.action("delete", ref="refs/heads/первая")
-        with self.assertRaises(ValueError):
+        with self.assertRaisesRegex(ValueError, "ещё не в текущей"):
             self.action("delete", head, "refs/heads/main")
         git(self.repo, "tag", "future", head)
-        with self.assertRaises(ValueError):
+        with self.assertRaisesRegex(ValueError, "ещё не в текущей"):
             self.action("delete", head, "refs/tags/future")
         self.action("switch", head, "refs/heads/main")
         self.action("delete", ref="refs/tags/первая")
@@ -72,12 +80,52 @@ class Operations(Repository):
             with self.assertRaises(ValueError):
                 self.action("tag", value, name="bad")
         write(self.repo, "sibling/outside", "Keep")
-        for action in ("switch", "branch", "delete", "tag", "revert"):
-            with self.assertRaises(ValueError):
+        for action in ("switch", "delete", "revert"):
+            with self.assertRaisesRegex(ValueError, "sibling/outside"):
                 self.action(action, ref=target["ref"], name="bad")
-        with self.assertRaises(ValueError):
+        for action in ("branch", "tag"):
+            self.action(action, name="saved")
+        with self.assertRaisesRegex(ValueError, "Нет изменений в выбранном"):
             self.call("stash", message="Outside")
         self.assertTrue((self.repo / "sibling/outside").exists())
+        self.assertEqual(git(self.repo, "branch", "--show-current"), "main")
+
+    def test_large_commit_menu(self):
+        # Repeat one subtree so the name list exceeds 8 MiB without checking out any files.
+        def tree(kind, oid):
+            rows = "".join(f"{kind} {oid}\t{i:03}-{'x' * 104}\n" for i in range(200))
+            return subprocess.run(["git", "mktree"], cwd=self.repo, text=True, input=rows,
+                                  capture_output=True, check=True).stdout.strip()
+
+        subtree = tree("100644 blob", git(self.repo, "rev-parse", "HEAD:cf/Configuration.xml"))
+        large = git(self.repo, "commit-tree", tree("040000 tree", subtree), "-m", "Выгрузка")
+        self.assertEqual(self.call("historyOptions", hash=large)["reasons"]["pick"], "")
+
+    def test_remote_current_and_upstream_reasons(self):
+        self.assertEqual(self.call("historyOptions", hash=self.base)["reasons"]["switch"], "Текущая ветка")
+        git(self.repo, "remote", "add", "origin", str(self.folder / "server"))
+        git(self.repo, "update-ref", "refs/remotes/origin/topic", self.base)
+        with self.assertRaisesRegex(ValueError, "ветка сервера"):
+            self.action("switch", ref="refs/remotes/origin/topic")
+        head = self.change("Локальный")
+        git(self.repo, "branch", "topic")
+        git(self.repo, "branch", "-u", "origin/topic", "topic")
+        with self.assertRaisesRegex(ValueError, "не входит в origin/topic"):
+            self.action("delete", head, "refs/heads/topic")
+
+    def test_detached_commits_are_named_until_saved(self):
+        git(self.repo, "switch", "-q", "--detach")
+        first = self.change("Правка")
+        second = self.change("Ещё")
+        for result in (self.action("switch", ref="refs/heads/main"), self.call("switch", branch="main")):
+            self.assertEqual(result["head"], second)
+            self.assertEqual(result["lost"], [second[:7] + " Ещё", first[:7] + " Правка"])
+            self.assertEqual(git(self.repo, "rev-parse", "HEAD"), second)
+        git(self.repo, "tag", "before", first)
+        self.assertEqual(len(self.action("switch", ref="refs/heads/main")["lost"]), 1)
+        self.action("branch", second, name="saved")
+        self.action("switch", ref="refs/heads/main")
+        self.assertEqual(git(self.repo, "rev-parse", "saved"), second)
         self.assertEqual(git(self.repo, "branch", "--show-current"), "main")
 
     def test_pick_revert_and_merge_refusal(self):
@@ -108,7 +156,7 @@ class Operations(Repository):
         write(self.repo, ".git/info/exclude", "note.txt\n")
         self.file.write_text("keep")
         for action in ("switch", "pick"):
-            with self.assertRaises(ValueError):
+            with self.assertRaisesRegex(ValueError, "cf/note.txt"):
                 self.action(action, other, "refs/heads/topic")
             self.assertEqual(self.file.read_text(), "keep")
         git(self.repo, "switch", "--detach", "-q", self.base)
@@ -116,6 +164,65 @@ class Operations(Repository):
             self.action("amend", message="Изменить")
         with self.assertRaises(ValueError):
             self.action("revert")
+
+    def test_untracked_file_and_ignored_descendant(self):
+        directory = self.root / "foo"
+        write(directory, "a", "tracked")
+        folder_commit = self.commit("Каталог")
+        git(self.repo, "switch", "-qc", "topic")
+        directory.rename(self.folder / "original")
+        directory.write_text("file")
+        other = self.commit("Файл вместо папки")
+        git(self.repo, "switch", "-q", "main")
+        git(self.repo, "restore", "--source=topic", "--staged", "--worktree", "--", "cf/foo")
+        git(self.repo, "stash", "push")
+        # Reverting a file-to-directory change would do the same replacement.
+        git(self.repo, "switch", "-qc", "reverse", other)
+        git(self.repo, "restore", "--source=" + folder_commit, "--staged", "--worktree", "--", "cf/foo")
+        reverse = self.commit("Папка вместо файла")
+        private = directory / "bar.log"
+        private.write_bytes(b"keep")
+        for ignored in (False, True):
+            if ignored:
+                (self.repo / ".git/info/exclude").write_text("*.log\n")
+            for action in ("revert", "stashApply"):
+                with self.assertRaisesRegex(ValueError, "cf/foo/bar.log"):
+                    if action == "revert":
+                        self.action("revert", reverse)
+                    else:
+                        self.call("stashApply", ref="stash@{0}")
+                self.assertEqual(private.read_bytes(), b"keep")
+        git(self.repo, "switch", "-q", "main")
+        with self.assertRaisesRegex(ValueError, "cf/foo/bar.log"):
+            self.action("pick", other)
+        self.assertEqual(private.read_bytes(), b"keep")
+
+    def test_bad_signature_leaves_no_changes(self):
+        first = self.change("Свой")
+        git(self.repo, "switch", "-qc", "topic")
+        other = self.change("Чужой")
+        git(self.repo, "switch", "-q", "main")
+        git(self.repo, "config", "commit.gpgsign", "true")
+        git(self.repo, "config", "gpg.program", "missing-gpg-for-test")
+        for action, target in (("revert", first), ("pick", other), ("amend", first)):
+            with self.assertRaisesRegex(ValueError, "gpg|sign"):
+                self.action(action, target, message="Подпись")
+            self.assertEqual(git(self.repo, "status", "--porcelain"), "")
+            self.assertEqual(git(self.repo, "rev-parse", "HEAD"), first)
+            self.assertEqual(self.file.read_text(encoding="utf8"), "Свой\n")
+            self.assertEqual(git(self.repo, "worktree", "list").count("["), 1)
+            self.assertFalse((self.repo / ".git/CHERRY_PICK_HEAD").exists())
+
+    def test_empty_pick_reports_cause(self):
+        git(self.repo, "switch", "-qc", "topic")
+        other = self.change("Здесь")
+        git(self.repo, "switch", "-q", "main")
+        self.file.write_text("Здесь\n", encoding="utf8")
+        head = self.commit("Уже есть")
+        with self.assertRaisesRegex(ValueError, "empty|nothing to commit"):
+            self.action("pick", other)
+        self.assertEqual(git(self.repo, "rev-parse", "HEAD"), head)
+        self.assertEqual(git(self.repo, "status", "--porcelain"), "")
 
     def test_confirmation_and_worktree(self):
         with self.assertRaises(ValueError):
@@ -139,9 +246,29 @@ class Operations(Repository):
         with self.assertRaises(ValueError):
             self.call("deleteBranch", branch="topic")
         git(self.repo, "cherry-pick", "--abort")
-        with self.assertRaises(ValueError):
+        with self.assertRaisesRegex(ValueError, "git status"):
             self.finish("abortHistory", pending)
         self.action("tag", name="ready")
+
+    def test_failed_abort_and_restart(self):
+        self.change("Один")
+        git(self.repo, "switch", "-qc", "topic")
+        other = self.change("Два")
+        git(self.repo, "switch", "-q", "main")
+        self.change("Три")
+        result = self.action("pick", other)
+        before = self.file.read_bytes(), git(self.repo, "ls-files", "-s")
+        lock = self.repo / ".git/index.lock"
+        lock.touch()
+        with self.assertRaisesRegex(ValueError, "git status.*cherry-pick --abort"):
+            self.finish("abortHistory", result)
+        self.assertEqual(before, (self.file.read_bytes(), git(self.repo, "ls-files", "-s")))
+        with self.assertRaisesRegex(ValueError, "index.lock"):
+            self.action("branch", name="new")
+        lock.rename(self.folder / "saved.lock")
+        self.workspace.git_pending.clear()
+        with self.assertRaisesRegex(ValueError, "git cherry-pick --continue"):
+            self.action("branch", name="new")
 
     def finish(self, op, result):
         self.call(op, pendingId=result["pending"]["id"])
@@ -155,6 +282,7 @@ class Operations(Repository):
         for op, target in (("pick", other), ("revert", first)):
             result = self.action(op, target)
             self.assertEqual(result["pending"]["path"], "note.txt")
+            self.assertTrue(result["pending"]["error"])
             with self.assertRaises(ValueError):
                 self.finish("finishHistory", result)
             with self.assertRaises(ValueError):
@@ -170,6 +298,13 @@ class Operations(Repository):
         self.assertEqual(self.file.read_text(), "resolution")
         self.call("theirs", path="note.txt")
         self.call("stage", paths=["note.txt"])
+        hook = self.repo / ".git/hooks/pre-commit"
+        hook.write_bytes(b"#!/bin/sh\necho changed > cf/note.txt\nexit 1\n")
+        hook.chmod(0o755)
+        with self.assertRaisesRegex(ValueError, "git cherry-pick --continue"):
+            self.finish("finishHistory", result)
+        self.assertEqual(self.file.read_text(encoding="utf8"), "Два\n")
+        hook.rename(self.folder / "hook")
         self.finish("finishHistory", result)
         self.assertEqual(git(self.repo, "log", "-1", "--format=%s"), "Два")
         self.assertFalse((self.repo / ".git/index.lock").exists())
@@ -185,10 +320,12 @@ class Operations(Repository):
         with self.assertRaises(ValueError):
             self.action("amend", message="Старый индекс", token=token)
         hook = self.repo / ".git/hooks/pre-commit"
-        hook.write_bytes(b"#!/bin/sh\nexit 1\n")
+        hook.write_bytes(b"#!/bin/sh\necho changed > cf/note.txt\ngit add cf/note.txt\necho refused >&2\nexit 1\n")
         hook.chmod(0o755)
-        with self.assertRaises(ValueError):
+        with self.assertRaisesRegex(ValueError, "refused"):
             self.action("amend", message="Хук")
+        self.assertEqual(self.file.read_text(), "two")
+        self.assertEqual(git(self.repo, "show", ":cf/note.txt"), "two")
         self.assertEqual(git(self.repo, "rev-parse", "HEAD"), self.base)
         self.assertFalse((self.repo / ".git/index.lock").exists())
         hook.write_bytes(b"#!/bin/sh\nexit 0\n")
@@ -221,6 +358,10 @@ class Operations(Repository):
         self.assertEqual(tracked["track"], "↑0 ↓1")
         self.assertTrue(self.call("historyOptions", hash=self.base)["reasons"]["amend"])
         head = self.change("Локальный")
+        git(server, "switch", "-q", "--detach")
+        git(server, "commit", "--allow-empty", "-qm", "Только метка")
+        git(server, "tag", "unrelated")
+        git(server, "switch", "-q", "main")
         self.action("amend", head, message="Правка")
         git(self.repo, "remote", "set-url", "origin", str(self.folder / "missing"))
         with self.assertRaises(ValueError):
@@ -237,9 +378,11 @@ class Operations(Repository):
         with self.assertRaises(ValueError):
             self.call("stashDrop", ref="stash@{0}", stashHash=self.base)
         self.change("Сейчас")
-        result = self.call("stashApply", ref="stash@{0}", stashHash=saved)
-        self.finish("abortHistory", result)
+        with self.assertRaisesRegex(ValueError, "Конфликт.*cf/note.txt"):
+            self.call("stashApply", ref="stash@{0}", stashHash=saved)
         self.assertEqual(git(self.repo, "status", "--porcelain"), "")
+        self.assertFalse((self.root / "new.txt").exists())
+        self.assertEqual(git(self.repo, "rev-parse", "stash"), saved)
         git(self.repo, "switch", "-qc", "old", "HEAD~1")
         self.call("stashApply", ref="stash@{0}", stashHash=saved)
         self.assertEqual(self.file.read_text(), "saved\n")
@@ -256,21 +399,56 @@ class Operations(Repository):
             self.action("amend", message="  ")
         self.assertEqual(git(self.repo, "rev-parse", "HEAD"), self.base)
 
-    def test_abort_keeps_files_exposed_by_stashed_ignore_rules(self):
+    def test_stash_keeps_ignored_file_in_third_parent(self):
         ignore = self.root / ".gitignore"
         ignore.write_text("private.log\n")
         self.change("Первая")
         ignore.write_text("# changed\n")
         self.file.write_text("stash")
-        self.call("stash", message="Изменить правила")
-        self.change("Вторая")
         private = self.root / "private.log"
+        private.write_text("old")
+        self.call("stash", message="Изменить правила")
+        self.assertEqual(git(self.repo, "show", "stash^3:cf/private.log"), "old")
         private.write_text("keep")
-        result = self.call("stashApply", ref="stash@{0}")
-        self.assertIn("private.log", git(self.repo, "status", "--porcelain"))
-        self.finish("abortHistory", result)
-        self.assertEqual(private.read_text(), "keep")
+        for conflict in (False, True):
+            if conflict:
+                self.change("Вторая")
+            with self.assertRaisesRegex(ValueError, "cf/private.log"):
+                self.call("stashApply", ref="stash@{0}")
+            self.assertEqual(private.read_text(), "keep")
+            self.assertEqual(ignore.read_text(), "private.log\n")
+            self.assertEqual(git(self.repo, "status", "--porcelain"), "")
+            self.assertEqual(git(self.repo, "show", "stash^3:cf/private.log"), "old")
+
+    def test_stash_modify_delete_conflict_in_direct_workspace(self):
+        self.workspace.runtime = self.root / ".metadata/BetterTools"
+        self.change("Начало")
+        self.file.write_text("saved")
+        self.call("stash")
+        self.file.rename(self.folder / "removed")
+        self.commit("Удаление")
+        with self.assertRaisesRegex(ValueError, "Конфликт.*cf/note.txt"):
+            self.call("stashApply", ref="stash@{0}")
+        self.assertFalse(self.file.exists())
         self.assertEqual(git(self.repo, "status", "--porcelain"), "")
+        self.assertEqual(git(self.repo, "show", "stash:cf/note.txt"), "saved")
+        self.assertFalse(any((self.workspace.runtime / "tmp").iterdir()))
+
+    def test_stash_leaves_neighbor_unless_staged(self):
+        write(self.repo, "sibling/file", "base")
+        self.commit("Сосед")
+        self.file.write_text("project")
+        write(self.repo, "sibling/file", "keep")
+        write(self.repo, "sibling/new", "new")
+        self.call("stash")
+        self.assertEqual(git(self.repo, "show", "stash^3:cf/note.txt"), "project")
+        self.assertEqual(git(self.repo, "show", "stash:sibling/file"), "\ufeffbase")
+        self.assertEqual(git(self.repo, "ls-tree", "-r", "--name-only", "stash^3"), "cf/note.txt")
+        self.file.write_text("next")
+        git(self.repo, "add", "sibling/file")
+        with self.assertRaisesRegex(ValueError, "индексе.*sibling/file"):
+            self.call("stash")
+        self.assertEqual(self.file.read_text(), "next")
 
 
 class Menu(Browser):
@@ -313,6 +491,8 @@ class Menu(Browser):
             expect(page.locator("#gitConflict")).to_be_visible()
             expect(page.locator("#gitContinue")).to_be_disabled()
             expect(page.locator("#gitAbort")).to_be_enabled()
+            expect(page.locator("#gitPendingText")).to_contain_text(snapshot["pending"]["error"])
+            shots(page, "conflict")
             page.click("#gitAbort")
             page.click("dialog.question .yes")
             expect(page.locator("#gitPending")).to_be_hidden()
@@ -339,11 +519,11 @@ class Menu(Browser):
             menu = page.locator("#wsMenu")
             expect(menu.get_by_text("Перенести в текущую ветку")).to_be_disabled()
             expect(menu.get_by_text("Изменить последний коммит…")).to_be_enabled()
-            if os.getenv("GIT_OPS_SHOTS"):
-                for theme in ("light", "dark"):
-                    page.evaluate("dark => document.body.classList.toggle('dark', dark)", theme == "dark")
-                    page.screenshot(path=Path(os.environ["GIT_OPS_SHOTS"]) / (theme + ".png"))
+            shots(page, "menu")
             menu.get_by_text("Создать ветку здесь…").click()
+            page.fill("#gitNewName", "bad name")
+            page.click("#wsApply")
+            expect(page.locator("#wsError")).to_contain_text("Проверьте имя")
             page.fill("#gitNewName", "topic")
             page.click("#wsApply")
             branch = page.locator('[data-ref="refs/heads/topic"]')
@@ -355,7 +535,43 @@ class Menu(Browser):
             page.evaluate("tabs.push({dirty:true})")
             try:
                 row.click(button="right")
-                expect(menu.get_by_text("Создать метку…")).to_be_disabled()
+                expect(menu.get_by_text("Создать метку…")).to_be_enabled()
+                expect(menu.get_by_text("Изменить последний коммит…")).to_be_disabled()
                 expect(menu).to_contain_text("Сохраните")
             finally:
                 page.evaluate("tabs.pop()")
+
+    def test_detached_warning_and_unsaved_fetch(self):
+        git(self.root, "init", "-qb", "main")
+        configure(self.root)
+        git(self.root, "add", ".")
+        git(self.root, "commit", "-qm", "Начало")
+        git(self.root, "remote", "add", "origin", str(self.root))
+        git(self.root, "switch", "--detach", "-q")
+        git(self.root, "commit", "-qm", "Отдельная правка", "--allow-empty")
+        head = git(self.root, "rev-parse", "HEAD")
+        snapshot = dict(SNAPSHOT, remotes=["origin"], branches=[dict(name="main", isCurrent=False)])
+        with self.session() as page:
+            page.route("**/api/git", lambda route: route.fulfill(json=snapshot)
+                       if route.request.post_data_json["op"] == "status" else route.continue_())
+            page.wait_for_function("() => projects.nodes.some(n => n.project.gitRoot)")
+            page.click("#perspective button[value=git]")
+            expect(page.locator("#gitBranch")).to_be_enabled()
+            page.evaluate("tabs.push({dirty:true})")
+            try:
+                page.select_option("#gitAction", "fetch")
+                page.click("#wsApply")
+                expect(page.locator("#wsDialog")).to_be_hidden()
+                self.assertTrue(git(self.root, "branch", "-r", "--list", "origin/main"))
+            finally:
+                page.evaluate("tabs.pop()")
+            page.locator('[data-ref="refs/heads/main"]').click(button="right")
+            page.locator("#wsMenu").get_by_text("Перейти на ветку").click()
+            page.click("#wsApply")
+            expect(page.locator("#wsApply")).to_have_text("Создать ветку")
+            expect(page.locator("#wsFields")).to_contain_text(head[:7] + " Отдельная правка")
+            shots(page, "detached")
+            page.fill("#gitNewName", "saved")
+            page.click("#wsApply")
+            expect(page.locator("#wsDialog")).to_be_hidden()
+            self.assertEqual(git(self.root, "rev-parse", "saved"), head)

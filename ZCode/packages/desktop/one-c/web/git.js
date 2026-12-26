@@ -143,7 +143,7 @@ window.gitTools = (() => {
     if (error) status(text, true);
   }
 
-  const historyOps = window.createGitOps({ current: () => !writing && snapshot, request, mutate, message });
+  const historyOps = window.createGitOps({ current: () => !writing && snapshot, project: () => project, request, mutate, message });
   const indexPanel = window.createGitIndex({
     change: mutate,
     inspect(file, staged) {
@@ -324,7 +324,7 @@ window.gitTools = (() => {
       "remoteAdd",
       "stashDrop",
     ].includes(op);
-    if ((modifiesFiles || ["historyAction", "stashDrop", "fetch"].includes(op)) && historyOps.unsaved()) {
+    if ((modifiesFiles || op === "stashDrop" || (op === "historyAction" && !["branch", "tag"].includes(data.action))) && historyOps.unsaved()) {
       message(historyOps.unsaved(), true);
       return historyOps.unsaved();
     }
@@ -332,13 +332,14 @@ window.gitTools = (() => {
     ++sequence;
     controls();
     message("Выполняется операция Git…");
-    let error, pending;
+    let error, pending, detached;
     try {
       const result = await request(op, { ...data, confirm: true });
       pending = result.pending;
+      if (result.lost) detached = result;
       onSuccess?.(result);
       if (op === "commit") $("gitMessage").value = "";
-      if (modifiesFiles) $("reload").click();
+      if (modifiesFiles && !detached) $("reload").click();
     } catch (e) {
       error = e.message;
     } finally {
@@ -346,6 +347,7 @@ window.gitTools = (() => {
       writing = false;
       controls();
     }
+    if (detached) return historyOps.saveDetached(detached).catch(e => message(e.message, true));
     if (pending) {
       panel("gitChanges");
       panel("gitDiff");
@@ -470,7 +472,8 @@ window.gitTools = (() => {
           ref: $("gitRevision")?.value.split(" ")[0],
         };
         if (op === "apply") data.patch = await $("gitUpload").files[0].text();
-        await mutate(op, data);
+        const error = await mutate(op, data);
+        if (error && op === "stashApply") throw Error(error);
       },
     );
   }
