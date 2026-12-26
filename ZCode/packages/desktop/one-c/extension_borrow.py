@@ -19,6 +19,7 @@ FORMS = {"Form", "CommonForm"}
 FIELDS = {"Attribute", "TabularSection", "Dimension", "Resource", "AddressingAttribute",
           "AccountingFlag", "ExtDimensionAccountingFlag", "Column", "EnumValue"}
 GATES = {
+    "FunctionalOption": {"Location"},
     "InformationRegister": {"InformationRegisterPeriodicity", "WriteMode"},
     "CommonModule": {"Global", "ClientManagedApplication", "Server", "ExternalConnection",
                      "ClientOrdinaryApplication", "ServerCall"},
@@ -201,6 +202,19 @@ class BorrowPlan:
             raise ValueError(f"Зависимость отсутствует в основной конфигурации: {kind}.{name}")
         return self.ensure(object_path(kind, name), shell=True)
 
+    def option_location(self, location):
+        parts = location.split(".")
+        if len(parts) == 2 and parts[0] == "Constant":
+            self.dependency(*parts)
+            return
+        if len(parts) == 4 and (parts[0], parts[2]) in {("Catalog", "Attribute"), ("InformationRegister", "Resource")}:
+            rel = self.dependency(*parts[:2])
+            for member, ref in indexed(self.descriptor(rel).obj, "0.0", "ChildObjects"):
+                if member.tag == parts[2] and object_name(member) == parts[3]:
+                    self.field(rel, [(member, ref)])
+                    return
+        raise ValueError("Не найдено место хранения функциональной опции: " + location)
+
     def ensure(self, rel, shell=False):
         if rel in self.adopted:
             return rel
@@ -233,6 +247,8 @@ class BorrowPlan:
             self.files[owner] = insert_child(parent_raw, parent, "0.0", kind, f"<{kind}>{name}</{kind}>")
         self.adopted.add(rel)
         if raw is None:
+            if kind == "FunctionalOption" and (location := obj.findtext("Properties/Location")):
+                self.option_location(location)
             for pair in references(obj):
                 self.dependency(*pair)
             if kind in CONTAINERS and not shell:
