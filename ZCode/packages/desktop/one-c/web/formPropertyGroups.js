@@ -50,7 +50,7 @@ window.formPropertyGroups = (() => {
       : [];
   }
   function parameters(event, method) {
-    if (method?.context !== event.context) return;
+    if (method?.context !== event.context || (method.async && event.context !== "НаКлиенте")) return;
     if (!method.count && method.name === event.parameterless) return "";
     return [event.args, ...(event.alternatives || [])].find(
       args => (args ? args.split(",").length : 0) === method.count);

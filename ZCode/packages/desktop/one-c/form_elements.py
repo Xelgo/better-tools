@@ -241,6 +241,11 @@ def check_name(name, siblings):
 
 CURRENT_ROW = re.compile(r"(?:Items|Элементы)\.(\w+)\.(?:CurrentData|ТекущиеДанные)", re.I)
 FIELD_TYPE = "{http://www.w3.org/2001/XMLSchema-instance}type"
+DATA_PATHS = {
+    "DataPath", "FooterDataPath", "HeaderDataPath", "TitleDataPath", "RowPictureDataPath",
+    "MultipleValueDataPath", "MultipleValuePictureDataPath", "MultipleValuePresentDataPath",
+    "ReportResult", "DetailsData", "VariantAppearance",
+}
 
 
 def attribute_references(root, target, name, table, remove):
@@ -253,8 +258,8 @@ def attribute_references(root, target, name, table, remove):
 
     prefix = rf"{table}(?:\[[^]]*\])*\." if table else ""
     suffix = rf"(?P<name>{name})(?=\.|\[|$)"
-    direct = re.compile(r"~*" + prefix + suffix, re.I)
-    current = re.compile(r"~*" + CURRENT_ROW.pattern + r"\." + suffix, re.I) if sources else None
+    direct = re.compile(r"\s*~*" + prefix + suffix, re.I)
+    current = re.compile(r"\s*~*" + CURRENT_ROW.pattern + r"\." + suffix, re.I) if sources else None
 
     def matches(path):
         match = direct.match(path)
@@ -271,6 +276,7 @@ def attribute_references(root, target, name, table, remove):
 
     conditions = set(root.iterfind("Attributes/ConditionalAppearance//*"))
     ids = {root: "0"}
+    owners = {root: ""}
     for parent in root.iter():
         if parent not in ids:
             continue
@@ -280,21 +286,24 @@ def attribute_references(root, target, name, table, remove):
                 continue
             if len(item):
                 ids[item] = ref
+                if remove:
+                    owners[item] = item.get("name") or owners[parent]
             attribute = parent.tag == "Columns" and item.tag == "AdditionalColumns"
             if attribute:
-                value, place = item.get("table", ""), "AdditionalColumns/@table"
-            elif item.tag.endswith("DataPath"):
+                value, place = item.get("table", ""), "дополнительные колонки"
+            elif item.tag in DATA_PATHS:
                 value, place = item.text, item.tag
             elif parent.tag in ("Save", "UseAlways") and item.tag == "Field":
                 value, place = item.text, parent.tag
-            elif item.tag in ("left", "right") and item in conditions and item.get(FIELD_TYPE, "").split(":")[-1] == "Field":
+            elif item.tag in ("left", "right", "value") and item in conditions and item.get(FIELD_TYPE, "").split(":")[-1] == "Field":
                 value, place = item.text, "условное оформление"
             else:
                 continue
-            path = (value or "").strip()
-            if match := matches(path):
+            if match := matches((value or "").rstrip()):
                 if remove:
-                    raise ValueError(f"Реквизит используется на форме ({place}) — {path}")
+                    if owner := owners[parent]:
+                        place = f'"{owner}", {place}'
+                    raise ValueError(f"Реквизит используется на форме ({place}) — {value.strip()}")
                 yield ref, attribute, match
 
 
@@ -330,8 +339,16 @@ def update_attribute(raw, spec, remove, support, mode):
             a, b, _ = form_rename.name_edit(raw, a, b, new_name, b"table")
         # 只替换标识符，保留路径的大小写、索引、空白和 XML 转义。
         prefix = match[0].encode()
-        offset = raw.index(prefix, a, b) + len(prefix)
-        edits.append((offset - len(match["name"].encode()), offset, new_name.encode()))
+        if raw.startswith(prefix, a, b):
+            end = a + len(prefix)
+            start = end - len(match["name"].encode())
+        else:
+            # Each XML reference and each CRLF represents one character in the parsed path.
+            chars = re.findall(r"&[^;]+;|\r\n|.", raw[a:b].decode(), re.S)
+            left, right = match.span("name")
+            start = a + len("".join(chars[:left]).encode())
+            end = start + len("".join(chars[left:right]).encode())
+        edits.append((start, end, new_name.encode()))
     result = bytearray(raw)
     for a, b, value in sorted(edits, reverse=True):
         result[a:b] = value
@@ -379,7 +396,7 @@ def attribute_step(raw, spec, cfg, editing, support, mode):
     keys = {"types"} if "types" in spec else {"type", "reference", "length", "digits", "fraction", "allowedLength", "sign"}
     if spec.keys() - keys - {"name", "table"}:
         raise ValueError("Неизвестные параметры реквизита формы")
-    name = creation.validate_name(spec.get("name"))
+    name = existing_name(spec.get("name")) if editing else creation.validate_name(spec.get("name"))
     datatype = description(spec, cfg, form=True)
     table = spec.get("table")
     root = xml(raw)
@@ -498,7 +515,7 @@ def project(dump, rel, raw, structure, draft, support, mode, renames=None, pictu
             spec = step["dynamicList"]
             if not isinstance(spec, dict) or spec.keys() not in ({"name", "settings"}, {"name", "removeAlways"}) or not mode:
                 raise ValueError("Настройки списка недоступны для изменения")
-            name = creation.validate_name(spec["name"])
+            name = existing_name(spec["name"])
             node = form_field(inspect_xml(raw)["nodes"], "0", "Attribute", name, support, mode)
             if "removeAlways" in spec:
                 available = paths(dump, rel, raw, draft)

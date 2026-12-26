@@ -1,5 +1,6 @@
 """A control, its pictures and selected module references share one form draft."""
 
+import json
 import sys
 import unittest
 from pathlib import Path
@@ -12,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ZCode/packages/desktop/one-c"))
 from check_forms import expect, project, reader, sync_playwright
 from app import Conflict, commit, revision, save
-from form_elements import update_attribute
+from form_elements import DATA_PATHS, attribute_step, update_attribute
 from form_rename import rename
 from incremental import VersionIndex, zip_steps
 from metadata import Dump, xml
@@ -76,6 +77,7 @@ class RenameItem(unittest.TestCase):
 <UseAlways><Field>~{owner}.{column}</Field></UseAlways></Attribute>
 <ConditionalAppearance><d:item><d:selection><d:field>Строки</d:field></d:selection>
 <d:left xsi:type="d:Field">{owner}[2].{column}</d:left><d:right xsi:type="d:Field">{owner}</d:right>
+<d:value xsi:type="d:Field">{owner}.{column}</d:value><d:value xsi:type="xs:string">Строки.Цвет</d:value>
 <d:right xsi:type="xs:string">Строки.Цвет</d:right></d:item></ConditionalAppearance></Attributes>
 <BaseForm><DataPath>Строки.Цвет</DataPath></BaseForm></Form>""".replace("\n", "\r\n").encode("utf-8-sig")
 
@@ -83,6 +85,38 @@ class RenameItem(unittest.TestCase):
         for spec, expected in [(dict(name="Строки", newName="Данные"), layout("Данные", "Цвет")),
                                (dict(table="Строки", name="Цвет", newName="Тон"), layout("Строки", "Тон"))]:
             self.assertEqual(update_attribute(raw, spec, False, self.dump.support, 1)[0], expected)
+
+    def test_schema_data_paths(self):
+        schema = Path(__file__).resolve().parents[2] / "ZCode/packages/desktop/one-c/form_schema.json"
+        profiles = json.loads(schema.read_text(encoding="utf8"))
+        paths = {key for profile in profiles.values() for _, fields in profile["types"].values()
+                 for key, (kind, _) in fields.items() if kind == "LFEDataPath"}
+        self.assertEqual(DATA_PATHS, paths)
+        for key in paths:
+            with self.subTest(key=key):
+                raw = (f'<Form><{key}>итог</{key}><Attributes><Attribute name="Итог" id="1"/>'
+                       '</Attributes><BaseForm><ReportResult>Итог</ReportResult></BaseForm></Form>').encode()
+                spec = dict(name="Итог")
+                with self.assertRaisesRegex(ValueError, key):
+                    update_attribute(raw, spec, True, self.dump.support, 1)
+                result, _ = update_attribute(raw, dict(spec, newName="Сводка"), False, self.dump.support, 1)
+                self.assertEqual(result, raw.replace("итог".encode(), "Сводка".encode())
+                                 .replace('name="Итог"'.encode(), 'name="Сводка"'.encode()))
+
+    def test_entities_and_named_owner(self):
+        raw = """<Form><ChildItems><Table name="Строки"><DataPath>&#1058;</DataPath></Table>
+<InputField name="Цена"><ChoiceParameterLinks><Link>
+<DataPath> &#32;Т[&quot;а&amp;б&quot;].&#x41A;.Цена </DataPath>
+<DataPath>Items.Строки.CurrentData.К</DataPath></Link></ChoiceParameterLinks></InputField></ChildItems>
+<Attributes><Attribute name="Т" id="1"><Type><Type>v8:ValueTable</Type></Type>
+<Columns><Column name="К" id="1"/></Columns></Attribute></Attributes></Form>""".encode()
+        spec = dict(table="Т", name="К")
+        with self.assertRaisesRegex(ValueError, '"Цена".*DataPath'):
+            update_attribute(raw, spec, True, self.dump.support, 1)
+        result, _ = update_attribute(raw, dict(spec, newName="Сумма"), False, self.dump.support, 1)
+        self.assertEqual(result, raw.replace(b"&#x41A;", "Сумма".encode()).replace("К".encode(), "Сумма".encode()))
+        result, _ = update_attribute(raw, dict(name="Т", newName="Данные"), False, self.dump.support, 1)
+        self.assertEqual(result, raw.replace(b"&#1058;", "Данные".encode()).replace("Т".encode(), "Данные".encode()))
 
     def test_delete_only_when_no_reference_survives(self):
         attr = ('<Attribute name="Т" id="1"><Type><Type>v8:ValueTable</Type></Type>'
@@ -92,6 +126,10 @@ class RenameItem(unittest.TestCase):
             ("<RowPictureDataPath>~Т.К</RowPictureDataPath>", "RowPictureDataPath", dict(name="Т")),
             ('<ConditionalAppearance><right xsi:type="d:Field">Т</right></ConditionalAppearance>',
              "условное оформление", dict(name="Т")),
+            ('<ConditionalAppearance><value xsi:type="d:Field">Т</value></ConditionalAppearance>',
+             "условное оформление", dict(name="Т")),
+            ('<Attribute name="Другой"><Columns><AdditionalColumns table="&#1058;.Часть"/></Columns></Attribute>',
+             '"Другой".*дополнительные колонки', dict(name="Т")),
             ('<DataPath>Items.А.CurrentData.К</DataPath>', "Items.А.CurrentData.К", dict(name="К", table="Т")),
         ]:
             grid = '<ChildItems><Table name="А"><DataPath>Т</DataPath></Table></ChildItems>' if "table" in spec else ""
@@ -110,6 +148,9 @@ class RenameItem(unittest.TestCase):
                          raw.replace(old.encode(), "Поле".encode()))
         raw = (f'<Form><Attributes><Attribute name="{old}" id="1"><Type><Type>v8:ValueTree</Type></Type>'
                f'<Columns><Column name="{old}" id="1"/></Columns></Attribute></Attributes></Form>').encode()
+        scalar = f'<Form><Attributes><Attribute name="{old}" id="1"><Type><Type>xs:string</Type></Type></Attribute></Attributes></Form>'
+        changed, _ = attribute_step(scalar.encode(), dict(name=old, type="boolean"), None, True, self.dump.support, 1)
+        self.assertEqual(xml(changed).findtext("Attributes/Attribute/Type/Type"), "xs:boolean")
         for args in (spec, dict(spec, table=old)):
             result, _ = update_attribute(raw, args, False, self.dump.support, 1)
             self.assertEqual(result.count(old.encode()), 1)
@@ -344,6 +385,9 @@ EndProcedure
         page.locator("#outline .part").get_by_text("Поле", exact=True).click()
         if not page.locator("#palette").is_visible():
             page.dispatch_event("#panelToggle", "click")
+        self.assertIsNone(page.evaluate("""formPropertyGroups.parameters(
+            {context: "НаСервере", args: "Отказ, СтандартнаяОбработка"},
+            {context: "НаСервере", count: 2, async: true})"""))
         page.select_option("#event-StartChoice", "use:Выбрать")
         expect(page.locator("#bindingMethods option[value='Выбрать']")).to_have_count(1)
         expect(page.locator("#bindCreate")).to_be_disabled()

@@ -63,6 +63,11 @@ def exercise(tmp):
     reject(**server, generation="client")
     bind(**server, generation="server")
     assert f"&НаСервере\nПроцедура {server['handler']}(Отказ, СтандартнаяОбработка)" in (src / module).read_text("utf-8-sig")
+    invalid = name()
+    write(src, module, (src / module).read_text("utf-8-sig") +
+          f"\n&НаСервере\nАсинх Процедура {invalid}(Отказ, СтандартнаяОбработка)\nКонецПроцедуры\n")
+    assert all(m["name"] != invalid for m in doc()["bindingInfo"]["methods"])
+    reject(event="OnCreateAtServer", handler=invalid, createHandler=True)
     table_event = dict(event="OnGetDataAtServer", elementRef=ref(table), handler=name())
     result = bind(**table_event, generation="serverNoContext", createHandler=True)
     assert dict(name=table_event["handler"], context="НаСервереБезКонтекста", count=3) in result["bindingInfo"]["methods"]

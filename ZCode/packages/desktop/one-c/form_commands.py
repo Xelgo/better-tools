@@ -24,6 +24,8 @@ PROCEDURE = re.compile(
 def procedures(text):
     for context, asynchronous, name, args in PROCEDURE.findall(text):
         key = context.lower()
+        if asynchronous and key not in ("наклиенте", "atclient"):
+            continue
         execution = ("НаСервере" if key in ("насервере", "atserver") else
                      "НаСервереБезКонтекста" if key in ("насерверебезконтекста", "atservernocontext") else
                      "НаКлиенте")

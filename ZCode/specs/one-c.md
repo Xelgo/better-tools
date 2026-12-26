@@ -1240,7 +1240,7 @@ Exercise the desktop page on a disposable dump. Cancel, create a document, add a
 
 Свойства реквизита объединяют имя, заголовок, тип и признак основного реквизита. При наличии основного реквизита остальные нельзя одновременно назначить основными. Переименование обновляет пути к данным, поля «Использовать всегда» и «Сохранение» в XML формы. Смена типа убирает из этих списков вложенные поля, которых нет у нового типа, и отметку самого реквизита, если новый тип не сохраняется. Отмена возвращает и тип, и списки. Текст модуля остаётся без изменений. Проверить сохранение нового имени вместе с привязкой элемента.
 
-При смене имени реквизита или колонки сохранять индексы и "~" в путях, обновлять AdditionalColumns/@table, RowPictureDataPath и операнды left и right типа Field в условном оформлении. Для CurrentData и ТекущиеДанные учитывать источник таблицы. Строковые значения, выбор элементов оформления и BaseForm оставлять без изменений. Отказывать в удалении, если за пределами удаляемого узла остаётся ссылка, и указывать её место. Ограничение в 80 знаков действует на новое имя реквизита, колонки или элемента.
+При смене имени реквизита или колонки обновлять все свойства типа LFEDataPath из form_schema.json, включая ReportResult, DetailsData и VariantAppearance. Сохранять индексы, "~" и XML-сущности вне имени. Обновлять AdditionalColumns/@table и значения left, right и value типа Field в условном оформлении. Для CurrentData и ТекущиеДанные учитывать источник таблицы. Строковые значения, выбор элементов оформления и BaseForm оставлять без изменений. При удалении указывать имя ближайшего владельца оставшейся ссылки, свойство и путь. Ограничивать 80 знаками только новое имя реквизита, колонки или элемента.
 
     выбор → вкладка формы → свойства строки
     изменение состава или типа → formSteps → проверка XML → черновик вкладки → дерево, пути и предпросмотр
@@ -2027,7 +2027,7 @@ Support commands before placement, dragging a command to the form to create its 
 and assigning a form event to a compatible procedure or generating its stub. Use the
 form event signatures from cc-1c-skills filtered by main attribute. Both event pickers and the
 reader accept existing client async procedures and all signature variants available for the form
-version. Generate only the current variant. Keep the module intact when reusing a handler.
+version. Reject async server handlers. Generate only the current variant. Keep the module intact when reusing a handler.
 Expose both revisions to MCP. No automatic handler creation without explicit intent.
 Dragging between sibling items in the tree or preview edits the current order draft.
 Drop one or more sibling controls onto the center of a group, page or form root
