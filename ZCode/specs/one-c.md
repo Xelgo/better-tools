@@ -1083,6 +1083,8 @@ For a variable assigned directly from a metadata manager selection, local comple
 
 Keep the query and format builders off the BSL toolbar. Open the query builder from the BSL context menu or with Ctrl+Alt+Q. Browse metadata sources and fields, build joins, conditions, groups, aggregates and sorting with a live preview. Reopen a supported query at the caret. Preserve complex unsupported text in text mode. Cancel leaves the module untouched. Verify this on the currencies catalog and a document with a tabular section, including embedded quotes, a multiline literal, two-source joins, unsaved changes, undo and server-unavailable behavior. Check actual common module exports, object attributes and a typed query variable in the editor.
 
+Строки с `//` между продолжениями литерала BSL не входят в текст запроса. Кавычки в них не закрывают литерал. После правки сохранить эти строки перед соответствующим продолжением, при сокращении запроса — перед последним доступным. Если осталась одна строка, перенести комментарии перед открывающей кавычкой. Проверить также следующий запрос модуля и `//` после `|`.
+
 ## Синтакс-помощник
 
 Окно открывается кнопкой с книгой, по Ctrl+F1 и через «Найти в Синтакс-помощнике» в редакторе BSL. Передавать выделенный текст или слово под курсором. Для Ctrl+клика и F12 приоритет у определения в коде. Для известного символа платформы открывать статью, для одноимённых методов давать выбор с указанием владельца. Учитывать ближайшее прямое присваивание через Новый / New. Наведение не открывает окно.
