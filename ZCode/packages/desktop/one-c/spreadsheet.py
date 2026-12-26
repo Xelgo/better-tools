@@ -5,7 +5,7 @@ from bisect import bisect_left, bisect_right
 from collections import Counter
 from xml.dom import minidom
 
-from metadata import localized, xml
+from metadata import localized, object_path, xml
 from properties import _spans
 
 NS = 'http://v8.1c.ru/8.2/data/spreadsheet'
@@ -34,12 +34,42 @@ def integer(el, path, default=0):
     return int(el.findtext(path) or default)
 
 
+def configuration_language(dump):
+    dump = getattr(dump, 'sheet_configuration', dump)
+    for source in (dump, getattr(dump, 'base_dump', None)):
+        if not source or source.external:
+            continue
+        cfg = xml(source.path('Configuration.xml'))
+        name = (cfg.findtext('Configuration/Properties/DefaultLanguage') or
+                cfg.findtext('Configuration/ChildObjects/Language', '')).split('.')[-1]
+        if name.isidentifier():
+            path = source.path(object_path('Language', name))
+            if path.is_file():
+                code = xml(path).findtext('Language/Properties/LanguageCode')
+                if code:
+                    return code, name
+    return 'ru', 'Русский'
+
+
+def language_settings(dump, doc=None):
+    code, name = configuration_language(dump)
+    settings = (doc or minidom.Document()).createElement('languageSettings')
+    put(settings, 'currentLanguage', code)
+    put(settings, 'defaultLanguage', code)
+    info = ensure(settings, 'languageInfo')
+    put(info, 'id', code)
+    put(info, 'code', name)
+    put(info, 'description', name)
+    return settings
+
+
 def project(raw):
     if b'<!DOCTYPE' in raw or b'\0' in raw or NS.encode() not in raw[:4096]:
         raise ValueError('Ожидался макет табличного документа')
     root = xml(raw)
     if root.tag != 'document':
         raise ValueError('Ожидался табличный документ')
+    language = root.findtext('languageSettings/currentLanguage') or root.findtext('languageSettings/defaultLanguage')
     formats = [{}] + [{e.tag:e.text for e in f if e.text} for f in root.findall('format')]
     fonts = [f.attrib for f in root.findall('font')]
     lines = [dict(style=e.findtext('style','Solid'), width=e.get('width','1')) for e in root.findall('line')]
@@ -70,7 +100,7 @@ def project(raw):
             for idx in (default, grid['cols'].get(col,0),rf,f):
                 if 0 < idx < len(formats):
                     kind = formats[idx].get('fillType',kind)
-            value = cell.findtext('parameter','') if kind=='Parameter' else localized(cell,'tl')
+            value = cell.findtext('parameter','') if kind=='Parameter' else localized(cell,'tl',language or 'ru')
             special = cell.find('v') is not None or cell.find('pictureParameter') is not None
             if special and not value:
                 value = cell.findtext('v') or cell.findtext('pictureParameter','')
@@ -117,7 +147,7 @@ def project(raw):
     writable=(bool(re.search(rb'<document[\s>]',raw[:4096]))
               and all(rec['grid'] in grids for rec in rows.values()))
     return dict(rows=rows,grids=grids,formats=formats,fonts=fonts,lines=lines,default=default,writable=writable,
-                lineKinds=LINES,otherNames=other_names,
+                lineKinds=LINES,otherNames=other_names,language=language,
                 height=height,viewHeight=view_height,merges=merges,areas=areas,drawings=len(root.findall('drawing')))
 
 
@@ -211,6 +241,28 @@ class SheetWriter:
         self.cells={}
         self.cache={}
         self.areas=children(self.root,'namedItem')
+
+    def prepare_language(self, dump):
+        self.language = self.sheet['language'] or '#'
+        if first(self.root, 'languageSettings') is not None:
+            return
+        # A native sheet without languages uses "#". Older IDE sheets used "ru" even outside Russian projects.
+        locales = self.root.getElementsByTagNameNS(CORE, 'lang')
+        if any(el.firstChild and el.firstChild.data == '#' for el in locales):
+            return
+        self.settings = language_settings(dump, self.doc)
+        self.language = value(self.settings, 'currentLanguage')
+
+    def repair_language(self):
+        self.add(self.settings)
+        if self.language == 'ru':
+            return
+        for row in self.rows.values():
+            for tl in row.getElementsByTagName('tl'):
+                items = children(tl, 'item')
+                if len(items) == 1 and value(items[0], 'lang') == 'ru':
+                    put(items[0], 'v8:lang', self.language)
+                    self.changed.add(row)
 
     def add(self, node, anchor=None):
         if anchor is None:
@@ -439,12 +491,14 @@ class SheetWriter:
                 remove(cell,'parameter')
                 tl=ensure(cell,'tl',('detailParameter',))
                 locales=children(tl,'item')
-                lang=next((el for el in locales if value(el,'lang')=='ru'),locales[0] if locales else None)
+                lang=next((el for el in locales if value(el,'lang')==self.language),None)
+                if self.settings is not None and len(locales)==1 and value(locales[0],'lang')=='ru':
+                    lang=locales[0]
+                if self.root.getAttribute('xmlns:v8')!=CORE:
+                    tl.setAttribute('xmlns:v8',CORE)
                 if not lang:
-                    if self.root.getAttribute('xmlns:v8')!=CORE:
-                        tl.setAttribute('xmlns:v8',CORE)
-                    lang=ensure(tl,'v8:item')
-                    put(lang,'v8:lang','ru')
+                    lang=tl.appendChild(self.doc.createElement('v8:item'))
+                    put(lang,'v8:lang',self.language)
                 put(lang,'v8:content',text)
         if 'detail' in updates:
             if updates['detail']:
@@ -500,9 +554,13 @@ class SheetWriter:
         self.add(item,anchor)
         return end+1
 
-    def edit(self, changes):
+    def edit(self, changes, dump):
         if not isinstance(changes,dict) or len(changes)>MAX_CELLS:
             raise ValueError('Неверный список изменений макета')
+        if not changes:
+            return self.raw
+        self.settings = None
+        self.prepare_language(dump)
         merges={(item['r'],item['c']):node for item,node in
                 zip(self.sheet['merges'],children(self.root,'merge'))}
         rects={(m['r'],m['c']):(m['h'],m['w']) for m in self.sheet['merges']}
@@ -593,6 +651,8 @@ class SheetWriter:
     def serialize(self):
         if not self.changed and not self.removed:
             return self.raw
+        if self.settings is not None:
+            self.repair_language()
         offsets=_spans(self.raw,{'0.'+str(i) for i in range(len(self.original))},whole=True)
         spans={el:offsets['0.'+str(i)] for i,el in enumerate(self.original)}
         out=bytearray()
@@ -629,8 +689,8 @@ class SheetWriter:
         return bytes(out)
 
 
-def patch(raw, changes):
+def patch(raw, changes, dump=None):
     if b'<!DOCTYPE' in raw or b'\0' in raw:
         raise ValueError('Ожидался XML в UTF-8 без DTD')
     with minidom.parseString(raw) as doc:
-        return SheetWriter(raw,doc).edit(changes)
+        return SheetWriter(raw,doc).edit(changes, dump)

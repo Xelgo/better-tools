@@ -777,6 +777,8 @@ Start observing the sheet viewport after the editor has initialized its tab stat
 
 New sheet tabs fit the widest grid to the available editor width, including the row headers and area rail. Recalculate after window, tree and panel size changes. Whole-sheet mode fits both axes without changing proportions. A manually chosen percentage stays fixed for that tab. Resizing or switching tabs preserves the scroll position in sheet coordinates and never changes the document. Check the narrow ПФ_MXL_АктОПринятииКУчетуОС with the tree open and closed, plus wide ОС-14 and a manual zoom across tab switches.
 
+New spreadsheet templates use the configuration's default language ID and name. An extension can supply its own language or use its base. The external report and processor wizard offers a spreadsheet template using the linked configuration. The IDE and MCP share the writer. Read and write the current sheet language, preserving other translations and the original languageSettings bytes. Repair old IDE sheets only when saving a change. Keep native language-neutral sheets with "#" intact.
+
 Opening a SpreadsheetDocument template (including a common template) or its content opens a desktop sheet backed by Ext/Template.xml. Leave other template types on their existing paths. Keep raw XML accessible. Use the actual sparse row and cell indices, each row's columnsID, one-based format and zero-based font/line references. Respect the merged rectangles and named areas. Show parameters, localized text, dimensions, typography, borders, headers, row area labels and navigation. The sheet is printable content on a light canvas in either IDE theme.
 
     select template → reader projects XML → requesting tab renders the draft

@@ -4,6 +4,7 @@ from collections import Counter
 from copy import deepcopy
 import hashlib
 import templates
+import spreadsheet
 import tree_edits
 import member_clipboard
 import managed_forms
@@ -23,7 +24,7 @@ from pathlib import Path
 from uuid import NAMESPACE_OID, uuid4, uuid5
 from xml.sax.saxutils import escape
 
-from metadata import GENERAL, LABELS, MODULES, SUBSYSTEM_KINDS, node, object_path, plural, xml
+from metadata import EXTERNAL_FORMATS, GENERAL, LABELS, MODULES, SUBSYSTEM_KINDS, node, object_path, plural, xml
 from properties import _apply_order, _spans, inspect_xml, patch_xml
 from xml_schema import REGISTERS, SECTIONS, initial_xml
 
@@ -219,7 +220,7 @@ def descriptor(raw, spec, ancestors=(), owner_kind=None):
     root = xml(raw)
     cfg = root[0]
     header = re.match(rb".*?<MetaDataObject\b[^>]*>", raw, re.DOTALL)
-    if not header or cfg.tag != "Configuration":
+    if not header or (cfg.tag != "Configuration" and cfg.tag not in EXTERNAL_FORMATS):
         raise ValueError("Нужна выгрузка XML Конфигуратора")
     content = formatted(fragment(spec, cfg, ancestors=ancestors, owner_kind=owner_kind,
                                  version=root.get("version", "2.20")), 1)
@@ -297,13 +298,13 @@ def catalog(dump):
         kinds=creatable_kinds(version),
         xmlVersion=version,
         conversionTargets=[v for v in VERSIONS if v != version] if convertible else [],
-        templateTypes=templates.TYPES,
+        templateTypes={"SpreadsheetDocument": templates.TYPES["SpreadsheetDocument"]} if dump.external else templates.TYPES,
         templateFiles=templates.FILES,
         subsystemKinds=[dict(kind=k, label=LABELS[k], general=k in GENERAL) for k in SUBSYSTEM_KINDS],
         folders={plural(kind): kind for kind in KINDS},
         moduleLabels=MODULES,
         children=EMBEDDED,
-        descriptors=SEPARATE,
+        descriptors={cfg.tag: ["Template"]} if dump.external else SEPARATE,
         formPurposes=managed_forms.PURPOSES,
         catalogFormFields=True,
         fileFolders={k: plural(k) for k in set(KINDS) | {c for kinds in SEPARATE.values() for c in kinds}},
@@ -352,7 +353,7 @@ def insert(raw, path, content, before=None, *, container="ChildObjects", preserv
     return raw[:pos] + padding + encoded + line + indent + raw[pos:]
 
 
-def companion(spec, version, owner, ancestors=()):
+def companion(spec, version, owner, ancestors=(), *, dump=None):
     kind = spec["kind"]
     template = spec.get("templateType")
     if "templateFile" in spec:
@@ -398,7 +399,8 @@ def companion(spec, version, owner, ancestors=()):
                 version,
             )
         return "Template.xml", ext_xml(
-            "document", "http://v8.1c.ru/8.2/data/spreadsheet", "pal style v8 v8ui xs xsi",
+            "document", spreadsheet.NS, "pal style v8 v8ui xs xsi",
+            spreadsheet.language_settings(dump).toxml() +
             "<columns><size>10</size></columns><rowsItem><index>0</index><row><empty>true</empty></row></rowsItem>"
             "<templateMode>true</templateMode><height>10</height><vgRows>10</vgRows>", version,
         )
@@ -479,7 +481,7 @@ def replace_checked(source, target, verify, release=None):
 
 def create(dump, body, conflict, release=None):
     owner = body.get("path", "Configuration.xml")
-    top = owner == "Configuration.xml"
+    top = not dump.external and owner == "Configuration.xml"
     cfgfile = dump.path(owner)
     raw = cfgfile.read_bytes()
     data = dump.support
@@ -494,8 +496,11 @@ def create(dump, body, conflict, release=None):
         raise ValueError("Изменение конфигурации запрещено")
     root = xml(raw)
     cfg = root[0]
-    ancestors = () if top else owner_chain(dump, owner)
-    if not top and (
+    if dump.external and (owner != dump.external or cfg.tag not in EXTERNAL_FORMATS or
+                          body.get("templateType", "SpreadsheetDocument") != "SpreadsheetDocument"):
+        raise ValueError("Для внешней обработки или отчёта можно создать только табличный макет")
+    ancestors = () if top or dump.external else owner_chain(dump, owner)
+    if ancestors and (
         ancestors[-1] != cfg.findtext("Properties/Name") or Path(owner).parent.name != plural(cfg.tag)
     ):
         raise ValueError("Путь не соответствует владельцу")
@@ -503,6 +508,8 @@ def create(dump, body, conflict, release=None):
     if "formFields" in body and (kind != "Form" or cfg.tag != "Catalog" or body.get("formType") != "OBJECT"):
         raise ValueError("Поля доступны для формы элемента справочника")
     allowed = creatable_kinds(root.get("version")) if top else SEPARATE.get(cfg.tag, ())
+    if dump.external:
+        allowed = ("Template",)
     if kind not in allowed:
         raise ValueError("Недопустимый вид метаданных для этого владельца")
     name = validate_name(body.get("name"))
@@ -516,7 +523,7 @@ def create(dump, body, conflict, release=None):
         raise ValueError("Нет списка объектов конфигурации")
     if any((e.text or "").strip().casefold() == name.casefold() for e in children.findall(kind)):
         raise ValueError("Объект с таким именем уже существует")
-    header = raw if top else dump.path("Configuration.xml").read_bytes()
+    header = raw if top or dump.external else dump.path("Configuration.xml").read_bytes()
     copy_files = {}
     verify_copy = None
     if top and "copyFrom" in body:
@@ -529,7 +536,7 @@ def create(dump, body, conflict, release=None):
         updated = managed_forms.set_default(updated, body, ancestors)
     xml(updated)
     uid = xml(descriptor_bytes)[0].get("uuid")
-    extra = companion(body, root.get("version"), cfg, ancestors)
+    extra = companion(body, root.get("version"), cfg, ancestors, dump=dump)
     # 先发布独立文件，最后替换父描述。失败时只撤回本次创建且内容未变化的文件。
     with temporary_directory(prefix="bt-create-") as scratch:
         tmp = Path(scratch) / "owner"

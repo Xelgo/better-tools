@@ -648,8 +648,8 @@ def save(dump, body, preview=False):
     if path.suffix.lower() == '.bsl':
         updated, method_lines = module_update(raw, body)
     elif spreadsheet.is_template(path):
-        writer = dcs if dcs.read(raw) is not None else spreadsheet
-        updated = writer.patch(raw, body.get('changes'))
+        changes = body.get('changes')
+        updated = dcs.patch(raw, changes) if dcs.read(raw) is not None else spreadsheet.patch(raw, changes, dump)
     else:
         if removals or "moveFormItem" in body:
             extension_forms.check_items(projected, removals, body.get("moveFormItem"))
@@ -1164,9 +1164,7 @@ class Handler(BaseHTTPRequestHandler):
                     elif self.path == '/api/remove-object':
                         workspace.check_removal(dump, body["path"])
                         payload = object_removal.archive(dump, body, commit, Conflict, lambda: workspace.release_indexer(dump))
-                    elif self.path == '/api/create':
-                        if dump.external:
-                            raise ValueError('Для создания объекта выберите конфигурацию или расширение')
+                    elif self.path == '/api/create' and not dump.external:
                         payload=creation.create(dump,body,Conflict,lambda: workspace.release_indexer(dump))
                     elif self.path == '/api/support':
                         # 路径仅用于定位项目，不能作为规则字段传给严格校验器。
@@ -1178,10 +1176,11 @@ class Handler(BaseHTTPRequestHandler):
                                 raise Conflict('Дождитесь завершения команды платформы 1С.')
                             folder=workspace.platform.version_folder('')
                         payload=save_support(dump,body,folder)
-                    elif dump.external and self.path == '/api/save':
+                    elif dump.external and self.path in ('/api/save', '/api/create'):
                         # 提交和登记新版本共用发布锁，防止旧构建在两步之间覆盖输出。
                         with workspace.guard:
-                            payload = save(dump, body)
+                            payload = (creation.create(dump, body, Conflict) if self.path == '/api/create'
+                                       else save(dump, body))
                             if payload['revision'] != body['revision']:
                                 build = workspace.build_external(project)
                                 if build:

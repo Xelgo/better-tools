@@ -324,9 +324,9 @@ def external_object(file):
     return root[0]
 
 
-def localized(el, field):
+def localized(el, field, language='ru'):
     items=el.findall(field+'/item')
-    best=next((i for i in items if i.findtext('lang')=='ru'),items[0] if items else None)
+    best=next((i for i in items if i.findtext('lang')==language),items[0] if items else None)
     return best.findtext('content','') if best is not None else el.findtext(field,'') or ''
 
 def node(label, kind, **keys):
