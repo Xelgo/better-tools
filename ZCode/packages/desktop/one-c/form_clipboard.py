@@ -1,5 +1,6 @@
 """A signed selection from the working form, including its local picture files."""
 
+from language import tr
 import base64
 import re
 from xml.dom import minidom
@@ -41,10 +42,10 @@ def _namespaces(node):
 def copy_items(dump, rel, raw, names, renames, pictures):
     if (not isinstance(names, list) or not names or not all(isinstance(n, str) and n for n in names)
             or len(set(names)) != len(names) or b"<!DOCTYPE" in raw or b"\0" in raw):
-        raise ValueError("Выберите элементы одной формы")
+        raise ValueError(tr("Выберите элементы одной формы"))
     root = minidom.parseString(raw).documentElement
     if root.tagName != "Form":
-        raise ValueError("Выберите управляемую форму")
+        raise ValueError(tr("Выберите управляемую форму"))
     base = _section(root, "BaseForm")
     inherited = set()
     if base:
@@ -53,7 +54,7 @@ def copy_items(dump, rel, raw, names, renames, pictures):
     wanted = set(names)
     selected = [n for n in _items(root) if n.parentNode.tagName == "ChildItems" and _name(n) in wanted]
     if len(selected) != len(names) or {_name(n) for n in selected} != wanted:
-        raise ValueError("Состав формы изменился. Выберите элементы заново.")
+        raise ValueError(tr("Состав формы изменился. Выберите элементы заново."))
     nested = {child for n in selected for child in _items(n)}
     sources = picture_sources(renames)
     errors, fragments, lines, files = [], [], [], []
@@ -66,9 +67,9 @@ def copy_items(dump, rel, raw, names, renames, pictures):
         for node in (item, *_items(item)):
             name = _name(node)
             if (node.tagName, node.getAttribute("id")) in inherited:
-                errors.append(name + " — элемент основной формы")
+                errors.append(tr("{name} — элемент основной формы", {'name': name}))
             if name.casefold() in seen:
-                errors.append(name + " — имя неоднозначно")
+                errors.append(tr("{name} — имя неоднозначно", {'name': name}))
             seen.add(name.casefold())
             if node.parentNode.tagName == "ChildItems":
                 lines.append(("" if node is item else "\t") + name)
@@ -86,44 +87,84 @@ def copy_items(dump, rel, raw, names, renames, pictures):
                             with safe_file(dump.root, path).open("rb") as file:
                                 data = file.read(remaining + 1)
                         if len(data) > remaining:
-                            errors.append(name + " — картинки занимают больше 24 МБ")
+                            errors.append(tr("{name} — картинки занимают больше 24 МБ", {'name': name}))
                             continue
                         remaining -= len(data)
                         files.append((name, filename, base64.b64encode(data).decode("ascii")))
                     except (OSError, ValueError):
-                        errors.append(name + " — не удалось прочитать " + filename)
+                        errors.append(tr("{name} — не удалось прочитать {filename}", {'name': name, 'filename': filename}))
         ancestor = item.parentNode
         while ancestor is not root and ancestor.tagName != "Table":
             ancestor = ancestor.parentNode
         path = _section(ancestor, "DataPath")
         fragments.append((item.toxml(), _namespaces(item), _text(path) if path else ""))
     if errors:
-        raise ValueError("Не удалось скопировать. " + " · ".join(errors))
+        raise ValueError(tr("Не удалось скопировать. {join}", {'join': (" · ".join(errors))}))
     data = dict(items=fragments, pictures=files, origin=clipboard_data.form_id(dump, rel), main=_main_type(xml(raw)))
     return dict(paste=clipboard_data.pack("form", data), text="\n".join(lines), kinds=[_kind(n) for n in selected if n not in nested])
+
+
+def group_step(dump, rel, raw, spec):
+    """Place a saved group with the same paste step as the form editor."""
+    if (not isinstance(spec, dict) or spec.keys() - {"element", "parent", "before"}
+            or not all(isinstance(value, str) for value in spec.values()) or not spec.get("element")):
+        raise ValueError("Укажите группу формы и место вставки")
+    root = clipboard_data.checked_xml(raw)
+    if root.tag != "Form":
+        raise ValueError("Выберите управляемую форму")
+    controls = form_controls.controls(root)
+    source = form_controls.find(controls, spec["element"])
+    parents = {child: node for node in root.iter() for child in node}
+    section = parents[source]
+    groups = ("UsualGroup", "InvisibleGroup", "Pages", "Page", "ColumnGroup", "ButtonGroup", "CommandBar", "Popup")
+    if section.tag != "ChildItems" or source.tag not in groups:
+        raise ValueError("Выберите группу элементов формы")
+    owner = parents[section]
+    parent = owner
+    if "parent" in spec:
+        parent = form_controls.find(controls, spec["parent"]) if spec["parent"] else root
+    if parent in source.iter() or source.tag not in form_controls.KINDS.get(parent.tag, ()):
+        raise ValueError("Укажите допустимое место вставки за пределами исходной группы")
+
+    def table(node):
+        while node is not root and node.tag != "Table":
+            node = parents[node]
+        return node
+
+    if table(owner) is not table(parent):
+        raise ValueError("Копия группы должна остаться в той же таблице")
+    before = spec.get("before", "")
+    if "parent" not in spec and "before" not in spec:
+        siblings = list(section)
+        before = next((n.get("name") for n in siblings[siblings.index(source) + 1:] if n.get("name")), "")
+    if before and sum(n.get("name") == before for n in parent.findall("ChildItems/*")) != 1:
+        raise ValueError("Элемент для вставки не найден в выбранной группе или его имя неоднозначно")
+    data = copy_items(dump, rel, raw, [spec["element"]], [], {})
+    destination = "" if parent is root else parent.get("name", "")
+    return {"element": dict(paste=data["paste"], parent=destination, before=before)}
 
 
 def _unpack(source, raw):
     target = _namespaces(minidom.parseString(raw).documentElement)
     items = []
     if not source["items"] or len(source["items"]) > 10000:
-        raise ValueError(clipboard_data.INVALID)
+        raise ValueError(tr(clipboard_data.INVALID))
     seen = set()
     for fragment, namespaces, _ in source["items"]:
         if not all(re.fullmatch(r"xmlns:[\w.-]+", key) and isinstance(uri, str) for key, uri in namespaces.items()):
-            raise ValueError(clipboard_data.INVALID)
+            raise ValueError(tr(clipboard_data.INVALID))
         # Preserve QName values too, e.g. xsi:type="xs:string".
         attrs = "".join(f" {key}={quoteattr(uri)}" for key, uri in namespaces.items())
         wrapped = f"<ChildItems{attrs}>{fragment}</ChildItems>"
         tree = clipboard_data.checked_xml(wrapped.encode())
         if len(tree) != 1:
-            raise ValueError(clipboard_data.INVALID)
+            raise ValueError(tr(clipboard_data.INVALID))
         item = minidom.parseString(wrapped).documentElement.firstChild
         for node in (item, *_items(item)):
             name = _name(node)
             if (not valid_part(name) or name.casefold() in seen or len(name) > 256
                     or not re.fullmatch(r"-?\d{1,10}", node.getAttribute("id"))):
-                raise ValueError(clipboard_data.INVALID)
+                raise ValueError(tr(clipboard_data.INVALID))
             seen.add(name.casefold())
         for key, uri in namespaces.items():
             if target.get(key) != uri:
@@ -392,9 +433,9 @@ def _resolve(dump, rel, root, parent, items, names, available, source, spec):
 
 def paste(dump, rel, raw, spec, available, pictures):
     if spec.keys() - {"paste", "parent", "before", "clearedHandlers"}:
-        raise ValueError("Проверьте место вставки")
+        raise ValueError(tr("Проверьте место вставки"))
     if "clearedHandlers" in spec and not isinstance(spec["clearedHandlers"], list):
-        raise ValueError("Скопируйте элементы заново.")
+        raise ValueError(tr("Скопируйте элементы заново."))
     source = clipboard_data.unpack("form", spec["paste"])
     items = _unpack(source, raw)
     root = xml(raw)
@@ -402,7 +443,7 @@ def paste(dump, rel, raw, spec, available, pictures):
     parent = form_controls.find(controls, spec["parent"]) if spec.get("parent") else root
     invalid = [_name(n) for n in items if _kind(n) not in form_controls.KINDS.get(parent.tag, ())]
     if invalid:
-        raise ValueError("В это место нельзя вставить " + ", ".join(invalid))
+        raise ValueError(tr("В это место нельзя вставить {join}", {'join': (", ".join(invalid))}))
     base = root.find("BaseForm")
     if base is not None:
         controls.extend(form_rename.controls(base))

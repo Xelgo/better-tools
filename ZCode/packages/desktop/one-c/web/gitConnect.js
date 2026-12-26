@@ -26,8 +26,8 @@ window.createGitConnection = ({ modal, field, select, val, post, nodes, busy, co
         bar.value = info.finishing ? info.files / info.total :
           info.size ? info.copied / info.size : info.files / info.total;
       }
-      $("gitCopyInfo").textContent = (stopping && !info.finishing ? "Остановка…" : info.phase) +
-        (info.total && !deleting ? " · " + info.files + " из " + info.total + " файлов" : "");
+      $("gitCopyInfo").textContent = (stopping && !info.finishing ? tr("Остановка…") : info.phase) +
+        (info.total && !deleting ? tr(" · {files} из {total} файлов", { files: (info.files) + "", total: (info.total) + "" }) : "");
     } catch {
       // The original POST carries the definitive result even if a progress poll fails.
     } finally {
@@ -36,17 +36,17 @@ window.createGitConnection = ({ modal, field, select, val, post, nodes, busy, co
   }
   async function submit() {
     const changed = tabs.find(t => t.n.workspaceId === p.id && (t.dirty || t.saving));
-    if (changed) throw Error('Сохраните изменения на вкладке "' + ownerTab(changed).title + '".');
-    if (busy()) throw Error("Дождитесь завершения операций 1С.");
+    if (changed) throw Error(tr("Сохраните изменения на вкладке \"{title}\".", { title: (ownerTab(changed).title) + "" }));
+    if (busy()) throw Error(tr("Дождитесь завершения операций 1С."));
     const root = val("GitRoot"), sub = val("GitFolder");
-    if (!root || !sub) throw Error("Укажите корень репозитория и папку проекта.");
-    if (!$("gitMoveConfirmed").checked) throw Error("Подтвердите перенос всей папки.");
+    if (!root || !sub) throw Error(tr("Укажите корень репозитория и папку проекта."));
+    if (!$("gitMoveConfirmed").checked) throw Error(tr("Подтвердите перенос всей папки."));
     copying = true;
     stopping = false;
     $("gitTransfer").hidden = false;
-    $("gitCopyInfo").textContent = "Проверка путей…";
+    $("gitCopyInfo").textContent = tr("Проверка путей…");
     $("gitCopyBar").removeAttribute("value");
-    $("wsApply").textContent = "Перенос…";
+    $("wsApply").textContent = tr("Перенос…");
     try {
       const mode = selection === "new" ? "new" : "existing";
       const result = request("connect", {
@@ -57,26 +57,26 @@ window.createGitConnection = ({ modal, field, select, val, post, nodes, busy, co
       copying = false;
       await connected(next, p.id);
       if (next.moveWarning)
-        await ask(next.moveWarning, { title: "Репозиторий подключён", yes: "Понятно", no: "" });
+        await ask(next.moveWarning, { title: tr("Репозиторий подключён"), yes: tr("Понятно"), no: "" });
     } finally {
       copying = false;
       $("gitTransfer").hidden = true;
-      $("wsApply").textContent = "Перенести и подключить";
+      $("wsApply").textContent = tr("Перенести и подключить");
     }
   }
   function create() {
     subfolder = val("GitFolder");
     modal(
-      "Создать локальный репозиторий Git",
-      field("Рабочее дерево", "NewGitRoot", newRoot, "folder", "Полный путь к новой или пустой папке") +
-        field("Адрес origin", "NewGitOrigin", origin, "", "Необязательно · HTTPS или SSH") +
-        "<p>При переносе IDE создаст ветку main, .gitignore и .gitattributes для исходников 1С.</p>" +
-        "<p>Если удалённый репозиторий уже создан, укажите его адрес без пароля и токена. " +
-        "Отправить изменения можно будет после первого коммита.</p>",
-      "Продолжить",
+      tr("Создать локальный репозиторий Git"),
+      field(tr("Рабочее дерево"), "NewGitRoot", newRoot, "folder", tr("Полный путь к новой или пустой папке")) +
+        field(tr("Адрес origin"), "NewGitOrigin", origin, "", tr("Необязательно · HTTPS или SSH")) +
+        `<p>${esc(tr("При переносе IDE создаст ветку main, .gitignore и .gitattributes для исходников 1С."))}</p>` +
+        `<p>${esc(tr("Если удалённый репозиторий уже создан, укажите его адрес без пароля и токена."))} ` +
+        `${esc(tr("Отправить изменения можно будет после первого коммита."))}</p>`,
+      tr("Продолжить"),
       () => {
         const path = val("NewGitRoot");
-        if (!path) throw Error("Укажите папку нового репозитория.");
+        if (!path) throw Error(tr("Укажите папку нового репозитория."));
         newRoot = path;
         origin = val("NewGitOrigin");
         selection = "new";
@@ -106,7 +106,7 @@ window.createGitConnection = ({ modal, field, select, val, post, nodes, busy, co
     input.readOnly = !other;
     input.nextElementSibling.hidden = !other;
     input.value = other ? otherRoot : selection === "new" ? newRoot : selection;
-    input.placeholder = other ? "Выберите корень рабочего дерева Git" : "Репозиторий не выбран";
+    input.placeholder = other ? tr("Выберите корень рабочего дерева Git") : tr("Репозиторий не выбран");
     $("wsGitRepository").title = $("wsGitRepository").selectedOptions[0].text;
     preview();
     if (other) input.focus();
@@ -114,25 +114,25 @@ window.createGitConnection = ({ modal, field, select, val, post, nodes, busy, co
 
   function show() {
     const choices = [
-      ["", roots.length ? "Выберите репозиторий" : "Нет подключённых репозиториев"],
+      ["", roots.length ? tr("Выберите репозиторий") : tr("Нет подключённых репозиториев")],
       ...roots.map((root) => [root, basename(root) + " — " + join(root, ".git")]),
-      ...(newRoot ? [["new", "Новый · " + basename(newRoot)]] : []),
-      ["other", "Выбрать другой репозиторий на диске…"],
+      ...(newRoot ? [["new", tr("Новый · {value}", { value: (basename(newRoot)) + "" })]] : []),
+      ["other", tr("Выбрать другой репозиторий на диске…")],
     ];
     modal(
-      "Настроить репозиторий Git",
-      "<p>Выберите репозиторий проекта из рабочей области или создайте новый.</p>" +
-        '<div class="gitRepoRow">' + select("Репозиторий", "GitRepository", choices, selection) +
-        '<button id="gitNewRepo" type="button">Создать…</button></div>' +
-        field("Рабочее дерево", "GitRoot", "", "folder") +
-        field("Адрес origin", "GitOrigin", origin, "", "Необязательно · HTTPS или SSH") +
-        field("Путь внутри репозитория", "GitFolder", subfolder) +
-        '<table class="gitLocations"><thead><tr><th>Проект</th><th>Текущее расположение</th><th>Целевое расположение</th></tr></thead>' +
+      tr("Настроить репозиторий Git"),
+      `<p>${esc(tr("Выберите репозиторий проекта из рабочей области или создайте новый."))}</p>` +
+        '<div class="gitRepoRow">' + select(tr("Репозиторий"), "GitRepository", choices, selection) +
+        `<button id="gitNewRepo" type="button">${esc(tr("Создать…"))}</button></div>` +
+        field(tr("Рабочее дерево"), "GitRoot", "", "folder") +
+        field(tr("Адрес origin"), "GitOrigin", origin, "", tr("Необязательно · HTTPS или SSH")) +
+        field(tr("Путь внутри репозитория"), "GitFolder", subfolder) +
+        `<table class="gitLocations"><thead><tr><th>${esc(tr("Проект"))}</th><th>${esc(tr("Текущее расположение"))}</th><th>${esc(tr("Целевое расположение"))}</th></tr></thead>` +
         '<tbody><tr><td>' + esc(p.label) + '</td><td id="gitMoveFrom">' + esc(source) +
         '</td><td id="gitMoveTo"></td></tr></tbody></table>' +
-        '<label class="wsCheck"><input type="checkbox" id="gitMoveConfirmed">Перенести всю папку со всеми файлами и удалить старую после проверки копии</label>' +
+        `<label class="wsCheck"><input type="checkbox" id="gitMoveConfirmed">${esc(tr("Перенести всю папку со всеми файлами и удалить старую после проверки копии"))}</label>` +
         '<div id="gitTransfer" hidden><progress id="gitCopyBar" max="1"></progress><div role="status" id="gitCopyInfo"></div></div>',
-      "Перенести и подключить", submit, null, () => {
+      tr("Перенести и подключить"), submit, null, () => {
         stopping = true;
         $("wsCancel").disabled = true;
         request("cancelConnect").catch(() => {});

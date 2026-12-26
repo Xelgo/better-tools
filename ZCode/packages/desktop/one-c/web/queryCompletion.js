@@ -189,16 +189,16 @@ window.queryCompletion = (() => {
       for (const t of catalog)
         if (t.node || kind === "source") roots.set(t.name.split(".")[0], t.node?.kind || "Temporary");
       groups.push({
-        title: "Метаданные",
+        title: tr("Метаданные"),
         items: Array.from(roots, ([label, metadataKind]) => ({ label, metadataKind })),
       });
       if (type) groups.push({
-        title: "Типы",
+        title: tr("Типы"),
         items: Object.entries({ string: "Строка", decimal: "Число", dateTime: "Дата", boolean: "Булево" })
           .map(([metadataKind, label]) => ({ label, metadataKind })),
       });
       if (prefix) groups.push({
-        title: "Таблицы",
+        title: tr("Таблицы"),
         items: catalog
           .filter(t => t.node && normalized(t.node.label).startsWith(prefix))
           .map(t => ({ label: t.name, metadataKind: t.node.kind })),
@@ -211,7 +211,7 @@ window.queryCompletion = (() => {
       groups.push(periods);
     } else {
       if (full && !before.trim()) groups.push(clauses);
-      if (options.outputs) groups.push(words("Поля результата", options.outputs));
+      if (options.outputs) groups.push(words(tr("Поля результата"), options.outputs));
       const items = await Promise.allSettled(
         tables.map(async (t) => ({
           title: t.alias,
@@ -231,7 +231,7 @@ window.queryCompletion = (() => {
     if (!path && state.parameters.size)
       groups.push(
         words(
-          "Параметры",
+          tr("Параметры", {}, "parameters"),
           [...state.parameters].filter((p) => !same(p, prefix)),
         ),
       );

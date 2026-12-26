@@ -109,7 +109,7 @@ window.serverCalls = (() => {
   }
 
   async function post(route, body) {
-    const response = await fetch("/api/" + route, {
+    const response = await apiFetch(route, {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-1C-Editor": "1" },
       body: JSON.stringify(body),

@@ -1,16 +1,16 @@
 // The place of a breakpoint in one line: the path in the metadata tree, the line and the method.
 window.createDebugPlaces = (tracker) => {
   const types = {
-    ObjectModule: "Модуль объекта",
-    ManagerModule: "Модуль менеджера",
-    RecordSetModule: "Модуль набора записей",
-    ValueManagerModule: "Модуль менеджера значения",
-    CommandModule: "Модуль команды",
-    "Form/Module": "Модуль формы",
-    SessionModule: "Модуль сеанса",
-    ManagedApplicationModule: "Модуль управляемого приложения",
-    OrdinaryApplicationModule: "Модуль обычного приложения",
-    ExternalConnectionModule: "Модуль внешнего соединения",
+    ObjectModule: tr("Модуль объекта"),
+    ManagerModule: tr("Модуль менеджера"),
+    RecordSetModule: tr("Модуль набора записей"),
+    ValueManagerModule: tr("Модуль менеджера значения"),
+    CommandModule: tr("Модуль команды"),
+    "Form/Module": tr("Модуль формы"),
+    SessionModule: tr("Модуль сеанса"),
+    ManagedApplicationModule: tr("Модуль управляемого приложения"),
+    OrdinaryApplicationModule: tr("Модуль обычного приложения"),
+    ExternalConnectionModule: tr("Модуль внешнего соединения"),
   };
 
   function place(path) {
@@ -31,17 +31,17 @@ window.createDebugPlaces = (tracker) => {
   }
 
   function row(p, i) {
-    const known = tracker.available(p), path = place(p.path), line = `[строка ${p.line}]`;
-    const method = !known ? "Исходник недоступен" : p.lost ? "" : tracker.method(p) || "Код модуля";
+    const known = tracker.available(p), path = place(p.path), line = tr("[строка {line}]", { line: `${p.line}` });
+    const method = !known ? tr("Исходник недоступен") : p.lost ? "" : tracker.method(p) || tr("Код модуля");
     const project = projects.nodes.length > 1 && projects.forPath(p.path)?.project.label;
     const title = [project, path + " " + line, method].filter(Boolean).join(" · ");
     const text = `<span class="dbgModule">${esc(path)}</span><span class="dbgWhere"> ${line}${method && " · " + esc(method)}</span>`;
-    return `<tr data-point="${p.line}"><td><input type="checkbox" data-enable="${i}" aria-label="Включена"${p.enabled ? " checked" : ""}></td>
-      <td><div class="dbgPlace"><i class="dbgDot ${p.condition ? "blue" : ""} ${p.lost ? "dbgOff" : ""}"${p.lost ? ' title="Этого кода в модуле сейчас нет"' : ""}></i>${known
+    return `<tr data-point="${p.line}"><td><input type="checkbox" data-enable="${i}" aria-label="${esc(tr("Включена"))}"${p.enabled ? " checked" : ""}></td>
+      <td><div class="dbgPlace"><i class="dbgDot ${p.condition ? "blue" : ""} ${p.lost ? "dbgOff" : ""}"${p.lost ? ` title="${esc(tr("Этого кода в модуле сейчас нет"))}"` : ""}></i>${known
         ? `<button class="dbgLink" data-go="${i}" title="${esc(title)}">${text}</button>`
         : `<span class="dbgLink dbgMissing" title="${esc(title)}">${text}</span>`}</div></td>
-      <td><input data-condition="${i}" aria-label="Условие срабатывания" value="${esc(p.condition.replace(/\r?\n/g, " "))}" placeholder="Без условия"></td>
-      <td><button data-remove="${i}" title="Удалить" aria-label="Удалить">×</button></td></tr>`;
+      <td><input data-condition="${i}" aria-label="${esc(tr("Условие срабатывания"))}" value="${esc(p.condition.replace(/\r?\n/g, " "))}" placeholder="${esc(tr("Без условия"))}"></td>
+      <td><button data-remove="${i}" title="${esc(tr("Удалить", {}, "remove"))}" aria-label="${esc(tr("Удалить", {}, "remove"))}">×</button></td></tr>`;
   }
 
   return { row, place };

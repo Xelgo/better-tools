@@ -3,6 +3,7 @@
 Element positions are local to the supplied revision. Never serialize the
 whole ElementTree: prefix bindings in the export also occur in text values.
 """
+from language import current, dictionary, tr
 import re
 from itertools import permutations
 import xml.etree.ElementTree as ET
@@ -531,10 +532,10 @@ def _picture_ref(field, item=None):
 def _project(raw, changes=(), *, explicit=False):
     # Element indices are shared with Expat's start/end events during patching.
     if b"<!DOCTYPE" in raw or b"\x00" in raw:
-        raise ValueError("Поддерживается XML в UTF-8 без DTD")
+        raise ValueError(tr("Поддерживается XML в UTF-8 без DTD"))
     root = xml(raw)
     if root.tag not in ("MetaDataObject", "Form"):
-        raise ValueError("Файл не является объектом метаданных или управляемой формой")
+        raise ValueError(tr("Файл не является объектом метаданных или управляемой формой"))
     ids = {root: "0"}
     for el in root.iter():
         ids.update((child, f"{ids[el]}.{i}") for i, child in enumerate(el))
@@ -797,6 +798,20 @@ def _project(raw, changes=(), *, explicit=False):
                     continue
             items = field.findall("item")
             if items and items[0].find("lang") is not None:
+                command_tooltip = mapping and mapping.localized and el.tag == "Command" and key == "ToolTip" and form
+                if command_tooltip:
+                    languages = [item.findtext("lang", "") for item in items]
+                    # В подсказке команды можно менять каждый простой перевод отдельно.
+                    if (len(el.findall(key)) != 1 or field.attrib or len(field) != len(items) or
+                            "" in languages or len(set(languages)) != len(items) or any(
+                                item.attrib or [part.tag for part in item] != ["lang", "content"] or
+                                any(part.attrib or len(part) for part in item) for item in items)):
+                        add(field, key, "", "readonly")
+                        continue
+                    if "ru" not in languages:
+                        add(field, key, "", "multiline", suffix="@ru", insert_locale="item", mapping=mapping)
+                        if fields[-1]["id"] in changes:
+                            sparse[fields[-1]["id"]] = ("item", mapping, {"item": mapping}, field, None)
                 for item in sorted(items, key=lambda x: x.findtext("lang") != "ru"):
                     content = item.find("content")
                     if content is None or len(content):
@@ -811,8 +826,9 @@ def _project(raw, changes=(), *, explicit=False):
                               not item.attrib and not content.attrib and not item.find("lang").attrib
                               and (not field.attrib or field.attrib == {"formatted": "false"}))
                     localized = mapping.localized if mapping else key in _LOCALIZED
+                    reset = ids[field] if simple else ids[item] if command_tooltip else None
                     add(content, key, content.text or "", "multiline" if localized else "readonly", label,
-                        mapping=mapping if simple else None, reset=ids[field] if simple else None)
+                        mapping=mapping if reset else None, reset=reset)
                     if lang != "ru":
                         fields[-1]["language"] = lang
                 continue
@@ -984,13 +1000,117 @@ def _project(raw, changes=(), *, explicit=False):
     elif len(root) == 1:
         visit(root[0], None, "Объект")
     else:
-        raise ValueError("Ожидался один объект метаданных")
+        raise ValueError(tr("Ожидался один объект метаданных"))
     return nodes, editable, sparse
 
 
 def inspect_xml(raw: bytes, *, explicit=False) -> dict:
     nodes, _, _ = _project(raw, explicit=explicit)
     return {"nodes": nodes}
+
+
+_CHOICE_MEANINGS = {
+    ("Enter", "Вход"): "edit", ("EnterOnInput", "Вход при вводе"): "edit",
+    ("PostalCode", "Индекс"): "postal", ("Row", "Строка"): "row", ("Send", "Отправить"): "send",
+    ("None", "Нет"): "none", ("Group", "Группа"): "form",
+}
+
+
+def _choice(key, label):
+    return tr(label, meaning=_CHOICE_MEANINGS.get((key, label)))
+
+
+def translate_properties(nodes):
+    """Only the outgoing document. Checks, copying and sparse XML edits use the original projection."""
+    if current.get() != "en":
+        return
+    lookup = dictionary("").get
+    form = bool(nodes and nodes[0]["kind"] == "Form")
+    references = configuration.STORAGES.keys() | configuration.FORMS.keys() | {
+        "DefaultLanguage", "DefaultStyle", "DefaultReportAppearanceTemplate",
+    }
+    # Form fields share cached schemas. Reuse each translated choice list within this response only.
+    choices = {}
+    for node in nodes:
+        standard = node["kind"] == "StandardAttribute" and node.get("sourceName") in _STANDARD_NAMES
+        if standard:
+            node["name"] = lookup(node["name"], node["name"])
+        for prop in node["props"]:
+            label = prop["label"]
+            if label == "Вид" and prop["key"] == "View":
+                prop["label"] = tr("Вид", {}, "view")
+            elif label == "Группа":
+                prop["label"] = tr("Группа", {}, "form")
+            elif "language" in prop:
+                title, _, suffix = label.rpartition(" (")
+                prop["label"] = lookup(title, title) + " (" + suffix
+            else:
+                prop["label"] = lookup(label, label)
+            # A large form has many thousands of simple fields. Only its enums need another lookup.
+            if form and "display" not in prop:
+                if "choices" in prop:
+                    source = prop["choices"]
+                    ident = id(source)
+                    if ident not in choices:
+                        choices[ident] = {k: _choice(k, v) for k, v in source.items()}
+                    prop["choices"] = choices[ident]
+                continue
+            key = prop["key"]
+            # Group names identify sections in the page. In particular "Тип данных" controls editing.
+            if "placeholder" in prop:
+                prop["placeholder"] = tr(prop["placeholder"])
+            if standard and key == "Name":
+                prop["display"] = node["name"]
+            elif standard and node.get("implicit") and key == "Default":
+                prop["label"] = tr("Изменение", {}, "editing")
+                prop["display"] = tr(prop["value"])
+            elif "display" in prop and key not in references:
+                value = prop["display"]
+                if key == "ScriptVariant" and prop["value"] == "Russian":
+                    prop["display"] = tr("Русский", {}, "script")
+                elif key == "InputByString":
+                    prop["display"] = ", ".join(tr(_STANDARD_NAMES[n]) if n in _STANDARD_NAMES else n
+                                                for n in (i["name"].split(".")[-1] for i in prop["items"]))
+                else:
+                    prop["display"] = _choice(prop["value"], value) if "choices" in prop else lookup(value, value)
+            if "choices" not in prop:
+                continue
+            source = prop["choices"]
+            if key in references:
+                # Nonempty entries are actual names from the configuration.
+                prop["choices"] = {**source, "": tr(source[""])} if "" in source else source
+            elif key == "ScriptVariant":
+                prop["choices"] = {k: tr("Русский", {}, "script") if k == "Russian" else tr(v)
+                                   for k, v in source.items()}
+            elif key == "InputByString":
+                prop["choices"] = {k: ", ".join(map(tr, v.split(", "))) for k, v in source.items()}
+            else:
+                prop["choices"] = {k: _choice(k, v) for k, v in source.items()}
+
+
+def configuration_changes(raw, values):
+    """Resolve the MCP allowlist to the field IDs used by the IDE save."""
+    if (not isinstance(values, dict) or not values or values.keys() - {"Name", "Synonym", "DefaultLanguage"}
+            or not all(isinstance(value, str) for value in values.values())):
+        raise ValueError("Укажите Name, Synonym или DefaultLanguage строковыми значениями")
+    root = inspect_xml(raw)["nodes"][0]
+    if root["kind"] != "Configuration":
+        raise ValueError("Требуется корень конфигурации")
+    if "DefaultLanguage" in values:
+        language = values["DefaultLanguage"]
+        languages = xml(raw)[0].findall("ChildObjects/Language")
+        # Свойство IDE может показывать прежнее значение отсутствующего языка.
+        if not any(item.text and language == "Language." + item.text for item in languages):
+            raise ValueError("Укажите существующий язык конфигурации в формате Language.Имя")
+    changes = {}
+    for key, value in values.items():
+        fields = [p for p in root["props"] if p["key"] == key and "language" not in p]
+        if len(fields) != 1:
+            if key == "Synonym" and not fields and any(p["key"] == key for p in root["props"]):
+                raise ValueError("У свойства Synonym нет русского перевода")
+            raise ValueError(f"Свойство {key} недоступно для однозначного изменения")
+        changes[fields[0]["id"]] = value
+    return changes
 
 
 def _spans(raw, wanted, whole=False):
@@ -1014,7 +1134,7 @@ def _spans(raw, wanted, whole=False):
         # A quoted attribute may contain '>'.
         opening = re.compile(rb"""<(?:"[^"]*"|'[^']*'|[^"'>])*>""").match(raw, pos, stop)
         if not opening:
-            raise ValueError("Не найдено начало элемента XML")
+            raise ValueError(tr("Не найдено начало элемента XML"))
         empty = raw[opening.end()-2:opening.end()] == b"/>"
         if whole:
             spans[path] = (pos, stop if empty else raw.index(b">", stop) + 1)
@@ -1023,7 +1143,7 @@ def _spans(raw, wanted, whole=False):
         else:
             # Reject mixed content rather than dropping comments or CDATA.
             if b"<" in raw[opening.end():stop]:
-                raise ValueError("Сложное содержимое свойства доступно только для просмотра")
+                raise ValueError(tr("Сложное содержимое свойства доступно только для просмотра"))
             spans[path] = (opening.end(), stop, b"", b"")
 
     parser.StartElementHandler = start
@@ -1047,13 +1167,13 @@ def _validate_types(nodes, changes):
                 if ref and isinstance(value, str):
                     for item in value.splitlines():
                         if item.strip() and not re.fullmatch(ref + r"\.[^\W\d]\w{0,79}", item.strip()):
-                            raise ValueError(f"Укажите ссылки в формате {ref}.Имя")
+                            raise ValueError(tr("Укажите ссылки в формате {ref}.Имя", {'ref': format(ref)}))
             if prop["kind"] == "choice" and (not isinstance(value, str) or value not in prop["choices"]):
-                raise ValueError(f"Недопустимое значение свойства «{prop['label']}»")
+                raise ValueError(tr("Недопустимое значение свойства «{value}»", {'value': tr(prop['label'])}))
             if prop["kind"] == "number" and value != prop.get("default") and (
                     not isinstance(value, str) or not re.fullmatch(r"0|[1-9][0-9]{0,9}", value)
                     or int(value) > prop.get("max", 9999)):
-                raise ValueError(f"«{prop['label']}» — укажите целое число от 0 до {prop.get('max', 9999)}")
+                raise ValueError(tr("«{value}» — укажите целое число от 0 до {get}", {'value': tr(prop['label']), 'get': format(prop.get('max', 9999))}))
         fields = [p for p in node["props"] if p["group"] == "Тип данных"]
         if not any(p["id"] in changes for p in fields):
             continue
@@ -1062,17 +1182,17 @@ def _validate_types(nodes, changes):
             if prop["kind"] == "number" and prop["id"] in changes:
                 value = changes[prop["id"]]
                 if not isinstance(value, str) or not re.fullmatch(r"0|[1-9][0-9]{0,3}", value):
-                    raise ValueError(f"«{prop['label']}» — укажите целое неотрицательное число")
+                    raise ValueError(tr("«{value}» — укажите целое неотрицательное число", {'value': tr(prop['label'])}))
         if "Length" in values:
             lower = 1 if values.get("AllowedLength") == "Fixed" else 0
             if not lower <= int(values["Length"]) <= 1024:
-                raise ValueError(f"Длина строки должна быть от {lower} до 1024")
+                raise ValueError(tr("Длина строки должна быть от {lower} до 1024", {'lower': format(lower)}))
         if "Digits" in values:
             digits = int(values["Digits"])
             if not 1 <= digits <= 38:
-                raise ValueError("Длина числа должна быть от 1 до 38")
+                raise ValueError(tr("Длина числа должна быть от 1 до 38"))
             if int(values.get("FractionDigits", "0")) > digits:
-                raise ValueError("Точность не может превышать длину числа")
+                raise ValueError(tr("Точность не может превышать длину числа"))
 
 
 def _input_lengths(node, changes):
@@ -1087,7 +1207,7 @@ def _input_lengths(node, changes):
             remaining = [s for s in refs if s.rsplit(".", 1)[-1] not in disabled]
             if len(remaining) != len(refs):
                 if key in changes:
-                    raise ValueError("Ввод по строке ссылается на реквизит с нулевой длиной")
+                    raise ValueError(tr("Ввод по строке ссылается на реквизит с нулевой длиной"))
                 return {**changes, key: "\n".join(remaining)}
     return changes
 
@@ -1102,7 +1222,7 @@ def _apply_values(raw, editable, changes, sparse):
     wanted, added, collections, removed = {}, {}, {}, set()
     for key, value in changes.items():
         if key not in editable or not isinstance(value, str):
-            raise ValueError("Свойство недоступно для изменения")
+            raise ValueError(tr("Свойство недоступно для изменения"))
         path, kind, before, insert_locale = editable[key]
         if value == before:
             continue
@@ -1113,9 +1233,9 @@ def _apply_values(raw, editable, changes, sparse):
                     removed.add(reset)
                 continue
         if kind == "bool" and value not in ("true", "false"):
-            raise ValueError("Ожидается логическое значение")
+            raise ValueError(tr("Ожидается логическое значение"))
         if len(value) > 65535:
-            raise ValueError("Превышен размер текстового свойства")
+            raise ValueError(tr("Превышен размер текстового свойства"))
         text = escape(value.replace("\r\n", "\n").replace("\r", "\n"))
         if b"\r\n" in raw:
             text = text.replace("\n", "\r\n")
@@ -1124,7 +1244,7 @@ def _apply_values(raw, editable, changes, sparse):
                 collections[path] = b"<Picture/>"
                 continue
             if not re.fullmatch(r"(?:CommonPicture|StdPicture)\.[^\W\d]\w{0,79}", value):
-                raise ValueError("Выберите общую или стандартную картинку")
+                raise ValueError(tr("Выберите общую или стандартную картинку"))
             owner = path + ".0" if key in sparse else path
             ns = "" if b"xmlns:xr=" in raw else ' xmlns:xr="http://v8.1c.ru/8.3/xcf/readable"'
             # Конфигуратор 8.5.1 при выборе картинки пишет true.
@@ -1150,7 +1270,7 @@ def _apply_values(raw, editable, changes, sparse):
             if len(set(items)) != len(items) or any(
                     item not in known and not re.fullmatch(re.escape(insert_locale) + r"(?:\.\w+)*", item)
                     for item in items):
-                raise ValueError("Укажите уникальные пути к данным реквизита формы")
+                raise ValueError(tr("Укажите уникальные пути к данным реквизита формы"))
             owner = path + ".0" if key in sparse else path
             content = _children_xml(raw, owner, [f"<Field>{escape(item)}</Field>" for item in items])
             fragment = f"<Save>{content}</Save>".encode()
@@ -1164,13 +1284,25 @@ def _apply_values(raw, editable, changes, sparse):
         if kind == "Source":
             items = [s.strip() for s in value.splitlines() if s.strip()]
             original = {ref: f"{path}.{i}" for i, ref in enumerate(before.splitlines())}
-            if len(set(items)) != len(items) or any(s not in original and not source_tag(s) for s in items):
-                raise ValueError("Укажите уникальные типы источников подписки")
+            tags, seen = {}, set()
+            # 缺少配置前缀是格式错误，应提示可直接使用的值。
+            for item in items:
+                if item not in original:
+                    tag = source_tag(item)
+                    if not tag:
+                        prefixed = f"cfg:{item}"
+                        if source_tag(prefixed):
+                            raise ValueError(tr("Для нового источника подписки в Source обязателен префикс cfg:, например «{prefixed}».", {"prefixed": prefixed}))
+                        raise ValueError(tr("Некорректное значение Source «{item}». Используйте формат cfg:Тип или cfg:Тип.ИмяОбъекта.", {"item": item}))
+                    tags[item] = tag
+                if item in seen:
+                    raise ValueError(tr("Повторяется тип источника подписки в Source «{item}». Укажите каждый тип один раз.", {"item": item}))
+                seen.add(item)
             retained = {original[s]: s for s in items if s in original}
             # 未知的来源可能来自其他平台版本，保留用户没有移除的原始 XML 元素。
             saved = {retained[key]: raw[start:stop].decode("utf8")
                      for key, (start, stop) in _spans(raw, retained, whole=True).items()} if retained else {}
-            content = _children_xml(raw, path, [saved[s] if s in saved else f"<v8:{source_tag(s)}>{s}</v8:{source_tag(s)}>"
+            content = _children_xml(raw, path, [saved[s] if s in saved else f"<v8:{tags[s]}>{s}</v8:{tags[s]}>"
                                                 for s in items])
             collections[path] = f"<Source>{content}</Source>".encode() if items else b"<Source/>"
             continue
@@ -1184,7 +1316,7 @@ def _apply_values(raw, editable, changes, sparse):
             items=[line.strip() for line in value.splitlines() if line.strip()]
             pattern=r"\w+(?:\.\w+)+"
             if len(set(items))!=len(items) or any(not re.fullmatch(pattern,s) for s in items):
-                raise ValueError("Укажите по одной уникальной ссылке метаданных в строке")
+                raise ValueError(tr("Укажите по одной уникальной ссылке метаданных в строке"))
             tag="xr:"+kind
             attr=' xsi:type="xr:MDObjectRef"' if kind=="Item" else ''
             content = _children_xml(raw, path, [f"<{tag}{attr}>{item}</{tag}>" for item in items])
@@ -1194,11 +1326,14 @@ def _apply_values(raw, editable, changes, sparse):
         if insert_locale:
             ns = "" if f'xmlns:v8="{_CORE}"'.encode() in raw else f' xmlns:v8="{_CORE}"'
             parts = _children_xml(raw, path + ".0", ["<v8:lang>ru</v8:lang>", f"<v8:content>{text}</v8:content>"])
-            text = _children_xml(raw, path, [f"<v8:item{ns}>{parts}</v8:item>"])
+            item = f"<v8:item{ns}>{parts}</v8:item>"
+            text = item if insert_locale == "item" else _children_xml(raw, path, [item])
         if key in sparse and reset is None:
             _, _, values = added.setdefault(path, (schema, element, {}))
             if tag == "XDTOPackages":
                 values[tag] = web_service.encode_packages(raw, None, "", value, _spans)
+            elif insert_locale == "item":
+                values[tag] = text.encode("utf-8")
             else:
                 values[tag] = spec.render(tag, text).encode("utf-8")
         else:
@@ -1211,7 +1346,7 @@ def _apply_values(raw, editable, changes, sparse):
         return raw, added, removed
     spans = _spans(raw, wanted)
     if spans.keys() != wanted.keys():
-        raise ValueError("Не найден фрагмент для записи")
+        raise ValueError(tr("Не найден фрагмент для записи"))
     result = bytearray()
     previous = 0
     for path, (start, end, prefix, suffix) in spans.items():
@@ -1265,7 +1400,7 @@ def _patch_sparse(raw, added, removed, orders):
         left, right = before.get(key, []), after.get(key, [])
         if key in deletes:
             if b"<!" in raw[start:end] or b"<?" in raw[start:end]:
-                raise ValueError("Свойство содержит дополнительную XML-разметку")
+                raise ValueError(tr("Свойство содержит дополнительную XML-разметку"))
             edits.append((start-len(gap), end, b"".join(gap + v for v in left + right)))
         else:
             if left:
@@ -1276,7 +1411,7 @@ def _patch_sparse(raw, added, removed, orders):
     for key, (start, end, prefix, suffix) in leaves.items():
         edits.append((start, end, prefix + b"".join(empty[key]) + suffix))
     if spans.keys() != anchors or leaves.keys() != empty.keys():
-        raise ValueError("Не найден элемент формы для изменения свойства")
+        raise ValueError(tr("Не найден элемент формы для изменения свойства"))
     result = bytearray(raw)
     for start, end, fragment in sorted(edits, reverse=True):
         result[start:end] = fragment
@@ -1286,11 +1421,11 @@ def _patch_sparse(raw, added, removed, orders):
 def _apply_order(raw, nodes, orders):
     groups = {node["id"]: node["orderGroup"] for node in nodes if "orderGroup" in node}
     if not all(isinstance(slot, str) for slot in orders.values()) or set(orders) != set(orders.values()):
-        raise ValueError("Перестановка не должна удалять или дублировать узлы")
+        raise ValueError(tr("Перестановка не должна удалять или дублировать узлы"))
     moves = {}
     for source, dest in orders.items():
         if source not in groups or groups[source] != groups.get(dest):
-            raise ValueError("Нельзя переносить узел в другую группу")
+            raise ValueError(tr("Нельзя переносить узел в другую группу"))
         if source != dest:
             moves.setdefault(groups[source], {})[source] = dest
     spans = _spans(raw, orders, whole=True)
@@ -1360,13 +1495,13 @@ def _release_items(raw, names):
 
 def patch_xml(raw: bytes, changes: dict[str, str], orders: dict[str, str] | None = None, remove_items=()) -> bytes:
     if not isinstance(changes, dict) or (orders is not None and not isinstance(orders, dict)):
-        raise ValueError("Некорректный набор изменений")
+        raise ValueError(tr("Некорректный набор изменений"))
     nodes, editable, sparse = _project(raw, changes)
     if remove_items:
         # Remove only visual controls. Auxiliary nodes such as ContextMenu belong to their field.
         controls = {n["id"] for n in nodes if n.get("orderGroup") and n["group"] == "Элементы"}
         if nodes[0]["kind"] != "Form" or not set(remove_items) <= controls:
-            raise ValueError("Удалить можно только размещённые элементы формы")
+            raise ValueError(tr("Удалить можно только размещённые элементы формы"))
         prefixes = tuple(ref + "." for ref in remove_items)
         # A nested element leaves together with its container.
         remove_items = [ref for ref in remove_items if not ref.startswith(prefixes)]

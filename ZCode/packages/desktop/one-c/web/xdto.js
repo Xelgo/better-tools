@@ -1,11 +1,11 @@
 window.xdtoEditor = (() => {
   const host = $("xdto");
   const sections = {
-    import: "Директивы импорта", property: "Свойства", valueType: "Типы значений", objectType: "Типы объектов",
+    import: tr("Директивы импорта"), property: tr("Свойства"), valueType: tr("Типы значений"), objectType: tr("Типы объектов"),
   };
   const titles = {
-    package: "Пакет", import: "Директива импорта", property: "Свойство", valueType: "Тип значения",
-    objectType: "Тип объекта", enumeration: "Значение перечисления", pattern: "Шаблон",
+    package: tr("Пакет"), import: tr("Директива импорта"), property: tr("Свойство"), valueType: tr("Тип значения"),
+    objectType: tr("Тип объекта"), enumeration: tr("Значение перечисления"), pattern: tr("Шаблон"),
   };
   const keys = {
     package: "targetNamespace elementFormQualified attributeFormQualified",
@@ -16,21 +16,21 @@ window.xdtoEditor = (() => {
     enumeration: "value", pattern: "value",
   };
   const labels = {
-    name: "Имя", namespace: "Пространство имён", targetNamespace: "Пространство имён",
-    elementFormQualified: "Квалифицированные элементы", attributeFormQualified: "Квалифицированные атрибуты",
-    ref: "Ссылка", type: "Тип", lowerBound: "Минимальное количество", upperBound: "Максимальное количество",
-    nillable: "Возможно пустое", fixed: "Фиксированное", default: "По умолчанию", form: "Форма",
-    localName: "Локальное имя", qualified: "Квалифицированное", base: "Базовый тип", variety: "Вариант",
-    itemType: "Тип элемента", memberTypes: "Типы объединения", length: "Длина", minLength: "Минимальная длина",
-    maxLength: "Максимальная длина", whiteSpace: "Пробельные символы", minInclusive: "Минимум включительно",
-    minExclusive: "Минимум исключительно", maxInclusive: "Максимум включительно", maxExclusive: "Максимум исключительно",
-    totalDigits: "Общее количество цифр", fractionDigits: "Цифр дробной части", open: "Открытый",
-    abstract: "Абстрактный", mixed: "Смешанный", ordered: "Упорядоченный", sequenced: "Последовательный", value: "Значение",
+    name: tr("Имя"), namespace: tr("Пространство имён"), targetNamespace: tr("Пространство имён"),
+    elementFormQualified: tr("Квалифицированные элементы"), attributeFormQualified: tr("Квалифицированные атрибуты"),
+    ref: tr("Ссылка"), type: tr("Тип"), lowerBound: tr("Минимальное количество"), upperBound: tr("Максимальное количество"),
+    nillable: tr("Возможно пустое"), fixed: tr("Фиксированное"), default: tr("По умолчанию"), form: tr("Форма"),
+    localName: tr("Локальное имя"), qualified: tr("Квалифицированное"), base: tr("Базовый тип"), variety: tr("Вариант"),
+    itemType: tr("Тип элемента"), memberTypes: tr("Типы объединения"), length: tr("Длина"), minLength: tr("Минимальная длина"),
+    maxLength: tr("Максимальная длина"), whiteSpace: tr("Пробельные символы"), minInclusive: tr("Минимум включительно"),
+    minExclusive: tr("Минимум исключительно"), maxInclusive: tr("Максимум включительно"), maxExclusive: tr("Максимум исключительно"),
+    totalDigits: tr("Общее количество цифр"), fractionDigits: tr("Цифр дробной части"), open: tr("Открытый"),
+    abstract: tr("Абстрактный"), mixed: tr("Смешанный"), ordered: tr("Упорядоченный"), sequenced: tr("Последовательный"), value: tr("Значение"),
   };
   const options = {
-    form: {Element:"Элемент", Attribute:"Атрибут", Text:"Текст"},
-    variety: {Atomic:"Атомарный", List:"Список", Union:"Объединение"},
-    whiteSpace: {"":"По умолчанию", preserve:"Сохранить", replace:"Заменить", collapse:"Свернуть"},
+    form: {Element:tr("Элемент"), Attribute:tr("Атрибут"), Text:tr("Текст")},
+    variety: {Atomic:tr("Атомарный"), List:tr("Список"), Union:tr("Объединение")},
+    whiteSpace: {"":tr("По умолчанию"), preserve:tr("Сохранить"), replace:tr("Заменить"), collapse:tr("Свернуть")},
   };
   const flags = "elementFormQualified attributeFormQualified nillable fixed qualified open abstract mixed ordered sequenced".split(" ");
   const references = ["type", "base", "itemType", "ref"];
@@ -181,20 +181,20 @@ window.xdtoEditor = (() => {
     function line(id,kind,label,depth,expandable,group=false) {
       const folded = t.xFold.has(id) && !query;
       return '<div class="xdLine" style="--depth:'+depth+'">' +
-        (expandable ? '<button data-fold="'+id+'" aria-label="'+(folded?"Развернуть":"Свернуть")+'">'+icon(folded?"chevron-right":"chevron-down")+'</button>' : "<i></i>") +
+        (expandable ? '<button data-fold="'+id+'" aria-label="'+(folded?tr("Развернуть"):tr("Свернуть"))+'">'+icon(folded?"chevron-right":"chevron-down")+'</button>' : "<i></i>") +
         '<button class="xdNode '+(group?"category ":"")+(id===t.xSelection?"chosen ":"")+(bad.has(id)?"bad":"")+'" '+
         (group?'data-fold="'+id+'"':'data-id="'+id+'"')+' title="'+esc(label)+'">'+nodeIcon("xd-" + kind)+
         '<span>'+esc(label)+'</span></button></div>';
     }
     function branch(n,depth,all=false) {
-      const label = inline(t,n) ? "Определение типа · "+titles[n.kind] : title(n);
+      const label = inline(t,n) ? tr("Определение типа · {value}", { value: (titles[n.kind]) + "" }) : title(n);
       const hit = all || [label,...Object.values(n.values)].join(" ").toLowerCase().includes(query);
       const nested = query || !t.xFold.has(n.id) ? n.children.map(c=>branch(c,depth+1,hit)).join("") : "";
       if (!hit && !nested) return "";
       return line(n.id,n.kind,label,depth,!!n.children.length) + nested;
     }
     const root = current(t);
-    let html = line("0","package","Пакет ("+(root.values.targetNamespace || "…")+")",0,true);
+    let html = line("0","package",tr("Пакет ({value})", { value: (root.values.targetNamespace || "…") + "" }),0,true);
     if (query || !t.xFold.has("0")) for (const [kind,label] of Object.entries(sections)) {
       const id = "s"+kind, list = childrenOf(root,kind);
       const rows = !query && t.xFold.has(id) ? "" : list.map(n=>branch(n,2)).join("");
@@ -221,7 +221,7 @@ window.xdtoEditor = (() => {
   }
   function properties(t) {
     const box = $("xdtoProps"), n = node(t), a = n.values;
-    box.innerHTML = '<div class="xdHeading">'+nodeIcon("xd-" + n.kind)+'<b>'+titles[n.kind]+'</b></div>';
+    box.innerHTML = '<div class="xdHeading">'+nodeIcon("xd-" + n.kind)+'<b>'+esc(titles[n.kind])+'</b></div>';
     function list(id,items) {
       const data = document.createElement("datalist");
       data.id = id;
@@ -236,18 +236,18 @@ window.xdtoEditor = (() => {
       if (key === "ref" && parent(t,n)?.kind === "package") continue;
       const label = document.createElement("label");
       label.innerHTML = "<span>"+labels[key]+"</span>";
-      const opts = options[key] || (flags.includes(key) && {"":"Авто",true:"Истина",false:"Ложь"});
+      const opts = options[key] || (flags.includes(key) && {"":tr("Авто"),true:tr("Истина"),false:tr("Ложь")});
       const input = document.createElement(opts?"select":"input");
       input.dataset.key = key;
       input.disabled = !t.support || (n.kind==="property" && n.children.length && ["type","ref"].includes(key));
       if (opts) {
         for (const [v,s] of Object.entries(opts))
-          input.add(new Option(v==="" && key!=="qualified" && flags.includes(key) ? "Авто ("+(key==="ordered"?"Истина":"Ложь")+")" : s,v));
+          input.add(new Option(v==="" && key!=="qualified" && flags.includes(key) ? tr("Авто ({value})", { value: (key==="ordered"?tr("Истина"):tr("Ложь")) + "" }) : s,v));
       } else {
         if (references.includes(key)) input.setAttribute("list",key==="ref"?"xdRefs":"xdTypes");
         if (key==="namespace") input.setAttribute("list","xdNamespaces");
-        input.placeholder = {upperBound:"1 · без ограничения: −1",lowerBound:"1",memberTypes:"xs:string xs:decimal",
-          namespace:"Выберите или введите URI",type:"Выберите тип",ref:"Глобальное свойство"}[key] || "";
+        input.placeholder = {upperBound:tr("1 · без ограничения: −1"),lowerBound:"1",memberTypes:"xs:string xs:decimal",
+          namespace:tr("Выберите или введите URI"),type:tr("Выберите тип"),ref:tr("Глобальное свойство")}[key] || "";
       }
       input.value = a[key] ?? (opts?Object.keys(opts)[0]:"");
       let first = true;
@@ -290,16 +290,16 @@ window.xdtoEditor = (() => {
       b.onclick = () => add(t,k,n.kind !== "objectType");
       box.append(b);
     }
-    if (n.kind==="objectType") action("property","Свойство");
+    if (n.kind==="objectType") action("property",tr("Свойство"));
     if (n.kind==="property" && !n.children.length) {
-      action("valueType","Определение типа значения");
-      action("objectType","Определение типа объекта");
+      action("valueType",tr("Определение типа значения"));
+      action("objectType",tr("Определение типа объекта"));
     }
     if (n.kind==="valueType") {
       if (a.variety === "Union" || !childrenOf(n,"valueType").length)
-        action("valueType","Вложенный тип значения");
-      action("enumeration","Значение перечисления");
-      action("pattern","Шаблон");
+        action("valueType",tr("Вложенный тип значения"));
+      action("enumeration",tr("Значение перечисления"));
+      action("pattern",tr("Шаблон"));
     }
     box.scrollTop = 0;
   }
@@ -307,8 +307,8 @@ window.xdtoEditor = (() => {
     const box = $("xdtoIssues");
     box.replaceChildren();
     box.classList.toggle("errors",!!t.xIssues?.length);
-    if (!t.xIssues) box.textContent = t.support ? "Проверка выполняется по текущим изменениям" : "Только чтение";
-    else if (!t.xIssues.length) box.textContent = "Ошибок нет";
+    if (!t.xIssues) box.textContent = t.support ? tr("Проверка выполняется по текущим изменениям") : tr("Только чтение");
+    else if (!t.xIssues.length) box.textContent = tr("Ошибок нет");
     else for (const issue of t.xIssues) {
       const b = document.createElement("button"), n = node(t,issue.id);
       b.textContent = (n ? title(n)+" · " : "")+issue.message;
@@ -337,8 +337,8 @@ window.xdtoEditor = (() => {
       link.href = URL.createObjectURL(new Blob([result.xsd],{type:"application/xml;charset=utf-8"}));
       link.download = t.n.parent.label+".xsd";
       link.click();
-      status("Экспорт XSD · " + link.download + (childrenOf(current(t),"import").length ?
-        " · Схемы импортированных пакетов выгружаются отдельно" : ""));
+      status(tr("Экспорт XSD · {download}{value}", { download: (link.download) + "", value: (childrenOf(current(t),"import").length ?
+        tr(" · Схемы импортированных пакетов выгружаются отдельно") : "") + "" }));
       setTimeout(()=>URL.revokeObjectURL(link.href),30000);
     } catch (e) {
       if (!stale() && !silent) {
@@ -349,19 +349,19 @@ window.xdtoEditor = (() => {
   }
   function render(t) {
     host.inert = t.saving;
-    host.innerHTML = '<div class="xdTools"><button id="xdtoAdd">'+icon("plus")+'Добавить'+icon("chevron-down")+'</button>'+
+    host.innerHTML = '<div class="xdTools"><button id="xdtoAdd">'+icon("plus")+esc(tr('Добавить'))+icon("chevron-down")+'</button>'+
       '<div id="xdtoMenu" hidden></div>'+
-      ["Remove","Up","Down"].map((key,i)=>'<button id="xdto'+key+'" title="'+["Удалить","Вверх","Вниз"][i]+'">'+icon(["trash-2","arrow-up","arrow-down"][i])+'</button>').join("")+
-      '<input id="xdtoSearch" type="search" placeholder="Найти в пакете" aria-label="Поиск по пакету">'+
-      '<button id="xdtoCheck">'+icon("list-checks")+'Проверить</button>'+
-      '<button id="xdtoExport">'+icon("download")+'Экспорт схемы XSD</button></div>'+
+      ["Remove","Up","Down"].map((key,i)=>'<button id="xdto'+key+'" title="'+esc([tr("Удалить"),tr("Вверх"),tr("Вниз")][i])+'">'+icon(["trash-2","arrow-up","arrow-down"][i])+'</button>').join("")+
+      `<input id="xdtoSearch" type="search" placeholder="${esc(tr("Найти в пакете"))}" aria-label="${esc(tr("Поиск по пакету"))}">`+
+      '<button id="xdtoCheck">'+icon("list-checks")+`${esc(tr("Проверить"))}</button>`+
+      '<button id="xdtoExport">'+icon("download")+`${esc(tr("Экспорт схемы XSD"))}</button></div>`+
       '<div class="xdPanes"><div id="xdtoTree" tabindex="0"></div><div id="xdtoProps"></div></div>'+
       '<div id="xdtoIssues" role="status"></div>';
     const menu = $("xdtoMenu");
     for (const k of Object.keys(sections)) {
       const b = document.createElement("button");
       b.dataset.add = k;
-      b.innerHTML = nodeIcon("xd-" + k)+titles[k];
+      b.innerHTML = nodeIcon("xd-" + k)+esc(titles[k]);
       b.onclick = () => { menu.hidden=true; add(t,k); };
       menu.append(b);
     }

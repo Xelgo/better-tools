@@ -8,26 +8,24 @@ window.subscriptions = (() => {
   const typeKey = ref => ref.startsWith("cfg:") ? ref.slice(4).split(".")[0] : "";
   const collator = new Intl.Collator("ru");
 
-  const known = (t, value) => sources(value).every(ref => Object.hasOwn(t.doc.subscriptionTypes, typeKey(ref)));
-
   function events(t, value) {
-    const groups = sources(value).map(ref => t.doc.subscriptionTypes[typeKey(ref)]?.events || []);
+    const groups = sources(value).map(ref => t.doc.subscriptionTypes[typeKey(ref)]?.events);
+    // 存在未识别的来源时，无法判断现有事件是否兼容。
+    if (groups.includes(undefined)) return null;
     return (groups[0] || []).filter(event => groups.every(group =>
       group.some(other => other.alias === event.alias && other.args === event.args)));
   }
 
   function selected(t, node) {
     const alias = read(t, node, "Event");
-    return events(t, read(t, node, "Source")).find(e => e.alias === alias);
+    return events(t, read(t, node, "Source"))?.find(e => e.alias === alias);
   }
 
   function eventField(t, node, p) {
-    const source = read(t, node, "Source");
-    const items = events(t, source);
-    // 未识别的外部类型仍允许沿用原来的文本编辑方式。
-    if (!known(t, source)) return p;
+    const items = events(t, read(t, node, "Source"));
+    if (!items) return p;
     const choices = { "": "" };
-    for (const e of items) choices[e.alias] = e.name;
+    for (const e of items) choices[e.alias] = document.documentElement.lang === "en" ? e.alias : e.name;
     const current = valueOfProp(t, p);
     if (current && !Object.hasOwn(choices, current)) choices[current] = current;
     return { ...p, kind: "choice", choices, disabled: !items.length && !current };
@@ -39,8 +37,8 @@ window.subscriptions = (() => {
     const values = [{ id: p.id, before, after }];
     const event = prop(node, "Event");
     const current = event && valueOfProp(t, event);
-    // The events of a defined type are not listed here, so its event cannot be called wrong.
-    if (current && known(t, after) && !events(t, after).some(e => e.alias === current)) {
+    const available = events(t, after);
+    if (current && available && !available.some(e => e.alias === current)) {
       values.push({ id: event.id, before: current, after: "" });
     }
     t.history.push({ ref: node.id, page: t.objectPage, values });
@@ -71,10 +69,11 @@ window.subscriptions = (() => {
       const ref = "cfg:" + key;
       const names = projects.group(type.kind, t.n).map(item => item.label);
       if (!names.length && !type.generic) continue;
-      groups.set(ref, { ...type, names });
-      if (type.generic) entries.set(ref, { type: ref, label: type.label });
+      const title = document.documentElement.lang === "en" ? key : type.label;
+      groups.set(ref, { ...type, names, title });
+      if (type.generic) entries.set(ref, { type: ref, label: title });
       for (const name of names) {
-        entries.set(ref + "." + name, { type: ref, reference: name, label: type.label + "." + name });
+        entries.set(ref + "." + name, { type: ref, reference: name, label: title + "." + name });
       }
     }
     for (const ref of initial) {
@@ -85,9 +84,9 @@ window.subscriptions = (() => {
     if (initial.length > 1) field.append(new Option(initial.map(ref => entries.get(ref).label).join(", "), value));
     for (const [ref, entry] of choices) field.append(new Option(entry.label, ref));
     field.value = value;
-    field.title = field.selectedOptions[0]?.text || "Выбрать источник";
+    field.title = field.selectedOptions[0]?.text || tr("Выбрать источник");
     field.onchange = () => changeSource(t, node, p, field.value);
-    const more = button("Выбрать источники", "ellipsis", () => {
+    const more = button(tr("Выбрать источники"), "ellipsis", () => {
       metadataTools.chooseSources(t, groups, initial.map(ref => entries.get(ref)), refs => {
         const checked = new Set(refs);
         if (checked.size === new Set(initial).size && initial.every(ref => checked.has(ref))) return;
@@ -103,8 +102,8 @@ window.subscriptions = (() => {
   function handlerField(t, node, p, field) {
     const box = document.createElement("div");
     box.className = "formatProperty";
-    const create = button("Создать обработчик", "ellipsis", () => chooseModule(t, node, p));
-    const go = button("Перейти к обработчику", "arrow-up-right", () => navigate(t, valueOfProp(t, p)));
+    const create = button(tr("Создать обработчик"), "ellipsis", () => chooseModule(t, node, p));
+    const go = button(tr("Перейти к обработчику"), "arrow-up-right", () => navigate(t, valueOfProp(t, p)));
     create.className = "createHandler";
     go.className = "goHandler";
     create.disabled = field.disabled || !selected(t, node);
@@ -121,18 +120,18 @@ window.subscriptions = (() => {
 
   async function navigate(t, reference) {
     const match = /^(?:CommonModule\.)?([^.]+)\.([^.]+)$/i.exec(reference.trim());
-    if (!match) throw Error("Укажите общий модуль и имя процедуры");
+    if (!match) throw Error(tr("Укажите общий модуль и имя процедуры"));
     const owner = projects.group("CommonModule", t.n).find(n => n.label.toLowerCase() === match[1].toLowerCase());
-    if (!owner) throw Error("Общий модуль не найден");
+    if (!owner) throw Error(tr("Общий модуль не найден"));
     const mod = await resolveFileNode(owner.path.slice(0, -4) + "/Ext/Module.bsl");
     if (active !== t) return;
-    if (!mod) throw Error("Модуль не найден в дереве конфигурации");
+    if (!mod) throw Error(tr("Модуль не найден в дереве конфигурации"));
     const tab = await show(mod);
     if (active !== tab || !tab?.ready) return;
     const method = bslOutline(tab.model).methods.find(m =>
       m.kind === "Процедура" && m.name.toLowerCase() === match[2].toLowerCase());
     if (method) window.jumpLine(method.line, method.column);
-    else status("Обработчик не найден в этом модуле · " + match[2], true);
+    else status(tr("Обработчик не найден в этом модуле · {value}", { value: (match[2]) + "" }), true);
   }
 
   function canEdit(item) {
@@ -155,31 +154,31 @@ window.subscriptions = (() => {
     if (active !== t || !valid()) return;
     const modules = (await api("subscription-modules", t.path)).filter(canEdit);
     if (active !== t || !valid() || $("wsDialog").open) return;
-    projects.modal("Выбор модуля",
-      '<label for="moduleEventList">Серверный общий модуль</label>' +
+    projects.modal(tr("Выбор модуля"),
+      `<label for="moduleEventList">${esc(tr("Серверный общий модуль"))}</label>` +
       '<select id="moduleEventList" size="9"></select>' +
-      '<label for="eventSearch">Имя процедуры</label><input id="eventSearch" autocomplete="off">' +
-      '<div id="eventSignature"></div>', "ОК", async () => {
+      `<label for="eventSearch">${esc(tr("Имя процедуры"))}</label><input id="eventSearch" autocomplete="off">` +
+      '<div id="eventSignature"></div>', tr("ОК"), async () => {
         const item = modules[list.selectedIndex];
         const name = input.value.trim();
-        if (!item || active !== t || !valid()) throw Error("Выберите модуль для текущего объекта");
-        if (!/^[\p{L}_][\p{L}\d_]*$/u.test(name)) throw Error("Укажите корректное имя процедуры");
+        if (!item || active !== t || !valid()) throw Error(tr("Выберите модуль для текущего объекта"));
+        if (!/^[\p{L}_][\p{L}\d_]*$/u.test(name)) throw Error(tr("Укажите корректное имя процедуры"));
         const mod = await resolveFileNode(item.path.slice(0, -4) + "/Ext/Module.bsl");
         const [allowed] = await api("subscription-modules", item.path);
         // 展开的树节点可能保留旧的锁状态。以重新读取的支持规则和编辑器的只读状态为准。
         if (!mod || allowed?.path !== item.path || !canEdit(item))
-          throw Error("Модуль больше недоступен для создания обработчика");
+          throw Error(tr("Модуль больше недоступен для создания обработчика"));
         if (active !== t || !valid() || !list.isConnected || !$("wsDialog").open) return;
         const tab = await show(mod);
         if (active !== tab || !tab?.ready || editor.getModel() !== tab.model || !valid() ||
             !list.isConnected || !$("wsDialog").open) return;
         if (tab.saving || tab.support === 0 || editor.getOption(monaco.editor.EditorOption.readOnly))
-          throw Error("Модуль доступен только для чтения");
+          throw Error(tr("Модуль доступен только для чтения"));
         const hit = bslOutline(tab.model).methods.find(m =>
           m.kind !== "Область" && m.name.toLowerCase() === name.toLowerCase());
         if (hit) {
           window.jumpLine(hit.line, hit.column);
-          status("Имя уже занято в модуле · " + hit.name, true);
+          status(tr("Имя уже занято в модуле · {name}", { name: (hit.name) + "" }), true);
           return;
         }
         const pos = moduleEvents.insert(editor, tab.model, { name, args, exported: true });
@@ -204,7 +203,7 @@ window.subscriptions = (() => {
     list.ondblclick = () => $("wsApply").click();
     if (!modules.length) {
       $("wsApply").disabled = input.disabled = true;
-      $("wsError").textContent = "Нет доступных для изменения серверных общих модулей";
+      $("wsError").textContent = tr("Нет доступных для изменения серверных общих модулей");
     }
     list.focus();
   }

@@ -8,12 +8,11 @@ window.objectClipboard = (() => {
   const container = n => top(n) ? pathOf(n)[0].cfg : part(n) ? parent(n) : null;
   const post = body => metadataTools.post("objects", body);
   const undo = new Map();
-  const note = "<p>Подсистемы, права ролей и планы обмена останутся без изменений.</p>";
 
   function saved(paths) {
     if (tabs.some(t => (t.dirty || t.saving || t.previewing) && paths.some(p =>
       t.path === p || t.path?.startsWith(p.slice(0,-4) + "/"))))
-      throw Error("Сначала сохраните изменения объекта и его файлов.");
+      throw Error(tr("Сначала сохраните изменения объекта и его файлов."));
   }
 
   async function snapshot(n, selection) {
@@ -22,7 +21,7 @@ window.objectClipboard = (() => {
     walkTree(top(n) ? pathOf(n)[0].children : owner.children, item => {
       if (selection ? selection.has(item) : n === item) list.push(item);
     });
-    if (list.length !== (selection?.size || 1)) throw Error("Выберите объекты заново.");
+    if (list.length !== (selection?.size || 1)) throw Error(tr("Выберите объекты заново."));
     saved([owner.path, ...list.map(item => item.path || item.owner)]);
     const items = list.map(({kind, label}) => ({kind, name:label}));
     const {text, paste} = await post({op:"copy", path:owner.path, items});
@@ -38,7 +37,7 @@ window.objectClipboard = (() => {
     if (closed.length) closeOwners(closed);
     await window.refreshBorrowedMetadata(project, [path]);
     locate(project.byPath.get(path) || project);
-    status("Вставка отменена");
+    status(tr("Вставка отменена"));
   }
 
   function target(n, project) {
@@ -56,31 +55,33 @@ window.objectClipboard = (() => {
     let plan = await post({...request, op:"preview"});
     saved([plan.path]);
     const blocked = plan.blocked.length > 0;
-    const field = duplicate && !blocked ? '<label>Имя копии<input id="treeCopyName" required maxlength="80" value="' +
+    const note = `<p>${esc(tr("Подсистемы, права ролей и планы обмена останутся без изменений."))}</p>`;
+    const field = duplicate && !blocked ? `<label>${esc(tr("Имя копии"))}<input id="treeCopyName" required maxlength="80" value="` +
       esc(plan.names[0]) + '"></label>' : '<div style="overflow-wrap:anywhere"><b>' +
       esc(duplicate ? n.label : plan.names.join(", ")) + "</b></div>";
     const missing = [...new Set([...plan.missing, ...plan.blocked])];
-    const warning = blocked ? "Вставка невозможна." :
-      "В проекте нет этих объектов. При вставке IDE уберёт ссылки на них.";
+    const warning = blocked ? tr("Вставка невозможна.") :
+      tr("В проекте нет этих объектов. При вставке IDE уберёт ссылки на них.");
     const columns = !blocked && plan.removedColumns.length ?
-      '<p class="warning">В копию не войдут графы без ссылок</p><ul class="wsUnsaved">' +
+      `<p class="warning">${esc(tr("В копию не войдут графы без ссылок"))}</p><ul class="wsUnsaved">` +
       plan.removedColumns.map(value => "<li>" + esc(value) + "</li>").join("") + "</ul>" : "";
-    const details = missing.length ? '<p class="warning">' + warning + '</p><ul class="wsUnsaved">' +
+    const details = missing.length ? '<p class="warning">' + esc(warning) + '</p><ul class="wsUnsaved">' +
       missing.map(value => "<li>" + esc(value) + "</li>").join("") + "</ul>" : "";
-    const button = missing.length ? "Вставить без них" : duplicate ? "Скопировать" : "Вставить";
+    const button = missing.length ? tr("Вставить без них") : duplicate ? tr("Скопировать") : tr("Вставить");
     const address = !blocked && plan.publication ? '<p id="copyPublication" style="overflow-wrap:anywhere">' + esc(plan.publication) + "</p>" : "";
-    projects.modal((duplicate ? "Скопировать" : "Вставить") + " · " + project.label, field + address + columns + details + (blocked ? "" : note),
+    const title = duplicate ? tr("Скопировать · {label}", { label: project.label }) : tr("Вставить · {label}", { label: project.label });
+    projects.modal(title, field + address + columns + details + (blocked ? "" : note),
       blocked ? "" : button, async () => {
         if (blocked) return false;
         if (duplicate) request.name = $("treeCopyName").value.trim();
         if (duplicate && request.name !== plan.names[0]) {
           const next = await post({...request, op:"preview"});
           if (next.blocked.length || JSON.stringify(next.missing) !== JSON.stringify(plan.missing))
-            throw Error("Ссылки изменились. Повторите копирование.");
+            throw Error(tr("Ссылки изменились. Повторите копирование."));
           plan = next;
           if (address) {
             $("copyPublication").textContent = plan.publication;
-            $("wsApply").textContent = "Подтвердить копирование";
+            $("wsApply").textContent = tr("Подтвердить копирование");
             return false;
           }
         }
@@ -95,19 +96,19 @@ window.objectClipboard = (() => {
           item.label === result.names[0] && (result.paths.includes(item.path) ||
           item.kind === "Command" && item.owner === result.path));
         if (node) { locate(node); reveal(); }
-        status("Вставлено объектов — " + result.names.length + ". Отменить вставку можно в меню проекта.");
+        status(tr("Вставлено объектов — {count}. Отменить вставку можно в меню проекта.", { count: result.names.length }));
       });
     if (address) $("treeCopyName").oninput = () => {
       const changed = $("treeCopyName").value.trim() !== plan.names[0];
       $("copyPublication").textContent = changed ? "" : plan.publication;
-      $("wsApply").textContent = changed ? "Проверить адрес" : button;
+      $("wsApply").textContent = changed ? tr("Проверить адрес") : button;
     };
     if (duplicate && !blocked) $("treeCopyName").select();
   }
 
   async function paste(n, fallback) {
     const request = treeRequest;
-    const data = await ideClipboard.read(mime, fallback ? null : "Скопируйте объект в IDE.");
+    const data = await ideClipboard.read(mime, fallback ? null : tr("Скопируйте объект в IDE."));
     if (request !== treeRequest) return;
     if (data === undefined && fallback) return fallback();
     return preview(n, data);
@@ -120,9 +121,9 @@ window.objectClipboard = (() => {
     if (!group && !container(n) && n.kind !== "Configuration" && !["Table","Cube","DimensionTable"].includes(n.kind)) return [];
     const items = [];
     if (container(n))
-      items.push(["Копировать","copy",() => ideClipboard.copy(mime,snapshot(n,selection)),false,mod+"C"]);
-    items.push(["Вставить","clipboard-paste",() => paste(n,fallback),false,mod+"V"]);
-    if (undo.has(project)) items.push(["Отменить вставку","undo-2",() => revert(project)]);
+      items.push([tr("Копировать"),"copy",() => ideClipboard.copy(mime,snapshot(n,selection)),false,mod+"C"]);
+    items.push([tr("Вставить"),"clipboard-paste",() => paste(n,fallback),false,mod+"V"]);
+    if (undo.has(project)) items.push([tr("Отменить вставку"),"undo-2",() => revert(project)]);
     return items;
   }
 

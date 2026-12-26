@@ -32,7 +32,7 @@ window.formPopupGroups = function formPopupGroups({
       panel.setAttribute("aria-label", trigger.textContent);
       const close = document.createElement("button");
       close.className = "closeGroup";
-      close.setAttribute("aria-label", "Закрыть");
+      close.setAttribute("aria-label", tr("Закрыть"));
       close.textContent = "×";
       close.onclick = (event) => {
         event.stopPropagation();

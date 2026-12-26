@@ -20,12 +20,12 @@ window.usageSearch = (() => {
   }
 
   function render(report, searchId, offset) {
-    for (const name of ["Код", "Запросы", "Формы", "Метаданные", "Права", "Возможно"]) {
+    for (const name of ["Код", tr.mark("Запросы"), "Формы", "Метаданные", "Права", tr.mark("Возможно")]) {
       if (!report.groups[name] || groups.has(name)) continue;
       const group = document.createElement("details");
       group.open = name !== "Возможно";
       const title = document.createElement("summary");
-      title.textContent = name + " · " + report.groups[name];
+      title.textContent = tr(name) + " · " + report.groups[name];
       group.append(title);
       groups.set(name, group);
       list.append(group);
@@ -38,17 +38,17 @@ window.usageSearch = (() => {
     }
     if (report.hasMore) {
       const more = document.createElement("button");
-      more.textContent = "Показать ещё";
+      more.textContent = tr("Показать ещё");
       more.onclick = () => search(last, searchId, report.nextOffset, more);
       list.append(more);
     }
-    const count = report.hasMore ? "Показаны первые " + (offset + report.results.length) + " из " + report.total :
-      report.total ? "Найдено мест — " + report.total : "";
-    const method = report.declared === false ? "Метода нет в сохранённом файле" :
-      report.platformEvent ? "Метод вызывает платформа" : "";
-    message.textContent = [method, count || (!method && "Использований не найдено"),
-      "Проверено сохранённых файлов BSL и XML — " + report.files,
-      report.unreadTotal && "Не удалось прочитать — " + report.unreadTotal, !report.total && report.excluded]
+    const count = report.hasMore ? tr("Показаны первые {offset} из {total}", { offset: (offset + report.results.length) + "", total: (report.total) + "" }) :
+      report.total ? tr("Найдено мест — {total}", { total: (report.total) + "" }) : "";
+    const method = report.declared === false ? tr("Метода нет в сохранённом файле") :
+      report.platformEvent ? tr("Метод вызывает платформа") : "";
+    message.textContent = [method, count || (!method && tr("Использований не найдено")),
+      tr("Проверено сохранённых файлов BSL и XML — {files}", { files: (report.files) + "" }),
+      report.unreadTotal && tr("Не удалось прочитать — {unreadTotal}", { unreadTotal: (report.unreadTotal) + "" }), !report.total && report.excluded]
       .filter(Boolean).join(" · ");
     message.title = (report.unread || []).join("\n");
   }
@@ -62,7 +62,7 @@ window.usageSearch = (() => {
     pending = null;
     stop.hidden = true;
     repeat.disabled = false;
-    message.textContent = "Поиск остановлен";
+    message.textContent = tr("Поиск остановлен");
     if (more) more.disabled = false;
     else stopSearch(searchId);
   }
@@ -79,7 +79,7 @@ window.usageSearch = (() => {
       results.reset(scope.map(p => p.cfg.path));
     }
     $("usageTarget").textContent = body.method || [body.fqn, body.member].filter(Boolean).join(".");
-    message.textContent = "Поиск в сохранённых файлах…";
+    message.textContent = tr("Поиск в сохранённых файлах…");
     message.title = "";
     stop.hidden = false;
     repeat.disabled = true;
@@ -97,8 +97,8 @@ window.usageSearch = (() => {
           more?.remove();
           return render(report, searchId, offset);
         }
-        message.textContent = report.files ? "Проверено файлов — " + report.scanned + " из " + report.files :
-          "Составляем список файлов…";
+        message.textContent = report.files ? tr("Проверено файлов — {scanned} из {files}", { scanned: (report.scanned) + "", files: (report.files) + "" }) :
+          tr("Составляем список файлов…");
         request = {searchId, wait:1};
       }
     } catch (err) {
@@ -116,7 +116,7 @@ window.usageSearch = (() => {
     node ||= await bslContext.usageTarget();
     const body = target(node);
     if (body) return search(body);
-    status(node ? "Для этого элемента поиска нет." : "Поставьте курсор на имя метода или объекта.", true);
+    status(node ? tr("Для этого элемента поиска нет.") : tr("Поставьте курсор на имя метода или объекта."), true);
   }
   stop.onclick = cancel;
   repeat.onclick = () => search(last);

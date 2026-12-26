@@ -22,16 +22,16 @@ window.createGitIndex = ({ change, inspect }) => {
   function section(staged) {
     const id = staged ? "gitStaged" : "gitWorking";
     const command = staged ? "gitUnstage" : "gitStage";
-    const title = staged ? "В индексе" : "Вне индекса";
-    const action = (which) => staged ? "Убрать " + which + " из индекса" : "Добавить " + which + " в индекс";
+    const title = staged ? tr("В индексе") : tr("Вне индекса");
+    const action = (which) => staged ? tr("Убрать {which} из индекса", { which: (which) + "" }) : tr("Добавить {which} в индекс", { which: (which) + "" });
     const sign = staged ? "−" : "+";
     const pane = document.createElement("section");
     pane.className = "gitSection";
     pane.innerHTML = '<div class="gitSectionBar"><strong>' + title + '</strong><span></span>' +
-      button(command, action("выделенные файлы"), sign) +
-      button(command + "All", action("все файлы проекта"), sign + sign) +
-      button(id + "Expand", "Развернуть все папки", icon("unfold-vertical")) +
-      button(id + "Collapse", "Свернуть все папки", icon("fold-vertical")) +
+      button(command, action(tr("выделенные файлы")), sign) +
+      button(command + "All", action(tr("все файлы проекта")), sign + sign) +
+      button(id + "Expand", tr("Развернуть все папки"), icon("unfold-vertical")) +
+      button(id + "Collapse", tr("Свернуть все папки"), icon("fold-vertical")) +
       '</div><div class="gitEntries" tabindex="0" role="group" aria-label="' + title + '" id="' + id + '"></div>';
     $("gitFiles").append(pane);
     const side = {
@@ -166,7 +166,7 @@ window.createGitIndex = ({ change, inspect }) => {
     for (const side of sides) {
       const n = side === activeSide && side.entries.size ? selected.size : 0;
       side.count.textContent = n ? n + " / " + side.entries.size : String(side.entries.size);
-      side.count.title = "Выделено " + n + " из " + side.entries.size;
+      side.count.title = tr("Выделено {n} из {size}", { n: (n) + "", size: (side.entries.size) + "" });
       $(side.command).disabled = !ready || !n;
       $(side.command + "All").disabled = !ready || !side.entries.size;
       for (const key of ["Expand", "Collapse"]) {

@@ -59,11 +59,16 @@ with tempfile.TemporaryDirectory() as temp:
     finally:
         workspace.close()
     old_settings = root / ".build/BetterTools"
-    (service / "workspace-id.json").unlink()  # Old .build folders predate local identity.
+    # Old .build folders predate both local identity and the language setting.
+    (service / "workspace-id.json").unlink()
+    language = file.with_name("language.json")
+    assert json.loads(language.read_text("utf8")) == {"language": "ru"}
+    language.rename(base / "initial-language.json")
     service.rename(old_settings)
     workspace = Workspace(Dump(root))
     try:
         assert not old_settings.exists() and (file.parent / "layout.json").is_file()
+        assert json.loads(language.read_text("utf8")) == {"language": "ru"}
         assert workspace.hash_threads == 5
         assert "hashThreads" not in json.loads(file.read_text("utf8"))["projects"][0]
         assert workspace.file == file and not read_pins(workspace)

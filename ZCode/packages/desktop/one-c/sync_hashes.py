@@ -1,5 +1,6 @@
 """Disposable per-directory SHA-256 cache. Only Update owns the confirmed 1C snapshot."""
 
+from language import localized, tr
 import json
 import os
 import re
@@ -28,7 +29,7 @@ class SystemStamp:
 def posix_stamp(path):
     info = os.stat(path, follow_symlinks=False)
     if not stat.S_ISREG(info.st_mode):
-        raise ValueError("Недопустимый файл проекта · " + path)
+        raise ValueError(tr("Недопустимый файл проекта · {path}", {'path': path}))
     if info.st_nlink == 1 and info.st_ino and info.st_ctime_ns:
         return [info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns]
 
@@ -62,7 +63,7 @@ def windows_stamp_reader(root):
             return None
         uid, created, written, changed, size, attrs, links, volume = layout.unpack(data)
         if attrs & (stat.FILE_ATTRIBUTE_REPARSE_POINT | stat.FILE_ATTRIBUTE_DIRECTORY):
-            raise ValueError("Недопустимый файл проекта · " + path)
+            raise ValueError(tr("Недопустимый файл проекта · {path}", {'path': path}))
         if links == 1 and uid and changed:
             return [volume, uid, size, written, changed, created]
 
@@ -104,7 +105,7 @@ def windows_handle_stamp_reader(kernel):
             volume, size_high, size_low, links, id_high, id_low = identity.unpack(file_data)
             created, written, changed, attrs = times.unpack(basic_data)
             if attrs & (stat.FILE_ATTRIBUTE_REPARSE_POINT | stat.FILE_ATTRIBUTE_DIRECTORY):
-                raise ValueError("Недопустимый файл проекта · " + path)
+                raise ValueError(tr("Недопустимый файл проекта · {path}", {'path': path}))
             uid = id_high << 32 | id_low
             if links == 1 and uid and changed:
                 # 不混用两个 API 返回的卷序列号格式。
@@ -159,14 +160,14 @@ def verified_digest(path, stamp, entry=None, stop=None):
 def _read_verified(path, stamp, before, stop):
     value = file_digest(path, stop)
     if before is not None and stamp(path) != before:
-        raise ValueError("Во время расчёта SHA-256 файл изменился. Повторите обновление · " + path)
+        raise ValueError(tr("Во время расчёта SHA-256 файл изменился. Повторите обновление · {path}", {'path': path}))
     return value, before, False
 
 
 def project_hashes(project, folder, activity, *, threads=DEFAULT_HASH_THREADS, refresh=False, background=None):
     root = checked(Path(project["path"]))
     if activity:
-        activity.step(f"Контрольные суммы файлов · {project['label']} · SHA-256 · Потоков: {threads}")
+        activity.step(tr("Контрольные суммы файлов · {value} · SHA-256 · Потоков: {threads}", {'value': format(project['label']), 'threads': format(threads)}))
     stamp = stamp_reader(root)
     cache_path = folder / "file-cache" / (root_key(root) + ".json")
     # 只有系统读取器与 Rust 的批量查询等价。自定义读取器可能禁用不可靠的文件戳。
@@ -179,6 +180,7 @@ def project_hashes(project, folder, activity, *, threads=DEFAULT_HASH_THREADS, r
 
     stop = activity.control.stopped if activity else background.stopped if background else None
 
+    @localized
     def calculate(batch):
         result = []
         probes = previous.probe(directory, batch) if native else None
