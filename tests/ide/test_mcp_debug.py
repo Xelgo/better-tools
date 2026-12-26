@@ -495,11 +495,40 @@ class Agent(Debugger):
     def test_enabling_a_call_needs_consent(self):
         self.debug()
         self.points("set", 3, condition="Удалить(Текст)", enabled=False, confirm=True)
-        self.assertEqual(self.points("set", 3, enabled=True).get("error"), debug_agent.CONSENT)
+        error = self.points("set", 3, enabled=True)["error"]
+        self.assertIn(debug_agent.CONSENT, error)
+        self.assertIn("Удалить(Текст)", error)
         self.assertEqual(self.lines(), [(3, "Удалить(Текст)", False)])
         self.assertEqual(self.fake.points[-1], [])
         self.points("set", 3, enabled=True, confirm=True)
         self.assertEqual(self.fake.points[-1], [(3, "Удалить(Текст)")])
+
+    def test_control_character_in_condition(self):
+        point = dict(id="a", path=COMMON, line=3, condition="А\t=\r\n1", enabled=True, code="Сообщить(Текст);")
+        self.change(point)
+        for char in ("\x00", "\x01", "\x0b", "\x1f", "\x7f", "\uffff"):
+            with self.subTest(char=char):
+                reply = self.change(dict(id="a", condition=f"А{char}=1"))
+                self.assertIn("управляющий символ", reply.get("error", ""))
+                self.assertEqual(self.post_get(), [point])
+        # An earlier IDE could save an invalid point without an ID.
+        old = dict(path=COMMON, line=7, condition="А\x01=1", enabled=True, code="Возврат;")
+        self.ws.file.with_name("breakpoints.json").write_text(json.dumps([old, point]), encoding="utf-8")
+        self.ws.points = None
+        self.assertEqual(self.post_get(), [point])
+
+    def test_invalid_live_condition_does_not_block_steps(self):
+        self.debug()
+        uid = self.session1c.http.uid
+        point = dict(path=COMMON, line=3, condition="А\x0b=1", enabled=True)
+        with patch.object(self.session1c.http, "breakpoints", side_effect=ValueError("XML parsing error")) as send:
+            for op in ("Continue", "Step", "StepIn", "StepOut"):
+                stop = self.stop(3)
+                reply = self.post("/api/debug", op="points", session=uid, points=[point])
+                self.post("/api/debug", op=op, session=uid, target="t", stop=stop["stopId"])
+                self.assertIn(op, self.fake.steps)
+                self.assertIn("управляющий символ", reply["error"])
+            send.assert_not_called()
 
     def test_two_points_that_had_one_line(self):
         self.points("set", 3, condition="Текст = 1", enabled=False)
@@ -602,7 +631,9 @@ class Agent(Debugger):
     def test_a_point_that_1c_has_not_received(self):
         self.debug()
         with patch.object(self.session1c.http, "breakpoints", side_effect=ValueError("Нет ответа")):
-            self.assertIn("Нет ответа", self.points("set", 3)["warning"])
+            warning = self.points("set", 3)["warning"]
+            self.assertIn("Нет ответа", warning)
+            self.assertIn("IDE повторит отправку", warning)
         self.assertEqual(self.lines(), [(3, "", True)])
         self.wait(lambda: self.fake.points[-1], [(3, None)])
         self.points("set", 7)

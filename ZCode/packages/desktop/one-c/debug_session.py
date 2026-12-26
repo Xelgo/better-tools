@@ -187,19 +187,6 @@ class DebugSession:
         self.http.errors(*wire(settings))
         self.types, self.users = types, users
         self.settings = settings
-        excluded = [
-            uid for uid in self.connected if uid in self.targets and not self.accept(self.targets[uid])
-        ]
-        try:
-            self.http.connect_targets(excluded, False)
-        except ValueError as exc:
-            # 1C 已接受异常规则，后续目标操作失败不能回滚已保存的规则。
-            self.monitor_error = str(exc)
-            return
-        for uid in excluded:
-            self.connected.discard(uid)
-            self.stops.pop(uid, None)
-            self.check_cursor(detached=uid)
 
     def accept(self, target):
         return matches(target, self.types, self.users)
@@ -216,6 +203,13 @@ class DebugSession:
         self.excluded.intersection_update(available)
         for uid in self.stops.keys() - self.targets.keys():
             self.stops.pop(uid)
+        # Keep the connection until 1C accepts the request, so the next poll retries it.
+        unwanted = self.connected - self.targets.keys()
+        if unwanted:
+            self.http.connect_targets(unwanted, False)
+            self.connected.difference_update(unwanted)
+            for uid in unwanted:
+                self.check_cursor(detached=uid)
         pending = self.targets.keys() - self.connected - self.excluded
         if pending:
             self.http.connect_targets(pending, True)
