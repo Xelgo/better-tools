@@ -35,7 +35,7 @@ class Browser(unittest.TestCase):
         self.root = dump(self.folder / "src")
 
     @contextmanager
-    def session(self, width=1500):
+    def session(self, width=1500, *, route=None):
         """Start the reader and a clean page. The next session sees what this one has saved."""
         reader = subprocess.Popen(
             [sys.executable, "-I", "-X", "utf8", "ZCode/packages/desktop/one-c/app.py", str(self.root), "--port", "0"],
@@ -46,6 +46,9 @@ class Browser(unittest.TestCase):
         page.on("pageerror", lambda exc: errors.append(str(exc)))
         page.set_default_timeout(20000)
         try:
+            # Chromium can still send the first request to the server when routing starts on a loaded page.
+            if route:
+                page.route(*route)
             page.goto(reader.stdout.readline().strip())
             wait_for_ide(page)
             yield page
