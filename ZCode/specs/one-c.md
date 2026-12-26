@@ -27,6 +27,8 @@
 
 Сервер определяет пути по записи проекта. Без явного флага он сохраняет файлы. При удалении с диска нет предварительного обхода дерева, списка для подтверждения и хеширования. Общие пути и базы защищены. Проверить в Edge переключение в обе стороны без запросов, отмену и удаление одной командой на временном проекте.
 
+До изменения реестра сервер сверяет сохранённый `sourceUuid`, если он есть, с UUID в текущем описании. При несовпадении или при наличии `Configuration.xml` в одноимённой папке внешнего объекта разрешено только удаление из области. Проверить, что при отказе и запись, и файлы остаются на месте.
+
 ## Добавление проектов в навигаторе
 
 Если проектов нет, при запуске и после удаления последнего проекта команды создания и импорта видны только в навигаторе. Центр редактора остаётся пустым. Когда проекты есть, правый клик на свободном месте дерева открывает те же команды без смены выделения. Меню строки проекта содержит только действия с выбранным проектом. Команды создания, подключения и импорта других проектов в нём отсутствуют. У узлов метаданных остаются собственные меню.
@@ -2007,6 +2009,8 @@ diagnostics. Never invent XML event bindings for object or manager procedures.
 ### Folder comparison performance and top-level object removal
 - Compare inventories and file contents with bounded concurrent I/O, progress and deterministic change order. Size and timestamps alone never prove equality. Preserve all existing supplier restrictions, selection rules and stale-file checks. Measure against the same inputs without applying changes.
 - Offer top-level metadata object deletion from the navigator with a mandatory dependency review. Resolve direct and composite types, including tabular attributes, by metadata kind and owner. Include form, BSL, UUID and possible name matches. Exclude the object's own files and registration from external dependencies. Reject stale confirmation, protected objects, unsafe paths and conflicting edits. Archive removed sources locally with the original registration and restore on publication failure. Keep unrelated objects and their references unchanged. MCP follows the same review and explicit confirmation workflow.
+
+При удалении объекта проверять правила поддержки по UUID вложенных описаний вне `Ext` даже без `ConfigDumpInfo.xml`. Защищённая форма запрещает удаление документа, но не поиск ссылок. Если перенос на другой диск прервался из-за занятого файла, `move_verified` возвращает уже удалённые папки и файлы из проверенной копии.
 
 ### BSL module merge review
 
