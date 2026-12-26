@@ -12,6 +12,7 @@ import standard_attributes
 import web_service
 import configuration_fields as configuration
 from subscriptions import source_tag
+from form_resources import local_picture
 
 from metadata import LABELS, object_path, type_summary, validate_name, xml
 from data_types import adopted_types, attribute_source, read_types
@@ -524,7 +525,7 @@ def _picture_ref(field, item=None):
             set(field[2].attrib) != {"x", "y"} or (field[2].text or "").strip())):
         return None
     if link == "Abs":
-        return f"Items/{item}/{field[0].text}" if field[0].text else None
+        return local_picture(item, field[0].text)
     return field.findtext("Ref", "")
 
 

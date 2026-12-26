@@ -636,7 +636,10 @@ class VersionIndex:
         for layout in layouts & changed:
             if not valid_form(layout) or layout.removesuffix("/Ext/Form.xml") not in self.forms:
                 continue
-            required = picture_paths(checked(root / layout).read_bytes(), layout)
+            try:
+                required = picture_paths(checked(root / layout).read_bytes(), layout)
+            except ValueError as error:
+                return FullPlan(str(error))
             dependencies.update(required)
             for item in removed - required:
                 if item.startswith(layout[:-4] + "/Items/"):

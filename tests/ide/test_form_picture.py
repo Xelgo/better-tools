@@ -7,6 +7,7 @@ import test_subsystem_picture
 from test_mcp_extension import support
 from test_thumbnails import png
 from check_forms import descriptor, expect, write
+from form_resources import replace_pictures
 from incremental import VersionIndex
 from metadata import xml
 from properties import inspect_xml, patch_xml
@@ -68,6 +69,24 @@ class FormPicture(unittest.TestCase):
                 self.assertNotIn("Знак", pictures(inspect_xml(other)))
                 with self.assertRaises(ValueError):
                     patch_xml(other, {props["Знак"]["id"]: PRINT})
+
+    def test_unknown_file_is_read_only(self):
+        write(self.root, LAYOUT, SOURCE.replace("Picture.png", "Other.bin"))
+        doc = self.api("document", path=LAYOUT)
+        self.assertNotIn("Знак", pictures(doc))
+        self.api("save", dict(path=LAYOUT, revision=doc["revision"],
+                              changes={pictures(doc)["Меню"]["id"]: PRINT}))
+        self.assertEqual(xml(self.root / LAYOUT).findtext("ChildItems/PictureDecoration/Picture/Abs"), "Other.bin")
+
+    def test_failed_publication_restores_picture(self):
+        doc = self.api("document", path=LAYOUT)
+        raw = (self.root / LAYOUT).read_bytes()
+        cleared = patch_xml(raw, {pictures(doc)["Знак"]["id"]: ""})
+        with self.assertRaisesRegex(ValueError, "conflict"):
+            with replace_pictures(self.root, LAYOUT, raw, cleared, doc["pictureStamps"], ValueError):
+                self.assertFalse(self.local.exists())
+                raise ValueError("conflict")
+        self.assertEqual(self.local.read_bytes(), png(220, 64, 32))
 
     def test_stale_file_and_partial_load(self):
         doc = self.api("document", path=LAYOUT)

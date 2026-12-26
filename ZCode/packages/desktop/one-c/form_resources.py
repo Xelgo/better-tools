@@ -22,10 +22,16 @@ def valid_form(rel):
     return _FORM.fullmatch(rel) and all(valid_part(part) for part in rel.split("/")[:-1])
 
 
+def local_picture(name, filename):
+    if valid_part(name) and _IMAGE.fullmatch(filename or ""):
+        return f"Items/{name}/{filename}"
+
+
 def picture_path(rel, name, filename):
-    if not valid_form(rel) or not valid_part(name) or not _IMAGE.fullmatch(filename or ""):
+    item = local_picture(name, filename)
+    if not valid_form(rel) or not item:
         raise ValueError(f"Недопустимая ссылка на картинку формы · {rel} · {name} · {filename}")
-    return f"{rel[:-4]}/Items/{name}/{filename}"
+    return f"{rel[:-4]}/{item}"
 
 
 def safe_file(root, rel):
@@ -61,9 +67,16 @@ def _stamp(path):
     return f"{stat.st_ino}:{stat.st_mtime_ns}:{stat.st_ctime_ns}:{stat.st_size}"
 
 
+def _editor_pictures(rel, form):
+    # Неизвестная разметка не должна мешать открывать форму и менять другие свойства.
+    return {f"{rel[:-4]}/{item}": (node.tag, node.get("name"), node.get("id"))
+            for node in form.iter() for link in node.findall("{*}Picture/{*}Abs")
+            if (item := local_picture(node.get("name"), link.text))}
+
+
 def picture_stamps(root, rel, raw):
     stamps = {}
-    for item in picture_paths(raw, rel):
+    for item in _editor_pictures(rel, ET.fromstring(raw)):
         try:
             stamps[item] = _stamp(safe_file(root, item))
         except (OSError, ValueError):
@@ -74,20 +87,20 @@ def picture_stamps(root, rel, raw):
 @contextmanager
 def replace_pictures(root, rel, raw, updated, stamps, conflict):
     # Файлы, на которые по-прежнему ссылается BaseForm или команда, остаются в проекте.
-    obsolete = picture_paths(raw, rel) - picture_paths(updated, rel)
-    names = {item.get("name") for item in ET.fromstring(updated).iter()}
+    form = ET.fromstring(updated)
+    retained = {item.casefold() for item in _editor_pictures(rel, form)}
+    owners = {(n.tag, n.get("name"), n.get("id")) for n in form.iter() if n.get("name")}
+    backup = project_data(root) / "Removed" / uuid4().hex
     moved = []
     try:
-        for item in sorted(obsolete):
-            if Path(item).parent.name not in names:
+        for item, owner in _editor_pictures(rel, ET.fromstring(raw)).items():
+            if item.casefold() in retained or owner not in owners:
                 continue
             path = safe_file(root, item)
             if not path.exists():
                 continue
             if not isinstance(stamps, dict) or stamps.get(item) != _stamp(path):
                 raise conflict("Картинка изменилась на диске. Откройте форму заново · " + item)
-            if not moved:
-                backup = project_data(root) / "Removed" / uuid4().hex
             move_verified(path, backup / item)
             moved.append((path, backup / item))
         yield
