@@ -179,13 +179,14 @@ def project_identity(root):
 
 
 def project_lock(root):
-    # All workspaces use the same settings folder. Lock its existing marker at EOF,
-    # without writing to it. Standalone dumps have only their local runtime.
+    # All workspaces use the same settings folder. A queued merge can reach the
+    # project before its settings exist. Lock the ignore file at EOF, without changing it.
     marker = local_dir(root) / ".gitignore"
     if not marker.is_file():
         if workspace_runtime():
-            raise ValueError("Папка настроек проекта недоступна. Откройте проект заново.")
-        marker = runtime(root) / "write.lock"
+            prepare_private_dir(marker.parent)
+        else:
+            marker = runtime(root) / "write.lock"
     return exclusive_lock(marker, "Другая операция записывает файлы проекта. Повторите позже.")
 
 

@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -13,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "ZCode/packages/desktop/one-c"))
 import creation
 import project_writes
-from storage import project_data, project_lock
+from storage import project_data, project_lock, workspace_scope
 
 TOKEN = "0" * 32
 
@@ -117,6 +118,15 @@ class Writes(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "только для чтения"):
             self.commit()
         self.assertEqual(self.content(), self.before)
+
+    def test_two_workspaces_before_the_first_open(self):
+        first, second = (SimpleNamespace(runtime=self.root.parent / name) for name in ("one", "two"))
+        with workspace_scope(first), project_lock(self.root):
+            with workspace_scope(second), self.assertRaisesRegex(ValueError, "Другая операция"):
+                with project_lock(self.root):
+                    self.fail("Both workspaces acquired the project lock")
+        self.assertFalse((self.root / ".metadata").exists())
+        self.assertEqual((self.root / ".BetterTools/.gitignore").read_text(), "*\n")
 
     def test_names_and_existing_directories(self):
         self.new.parent.mkdir()
