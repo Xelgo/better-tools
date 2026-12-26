@@ -520,7 +520,7 @@ registerFormTools(tool, { fqn, properties, fieldNames, resolve, dataType });
 const schemaAddress = { projectName: z.string(), fqn };
 tool(
   "read_dcs",
-  "Схема компоновки данных (СКД): Report.Имя.Template.Макет или CommonTemplate.Имя. Без id — состав, с id — props и вложенные элементы, с prop — значение целиком: текст длиннее 300 знаков в props заменён на length. Страницы — до nextOffset=null. incomplete: значение показано не полностью, изменить его нельзя.",
+  "Схема компоновки данных (СКД): Report.Имя.Template.Макет, CommonTemplate.Имя, ExternalReport.Имя.Template.Макет или ExternalDataProcessor.Имя.Template.Макет. Без id — состав, с id — props и вложенные элементы, с prop — значение целиком: текст длиннее 300 знаков в props заменён на length. Страницы — до nextOffset=null. incomplete: значение показано не полностью, изменить его нельзя.",
   {
     ...schemaAddress,
     id: z.string().optional(),
@@ -533,7 +533,7 @@ tool(
 );
 tool(
   "edit_dcs",
-  'Изменить СКД по revision из read_dcs. Операции идут по порядку, при ошибке не пишется ничего. set: value как в props. Строка, число и булево пишутся со своим типом, несколько значений — массивом, дата — {"type":"xs:dateTime","value":"2026-12-31T00:00:00"}, ссылка — {"type":"dcscor:DesignTimeValue","value":"Перечисление.Виды.Опт"}. add: what, id родителя, value: filter к variant:0/s|filter — {"field":"Вид","comparisonType":"InList","value":["а",1]}, param — {"name":"Дата","type":"ДатаВремя"}. move: up или down. autofill: поля из запроса.',
+  'Изменить СКД по revision из read_dcs. Операции идут по порядку, при ошибке не пишется ничего. Изменённая СКД внешнего объекта запускает автосборку, состояние в build и get_external_build_status. set: value как в props. Строка, число и булево пишутся со своим типом, несколько значений — массивом, дата — {"type":"xs:dateTime","value":"2026-12-31T00:00:00"}, ссылка — {"type":"dcscor:DesignTimeValue","value":"Перечисление.Виды.Опт"}. add: what, id родителя, value: filter к variant:0/s|filter — {"field":"Вид","comparisonType":"InList","value":["а",1]}, param — {"name":"Дата","type":"ДатаВремя"}. move: up или down. autofill: поля из запроса.',
   {
     ...schemaAddress,
     revision: z.string().min(1),
@@ -609,13 +609,23 @@ tool(
 );
 tool(
   "write_module_source",
-  "Записать текст модуля объекта, включая пустой модуль. Сначала получите его revision через read_module_source. После записи вызовите check_module.",
+  "Записать текст модуля объекта, включая пустой модуль. Сначала получите revision через read_module_source. Изменённый модуль внешнего объекта запускает автосборку, состояние в build и get_external_build_status. После записи вызовите check_module.",
   {
     ...moduleAddress,
     source: z.string(),
     revision: z.string().min(1),
   },
   (args) => writeModule(api, args),
+  false,
+);
+tool(
+  "get_external_build_status",
+  "Статус последней автосборки внешнего объекта из list_projects. queued и running — опросите повторно. done возвращает outputPath готового EPF или ERF. error и cancelled описывают сбой или отмену, lastSuccessfulPath при наличии относится к предыдущей успешной сборке. idle означает, что в сеансе Reader ещё не собирали этот объект.",
+  { projectName: z.string() },
+  async ({ projectName }) => {
+    const project = await findProject(api, projectName, true);
+    return api("external-build", project.id);
+  },
   false,
 );
 tool(

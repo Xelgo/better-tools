@@ -748,6 +748,8 @@ class Handler(BaseHTTPRequestHandler):
             return workspace.compare_progress or {}
         if path=='/api/progress':
             return workspace.progress()
+        if path=='/api/external-build':
+            return workspace.external_build_status(rel)
         if path=='/api/session':
             return read_session(workspace)
         if path=='/api/pins':
@@ -1172,6 +1174,7 @@ class Handler(BaseHTTPRequestHandler):
                                 build = workspace.build_external(project)
                                 if build:
                                     payload['build'] = build
+                                    payload['externalBuild'] = workspace.external_build_status(project)
                     else:
                         payload=save(dump,body,self.path=='/api/preview')
                     qualify(payload,scope)
@@ -1271,7 +1274,7 @@ class Handler(BaseHTTPRequestHandler):
                         dump, _, _ = self.server.workspace.resolve(rel or 'Configuration.xml')
                     payload = (dump.subsystem_synonyms(self.server.writer, ('CommonPicture',))
                                if path == '/api/picture-synonyms' else dump.subsystem_synonyms(self.server.writer))
-                elif path in ('/api/workspace','/api/progress','/api/compare-progress','/api/modules'):
+                elif path in ('/api/workspace','/api/progress','/api/external-build','/api/compare-progress','/api/modules'):
                     payload = self.api(path,rel)
                 else:
                     with self.server.writer:

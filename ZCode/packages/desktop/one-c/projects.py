@@ -173,6 +173,7 @@ class Workspace:
                                  on_debug_stop=analyzer_host.debug_stopped if analyzer_host else None,
                                  before_update=self.stop_debug_clients, on_finish=self.bases_changed)
         self.parallel = []
+        self.external_builds = {}
         self.point_log = []  # Changes of breakpoints by windows and agents, see breakpoints.py.
         self.points = None  # The present breakpoints, None before the first reading.
         self.agent_points = {}  # The points that an agent has set, as it knows them.
@@ -491,8 +492,26 @@ class Workspace:
                     worker = Platform(self.guard, self.events, versions=self.platform.versions,
                                       on_finish=self.bases_changed)
                     self.parallel.append(worker)
-            worker.enqueue_build(Path(project["path"]), base, **options)
+            previous = self.external_builds.get(key, {})
+            current = dict(buildId=uuid4().hex, state="queued", lastSuccessfulPath=previous.get("lastSuccessfulPath"))
+            self.external_builds[key] = current
+
+            def report(state, message="", output=None):
+                # 新保存覆盖待构建项时，旧任务不能覆盖这个对象的新状态。
+                if self.external_builds.get(key) is current:
+                    current.update(state=state, message=message)
+                    if output is not None:
+                        current.update(outputPath=str(output), lastSuccessfulPath=str(output))
+
+            worker.enqueue_build(Path(project["path"]), base, report=report, **options)
             return self.progress()
+
+    def external_build_status(self, key):
+        with self.guard:
+            project = self.require(self.state["projects"], key)
+            if project["kind"] != "external":
+                raise ValueError("Выберите внешний отчёт или обработку из list_projects")
+            return dict(self.external_builds.get(key, {"state": "idle"}))
 
     def retry_analyzer(self, download, stream=None, size=0):
         # 下载不能占用工作区写锁。只淘汰失败的会话，保留其他项目的索引和草稿。
@@ -1017,6 +1036,7 @@ class Workspace:
         return attachment
 
     def release_project(self, key):
+        self.external_builds.pop(key, None)
         dump = self.dumps.pop(key, None)
         if dump is not None:
             self.release_indexer(dump)

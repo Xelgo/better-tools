@@ -180,7 +180,8 @@ async function save(api, { projectName, modulePath, revision }, change) {
   const { prefix, kind } = await findProject(api, projectName);
   await moduleDocument(api, prefix, modulePath);
   const saved = await api("save", prefix + modulePath, { revision, ...change });
-  return { modulePath, project: kind, revision: saved.revision, ...saved.method };
+  return { modulePath, project: kind, revision: saved.revision, ...saved.method,
+    ...(saved.externalBuild && { build: saved.externalBuild }) };
 }
 
 export const writeModule = (api, { source, ...args }) => save(api, args, { text: source });

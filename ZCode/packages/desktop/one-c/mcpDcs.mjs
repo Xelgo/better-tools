@@ -228,7 +228,8 @@ export async function editDcs(api, { projectName, fqn, revision, operations }) {
   return {
     fqn,
     revision: saved.revision,
-    changed: saved !== doc,
+    changed: saved.revision !== doc.revision,
+    ...(saved.externalBuild && { build: saved.externalBuild }),
     ids,
     ...(also.length && { also }),
     ...(queries.length && { queries }),
