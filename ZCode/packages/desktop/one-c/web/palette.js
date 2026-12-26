@@ -547,7 +547,7 @@ function paintPalette(t) {
       : "Основная конфигурация · Только чтение";
   const groups = new Map();
   const props = t.multi ? formSelection.props(t,subject,help) : t.mode==="form" ? formPropertyGroups.properties(t,node) : node.props.slice();
-  if (!compare?.only && !t.multi && !t.formMember && t.mode === "form" && t.doc.bindingInfo && ["Button", "Command"].includes(node.kind)) {
+  if (!compare?.only && !t.multi && !t.formMember && node.extensionOrigin !== "source" && t.mode === "form" && t.doc.bindingInfo && ["Button", "Command"].includes(node.kind)) {
     const action = document.createElement("button");
     action.textContent = "Привязать команду…";
     action.onclick = () => formBindings.launch(t, "bind");

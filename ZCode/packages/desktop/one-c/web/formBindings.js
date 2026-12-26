@@ -42,6 +42,7 @@ window.formBindings = (() => {
   async function save(t, doc, options) {
     guard(t);
     if (t.revision !== doc.revision) throw Error("Форма изменилась. Откройте диалог ещё раз.");
+    window.checkFormSource(doc, {refs:[options.elementRef], controls:[options.button, options.before], command:options.command});
     t.saving = true;
     try {
       const result = await metadataTools.post("save", {

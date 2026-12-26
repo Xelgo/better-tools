@@ -1050,7 +1050,7 @@ class Dump:
                 break
         return {"Version85": "light", "Taxi": "taxi"}.get(selected, default)
 
-    def form(self, rel, raw=None, *, source=..., picture_sources=None, copied=None):
+    def form(self, rel, raw=None, *, source=..., picture_sources=None, copied=None, minimal=False):
         root=xml(self.path(rel) if raw is None else raw)
         if root.tag!='Form': raise ValueError('Нет описания управляемой формы')
         reader = self
@@ -1059,7 +1059,7 @@ class Dump:
             if source is ...:
                 source = extension_forms.original(self, rel)
             if source is not None:
-                reader = extension_forms.Preview(self, source, root)
+                reader = extension_forms.Preview(self, source, root, minimal)
         commands={x.get('name'):x for x in root.findall('Commands/Command')}
         pictures={}
         fonts = {}
@@ -1276,6 +1276,8 @@ class Dump:
                         children=[control(c,r) for c,r in indexed(x,ref,'ChildItems')],
                         bar=[control(c,r) for c,r in indexed(x,ref,'AutoCommandBar','ChildItems')])
         layout=control(root,'0')
+        if minimal:
+            reader.source_controls(layout, control)
         layout["previewInterface"] = self.preview_interface(Path(rel).as_posix())
         if reader is not self:
             layout["previewAttributes"] = extension_forms.preview_attributes(attributes)

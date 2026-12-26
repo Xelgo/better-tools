@@ -91,7 +91,7 @@ function paneTabs(host, selected) {
   }
 }
 function formOrigin(node) {
-  return ({source: node.owner ? "Основная конфигурация" : "Основная конфигурация · доступно заимствование",
+  return ({source: "Из основной конфигурации · Только чтение",
     borrowed: "Заимствовано из основной конфигурации", own: "Добавлено в расширении",
     extension: "Форма заимствована из основной конфигурации"})[node.extensionOrigin] || "";
 }
@@ -112,6 +112,9 @@ function changedFormNode(t, n) {
 function updateFormActions(t) {
   const enabled = borrowedForm(t);
   const badge = $("extensionFormStatus"), toggle = $("changedFormOnly"), reload = $("refreshExtensionForm");
+  const source = enabled && (t.formMember || t.byId.get(t.ref))?.extensionOrigin === "source";
+  $("bindCommand").disabled = source;
+  $("formEvents").disabled = source;
   badge.hidden = toggle.hidden = reload.hidden = !enabled;
   if (!enabled) {
     t.changedFormOnly = false;
@@ -127,6 +130,9 @@ function updateFormActions(t) {
   badge.title = [message, ...removed].join("\n");
   reload.hidden = !!state.minimal;
   if (state.minimal) {
+    const note = document.createElement("div");
+    note.textContent = "Разметка из основной конфигурации · Только чтение";
+    badge.append(note);
     const add = document.createElement("button");
     add.textContent = "Добавить разметку";
     add.title = t.dirty ? "Сначала сохраните изменения формы" : "Заимствовать элементы формы и используемые поля";

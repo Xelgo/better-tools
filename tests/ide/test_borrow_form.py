@@ -1,6 +1,9 @@
 """Projected list forms and the metadata needed by a partial extension import."""
 
+from xml.etree.ElementTree import tostring
+
 from test_mcp_modules import McpArea, PURPOSE
+import app
 from check_extension_borrow import describe, descriptor, files
 from check_forms import write
 from extension_forms import borrowed_form_xml, refresh
@@ -101,11 +104,128 @@ class BorrowForm(McpArea):
         state = self.ask("get_form_layout_snapshot", formPath=FQN)
         self.assertEqual(state["origin"], "borrowed")
         self.assertFalse(state["extensionForm"]["outdated"])
-        self.assertEqual(state["children"], [])
+        self.assertFalse(state["layoutBorrowed"])
+        self.assertIn("mainAttribute=Form", state["hint"])
+        self.assertEqual([n["origin"] for n in state["children"]], ["source", "source"])
+        self.assertEqual(state["children"][0]["children"][0]["data"], "Список.Description")
+        self.assertEqual(state["attributes"][0]["origin"], "source")
+        self.assertEqual(state["commands"][0]["origin"], "source")
         self.add(fqn=FQN)
         self.assertEqual((self.ext / BODY).read_bytes(), borrowed_form_xml(self.src / BODY, "Form"))
         self.assertEqual(self.text(self.ext, picture), "Картинка")
         self.assertEqual(files(self.src), before)
+
+    def test_minimal_same_files(self):
+        other = self.folder / "Второе"
+        other.mkdir()
+        config = "Configuration.xml"
+        (other / config).write_bytes((self.ext / config).read_bytes())
+        before = files(self.src)
+        with self.page() as page:
+            self.open_module(page, MODULE)
+            result = page.evaluate("async () => await projects.borrow(active.n)")
+        self.attach("extension", other, owner="main")
+        reply = self.ask("borrow_metadata", other.name, modulePath=MODULE)
+        self.assertCountEqual([p.removeprefix(f"@{self.target}/") for p in result["paths"]], reply["files"])
+        self.assertEqual(result["objects"], reply["objects"])
+        self.assertEqual(reply["objects"], ["Catalog.Краски", FQN])
+        self.assertEqual(reply["fileCount"], 5)
+
+        def contents(folder):
+            # Only the new extension objects and their generated types get fresh UUIDs.
+            data = files(folder)
+            for path in list(data):
+                if path.as_posix() not in ("Catalogs/Краски.xml", FORM + ".xml"):
+                    continue
+                root = xml(data[path])
+                del root[0].attrib["uuid"]
+                for tag in ("TypeId", "ValueId"):
+                    for value in root.iter(tag):
+                        value.text = ""
+                data[path] = tostring(root)
+            return data
+
+        self.assertEqual(contents(self.ext), contents(other))
+        self.assertEqual(files(self.src), before)
+
+    def test_minimal_source_and_own(self):
+        bar = ('<AutoCommandBar name="Панель" id="-1"><ChildItems><Button name="НаПанели" id="4">'
+               '<CommandName>Form.Command.Проба</CommandName></Button></ChildItems></AutoCommandBar>')
+        source = listing(["Create"]).replace('<AutoCommandBar name="Панель" id="-1"/>', "<Width>60</Width>" + bar)
+        write(self.src, BODY, source.replace('<Command name="Проба" id="1">', '<Command name="Проба" id="1"><Action>Тест</Action>'))
+        self.add(modulePath=MODULE)
+        own = '<ChildItems><InputField name="Свой" id="1"><Width>9</Width></InputField></ChildItems>'
+        write(self.ext, BODY, self.text(self.ext, BODY).replace("<Attributes/>", own + "<Attributes/>", 1))
+        before = files(self.src), files(self.ext)
+        state = self.ask("get_form_layout_snapshot", formPath=FQN)
+        self.assertEqual([n["origin"] for n in state["children"]], ["source", "source", "own"])
+        table, button, local = state["children"]
+        self.assertEqual(state["Width"], "60")
+        self.assertEqual(state["bar"][0]["origin"], "source")
+        self.assertEqual(state["commands"][0]["handler"], "Тест")
+        self.assertIn(dict(name="НаПанели", origin="source", command="Form.Command.Проба"), state["buttons"])
+        args = dict(formPath=FQN, revision=state["revision"])
+        ref, own_ref = table["ref"], local["ref"]
+        props = self.ask("form_element_properties", **args, refs=[ref])["properties"]
+        self.assertIn(("DataPath", "Список", "readonly"), [(p["key"], p["value"], p["kind"]) for p in props])
+        bind = dict(moduleRevision=state["moduleRevision"], createHandler=True)
+        changes = [dict(name="Width", value=21)]
+        calls = [
+            ("form_element_properties", dict(refs=[own_ref, ref], changes=changes)),
+            ("remove_form_elements", dict(refs=[own_ref, ref])),
+            ("move_form_element", dict(element="Таблица", target="Свой", position="before")),
+            ("move_form_element", dict(element="Свой", target="Проба", position="after")),
+            ("add_form_element", dict(kind="InputField", parent="Таблица")),
+            ("add_form_element", dict(kind="Button", command="Проба")),
+            ("add_form_element", dict(dataPath="Список.Description")),
+            ("bind_form_event", dict(bind, event="OnChange", elementRef=ref)),
+            ("bind_form_command", dict(bind, command="Другая", handler="Новая", button=button["name"])),
+        ]
+        results = self.call(*[(name, dict(extra, **args, projectName="Дополнение")) for name, extra in calls])
+        for (name, _), reply in zip(calls, results, strict=True):
+            with self.subTest(tool=name):
+                self.assertIn("mainAttribute=Form", reply.get("error", ""))
+        self.assertEqual((files(self.src), files(self.ext)), before)
+        changed = self.ask("form_element_properties", **args, refs=[own_ref], changes=changes)
+        self.assertEqual(changed.get("updated"), 1, changed)
+        self.assertEqual(xml(self.ext / BODY).findtext("ChildItems/InputField/Width"), "21")
+        self.assertIsNone(xml(self.ext / BODY).find("ChildItems/Table"))
+        self.assertEqual(files(self.src), before[0])
+
+    def test_minimal_large_form(self):
+        items = "".join(f'<InputField name="Поле{i}" id="{i}"><Width>12</Width></InputField>' for i in range(1, 1501))
+        write(self.src, BODY, '<Form version="2.21"><AutoCommandBar name="Панель" id="-1"/>'
+              f'<ChildItems>{items}</ChildItems><Attributes/></Form>')
+        self.add(modulePath=MODULE)
+        dump = app.Dump(self.ext)
+        dump.base_configuration, dump.base_dump = str(self.src), app.Dump(self.src)
+        raw = (self.ext / BODY).read_bytes()
+        view = app.document(dump, BODY, raw)
+        self.assertEqual(len(view["layout"]["children"]), 1500)
+        refs = {n["id"] for n in view["nodes"] if n.get("extensionOrigin") == "source"}
+        self.assertTrue(all(item["ref"] in refs for item in view["layout"]["children"]))
+        self.assertEqual((self.ext / BODY).read_bytes(), raw)
+
+    def test_minimal_direct(self):
+        self.add(modulePath=MODULE)
+        dump = app.Dump(self.ext)
+        dump.base_configuration, dump.base_dump = str(self.src), app.Dump(self.src)
+        raw = (self.ext / BODY).read_bytes()
+        view = app.document(dump, BODY, raw)
+        self.assertEqual(len(view["layout"]["children"]), 2)
+        nodes = {n["id"]: n for n in view["nodes"]}
+        for item in view["layout"]["children"]:
+            node = nodes[item["ref"]]
+            self.assertEqual((node["support"], node["extensionOrigin"]), (0, "source"))
+            self.assertTrue(all(p["kind"] == "readonly" for p in node["props"]))
+        describe(self.src, FORM + ".xml", descriptor("Form", "Палитра"))
+        for missing in (False, True):
+            if missing:
+                dump.base_configuration = None
+                dump.project_prefix = "@ext/"
+            doc = app.document(dump, BODY, raw)
+            self.assertIn("недоступна", doc["extensionForm"]["reason"])
+            self.assertFalse(doc["layout"]["children"])
 
     def test_minimal_editor_interception(self):
         write(self.src, MODULE, "&НаКлиенте\nПроцедура ПриОткрытии(Отказ)\nКонецПроцедуры\n")
@@ -124,6 +244,23 @@ class BorrowForm(McpArea):
             self.assertFalse(page.evaluate("active.doc.extensionForm.outdated"))
             self.assertIsNone(xml(self.ext / BODY).find("BaseForm/ChildItems"))
             self.assertIn("Заимствован только модуль", page.inner_text("#extensionFormStatus"))
+            before = files(self.src), files(self.ext)
+            self.assertIn("из основной конфигурации", page.inner_text("#extensionFormStatus"))
+            self.assertIn("Таблица", page.inner_text("#outline"))
+            self.assertIn("Список", page.inner_text("#formData"))
+            page.locator('#dataTabs [data-pane="Команды"]').click()
+            self.assertIn("Проба", page.inner_text("#formData"))
+            table = page.locator("#outline [data-ref]").filter(has_text="Таблица")
+            ref = table.get_attribute("data-ref")
+            self.assertTrue(page.locator(f'#preview [data-control="{ref}"]').count())
+            table.click()
+            self.assertIn("Список", page.inner_text("#palette"))
+            self.assertFalse(page.locator("#palette input, #palette select, #palette textarea").count())
+            for button in ("removeFormElement", "moveUp", "moveDown", "bindCommand", "formEvents"):
+                self.assertTrue(page.is_disabled("#" + button), button)
+            page.keyboard.press("Delete")
+            self.assertFalse(page.evaluate("active.dirty"))
+            self.assertEqual((files(self.src), files(self.ext)), before)
             module = (self.ext / MODULE).read_bytes()
             page.get_by_role("button", name="Добавить разметку").click()
             page.wait_for_function("active?.doc?.extensionForm && !active.doc.extensionForm.minimal")
