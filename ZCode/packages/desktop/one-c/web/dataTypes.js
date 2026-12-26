@@ -125,6 +125,7 @@ window.dataTypeEditor = (schema, initial, {
       twist + check + glyph + '<span title="' + label + '">' + label + '</span></div>';
   }
   const candidates = new Map();
+  const hint = field("Hint"), defaultHint = hint.textContent, hideHint = hint.hidden;
   function render() {
     candidates.clear();
     const query = normalized(search.value);
@@ -170,6 +171,10 @@ window.dataTypeEditor = (schema, initial, {
       if (groups[type] && !names.length && !available.length) rows.push('<div class="typeEmpty">Нет объектов</div>');
     }
     tree.innerHTML = rows.join("") || '<div class="typeEmpty">Ничего не найдено</div>';
+    hint.hidden = !candidates.size && hideHint;
+    hint.textContent = candidates.size
+      ? '"Добавить в расширение" сразу запишет файлы. Если нажать "Отмена", объект останется в расширении.'
+      : defaultHint;
     refresh();
   }
   function focus() {
