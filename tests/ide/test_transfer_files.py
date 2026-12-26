@@ -244,8 +244,10 @@ class TransferFiles(unittest.TestCase):
         local, remote = self.tree({key: OBJECTS[key]}), self.tree({})
         (local / "CommonTemplates/Data/Ext/.hidden").write_bytes(b"")
         review = self.compare(local, remote)
-        with self.assertRaisesRegex(ValueError, "Остались файлы объекта.*CommonTemplates/Data/Ext/.hidden"):
-            review.apply([row["id"] for row in review.rows])
+        for row in review.rows:
+            self.assertTrue(row["locked"])
+            self.assertRegex(row["reason"], "Остались файлы объекта.*CommonTemplates/Data/Ext/.hidden")
+        self.assertEqual(review.apply([row["id"] for row in review.rows if not row["locked"]]), 0)
         self.assertTrue((local / "CommonTemplates/Data/Ext/Template.bin").is_file())
 
     def test_backup_rollback_and_stale(self):

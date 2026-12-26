@@ -418,6 +418,40 @@ def exercise(base):
             assert "<Form>Дополнение</Form>" in (root / "Documents/Заказ.xml").read_text("utf-8")
             page.wait_for_selector(".projectRow")
             owner = other / "Documents/Заказ.xml"
+            command_xml = ('<Command uuid="77777777-7777-7777-7777-777777777777">'
+                           '<Properties><Name>Print</Name></Properties></Command>')
+            owner.write_text(owner.read_text("utf-8").replace("</ChildObjects>", command_xml + "</ChildObjects>"), "utf-8")
+            code = Path("Documents/Заказ/Commands/Print/Ext/CommandModule.bsl")
+            (other / code).parent.mkdir(parents=True)
+            (other / code).write_bytes(b"// print")
+            editable = rules.read_bytes()
+            rules.write_bytes(editable.replace(b"11111111-1111-1111-1111-111111111111",
+                                               b"55555555-5555-5555-5555-555555555555").replace(b'",1,1,0,', b'",1,0,0,'))
+            for locked in (True, False):
+                open_dialog()
+                page.fill("#wsCompareFolder", str(other))
+                page.click("#wsApply")
+                page.fill("#mergeSearch", "CommandModule.bsl")
+                row = page.locator(".mergeRow.leaf").filter(has_text="Модуль команды")
+                if locked:
+                    expect(row.locator("input")).to_be_disabled()
+                    expect(row).to_contain_text("Номер")
+                    assert "Номер" in row.locator("input").get_attribute("title")
+                    row.locator("button").first.click()
+                    expect(page.locator("#mergeMessage")).to_contain_text("Номер")
+                    page.click("#mergeCancel")
+                    rules.write_bytes(editable)
+                else:
+                    row.locator("input").check()
+                    expect(page.locator("#mergeSelected")).to_have_text("Выбрано · 2")
+                    page.click("#mergeApply")
+                    expect(page.locator("#questionText")).to_contain_text("Состав и порядок")
+                    expect(page.locator("#questionText")).to_contain_text("Заказ")
+                    page.click("dialog.question .yes")
+                    page.wait_for_selector("#mergeDialog", state="hidden")
+                    assert (root / code).read_bytes() == b"// print"
+                    assert command_xml in (root / "Documents/Заказ.xml").read_text("utf-8")
+                    page.wait_for_selector(".projectRow")
             missing = "<DefaultObjectForm>Document.Заказ.Form.НетФормы</DefaultObjectForm>"
             owner.write_text(owner.read_text("utf-8").replace("</Properties>", missing + "</Properties>", 1), "utf-8")
             open_dialog()

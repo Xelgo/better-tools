@@ -2,13 +2,16 @@
 
 import sys
 import unittest
+from collections import Counter
 from hashlib import sha256
 from itertools import product
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
+from xml.etree import ElementTree as ET
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ZCode/packages/desktop/one-c"))
+import language
 from metadata import Dump
 from metadata_merge import CONFIG, RULES, Comparison
 
@@ -38,9 +41,9 @@ def form(name="Items", form_name="Main", n=2):
         base + ".xml": obj("Form", form_name, n + 10), base + "/Ext/Form.xml": b"<Form/>"}
 
 
-def rules(mode, members=((1, 3, 4),)):
+def rules(mode, members=((1, 3, 4),), root=1):
     items = "".join(f"{m},0,{uid(i)},{uid(j)}," for m, i, j in members)
-    return (f'{{6,0,1,{uid(1)},0,{uid(1)},"","","Sample",{2 + len(members)},1,0,{uid(1)},{uid(1)},'
+    return (f'{{6,0,1,{uid(1)},0,{uid(1)},"","","Sample",{2 + len(members)},{root},0,{uid(1)},{uid(1)},'
             f'{mode},0,{uid(2)},{uid(2)},{items}0,0,0,1,0,0,0,1,0,1,0,1,1,1,1}}').encode()
 
 
@@ -97,21 +100,25 @@ class MergeSelection(unittest.TestCase):
     def check_default(self, before, after, label):
         for add in (True, False):
             review = self.compare(before, after) if add else self.compare(after, before)
-            ids = [r["id"] for r in review.rows if ("Свойства" in r["path"]) == add]
+            assigned = next(r for r in review.rows if r["path"][-1] == label)
+            for row in review.rows:
+                self.assertEqual(row["linked"], available(review))
             with patch("metadata_merge.commit") as commit:
-                with self.assertRaisesRegex(ValueError, "Main.*" + ("Отметьте" if add else label)):
-                    review.apply(ids)
+                with self.assertRaisesRegex(ValueError, "Отметьте.*" + label):
+                    review.apply([r["id"] for r in review.rows if r is not assigned])
+                with self.assertRaisesRegex(ValueError, "Отметьте") as error:
+                    review.apply([assigned["id"]])
+                self.assertTrue(any(f'"{r["path"][-1]}"' in str(error.exception)
+                                    for r in review.rows if r is not assigned))
                 commit.assert_not_called()
-            if add:
-                review.apply([r["id"] for r in review.rows if r["path"][-1] != label])
-                self.assertTrue(all((self.root / rel).exists() for rel in after))
-            else:
-                review.apply([r["id"] for r in review.rows])
-                self.assertFalse(any((self.root / rel).exists() for rel in after.keys() - before.keys()))
+            review.apply(assigned["linked"])
+            for rel in after.keys() - before.keys():
+                self.assertEqual((self.root / rel).exists(), add)
 
     def test_configuration_defaults(self):
         for key, kind, label in (("DefaultLanguage", "Language", "Основной язык"),
-                                 ("DefaultReportForm", "CommonForm", "Основная форма отчёта")):
+                                 ("DefaultReportForm", "CommonForm", "Основная форма отчёта"),
+                                 ("DefaultReportVariantForm", "CommonForm", "Основная форма варианта отчёта")):
             before = {CONFIG: obj("Configuration", "Sample", 1, props=f"<{key}/>")}
             after = {CONFIG: obj("Configuration", "Sample", 1, f"<{kind}>Main</{kind}>",
                                  f"<{key}>{kind}.Main</{key}>"), f"{kind}s/Main.xml": obj(kind, "Main", 2)}
@@ -132,14 +139,16 @@ class MergeSelection(unittest.TestCase):
         full = command | {MODULE: b"// run"}
         for left, right, missing in ((catalog(), full, "Состав и порядок"), (full, catalog(), "Модуль команды")):
             review = self.compare(left, right)
+            self.assertTrue(all(r["linked"] == [0, 1] for r in review.rows))
             with patch("metadata_merge.commit") as commit:
-                with self.assertRaisesRegex(ValueError, "Run.*" + missing):
+                with self.assertRaisesRegex(ValueError, "Отметьте.*" + missing):
                     review.apply([r["id"] for r in review.rows if r["file"] == (MODULE if MODULE in right else OWNER)])
                 commit.assert_not_called()
             self.assertEqual(review.apply([0, 1]), 2)
-        review = self.compare(catalog(), full)
-        self.assertEqual(review.apply([r["id"] for r in review.rows if r["file"] == OWNER]), 1)
-        self.assertEqual((self.root / OWNER).read_bytes(), command[OWNER])
+        for left, right in ((catalog(), command), (full, command)):
+            review = self.compare(left, right)
+            self.assertEqual(review.apply(available(review)), 1)
+            self.assertIn('Нет модуля команды "Run"', " ".join(review.warnings))
 
     def test_rule_origin(self):
         for mode, label in ((0, "Обе стороны"), (1, "База"), (2, "Проект")):
@@ -160,9 +169,45 @@ class MergeSelection(unittest.TestCase):
 
         review = self.compare(catalog(props=EMPTY) | support,
                               form() | catalog("<Form>Main</Form>", DEFAULT) | support)
-        self.assertRegex(review.rows[available(review)[0]]["warning"], "Main.*поддержк.*Снимите.*Форма объекта")
+        assignment = next(r for r in review.rows if r["path"][-1] == "Форма объекта")
+        self.assertRegex(assignment["reason"], "Main.*поддержк")
+        self.assertEqual(review.apply(available(review)), 0)
+        self.assertEqual((self.root / OWNER).read_bytes(), catalog(props=EMPTY)[OWNER])
+
+    def test_locked_removal(self):
+        attr = member("Attribute", "Code", 3)
+        full = form() | catalog(attr + member("Command", "Run", 5) + "<Form>Main</Form>", DEFAULT)
+        full[MODULE] = b"// run"
+        empty = {CONFIG: obj("Configuration", "Sample", 1)}
+        for target, locked, name in ((empty, 2, "Items"), (empty, 12, "Main"),
+                                     (catalog(attr, EMPTY), 3, "Code"), (catalog(attr, EMPTY), 12, "Main")):
+            support = {RULES: rules(int(locked != 2), [(0, locked, locked)] if locked != 2 else [])}
+            for left, right in ((full, target), (target, full)):
+                for lang in ("ru", "en"):
+                    with self.subTest(locked=locked, lang=lang, remove=left is full), language.using(lang):
+                        review = self.compare(left | support, right | support)
+                        self.assertTrue(review.rows)
+                        for row in review.rows:
+                            self.assertTrue(row["locked"], row)
+                            self.assertIn(name, row["reason"])
+                            if lang == "en":
+                                self.assertNotRegex(row["reason"], "[А-Яа-я]")
+                        self.assertEqual(review.apply(available(review)), 0)
+                        self.assertTrue(all((self.root / k).read_bytes() == v for k, v in left.items()))
+
+    def test_default_switch(self):
+        a = form() | catalog("<Form>Main</Form>", DEFAULT)
+        b = form(form_name="New") | catalog("<Form>New</Form>", DEFAULT.replace("Main", "New"))
+        b["Catalogs/Items/Forms/New.xml"] = obj("Form", "New", 13)
+        for left, right in ((a, b), (b, a)):
+            review = self.compare(left, right)
+            self.assertTrue(all(r["linked"] == available(review) for r in review.rows))
+            review.apply(available(review))
+            self.assertFalse(review.warnings)
+        both = a | b | catalog("<Form>Main</Form><Form>New</Form>", DEFAULT)
+        review = self.compare(both, both | catalog("<Form>Main</Form><Form>New</Form>", EMPTY))
         self.assertEqual(review.apply(available(review)), 1)
-        self.assertRegex(" ".join(review.warnings), "Main.*поддержк")
+        self.assertFalse(review.warnings)
 
     def test_existing_damage(self):
         defined = catalog(member("Command", "Run", 5)) | {MODULE: b"// run"}
@@ -204,6 +249,29 @@ class MergeSelection(unittest.TestCase):
         self.assertEqual((self.root / new).read_bytes(), right[new])
         self.assertEqual((self.root / OWNER).read_bytes(), left[OWNER].replace(b"Run", b"Go"))
 
+    def test_command_name_swap(self):
+        other = MODULE.replace("/Run/", "/Go/")
+        left = catalog(member("Command", "Run", 5) + member("Command", "Go", 6)) | {MODULE: b"run", other: b"go"}
+        right = catalog(member("Command", "Go", 5) + member("Command", "Run", 6)) | {MODULE: b"go", other: b"run"}
+        review = self.compare(left, right)
+        self.assertEqual(len(available(review)), 4)
+        self.assertTrue(all(row["linked"] == available(review) for row in review.rows))
+        review.apply(review.rows[0]["linked"])
+        self.assertTrue(all((self.root / k).read_bytes() == v for k, v in right.items()))
+
+    def test_supplier_command_rename(self):
+        new = MODULE.replace("/Run/", "/Go/")
+        left = catalog(member("Command", "Run", 5)) | {MODULE: b"// run", RULES: rules(1, [(1, 5, 15)])}
+        right = catalog(member("Command", "Go", 15)) | {new: b"// go"}
+        review = self.compare(left, right, supplier=True)
+        ids = available(review)
+        self.assertEqual(len(ids), 3)
+        self.assertTrue(all(review.rows[i]["linked"] == ids for i in ids))
+        review.apply(ids)
+        self.assertEqual((self.root / OWNER).read_bytes(), left[OWNER].replace(b"Run", b"Go"))
+        self.assertEqual((self.root / new).read_bytes(), right[new])
+        self.assertFalse((self.root / MODULE).exists())
+
     def test_database_description(self):
         support = {RULES: rules(0, [(0, 5, 5)])}
         right = catalog(member("Command", "Run", 5)) | {MODULE: b"// run"}
@@ -229,27 +297,92 @@ class MergeSelection(unittest.TestCase):
         self.assertEqual((self.root / OWNER).read_bytes(), catalog(children(0) + extra)[OWNER])
 
     def test_all_available(self):
-        def sample(command, module, entry, descriptor, default):
-            children = member("Attribute", "Code", 3)
-            if command:
-                children += member("Command", "Run", 5)
-            if entry:
-                children += "<Form>Main</Form>"
-            files = catalog(children, DEFAULT if default else EMPTY)
-            if module:
-                files[MODULE] = b"// run"
-            if descriptor:
-                files.update({k: v for k, v in form().items() if "/Forms/" in k})
-            return files
-
-        for flags in product((False, True), repeat=5):
-            for locked in ((), (3,), (5, 12), (2,)):
-                with self.subTest(flags=flags, locked=locked):
-                    support = {RULES: rules(1, [(0, i, i) for i in locked])} if locked else {}
-                    left = sample(*flags) | support
-                    right = sample(*(not v for v in flags)) | support
-                    review = self.compare(left, right)
-                    ids = available(review)
-                    with patch("metadata_merge.commit") as commit:
+        for case, (left, right) in enumerate(transfers()):
+            existing = damage(left) | damage(right)
+            for bits in product((0, 1), repeat=5):
+                root, owner, *children = bits
+                support = {RULES: rules(owner, [(m, n, n) for m, n in zip(children, (3, 5, 12))], root)}
+                with self.subTest(case=case, modes=bits):
+                    try:
+                        review = self.compare(left | support, right | support)
+                        ids = available(review)
                         self.assertEqual(review.apply(ids), len({review.rows[i]["file"] for i in ids}))
-                        self.assertEqual(commit.called, bool(ids))
+                        result = {p.relative_to(self.root).as_posix(): p.read_bytes()
+                                  for p in self.root.rglob("*") if p.is_file()
+                                  and not p.relative_to(self.root).parts[0].startswith(".") and p != self.root / RULES}
+                        self.assertFalse(damage(result) - existing)
+                        if not ids:
+                            self.assertEqual(result, left)
+                        if all(bits) and not existing:
+                            self.assertEqual(result.keys(), right.keys())
+                            self.assertEqual(content(result), content(right))
+                    finally:
+                        self.doCleanups()
+
+
+def transfers():
+    def sample(owner, command, form_name, *, module, descriptor, assigned):
+        children = member("Attribute", "Code", 3)
+        if command:
+            children += member("Command", command, 5)
+        if form_name:
+            children += f"<Form>{form_name}</Form>"
+        default = DEFAULT.replace("Items", owner).replace("Main", assigned) if assigned else EMPTY
+        files = catalog(children, default, owner)
+        if module:
+            files[MODULE.replace("Items", owner).replace("Run", module)] = b"// run"
+        if descriptor:
+            files.update({k: v for k, v in form(owner, descriptor).items() if "/Forms/" in k})
+        return files
+
+    def intact(owner, command, form_name):
+        if not owner:
+            return {CONFIG: obj("Configuration", "Sample", 1)}
+        return sample(owner, command, form_name, module=command, descriptor=form_name, assigned=form_name)
+
+    def moves(old, new):
+        return (("", ""), ("", old), (old, ""), (old, old), (old, new))
+
+    for owner, command, form_name in product(moves("Items", "Goods")[1:], moves("Run", "Go"), moves("Main", "Entry")):
+        if not owner[0] and (command[0] or form_name[0]) or not owner[1] and (command[1] or form_name[1]):
+            continue
+        yield tuple(intact(*side) for side in zip(owner, command, form_name))
+
+    def damaged(command, module, entry, descriptor, assigned):
+        return sample("Items", "Run" * command, "Main" * entry, module="Run" * module,
+                      descriptor="Main" * descriptor, assigned="Main" * assigned)
+
+    for flags in product((False, True), repeat=5):
+        yield damaged(*flags), damaged(*(not v for v in flags))
+
+
+def content(files):
+    return {k: b"".join(v.split()) if k.endswith(".xml") else v for k, v in files.items()}
+
+
+def damage(files):
+    # Derive the required files from the result itself, independently of the comparison rows.
+    expected, assigned, ids = {CONFIG}, set(), Counter()
+    for rel, raw in files.items():
+        if not rel.endswith(".xml") or "/Ext/" in rel:
+            continue
+        obj = ET.fromstring(raw)[0]
+        ids.update(node.get("uuid") for node in obj.iter() if node.get("uuid"))
+        base = rel[:-4]
+        if obj.tag == "Form":
+            expected.add(base + "/Ext/Form.xml")
+        for item in obj.findall("ChildObjects/*"):
+            if item.tag == "Catalog":
+                expected.add(f"Catalogs/{item.text}.xml")
+            elif item.tag == "Form":
+                expected.add(f"{base}/Forms/{item.text}.xml")
+            elif item.tag == "Command":
+                name = item.findtext("Properties/Name")
+                expected.add(f"{base}/Commands/{name}/Ext/CommandModule.bsl")
+        for prop in obj.findall("Properties/*"):
+            if prop.tag.startswith("Default") and prop.text:
+                assigned.add(f"{base}/Forms/{prop.text.split('.')[-1]}.xml")
+    return ({("missing", k) for k in expected - files.keys()} |
+            {("orphan", k) for k in files.keys() - expected} |
+            {("assignment", k) for k in assigned if k not in files or k not in expected} |
+            {("duplicate", k) for k, n in ids.items() if n > 1})

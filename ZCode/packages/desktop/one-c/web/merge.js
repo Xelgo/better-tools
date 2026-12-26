@@ -392,7 +392,8 @@ window.createMerge = ({ post, modal, field, select, note, val, progress, refresh
       el.classList.toggle("accepted", box.checked);
       box.indeterminate = count > 0 && count < ids.length;
       box.setAttribute("aria-label", tr("Принять · {name}", { name: (name) + "" }));
-      if (row?.linked)
+      if (row?.reason) box.title = row.reason;
+      else if (row?.linked)
         box.title = row.linked.some((i) => current.rows[i].rule)
           ? tr("Правило поддержки и изменения объекта переносятся вместе")
           : tr("Файлы и записи в составе выбираются вместе. При переименовании отмечаются оба имени.");
@@ -421,6 +422,14 @@ window.createMerge = ({ post, modal, field, select, note, val, progress, refresh
           });
         }
         if (row.reason) el.children[3].title = row.reason;
+        if (row.locked && row.linked && row.reason) {
+          const reason = document.createElement("small");
+          reason.style.gridColumn = "1 / -1";
+          reason.style.paddingLeft = (depth * 15 + 18) + "px";
+          reason.style.overflowWrap = "anywhere";
+          reason.textContent = row.reason;
+          el.append(reason);
+        }
         if (!row.outgoing && /\.bsl$/i.test(row.file)) {
           const gear = document.createElement("button");
           gear.className = "moduleGear";
@@ -477,7 +486,7 @@ window.createMerge = ({ post, modal, field, select, note, val, progress, refresh
         " " +
         row.right +
         " " +
-        row.origin +
+        tr(row.origin) +
         " " +
         (row.modes || []).join(" ")
       ).toLowerCase();
@@ -508,6 +517,13 @@ window.createMerge = ({ post, modal, field, select, note, val, progress, refresh
     search.focus();
   }
 
+  function limitedList(lines) {
+    const rest = lines.length - 10;
+    const shown = lines.slice(0, 10);
+    if (rest > 0) shown.push(tr("И ещё {count}", { count: rest }));
+    return shown.join("\n");
+  }
+
   async function finish(action) {
     if (pending) return;
     const resume = action === "resume",
@@ -519,14 +535,19 @@ window.createMerge = ({ post, modal, field, select, note, val, progress, refresh
         );
       const deleted = current.rows.filter((r) => selected.has(r.id) && r.kind === "remove").length;
       const rules = current.rows.filter((r) => selected.has(r.id) && r.rule).length;
-      const warnings = current.rows.filter((r) => selected.has(r.id) && r.warning);
+      const whole = current.rows
+        .filter((r) => selected.has(r.id) && r.linked && (r.composition || (r.exact && r.kind === "edit")))
+        .map((r) => r.path.join(" → "));
       const summary =
         tr(
           "Применить изменения к проекту? Выбрано {size}, файлов к удалению {deleted}.{value}",
           {
             size: (selected.size) + "", deleted: (deleted) + "", value: (rules ? tr("\nПравил поддержки к изменению · {rules}", { rules: (rules) + "" }) : "") + ""
           }
-        ) + warnings.map((r) => "\n" + r.warning).join("");
+        ) +
+        (whole.length
+          ? "\n" + tr("IDE заменит эти строки целиком.") + "\n" + limitedList(whole)
+          : "");
       const review = current;
       const accepted = await ask(
         (selected.size ? summary + "\n" : "") +
@@ -573,7 +594,7 @@ window.createMerge = ({ post, modal, field, select, note, val, progress, refresh
       else if (data.count) {
         const result = tr("Объединено файлов · {count}", { count: data.count });
         if (data.warnings?.length)
-          await ask(data.warnings.join("\n"), { title: result, yes: tr("Закрыть"), no: "" });
+          await ask(limitedList(data.warnings), { title: result, yes: tr("Закрыть"), no: "" });
         reopen(result);
       }
     } catch (e) {

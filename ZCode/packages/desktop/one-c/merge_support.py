@@ -196,7 +196,8 @@ def link_choices(changes, rows, groups):
         cause = next((rows[i] for i in linked if changes[i].locked), None)
         locked = cause is not None
         for i in linked:
-            if locked and not changes[i].locked:
-                rows[i]["reason"] = tr("Переносится только вместе с закрытым файлом {value}. {value2}", {'value': format(cause['file']), 'value2': format(cause['reason'])})
+            if locked and rows[i] is not cause:
+                rows[i]["reason"] = tr("Переносится только вместе с закрытым файлом {value}. {value2}",
+                                       {"value": cause["file"] + " · " + cause["path"][-1], "value2": cause["reason"]})
             changes[i].locked = locked
             rows[i].update(locked=locked, linked=linked)
