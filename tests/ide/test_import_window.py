@@ -268,6 +268,127 @@ class ImportWindow(unittest.TestCase):
     def item(self, name):
         return self.page.locator("#wsMenu").get_by_role("menuitem", name=name, exact=True)
 
+    def empty_folder(self):
+        folder = self.folder / "Файловая"
+        (folder / "1Cv8.1CD").rename(self.folder / "saved")
+        return folder
+
+    def create_base(self, args, cwd, *options, **kwargs):
+        db = Path(cwd) / "db"
+        self.assertTrue(db.is_relative_to(self.ws.runtime))
+        if args[1] == "CREATEINFOBASE":
+            self.assertEqual(args[2], f'File="{db}";')
+            self.assertNotIn("/AddInList", args)
+        else:
+            self.assertEqual(args[1:3], ["infobase", "create"])
+            self.assertIn(f"--db-path={db}", args)
+        db.mkdir()
+        (db / "1Cv8.1CD").write_bytes(b"new")
+        (db / "log").touch()
+
+    def test_empty_listed_base_and_first_update(self):
+        folder = self.empty_folder()
+        row = self.open_bases()
+        page = self.page
+        prompt = page.locator("#wsMissingBase")
+        row.dblclick()
+        expect(prompt).to_contain_text("В этой папке нет базы 1С")
+        self.shots("empty")
+        prompt.get_by_text("Отмена").click()
+        expect(prompt).to_have_count(0)
+        self.assertEqual(self.ws.state["apps"], [])
+        page.set_viewport_size(dict(width=1220, height=790))
+        row.drag_to(page.locator("#wsApps"))
+        with patch("project_setup.run", self.create_base):
+            prompt.get_by_text("Создать пустую базу").click()
+            expect(page.locator("#processes")).to_have_attribute("data-state", "done")
+        self.assertEqual(list(folder.iterdir()), [folder / "1Cv8.1CD"])
+        self.assertEqual(self.ws.platform.progress["process"]["steps"][0]["command"], "1cv8 CREATEINFOBASE")
+        expect(page.locator("#wsApps")).to_contain_text("Файловая")
+        self.assertEqual(self.db.loads, [])
+        index = self.db.index
+        self.db.index = lambda name: index(name) if self.db.loads else "<ConfigDumpInfo><ConfigVersions/></ConfigDumpInfo>"
+        with page.expect_request(lambda r: r.method == "POST" and '"command":"update"' in (r.post_data or "")) as sent:
+            if not page.locator("#wsUpdate").is_visible():
+                page.click("#applications")
+            page.click("#wsUpdate")
+        self.assertEqual(sent.value.post_data_json["confirm"], self.ws.state["apps"][0]["id"])
+        self.until(lambda: bool(self.db.loads) or self.ws.platform.progress["state"] == "error")
+        job = self.finish(self.ws)
+        self.assertEqual(job["state"], "done", job)
+        self.assertIn("Configuration.xml", self.db.loads[0][1])
+
+    def test_choose_another_folder(self):
+        folder = self.empty_folder()
+        page = self.page
+        self.open_bases()
+        page.click("#wsAdd")
+        page.fill("#wsBaseName", "Новая")
+        page.fill("#wsFolder", str(folder))
+        page.fill("#wsPassword", "secret")
+        page.click("#wsApply")
+        other = str(self.folder / "Вторая")
+        page.evaluate("path => { window.oneCChooseFolder = async () => path; }", other)
+        page.locator("#wsMissingBase").get_by_text("Выбрать другую папку").click()
+        expect(page.locator("#wsFolder")).to_have_value(other)
+        expect(page.locator("#wsPassword")).to_have_value("")
+        page.click("#wsApply")
+        expect(page.locator("#wsDialog")).to_be_hidden()
+        self.assertEqual(self.ws.state["apps"][0]["base"]["folder"], other)
+        self.assertEqual(self.ws.view()["bases"][0]["folder"], str(folder))
+
+    def test_stop_creation(self):
+        folder = self.empty_folder()
+        page = self.page
+        self.open_bases()
+        page.click("#wsAdd")
+        page.fill("#wsBaseName", "Новая")
+        page.fill("#wsFolder", str(folder))
+        page.check("#wsUseStandalone")
+        page.click("#wsApply")
+
+        def slow(*args, **kwargs):
+            self.create_base(*args)
+            self.ws.platform.active.stopped.wait(15)
+
+        with patch("project_setup.run", slow):
+            page.locator("#wsMissingBase").get_by_text("Создать пустую базу").click()
+            page.get_by_role("button", name="Остановить операцию · Создание базы").click()
+            expect(page.locator("#processes")).to_have_attribute("data-state", "cancelled")
+        self.assertFalse(list(folder.iterdir()))
+        self.assertEqual(self.ws.state["apps"], [])
+
+    def test_choose_during_import(self):
+        folder = self.empty_folder()
+        self.window("Файловая")
+        self.field(WORK).select_option("ibcmd")
+        self.page.fill("#wsLabel", "Копия")
+        other = str(self.folder / "Вторая")
+        self.page.evaluate("path => { window.oneCChooseFolder = async () => path; }", other)
+        self.page.click("#wsApply")
+        self.page.locator("#wsMissingBase").get_by_text("Выбрать другую папку").click()
+        expect(self.page.locator("#wsLabel")).to_have_value("Копия")
+        expect(self.field(WORK)).to_have_value("ibcmd")
+        self.assertEqual(self.submit()[0]["base"]["folder"], other)
+        self.assertEqual(self.ws.view()["bases"][0]["folder"], str(folder))
+
+    def test_create_during_import(self):
+        folder = self.empty_folder()
+        self.window("Файловая")
+        self.field(WORK).select_option("ibcmd")
+        self.page.click("#wsApply")
+        prompt = self.page.locator("#wsMissingBase")
+        expect(prompt).to_contain_text("ibcmd")
+        with patch("project_setup.run", self.create_base):
+            prompt.get_by_text("Создать пустую базу").click()
+            expect(self.page.locator("#wsDialog")).to_be_hidden()
+            job = self.finish(self.ws)
+        self.assertEqual(job["state"], "done", job)
+        self.assertEqual(job["process"]["steps"][0]["command"], "ibcmd infobase create")
+        self.assertEqual(self.saved(), (True, False))
+        self.assertEqual(set(self.ways), {False})
+        self.assertEqual((folder / "1Cv8.1CD").read_bytes(), b"new")
+
     def test_without_configuration(self):
         self.change(self.ws, op="detach", id="main")
         row = self.open_bases()

@@ -532,12 +532,15 @@ class Platform:
             raise ValueError("Не удалось запустить объединение · " + str(exc)) from exc
         return initial
 
-    def start_transfer(self, title, total, operation, *, files_only=False):
+    def start_transfer(self, title, total, operation, *, files_only=False, create_base=False):
         def execute():
             try:
                 revision = operation(activity)
                 if files_only:
                     result = dict(state="done", message=title + " · Выгрузка завершена")
+                elif create_base:
+                    result = dict(state="done", message=title + " · База создана и привязана",
+                                  createdBase=True, workspaceRevision=revision)
                 else:
                     result = dict(state="done", message=title + " · Импорт завершён", workspaceRevision=revision)
             except Exception as exc:

@@ -142,7 +142,9 @@ class EventLog:
                 message = message.split("\n", 1)[0]
                 commands.insert(0, result["platformDetails"])
         else:
-            level, message = "info", "Завершён импорт из базы" if "workspaceRevision" in result else "Команда платформы выполнена"
+            level, message = "info", "Команда платформы выполнена"
+            if "workspaceRevision" in result:
+                message = "База создана и привязана" if result.get("createdBase") else "Завершён импорт из базы"
             if commands:
                 message += " · " + commands[-1].split(" · ")[0]
         self.add(level, "1С", message, "\n".join(commands))

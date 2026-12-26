@@ -77,6 +77,8 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
     with workspace(area) as page:
         post("project", path=str(cfg))
         key = post("project", path=str(ext), kind="extension", owner="main")["projects"][1]["id"]
+        (base / "db").mkdir()
+        (base / "db" / "1Cv8.1CD").touch()
         post("bind", owner="main", base={"kind": "file", "folder": str(base / "db"), "name": "Test"})
         page.reload()
         remove()

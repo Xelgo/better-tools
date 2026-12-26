@@ -69,7 +69,7 @@ class BaseConnection(unittest.TestCase):
 
         for target, value in (("platform_session.PlatformSession", session),
                               ("project_setup.generation_id", lambda *args, **kwargs: "a" * 40),
-                              ("platform1c.Platform.platform_folder", lambda *args: self.folder),
+                              ("platform1c.Platform.version_folder", lambda *args: self.folder),
                               ("infobase_sync.Update.debug_status", check),
                               ("infobase_sync.Update.compare_only", check)):
             self.enterContext(patch(target, value))
@@ -85,7 +85,10 @@ class BaseConnection(unittest.TestCase):
         return ws.change(dict(revision=ws.state["revision"], **body))
 
     def base(self, name, **values):
-        return dict(kind="file", folder=str(self.folder / name), name=name, **values)
+        folder = self.folder / name
+        folder.mkdir(exist_ok=True)
+        (folder / "1Cv8.1CD").touch()
+        return dict(kind="file", folder=str(folder), name=name, **values)
 
     def bind(self, ws, name, key=None, **values):
         owner = ws.state["projects"][0]["id"]
@@ -122,6 +125,62 @@ class BaseConnection(unittest.TestCase):
 
     def flags(self, ws):
         return {a["base"]["name"]: a["base"].get("keepConnection", False) for a in ws.state["apps"]}
+
+    def test_binding_waits_for_one_file_without_locking_the_workspace(self):
+        ws = self.workspace()
+        base = self.base("Remote")
+        target = Path(base["folder"]) / "1Cv8.1CD"
+        release, done, probes = threading.Event(), threading.Event(), []
+        self.addCleanup(release.set)
+        is_file = Path.is_file
+
+        def stalled(path):
+            if path != target:
+                return is_file(path)
+            probes.append((path, ws.writer.locked(), ws.guard.acquire(blocking=False)))
+            if probes[-1][2]:
+                ws.guard.release()
+            release.wait(10)
+            done.set()
+            return True
+
+        with patch.object(Path, "is_file", stalled), self.assertRaisesRegex(ValueError, "не отвечает"):
+            ws.change(dict(revision=ws.state["revision"], op="bind", owner="main", base=base), writer=ws.writer)
+        release.set()
+        self.assertTrue(done.wait(5))
+        self.assertEqual(probes, [(target, False, True)])
+        self.assertEqual(ws.state["apps"], [])
+
+    def test_failed_creation_preserves_the_binding_and_files(self):
+        ws = self.workspace()
+        key = self.bind(ws, "First")
+        before = ws.file.read_bytes()
+        target = self.folder / "New"
+        target.mkdir()
+        base = dict(kind="file", name="New", folder=str(target))
+        request = dict(op="bind", owner="main", id=key, base=base)
+        self.assertEqual(self.change(ws, **request), {"missingBase": True})
+
+        def fail(*args):
+            raise ValueError("Ошибка 1С")
+
+        def compete(args, cwd, *options):
+            check_forms.write(Path(cwd) / "db", "1Cv8.1CD", "new")
+            (target / "1Cv8.1CD").write_bytes(b"other")
+
+        for action, message in ((fail, "Ошибка 1С"), (lambda *args: None, "не создала"),
+                                (compete, "не пуста"), (fail, "не пуста")):
+            with patch("project_setup.run", side_effect=action) as run:
+                self.change(ws, **request, createBase=True)
+                self.until(lambda: not ws.busy())
+                job = ws.platform.progress
+                self.assertEqual(job["state"], "error")
+                self.assertIn(message, job["message"])
+                if action == fail and message == "не пуста":
+                    run.assert_not_called()
+                self.assertEqual(ws.file.read_bytes(), before)
+                self.assertEqual(ws.state["apps"][0]["base"]["name"], "First")
+        self.assertEqual((target / "1Cv8.1CD").read_bytes(), b"other")
 
     def test_each_base_uses_its_own_mode(self):
         for area in (None, self.outside):

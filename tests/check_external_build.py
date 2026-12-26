@@ -116,9 +116,12 @@ def exercise(root, pw):
             wait("error")
             assert result.read_bytes() == before and not list(root.glob(".bt-build-*"))
             xml.write_bytes(valid)
+            (root / "missing").mkdir()
+            (root / "missing" / "1Cv8.1CD").touch()
             missing = post(op="bind", owner="main", base={
                 **base, "name": "Недоступна", "folder": str(root / "missing")
             })["apps"][-1]
+            (root / "missing").rename(root / "disconnected")
             post(op="default", id=missing["id"])
             saved = post("save", path=address, revision=rev, text="// Сохранено")
             wait("error")

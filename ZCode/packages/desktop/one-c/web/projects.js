@@ -190,9 +190,46 @@ window.projects = (() => {
     window.bslDiagnostics?.forgetProject(id);
     tabBar.forgetProject(id, reopening);
   }
-  async function change(body) {
+  function missingBase(body) {
+    const prompt = document.createElement("dialog");
+    prompt.id = "wsMissingBase";
+    prompt.setAttribute("aria-labelledby", "wsMissingTitle");
+    const standalone = (body.application || body.base).useStandalone;
+    prompt.innerHTML = '<form method="dialog"><div class="wsBar"><strong id="wsMissingTitle">' +
+      'В этой папке нет базы 1С</strong></div>' + note(body.base.folder) +
+      note("Для новой базы нужна пустая папка. Базу создаст " + (standalone ? "ibcmd." : "Конфигуратор.")) +
+      '<div class="wsFoot"><button value="create">Создать пустую базу</button>' +
+      '<button value="browse">Выбрать другую папку</button><button value="cancel" autofocus>Отмена</button></div></form>';
+    document.body.append(prompt);
+    return new Promise(resolve => {
+      prompt.onclose = () => {
+        prompt.remove();
+        resolve(prompt.returnValue);
+      };
+      prompt.showModal();
+    });
+  }
+  async function browse(mode) {
+    return mode === "folder" && window.oneCChooseFolder
+      ? window.oneCChooseFolder()
+      : (await post({ mode }, "browse")).path;
+  }
+  async function change(body, chooseFolder) {
     const previousCount = data.projects.length;
+    const revision = data.revision;
     const result = await post(body);
+    if (result.missingBase) {
+      const action = await missingBase(body);
+      if (action === "create") {
+        progress(await post({ revision, ...body, createBase: true }), true);
+        return;
+      }
+      if (action === "browse") {
+        const path = await browse("folder");
+        if (path) chooseFolder(path);
+      }
+      return false;
+    }
     if (body.op === "databaseImport" || body.op === "databaseExport") {
       processes.show(true);
       progress(result);
@@ -312,9 +349,7 @@ window.projects = (() => {
         const input = b.previousElementSibling;
         const active = () => dialog.open && b.isConnected && b.dataset.browse === mode;
         try {
-          const path = mode === "folder" && window.oneCChooseFolder
-            ? await window.oneCChooseFolder()
-            : (await post({ mode }, "browse")).path;
+          const path = await browse(mode);
           if (path && active()) {
             input.value = path;
             input.dispatchEvent(new Event("input", { bubbles: true }));
@@ -540,6 +575,9 @@ window.projects = (() => {
             version: val("Version"),
             ...login.values(),
           },
+        }, path => {
+          $("wsFolder").value = path;
+          login.resetSecret();
         }),
     );
     const login = loginControls(() => { $("wsError").textContent = ""; });
@@ -572,14 +610,16 @@ window.projects = (() => {
     if (base.kind === "server" || !match) return bind(null, base);
     let bound;
     try {
-      bound = await change({ op: "bind", owner: project.workspaceId, base });
+      bound = await change({ op: "bind", owner: project.workspaceId, base }, folder => {
+        if (project === owner) bind(null, { ...base, folder });
+      });
     } catch (e) {
       if (project !== owner) return alertError(e);
       bind(null, base);
       $("wsError").textContent = e.message;
       return;
     }
-    if (owner === project && bound.owner === project.workspaceId) return after?.(bound);
+    if (owner === project && bound?.owner === project.workspaceId) return after?.(bound);
   }
   function apps() {
     $("wsAdd").disabled = !owner;

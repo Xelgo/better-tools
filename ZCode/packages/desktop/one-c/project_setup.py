@@ -4,7 +4,7 @@ from contextlib import contextmanager
 from pathlib import Path
 import re
 import subprocess
-from storage import checked, is_service_path, temporary_directory, move_verified
+from storage import checked, is_service_path, temporary_directory, move_verified, publish_new
 from uuid import uuid4
 from xml.sax.saxutils import escape
 
@@ -69,6 +69,35 @@ def run(args, cwd, log=None, on_return=None, *, base=None, timeout=None):
 def run_local_ibcmd(exe, tmp, *args):
     timeout = None if args[:2] == ("config", "export") else 600
     run([exe, *args, f"--db-path={tmp}/db", f"--data={tmp}/data"], tmp, timeout=timeout)
+
+
+def create_file_base(folder, base, activity):
+    target = Path(base["folder"])
+
+    def require_empty():
+        if not target.is_dir():
+            raise ValueError("Папка недоступна. Выберите существующую пустую папку.")
+        if any(target.iterdir()):
+            raise ValueError("Папка не пуста. Выберите пустую папку для новой базы.")
+
+    require_empty()
+    with temporary_directory(prefix="bt-create-") as tmp:
+        db = Path(tmp) / "db"
+        if base.get("useStandalone"):
+            activity.step("Создание пустой базы", "ibcmd infobase create")
+            run_local_ibcmd(folder / program("ibcmd"), tmp, "infobase", "create")
+        else:
+            activity.step("Создание пустой базы", "1cv8 CREATEINFOBASE")
+            log = Path(tmp) / "designer.log"
+            run([folder / program("1cv8"), "CREATEINFOBASE", f'File="{db}";',
+                 "/DisableStartupDialogs", "/DisableStartupMessages", "/Out", log], tmp, log, activity.returned)
+        source = db / "1Cv8.1CD"
+        if not source.is_file() or not source.stat().st_size:
+            raise ValueError("1С не создала файл базы 1Cv8.1CD")
+        require_empty()
+        activity.control.check()
+        publish_new(source, target / source.name)
+        activity.done += 1
 
 
 def export(folder, base, output, *, index=False, extension="", on_return=None):
