@@ -7,18 +7,18 @@ window.pictureEditor = (() => {
 
   async function load(file) {
     const ext = file.name.split(".").pop().toLowerCase();
-    if (!Object.hasOwn(types, ext)) throw Error("Выберите PNG, JPG, GIF, BMP, ICO или SVG");
-    if (file.size > 16 * 1024 * 1024) throw Error("Размер картинки превышает 16 МБ");
+    if (!Object.hasOwn(types, ext)) throw Error(tr("Выберите PNG, JPG, GIF, BMP, ICO или SVG"));
+    if (file.size > 16 * 1024 * 1024) throw Error(tr("Размер картинки превышает 16 МБ"));
     const data = await new Promise((resolve, reject) => {
       const reader = new FileReader();
-      reader.onerror = () => reject(Error("Не удалось прочитать файл"));
+      reader.onerror = () => reject(Error(tr("Не удалось прочитать файл")));
       reader.onload = () => resolve(reader.result);
       reader.readAsDataURL(file.slice(0, file.size, "image/" + types[ext]));
     });
     const img = new Image();
     img.src = data;
     try { await img.decode(); }
-    catch { throw Error("Не удалось прочитать изображение. Проверьте формат файла."); }
+    catch { throw Error(tr("Не удалось прочитать изображение. Проверьте формат файла.")); }
     return data;
   }
 
@@ -57,16 +57,16 @@ window.pictureEditor = (() => {
     const page = document.createElement("div");
     page.className = "picturePage";
     parent.append(page);
-    const props = objectGroup(page, "Общая картинка");
+    const props = objectGroup(page, tr("Общая картинка"));
     for (const key of ["Name", "Synonym", "Comment", "AvailabilityForChoice", "AvailabilityForAppearance"]) {
       const p = root.props.find(item => item.key === key);
       if (p) props.append(propertyRow(t, root, p, true));
     }
-    objectLink(props, "Подсистемы", "", () => {
+    objectLink(props, tr("Подсистемы"), "", () => {
       t.objectPage = "Подсистемы";
       selectItem(t, root.id, false, false);
     }, "boxes");
-    const group = objectGroup(page, "Картинка");
+    const group = objectGroup(page, tr("Картинка"));
     if (picture.error) return objectNote(group, picture.error);
     const { variants, pixel } = picture;
     const normal = variants.findIndex(v => v.density === "ldpi" && !v.interface);
@@ -85,7 +85,7 @@ window.pictureEditor = (() => {
       if (!mounted() || locked) return;
       const after = { ...picture, ...patch };
       if (after.variants.reduce((n, v) => n + v.data.length - v.data.indexOf(",") - 1, 0) > 4 * Math.ceil(16 * 1024 * 1024 / 3))
-        return status("Размер набора картинок превышает 16 МБ", true);
+        return status(tr("Размер набора картинок превышает 16 МБ"), true);
       t.history.push({ picture: true, ref: root.id, page: "Основные", before: t.pictureDraft, after, previous: index, index: next });
       t.pictureDraft = after;
       t.pictureIndex = next;
@@ -135,32 +135,32 @@ window.pictureEditor = (() => {
       change({ variants: next, pixel: null });
     }
     const input = picker(actions, "pictureFile", replace);
-    const choose = button(actions, "pictureChoose", "folder-open", "Выбрать из файла", () => input.click(), locked);
-    if (variants.length > 1) choose.title = "Заменить выбранный вариант";
+    const choose = button(actions, "pictureChoose", "folder-open", tr("Выбрать из файла"), () => input.click(), locked);
+    if (variants.length > 1) choose.title = tr("Заменить выбранный вариант");
     let preview, picking = false, dimensions = "";
-    const download = button(actions, "pictureExport", "download", "Сохранить в файл", () => {
+    const download = button(actions, "pictureExport", "download", tr("Сохранить в файл"), () => {
       const a = document.createElement("a");
       const rendered = preview instanceof HTMLCanvasElement;
       a.href = rendered ? preview.toDataURL() : item.data;
       a.download = t.n.label + (picture.archive ? "-" + scales[item.density] : "") + "." + (rendered ? "png" : format(item));
       a.click();
     }, !item);
-    button(actions, "pictureClear", "trash-2", "Очистить", () =>
+    button(actions, "pictureClear", "trash-2", tr("Очистить"), () =>
       change({ variants: [], pixel: null, archive: false }, 0), locked || !item);
     function pick(value) {
       picking = value;
       stage.classList.toggle("picking", value);
       key.setAttribute("aria-pressed", String(value));
-      info.textContent = value ? "Щёлкните по цвету фона · Esc" : dimensions;
+      info.textContent = value ? tr("Щёлкните по цвету фона · Esc") : dimensions;
       if (value) {
         stage.focus();
         const factor = Math.min((stage.clientWidth - 2) / width, (stage.clientHeight - 2) / height);
         preview.style.width = width * factor + "px";
       } else preview.style.removeProperty("width");
     }
-    const key = button(actions, "pictureTransparent", "pipette", "Установить прозрачный фон", () => pick(!picking), true);
-    button(actions, "pictureOpaque", "eraser", "Убрать прозрачность", () => change({ pixel: null }), locked || !pixel);
-    const toggle = button(actions, "pictureVariants", "layers", "Набор вариантов", () => {
+    const key = button(actions, "pictureTransparent", "pipette", tr("Установить прозрачный фон"), () => pick(!picking), true);
+    button(actions, "pictureOpaque", "eraser", tr("Убрать прозрачность"), () => change({ pixel: null }), locked || !pixel);
+    const toggle = button(actions, "pictureVariants", "layers", tr("Набор вариантов"), () => {
       t.pictureExpanded = set.hidden;
       set.hidden = !t.pictureExpanded;
       toggle.setAttribute("aria-expanded", String(!set.hidden));
@@ -205,11 +205,11 @@ window.pictureEditor = (() => {
         height = img.naturalHeight;
         const raster = format(item) !== "svg" && width > 0 && height > 0 && width * height <= 16000000;
         key.disabled = locked || !raster;
-        if (!raster) key.title = "Выбор цвета доступен для растровых картинок до 16 Мп";
+        if (!raster) key.title = tr("Выбор цвета доступен для растровых картинок до 16 Мп");
         preview = img;
         if (pixel && raster && pixel[0] >= 0 && pixel[1] >= 0 && pixel[0] < width && pixel[1] < height) {
           preview = transparent(img, pixel);
-          download.title = "Сохранить с прозрачным фоном в PNG";
+          download.title = tr("Сохранить с прозрачным фоном в PNG");
         }
         preview.id = "picturePreview";
         preview.style.aspectRatio = width + "/" + height;
@@ -217,11 +217,11 @@ window.pictureEditor = (() => {
         dimensions = [format(item).toUpperCase(), width + " × " + height, picture.archive && label(item)].filter(Boolean).join(" · ");
         info.textContent = dimensions;
       };
-      img.onerror = () => { info.textContent = "Не удалось показать картинку"; };
+      img.onerror = () => { info.textContent = tr("Не удалось показать картинку"); };
       img.src = item.data;
     } else {
-      stage.innerHTML = icon("image") + "<span>" + (locked ? "Нет картинки" : "Перетащите файл сюда") + "</span>";
-      info.textContent = "Картинка не задана";
+      stage.innerHTML = icon("image") + "<span>" + (locked ? tr("Нет картинки") : tr("Перетащите файл сюда")) + "</span>";
+      info.textContent = tr("Картинка не задана");
     }
 
     set.hidden = !(t.pictureExpanded ?? picture.archive);
@@ -249,7 +249,7 @@ window.pictureEditor = (() => {
     set.append(tools);
     const select = document.createElement("select");
     select.id = "pictureScale";
-    select.setAttribute("aria-label", "Масштаб нового варианта");
+    select.setAttribute("aria-label", tr("Масштаб нового варианта"));
     for (const [density, percent] of Object.entries(scales)) {
       if (!variants.some(v => v.density === density && !v.interface && !v.theme))
         select.add(new Option(percent + " %", density));
@@ -260,8 +260,8 @@ window.pictureEditor = (() => {
     const add = picker(tools, "pictureAddFile", data => {
       change({ variants: [...variants, { data, density: select.value }], archive: true, pixel: null }, variants.length);
     });
-    button(tools, "pictureAdd", "plus", "Добавить вариант", () => add.click(), select.disabled);
-    button(tools, "pictureRemove", "minus", "Удалить вариант", () => {
+    button(tools, "pictureAdd", "plus", tr("Добавить вариант"), () => add.click(), select.disabled);
+    button(tools, "pictureRemove", "minus", tr("Удалить вариант"), () => {
       const next = variants.filter(v => v !== item);
       change({ variants: next, archive: !!next.length, pixel: null }, 0);
     }, locked || !item);
@@ -271,7 +271,7 @@ window.pictureEditor = (() => {
     box.className = "formatProperty pictureRef";
     field.readOnly = true;
     box.classList.toggle("mixed", !!p.mixed);
-    if (!p.mixed) field.placeholder = "Не задана";
+    if (!p.mixed) field.placeholder = tr("Не задана");
     if (!field.disabled) field.onpointerenter = () => { field.title = field.value || field.placeholder; };
     box.append(field);
     function action(title, glyph, run) {
@@ -292,21 +292,21 @@ window.pictureEditor = (() => {
       field.value = value;
       field.dispatchEvent(new Event("input"));
       box.classList.remove("mixed");
-      field.placeholder = "Не задана";
+      field.placeholder = tr("Не задана");
     }
     field.onclick = () => chooseReference(t, field.value, set);
-    action("Выбрать картинку", "ellipsis", field.onclick);
-    action("Очистить картинку", "x", () => set(""));
+    action(tr("Выбрать картинку"), "ellipsis", field.onclick);
+    action(tr("Очистить картинку"), "x", () => set(""));
     return box;
   }
 
   function chooseReference(t, current, set) {
     const dialog = document.createElement("dialog");
     dialog.className = "preModal picturePicker";
-    dialog.setAttribute("aria-label", "Выбор картинки");
-    dialog.innerHTML = '<header><strong>Выбор картинки</strong><button aria-label="Закрыть">' + icon("x") +
+    dialog.setAttribute("aria-label", tr("Выбор картинки"));
+    dialog.innerHTML = `<header><strong>${esc(tr("Выбор картинки"))}</strong><button aria-label="${esc(tr("Закрыть"))}">` + icon("x") +
       '</button></header><div class="subSearchBar">' + icon("search") +
-      '<input type="search" placeholder="Поиск по имени или синониму" aria-label="Поиск по имени или синониму"></div>' +
+      `<input type="search" placeholder="${esc(tr("Поиск по имени или синониму"))}" aria-label="${esc(tr("Поиск по имени или синониму"))}"></div>` +
       '<div class="pictureOptions"></div>';
     const search = dialog.querySelector("input"), list = dialog.lastElementChild;
     dialog.querySelector("button").onclick = () => dialog.close();
@@ -339,10 +339,10 @@ window.pictureEditor = (() => {
         if (path) thumbnails.observe(option, path);
       }
     }
-    group("Общие картинки", "CommonPicture", common);
+    group(tr("Общие картинки"), "CommonPicture", common);
     const standard = Object.keys(knownPictures).sort((a, b) => a.localeCompare(b, "en"));
-    group("Стандартные картинки", "StdPicture", standard.map(label => ({ label })));
-    const empty = objectNote(list, "Ничего не найдено");
+    group(tr("Стандартные картинки"), "StdPicture", standard.map(label => ({ label })));
+    const empty = objectNote(list, tr("Ничего не найдено"));
     search.oninput = () => {
       const q = normalized(search.value);
       for (const option of options) option.hidden = !normalized(option.textContent).includes(q);
@@ -366,7 +366,7 @@ window.pictureEditor = (() => {
         if (title) options[i].insertAdjacentHTML("beforeend", "<small>" + esc(title) + "</small>");
       });
       if (search.value) search.oninput();
-    }).catch(() => { search.placeholder = "Поиск по имени"; });
+    }).catch(() => { search.placeholder = tr("Поиск по имени"); });
   }
 
   return { render, history, availability, reference };

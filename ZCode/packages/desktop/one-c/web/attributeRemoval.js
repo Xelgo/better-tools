@@ -23,7 +23,7 @@ window.attributeRemoval = (() => {
     if (!owner?.support || !project || project.project.kind === "external") return;
     if (n.kind === "CommonForm" ? !n.top || !project.schema.kinds.CommonForm :
       !project.schema.descriptors[owner.kind]?.includes("Form")) return;
-    return ["Удалить форму…", "trash-2", () => fromTree(n), false, "Del"];
+    return [tr("Удалить форму…"), "trash-2", () => fromTree(n), false, "Del"];
   }
   function belongs(tab, n) {
     return tab.path === n.path || tab.path.startsWith(n.path.slice(0, -4) + "/");
@@ -35,8 +35,8 @@ window.attributeRemoval = (() => {
         (s) => (belongs(s, n) || s.path === cfg.path) && (s.dirty || s.saving || s.previewing),
       )
     )
-      throw Error(isForm(n) ? "Сохраните или отмените правки формы и её владельца." :
-        "Сохраните или отмените правки объекта и конфигурации перед удалением.");
+      throw Error(isForm(n) ? tr("Сохраните или отмените правки формы и её владельца.") :
+        tr("Сохраните или отмените правки объекта и конфигурации перед удалением."));
   }
   function formSelectionAfterRemoval(n) {
     const owner = formOwner(n);
@@ -51,14 +51,14 @@ window.attributeRemoval = (() => {
     const {owner, card, neighbor, fallback} = next;
     if (card && n.kind === "Form") card.selectedForm = neighbor?.path;
     owner.stamp = "";
-    const message = "Форма перемещена в архив · " + backup;
+    const message = tr("Форма перемещена в архив · {backup}", { backup: (backup) + "" });
     try {
       await window.refreshBorrowedMetadata(project, [owner.path]);
     } catch (err) {
       // The archive already succeeded. Do not offer to submit the same deletion again.
       n.parent.children = n.parent.children.filter(c => c.path !== n.path);
       locate(fallback);
-      status(message + " · Обновите навигатор. " + err.message, true);
+      status(tr("{message} · Обновите навигатор. {message2}", { message: (message) + "", message2: (err.message) + "" }), true);
       return;
     }
     const adjacent = neighbor && walkTree(project.children, c => c.path === neighbor.path);
@@ -72,7 +72,7 @@ window.attributeRemoval = (() => {
       project = projects.forPath(n.path);
     checkClean(n);
     const next = isForm(n) && formSelectionAfterRemoval(n);
-    $("attributeProgress").textContent = "Повторная проверка ссылок и архивирование…";
+    $("attributeProgress").textContent = tr("Повторная проверка ссылок и архивирование…");
     const result = await metadataTools.post("remove-object", {
       path: t.path,
       revision: t.revision,
@@ -91,7 +91,7 @@ window.attributeRemoval = (() => {
     selected = n.parent;
     project.cfg.stamp = "";
     paint();
-    status("Объект перемещён в архив · " + result.backup);
+    status(tr("Объект перемещён в архив · {backup}", { backup: (result.backup) + "" }));
   }
   function toolbar(t) {
     button.hidden = t.mode !== "object" || t.objectPage !== "Данные";
@@ -171,13 +171,13 @@ window.attributeRemoval = (() => {
     for (const row of report.results) {
       const item = document.createElement("button");
       const category = document.createElement("span");
-      category.textContent = (row.draft ? "Черновик · " : "") + row.kind;
+      category.textContent = (row.draft ? tr("Черновик · ") : "") + row.kind;
       if (row.kind === "По имени") category.className = "possible";
       const excerpt = document.createElement("code");
       excerpt.textContent = row.text;
       if (row.attribute) category.textContent += " · " + row.attribute;
       item.append(category, "   " + row.path + " · " + row.line + ":" + row.column, excerpt);
-      item.title = "Перейти к месту использования";
+      item.title = tr("Перейти к месту использования");
       item.onclick = () => {
         if (committing) return;
         close();
@@ -186,18 +186,18 @@ window.attributeRemoval = (() => {
       list.append(item);
     }
     $("attributeProgress").textContent =
-      "Проверено файлов XML и BSL — " +
-      report.files.toLocaleString("ru") +
-      (report.total
-        ? ". Совпадений — " + report.total + ", из них только по имени — " + report.possible + "."
-        : ". Совпадений не найдено.");
+      tr(
+        "Проверено файлов XML и BSL — {value}{value2}", { value: (report.files.toLocaleString("ru")) + "", value2: (report.total
+        ? tr(". Совпадений — {total}, из них только по имени — {possible}.", { total: (report.total) + "", possible: (report.possible) + "" })
+        : tr(". Совпадений не найдено.")) + "" }
+      );
     if (report.typed)
-      $("attributeProgress").textContent += " Ссылок в типах реквизитов — " + report.typed + ".";
+      $("attributeProgress").textContent += tr(" Ссылок в типах реквизитов — {typed}.", { typed: (report.typed) + "" });
     $("attributePaging").hidden = report.total <= limit;
     $("attributePrev").disabled = offset === 0;
     $("attributeNext").disabled = offset + limit >= report.total;
     $("attributePage").textContent =
-      offset + 1 + "–" + (offset + report.results.length) + " из " + report.total;
+      tr("{offset}–{offset2} из {total}", { offset: (offset + 1) + "", offset2: (offset + report.results.length) + "", total: (report.total) + "" });
   }
 
   function review(t, ref, whole = false, search = false) {
@@ -213,11 +213,11 @@ window.attributeRemoval = (() => {
     const extension = form && projects.forPath(node.path)?.project.kind === "extension";
     const table = node.kind === "TabularSection";
     confirm.hidden = search;
-    cancel.textContent = search ? "Закрыть" : "Отмена";
-    $("attributeHeading").textContent = search ? "Поиск ссылок на объект" : table ? "Удаление табличной части" : form ? "Удаление формы" : whole
-      ? "Удаление объекта конфигурации"
-      : "Удаление реквизита";
-    confirm.textContent = table ? "Удалить табличную часть" : form ? "Удалить форму" : whole ? "Удалить объект" : "Удалить реквизит";
+    cancel.textContent = search ? tr("Закрыть") : tr("Отмена");
+    $("attributeHeading").textContent = search ? tr("Поиск ссылок на объект") : table ? tr("Удаление табличной части") : form ? tr("Удаление формы") : whole
+      ? tr("Удаление объекта конфигурации")
+      : tr("Удаление реквизита");
+    confirm.textContent = table ? tr("Удалить табличную часть") : form ? tr("Удалить форму") : whole ? tr("Удалить объект") : tr("Удалить реквизит");
     const serial = ++request;
     const doc = t.doc;
     const parent = t.byId?.get(node.parent);
@@ -236,7 +236,7 @@ window.attributeRemoval = (() => {
       error = $("attributeError");
     $("attributeName").textContent = whole ? ((form ? formOwner(node) : node.parent).label + " · " + name) : name;
     $("attributeProgress").textContent =
-      "Проверяю формы, модули, права и другие файлы конфигурации…";
+      tr("Проверяю формы, модули, права и другие файлы конфигурации…");
     warning.hidden = error.hidden = $("attributePaging").hidden = true;
     $("attributeList").replaceChildren();
     confirm.disabled = true;
@@ -245,7 +245,7 @@ window.attributeRemoval = (() => {
     function fail(err) {
       if (serial !== request) return;
       confirm.disabled = true;
-      $("attributeProgress").textContent = search ? "Поиск не выполнен." : "Удаление не выполнено.";
+      $("attributeProgress").textContent = search ? tr("Поиск не выполнен.") : tr("Удаление не выполнено.");
       error.hidden = false;
       error.textContent = err.message;
     }
@@ -277,22 +277,22 @@ window.attributeRemoval = (() => {
         if (search) return;
         warning.hidden = false;
         warning.textContent = table
-          ? "Удалить табличную часть «" + name + "» со всеми реквизитами? Ссылки останутся. Изменение можно отменить до сохранения."
+          ? tr("Удалить табличную часть «{name}» со всеми реквизитами? Ссылки останутся. Изменение можно отменить до сохранения.", { name: (name) + "" })
           : form
-          ? "Удалить форму «" + name + "»" + (extension ? " из расширения" : "") + "? " +
-            (extension && node.extensionOrigin === "borrowed" ? "Оригинал в основной конфигурации останется без изменений. " : "") +
-            "Форма, её модуль, ресурсы и копия описания владельца будут сохранены в архиве Removed рабочей области. Ссылки в других файлах останутся."
+          ? tr(
+            "Удалить форму «{name}»{value}? {value2}Форма, её модуль, ресурсы и копия описания владельца будут сохранены в архиве Removed рабочей области. Ссылки в других файлах останутся.", { name: (name) + "", value: (extension ? tr(" из расширения") : "") + "", value2: (extension && node.extensionOrigin === "borrowed" ? tr("Оригинал в основной конфигурации останется без изменений. ") : "") + "" }
+          )
           : whole
-          ? "Точно удалить объект «" +
-            t.n.label +
-            "» из конфигурации? Его файлы и копия Configuration.xml будут сохранены в архиве Removed рабочей области. Ссылки в других объектах останутся."
-          : "Точно удалить реквизит «" +
-            node.name +
-            "»? " +
-            (report.total
-              ? "Ссылки останутся в коде и метаданных. Проверьте их перед сохранением. "
-              : "") +
-            "Изменение можно отменить до сохранения объекта.";
+          ? tr(
+            "Точно удалить объект «{label}» из конфигурации? Его файлы и копия Configuration.xml будут сохранены в архиве Removed рабочей области. Ссылки в других объектах останутся.", { label: (t.n.label) + "" }
+          )
+          : tr(
+            "Точно удалить реквизит «{name}»? {value}Изменение можно отменить до сохранения объекта.",
+            { name: (node.name) + "",
+              value: (report.total
+              ? tr("Ссылки останутся в коде и метаданных. Проверьте их перед сохранением. ")
+              : "") + "" }
+          );
         confirm.disabled = false;
         confirm.onclick = async () => {
           if (committing || serial !== request) return;
@@ -305,7 +305,7 @@ window.attributeRemoval = (() => {
               JSON.stringify(t.changes || {}) !== JSON.stringify(step.changes) ||
               JSON.stringify(drafts(t)) !== JSON.stringify(other)
             )
-              throw Error("Вкладки изменились. Повторите проверку.");
+              throw Error(tr("Вкладки изменились. Повторите проверку."));
             if (whole) {
               await archive(t, report);
               committing = false;
@@ -319,11 +319,10 @@ window.attributeRemoval = (() => {
             await t.previewing;
             committing = false;
             close();
-            status(
-              (table ? "Табличная часть «" : "Реквизит «") +
-                node.name +
-                (table ? "» удалена" : "» удалён") + " из черновика · " + ideSettings.commandKey("Ctrl+Z") + " — отменить · " + ideSettings.saveHint() + " — сохранить",
-            );
+            const keys = { name: node.name, undo: ideSettings.commandKey("Ctrl+Z"), save: ideSettings.saveHint() };
+            status(table
+              ? tr("Табличная часть «{name}» удалена из черновика · {undo} — отменить · {save} — сохранить", keys)
+              : tr("Реквизит «{name}» удалён из черновика · {undo} — отменить · {save} — сохранить", keys));
           } catch (err) {
             fail(err);
           } finally {
@@ -372,7 +371,7 @@ window.attributeRemoval = (() => {
     selectItem(t, ref);
     const menu = $("context"),
       item = document.createElement("button");
-    item.innerHTML = icon("trash-2") + "Удалить реквизит…";
+    item.innerHTML = icon("trash-2") + esc(tr("Удалить реквизит…"));
     item.onclick = () => {
       menu.hidden = true;
       review(t, ref);

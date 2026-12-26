@@ -99,7 +99,7 @@ window.queryBatch = (() => {
         const key = low(name);
         let table = live.get(key);
         if (!table && gone.has(key)) {
-          block.notes.push("Таблица " + name + " уже уничтожена в запросе " + (gone.get(key) + 1) + ".");
+          block.notes.push(tr("Таблица {name} уже уничтожена в запросе {value}.", { name: (name) + "", value: (gone.get(key) + 1) + "" }));
           order.push([gone.get(key), index]);
           return null;
         }
@@ -133,7 +133,7 @@ window.queryBatch = (() => {
       if (block.kind === "into") {
         const old = live.get(key);
         if (old?.creator !== undefined)
-          block.notes.push("Таблица уже создана в запросе " + (old.creator + 1) + " и не уничтожена.");
+          block.notes.push(tr("Таблица уже создана в запросе {value} и не уничтожена.", { value: (old.creator + 1) + "" }));
         follow(old);
         if (gone.has(key)) order.push([gone.get(key), index]);
         gone.delete(key);
@@ -353,12 +353,12 @@ window.queryBatch = (() => {
 
   // --- View ---
   const limit = 200;
-  const kinds = { select: "Выборка", into: "Создание таблицы", append: "Дополнение таблицы", drop: "Уничтожение таблицы" };
-  const number = (i) => "запрос " + (i + 1);
+  const kinds = { select: tr("Выборка"), into: tr("Создание таблицы"), append: tr("Дополнение таблицы"), drop: tr("Уничтожение таблицы") };
+  const number = (i) => tr("запрос {i}", { i: (i + 1) + "" });
   // open(index) shows the query of a block, current is the block to start from.
   function draw(host, statements, { el, button, empty }, { open, current = 0 }) {
     if (statements.length > limit)
-      return host.replaceChildren(empty("Запросов в пакете: " + statements.length + ". Схема показывает не больше " + limit + "."));
+      return host.replaceChildren(empty(tr("Запросов в пакете: {length}. Схема показывает не больше {limit}.", { length: (statements.length) + "", limit: (limit) + "" })));
     const scheme = model(statements), { blocks, outside, links } = scheme, plan = layout(scheme);
     const area = el("div", "qmap"), canvas = el("div", "qmapCanvas"), panel = el("aside", "qmapFields");
     const cards = [], paths = [];
@@ -396,24 +396,24 @@ window.queryBatch = (() => {
       const end = links.find((l) => l.from === index && l.kind === "drop");
       const from = tables.map((t) => {
         const link = links.find((l) => l.to === index && low(l.table) === low(t));
-        return t + (!link ? "" : link.from < blocks.length ? " (" + number(link.from) + ")" : " (вне пакета)");
+        return t + (!link ? "" : link.from < blocks.length ? " (" + number(link.from) + ")" : tr(" (вне пакета)"));
       });
       return [
-        "Запрос " + (index + 1) + ". " + kinds[kind] + (name ? " " + name : ""),
-        from.length && "Источники: " + from.join(", "),
-        readers.length && "Использует" + (readers.length > 1 ? "ся в запросах " : "ся в запросе ") + readers.join(", "),
-        end && "Таблица уничтожается в запросе " + (end.to + 1),
-        !statements[index].tree && "Показан только текст",
+        tr("Запрос {index}. {kind}{value}", { index: (index + 1) + "", kind: (kinds[kind]) + "", value: (name ? " " + name : "") + "" }),
+        from.length && tr("Источники: {value}", { value: (from.join(", ")) + "" }),
+        readers.length && (readers.length > 1 ? tr("Используется в запросах {list}", { list: readers.join(", ") }) : tr("Используется в запросе {number}", { number: readers[0] })),
+        end && tr("Таблица уничтожается в запросе {value}", { value: (end.to + 1) + "" }),
+        !statements[index].tree && tr("Показан только текст"),
         ...notes.map((note) => note.replace(/\.$/, "")),
       ].filter(Boolean).join(". ") + ".";
     }
     function showFields(index, chosen) {
       const { name, creators } = blocks[index], { tree } = statements[index];
       const head = el("div", "qbar");
-      const title = "Поля: " + (name || number(index)), close = button("", () => {
+      const title = tr("Поля: {name}", { name: (name || number(index)) + "" }), close = button("", () => {
         panel.hidden = true;
         cards[index].more.focus();
-      }, "x", "Закрыть список полей");
+      }, "x", tr("Закрыть список полей"));
       head.append(el("b", "", title), el("div", "fill"), close);
       panel.setAttribute("aria-label", title);
       let target;
@@ -431,7 +431,7 @@ window.queryBatch = (() => {
               choose(creator);
               cards[creator].card.scrollIntoView({ block: "nearest", inline: "nearest" });
               showFields(creator, path.split(".")[0]);
-            }, "", "Показать, откуда поле в запросе " + (creator + 1)));
+            }, "", tr("Показать, откуда поле в запросе {creator}", { creator: (creator + 1) + "" })));
           }
         }
         if (i === wanted) {
@@ -442,7 +442,7 @@ window.queryBatch = (() => {
         return row;
       });
       panel.hidden = false;
-      panel.replaceChildren(head, ...(rows.length ? rows : [empty("Поля не прочитаны: у этого запроса доступен только текст.")]));
+      panel.replaceChildren(head, ...(rows.length ? rows : [empty(tr("Поля не прочитаны: у этого запроса доступен только текст."))]));
       if (chosen) (target || close).focus();
     }
     for (const block of blocks) {
@@ -454,12 +454,12 @@ window.queryBatch = (() => {
       main.setAttribute("aria-label", main.title);
       main.append(
         el("small", "", index + 1 + " · " + kinds[kind]),
-        el("b", "", name || "Запрос " + (index + 1)),
+        el("b", "", name || tr("Запрос {index}", { index: (index + 1) + "" })),
         el("span", "", tables.join(", ")),
       );
-      const facts = [notes.length && "Ошибка", !tree && "Только текст", unions && "объединение: " + (unions + 1), nested && "вложенных: " + nested];
+      const facts = [notes.length && tr("Ошибка"), !tree && tr("Только текст"), unions && tr("объединение: {unions}", { unions: (unions + 1) + "" }), nested && tr("вложенных: {nested}", { nested: (nested) + "" })];
       foot.append(el("small", "", facts.filter(Boolean).join(" · ")));
-      const more = button("Поля", () => showFields(index), "", "Поля и их источники, " + number(index));
+      const more = button(tr("Поля"), () => showFields(index), "", tr("Поля и их источники, {value}", { value: (number(index)) + "" }));
       more.setAttribute("aria-label", more.title);
       more.hidden = !tree || kind === "drop";
       foot.append(more);
@@ -472,8 +472,8 @@ window.queryBatch = (() => {
     }
     outside.forEach((name, i) => {
       const card = el("div", "qblock outside");
-      card.title = name + ". Временная таблица создана вне этого пакета.";
-      card.append(el("small", "", "Вне пакета"), el("b", "", name));
+      card.title = tr("{name}. Временная таблица создана вне этого пакета.", { name: (name) + "" });
+      card.append(el("small", "", tr("Вне пакета")), el("b", "", name));
       card.onmouseenter = () => light(blocks.length + i);
       put(blocks.length + i, card);
     });
@@ -494,7 +494,7 @@ window.queryBatch = (() => {
       if (next !== undefined) cards[next].main.focus();
     };
     canvas.setAttribute("role", "group");
-    canvas.setAttribute("aria-label", "Схема пакета. Стрелки переходят между запросами, Enter открывает запрос");
+    canvas.setAttribute("aria-label", tr("Схема пакета. Стрелки переходят между запросами, Enter открывает запрос"));
     panel.hidden = true;
     area.append(canvas);
     host.replaceChildren(area, panel);

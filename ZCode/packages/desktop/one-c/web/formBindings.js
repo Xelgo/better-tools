@@ -37,11 +37,11 @@ window.formBindings = (() => {
       t.moduleTab?.saving ||
       t.moduleTab?.loading
     )
-      throw Error("Проверьте права и сохраните изменения формы и её модуля.");
+      throw Error(tr("Проверьте права и сохраните изменения формы и её модуля."));
   }
   async function save(t, doc, options) {
     guard(t);
-    if (t.revision !== doc.revision) throw Error("Форма изменилась. Откройте диалог ещё раз.");
+    if (t.revision !== doc.revision) throw Error(tr("Форма изменилась. Откройте диалог ещё раз."));
     t.saving = true;
     try {
       const result = await metadataTools.post("save", {
@@ -65,7 +65,7 @@ window.formBindings = (() => {
       t.dataQuery = t.outlineQuery = "";
       $("filterOutline").value = "";
       if (active === t) paintDocument(t, true);
-      status(options.handler ? "Привязка сохранена · " + options.handler : "Привязка снята");
+      status(options.handler ? tr("Привязка сохранена · {handler}", { handler: (options.handler) + "" }) : tr("Привязка снята"));
     } finally {
       t.saving = false;
       refreshActions();
@@ -84,27 +84,27 @@ window.formBindings = (() => {
       (initial ? " checked" : "")+(disabled ? " disabled" : "")+'>'+esc(title)+'</label>';
   }
   function generationFields() {
-    return '<fieldset class="bindingOptions" id="bindGeneration"><legend>Создание обработчика события</legend>'+
-      radio("generation", "client", "Создать на клиенте", true)+
-      radio("generation", "serverNoContext", "Создать на клиенте и процедуру на сервере без контекста")+
-      radio("generation", "server", "Создать на клиенте и процедуру на сервере")+"</fieldset>";
+    return `<fieldset class="bindingOptions" id="bindGeneration"><legend>${esc(tr("Создание обработчика события"))}</legend>`+
+      radio("generation", "client", tr("Создать на клиенте"), true)+
+      radio("generation", "serverNoContext", tr("Создать на клиенте и процедуру на сервере без контекста"))+
+      radio("generation", "server", tr("Создать на клиенте и процедуру на сервере"))+"</fieldset>";
   }
   function callFields({server, methodKind}) {
     const isFunction = methodKind === "Функция";
-    return '<fieldset class="bindingOptions" id="bindCallType" aria-label="Тип вызова">'+
-      (methodKind ? "" : "<legend>Тип вызова</legend>")+
+    return `<fieldset class="bindingOptions" id="bindCallType" aria-label="${esc(tr("Тип вызова"))}">`+
+      (methodKind ? "" : `<legend>${esc(tr("Тип вызова"))}</legend>`)+
       Object.entries(calls).map(([key, label]) =>
-        radio("callType", key, "Вызывать " + label.toLowerCase(),
+        radio("callType", key, tr("Вызывать {value}", { value: tr(label).toLowerCase() }),
           key === (isFunction ? "instead" : "after"), isFunction && key !== "instead")).join("")+
-      (server || methodKind ? radio("callType","controlled","Вызывать вместо (с контролем)",false,!methodKind) : "")+"</fieldset>";
+      (server || methodKind ? radio("callType","controlled",tr("Вызывать вместо (с контролем)"),false,!methodKind) : "")+"</fieldset>";
   }
   function selectedOption(group) {
     return $("wsFields").querySelector('input[name="'+group+'"]:checked')?.value;
   }
   function handlerFields() {
-    return field("Обработчик", "bindMethod", 'required list="bindingMethods"') +
+    return field(tr("Обработчик"), "bindMethod", 'required list="bindingMethods"') +
       '<datalist id="bindingMethods"></datalist><div id="bindSignature" class="bindingInfo"></div>' +
-      '<label class="bindingCheck"><input id="bindCreate" type="checkbox">Создать процедуру, если её нет</label>' +
+      `<label class="bindingCheck"><input id="bindCreate" type="checkbox">${esc(tr("Создать процедуру, если её нет"))}</label>` +
       '<div id="bindNotice" class="bindingInfo"></div>';
   }
   function action(info, name, context, args) {
@@ -118,7 +118,7 @@ window.formBindings = (() => {
     };
     input.oninput = () => {
       const key = input.value.trim();
-      $("bindSignature").textContent = "&" + context + " · " + (key || "Обработчик") + "(" + args + ")";
+      $("bindSignature").textContent = "&" + context + " · " + (key || tr("Обработчик")) + "(" + args + ")";
       check.disabled = methods.some(method => method.toLowerCase() === key.toLowerCase());
       check.checked = !check.disabled;
       check.onchange();
@@ -132,7 +132,7 @@ window.formBindings = (() => {
     const borrowed = elementRef === "0" ? info.borrowed : target?.borrowed;
     const events = formPropertyGroups.events(info, elementRef);
     let row = events.find(e => e.event === (eventName || "OnOpen")) || (!eventName && events[0]);
-    if (!row) throw Error("Для элемента нет доступных событий.");
+    if (!row) throw Error(tr("Для элемента нет доступных событий."));
     const [operation, value] = choice.split(":");
     const named = operation === "use" ? value : "";
     const helper = eventName && (operation === "new" || operation === "edit" && !row.handler);
@@ -140,9 +140,9 @@ window.formBindings = (() => {
     if (operation === "remove") {
       const options = {event: row.event, elementRef, handler: ""};
       if (borrowed) options.callType = selectedBinding.callType;
-      projects.modal("Снять привязку",
+      projects.modal(tr("Снять привязку"),
         "<p>" + esc(row.name + " → " + (selectedBinding?.handler || row.handler)) +
-        "</p><p>Процедура останется в модуле.</p>", "Снять привязку", () => save(t, doc, options));
+        `</p><p>${esc(tr("Процедура останется в модуле."))}</p>`, tr("Снять привязку"), () => save(t, doc, options));
       return;
     }
     const client = () => row.context === contexts.client;
@@ -159,16 +159,16 @@ window.formBindings = (() => {
       return save(t, doc, options);
     }
     if (helper && !borrowed && !client()) return apply();
-    const eventSelect = '<label class="wsField"><span>Событие</span><select id="bindEvent"></select></label>';
-    const title = helper ? row.name : target ? "События · " + target.name : "События формы";
+    const eventSelect = `<label class="wsField"><span>${esc(tr("Событие"))}</span><select id="bindEvent"></select></label>`;
+    const title = helper ? row.name : target ? tr("События · {name}", { name: (target.name) + "" }) : tr("События формы");
     projects.modal(title, (eventName ? "" : eventSelect) + (helper ? "" : handlerFields()) +
-      '<div id="bindOptions"></div>', helper ? "ОК" : "Сохранить", apply);
+      '<div id="bindOptions"></div>', helper ? tr("ОК") : tr("Сохранить"), apply);
     function changeCall() {
       if (helper) return;
       const handler = current();
       const defaultName = generated(selectedOption("generation"), selectedOption("callType"));
       action(info, named || handler || defaultName, row.context, row.args);
-      $("bindNotice").textContent = handler ? "Назначен обработчик " + handler : "Обработчик ещё не назначен";
+      $("bindNotice").textContent = handler ? tr("Назначен обработчик {handler}", { handler: (handler) + "" }) : tr("Обработчик ещё не назначен");
     }
     function changeEvent() {
       $("bindOptions").innerHTML = (client() ? generationFields() : "") + (borrowed ? callFields({server: !client()}) : "");
@@ -184,7 +184,7 @@ window.formBindings = (() => {
         const preferred = eventName && operation !== "new" && selectedBinding ? selectedBinding.callType :
           row.bindings[0]?.callType || "after";
         const selected = controls.find(c => c.value === preferred && !c.disabled) || controls.find(c => !c.disabled);
-        if (!selected) throw Error("Нет свободного типа вызова.");
+        if (!selected) throw Error(tr("Нет свободного типа вызова."));
         selected.checked = true;
       }
       changeCall();
@@ -208,17 +208,17 @@ window.formBindings = (() => {
     if (t.dirty) {
       const original = t.byId.get(elementRef);
       projects.modal(
-        "События · " + original.name,
-        "<p>Для назначения события нужно записать изменения формы. Затем откроется выбор обработчика.</p>",
-        "Сохранить и продолжить",
+        tr("События · {name}", { name: (original.name) + "" }),
+        `<p>${esc(tr("Для назначения события нужно записать изменения формы. Затем откроется выбор обработчика."))}</p>`,
+        tr("Сохранить и продолжить"),
         async () => {
           guard(t, true);
-          if (t.byId.get(elementRef) !== original) throw Error("Выберите элемент заново.");
+          if (t.byId.get(elementRef) !== original) throw Error(tr("Выберите элемент заново."));
           await saveActive();
-          if (active !== t || t.dirty) throw Error("Форма не сохранена. Проверьте сообщение в строке состояния.");
+          if (active !== t || t.dirty) throw Error(tr("Форма не сохранена. Проверьте сообщение в строке состояния."));
           // 保存属性或重新排序会改变位置地址，不能把事件绑定到旧地址上的其他控件。
           const matches = t.doc.nodes.filter(n => n.kind === original.kind && n.name === original.name);
-          if (matches.length !== 1) throw Error("Не удалось однозначно определить элемент. Выберите его заново.");
+          if (matches.length !== 1) throw Error(tr("Не удалось однозначно определить элемент. Выберите его заново."));
           await open(t, mode, commandName, before, matches[0].id, callType);
         },
       );
@@ -226,25 +226,25 @@ window.formBindings = (() => {
     }
     const doc = await api("document", t.path);
     guard(t);
-    if (t.revision !== doc.revision) throw Error("Форма изменилась. Обновите навигатор.");
+    if (t.revision !== doc.revision) throw Error(tr("Форма изменилась. Обновите навигатор."));
     const info = doc.bindingInfo;
     if (mode === "event") return openEvent(t, doc, elementRef, commandName, before, callType);
     const create = mode === "create";
     const place = mode === "place";
     const selected = t.byId.get(t.ref);
     const commandFields =
-      field("Кнопка", "bindButton", 'list="bindingButtons"') +
+      field(tr("Кнопка"), "bindButton", 'list="bindingButtons"') +
       '<datalist id="bindingButtons"></datalist>' +
-      field("Команда формы", "bindName", 'required list="bindingCommands"') +
+      field(tr("Команда формы"), "bindName", 'required list="bindingCommands"') +
       '<datalist id="bindingCommands"></datalist>' +
-      field("Заголовок", "bindTitle");
+      field(tr("Заголовок"), "bindTitle");
     projects.modal(
-      create ? "Создать команду" : place ? "Разместить на форме" : "Привязать команду",
+      create ? tr("Создать команду") : place ? tr("Разместить на форме") : tr("Привязать команду"),
       commandFields + handlerFields() + generationFields(),
-      "Сохранить",
+      tr("Сохранить"),
       async () => {
         const options = { handler: val("bindMethod"), createHandler: $("bindCreate").checked, command: val("bindName") };
-        if (create && info.commands.some((c) => c.name === options.command)) throw Error("Команда уже существует.");
+        if (create && info.commands.some((c) => c.name === options.command)) throw Error(tr("Команда уже существует."));
         if (!create) options.button = val("bindButton");
         if (before) options.before = before;
         if (!$("bindTitle").disabled) options.title = val("bindTitle");
@@ -284,11 +284,10 @@ window.formBindings = (() => {
       action(info, existing?.handler || name, "НаКлиенте", "Команда");
       const used = info.buttons.filter((b) => b.command === "Form.Command." + name);
       $("bindNotice").textContent = used.length
-        ? "Обработчик изменится для всех кнопок команды · " + used.map((b) => b.name).join(", ")
+        ? tr("Обработчик изменится для всех кнопок команды · {value}", { value: (used.map((b) => b.name).join(", ")) + "" })
         : create
-          ? "Команда появится в списке без кнопки."
-          : "Новая кнопка будет размещена " +
-            (before ? "перед «" + before + "»." : "в конце формы.");
+          ? tr("Команда появится в списке без кнопки.")
+          : before ? tr("Новая кнопка будет размещена перед «{before}».", { before }) : tr("Новая кнопка будет размещена в конце формы.");
     };
     button.oninput = () => {
       autoButton = false;
@@ -321,8 +320,8 @@ window.formBindings = (() => {
     const bar = document.createElement("div");
     bar.className = "commandActions";
     for (const [label, mode] of [
-      ["Создать команду", "create"],
-      ["Разместить на форме", "place"],
+      [tr("Создать команду"), "create"],
+      [tr("Разместить на форме"), "place"],
     ]) {
       const b = document.createElement("button");
       b.textContent = label;

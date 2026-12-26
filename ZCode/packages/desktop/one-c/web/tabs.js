@@ -36,16 +36,16 @@ window.createTabBar = function createTabBar(closeOwners) {
     const extension = project?.project.kind === "extension";
     const support = n && projects.isConfiguration(n) ? n.support : undefined;
     const origin = extension && n && !n.deferred && n.extensionOrigin !== "unknown" &&
-      (projects.adopted(n) ? "Заимствовано из основной конфигурации" : "Свой объект расширения");
+      (projects.adopted(n) ? tr("Заимствовано из основной конфигурации") : tr("Свой объект расширения"));
     const owner = extension && projects.ownerLabel(project);
     const lines = [t.title, projects.displayPath(t.path), project && projects.projectTitle(project),
-      extension && (owner ? "Основная конфигурация " + owner : "Без привязки к конфигурации"),
+      extension && (owner ? tr("Основная конфигурация {owner}", { owner: (owner) + "" }) : tr("Без привязки к конфигурации")),
       supportEditor.label(support), origin].filter(Boolean);
     const title = lines.join("\n");
     if (el.title !== title) {
       el.title = title;
-      el.setAttribute("aria-label", lines.join(", ") + (el.changed ? ", есть изменения" : "") +
-        (t.pinned ? ", закреплена" : ""));
+      el.setAttribute("aria-label", lines.join(", ") + (el.changed ? tr(", есть изменения") : "") +
+        (t.pinned ? tr(", закреплена") : ""));
     }
     const image = n ? projects.metadataIcon(n, n, "tabType") : "";
     const badge = extension && n ? icon("puzzle", "tabExtension", "tree-purple") : supportEditor.badge(support);
@@ -104,7 +104,7 @@ window.createTabBar = function createTabBar(closeOwners) {
     }).then(async r => {
       await r.text();
       if (!r.ok) throw Error();
-    }).catch(() => status("Не удалось сохранить вкладки", true));
+    }).catch(() => status(tr("Не удалось сохранить вкладки"), true));
     writing = sent;
     await sent;
     if (writing !== sent) return writing;
@@ -218,7 +218,7 @@ window.createTabBar = function createTabBar(closeOwners) {
       el.tabIndex = current() === t ? 0 : -1;
       el.setAttribute("role", "tab");
       el.setAttribute("aria-selected", String(selected));
-      const label = pin ? "Открепить" : "Закрепить";
+      const label = pin ? tr("Открепить") : tr("Закрепить");
       el.innerHTML =
         '<button class="tabPin" tabindex="-1" title="' +
         label +
@@ -232,7 +232,7 @@ window.createTabBar = function createTabBar(closeOwners) {
         "</span>" +
         (pin
           ? ""
-          : '<button class="tabClose" tabindex="-1" title="Закрыть" aria-label="Закрыть">' +
+          : `<button class="tabClose" tabindex="-1" title="${esc(tr("Закрыть"))}" aria-label="${esc(tr("Закрыть"))}">` +
             icon("x") +
             "</button>");
       (pin ? pinned : loose).push(el);
@@ -266,23 +266,23 @@ window.createTabBar = function createTabBar(closeOwners) {
   async function close(group, preferred) {
     if (!group.length || group.some((t) => !tabs.includes(t))) return;
     if (group.some(saving)) {
-      status("Дождитесь завершения сохранения", true);
+      status(tr("Дождитесь завершения сохранения"), true);
       return;
     }
     const pending = group.filter(dirty);
     if (pending.length) {
       const question =
-        "Закрыть без сохранения изменений?\n\n" +
-        pending
+        tr(
+          "Закрыть без сохранения изменений?\n\n{value}{value2}", { value: (pending
           .slice(0, 5)
           .map((t) => "«" + t.title + "»")
-          .join("\n") +
-        (pending.length > 5 ? "\nЕщё вкладок: " + (pending.length - 5) : "");
-      if (!await ask(question, { title: "Несохранённые изменения", yes: "Закрыть без сохранения", danger: true }))
+          .join("\n")) + "", value2: (pending.length > 5 ? tr("\nЕщё вкладок: {value}", { value: (pending.length - 5) + "" }) : "") + "" }
+        );
+      if (!await ask(question, { title: tr("Несохранённые изменения"), yes: tr("Закрыть без сохранения"), danger: true }))
         return;
       // Tabs may have changed while the question was open: close only what it named.
       if (group.some((t) => !tabs.includes(t) || saving(t) || (dirty(t) && !pending.includes(t)))) {
-        status("Вкладки изменились. Повторите закрытие.", true);
+        status(tr("Вкладки изменились. Повторите закрытие."), true);
         return;
       }
     }
@@ -343,7 +343,7 @@ window.createTabBar = function createTabBar(closeOwners) {
     const available = docs.filter((n) => !n.pinned);
     const title = document.createElement("div");
     title.className = "tabMenuTitle";
-    title.textContent = t?.title || "Вкладки";
+    title.textContent = t?.title || tr("Вкладки");
     title.title = t?.path || "";
     menu.append(title);
     function add(id, name, glyph, run, disabled = false, key = "") {
@@ -361,17 +361,17 @@ window.createTabBar = function createTabBar(closeOwners) {
       menu.append(b);
     }
     if (t) {
-      add("pin", t.pinned ? "Открепить" : "Закрепить", t.pinned ? "pin-off" : "pin", () =>
+      add("pin", t.pinned ? tr("Открепить") : tr("Закрепить"), t.pinned ? "pin-off" : "pin", () =>
         pinTab(t),
       );
-      add("locate", "Показать в дереве", "locate-fixed", async () => {
+      add("locate", tr("Показать в дереве"), "locate-fixed", async () => {
         locate(t.n.deferred ? await resolveFileNode(t.n.path).catch(() => null) : t.n);
       }, t.n === configuration);
       const project = t.path && projects.forPath(t.path)?.project;
       if (project?.gitRoot)
-        add("history", "Показать историю", "history", () => gitTools.showHistory(project.id, t.path.slice(project.prefix.length)));
+        add("history", tr("Показать историю"), "history", () => gitTools.showHistory(project.id, t.path.slice(project.prefix.length)));
       menu.append(document.createElement("hr"));
-      add("close", "Закрыть вкладку", "x", () => close([t]), saving(t), ideSettings.commandKey("Ctrl+W"));
+      add("close", tr("Закрыть вкладку"), "x", () => close([t]), saving(t), ideSettings.commandKey("Ctrl+W"));
       function group(id, name, glyph, targets) {
         add(
           id,
@@ -383,31 +383,31 @@ window.createTabBar = function createTabBar(closeOwners) {
       }
       group(
         "others",
-        "Закрыть другие",
+        tr("Закрыть другие"),
         "layers-2",
         available.filter((n) => n !== t),
       );
       group(
         "left",
-        "Закрыть слева",
+        tr("Закрыть слева"),
         "arrow-left-to-line",
         docs.slice(0, i).filter((n) => !n.pinned),
       );
       group(
         "right",
-        "Закрыть справа",
+        tr("Закрыть справа"),
         "arrow-right-to-line",
         docs.slice(i + 1).filter((n) => !n.pinned),
       );
       group(
         "saved",
-        "Закрыть сохранённые",
+        tr("Закрыть сохранённые"),
         "check-check",
         available.filter((n) => !dirty(n)),
       );
       group(
         "all",
-        available.length === docs.length ? "Закрыть все" : "Закрыть все незакреплённые",
+        available.length === docs.length ? tr("Закрыть все") : tr("Закрыть все незакреплённые"),
         "list-x",
         available,
       );
@@ -415,7 +415,7 @@ window.createTabBar = function createTabBar(closeOwners) {
     }
     add(
       "restore",
-      "Вернуть закрытую вкладку",
+      tr("Вернуть закрытую вкладку"),
       "rotate-ccw",
       restore,
       !recent.length,
@@ -436,7 +436,7 @@ window.createTabBar = function createTabBar(closeOwners) {
       seen.add(t.key);
       const closed = index !== undefined;
       if (closed && !heading) {
-        results.insertAdjacentHTML("beforeend", '<div class="tabMenuTitle">Недавно закрытые</div>');
+        results.insertAdjacentHTML("beforeend", `<div class="tabMenuTitle">${esc(tr("Недавно закрытые"))}</div>`);
         heading = true;
       }
       const b = document.createElement("button");
@@ -461,7 +461,7 @@ window.createTabBar = function createTabBar(closeOwners) {
     }
     for (const t of documents()) add(t);
     for (let i = recent.length - 1; i >= 0; i--) add(recent[i], i);
-    if (!results.children.length) results.textContent = "Вкладки не найдены";
+    if (!results.children.length) results.textContent = tr("Вкладки не найдены");
   }
 
   actions.onclick = () => {
