@@ -240,10 +240,10 @@ class Clipboard(unittest.TestCase):
     def test_all_invalid_fields_are_named(self):
         data = field("Текст", STRING.replace(">25<", ">0<").replace("Fixed", "Variable"))
         data += field("Файл", "<v8:Type>v8:ValueStorage</v8:Type>")
-        data += field("Строки", "<v8:Type>v8:ValueTable</v8:Type>") + field("Пункты", "<v8:Type>v8:ValueList</v8:Type>")
+        data += field("Строки", "<v8:Type>v8:ValueTable</v8:Type>") + field("Пункты", "<v8:Type>v8:ValueListType</v8:Type>")
         data += field("Номер", props="<Indexing>IndexWithAdditionalOrder</Indexing>")
         write(self.dump.root, CAT, descriptor("Catalog", "Склады", data))
-        with self.assertRaisesRegex(ValueError, "Строки.*ValueTable.*Пункты.*ValueList"):
+        with self.assertRaisesRegex(ValueError, "Строки.*ТаблицаЗначений.*Пункты.*СписокЗначений"):
             copy(self.dump, CAT, "Строки", "Пункты")
         items = [dict(item, kind="Dimension") for item in copy(self.dump, CAT, "Текст", "Файл", "Номер")]
         for path in (INFO, ACC):
@@ -396,6 +396,7 @@ class Clipboard(unittest.TestCase):
             page.click("#undoDraft")
             self.assertFalse(page.evaluate("active.dirty"))
             show("Приход")
+            page.locator("#objectTabs").get_by_text("Данные", exact=True).click()
             card.get_by_text("Договор", exact=True).click()
             key("ControlOrMeta+c")
             expect(page.locator("#status")).to_contain_text("Скопировано элементов — 1")
