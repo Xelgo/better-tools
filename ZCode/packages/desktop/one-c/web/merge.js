@@ -395,7 +395,7 @@ window.createMerge = ({ post, modal, field, select, note, val, progress, refresh
       if (row?.linked)
         box.title = row.linked.some((i) => current.rows[i].rule)
           ? "Правило поддержки и изменения объекта переносятся вместе"
-          : "Описание, содержимое и ссылка на объект выбираются вместе";
+          : "Файлы и записи в составе выбираются вместе. При переименовании отмечаются оба имени.";
       box.onchange = () => {
         for (const id of ids) selectChange(id, box.checked);
         paint(false);

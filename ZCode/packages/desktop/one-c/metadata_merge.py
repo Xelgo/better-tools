@@ -28,6 +28,7 @@ GENERAL_DIRS = {plural(k) for k in GENERAL}
 CONFIG = "Configuration.xml"
 DESCRIPTION = "configuration-description"
 UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+PROPERTY_LABELS = {**_LABELS, "DefaultLanguage": "Основной язык", "DefaultReportForm": "Основная форма отчёта"}
 
 
 def foreign(rel):
@@ -198,16 +199,17 @@ def references(element):
     return keys
 
 
-def adds_only_forms(x, y):
-    if len(y) <= len(x) or x.tag != y.tag or x.attrib != y.attrib:
+def separate_references(x, y):
+    if x.tag != y.tag or x.attrib != y.attrib:
         return False
     old, new = references(x), references(y)
-    added = set(new) - set(old)
+    removed, added = set(old) - set(new), set(new) - set(old)
     if not added or len(set(new)) != len(new) or len(set(old)) != len(old):
         return False
-    if any(not rel.startswith("Forms/") for rel in added):
+    folders = ("Forms/", "Templates/") if removed else ("Forms/",)
+    if any(not rel.startswith(folders) for rel in added | removed):
         return False
-    return [normalized(c) for c in x] == [
+    return [normalized(c) for c, rel in zip(x, old) if rel not in removed] == [
         normalized(c) for c, rel in zip(y, new) if rel not in added
     ]
 
@@ -289,7 +291,7 @@ def fragments(left, right, rules, supplier, replacement=None):
         config = tag(a[0]) == "Configuration"
         if name == "ChildObjects" and pos.count(".") == 2 and (
             (config and all(not len(c) and c.text and c.text.strip() for c in (*x, *y)))
-            or (not config and adds_only_forms(x, y))
+            or (not config and separate_references(x, y))
         ):
             rows = list(reference_changes(x, y, pos, config, locked))
             if rows:
@@ -314,7 +316,7 @@ def fragments(left, right, rules, supplier, replacement=None):
                         continue
                     sub = trail.copy()
                     if name == "Properties":
-                        sub += ["Свойства", _LABELS.get(tag(u), tag(u))]
+                        sub += ["Свойства", PROPERTY_LABELS.get(tag(u), tag(u))]
                     elif name == "ChildObjects":
                         sub += [
                             LABELS.get(tag(u), tag(u)),
@@ -448,6 +450,8 @@ class Comparison:
         self.alerts = []
         self.update = None
         self.database_rules = {}
+        self.supplier_ids = {}
+        self.extensions = set()
         self.form_pictures = {}
         self.other = None
 
@@ -525,6 +529,10 @@ class Comparison:
                 raise ValueError("Имя, версия или поставщик не совпадают с правилами поддержки")
             self.title = "Типовая · " + f"{name} {version} {vendor}".strip()
         key = project["id"]
+        if ext:
+            self.extensions.add(key)
+        if supplier and rules.parent_ids:
+            self.supplier_ids[key] = {parent.encode(): uid.encode() for uid, parent in rules.parent_ids.items()}
         support = None
         replaced = False
         if database and not supplier and not ext and _cfg.get("uuid"):
@@ -549,6 +557,7 @@ class Comparison:
         owners = added_object_files(names, local, incoming)
         groups = defaultdict(list)
         members, entries = defaultdict(list), set()
+        renamed = defaultdict(dict)
         for rel, left, right in different_files(root, other, sorted(names), local, incoming, progress):
             if foreign(rel):
                 continue
@@ -567,6 +576,15 @@ class Comparison:
                     self.form_pictures[key, rel] = str(error)
             path = [project["label"], *tree_path(rel)]
             hashes = digest(left), digest(right)
+            origin = ""
+            if isinstance(baseline, dict):
+                old = baseline.get(rel)
+                if old == (hashes[0].hex() if hashes[0] else None):
+                    origin = "База"
+                elif old == (hashes[1].hex() if hashes[1] else None):
+                    origin = "Проект"
+                else:
+                    origin = "Обе стороны"
             if support and rel == RULES:
                 for uid, trail, a, b in support.descriptions():
                     index = len(self.changes)
@@ -574,7 +592,7 @@ class Comparison:
                     self.changes.append(Change(key, rel, None, *hashes, False, rule_id=uid))
                     self.rows.append(dict(id=index, path=[project["label"], *trail, "Поддержка"],
                                           kind="edit", left=a, right=b, locked=False, file=rel,
-                                          origin="", rule=True))
+                                          origin=origin, rule=True))
                 if support.modes and support.rewrite(support.modes) == right:
                     continue
                 path = [project["label"], "Настройки поставки"]
@@ -621,15 +639,6 @@ class Comparison:
                     return "—" if raw is None else f"{len(raw):,} Б".replace(",", " ")
 
                 items = [([], None, value(left), value(right), False)]
-            origin = ""
-            if isinstance(baseline, dict):
-                old = baseline.get(rel)
-                if old == (hashes[0].hex() if hashes[0] else None):
-                    origin = "База"
-                elif old == (hashes[1].hex() if hashes[1] else None):
-                    origin = "Проект"
-                else:
-                    origin = "Обе стороны"
             for trail, pos, a, b, protected in items:
                 if not trail and "Ext" not in rel.split("/") and rel != CONFIG:
                     trail = ["Описание"]
@@ -645,9 +654,9 @@ class Comparison:
                     if rel == CONFIG:
                         full = [project["label"], *trail]
                         if replace_identity:
-                            members[pos[1]].append(index)
                             entries.add(pos[1])
                     target = pos[1] if rel == CONFIG else rel[:-4] + "/" + pos[1]
+                    members[target].append(index)
                     if target in owners:
                         groups[target].append(index)
                 elif kind != "edit":
@@ -663,14 +672,19 @@ class Comparison:
                         groups[folder[0] + ".xml"].append(index)
                     elif is_xml:
                         groups[rel].append(index)
-                if rel == CONFIG and replace_identity and trail == ["Состав и порядок"]:
+                if rel == CONFIG and trail == ["Состав и порядок"]:
                     before, after = (set(references(xml(raw)[0].find("ChildObjects"))) for raw in (left, right))
                     for member in before ^ after:
                         members[member].append(index)
-                        entries.add(member)
-                if replace_identity and kind != "edit" and rel != CONFIG:
+                        if replace_identity:
+                            entries.add(member)
+                if kind != "edit" and rel != CONFIG:
                     parts = rel.split("/")
-                    if len(parts) >= 2:
+                    if is_xml and "Ext" not in parts:
+                        uid = dump.owner_id(rel, left or right)
+                        if UUID.fullmatch(uid):
+                            renamed[parts[-2], uid][kind] = rel
+                    if len(parts) >= 2 and parts[0] != "Ext":
                         member = rel if len(parts) == 2 else f"{parts[0]}/{parts[1]}.xml"
                         members[member].append(index)
                 if modes:
@@ -693,6 +707,11 @@ class Comparison:
                 )
                 self.changes.append(change)
 
+        # 同一 UUID 的两个名字必须一起选择，包括被移动的表单和模板。
+        for pair in renamed.values():
+            if "add" in pair and "remove" in pair:
+                old, new = pair["remove"], pair["add"]
+                groups[old].extend([*members[old], *members[new], *groups[new]])
         link_choices(self.changes, self.rows, [*groups.values(), *(members[rel] for rel in entries),
                                               *(support.groups.values() if support else [])])
 
@@ -873,6 +892,11 @@ class Comparison:
                         value = merge_references(a, b, pos, (start, end), {rel for _, rel in refs}, newline)
                     else:
                         value = xml_endings(b[slice(*right[pos])], newline)
+                        # 供应商的整个子对象列表也必须保留项目中已匹配的属性标识。
+                        if project in self.supplier_ids:
+                            ids = self.supplier_ids[project]
+                            value = re.sub(rb'(<(?:\w+:)?Attribute\b[^<>]*?\suuid\s*=\s*["\'])([\da-fA-F-]{36})',
+                                           lambda m: m[1] + ids.get(m[2].lower(), m[2]), value)
                     updated = updated[:start] + value + updated[end:]
             if updated is not None and rel.lower().endswith(".xml"):
                 ET.fromstring(updated)
@@ -883,8 +907,8 @@ class Comparison:
             if activity:
                 activity.files(len(writes), len(groups))
         self.include_form_pictures(groups, writes)
-        for dump, _, _, _ in self.targets.values():
-            validate_structure(dump.root, writes)
+        for key, (dump, _, _, _) in self.targets.items():
+            validate_structure(dump.root, writes, extension=key in self.extensions)
         if activity:
             activity.step("Запись файлов проекта и резервных копий")
         # 仅提交阶段与文档读写互斥，等待平台和扫描目录不占用 HTTP 写锁。
@@ -931,19 +955,19 @@ def merge_references(a, b, pos, span, chosen, newline):
     )
 
 
-def validate_structure(root, writes):
+def validate_structure(root, writes, *, extension=None):
     """Never add/remove a descriptor separately from its reference or leave orphaned files."""
 
     owners = {}
 
     def refs(path, raw):
         if not raw:
-            return set()
+            return ET.Element("empty"), set()
         obj = xml(raw)
         if obj.tag != "MetaDataObject" or not len(obj):
             raise ValueError("Неверное описание метаданных · " + path.name)
         base = root if path == root / CONFIG else path.with_suffix("")
-        return {
+        return obj[0], {
             base / object_path(item.tag, item.text.strip())
             for item in obj[0].findall("ChildObjects/*")
             if not len(item) and (item.text or "").strip()
@@ -951,6 +975,48 @@ def validate_structure(root, writes):
 
     def exists(path):
         return writes[path][1] is not None if path in writes else checked(path).is_file()
+
+    def owner(path):
+        if path not in owners:
+            raw = writes[path][1] if path in writes else read(root, path.relative_to(root))
+            owners[path] = refs(path, raw)
+        return owners[path]
+
+    def commands(obj):
+        return {name.text for name in obj.findall("ChildObjects/Command/Properties/Name") if name.text}
+
+    def check_defaults(path, before, after, a, b):
+        config = path == root / CONFIG
+        for prop in after.findall("Properties/*"):
+            value = (prop.text or "").strip()
+            if not value:
+                continue
+            if config and prop.tag in ("DefaultLanguage", "DefaultReportForm"):
+                kind, _, name = value.partition(".")
+                if kind not in ("Language", "CommonForm"):
+                    continue
+                target = root / object_path(kind, name)
+            elif (not config and prop.tag.startswith("Default") and prop.tag.endswith("Form")
+                  and value.startswith(f"{after.tag}.{path.stem}.Form.")):
+                name = value.rsplit(".", 1)[1]
+                target = path.with_suffix("") / object_path("Form", name)
+            else:
+                continue
+            same = before.findtext("Properties/" + prop.tag) == value
+            if target in b and (same or exists(target)):
+                continue
+            missing = "языка" if prop.tag == "DefaultLanguage" else "формы"
+            if same:
+                # 旧的无效引用不能阻止合并其他改动。
+                if target not in a or not checked(target).is_file():
+                    continue
+                row = PROPERTY_LABELS.get(prop.tag, prop.tag)
+                section = "Конфигурация" if config else path.stem
+                hint = f'Отметьте строку "{row}" в свойствах "{section}".'
+            else:
+                section = DIR_LABEL[target.parent.name] if config else f"{path.stem} → Формы"
+                hint = f'Отметьте "{name}" в разделе "{section}" вместе с записью в составе.'
+            raise ValueError(f'Нет {missing} "{name}". {hint}')
 
     for path, (old, new) in writes.items():
         if not path.is_relative_to(root):
@@ -960,15 +1026,26 @@ def validate_structure(root, writes):
         parts = path.relative_to(root).parts
         if "Ext" in parts:
             idx = parts.index("Ext")
-            if idx and parts[idx - 2] == "Commands":
+            command = parts[idx - 1] if idx >= 2 and parts[idx - 2] == "Commands" else None
+            if command:
                 idx -= 2
             parent = root.joinpath(*parts[:idx]).with_suffix(".xml") if idx else root / CONFIG
             if new is not None and not exists(parent):
                 raise ValueError("Выберите также описание объекта · " + str(parent))
+            if extension is not None and command and new is not None and command not in commands(owner(parent)[0]):
+                raise ValueError(f'Нет команды "{command}". Отметьте строку "Состав и порядок" у объекта "{parent.stem}".')
             continue
         if path.suffix.lower() != ".xml":
             raise ValueError("Неизвестный файл " + path.name)
-        a, b = refs(path, old), refs(path, new)
+        before, a = refs(path, old)
+        after, b = refs(path, new)
+        if extension is False:
+            check_defaults(path, before, after, a, b)
+        if extension is not None and new is not None:
+            for name in commands(before) - commands(after):
+                folder = (path.with_suffix("") / object_path("Command", name)).with_suffix("")
+                if exists(folder / "Ext/CommandModule.bsl"):
+                    raise ValueError(f'После удаления команды "{name}" останется её модуль. Отметьте строку "Модуль команды".')
         for child in a ^ b:
             if exists(child) != (child in b):
                 raise ValueError("Согласуйте состав объекта и описание · " + child.name)
@@ -976,10 +1053,7 @@ def validate_structure(root, writes):
             if len(parts) < 2:
                 raise ValueError("Нельзя удалить конфигурацию")
             parent = root / CONFIG if len(parts) == 2 else path.parent.parent.with_suffix(".xml")
-            if parent not in owners:
-                owner = writes[parent][1] if parent in writes else read(root, parent.relative_to(root))
-                owners[parent] = refs(parent, owner)
-            if (path in owners[parent]) != (new is not None):
+            if (path in owner(parent)[1]) != (new is not None):
                 raise ValueError("Выберите также изменение состава · " + parent.name)
             rest = path.with_suffix("").rglob("*") if new is None else ()
             if left := next((p for p in rest if p.is_file() and exists(p)), None):
