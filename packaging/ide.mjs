@@ -53,8 +53,7 @@ if (!app.requestSingleInstanceLock()) {
   app.on("window-all-closed", () => app.quit());
   app.whenReady().then(async () => {
     rebuildMenu();
-    const python = findPython();
-    if (process.platform !== "win32") process.env.ONEC_PYTHON = python;
+    process.env.ONEC_PYTHON = findPython();
     await showOneCWindow(root, rebuildMenu);
     // The starter waits for this line, see STARTED in starter/native/src/app.rs.
     BrowserWindow.getAllWindows()[0]?.webContents.once("did-finish-load", () => console.error("Better Tools IDE: started"));

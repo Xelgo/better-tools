@@ -298,7 +298,7 @@ impl App {
             self.cat.home.join("windows").join(&id[..24]),
         );
         // The IDE needs Python. Say that it is missing before the IDE starts.
-        python::select(&mut command, python::find(dir)?.line);
+        python::select(&mut command, python::find(&self.cat.home, dir)?.line);
         #[cfg(not(windows))]
         start_ide(
             &mut command,
@@ -316,7 +316,6 @@ impl App {
     /// For the window: without Python it offers to install it and to launch the IDE after that.
     pub fn open(&mut self, p: &Path) -> Result<Value> {
         let result = self.launch(p);
-        #[cfg(windows)]
         if let Err(e) = &result {
             let offer = python::problem(e);
             if !offer["install"].is_null() {
@@ -427,11 +426,13 @@ impl App {
                 self.exit = true;
                 return Ok(json!({}));
             }
-            #[cfg(windows)]
             "pythonInstall" => {
-                let folder = self.python_folder()?;
+                let folder = match self.cat.index(path).and_then(|i| self.ide(&self.cat.entries[i])) {
+                    Some(exe) => exe.parent().context("Не найден каталог IDE")?.to_owned(),
+                    None => self.python_folder()?,
+                };
                 crate::setup::run(&self.cat.home, &self.password, &folder, report)?;
-                return Ok(json!({"python":python::status(&folder)}));
+                return Ok(json!({"python":python::status(&self.cat.home, &folder)}));
             }
             "proxy" => return Ok(json!({"proxy":proxy::show(&self.cat.home, &self.password)})),
             "proxySave" => {

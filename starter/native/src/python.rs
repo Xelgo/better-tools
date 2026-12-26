@@ -1,5 +1,5 @@
 //! Python for the IDE. The starter itself works without it. The same choice as in one-c/python.mjs.
-use crate::app::parse;
+use crate::{app::parse, setup};
 use anyhow::{bail, Context, Error, Result};
 use serde_json::{json, Value};
 use std::{
@@ -30,7 +30,8 @@ pub struct Python {
     /// Only for `py`, when its own choice is not suitable.
     pub line: Option<&'static str>,
     path: String,
-    version: String,
+    pub version: String,
+    pub update: bool,
 }
 
 /// Python that the starter can install next to the present ones would help.
@@ -126,7 +127,7 @@ fn command(program: &Path, line: Option<&str>) -> Command {
     command
 }
 
-/// The IDE takes this file without a search. In Windows it always takes `py`.
+/// The IDE takes this file without a search on Unix.
 fn chosen() -> Option<PathBuf> {
     let file = env::var_os("ONEC_PYTHON").filter(|p| !p.is_empty() && cfg!(not(windows)));
     file.map(PathBuf::from)
@@ -153,7 +154,13 @@ fn candidates() -> Vec<PathBuf> {
     // `py` from the Microsoft Store is a special link: only its own metadata can be read.
     let mut files = files.filter(|p| p.symlink_metadata().is_ok_and(|m| !m.is_dir()));
     if cfg!(windows) {
-        return files.next().into_iter().collect();
+        let mut found: Vec<_> = files.next().into_iter().collect();
+        // The WindowsApps alias opens the Store when Python is absent.
+        found.extend(folders.iter()
+            .filter(|f| !f.file_name().is_some_and(|n| n.eq_ignore_ascii_case("WindowsApps")))
+            .map(|f| f.join("python.exe"))
+            .filter(|p| p.is_file()));
+        return found;
     }
     // The Apple file is Python 3.9, or only an offer to install the developer tools.
     files
@@ -161,13 +168,8 @@ fn candidates() -> Vec<PathBuf> {
         .collect()
 }
 
-#[cfg(windows)]
-pub fn has_launcher() -> bool {
-    !candidates().is_empty()
-}
-
 /// Err holds what is wrong on the first line and what to do on the second one.
-fn check(program: PathBuf, line: Option<&'static str>, folder: &Path) -> Result<Python> {
+pub fn check(program: PathBuf, line: Option<&'static str>, folder: &Path) -> Result<Python> {
     let broken = || format!("Найденный Python не запускается.\n{}", repair(&program));
     let mut child = command(&program, line)
         .args(["-I", "-c", &CODE.replace("MODULES", MODULES)])
@@ -207,10 +209,6 @@ fn check(program: PathBuf, line: Option<&'static str>, folder: &Path) -> Result<
     }
     if !lost.is_empty() {
         let text = format!("В Python {version} не хватает модулей: {lost}.");
-        #[cfg(windows)]
-        if crate::setup::replaces(version) {
-            bail!("{text}\nПереустановите этот Python со всеми компонентами: {path}");
-        }
         return Err(missing(&text));
     }
     Ok(Python {
@@ -220,33 +218,21 @@ fn check(program: PathBuf, line: Option<&'static str>, folder: &Path) -> Result<
             program.to_string_lossy().into()
         },
         version: version.into(),
+        update: false,
         line,
     })
 }
 
 fn missing(text: &str) -> Error {
-    Missing(format!("{text}\n{}", other())).into()
-}
-fn install() -> &'static str {
-    if cfg!(windows) {
-        "Установите Python с https://www.python.org/downloads/windows/ и перезапустите стартер."
-    } else if cfg!(target_os = "macos") {
-        "Установите Python с https://www.python.org/downloads/macos/ или командой: brew install python"
-    } else {
-        "Выполните в терминале: sudo apt install python3 (в Ubuntu 22.04: sudo apt install python3.11)"
-    }
-}
-fn other() -> String {
     if chosen().is_some() {
-        return "Укажите другой Python в переменной ONEC_PYTHON.".into();
+        return anyhow::anyhow!("{text}\nУкажите другой Python в переменной ONEC_PYTHON.");
     }
-    obstacle().unwrap_or_else(|| install().into())
-}
-fn obstacle() -> Option<String> {
-    #[cfg(windows)]
-    return crate::setup::obstacle();
-    #[cfg(not(windows))]
-    None
+    let note = if setup::offer().is_some() {
+        "Стартер может установить Python без прав администратора."
+    } else {
+        "Установите Python 3.11 или новее вручную."
+    };
+    Missing(format!("{text}\n{note}")).into()
 }
 fn repair(program: &Path) -> String {
     let file = program.display();
@@ -259,12 +245,13 @@ fn repair(program: &Path) -> String {
 }
 
 /// `folder` is the one where Python will work: pyenv chooses a version by the files in it.
-pub fn find(folder: &Path) -> Result<Python> {
+pub fn find(home: &Path, folder: &Path) -> Result<Python> {
     let mut problem = None;
     let start = Instant::now();
     let lines = LINES.map(Some);
-    let lines = if cfg!(windows) { &lines[..] } else { &[] };
     for file in candidates() {
+        let launcher = cfg!(windows) && file.file_name().is_some_and(|n| n == "py.exe");
+        let lines = if launcher { &lines[..] } else { &[] };
         for line in [None].iter().chain(lines) {
             match check(file.clone(), *line, folder) {
                 Ok(python) => return Ok(python),
@@ -276,6 +263,11 @@ pub fn find(folder: &Path) -> Result<Python> {
             }
         }
     }
+    if chosen().is_none() {
+        if let Some(found) = setup::installed(home, folder) {
+            return Ok(found);
+        }
+    }
     match problem {
         Some(e) => Err(e),
         None => Err(missing("Не найден Python 3.11 или новее.")),
@@ -283,9 +275,15 @@ pub fn find(folder: &Path) -> Result<Python> {
 }
 
 /// The line in the window.
-pub fn status(folder: &Path) -> Value {
-    match find(folder) {
-        Ok(python) => json!({"state":"installed","status":python.version,"note":python.path}),
+pub fn status(home: &Path, folder: &Path) -> Value {
+    match find(home, folder) {
+        Ok(python) => {
+            let mut result = json!({"state":"installed","status":python.version,"note":python.path});
+            if python.update {
+                result["install"] = json!(setup::offer());
+            }
+            result
+        }
         Err(e) => problem(&e),
     }
 }
@@ -294,11 +292,11 @@ pub fn status(folder: &Path) -> Value {
 pub fn problem(error: &Error) -> Value {
     let text = error.to_string();
     let (status, note) = text.split_once('\n').unwrap_or((&text, ""));
-    #[allow(unused_mut)]
     let mut result = json!({"state":"error","status":status,"note":note});
-    #[cfg(windows)]
-    if let Some(offer) = crate::setup::offer(error) {
-        result["install"] = offer;
+    if error.is::<Missing>() {
+        if let Some(offer) = setup::offer() {
+            result["install"] = offer;
+        }
     }
     result
 }
