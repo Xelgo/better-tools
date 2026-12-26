@@ -765,6 +765,9 @@ class Dump:
             if parent is obj and obj.tag in ('Document', 'Catalog'):
                 for kind in ('Attribute', 'TabularSection', 'Form', 'Command', 'Template'):
                     groups.setdefault(kind, [])
+            if parent is obj and obj.tag.endswith("Register"):
+                for kind in ("Dimension", "Resource", "Attribute"):
+                    groups.setdefault(kind, [])
             if obj.tag in ('HTTPService', 'WebService'):
                 return [item for items in groups.values() for item in items]
             return [group(t,groups[t]) for t in sorted(groups,key=lambda t:SECTION_ORDER.get(t,999))]

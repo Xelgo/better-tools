@@ -100,7 +100,7 @@ function renderTreeRows(force = false) {
       'data-i="' +
       i +
       '" class="row ' +
-      (treeSelection() === n ? "selected " : "") +
+      (treeSelection() === n || memberClipboard.picked(n) ? "selected " : "") +
       (depth === 0 ? "root projectRow" : depth===1 && group ? "projectSection" : "") +
       '" style="--depth:' +
       depth +
