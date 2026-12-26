@@ -2,10 +2,12 @@
 
 import os
 import re
+from contextlib import contextmanager
 from pathlib import Path
+from uuid import uuid4
 from xml.etree import ElementTree as ET
 
-from storage import checked
+from storage import checked, move_verified, project_data
 
 
 _FORM = re.compile(r"(?:(?:\w+/\w+/)+Forms|CommonForms)/\w+/Ext/Form\.xml")
@@ -52,6 +54,48 @@ def picture_paths(raw, rel, *, borrowed_only=False):
     if len({os.path.normcase(item) for item in paths}) != len(paths):
         raise ValueError("Различается регистр имён ресурсов формы · " + rel)
     return paths
+
+
+def _stamp(path):
+    stat = path.stat()
+    return f"{stat.st_ino}:{stat.st_mtime_ns}:{stat.st_ctime_ns}:{stat.st_size}"
+
+
+def picture_stamps(root, rel, raw):
+    stamps = {}
+    for item in picture_paths(raw, rel):
+        try:
+            stamps[item] = _stamp(safe_file(root, item))
+        except (OSError, ValueError):
+            continue
+    return stamps
+
+
+@contextmanager
+def replace_pictures(root, rel, raw, updated, stamps, conflict):
+    # Файлы, на которые по-прежнему ссылается BaseForm или команда, остаются в проекте.
+    obsolete = picture_paths(raw, rel) - picture_paths(updated, rel)
+    names = {item.get("name") for item in ET.fromstring(updated).iter()}
+    moved = []
+    try:
+        for item in sorted(obsolete):
+            if Path(item).parent.name not in names:
+                continue
+            path = safe_file(root, item)
+            if not path.exists():
+                continue
+            if not isinstance(stamps, dict) or stamps.get(item) != _stamp(path):
+                raise conflict("Картинка изменилась на диске. Откройте форму заново · " + item)
+            if not moved:
+                backup = project_data(root) / "Removed" / uuid4().hex
+            move_verified(path, backup / item)
+            moved.append((path, backup / item))
+        yield
+    except BaseException:
+        for path, saved in reversed(moved):
+            if not path.exists():
+                move_verified(saved, path)
+        raise
 
 
 def missing_pictures(root, rel, raw=None):

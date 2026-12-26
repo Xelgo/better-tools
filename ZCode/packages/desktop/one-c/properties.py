@@ -510,18 +510,21 @@ def _saved_fields(field):
     return "\n".join(x.text for x in field)
 
 
-def _picture_ref(field):
-    # Только ссылка. Встроенные файлы и незнакомую разметку нельзя терять при очистке.
+def _picture_ref(field, item=None):
+    # Локальный файл можно заменить только у элемента формы.
     if field.attrib or (field.text or "").strip() or any(len(x) or (x.tail or "").strip() for x in field):
         return None
     if not len(field):
         return ""
-    if [x.tag for x in field] not in (["Ref"], ["Ref", "LoadTransparent"],
-                                      ["Ref", "LoadTransparent", "TransparentPixel"]):
+    link = "Abs" if item and field[0].tag == "Abs" else "Ref"
+    if [x.tag for x in field] not in ([link], [link, "LoadTransparent"],
+                                      [link, "LoadTransparent", "TransparentPixel"]):
         return None
     if any(x.attrib for x in field[:2]) or (len(field) == 3 and (
             set(field[2].attrib) != {"x", "y"} or (field[2].text or "").strip())):
         return None
+    if link == "Abs":
+        return f"Items/{item}/{field[0].text}" if field[0].text else None
     return field.findtext("Ref", "")
 
 
@@ -545,7 +548,9 @@ def _project(raw, changes=()):
     marked = set()
     if b"<!" in raw or b"<?" in raw.removeprefix(b"\xef\xbb\xbf").removeprefix(b"<?xml"):
         # ElementTree отбрасывает комментарии и инструкции. Проверяем исходную разметку.
-        containers = {ids[x] for x in root.iterfind(".//Attribute/Save" if form else ".//Properties/Picture")}
+        containers = {ids[x] for x in root.iter("Picture")}
+        if form:
+            containers.update(ids[x] for x in root.iterfind(".//Attribute/Save"))
         if containers:
             marked = {ref for ref, (start, end) in _spans(raw, containers, whole=True).items()
                       if b"<!" in raw[start:end] or b"<?" in raw[start:end]}
@@ -564,6 +569,7 @@ def _project(raw, changes=()):
         standard = el.tag == "StandardAttribute"
         metadata_settings = root.tag == "MetaDataObject" and not standard and el.tag != "Configuration"
         picture = metadata_settings and el.tag in ("Subsystem", "CommonCommand", "Command") and prop_root is not el
+        form_picture = "Picture" in schema and el.tag != "InputField" and len(el.findall("Picture")) <= 1
         object_settings = parent is None and el.tag in ("Document", "Catalog")
         caption = _STANDARD_NAMES.get(name, name) if standard else name
         nodes.append(dict(id=node_id, parent=parent, kind=el.tag, name=caption, group=group, props=fields))
@@ -725,10 +731,12 @@ def _project(raw, changes=()):
                     fields[-1]["items"] = [dict(name=x.text, target=_target(x.text)) for x in field]
                     editable[ids[field]] = (ids[field], "Field", selection.initial, key)
                     continue
-            if picture and key == "Picture" and ids[field] not in marked:
-                ref = _picture_ref(field)
+            if (picture or form_picture) and key == "Picture" and ids[field] not in marked:
+                ref = _picture_ref(field, name if form_picture else None)
                 if ref is not None:
                     add(field, key, ref, "picture")
+                    if form_picture and ids[field] in changes and not changes[ids[field]]:
+                        sparse[ids[field]] = (key, Field(default=""), schema, el, ids[field])
                     continue
             if key == "Save" and el.tag == "Attribute" and mapping and ids[field] not in marked:
                 saved = _saved_fields(field)
@@ -910,6 +918,11 @@ def _project(raw, changes=()):
             for key, spec in schema.items():
                 if key not in present:
                     value = spec.default or ""
+                    if key == "Picture" and form_picture:
+                        add(el, key, "", "picture", suffix="@Picture", mapping=spec)
+                        if fields[-1]["id"] in changes:
+                            sparse[fields[-1]["id"]] = (key, spec, schema, el, None)
+                        continue
                     add(el, key, value, spec.editor(value), suffix="@" + key,
                         insert_locale=spec.localized, mapping=spec)
                     if key == "Save" and el.tag == "Attribute":

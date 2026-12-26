@@ -630,11 +630,26 @@ class VersionIndex:
         changed = {k for k in previous.keys() - removed if current[k] != previous[k]}
         if changed_outside(root, previous, added, changed, removed):
             return FullPlan(SUPPORT_CHANGED + ' не в окне "Поддержка"')
+        # При замене локальной картинки 1С получает разметку и оставшиеся файлы формы.
+        dependencies = set()
+        layouts = {p.rpartition("/Items/")[0] + ".xml" for p in previous if "/Ext/Form/Items/" in p}
+        for layout in layouts & changed:
+            if not valid_form(layout) or layout.removesuffix("/Ext/Form.xml") not in self.forms:
+                continue
+            required = picture_paths(checked(root / layout).read_bytes(), layout)
+            dependencies.update(required)
+            for item in removed - required:
+                if item.startswith(layout[:-4] + "/Items/"):
+                    try:
+                        safe_file(root, item)
+                    except ValueError:
+                        continue
+                    removed.remove(item)
         by_name = {name: uid for uid, (name, _) in self.rows.items()}
         deleted = self.deleted(root, current, removed, changed, by_name) if removed else set()
         if deleted is None:
             return FullPlan("удалён файл " + min(removed))
-        plan = PartialPlan([], set(), {}, deleted=deleted)
+        plan = PartialPlan([], set(), {}, deleted=deleted, dependencies=dependencies)
         if not added and not changed:
             return plan
         forms = self.expand_forms(root, added, changed, current, plan, by_name)
