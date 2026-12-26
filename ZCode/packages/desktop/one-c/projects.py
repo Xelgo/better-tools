@@ -1134,7 +1134,8 @@ class Workspace:
             if not sync and self.parallel:
                 if any(p.review for p in self.platforms()):
                     raise ValueError("Сначала завершите открытые сравнения")
-                self.parallel.clear()
+                if op != "previewBorrow":
+                    self.parallel.clear()
             s = deepcopy(self.state)
             projects, apps, defaults = s["projects"], s["apps"], s["defaults"]
             op = b["op"]
@@ -1146,7 +1147,7 @@ class Workspace:
                     raise ValueError("У формы нет связанной основной конфигурации")
                 result = refresh_form(extension.base_dump, extension, rel, b)
                 return qualify(dict(result, project=target["id"]), scope)
-            if op == "borrow":
+            if op in ("borrow", "previewBorrow"):
                 source, rel, scope = self.resolve(b["path"])
                 owner = self.require(projects, scope[1:-1] if scope else "main")
                 target = self.require(projects, b["id"])
@@ -1155,7 +1156,10 @@ class Workspace:
                     raise ValueError("Выберите расширение, связанное с этой конфигурацией")
                 scope = prefix(target["id"])
                 extension, _, _ = self.resolve(scope + "Configuration.xml")
-                result = borrow(source, extension, rel, b)
+                if op == "previewBorrow":
+                    result = borrow(source, extension, rel, b, preview=True)
+                else:
+                    result = borrow(source, extension, rel, b)
                 return qualify(dict(result, project=target["id"]), scope)
             if op in ("compare", "commits"):
                 return self.compare(self.require(projects, b["id"]), b)

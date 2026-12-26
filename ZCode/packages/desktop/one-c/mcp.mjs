@@ -12,6 +12,7 @@ import { registerDatabaseTools } from "./mcpDatabase.mjs";
 import { registerFormTools } from "./mcpForms.mjs";
 import {
   borrowMetadata,
+  borrowReferenceHint,
   changedProject,
   editMethod,
   listModules,
@@ -153,6 +154,16 @@ async function fullNames(operations, project) {
   }
   return result;
 }
+async function writeMetadata(project, route, path, body) {
+  try {
+    return await project.api(route, path, body);
+  } catch (error) {
+    const hint = await borrowReferenceHint(resolve, project, error.missingTypeReference).catch(() => undefined);
+    if (hint) throw Error(hint);
+    throw error;
+  }
+}
+
 async function change(
   { fqn: address, revision, properties: fields = [], formType, formFields, setAsDefault },
   create,
@@ -233,7 +244,7 @@ async function change(
   if (create) {
     if (Object.keys(values).length) spec.properties = values;
     if (owner.kind === "Configuration" || schema.descriptors[owner.kind]?.includes(kind)) {
-      const res = await api("create", owner.path, { ...spec, revision: body.revision });
+      const res = await writeMetadata(project, "create", owner.path, { ...spec, revision: body.revision });
       return {
         fqn: address,
         path: project.local(res.item.path),
@@ -246,7 +257,7 @@ async function change(
       throw Error("Недопустимый вид для " + owner.kind);
     body.structure = { add: [{ ...spec, parent: owner.node.id }] };
   }
-  const res = await api("save", owner.path, body);
+  const res = await writeMetadata(project, "save", owner.path, body);
   return { fqn: address, path: owner.path, revision: res.revision, ...origin(project, create ? undefined : owner.node) };
 }
 const edit = { fqn, revision: z.string().optional(), properties: properties.optional() };
@@ -383,9 +394,10 @@ const formOptions = {
     .optional(),
   setAsDefault: z.boolean().optional(),
 };
+const referenceHintGuide = " Если тип ссылается на объект, доступный для заимствования из связанной конфигурации, ошибка покажет её имя и вызов borrow_metadata. Выполните его и повторите операцию.";
 tool(
   "create_metadata",
-  "Создать по FQN, например Catalog.Товары.Form.Карточка. properties — пары name/value. Для type укажите String(50), Number(15,2), Boolean, DateTime или CatalogRef.Имя. Дубликаты запрещены. В расширении имя нового объекта получает префикс расширения, итоговое имя - в fqn ответа.",
+  "Создать по FQN, например Catalog.Товары.Form.Карточка. properties — пары name/value. Для type укажите String(50), Number(15,2), Boolean, DateTime или CatalogRef.Имя. Дубликаты запрещены. В расширении имя нового объекта получает префикс расширения, итоговое имя - в fqn ответа." + referenceHintGuide,
   { ...edit, ...formOptions },
   (args, project) => change(args, true, project),
   changedProject,
@@ -405,7 +417,7 @@ tool(
 );
 tool(
   "modify_metadata",
-  "Сохранить свойства объекта или поля по FQN. Для движений передайте RegisterRecords массивом ссылок.",
+  "Сохранить свойства объекта или поля по FQN. Для движений передайте RegisterRecords массивом ссылок." + referenceHintGuide,
   edit,
   (args, project) => change(args, false, project),
   changedProject,

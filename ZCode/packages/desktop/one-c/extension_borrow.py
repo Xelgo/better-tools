@@ -438,7 +438,7 @@ class BorrowPlan:
             self.files[rel] = b"\xef\xbb\xbf"
         return xml(self.current(CONFIG))[0].findtext("Properties/NamePrefix", "")
 
-    def publish(self):
+    def publish(self, *, preview=False):
         # 先验证整个变更集，再从子文件到 Configuration.xml 提交，复用合并的版本检查和回滚。
         writes = {}
         for rel in sorted(self.files, key=lambda r: -r.count("/")):
@@ -459,7 +459,8 @@ class BorrowPlan:
             raise ValueError(STALE)
         if any(read(self.target.root, rel) != raw for rel, raw in self.original.items()):
             raise ValueError(STALE)
-        commit(writes, uuid4().hex)
+        if not preview:
+            commit(writes, uuid4().hex)
         return [p.relative_to(self.target.root).as_posix() for p in writes]
 
 
@@ -470,12 +471,12 @@ def all_fields(obj):
             yield from indexed(child, ref, "ChildObjects")
 
 
-def borrow(source, extension, rel, body):
+def borrow(source, extension, rel, body, *, preview=False):
     mode = body.get("mainAttribute", "")
     if rel.endswith(".bsl") and body.get("kind") == "bsl":
         plan = BorrowPlan(source, extension)
         prefix = plan.module(rel, mode)
-        changed = plan.publish()
+        changed = plan.publish(preview=preview)
         return dict(path=rel, prefix=prefix, created=bool(changed), paths=changed, objects=plan.objects)
     parts = rel.removesuffix(".xml").split("/")
     if (not rel.endswith(".xml") or len(parts) < 2 or len(parts) % 2
@@ -506,7 +507,7 @@ def borrow(source, extension, rel, body):
     result_ref = plan.field(rel, chain) if chain else ""
     if chosen.tag in FORMS:
         plan.form(rel, mode, attribute)
-    changed = plan.publish()
+    changed = plan.publish(preview=preview)
     return dict(path=rel, ref=result_ref, created=bool(changed), paths=changed, objects=plan.objects)
 
 

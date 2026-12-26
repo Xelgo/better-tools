@@ -32,6 +32,7 @@ import scheduled_jobs
 import xdto
 import rights
 import creation
+from data_types import MissingTypeReference
 import member_clipboard
 import xml_conversion
 import managed_forms
@@ -734,7 +735,8 @@ class Handler(BaseHTTPRequestHandler):
         message = message or str(exc)
         if route.startswith('/api/') and route not in ('/api/events', '/api/debug'):
             self.server.workspace.events.failure(route, status, exc, message)
-        self.reply({'error': message}, status)
+        details = {'missingTypeReference': exc.fqn} if isinstance(exc, MissingTypeReference) else {}
+        self.reply({'error': message, **details}, status)
 
     def api(self,path,rel):
         workspace=self.server.workspace

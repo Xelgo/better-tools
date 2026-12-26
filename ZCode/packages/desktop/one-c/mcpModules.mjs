@@ -21,11 +21,12 @@ export async function metadataProject(api, projectName, change = false) {
   if (project.kind === "external")
     throw Error("Метаданные внешних отчётов и обработок через MCP не меняются, доступны их модули и СКД.");
   if (project.kind !== "extension") return scope(api, project);
-  const { projects } = await api("workspace");
+  const { projects, revision } = await api("workspace");
   const source = projects.find((p) => p.id === project.owner);
   return {
     ...scope(api, project),
     extension: true,
+    workspaceRevision: revision,
     source: source && scope(api, source),
     // The command "Перейти к оригиналу" of the IDE. It finds the original by UUID.
     original: async ({ path, node, kind }) => {
@@ -41,10 +42,46 @@ export async function metadataProject(api, projectName, change = false) {
 /** The same for the tools that change metadata. */
 export const changedProject = (api, projectName) => metadataProject(api, projectName, true);
 
-const scope = (api, { prefix }) => ({
+const scope = (api, { prefix, id, label }) => ({
+  id,
+  name: label,
   api: (route, path = "Configuration.xml", body) => api(route, prefix + path, body),
   local: (path) => path.slice(prefix.length),
 });
+
+async function borrowObject(source, resolve, fqn, mainAttribute) {
+  const { path, kind, node, revision } = await resolve(await source.api("metadata"), fqn, source);
+  const form = ["Form", "CommonForm"].includes(kind);
+  return {
+    path,
+    form,
+    // ref is a position in the XML, so it is valid only for the revision that has been read.
+    item: {
+      kind,
+      name: node.name,
+      ref: node.parent ? node.id : "",
+      sourceRevision: revision,
+      mainAttribute: mainAttribute ?? (form ? "Form" : ""),
+    },
+  };
+}
+
+export async function borrowReferenceHint(resolve, project, fqn) {
+  const { source } = project;
+  if (!source || !fqn) return;
+  const { path, item } = await borrowObject(source, resolve, fqn);
+  // 只验证借用计划，原始写入失败后不自动修改扩展。
+  const result = await source.api("workspace", path, {
+    op: "previewBorrow",
+    revision: project.workspaceRevision,
+    id: project.id,
+    ...item,
+  });
+  if (result.created) {
+    const args = JSON.stringify({ projectName: project.name, fqn });
+    return `${fqn} доступен для заимствования из связанной конфигурации ${JSON.stringify(source.name)}. Вызовите borrow_metadata(${args}) и повторите исходную операцию.`;
+  }
+}
 
 /** Runs the command "Добавить в расширение" of the IDE. All its rules are in extension_borrow.py. */
 export async function borrowMetadata(api, resolve, { projectName, fqn, modulePath, mainAttribute }) {
@@ -60,19 +97,7 @@ export async function borrowMetadata(api, resolve, { projectName, fqn, modulePat
   let path = modulePath;
   let item = { kind: "bsl", mainAttribute };
   let form = false;
-  if (fqn) {
-    const found = await resolve(await source.api("metadata"), fqn, source);
-    path = found.path;
-    form = ["Form", "CommonForm"].includes(found.kind);
-    // ref is a position in the XML, so it is valid only for the revision that has been read.
-    item = {
-      kind: found.kind,
-      name: found.node.name,
-      ref: found.node.parent ? found.node.id : "",
-      sourceRevision: found.revision,
-      mainAttribute: mainAttribute ?? (form ? "Form" : ""),
-    };
-  }
+  if (fqn) ({ path, item, form } = await borrowObject(source, resolve, fqn, mainAttribute));
   if (mainAttribute === "Layout") {
     if (!form) throw Error("Для Layout укажите fqn формы.");
     item.mainAttribute = "";
