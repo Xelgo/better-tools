@@ -178,6 +178,25 @@ class Cards(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     patch_xml(raw, {ref: str(limit + 1)})
 
+    def test_catalog_description_limit(self):
+        for count, flat, tree in ((0, 634, 628), (1, 628, 623), (2, 627, 621)):
+            with self.subTest(owners=count):
+                refs = "".join(f"<xr:Item>Catalog.Владелец{i}</xr:Item>" for i in range(count))
+                props = (f"<Owners>{refs}</Owners><Hierarchical>false</Hierarchical>"
+                         "<DescriptionLength>25</DescriptionLength>")
+                raw = descriptor("Catalog", "Пример", properties=props).encode()
+                ids = {p["key"]: p["id"] for p in inspect_xml(raw)["nodes"][0]["props"]}
+                size, hierarchy = ids["DescriptionLength"], ids["Hierarchical"]
+                long_name = patch_xml(raw, {size: str(flat)})
+                with self.assertRaisesRegex(ValueError, str(flat)):
+                    patch_xml(raw, {size: str(flat + 1)})
+                with self.assertRaisesRegex(ValueError, str(tree)):
+                    patch_xml(long_name, {hierarchy: "true"})
+                nested = patch_xml(long_name, {hierarchy: "true", size: str(tree)})
+                with self.assertRaisesRegex(ValueError, str(tree)):
+                    patch_xml(nested, {size: str(tree + 1)})
+                self.assertEqual(patch_xml(nested, {hierarchy: "false", size: str(flat)}), long_name)
+
     def test_numeric_lengths_use_draft_type(self):
         for kind, key in (("Catalog", "Code"), ("Document", "Number"), ("DocumentNumerator", "Number")):
             props = f"<{key}Length>9</{key}Length><{key}Type>String</{key}Type>"

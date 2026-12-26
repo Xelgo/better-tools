@@ -578,6 +578,10 @@ def _project(raw, changes=()):
         if order_group is not None:
             nodes[-1]["orderGroup"] = order_group
 
+        def draft(tag):
+            ref = ids.get(prop_root.find(tag), ids[prop_root] + "@" + tag)
+            return changes[ref] if ref in changes else prop_root.findtext(tag)
+
         def add(element, key, value, kind="readonly", label=None, category=None, target=None,
                 suffix="", insert_locale=False, mapping=None, reset=None):
             ident = ids[element] + suffix
@@ -645,11 +649,12 @@ def _project(raw, changes=()):
                 }
             if kind == "number" and mapping and mapping.limit:
                 field["max"] = mapping.limit
-                if key in ("CodeLength", "NumberLength"):
-                    tag = key.removesuffix("Length") + "Type"
-                    ref = ids.get(prop_root.find(tag), ids[prop_root] + "@" + tag)
-                    if (changes[ref] if ref in changes else prop_root.findtext(tag)) == "Number":
-                        field["max"] = 38
+                if key in ("CodeLength", "NumberLength") and draft(key.removesuffix("Length") + "Type") == "Number":
+                    field["max"] = 38
+                if el.tag == "Catalog" and key == "DescriptionLength":
+                    # В ключ индекса входят родитель и владелец. У нескольких владельцев хранится и тип.
+                    limits = (628, 623, 621) if draft("Hierarchical") == "true" else (634, 628, 627)
+                    field["max"] = limits[min(len(prop_root.findall("Owners/Item")), 2)]
             fields.append(field)
             if ident in changes and kind in {"text", "multiline", "bool", "number", "choice", "picture"}:
                 editor = "Comment" if key == "Comment" and not form else kind
@@ -1041,12 +1046,13 @@ def _spans(raw, wanted, whole=False):
 def _validate_types(nodes, changes):
     # Compare the proposed values of both numeric qualifiers, regardless of
     # the order in which the user edited them or submitted a partial draft.
+    depends_on = {"CodeLength": "CodeType", "NumberLength": "NumberType"}
+    if nodes and nodes[0]["kind"] == "Catalog":
+        depends_on["DescriptionLength"] = "Hierarchical"
     for node in nodes:
         changed = {p["key"] for p in node["props"] if p["id"] in changes}
         for prop in node["props"]:
-            type_changed = (prop["key"] in ("CodeLength", "NumberLength")
-                            and prop["key"].removesuffix("Length") + "Type" in changed)
-            if prop["id"] not in changes and not type_changed:
+            if prop["id"] not in changes and depends_on.get(prop["key"]) not in changed:
                 continue
             value = changes.get(prop["id"], prop["value"])
             if node["kind"] == "Configuration":
