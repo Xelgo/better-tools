@@ -1080,6 +1080,8 @@ Verify existing and newly attached projects, dirty drafts, project scans, late r
 
 При вводе идентификатора в BSL первыми среди совпадений по началу имени идут видимые переменные текущего черновика. Учитываются Перем / Var, параметры, присваивания и переменные циклов. Локальные имена имеют приоритет над общими модулями, полями, шаблонами и остальными предложениями. Регистр ввода не влияет на доступность имени. Слияние с анализатором сохраняет приоритет, написание и единственную запись для переменной. Присваивания после курсора и локальные имена других методов такого приоритета не получают. После точки действуют правила дополнения членов. Проверить выбор клавишей Enter с разными именами и префиксами при работающем и отключённом анализаторе.
 
+In a document object module, offer Движения and RegisterRecords. After either name and a dot, complete register names from this document's RegisterRecords, including those inherited by an adopted document. Reuse the loaded metadata branch and filter by the typed prefix.
+
 For a variable assigned directly from a metadata manager selection, local completion after a dot offers selection methods, standard properties and the object's fields from the current project. Resolve the nearest assignment before the cursor in the same method or module body. Ignore strings and comments, stop at reassignment and keep query result selections separate. Merge with analyzer items by name only while the draft revision remains current. Verify automatic dot completion in a loop and Ctrl+Space with a partial word, with and without the analyzer.
 
     Monaco model and revision → reader → open or change → completion / signature / hover

@@ -573,7 +573,19 @@ window.bslContext = (() => {
       }
     }
     if (!owner || (!form && !isObject)) return;
-    const own = !!form || ["этотобъект","thisobject","ссылка"].includes(first);
+    const self = ["этотобъект","thisobject"].includes(first);
+    if (owner.kind === "Document" && isObject) {
+      const records = ["Движения", "RegisterRecords"];
+      if (!first || (self && chain.length === 1)) {
+        for (const label of records) add(label, k.Property, owner.label);
+      } else if (chain.length === (self ? 2 : 1) && records.some(label => key(label) === chain.at(-1)) &&
+                 !variableAt(model, line, first)) {
+        for await (const module of modulesOf(owner, "ObjectModule"))
+          for (const name of module.registerRecords || []) add(name, k.Field, owner.label);
+        return;
+      }
+    }
+    const own = !!form || self || first === "ссылка";
     if (first && !own) return;
     let data=owner;
     for (const name of chain.slice(isForm?2:1)) {

@@ -725,6 +725,12 @@ class Dump:
         parent=(data.mode(uid),uid)
         base=rel[:-4]
         result=self.modules(base,obj.tag)
+        if obj.tag == "Document":
+            records = [item.text.strip().partition(".")[2] for item in
+                       obj.findall("Properties/RegisterRecords/Item") if item.text]
+            for module in result:
+                if module["path"].endswith("/ObjectModule.bsl"):
+                    module["registerRecords"] = records
         if obj.tag in ('Form','CommonForm'):
             result=self.form_nodes(base)
             self.mark_tree(result,data,parent)
