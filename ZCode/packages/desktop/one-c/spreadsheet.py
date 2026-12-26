@@ -166,7 +166,8 @@ def bounded(v, low, high):
 def verify_text(v):
     if not isinstance(v,str) or len(v)>65535 or re.search(r'[\x00-\x08\x0b\x0c\x0e-\x1f]',v):
         raise ValueError('Недопустимое содержимое ячейки')
-    return v
+    # 序列化时统一换成文件的换行符，避免 CRLF 多出一个 CR。
+    return v.replace('\r\n','\n').replace('\r','\n')
 
 
 def format_key(node):

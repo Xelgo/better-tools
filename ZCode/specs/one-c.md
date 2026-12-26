@@ -763,6 +763,8 @@ On a disposable copy exercise editing and reopening BSL, nested object propertie
 
 ## Spreadsheet templates
 
+При вставке прямо на лист и при записи значения в XML считать CRLF, LF и CR одним переносом строки. Сохранять последний перенос. Проверить событие вставки в Chromium, запись в макет с CRLF и повторное чтение.
+
 The sheet tab keeps one undoable draft per border or name command. Header clicks select whole rows or grid columns, Shift extends the selection. Apply all, perimeter, internal, individual outer edges or no borders to the selected cells, treating a merge as one cell. Exclude unused spare space on the unselected axis. Preserve other edges, colors and shared formats. Check the six line presets, inherited borders, partial merges and untouched neighbours after save and reopen.
 
 Keep the selection between border commands. Ignore column settings beyond the declared width when outlining rows. Reject the entire command with a reason if it touches a whole-column merge (r=-1) on that grid. Clearing borders masks only inherited lines. Applying and clearing borders on blank cells in one draft leaves the XML intact. Expand indexTo groups for display and split them around edited rows on save. Show the reason in the lock tooltip for unsupported XML.

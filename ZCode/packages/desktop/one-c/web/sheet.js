@@ -517,7 +517,7 @@ window.sheetEditor = (() => {
   viewport.onpaste=e=>{
     if (!valid(active) || field.disabled || e.target!==viewport) return;
     e.preventDefault();
-    cellChange({value:e.clipboardData.getData("text/plain")});
+    cellChange({value:e.clipboardData.getData("text/plain").replace(/\r\n?/g,"\n")});
   };
   field.onfocus=()=>{editSession={};};
   field.oninput=()=>cellChange({value:field.value},editSession);

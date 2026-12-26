@@ -82,6 +82,11 @@ SAMPLES = dict(templates())
 
 
 class SheetXML(unittest.TestCase):
+    def test_cell_line_breaks(self):
+        raw = patch(SAMPLES["Новый"], {"0:0": dict(value="А\r\nБ\rВ\n")})
+        self.assertIn("А\r\nБ\r\nВ\r\n".encode(), raw)
+        self.assertEqual(project(raw)["rows"][0]["cells"][0]["value"], "А\nБ\nВ\n")
+
     def test_designer_layout(self):
         source = SHEET.replace(b"\n ", b"\r\n\t").replace(b"\n</document>", b"\r\n</document>")
         area = dict(name="Итог", r=4, end=4, c=-1, right=-1, grid="")
@@ -255,6 +260,22 @@ class SheetCommands(Browser):
         write(self.root, TEMPLATE + ".xml", descriptor("CommonTemplate", "Печать", properties=
               "<TemplateType>SpreadsheetDocument</TemplateType>"))
         write(self.root, PATH, SHEET.decode("utf-8-sig"))
+
+    def test_paste_line_breaks(self):
+        (self.root / PATH).write_bytes(SAMPLES["Новый"])
+        with self.session() as page:
+            open_sheet(page)
+            for col, eol in enumerate(("\r\n", "\n", "\r")):
+                select(page, f'cell="0:{col}"')
+                page.locator("#sheetViewport").evaluate("""(el, text) => {
+                    const data = new DataTransfer();
+                    data.setData("text/plain", text);
+                    el.dispatchEvent(new ClipboardEvent("paste", {clipboardData: data, bubbles: true, cancelable: true}));
+                }""", "А" + eol + "Б" + eol)
+                self.assertEqual(page.evaluate("key => active.changes[key].value", f"0:{col}"), "А\nБ\n")
+            save(page)
+            cells = project((self.root / PATH).read_bytes())["rows"][0]["cells"]
+            self.assertEqual([cells[c]["value"] for c in range(3)], ["А\nБ\n"] * 3)
 
     def test_xml_lock_reason(self):
         raw = SHEET.replace(b"<row>", b"<row><columnsID>missing</columnsID>", 1)
