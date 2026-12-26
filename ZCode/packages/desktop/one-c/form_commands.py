@@ -283,9 +283,9 @@ def bind(raw, button, command, handler, title, event=None, before_button=None, e
 
 def save(dump, rel, raw, binding, data, revision, document, commit, conflict):
     parts = Path(rel).parts
-    if (dump.external or len(parts) < 4 or parts[-2:] != ("Ext", "Form.xml")
+    if (len(parts) < 4 or parts[-2:] != ("Ext", "Form.xml")
             or parts[-4] not in ("Forms", "CommonForms") or not isinstance(binding, dict)):
-        raise ValueError("Нужна управляемая форма конфигурации")
+        raise ValueError("Нужна управляемая форма")
     owner_chain(dump, "/".join(parts[:-2]) + ".xml")
     event = binding.get("event")
     event_ref = binding.get("elementRef","0")

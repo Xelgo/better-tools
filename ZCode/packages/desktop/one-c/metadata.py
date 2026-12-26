@@ -667,6 +667,33 @@ class Dump:
                              synonym=localized(props, "Synonym"), dataType=type_summary(props)))
         return rows
 
+    def _relation_members(self, kind):
+        cfg = xml(self.path('Configuration.xml'))
+        for member in cfg.findall('Configuration/ChildObjects/' + kind):
+            label = (member.text or '').strip()
+            yield label, object_path(kind, label)
+
+    def register_recorders(self, fqns):
+        """Reverse the saved document movements for a batch of registers in this project."""
+        matches = {fqn.casefold(): [] for fqn in fqns}
+        seen = set()
+        for label, path in self._relation_members('Document'):
+            document_key = label.casefold()
+            if document_key in seen:
+                continue
+            seen.add(document_key)
+            try:
+                root = xml(self.path(path))
+            except FileNotFoundError:
+                continue
+            props = root.find('Document/Properties')
+            if props is None or props.findtext('Name') != label:
+                raise ValueError(f'Неверное описание документа: {path}')
+            refs = {(item.text or '').strip().casefold() for item in props.findall('RegisterRecords/Item')}
+            for register_key in refs & matches.keys():
+                matches[register_key].append(f'Document.{label}')
+        return {fqn: matches[fqn.casefold()] for fqn in fqns}
+
     def relations(self, rel, kind):
         """Read explicit memberships, never compute effective role permissions."""
         sources = {
@@ -686,10 +713,7 @@ class Dump:
         suffix,query=sources[kind]
         result=[]
         missing=0
-        cfg=xml(self.path('Configuration.xml'))
-        for member in cfg.findall('Configuration/ChildObjects/'+kind):
-            label=(member.text or '').strip()
-            path=object_path(kind,label)
+        for label, path in self._relation_members(kind):
             try:
                 root=xml(self.path(path[:-4]+suffix if suffix else path))
             except FileNotFoundError:

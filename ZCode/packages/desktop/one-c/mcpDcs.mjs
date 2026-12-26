@@ -3,8 +3,22 @@
 import { core, open, rootOf, find, ownerOf, valueOf, load } from "./mcpDcsRead.mjs";
 import { replace, together, confirm, besides, step, idOf, counterpart, failed, set } from "./mcpDcsSet.mjs";
 import { lines, forget, print, missing, compare, child, childrenOf, kindOf, only } from "./mcpDcsXml.mjs";
+import { findProject } from "./mcpCheck.mjs";
 
 export { readDcs } from "./mcpDcsRead.mjs";
+
+export async function createExternalReportDcs(api, { projectName, fqn, ownerRevision }) {
+  const [kind, report, member, name, ...rest] = fqn.split(".");
+  if (kind !== "ExternalReport" || member !== "Template" || !name || rest.length)
+    throw Error("Укажите ExternalReport.ИмяОтчёта.Template.ИмяМакета.");
+  const project = await findProject(api, projectName, true);
+  if (project.kind !== "external") throw Error("Выберите проект внешнего отчёта.");
+  const path = project.prefix + project.entry;
+  const { nodes: [owner], revision } = await api("document", path);
+  if (owner.kind !== kind || owner.name !== report) throw Error(`В проекте ${projectName} нет отчёта ${report}.`);
+  const saved = await api("create", path, { externalMainDcs: true, name, revision: ownerRevision ?? revision });
+  return { fqn, ownerRevision: saved.revision, revision: saved.schemaRevision };
+}
 
 const ADD = {
   set: ["name", "kind"],
@@ -228,7 +242,8 @@ export async function editDcs(api, { projectName, fqn, revision, operations }) {
   return {
     fqn,
     revision: saved.revision,
-    changed: saved !== doc,
+    changed: saved.revision !== doc.revision,
+    ...(saved.externalBuild && { build: saved.externalBuild }),
     ids,
     ...(also.length && { also }),
     ...(queries.length && { queries }),
