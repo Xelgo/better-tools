@@ -16,6 +16,7 @@ import app
 import metadata
 import predefined
 import rights
+import tree_properties
 
 
 class Cards(unittest.TestCase):
@@ -112,3 +113,20 @@ class Cards(unittest.TestCase):
             "HierarchyFoldersAndItems", "HierarchyOfItems")))
         with self.assertRaisesRegex(ValueError, "глубин"):
             predefined.Predefined(self.dump, path).patch([dict(folder, folder=False), item])
+
+    def test_characteristic_line_endings(self):
+        self.configuration("<Catalog>Товары</Catalog>")
+        path = "Catalogs/Товары.xml"
+        source = "Catalog.Товары"
+        ref = source + ".StandardAttribute.Ref"
+        row = dict(types=source, values=source, KeyField=ref, ObjectField=ref, TypeField=ref, ValueField=ref)
+        for line in ("\n", "\r\n"):
+            with self.subTest(line=line):
+                raw = descriptor("Catalog", "Товары", properties=line + "<Characteristics/>")
+                self.dump.path(path).parent.mkdir(exist_ok=True)
+                self.dump.path(path).write_bytes(raw.encode("utf-8-sig"))
+                prop = tree_properties.Property(self.dump, path, "Characteristics")
+                result = prop.characteristics([row, row])
+                self.assertGreater(result.count(line.encode()), 10)
+                self.assertNotIn(b"\n", result.replace(line.encode(), b""))
+                self.assertNotIn(b"\r", result.replace(line.encode(), b""))

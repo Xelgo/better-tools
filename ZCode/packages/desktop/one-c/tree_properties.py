@@ -234,6 +234,8 @@ class Property:
             parts.append(formatted(characteristic(row, cache), 4).encode())
         fragment = (b"<Characteristics>\r\n\t\t\t\t" + b"\r\n\t\t\t\t".join(parts) +
                     b"\r\n\t\t\t</Characteristics>") if parts else b"<Characteristics/>"
+        if b"\r\n" not in self.source:
+            fragment = fragment.replace(b"\r\n", b"\n")
         if node is None:
             from creation import insert
             updated = insert(self.source, prefix, fragment.decode(), container="Properties")
