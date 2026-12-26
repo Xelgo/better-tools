@@ -7,7 +7,8 @@ import re
 import shutil
 import subprocess
 import threading
-from storage import checked, is_service_path, temporary_directory, move_verified, publish_base, write_json
+from storage import (checked, is_service_path, local_dir, move_verified, prepare_private_dir,
+                     publish_base, temporary_directory, write_json)
 from uuid import uuid4
 from xml.sax.saxutils import escape
 
@@ -265,7 +266,7 @@ def external_xml(kind, name):
 </MetaDataObject>"""
 
 
-def publish_project_tree(staging, target):
+def publish_project_tree(staging, target, *, register=None):
     """Publish a new source directory without claiming files created by another writer."""
     published = []
     try:
@@ -279,6 +280,8 @@ def publish_project_tree(staging, target):
                     published.append((path, False))
                     with source.open("rb") as stream:
                         shutil.copyfileobj(stream, output)
+        if register:
+            register(published.clear)
     except BaseException:
         for path, folder in reversed(published):
             with suppress(OSError, ValueError):
@@ -289,14 +292,17 @@ def publish_project_tree(staging, target):
         raise
 
 
-def create_external_folder(target, version):
+def create_external_folder(target, version, *, register=None):
+    if is_service_path(target):
+        raise ValueError("Выберите папку вне служебных каталогов IDE")
     if external_bin(target) or any((p / EXTERNAL_FOLDER_MARKER).is_file() for p in target.parents):
         raise ValueError("Выберите расположение вне другой папки внешних объектов")
     with temporary_directory(prefix="bt-external-folder-") as tmp:
         staging = Path(tmp)
+        prepare_private_dir(local_dir(staging))
         write_json(staging / EXTERNAL_FOLDER_MARKER, dict(format=1, version=version))
         (staging / ".gitignore").write_text("/bin/\n", encoding="ascii")
-        publish_project_tree(staging, target)
+        publish_project_tree(staging, target, register=register)
 
 
 def external_destination(root, name):

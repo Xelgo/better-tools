@@ -1303,6 +1303,14 @@ For database import allow selecting a launcher entry, version and optional exten
 
 Проверить открытие и импорт в обоих форматах, прямое открытие после клонирования, добавление маркера из панели Git, узкий навигатор, сборку обоих объектов после правки четырёх видов документов, обратную выгрузку последних редакций и неизменность бинарника соседа. Проверить серию сохранений, отмену, конфликт и отсутствие изменений, первую запись без жёстких ссылок на одном и разных томах, отказ при сбое и сохранность чужого файла.
 
+`create_external_folder` принимает `projectId` конфигурации и `applicationId` одного из её приложений из `list_projects`, имя `name` и необязательный `parentPath` существующей папки. По умолчанию используется корень рабочей области. Выбор приложения обязателен даже при одной привязке. Рабочая область проверяет владельца, приложение и свободный путь перед созданием. Маркер получает версию установленной платформы выбранного приложения.
+
+    MCP → Workspace.newProject → публикация маркера → реестр с владельцем и приложением → list_projects и сборка
+
+`list_projects` показывает для `externalFolder` путь, ID владельца и `buildApplication` с ID и именем явно выбранного приложения. Реестр рабочей области хранит привязку. При прямом открытии папки в отдельной области используется переносимый маркер с версией платформы. Смена приложения по умолчанию не меняет явный выбор. Если выбранное приложение отвязано, сборка показывает ошибку. Папки без явного выбора используют прежние правила сборки.
+
+Проверить создание через stdio с несколькими приложениями и владельцами, отказ для чужого приложения, неверного владельца и занятой папки, повторный запуск и прямое открытие папки вне рабочей области.
+
 Database import creates new projects only. One editable picker searches the launcher and workspace by name or address. Changing the connection invalidates old extension responses. Collapse connection settings by default. Place the optional main configuration (initially selected) and its project name above the extension table with «Имя расширения» and «Имя проекта» headings. Validate only selected rows, require at least one, and reject empty or duplicate project labels across the selection and workspace before starting any export. Display errors beside their fields. Automatically bind the source database to the new configuration and link all jointly imported extensions to it. No separate binding checkbox is shown. For an extensions-only import, use separate project folders under the selected parent. With no configuration, keep extensions independent. With one, link them silently. With several, require one explicit configuration choice for the batch before starting the export. Show project names and paths. Cancellation returns to the intact draft. Workspace verifies the owner at the admitted revision. Keep existing application connections unchanged.
 
 ## Discover Designer projects from Git or disk

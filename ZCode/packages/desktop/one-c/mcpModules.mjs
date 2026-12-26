@@ -91,6 +91,17 @@ export async function borrowMetadata(api, resolve, { projectName, fqn, modulePat
   };
 }
 
+export function externalFolderProject(project, projects, apps) {
+  const owner = projects.find((p) => p.id === project.owner);
+  const id = project.buildApplicationId;
+  const app = apps.find((a) => a.id === id && a.owner === owner?.id);
+  return {
+    id: project.id, name: project.label, kind: project.kind, path: project.path,
+    configurationId: owner?.id ?? null, configuration: owner?.label ?? null,
+    buildApplication: id ? { id, name: app?.base.name ?? null } : null,
+  };
+}
+
 export async function listProjects(api) {
   const { projects, apps, defaults } = await api("workspace");
   const label = (id) => projects.find((p) => p.id === id)?.label;
@@ -100,10 +111,12 @@ export async function listProjects(api) {
     projects: [...projects]
       .sort((a, b) => order(a) - order(b))
       .map((p) => ({
-        id: p.id,
-        name: p.label,
-        kind: p.kind,
-        ...(p.kind !== "configuration" && { configuration: label(p.owner) ?? null }),
+        ...(p.kind === "externalFolder" ? externalFolderProject(p, projects, apps) : {
+          id: p.id,
+          name: p.label,
+          kind: p.kind,
+          ...(p.kind !== "configuration" && { configuration: label(p.owner) ?? null }),
+        }),
         applications: apps
           .filter((app) => app.owner === p.id)
           .map((app) => ({

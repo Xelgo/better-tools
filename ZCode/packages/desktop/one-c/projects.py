@@ -33,6 +33,7 @@ from sources import configuration_descriptor, configuration_source, directory, d
 from sources import (EXTERNAL_FOLDER, EXTERNAL_FOLDER_MARKER, external_bin, external_folder,
                      external_member, external_members, external_tree)
 from platform1c import Platform, command_connection, connections, connection
+from platform_paths import build_number
 from creation import validate_name
 from project_setup import create_file_base, export_paths, export_xml, file_base_exists
 from project_setup import destination, export_projects, import_generation, list_extensions, new_project, export_supplier
@@ -359,6 +360,13 @@ class Workspace:
         app = self.default_application(owner)
         return app["base"] if app else None
 
+    def external_build_application(self, project):
+        selected = project.get("buildApplicationId")
+        if selected:
+            return next((app for app in self.state["apps"]
+                         if app["id"] == selected and app["owner"] == project["owner"]), None)
+        return self.default_application(project["owner"])
+
     def main_application(self, state=None):
         state = state or self.state
         configurations = [p for p in state["projects"] if p["kind"] == "configuration"]
@@ -461,12 +469,14 @@ class Workspace:
         project = self.require(self.state["projects"], key)
         if project["kind"] != "external":
             return
-        base = self.default_base(project["owner"])
         group_id = project.get("externalFolder")
+        group = self.require(self.state["projects"], group_id) if group_id else None
+        app = self.external_build_application(group or project)
+        base = app["base"] if app else None
         options = {}
-        if group_id:
-            group = self.require(self.state["projects"], group_id)
-            options.update(root=Path(group["path"]), version=group["version"], bound=bool(group["owner"]))
+        if group:
+            options.update(root=Path(group["path"]), version=group["version"],
+                           bound=bool(group["owner"] or group.get("buildApplicationId")))
         if base or options:
             address = database_address(base) if base else None
             worker = next((p for p in self.platforms() if address and p.sync_app and
@@ -655,7 +665,7 @@ class Workspace:
             self.platform.discard_review()
             self.start_main_connection()
 
-    def save(self, state):
+    def save(self, state, *, on_commit=None):
         self.check_debugged_base(state)
         normalize_contexts(state["projects"])
         self.select_new_extensions(state)
@@ -670,6 +680,8 @@ class Workspace:
         removed = {row["id"] for row in previous + self.state["apps"]} - {
             row["id"] for row in state["projects"] + state["apps"]}
         self.state = state
+        if on_commit:
+            on_commit()
         if removed:
             self.snapshots.start()
         current = {p["id"]: p for p in state["projects"]}
@@ -833,12 +845,27 @@ class Workspace:
                     if extension or not compatibility:
                         raise ValueError("Не найден режим совместимости базовой конфигурации")
             if body["kind"] == EXTERNAL_FOLDER:
-                version = body["version"]
-                if not version:
-                    raise ValueError("Выберите установленную платформу 1С")
-                self.platform.version_folder(version)
-                create_external_folder(target, version)
-                self.attach_external_folder(projects, target, title, owner)
+                application_id = None
+                if "applicationId" in body:
+                    application_id = body["applicationId"]
+                    app = next((app for app in state["apps"] if app["owner"] == owner
+                                and app["id"] == application_id), None)
+                    if not app:
+                        raise ValueError("Выберите applicationId приложения этой конфигурации из list_projects")
+                    version = build_number(self.platform.version_folder(app["base"]["version"]))
+                else:
+                    version = body["version"]
+                    if not version:
+                        raise ValueError("Выберите установленную платформу 1С")
+                    self.platform.version_folder(version)
+
+                def register(commit):
+                    group = self.attach_external_folder(projects, target, title, owner)
+                    if application_id:
+                        group["buildApplicationId"] = application_id
+                    self.save(state, on_commit=commit)
+
+                create_external_folder(target, version, register=register)
                 return
             source = new_project(self.platform, body, target, compatibility=compatibility)
             self.import_projects(projects, dict(root=target, items=[dict(source, label=title, owner=owner)],
@@ -1228,6 +1255,7 @@ class Workspace:
                     if kind != item["kind"] or not path.is_absolute() or (path != root and path.resolve() != root):
                         raise ValueError("Нельзя менять папку или вид подключённого проекта")
                     if item["owner"] != owner:
+                        item.pop("buildApplicationId", None)
                         for app in apps:
                             app["updates"] = [x for x in app["updates"] if x != item["id"]]
                 else:
@@ -1328,7 +1356,8 @@ class Workspace:
                             defaults[key] = other["id"]
             else:
                 raise ValueError("Неизвестное действие с рабочей областью")
-            self.save(s)
+            if self.state is not s:
+                self.save(s)
             self.platform.discard_review()
             if op == "detach":
                 existing = {p["id"] for p in self.state["projects"]}

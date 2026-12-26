@@ -9,6 +9,7 @@ import { editDcs, readDcs } from "./mcpDcs.mjs";
 import { debug } from "./mcpDebug.mjs";
 import { commonPicture, syntaxHelp } from "./mcpReference.mjs";
 import { registerDatabaseTools } from "./mcpDatabase.mjs";
+import { registerExternalFolderTools } from "./mcpExternalFolder.mjs";
 import { registerFormTools } from "./mcpForms.mjs";
 import {
   borrowMetadata,
@@ -252,13 +253,14 @@ async function change(
 const edit = { fqn, revision: z.string().optional(), properties: properties.optional() };
 tool(
   "list_projects",
-  "Проекты рабочей области: конфигурации, расширения и внешние объекты, configuration - их конфигурация. update_database принимает только kind=configuration, её расширения перечислены в applications[].updates. Модули правятся в любом проекте, объекты и формы - в конфигурациях и расширениях.",
+  "Проекты рабочей области: конфигурации, расширения и внешние объекты, configuration - их конфигурация. У externalFolder доступны путь и явно выбранное приложение buildApplication. update_database принимает только kind=configuration, её расширения перечислены в applications[].updates. Модули правятся в любом проекте, объекты и формы - в конфигурациях и расширениях.",
   {},
   () => listProjects(api),
   false,
 );
 
 registerDatabaseTools(tool);
+registerExternalFolderTools(tool);
 tool(
   "get_tool_guide",
   "Назначение и параметры инструмента.",

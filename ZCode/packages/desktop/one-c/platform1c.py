@@ -881,7 +881,7 @@ class Platform:
         from sources import external_folder, external_member, external_tree
 
         if bound and not base:
-            raise ValueError("Назначьте приложение по умолчанию для базовой конфигурации")
+            raise ValueError("Для папки недоступно приложение сборки. Проверьте приложения базовой конфигурации и настройки папки")
         if base:
             base = command_connection(base, {"command": "build"})
             folder, connection_args = self.platform_folder(base), arguments(base)
