@@ -2042,6 +2042,16 @@ project menu exposes disposable validation and literal module search using the s
 operations as MCP. Batch edits are reproducible in the same order with the property editors.
 Additional form-purpose coverage includes hierarchical catalog and chart forms and qualified external source table forms. Verify main attributes and owner defaults through both interfaces.
 
+### Создание проекта расширения через MCP
+
+    MCP или мастер проектов → Workspace.newProject → временная ИБ ibcmd → проверка XML → публикация и регистрация
+
+`create_extension_project` принимает `projectId` основной конфигурации из `list_projects`, имя `name`, префикс `namePrefix`, назначение `purpose` (`Patch`, `Customization`, `AddOn`) и установленную `platformVersion` из `get_server_status`. `parentPath` задаёт существующую папку для нового проекта. По умолчанию используется папка рабочей области. При прямом открытии конфигурации укажите расположение вне исходников зарегистрированных проектов. Привязанная ИБ для создания проекта не требуется.
+
+Владелец записи — локальный читатель. Он проверяет ревизию списка проектов, вид владельца, доступность каталога и конфликты имён. Генератор мастера переносит сохранённый `CompatibilityMode` владельца в `ConfigurationExtensionCompatibilityMode` и проверяет его поддержку выбранной платформой. Для пустого проекта требуется `ibcmd` выбранной версии. Временная база и выгрузка принадлежат рабочей области. Подключённая ИБ и исходники владельца не участвуют в записи.
+
+После повторного запуска `list_projects` показывает владельца, а `get_extension_properties` перечитывает сохранённые свойства. Для дальнейших действий передайте имя расширения в `create_metadata` или `borrow_metadata`. Проверить через stdio создание в отдельной области и при прямом открытии проекта, перечитывание после перезапуска, свои и заимствованные объекты, отказ при дубликате, занятом пути, неправильном владельце, недопустимых свойствах и отсутствии `ibcmd`.
+
 ### Forms section in the object editor
 
 Show the owner's forms and Основные формы side by side, stacking on narrow panes.
