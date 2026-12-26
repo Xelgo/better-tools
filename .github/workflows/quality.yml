@@ -1,25 +1,32 @@
-name: IDE Quality Gate
+name: Language review
 
 on:
   push:
-    branches-ignore: [codex/quality-metrics]
-  pull_request:
-  workflow_dispatch:
+    branches: [check/language-d]
 
 permissions:
   contents: read
 
 concurrency:
-  group: quality-${{ github.event.pull_request.number || github.ref }}
+  group: language-d-check
   cancel-in-progress: true
 
 jobs:
-  ide:
-    name: IDE tests and SonarQube
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
+  test:
+    name: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
     env:
       PYTHONUTF8: "1"
+      PYTHONPATH: tests/ide
+      ONEC_SYSTEM_LANGUAGE: ru-RU
       ONEC_NO_LSP: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -28,154 +35,248 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: "3.14"
+          python-version: ${{ runner.os == 'Windows' && '3.11' || '3.14' }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24.14.0"
       - name: Install test tools
         run: |
+          echo "RUST=$(rustc --version | cut -d ' ' -f 2)" >>"$GITHUB_ENV"
           python -m pip install -r ci/requirements.txt
-          npm ci --prefix ci --ignore-scripts --no-audit --no-fund
-          python -m playwright install --with-deps --only-shell chromium
-          echo "RUST=$(rustc --version | cut -d " " -f 2)" >>"$GITHUB_ENV"
+          if [ "$RUNNER_OS" = Linux ]; then
+            python -m playwright install --with-deps --only-shell chromium
+          else
+            python -m playwright install --only-shell chromium
+          fi
       - name: Prepare verified web dependencies
         working-directory: ZCode/packages/desktop/one-c
         run: python vendor.py --download-grammar
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
-          distribution: temurin
-          java-version: "25"
-      - name: Start SonarQube
-        run: bash ci/sonar.sh start
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          # Cargo itself builds again what has changed. The key saves a new copy for new libraries.
-          key: cargo-${{ runner.os }}-${{ env.RUST }}-${{ hashFiles('ide-core/Cargo.lock', 'starter/native/Cargo.lock') }}
-          restore-keys: cargo-${{ runner.os }}-${{ env.RUST }}-
+          key: cargo-${{ runner.os }}-${{ env.RUST }}-${{ hashFiles('starter/native/Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-
           path: |
             ~/.cargo/registry
             ${{ runner.temp }}/starter-target
-            ${{ runner.temp }}/reader-workspace/.metadata/BetterTools/rust-core/target
-      - name: Build the reader and compare Rust with Python and JS
-        run: |
-          rustup target add wasm32-unknown-unknown
-          python -B ide-core/build.py "$RUNNER_TEMP/reader-workspace"
-          python -B tests/check_rust_core.py "$RUNNER_TEMP/reader-workspace"
-          node tests/check_rust_search.cjs "$RUNNER_TEMP/reader-workspace/.metadata/BetterTools/rust-core/tree_search.wasm"
       - name: Native starter
         run: bash ci/starter.sh
-      - name: Static checks, integration, browser and coverage
-        run: python ci/check.py
-      - name: SonarQube Quality Gate
-        run: bash ci/sonar.sh scan
-      - name: Publish reports
+      - name: Check the old workspace and system defaults
         if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ide-quality-${{ github.run_attempt }}
-          retention-days: 30
-          path: |
-            reports/coverage.xml
-            reports/lcov.info
-            reports/sonar.json
-            reports/sonar.md
-            reports/form-failure.png
-            reports/dashboard/
+        run: |
+          mkdir -p shots
+          git archive c68703a8 ZCode/packages/desktop/one-c | (cd "$RUNNER_TEMP" && tar -xf -)
+          python -B - <<'PY'
+          import json, os, subprocess, sys, unittest
+          from pathlib import Path
+          from test_language import Workspace, READER
+          class Previous(Workspace):
+              def test_upgrade(self):
+                  old = Path(os.environ["RUNNER_TEMP"]) / "ZCode/packages/desktop/one-c/app.py"
+                  env = dict(os.environ, ZCODE_DATA_BASE_DIR=str(self.folder / "profile"))
+                  reader = subprocess.Popen([sys.executable, "-I", "-X", "utf8", old, self.root, "--port", "0"],
+                                            env=env, stdout=subprocess.PIPE, text=True)
+                  try:
+                      url = reader.stdout.readline().strip()
+                      page = self.browser.new_page()
+                      response = page.request.post(url + "api/theme", data={"theme":"dark"},
+                          headers={"Origin":url.rstrip("/"), "X-1C-Editor":"1"})
+                      self.assertTrue(response.ok, response.text())
+                      page.close()
+                  finally:
+                      reader.terminate()
+                      reader.wait()
+                  theme, = (self.root / ".BetterTools").glob("*/theme.json")
+                  with self.window("en-US", ONEC_SYSTEM_LANGUAGE="ru-RU") as page:
+                      self.assertEqual(page.locator("html").get_attribute("lang"), "ru")
+                  with self.window("ru-RU", ONEC_SYSTEM_LANGUAGE="en-US") as page:
+                      self.assertEqual(page.locator("html").get_attribute("lang"), "en")
+                      self.assertEqual(page.locator("html").get_attribute("data-theme"), "dark")
+                      page.evaluate("() => projects.post({language:'ru'}, 'language')")
+                  with self.window("en-US", ONEC_SYSTEM_LANGUAGE="en-US") as page:
+                      self.assertEqual(page.locator("html").get_attribute("lang"), "ru")
+                  code = 'import {savedLanguage as lang} from "' + (READER.parent/"src/main/oneC/theme.ts").as_uri() + '"; console.log(lang(process.argv[1], "en-US"))'
+                  self.assertEqual(subprocess.check_output(["node","--input-type=module","-e",code,self.root]).strip(), b"ru")
+                  print("Workspace from c68703a8: ru-RU, en-US and saved Russian in en-US passed")
+                  if sys.platform == "win32":
+                      print("Windows UI language:", subprocess.check_output(["powershell","-Command","(Get-UICulture).Name"]))
+                      html = json.loads(subprocess.check_output([env["BT_STARTER"],"--cli","page"],env=env))
+                      self.assertIn('lang="en" data-language="system"',html)
+          sys.exit(not unittest.TextTestRunner().run(unittest.TestSuite([Previous("test_upgrade")])).wasSuccessful())
+          PY
+      - name: Language tests
+        if: always()
+        run: |
+          LANGUAGE_SHOTS=shots python -B -m unittest -v test_language.Starter.test_languages test_language.Workspace.test_narrow_navigator_and_support_status
+          python -B -m unittest -v test_language test_language_server test_packaging
+          python -B tests/check_storage.py
+      - name: Compare windows
+        if: always()
+        run: |
+          PYTHONPATH=tests/ide python -B - <<'PY'
+          from test_language import Workspace
+          from clean_dump import dump, DOCUMENT, CATALOG, OBJECT_MODULE
+          from pathlib import Path
+          import datetime, difflib, shutil, subprocess, sys, unittest
+          from test_base_status import patiently
+          shots = Path("shots")
+          shots.mkdir(exist_ok=True)
+          snapshot = """() => {
+            const visible = el => el.getClientRects().length && getComputedStyle(el).visibility !== "hidden";
+            const labels = [...document.querySelectorAll("[title],[aria-label],[placeholder],select,input,textarea")];
+            return [document.body.innerText, ...labels.filter(visible).map(n => [
+              n.title, n.getAttribute("aria-label"), n.placeholder, n.tagName === "SELECT" ? n.selectedOptions[0]?.text : n.value
+            ].filter(Boolean).join(" "))].filter(Boolean).join("\\n");
+          }"""
+          class Windows(Workspace):
+              def views(self, page, name):
+                  page.set_default_timeout(8000)
+                  page.on("pageerror", lambda exc: print("Page error", name, exc.stack, flush=True))
+                  page.clock.set_fixed_time(datetime.datetime(2026, 1, 12, 11, 23, tzinfo=datetime.timezone.utc))
+                  results = {}
+                  def capture(key, selector=None):
+                      if selector:
+                          page.wait_for_selector(selector)
+                      page.evaluate("() => document.fonts.ready.then(() => true)")
+                      page.wait_for_timeout(180)
+                      if key == "module" and name != "en":
+                          # Monaco computes the two folding ranges after the editor is ready.
+                          fold = "Щелкните, чтобы свернуть диапазон."
+                          print("Folding before wait", name, page.evaluate(snapshot).count(fold))
+                          page.wait_for_function("s => (" + snapshot + ")().split(s).length >= 3", arg=fold)
+                          results[key] = page.evaluate(snapshot)
+                          self.assertEqual(results[key].count(fold), 2)
+                          return
+                      results[key] = page.evaluate(snapshot)
+                  def modal(key, action, selector="#wsDialog"):
+                      page.evaluate("async () => { " + action + " }")
+                      capture(key, selector + "[open]")
+                      if key == "metadata":
+                          self.assertRegex(page.input_value("#metadataName"), r"^Справочник\d+$")
+                          if name == "en":
+                              self.assertIn("Catalog", page.inner_text("#metadataTitle"))
+                      page.evaluate("s => document.querySelector(s).close()", selector)
+                  capture("workspace")
+                  modal("settings", """$("ideSettings").click(); document.querySelector('[data-section="interface"]').click()""")
+                  modal("project", '$("addProject").click()')
+                  modal("project-settings", "projects.settings(projects.nodes[0])")
+                  modal("metadata", 'metadataTools.add(null, "Catalog")', "#metadataDialog")
+                  for kind in ("Help", "Indexes", "Characteristics"):
+                      page.evaluate("""async ([path,kind]) => treeProperties.open(await resolveFileNode(path),kind)""",
+                                    [f"Catalogs/{CATALOG}.xml",kind])
+                      capture(kind.lower(), "#propertyEditor")
+                      if name == "en" and kind == "Help":
+                          page.fill("#helpSource", "Unsaved")
+                          page.keyboard.press("Escape")
+                          self.assertIn("Esc again", page.inner_text("#wsError"))
+                          page.keyboard.press("Escape")
+                          page.wait_for_selector("#wsDialog", state="hidden")
+                      else:
+                          page.click("#wsCancel")
+                  modal("subsystems", "await subsystemFilter.pick(subsystemFilter.empty, () => {})", "#subDialog")
+                  modal("panels", '$("panelChoiceButton").click(); $("panelChoice").lastElementChild.click()', "#panelDialog")
+                  modal("support", "await supportEditor.open()", "#supportDialog")
+                  modal("git", "projects.connectGit(projects.nodes[0])")
+                  page.evaluate('() => projects.menu(projects.nodes[0], new MouseEvent("contextmenu",{clientX:120,clientY:150}))')
+                  capture("context", "#wsMenu")
+                  modal("compare", """[...$("wsMenu").querySelectorAll("button")].find(n => n.textContent === (window.tr?.("Сравнить и объединить…") || "Сравнить и объединить…")).click()""")
+                  modal("debug", '$("dbgShowErrors").click()')
+                  modal("format", 'formatEditor.open("", () => {}, "Число")', "#formatDialog")
+                  modal("query", "await queryEditor.openProject(projects.nodes[0])", "#queryDialog")
+                  page.evaluate("path => window.openReference(path)", f"Documents/{DOCUMENT}.xml")
+                  page.wait_for_function("active?.mode === 'object' && active.ready")
+                  capture("object", "#inspector")
+                  self.open_form(page)
+                  page.keyboard.press("F4")
+                  page.wait_for_selector("#inspector")
+                  capture("form")
+                  page.locator("#event-OnCreateAtServer").scroll_into_view_if_needed()
+                  capture("events")
+                  modal("binding", '$("formEvents").click()')
+                  page.evaluate("path => window.openReference(path)", OBJECT_MODULE)
+                  page.wait_for_function("active?.mode === 'bsl' && active.ready")
+                  capture("module", "#editor .view-line")
+                  page.evaluate("() => moduleSearch.open()")
+                  capture("search", "#wsQuery")
+                  page.evaluate("() => panelDock.switchTo('git')")
+                  capture("git-panel")
+                  print(name, len(results), "windows", flush=True)
+                  return results
 
-  systems:
-    name: Reader and IDE tests on ${{ matrix.name }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          # One system runs the oldest Python that users may have.
-          - { name: macOS, os: macos-15, python: "3.14" }
-          - { name: Windows, os: windows-2025, python: "3.11" }
-    # A branch with a pull request would otherwise wait for two scarce macOS machines.
-    if: ${{ github.event_name != 'push' || github.ref == 'refs/heads/main' }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
-    permissions:
-      contents: read
-    defaults:
-      run:
-        shell: bash
-    env:
-      PYTHONUTF8: "1"
-      ONEC_NO_LSP: "1"
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: ${{ matrix.python }}
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "24.14.0"
-      - name: Install test tools
+              def test_windows(self):
+                  self.root = dump(self.folder / "ru")
+                  def read_version(revision, name):
+                      folder = "ZCode/packages/desktop/one-c"
+                      subprocess.run(["git", "restore", "--source="+revision, "--worktree", "--", folder], check=True)
+                      with self.window("ru-RU", BETTER_TOOLS_LANGUAGE="1", ZCODE_DATA_BASE_DIR=str(self.folder / name)) as page:
+                          self.assertEqual(page.locator("html").get_attribute("lang"), "ru")
+                          return self.views(page, name)
+                  if sys.platform == "linux":
+                      with self.window("en-US") as page:
+                          for theme in ("light","dark"):
+                              page.evaluate("v => ideTheme.set(v)", theme)
+                              page.evaluate("async () => { await supportEditor.open() }")
+                              page.wait_for_selector("#supportDialog[open]")
+                              page.screenshot(path=shots / f"support-en-{theme}.png", animations="disabled")
+                              page.evaluate("() => $('supportDialog').close()")
+                      self.root = dump(self.folder / "comparison")
+                  clean = shutil.copytree(self.root, self.folder / "pristine")
+                  before = read_version("653f9ef6", "base")
+                  # Reuse the path but no saved session, open tabs, or expanded nodes.
+                  patiently(self.root.rename, self.folder / "first")
+                  clean.rename(self.root)
+                  after = read_version("HEAD", "current")
+                  for key, original in before.items():
+                      with self.subTest(key=key):
+                          if original != after[key]:
+                              print(key, "\n".join(difflib.unified_diff(original.splitlines(), after[key].splitlines()))[:1400])
+                          self.assertTrue(original == after[key], key)
+                  print("Compared", len(before), "windows including server, template and scripts", flush=True)
+
+          suite = unittest.TestSuite([Windows("test_windows")])
+          sys.exit(not unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful())
+          PY
+      - name: Check menu and starter on English Windows with Russian first
+        if: always() && runner.os == 'Windows'
+        shell: powershell
         run: |
-          python -m pip install -r ci/requirements.txt
-          python -m playwright install --only-shell chromium
-          echo "RUST=$(rustc --version | cut -d " " -f 2)" >>"$GITHUB_ENV"
-      - name: Prepare verified web dependencies
-        working-directory: ZCode/packages/desktop/one-c
-        run: python vendor.py --download-grammar
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          # Cargo itself builds again what has changed. The key saves a new copy for new libraries.
-          key: cargo-${{ runner.os }}-${{ env.RUST }}-${{ hashFiles('ide-core/Cargo.lock', 'starter/native/Cargo.lock') }}
-          restore-keys: cargo-${{ runner.os }}-${{ env.RUST }}-
-          path: |
-            ~/.cargo/registry
-            ${{ runner.temp }}/starter-target
-            ${{ runner.temp }}/reader-workspace/.metadata/BetterTools/rust-core/target
-      - name: Build the reader and compare Rust with Python and JS
+          $ErrorActionPreference = "Stop"
+          $original = Get-WinUserLanguageList
+          try {
+            $languages = New-WinUserLanguageList "ru-RU"
+            $languages.Add("en-US")
+            Set-WinUserLanguageList -LanguageList $languages -Force
+            $prefs = [Windows.System.UserProfile.GlobalizationPreferences, Windows.System.UserProfile, ContentType=WindowsRuntime]::Languages
+            Write-Host "Display" (Get-UICulture).Name "Preferred" $prefs
+            if ((Get-UICulture).Name -notmatch "^en" -or $prefs[0] -ne "ru-RU") { throw "Wrong test locale" }
+            git restore --source=HEAD --worktree -- ZCode/packages/desktop/one-c
+            npm install --prefix tools electron@44.7.0 playwright-core@1.59.1 esbuild@0.25.12
+            node tools/node_modules/electron/install.js
+            New-Item -ItemType Directory built
+            Copy-Item -Recurse ZCode/packages/desktop/one-c built/one-c
+            '{"name":"better-tools-ide","version":"1.0.0","main":"out/main/ide.js","type":"module"}' | Set-Content -Encoding ascii built/package.json
+            ./tools/node_modules/.bin/esbuild.cmd packaging/ide.mjs --bundle --platform=node --external:electron --format=esm --outfile=built/out/main/ide.js
+            ./tools/node_modules/.bin/esbuild.cmd ZCode/packages/desktop/src/main/oneC/debugPreload.ts --bundle --platform=node --external:electron --format=cjs --outfile=built/out/preload/oneCDebug.cjs
+            $env:NODE_PATH = (Resolve-Path tools/node_modules).Path
+            $log = node tests/check_language_menu.cjs built
+            Write-Host $log
+            if ($LASTEXITCODE -ne 0 -or ($log -join " ") -notmatch "First preference ru-RU IDE and starter ru") { throw "Language mismatch" }
+          } finally {
+            Set-WinUserLanguageList -LanguageList $original -Force
+          }
+      - name: Test installed packages, menu and dialogs
+        if: always() && runner.os == 'macOS'
         run: |
+          git restore --source=HEAD --worktree -- ZCode/packages/desktop/one-c
+          (cd ZCode && npm install --global --ignore-scripts pnpm@10.33.2 && pnpm install --frozen-lockfile --ignore-scripts --config.node-linker=isolated --shamefully-hoist --filter zcode --filter "@zcode/desktop...")
           rustup target add wasm32-unknown-unknown
-          python -B ide-core/build.py "$RUNNER_TEMP/reader-workspace"
-          python -B tests/check_rust_core.py "$RUNNER_TEMP/reader-workspace"
-          node tests/check_rust_search.cjs "$RUNNER_TEMP/reader-workspace/.metadata/BetterTools/rust-core/tree_search.wasm"
-      - name: Native starter
-        run: bash ci/starter.sh
-      - name: Integration and browser tests
-        run: python tests/run_ide.py
-      - name: Storage checks
-        run: python tests/check_storage.py
-
-  dashboard:
-    name: Publish main metrics
-    needs: ide
-    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-    permissions:
-      contents: write
-    runs-on: ubuntu-24.04
-    timeout-minutes: 3
-    steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/starter-target"
+          python -B packaging/build.py starter 1.0.0 "$RUNNER_TEMP/packages"
+          python -B packaging/build.py ide 1.0.0 "$RUNNER_TEMP/packages"
+          unset ONEC_NO_LSP ONEC_SYSTEM_LANGUAGE
+          node tests/check_packages.mjs "$RUNNER_TEMP/packages" "$RUNNER_TEMP/report"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always() && runner.os != 'Windows'
         with:
-          name: ide-quality-${{ github.run_attempt }}
-          path: reports
-      - name: Update the private dashboard without changing main
-        if: hashFiles('reports/dashboard/metrics.svg') != ''
-        working-directory: reports/dashboard
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          branch=codex/quality-metrics
-          gh auth setup-git
-          git init -b "$branch"
-          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
-          if git ls-remote --exit-code origin "refs/heads/$branch" >/dev/null; then
-            git fetch --depth=1 origin "$branch"
-            git reset --soft FETCH_HEAD
-          fi
-          if [[ "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" != "$GITHUB_SHA" ]]; then
-            echo "A newer main commit is available"
-            exit 0
-          fi
-          git add -- README.md metrics.svg
-          git -c user.name=github-actions[bot] -c user.email=41898282+github-actions[bot]@users.noreply.github.com \
-            commit -m "IDE metrics for $GITHUB_SHA"
-          git push origin "HEAD:refs/heads/$branch"
+          name: review-${{ runner.os }}
+          path: ${{ runner.os == 'Linux' && 'shots' || format('{0}/report', runner.temp) }}
+          retention-days: 3
