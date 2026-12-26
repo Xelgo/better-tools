@@ -166,6 +166,54 @@ class ChangedTree(Tree):
             expect(button).to_have_attribute("aria-pressed", "true")
             expect(page.locator("#tree .selected .label")).to_have_text("ОбщегоНазначения")
 
+    def test_locate_attribute_of_changed_object(self):
+        start(self.root)
+        write(self.root, MANAGER, "// Правка")
+        with self.session() as page:
+            page.evaluate("""async path => {
+                const owner = await resolveFileNode(path);
+                await expand(owner);
+                await choose(walkTree(owner.children, n => n.label === "НаименованиеПолное"));
+            }""", f"Catalogs/{CATALOG}.xml")
+            expect(page.locator("#tree .gitBranch")).to_be_visible(timeout=15000)
+            button = self.toggle(page)
+            page.click("#collapse")
+            page.press("#tree", "ControlOrMeta+t")
+            expect(page.locator("#tree .selected .label")).to_have_text(CATALOG)
+            expect(button).to_have_attribute("aria-pressed", "true")
+
+    def test_locate_before_first_snapshot(self):
+        start(self.root)
+        write(self.root, COMMON, "// Правка")
+        with self.session() as page:
+            open_module(page, COMMON)
+            page.evaluate("() => window.flushTabs()")
+            pending = []
+            page.route("**/api/git-tree", lambda route: pending.append(route), times=1)
+            with page.expect_request("**/api/git-tree"):
+                page.reload()
+            page.wait_for_function("path => active?.ready && active.path === path", arg=COMMON)
+            button = self.toggle(page)
+            page.press("#tree", "ControlOrMeta+t")
+            self.assertEqual(button.get_attribute("aria-pressed"), "true")
+            pending[0].continue_()
+            expect(page.locator("#tree .selected .label")).to_have_text("ОбщегоНазначения")
+            expect(button).to_have_attribute("aria-pressed", "true")
+
+    def test_links_and_findings_reveal_hidden_object(self):
+        start(self.root)
+        write(self.root, COMMON, "// Правка")
+        with self.session() as page:
+            expect(page.locator("#tree .gitBranch")).to_be_visible(timeout=15000)
+            for action in ("objectCheck.navigate({path})", "openFormSource({path})",
+                           "relatedDocuments(active, '').open(0)"):
+                with self.subTest(action):
+                    button = self.toggle(page)
+                    page.evaluate("path => " + action, f"Catalogs/{CATALOG}.xml")
+                    expect(button).to_have_attribute("aria-pressed", "false")
+                    expect(page.locator("#tree .selected .label")).to_have_text(CATALOG)
+                    expect(page.locator("#status")).to_contain_text('Снят отбор "Только изменённые"')
+
     def test_search_after_collapse(self):
         start(self.root)
         write(self.root, COMMON, "// Правка")
@@ -205,6 +253,35 @@ class ChangedTree(Tree):
             page.click("#applySub")
             expect(page.locator("#showAll")).to_be_visible()
 
+    def test_failed_snapshot_is_not_requested_on_every_tick(self):
+        start(self.root)
+        write(self.root, COMMON, "// Правка")
+        with self.session() as page:
+            expect(page.locator("#tree .gitBranch")).to_be_visible(timeout=15000)
+            requests = []
+
+            def failure(route):
+                requests.append(route.request.url)
+                route.fulfill(json={"main": None})
+
+            page.route("**/api/git-tree", failure)
+            page.evaluate("""async () => {
+                const {git} = projects.nodes[0];
+                const changes = {paths: [], roots: [], git: {[git.root]: git.stamp}};
+                git.stamp = "previous";
+                for (let i = 0; i < 3; i++) await gitTree.refresh(changes);
+            }""")
+            with self.subTest("requests"):
+                self.assertEqual(len(requests), 1)
+            expect(page.locator("#tree .projectRow .gitChanged")).to_be_visible()
+            expect(page.locator("#status")).to_contain_text("Не удалось получить изменения Git")
+            page.evaluate("""async () => {
+                const {git} = projects.nodes[0];
+                status("Проверка");
+                await gitTree.refresh({paths: [], roots: [], git: {[git.root]: git.stamp}}, true);
+            }""")
+            expect(page.locator("#status")).to_have_text("Проверка")
+
     def test_hidden_selection_cannot_receive_paste(self):
         start(self.root)
         write(self.root, COMMON, "// Правка")
@@ -243,3 +320,59 @@ class ChangedTree(Tree):
             expect(self.row(page, names[-1] + "Форма")).to_be_in_viewport()
             expect(page.locator("#branchLoading")).to_be_hidden()
             self.assertLess(len(requests), 80)
+
+    def test_open_last_group_keeps_its_row_in_view(self):
+        names = [f"Товар{i:03}" for i in range(60)]
+        docs = [f"Заказ{i:03}" for i in range(60)]
+        self.register(self.root, "".join(f"<Catalog>{n}</Catalog>" for n in names) +
+                      "".join(f"<Document>{n}</Document>" for n in docs))
+        start(self.root)
+        for kind, items in (("Catalog", names), ("Document", docs)):
+            for name in items:
+                write(self.root, f"{kind}s/{name}.xml", descriptor(kind, name))
+        with self.session() as page:
+            expect(page.locator("#tree .gitBranch")).to_be_visible(timeout=15000)
+            self.toggle(page)
+            group = self.row(page, "Документы")
+            for action in ("click", "ArrowRight"):
+                with self.subTest(action):
+                    page.click("#collapse")
+                    for label in ("src", "Справочники"):
+                        self.row(page, label).locator(".arrow").click()
+                    page.locator("#tree").evaluate("el => el.scrollTop = el.scrollHeight")
+                    expect(group).to_be_in_viewport()
+                    if action == "click":
+                        group.locator(".arrow").click()
+                    else:
+                        page.evaluate("() => { selected = rows.at(-1).n; paint(); }")
+                        page.press("#tree", action)
+                    expect(group).to_have_attribute("aria-expanded", "true")
+                    expect(group).to_be_in_viewport()
+                    expect(self.row(page, names[-1])).to_be_in_viewport()
+
+    def test_collapse_includes_unloaded_branches(self):
+        names = self.changed_forms(80)
+        with self.session() as page:
+            expect(page.locator("#tree .gitBranch")).to_be_visible(timeout=15000)
+            self.toggle(page)
+            expect(self.row(page, names[0] + "Форма")).to_be_visible()
+            page.click("#collapse")
+            for label in ("src", "Документы"):
+                self.row(page, label).locator(".arrow").click()
+            page.locator("#tree").evaluate("el => el.scrollTop = el.scrollHeight")
+            last = self.row(page, names[-1])
+            expect(last).to_have_attribute("aria-expanded", "false")
+            last.locator(".arrow").click()
+            expect(self.row(page, names[-1] + "Форма")).to_be_visible()
+
+    def test_retry_failed_branch(self):
+        name, = self.changed_forms(1)
+        with self.session() as page:
+            expect(page.locator("#tree .gitBranch")).to_be_visible(timeout=15000)
+            page.route("**/api/branch?*", lambda r: r.fulfill(status=500, json={"error": "Ошибка чтения"}), times=1)
+            self.toggle(page)
+            expect(page.locator("#status")).to_contain_text("Ошибка чтения")
+            row = self.row(page, name)
+            expect(row).to_have_attribute("aria-expanded", "false")
+            row.locator(".arrow").click()
+            expect(self.row(page, name + "Форма")).to_be_visible()
