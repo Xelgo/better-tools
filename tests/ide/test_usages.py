@@ -547,6 +547,26 @@ class Usages(unittest.TestCase):
                          [(4, "совпало имя поля", 2), (6, "имя в строке", 2),
                           (11, "совпало имя поля в запросе", 1), (3, "совпало имя поля в запросе", 1)])
 
+    def test_field_through_reference_in_code_and_form(self):
+        root = self.base / "Основная"
+        write(root, "Catalogs/Товары.xml", descriptor("Catalog", "Товары", attribute("Артикул", "xs:string")))
+        nodes = inspect_xml((root / "Catalogs/Товары.xml").read_bytes())["nodes"]
+        ref = next(n["id"] for n in nodes if n["kind"] == "Attribute")
+        write(root, "Documents/Заказ.xml", descriptor("Document", "Заказ", attribute("Товар", "cfg:CatalogRef.Товары")
+              + "<TabularSection><Properties><Name>Строки</Name></Properties></TabularSection>"))
+        module = TARGETS["form"]["modulePath"]
+        form = module.removesuffix("/Module.bsl") + ".xml"
+        obj = TARGETS["object"]["modulePath"]
+        write(root, obj, "ЭтотОбъект.Артикул;\nЭтотОбъект.Товар.Артикул;")
+        write(root, module, "Объект.Артикул;\nОбъект.строки.Артикул;\nОбъект.Товар.Артикул;")
+        write(root, form, """<Form><DataPath>Объект.Артикул</DataPath>
+<DataPath>Объект.Строки.Артикул</DataPath>
+<DataPath>Объект.Товар.Артикул</DataPath></Form>""")
+        result = self.find(fqn="Catalog.Товары", member="Артикул", ref=ref)
+        self.assertEqual(result["groups"], {"Возможно": 3})
+        self.assertEqual({(r["path"], r["line"], r.get("mentions", 1)) for r in result["results"]},
+                         {(module, 3, 1), (form, 3, 1), (obj, 2, 1)})
+
     def test_external_descriptor_and_unreadable_link(self):
         folder = self.base / "Обработки"
         write(folder, "Обмен.xml", descriptor("ExternalDataProcessor", "Обмен",

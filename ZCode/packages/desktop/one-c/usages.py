@@ -481,6 +481,7 @@ class Object:
         if not name:
             raise ValueError("Объект верхнего уровня не найден. Укажите fqn вида Catalog.Имя из get_metadata_objects.")
         self.kind, self.name, self.key = kind, name, name.casefold()
+        self.dumps = dumps
         self.rel = object_path(kind, name)
         self.fqn = kind + "." + name
         self.unique = sum((k, self.key) in objects for k in REGISTERS) < 2
@@ -672,6 +673,7 @@ class Member:
 
     def __init__(self, dump, owner, body):
         self.owner = owner
+        self.sections = {}
         self.rel = owner.rel
         self.field = None
         raw = dump.path(self.rel).read_bytes()
@@ -714,13 +716,29 @@ class Member:
             return QUERY_FIELD
         return "запрос" if self.owns(*sources[0]) else None
 
+    def tabular_sections(self, rel):
+        path = rel.partition("/Forms/")[0].partition("/Ext/")[0] + ".xml"
+        if path not in self.sections:
+            names = set()
+            for dump in self.owner.dumps:
+                try:
+                    root = xml(dump.path(path))
+                    names.update(n.text.casefold() for n in root.findall("*/ChildObjects/TabularSection/Properties/Name")
+                                 if n.text)
+                except (OSError, ValueError, SyntaxError):
+                    pass  # An incomplete dump cannot rule out a reference.
+            self.sections[path] = names
+        return self.sections[path]
+
     def other(self, rel, names):
         if names and names[0] in METADATA:
             names = names[1:]
         if len(names) >= 2 and names[0] in OWNER_KIND:
             return not self.owns(*names[:2])
-        return (names and names[0] in SELF | {"объект", "object", "запись"} and not self.owner.own(rel)
-                and rel.endswith(("/Ext/ObjectModule.bsl", "/Ext/Form/Module.bsl", "/Ext/Form.xml")))
+        if (not names or names[0] not in SELF | {"объект", "object", "запись"} or self.owner.own(rel)
+                or not rel.endswith(("/Ext/ObjectModule.bsl", "/Ext/Form/Module.bsl", "/Ext/Form.xml"))):
+            return False
+        return not self.field or len(names) == 1 or len(names) == 2 and names[1] in self.tabular_sections(rel)
 
     def string(self, code, token, match):
         lead = code.lead(token, match.start())
