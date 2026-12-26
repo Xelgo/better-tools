@@ -83,6 +83,7 @@ window.formElementsDraft = (() => {
     )
       throw Error("Форма изменилась. Повторите действие.");
     step.previewRevision = doc.previewRevision;
+    if (doc.clearedHandlers) step.element.clearedHandlers = doc.clearedHandlers;
     if (rename && doc.renameReview) {
       const review = doc.renameReview;
       delete doc.renameReview;
@@ -95,7 +96,7 @@ window.formElementsDraft = (() => {
     const controls = new Map(doc.nodes.filter(n => n.orderGroup).map(n => [n.name, n]));
     let selected;
     if (move) selected = move.names.map(name => controls.get(name));
-    else if (operation.element?.dataPaths) selected = doc.addedElement.names.map(name => controls.get(name));
+    else if (operation.element?.dataPaths || operation.element?.paste) selected = doc.addedElement.names.map(name => controls.get(name));
     else if (attribute || attributeType || renameAttribute || removeAttribute || dynamicList) {
       const table = (attribute || attributeType || renameAttribute)?.table;
       const root = doc.nodes.find(n => n.kind === "Attribute" && n.parent === "0" && n.name === (table || doc.addedElement));
@@ -143,6 +144,11 @@ window.formElementsDraft = (() => {
     paintDocument(t, true);
     if (rename) status('Новое имя "' + node.name + '" · Замен в модуле при сохранении — ' + rename.selected.length + " · " + ideSettings.saveHint());
     else if (move) status("Перемещено элементов — " + selected.length + " · " + ideSettings.saveHint());
+    else if (operation.element?.paste) {
+      const {cleared} = doc.addedElement;
+      status("Вставлено элементов — " + selected.length + (cleared.length ?
+        ". Очищены ссылки · " + cleared.join(" · ") : " · " + ideSettings.saveHint()), !!cleared.length);
+    }
     else if (operation.element?.dataPaths) status("Добавлено элементов — " + selected.length + " · " + ideSettings.saveHint());
     else if (renameAttribute) status("Новое имя «" + node.name + "» · Проверьте обращения в модуле · " + ideSettings.saveHint());
     else if (removeAttribute) status("Удалено с формы «" + removeAttribute.name + "» · Отменить — " + ideSettings.commandKey("Ctrl+Z"));
@@ -487,6 +493,8 @@ window.formElementsDraft = (() => {
     open(active);
   });
   return { open, restore, drop, move, paths, selectedPaths, changeAttribute, renameAttribute, renameItem,
+    placement, paste: (t, element) => change(t, {element}),
+    ownerDraft: t => tabs.find(tab => tab.mode === "object" && tab.n === owner(t))?.structure,
     removeAttribute: (t, removeAttribute) => change(t, { removeAttribute }),
     changeList: (t, dynamicList) => change(t, { dynamicList }),
     changePurpose: (t, purpose) => change(t, { purpose }) };

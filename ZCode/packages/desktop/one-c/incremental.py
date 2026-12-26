@@ -670,6 +670,9 @@ class VersionIndex:
                 prefix, sep, _ = item.partition("/Ext/Form/Items/")
                 if sep and prefix + "/Ext/Form.xml" in forms:
                     plan.dependencies.add(item)
+            # New local pictures travel with the form, without a version of their own.
+            for layout in {p.partition("/Ext/Form/Items/")[0] + "/Ext/Form.xml" for p in added & plan.dependencies}:
+                added.difference_update(picture_paths(safe_file(root, layout).read_bytes(), layout))
         selected = added | changed | forms
         if RULES in changed:
             # 1С 按旧锁检查单独的对象。把根和规则放在同一份清单中，供应商 CF 只作为依赖。

@@ -89,6 +89,11 @@ class Clipboard(unittest.TestCase):
         self.enterContext(patch.dict(os.environ, ZCODE_DATA_BASE_DIR=str(self.folder / "profile"), ONEC_NO_LSP="1"))
         self.dump = fixture(self.folder / "Основа")
 
+    def test_copy_locked_source(self):
+        from test_mcp_extension import support
+        support(self.dump.root, DOC, 0)
+        self.assertEqual(copy(self.dump, DOC, "Марка")[0]["kind"], "Attribute")
+
     def test_section_and_columns(self):
         source = self.dump.path(DOC)
         before = source.read_bytes()
