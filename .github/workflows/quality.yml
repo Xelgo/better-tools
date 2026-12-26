@@ -94,7 +94,7 @@ jobs:
     # A branch with a pull request would otherwise wait for two scarce macOS machines.
     if: ${{ github.event_name != 'push' || github.ref == 'refs/heads/main' }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 40
     permissions:
       contents: read
     defaults:
@@ -116,6 +116,7 @@ jobs:
       - name: Install test tools
         run: |
           python -m pip install -r ci/requirements.txt
+          npm ci --prefix ci --ignore-scripts --no-audit --no-fund
           python -m playwright install --only-shell chromium
           echo "RUST=$(rustc --version | cut -d " " -f 2)" >>"$GITHUB_ENV"
       - name: Prepare verified web dependencies

@@ -186,8 +186,22 @@ async function openIde(exe) {
     await until("empty start", () => ide.evaluate(`document.body.innerText.includes(${JSON.stringify(empty)})`));
     await ide.evaluate('void openReference("CommonModules/ОбщегоНазначения/Ext/Module.bsl")');
     await until("module editor", () => ide.evaluate('typeof active === "object" && !!active?.ready'));
-    const tree = await ide.evaluate('document.querySelector("#tree").innerText');
-    assert.match(tree, lang === "ru" ? /Документы/ : /Documents/);
+    const documentName = "СчетНаОплатуПокупателю";
+    const documentPath = `Documents/${documentName}.xml`;
+    const labels = await until("document in navigator", () => ide.evaluate(`(() => {
+      const group = rows.find(({ n }) => n.kind === "group" && n.type === "Document")?.n;
+      const object = group?.children.find(n => n.kind === "Document" && n.path === ${JSON.stringify(documentPath)});
+      if (!object) return;
+      // Locate opens the group and scrolls the virtual tree to the document.
+      locate(object);
+      const label = node => {
+        const index = rows.findIndex(({ n }) => n === node);
+        return tree.querySelector('.row[data-i="' + index + '"] > .label')?.textContent;
+      };
+      const category = label(group), name = label(object);
+      if (category && name) return { category, name };
+    })()`));
+    assert.deepEqual(labels, { category: lang === "ru" ? "Документы" : "Documents", name: documentName });
     await delay(1500);
     const { data } = await ide.call("Page.captureScreenshot", { format: "png" });
     writeFileSync(join(report, "ide.png"), Buffer.from(data, "base64"));
