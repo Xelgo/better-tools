@@ -22,6 +22,7 @@ from urllib.parse import urlsplit, parse_qs, unquote
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from metadata import Dump, ET, Support
 import spreadsheet
+import sheet_template
 import templates
 import dcs
 import predefined
@@ -480,6 +481,11 @@ def save(dump, body, preview=False):
     rel = body.get('path')
     if not isinstance(rel, str) or not rel or Path(rel).is_absolute():
         raise ValueError('Нужен относительный путь к существующему файлу')
+    sheet_owner = None
+    if 'sheetChanges' in body:
+        if preview or set(body) != {'path', 'revision', 'sheetChanges'}:
+            raise ValueError('Сохраните изменения табличного макета отдельно')
+        sheet_owner = sheet_template.Template(dump, rel)
     removals = body.get('removeFormItems', [])
     if 'removeFormItems' in body and (
             preview or not rel.endswith('/Ext/Form.xml') or not isinstance(removals, list)
@@ -601,6 +607,10 @@ def save(dump, body, preview=False):
         return member_clipboard.copy_members(dump, rel, raw, body["copyMembers"])
     if not mode:
         raise ValueError(data.error or 'Объект не редактируется по правилам поддержки')
+    if sheet_owner is not None:
+        updated = sheet_template.patch(raw, body['sheetChanges'])
+        commit(dump, rel, path, raw, updated, data, conflict, sheet_owner)
+        return dict(revision=revision(updated), changed=updated != raw)
     if 'configurationProperties' in body:
         body = dict(body, changes=configuration_changes(raw, body['configurationProperties']))
     if "copyFormGroup" in body:
@@ -939,7 +949,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         upload = (self.path in ("/api/create", "/api/save", "/api/bsl")
                   and self.headers.get_content_type() == "application/octet-stream")
-        if (not self.local() or self.path not in ('/api/workspace','/api/discover','/api/local-platform','/api/browse','/api/save','/api/preview','/api/metadata-stamps','/api/common-modules','/api/create','/api/search','/api/usages','/api/bsl-definition','/api/check-object','/api/attribute-usage','/api/object-usage','/api/remove-object','/api/validate','/api/convert-xml','/api/syntax-help','/api/bsl','/api/pins','/api/session','/api/breakpoints','/api/ide-settings','/api/theme','/api/form-look','/api/toolbar','/api/server-calls','/api/git-colors','/api/git-tree','/api/layout','/api/support','/api/criterion-fields','/api/events','/api/debug','/api/git','/api/git-history','/api/objects',
+        if (not self.local() or self.path not in ('/api/document','/api/workspace','/api/discover','/api/local-platform','/api/browse','/api/save','/api/preview','/api/metadata-stamps','/api/common-modules','/api/create','/api/search','/api/usages','/api/bsl-definition','/api/check-object','/api/attribute-usage','/api/object-usage','/api/remove-object','/api/validate','/api/convert-xml','/api/syntax-help','/api/bsl','/api/pins','/api/session','/api/breakpoints','/api/ide-settings','/api/theme','/api/form-look','/api/toolbar','/api/server-calls','/api/git-colors','/api/git-tree','/api/layout','/api/support','/api/criterion-fields','/api/events','/api/debug','/api/git','/api/git-history','/api/objects',
                                                  '/api/register-recorders')
                 or self.headers.get('Origin') != 'http://' + self.headers['Host']
                 or self.headers.get('X-1C-Editor') != '1'
@@ -971,6 +981,10 @@ class Handler(BaseHTTPRequestHandler):
                     dump, _, _ = workspace.resolve(body.get('path', 'Configuration.xml'))
                     result = dump.register_recorders(fqns)
                 self.reply(result)
+                return
+            if self.path == '/api/document':
+                dump, body['path'], _ = workspace.resolve(body['path'])
+                self.reply(sheet_template.read(dump, body, revision))
                 return
             if self.path == '/api/git-tree':
                 self.reply(git_workspace.navigator(workspace, body))
