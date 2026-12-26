@@ -68,6 +68,32 @@ class ImportantCommands(unittest.TestCase):
                 replace(self.index, index("B"))
                 self.assertEqual(keys(self.dump), ["Catalog.B.Command.Print"])
 
+    def test_index_busy_once(self):
+        for name in "AB":
+            catalog(self.root, name, "Print")
+        rows = index("A").replace("</ConfigDumpInfo>", "") + index("B").replace("<ConfigDumpInfo>", "")
+        write(self.root, self.index.name, rows)
+        read, failed = Path.open, []
+
+        def busy(file, *args, **kwargs):
+            if file == self.index and not failed:
+                failed.append(file)
+                raise PermissionError
+            return read(file, *args, **kwargs)
+
+        with patch.object(Path, "open", busy):
+            self.assertEqual(keys(self.dump), ["Catalog.A.Command.Print"])
+            self.assertEqual(keys(self.dump), ["Catalog.A.Command.Print", "Catalog.B.Command.Print"])
+        self.assertTrue(failed)
+
+    @unittest.skipIf(os.name == "nt", "a link needs a privilege in Windows")
+    def test_description_outside_the_project(self):
+        with TemporaryDirectory() as other:
+            catalog(Path(other), "A", "Print")
+            (self.root / "Catalogs").mkdir()
+            (self.root / "Catalogs/A.xml").symlink_to(Path(other).resolve() / "Catalogs/A.xml")
+            self.assertEqual(keys(self.dump), [])
+
     def test_partial_export_and_broken_index(self):
         write(self.root, self.index.name, "<broken>")
         self.assertEqual(keys(self.dump), [])

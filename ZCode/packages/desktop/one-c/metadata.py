@@ -926,7 +926,7 @@ class Dump:
             try:
                 info = file.stat()
                 return info.st_mtime_ns, info.st_size, info.st_ino
-            except FileNotFoundError:
+            except OSError:
                 return None
 
         def folders():
@@ -959,7 +959,9 @@ class Dump:
                       if e.text and e.tag in present]
         files = [(kind, name, object_path(kind, name)) for kind, name in owners
                  if re.fullmatch(r'\w+', kind) and re.fullmatch(r'\w+', name)]
-        self._preview_owners = current, present, files
+        # 索引可能只是暂时被占用。此时用配置文件得到的列表不能缓存。
+        if names or current[0] is None:
+            self._preview_owners = current, present, files
         return files
 
     def important_commands(self):
