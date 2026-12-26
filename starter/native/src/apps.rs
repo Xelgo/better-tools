@@ -267,9 +267,10 @@ fn packages(source: &Source) -> Result<Vec<(Value, PathBuf)>> {
                 if !name.ends_with(".zip") || !file.is_file() || !checksum.is_file() {
                     continue;
                 }
-                let bytes = fs::read(&checksum)
-                    .with_context(|| at("Не удалось прочитать", &checksum))?;
-                let text = String::from_utf8_lossy(&bytes);
+                let bytes =
+                    fs::read(&checksum).with_context(|| at("Не удалось прочитать", &checksum))?;
+                let data = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
+                let text = String::from_utf8_lossy(data);
                 let digest = text.split_whitespace().next().unwrap_or("");
                 if let Some(item) = package(name, digest) {
                     found.push((item, file));

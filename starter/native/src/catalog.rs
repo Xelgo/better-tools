@@ -44,7 +44,8 @@ impl Catalog {
         let file = cat.home.join("launcher.json");
         if file.try_exists()? {
             let bytes = fs::read(file)?;
-            cat.entries = serde_json::from_slice(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes))
+            let data = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
+            cat.entries = serde_json::from_slice(data)
                 .context("Не удалось прочитать список рабочих областей")?;
             for row in &cat.entries {
                 ensure!(
