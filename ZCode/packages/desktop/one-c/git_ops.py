@@ -235,6 +235,8 @@ class Operations:
             changes = self.status()
             path = next((p[len(self.prefix):] for p in conflicts if p and not self.outside(p)), "")
             pending = dict(action=action, id=uuid4().hex, path=path, files=conflicts)
+            if action == "stash":
+                pending["stash"] = args[-1]
             self.workspace.git_pending = getattr(self.workspace, "git_pending", {})
             self.workspace.git_pending[self.top] = (self.head, self.branch, pending, self.fingerprint(changes))
             return dict(pending=pending)
@@ -268,12 +270,17 @@ class Operations:
             self.git(COMMANDS[action], "--abort" if abort else "--continue")
         elif abort:
             # Stash has no --abort. The tree was clean and the exact conflict snapshot still matches.
-            new = [name for name, code in self.changes.items() if code == "??"]
+            # Applying .gitignore can expose pre-existing files as untracked. Only the third
+            # parent of the stash identifies untracked files that Git actually brought back.
+            parent = self.git("rev-parse", "--revs-only", pending["stash"] + "^3").strip()
+            saved = set(self.git("ls-tree", "-r", "--name-only", "-z", parent, "--").split("\0")) if parent else set()
+            new = [name for name, code in self.changes.items() if code == "??" and name in saved]
+            tracked = [name for name, code in self.changes.items() if code != "??"]
             paths = ("--pathspec-from-file=-", "--pathspec-file-nul")
             if new:
                 self.git("add", "-N", *paths, data="\0".join(new).encode())
             self.git("restore", "--source=HEAD", "--staged", "--worktree", *paths,
-                     data="\0".join(self.changes).encode())
+                     data="\0".join(tracked + new).encode())
         del self.workspace.git_pending[self.top]
         return {}
 

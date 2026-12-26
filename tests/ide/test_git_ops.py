@@ -256,6 +256,22 @@ class Operations(Repository):
             self.action("amend", message="  ")
         self.assertEqual(git(self.repo, "rev-parse", "HEAD"), self.base)
 
+    def test_abort_keeps_files_exposed_by_stashed_ignore_rules(self):
+        ignore = self.root / ".gitignore"
+        ignore.write_text("private.log\n")
+        self.change("Первая")
+        ignore.write_text("# changed\n")
+        self.file.write_text("stash")
+        self.call("stash", message="Изменить правила")
+        self.change("Вторая")
+        private = self.root / "private.log"
+        private.write_text("keep")
+        result = self.call("stashApply", ref="stash@{0}")
+        self.assertIn("private.log", git(self.repo, "status", "--porcelain"))
+        self.finish("abortHistory", result)
+        self.assertEqual(private.read_text(), "keep")
+        self.assertEqual(git(self.repo, "status", "--porcelain"), "")
+
 
 class Menu(Browser):
     def test_conflict_window_and_abort(self):
