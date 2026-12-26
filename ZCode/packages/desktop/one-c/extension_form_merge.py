@@ -6,7 +6,7 @@ from difflib import SequenceMatcher
 from xml.dom import minidom
 from xml.parsers.expat import ExpatError
 
-from extension_forms import _children, _clean, _project, _section, _text
+from extension_forms import _children, _clean, _project, _section, _text, empty_snapshot
 
 ROOT = ("Form",)
 GROUPS = {"ChildItems", "Attributes", "Commands", "Parameters", "Columns"}
@@ -192,6 +192,8 @@ def describe_changes(raw, source, nodes):
         info["changedCount"] = sum(node["extensionChanged"] for node in nodes) + len(info["removed"])
         if not source:
             info["reason"] = "Исходная форма недоступна или изменился её идентификатор"
+        elif empty_snapshot(base):
+            info["available"] = True
         else:
             fresh = _snapshot(source, base)
             info.update(available=True, outdated=_signature(base) != _signature(fresh))
