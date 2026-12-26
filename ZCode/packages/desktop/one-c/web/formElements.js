@@ -136,7 +136,8 @@ window.formElementsDraft = (() => {
     else if (removeAttribute) status("Удалено с формы «" + removeAttribute.name + "» · Отменить — Ctrl+Z");
     else if (dynamicList) {
       const warning = formList.warning(t, node.name);
-      status(warning.text || "Настройки списка изменены · " + ideSettings.saveHint(), !!warning.error);
+      if (warning.error) window.eventLog?.report("error", warning.text);
+      status(warning.text || "Настройки списка изменены · " + ideSettings.saveHint(), !!warning.error, false);
     }
     else if (attributeType) {
       const missing = doc.nodes.flatMap(n => n.props)

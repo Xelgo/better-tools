@@ -254,6 +254,7 @@ class DynamicList(unittest.TestCase):
         expect(page.locator('#palette [data-key="ListNotice"]')).to_contain_text("не удалось проверить")
         errors = page.locator('#palette [data-key="MissingPaths"]')
         expect(errors).to_have_count(0)
+        expect(page.locator("#status.error")).to_have_count(0)
         self.assertIn("Список.Артикул", page.evaluate("active.doc.layout.always"))
         page.click("#undoDraft")
         row.dblclick()
@@ -274,11 +275,15 @@ class DynamicList(unittest.TestCase):
         expect(page.locator("#queryTables button")).to_have_count(2)
         page.click("#queryCancel")
         expect(page.locator("#listQuery")).to_have_value(QUERY)
-        page.click("#wsApply")
+        with page.expect_request(lambda req: req.url.endswith("/api/events") and req.method == "POST") as event:
+            page.click("#wsApply")
+        self.assertEqual(event.value.post_data_json["level"], "error")
+        self.assertIn("Список.Number", event.value.post_data_json["message"])
         expect(page.locator("#wsDialog")).to_be_hidden()
         field = page.locator('#formData [data-form-path="Список.Заказ"]')
         expect(field).to_be_visible()
-        for message in ("1С не загрузит форму, пока путь не исправлен", "Список.Date", "Данные картинки строки — Список.Number",
+        for message in ("1С не загрузит форму, пока путь не исправлен", "Путь к данным — Список.Date",
+                        "Данные картинки строки — Список.Number",
                         'Убрано из "Использовать всегда"', "Список.Артикул", "Проверьте отбор"):
             expect(errors).to_contain_text(message)
         self.assertFalse(page.evaluate("active.doc.layout.always"))

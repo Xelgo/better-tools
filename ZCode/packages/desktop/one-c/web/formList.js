@@ -30,14 +30,14 @@ window.formList = (() => {
     }
     for (const n of t.doc.nodes) {
       if (t.removed.includes(n.id)) continue;
-      check(formProp(t, n, "DataPath"), "");
+      check(formProp(t, n, "DataPath"), "Путь к данным — ");
       if (n.kind === "Table") check(formProp(t, n, "RowPictureDataPath"), "Данные картинки строки — ");
     }
     for (const path of info.lostAlways || []) missing.add('"Использовать всегда" — ' + path);
     const messages = [];
     if (missing.size) {
-      messages.push("1С не загрузит форму, пока путь не исправлен. " + [...missing].join(", ") + ".",
-        "Верните поле в запрос или исправьте привязку на форме.");
+      messages.push("1С не загрузит форму, пока путь не исправлен. " + [...missing].join(". ") + ".",
+        "Верните поле в запрос, удалите лишнюю колонку или исправьте путь к картинке.");
       if (info.lostAlways?.length) messages.push('Чтобы убрать поле из "Использовать всегда", примените настройки списка.');
     }
     if (info.removedAlways?.length) messages.push('Убрано из "Использовать всегда" — ' + info.removedAlways.join(", ") + ".");
