@@ -81,12 +81,12 @@ def copy_members(dump, rel, raw, refs):
 def _validate(record, column=False):
     kind = record["kind"]
     if kind not in (_FIELDS | {"TabularSection", "EnumValue"}) or column and kind != "Attribute":
-        raise ValueError(clipboard_data.INVALID)
+        raise ValueError(tr(clipboard_data.INVALID))
     existing_name(record["name"])
     if not column:
         group, _, name = record["owner"].partition(".")
         if group not in _OWNERS:
-            raise ValueError(clipboard_data.INVALID)
+            raise ValueError(tr(clipboard_data.INVALID))
         existing_name(name)
         if record["table"] is not None:
             existing_name(record["table"])
@@ -101,7 +101,7 @@ def _validate(record, column=False):
     for key, fragment in record["values"].items():
         item = clipboard_data.checked_xml(f"<Properties{attrs}>{fragment}</Properties>".encode())
         if len(item) != 1 or item[0].tag != key or key in ("Name", "ObjectBelonging", "ExtendedConfigurationObject", "Type"):
-            raise ValueError(clipboard_data.INVALID)
+            raise ValueError(tr(clipboard_data.INVALID))
 
 
 def unpack(spec, owner):

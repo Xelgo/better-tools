@@ -51,7 +51,7 @@ def _identifiers(obj, seed, ids):
         else:
             continue
         if not _UUID.fullmatch(old.encode()):
-            raise ValueError("Недопустимый идентификатор в XML объекта.")
+            raise ValueError(tr("Недопустимый идентификатор в XML объекта."))
         ids[old.lower()] = str(uuid5(seed, old.lower()))
 
 
@@ -86,16 +86,16 @@ def clone_object(dump, cfg, body):
     data = collect(dump, CONFIG, source, local=True)
     path = checked(dump.root / object_path(kind, old))
     if hashlib.sha256(path.read_bytes()).hexdigest() != body.get("sourceRevision"):
-        raise ValueError("Проверьте версию исходного объекта")
+        raise ValueError(tr("Проверьте версию исходного объекта"))
     writes, view = prepare(dump, data, CONFIG, body["name"])
     if view["missing"] or view["blocked"]:
-        raise ValueError("Проверьте ссылки объекта: " + ", ".join(view["missing"] + view["blocked"]))
+        raise ValueError(tr("Проверьте ссылки объекта: {links}", {"links": ", ".join(view["missing"] + view["blocked"])}))
     file = object_path(kind, body["name"])
     extra = {Path(rel[len(file) - 3:]): value for rel, (_, value) in writes.items() if rel not in (file, CONFIG)}
 
     def verify():
         if collect(dump, CONFIG, source, local=True) != data:
-            raise ValueError("Исходный объект изменился во время копирования")
+            raise ValueError(tr("Исходный объект изменился во время копирования"))
 
     return writes[file][1], extra, verify
 

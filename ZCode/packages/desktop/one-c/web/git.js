@@ -70,13 +70,13 @@ window.gitTree = (() => {
   }
 
   function empty() {
-    if (!filtering()) return "<p>Объекты не найдены</p>";
+    if (!filtering()) return `<p>${esc(tr("Объекты не найдены"))}</p>`;
     const repos = projects.nodes.filter(n => n.project.gitRoot);
-    let message = "Незакоммиченных изменений нет";
-    if (repos.some(n => n.git?.count)) message = "Объекты не найдены";
-    else if (repos.some(n => !n.git)) message = "Проверяем изменения Git…";
-    else if (repos.some(n => !n.git.branch)) message = "Не удалось получить изменения Git";
-    return '<p>' + message + '</p><button id="showAll">Показать всё</button>';
+    let message = tr("Незакоммиченных изменений нет");
+    if (repos.some(n => n.git?.count)) message = tr("Объекты не найдены");
+    else if (repos.some(n => !n.git)) message = tr("Проверяем изменения Git…");
+    else if (repos.some(n => !n.git.branch)) message = tr("Не удалось получить изменения Git");
+    return `<p>${esc(message)}</p><button id="showAll">${esc(tr("Показать всё"))}</button>`;
   }
 
   function show() {
@@ -125,7 +125,7 @@ window.gitTree = (() => {
         n.firstGit?.resolve();
         updated = true;
       }
-      if (failed) status("Не удалось получить изменения Git. Показаны прежние метки.", true);
+      if (failed) status(tr("Не удалось получить изменения Git. Показаны прежние метки."), true);
       if (updated && filtering()) paint();
       else if (updated) renderTreeRows(true);
     } catch {

@@ -116,7 +116,7 @@ def present_files(root, file, folder, *, except_paths=None, limit=None):
         if len(names) > MAX_FILES or limit is None and size > SIZE:
             raise ValueError(tr("Объект слишком большой для восстановления"))
     if limit is not None and size > limit:
-        raise ValueError(f"Объект занимает больше {limit // (1024 * 1024)} МБ.")
+        raise ValueError(tr("Объект занимает больше {size} МБ.", {"size": limit // (1024 * 1024)}))
     if except_paths is not None:
         return {rel: fingerprint(root / rel) for rel in names if rel not in except_paths}
     found, left = {}, SIZE if limit is None else limit

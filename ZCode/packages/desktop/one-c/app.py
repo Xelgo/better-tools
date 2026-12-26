@@ -263,7 +263,7 @@ def validate_layout(data, nested=False):
         raise ValueError(tr('Неверная видимость структуры модуля'))
     if not nested:
         if type(data.get('changedOnly', False)) is not bool:
-            raise ValueError('Неверный отбор изменений Git')
+            raise ValueError(tr('Неверный отбор изменений Git'))
         perspectives = data.get('perspectives', {})
         if not isinstance(perspectives, dict) or not perspectives.keys() <= {'debug', 'git'}:
             raise ValueError(tr('Неизвестная перспектива'))

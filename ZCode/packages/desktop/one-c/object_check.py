@@ -752,11 +752,13 @@ class FormCheck:
 
     def missing_field(self, severity, node, label, content, lost):
         if self.local_owner and self.check.base and ("CommonAttribute", lost.casefold()) in self.check.base.objects:
-            message = f'В форме заимствованного объекта недоступен общий реквизит по пути "{short(content)}".'
+            message = tr('В форме заимствованного объекта недоступен общий реквизит по пути "{path}".',
+                         {"path": short(content)})
         elif self.local_owner:
-            message = f'Для пути "{short(content)}" сначала заимствуйте поле "{short(lost)}".'
+            message = tr('Для пути "{path}" сначала заимствуйте поле "{field}".',
+                         {"path": short(content), "field": short(lost)})
         else:
-            message = f'"{short(content)}": не найдено поле "{short(lost)}".'
+            message = tr('"{short}": не найдено поле "{short2}".', {"short": short(content), "short2": short(lost)})
         self.add(severity, "data-path", node, label, message)
 
     def saved_fields(self, attr, fields):

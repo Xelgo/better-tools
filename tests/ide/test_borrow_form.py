@@ -1,5 +1,8 @@
 """Projected list forms and the metadata needed by a partial extension import."""
 
+import os
+from unittest.mock import patch
+
 from test_mcp_modules import McpArea, PURPOSE
 from check_extension_borrow import describe, descriptor, files
 from check_forms import write
@@ -131,6 +134,26 @@ class BorrowForm(McpArea):
             self.assertIn("Таблица", page.inner_text("#outline"))
             self.assertEqual(xml(self.ext / BODY).findtext("BaseForm/ChildItems/Table/DataPath"), "Список")
             self.assertEqual((self.ext / MODULE).read_bytes(), module)
+
+    def test_minimal_form_in_english(self):
+        from test_language import shot
+
+        with patch.dict(os.environ, BETTER_TOOLS_LANGUAGE="1", ONEC_SYSTEM_LANGUAGE="en"):
+            self.add(modulePath=MODULE)
+            reply = self.ask("borrow_metadata", modulePath=MODULE)
+            self.assertIn("Чтобы исправить ранее заимствованную форму", reply["hint"])
+            with self.page() as page:
+                page.evaluate("async path => { await show(await resolveFileNode(path), 'form'); }",
+                              f"@{self.target}/{FORM}.xml")
+                page.wait_for_function("active?.mode === 'form' && active.ready")
+                self.assertIn("Only the module was adopted", page.inner_text("#extensionFormStatus"))
+                button = page.get_by_role("button", name="Add layout")
+                self.assertEqual(button.get_attribute("title"), "Add the form items and the fields they use to the extension")
+                shot(page, "add-layout")
+                button.click()
+                page.wait_for_function("active?.doc?.extensionForm && !active.doc.extensionForm.minimal")
+                self.assertIn("Base form up to date", page.inner_text("#extensionFormStatus"))
+                self.assertIn("Таблица", page.inner_text("#outline"))
 
     def test_minimal_local_title(self):
         def titled(raw, title):

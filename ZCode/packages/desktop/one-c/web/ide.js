@@ -302,7 +302,7 @@ async function showInTree(n, open = false) {
   else for (const parent of pathOf(target)) gitTree.folded.delete(parent);
   locate(n);
   if (open) await choose(n);
-  if (clear && (!open || !$("status").classList.contains("error"))) status('Снят отбор "Только изменённые"');
+  if (clear && (!open || !$("status").classList.contains("error"))) status(tr('Снят отбор "Только изменённые"'));
 }
 function locate(n) {
   if (!n) return;

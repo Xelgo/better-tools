@@ -13,6 +13,7 @@ import project_writes
 import tree_edits
 from extension_borrow import verify_adoption
 from form_resources import picture_paths
+from language import render, tr
 from member_clipboard import free_name
 from metadata import existing_name, indexed, validate_name, xml
 from metadata_merge import CONFIG, UUID, accepted
@@ -26,7 +27,7 @@ PARTS = {"Form", "Template", "Command"}
 # 1C rejects these own objects when it applies the extension in compatibility mode 8.5.1 or earlier.
 EXTENSION_LIMIT = {"Language", "Interface", "CommonAttribute", "WebSocketClient", "SettingsStorage",
                    "Bot", "PaletteColor", "Sequence"}
-CHANGED = "Состав проекта изменился. Повторите вставку."
+CHANGED = tr.mark("Состав проекта изменился. Повторите вставку.")
 INVALID = clipboard_data.INVALID
 
 
@@ -46,18 +47,18 @@ def settings(dump):
 
 def owner_data(dump, rel):
     if dump.external or not isinstance(rel, str) or not accepted(rel):
-        raise ValueError("Выберите конфигурацию или расширение.")
+        raise ValueError(tr("Выберите конфигурацию или расширение."))
     raw = git_restore.read(dump.root, rel)
     if not raw:
-        raise ValueError(CHANGED)
+        raise ValueError(tr(CHANGED))
     obj = xml(raw)[0]
     if rel != CONFIG:
         names = creation.owner_chain(dump, rel)
         if (names[-1] != obj.findtext("Properties/Name") or
                 not rel.endswith("/" + object_path(obj.tag, names[-1])) and rel != object_path(obj.tag, names[-1])):
-            raise ValueError(CHANGED)
+            raise ValueError(tr(CHANGED))
     elif obj.tag != "Configuration":
-        raise ValueError(CHANGED)
+        raise ValueError(tr(CHANGED))
     return raw, obj
 
 
@@ -68,7 +69,7 @@ def child_path(rel, kind, name):
 def check_binary(files):
     for path in files:
         if path.lower().endswith("module.bin") and path[:-4] + ".bsl" not in files:
-            raise ValueError("Нет текста модуля. Нельзя скопировать " + path)
+            raise ValueError(tr("Нет текста модуля. Нельзя скопировать {path}", {"path": path}))
 
 
 def command(raw, obj, name):
@@ -77,34 +78,34 @@ def command(raw, obj, name):
             spans = _spans(raw, {ref, "0.0"}, whole=True)
             start, end = spans["0.0"]
             return raw[:start] + raw[slice(*spans[ref])] + raw[end:]
-    raise ValueError(CHANGED)
+    raise ValueError(tr(CHANGED))
 
 
 def collect(dump, owner, selection, nested=(), *, local=False):
     raw, obj = owner_data(dump, owner)
     if not isinstance(selection, list) or not 1 <= len(selection) <= 512:
-        raise ValueError("Выберите до 512 объектов.")
+        raise ValueError(tr("Выберите до 512 объектов."))
     limit = project_writes.PASTE_LIMIT if local else 24 * 1024 * 1024
     items, left = [], limit
     for entry in selection:
         kind, name = entry["kind"], existing_name(entry["name"])
         if kind not in (KINDS.keys() | GENERAL if owner == CONFIG else PARTS):
-            raise ValueError("Выберите объекты одного проекта или части одного объекта.")
+            raise ValueError(tr("Выберите объекты одного проекта или части одного объекта."))
         file = child_path(owner, kind, name)
         folder = file[:-4] + "/"
         if any(Path(other).is_relative_to(dump.root / folder) for other in nested):
-            raise ValueError("В объекте есть другой проект рабочей области.")
+            raise ValueError(tr("В объекте есть другой проект рабочей области."))
         if kind != "Command" and not any(e.text == name for e in obj.findall("ChildObjects/" + kind)):
-            raise ValueError(CHANGED)
+            raise ValueError(tr(CHANGED))
         files = git_restore.present_files(dump.root, file, folder, limit=limit)
         check_binary(files)
         if kind == "Command":
             files[file] = command(raw, obj, name)
         if file not in files:
-            raise ValueError("Нет описания объекта " + name)
+            raise ValueError(tr("Нет описания объекта {name}", {"name": name}))
         left -= sum(map(len, files.values()))
         if left < 0:
-            raise ValueError(f"Объекты занимают больше {limit // (1024 * 1024)} МБ.")
+            raise ValueError(tr("Объекты занимают больше {size} МБ.", {"size": limit // (1024 * 1024)}))
         if not local:
             files = {p: base64.b64encode(b).decode() for p, b in files.items()}
         items.append(dict(kind=kind, name=name, files=files))
@@ -123,41 +124,41 @@ def validate_files(item, file, version, seed, ids):
     files = item["files"]
     folder = file[:-4] + "/"
     if file not in files or len(files) > 5000:
-        raise ValueError(INVALID)
+        raise ValueError(tr(INVALID))
     check_binary(files)
     result = {}
     for path, data in files.items():
         if (not accepted(path) or path != file and not path.startswith(folder)
                 or len(path.split("/")) > 40 or any(git_restore.RESERVED.fullmatch(p) for p in path.split("/"))):
-            raise ValueError("Недопустимый путь в буфере обмена.")
+            raise ValueError(tr("Недопустимый путь в буфере обмена."))
         raw = result[path] = data if isinstance(data, bytes) else base64.b64decode(data, validate=True)
         if path.endswith(".bsl"):
             raw.decode("utf-8-sig")
         if not path.endswith(".xml"):
             if "/Ext/" not in path:
-                raise ValueError(INVALID)
+                raise ValueError(tr(INVALID))
             continue
         root = clipboard_data.checked_xml(raw)
         if path == file and not git_restore.described(path):
-            raise ValueError(INVALID)
+            raise ValueError(tr(INVALID))
         if git_restore.described(path):
             if root.tag != "MetaDataObject" or len(root) != 1 or root.get("version") != version:
-                raise ValueError("Проверьте описание и версию XML файла " + path)
+                raise ValueError(tr("Проверьте описание и версию XML файла {path}", {"path": path}))
             obj = root[0]
             name = existing_name(obj.findtext("Properties/Name"))
             if (not UUID.fullmatch(obj.get("uuid", "").lower()) or
                     not ("/" + path).endswith("/" + object_path(obj.tag, name)) or
                     path == file and (item["kind"], item["name"]) != (obj.tag, name)):
-                raise ValueError("Описание не соответствует имени объекта " + path)
+                raise ValueError(tr("Описание не соответствует имени объекта {path}", {"path": path}))
             if any(e.text == "Adopted" for e in obj.iter("ObjectBelonging")):
-                raise ValueError("Заимствованный объект нельзя скопировать. Выберите оригинал в основной конфигурации.")
+                raise ValueError(tr("Заимствованный объект нельзя скопировать. Выберите оригинал в основной конфигурации."))
             for child in obj.findall(".//ChildObjects/*"):
                 existing_name(child.findtext("Properties/Name") or child.text)
         elif path.endswith("/Ext/Form.xml"):
             if root.tag != "Form" or root.get("version", version) != version:
-                raise ValueError("Проверьте формат формы " + path)
+                raise ValueError(tr("Проверьте формат формы {path}", {"path": path}))
             if lost := picture_paths(raw, path) - files.keys():
-                raise ValueError("Нет картинки формы " + min(lost))
+                raise ValueError(tr("Нет картинки формы {path}", {"path": min(lost)}))
         tree_edits._identifiers(root, seed, ids)
     return result
 
@@ -172,12 +173,12 @@ def allocate(dump, data, target, raw, obj, requested):
     items = data["items"]
     if (not isinstance(items, list) or not 1 <= len(items) <= 512 or requested is not None and len(items) != 1
             or sum(len(item["files"]) for item in items) > 5000):
-        raise ValueError(INVALID)
+        raise ValueError(tr(INVALID))
     names, parts, chosen, used = {}, {}, [], {}
     seen = set()
     if not top and (not accepted(data["owner"]) or not data["owner"].endswith(".xml")
                     or "/Ext/" in data["owner"] or not UUID.fullmatch(data["ownerId"].lower())):
-        raise ValueError(INVALID)
+        raise ValueError(tr(INVALID))
     old = data["ownerKind"], data["ownerName"].casefold()
     if not top and old[0] == obj.tag:
         names[old] = obj.findtext("Properties/Name")
@@ -188,7 +189,8 @@ def allocate(dump, data, target, raw, obj, requested):
         prefix = cfg.findtext("Properties/NamePrefix", "")
         base = getattr(dump, "base_dump", None)
         if adopted and (not base or not base.path(target).is_file()):
-            raise ValueError(f'Подключите основную конфигурацию с объектом "{obj.findtext("Properties/Name")}".')
+            raise ValueError(tr('Подключите основную конфигурацию с объектом "{name}".',
+                                {"name": obj.findtext("Properties/Name")}))
         if base:
             original = xml(base.path(target))[0]
             if adopted:
@@ -197,9 +199,9 @@ def allocate(dump, data, target, raw, obj, requested):
     for item in items:
         kind, name = item["kind"], existing_name(item["name"])
         if (kind not in allowed or not top and kind not in PARTS or kind == "Form" and old[0] != obj.tag):
-            raise ValueError("Выберите подходящий вид объекта для вставки " + name)
+            raise ValueError(tr("Выберите подходящий вид объекта для вставки {name}", {"name": name}))
         if (kind, name.casefold()) in seen:
-            raise ValueError("В буфере повторяется объект " + name)
+            raise ValueError(tr("В буфере повторяется объект {name}", {"name": name}))
         seen.add((kind, name.casefold()))
         if kind not in used:
             used[kind] = {(e.findtext("Properties/Name") or e.text or "").casefold()
@@ -210,11 +212,11 @@ def allocate(dump, data, target, raw, obj, requested):
         candidate = validate_name(requested) if requested is not None else name
         if not candidate.casefold().startswith(prefix.casefold()):
             if requested is not None:
-                raise ValueError("Начните имя копии с префикса расширения " + prefix)
+                raise ValueError(tr("Начните имя копии с префикса расширения {prefix}", {"prefix": prefix}))
             candidate = prefix + candidate
         new = free_name(candidate, (), used[kind])
         if requested is not None and new != candidate:
-            raise ValueError("Объект с таким именем уже существует.")
+            raise ValueError(tr("Объект с таким именем уже существует."))
         used[kind].add(new.casefold())
         if top:
             names[kind, name.casefold()] = new
@@ -234,25 +236,25 @@ def mode_version(mode):
     if mode == "DontUse":
         return (float("inf"),)
     if not re.fullmatch(r"Version\d+(?:_\d+)+", mode):
-        raise ValueError("Неизвестный режим совместимости.")
+        raise ValueError(tr("Неизвестный режим совместимости."))
     return tuple(map(int, mode[7:].split("_")))
 
 
 def prepare(dump, data, target, requested=None, *, duplicate=False):
     current, source = settings(dump), data["settings"]
     if not source["version"] or source["version"] != current["version"]:
-        raise ValueError("Версии формата XML не совпадают. Приведите выгрузки к одной версии.")
+        raise ValueError(tr("Версии формата XML не совпадают. Приведите выгрузки к одной версии."))
     if source["script"] != current["script"]:
-        raise ValueError("В конфигурациях разные варианты встроенного языка.")
+        raise ValueError(tr("В конфигурациях разные варианты встроенного языка."))
     if (source["mode"] and current["mode"] and source["mode"] != current["mode"]
             and mode_version(source["mode"]) > mode_version(current["mode"])):
-        raise ValueError("В проекте назначения более старый режим совместимости.")
+        raise ValueError(tr("В проекте назначения более старый режим совместимости."))
     top = data["owner"] == CONFIG
     if top != (target == CONFIG):
-        raise ValueError("Выберите объект для вставки формы, макета или команды.")
+        raise ValueError(tr("Выберите объект для вставки формы, макета или команды."))
     raw, obj = owner_data(dump, target)
     if obj.find("ChildObjects") is None or not dump.permission(target, raw)[0]:
-        raise ValueError("Состав объекта нельзя изменить по правилам поддержки.")
+        raise ValueError(tr("Состав объекта нельзя изменить по правилам поддержки."))
     names, parts, chosen = allocate(dump, data, target, raw, obj, requested)
     seed, ids, units, sources = uuid4(), {}, [], {}
     for item, new in zip(data["items"], chosen):
@@ -285,7 +287,8 @@ def prepare(dump, data, target, requested=None, *, duplicate=False):
         for item in data["items"]:
             if item["kind"] in EXTENSION_LIMIT:
                 label = KINDS[item["kind"]]
-                links.blocked.add(f'{label} "{item["name"]}" нельзя добавить в расширение в режиме 8.5.1 и ниже.')
+                links.blocked.add(tr('{label} "{name}" нельзя добавить в расширение в режиме 8.5.1 и ниже.',
+                                     {"label": tr(label), "name": item["name"]}))
     for path, content in output.items():
         if path.endswith(".xml"):
             output[path] = links.clean(path, content)
@@ -304,7 +307,7 @@ def execute(workspace, body):
     dump, rel, scope = workspace.resolve(body["path"])
     project = scope[1:-1] if scope else "main"
     if dump.external or workspace.busy(project):
-        raise ValueError("Выберите свободную конфигурацию или расширение.")
+        raise ValueError(tr("Выберите свободную конфигурацию или расширение."))
     if body["op"] == "copy":
         data = collect(dump, rel, body["items"], workspace.nested(dump))
         return dict(paste=clipboard_data.pack("objects", data), text="\n".join(e["name"] for e in data["items"]))
@@ -312,7 +315,7 @@ def execute(workspace, body):
         entry = workspace.require(workspace.state["projects"], project)
         return project_writes.recover(workspace, entry, project_writes.folder_of(dump.root, body["token"]), undo=True, paste=True)
     if body["op"] not in ("preview", "paste"):
-        raise ValueError(INVALID)
+        raise ValueError(tr(INVALID))
     with project_lock(dump.root):
         if "duplicate" in body:
             data = collect(dump, rel, [body["duplicate"]], workspace.nested(dump), local=True)
@@ -324,21 +327,22 @@ def execute(workspace, body):
         writes, view = prepare(dump, data, target, body.get("name"), duplicate="duplicate" in body)
         if group := body.get("group"):
             if any(e["kind"] != group for e in data["items"]):
-                raise ValueError("Для вставки выберите группу нужного вида или конфигурацию.")
+                raise ValueError(tr("Для вставки выберите группу нужного вида или конфигурацию."))
         paths = {dump.root / p: pair for p, pair in writes.items()}
         git_restore.check_names(dump.root, writes)
         guard = git_restore.publication_guard(workspace, [dump.root], paths)
         git_restore.check(workspace, project, dump, writes, target, limit=project_writes.PASTE_LIMIT)
         view["path"] = scope + target
         view["digest"] = digest(json.dumps([digest(writes[target][0]), view, source]).encode())
+        view["publication"] = render(view["publication"])
         if body["op"] == "preview":
             return view
         if view["blocked"]:
-            raise ValueError("Вставка невозможна. " + "\n".join(view["blocked"]))
+            raise ValueError(tr("Вставка невозможна. {details}", {"details": "\n".join(view["blocked"])}))
         if body.get("digest") != view["digest"]:
-            raise ValueError(CHANGED)
+            raise ValueError(tr(CHANGED))
         token = uuid4().hex
         workspace.release_indexer(dump)
-        project_writes.commit(paths, token, title="Вставка объектов", source=dump.root, held=True,
+        project_writes.commit(paths, token, title=project_writes.PASTE_TITLE, source=dump.root, held=True,
                               guard=guard, parent=target, paste=True)
         return dict(view, token=token, paths=[scope + p for p in writes])

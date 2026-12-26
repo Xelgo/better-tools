@@ -16,7 +16,7 @@ from metadata import PREDEFINED, object_path, xml
 from standard_attributes import defaults
 
 LIMIT = 32 * 1024 * 1024
-INVALID = "Данные буфера изменились или скопированы в другом профиле. Скопируйте элементы заново."
+INVALID = tr.mark("Данные буфера изменились или скопированы в другом профиле. Скопируйте элементы заново.")
 
 
 def _protect(data, encrypt):
@@ -63,7 +63,7 @@ def _key():
         # The local key file survives network changes that rename the computer.
         return hmac.digest(key, os.fsencode(home) + b"\0" + str(info.st_ino).encode(), "sha256")
     except (ValueError, OSError):
-        raise ValueError("Не удалось открыть личный ключ буфера обмена.") from None
+        raise ValueError(tr("Не удалось открыть личный ключ буфера обмена.")) from None
 
 
 def _signature(kind, payload):
@@ -77,36 +77,36 @@ def form_id(dump, rel):
 def pack(kind, data):
     payload = json.dumps(data, ensure_ascii=False)
     if len(payload.encode()) + 64 > LIMIT:
-        raise ValueError("Выделенные элементы занимают больше 32 МБ.")
+        raise ValueError(tr("Выделенные элементы занимают больше 32 МБ."))
     return _signature(kind, payload) + payload
 
 
 def unpack(kind, value):
     if (not isinstance(value, str) or len(value) > LIMIT or len(value.encode()) > LIMIT
             or not hmac.compare_digest(value[:64].encode(), _signature(kind, value[64:]).encode())):
-        raise ValueError(INVALID)
+        raise ValueError(tr(INVALID))
     try:
         data = json.loads(value[64:])
     except (ValueError, RecursionError):
-        raise ValueError(INVALID) from None
+        raise ValueError(tr(INVALID)) from None
     if not isinstance(data, dict):
-        raise ValueError(INVALID)
+        raise ValueError(tr(INVALID))
     return data
 
 
 def checked_xml(raw):
     if b"<!DOCTYPE" in raw or b"\0" in raw or b"<!ENTITY" in raw:
-        raise ValueError(INVALID)
+        raise ValueError(tr(INVALID))
     try:
         root = xml(raw.decode("utf-8-sig").encode())
     except (ValueError, LookupError, ParseError):
-        raise ValueError(INVALID) from None
+        raise ValueError(tr(INVALID)) from None
     level = [root]
     for _ in range(128):
         level = [child for node in level for child in node]
         if not level:
             return root
-    raise ValueError("Слишком много уровней вложенности XML.")
+    raise ValueError(tr("Слишком много уровней вложенности XML."))
 
 
 def link_checker(dump, cfg=None, owner=None):

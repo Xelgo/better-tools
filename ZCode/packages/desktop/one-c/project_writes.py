@@ -21,6 +21,7 @@ WRITTEN = "written.json"
 CONFIG = "Configuration.xml"
 RULES = "Ext/ParentConfigurations.bin"
 PASTE_LIMIT = 128 * 1024 * 1024
+PASTE_TITLE = tr.mark("Вставка объектов")
 INVALID = tr.mark("Не удалось проверить журнал записи.")
 UNSAFE = tr.mark("Файлы изменились после записи. Вернуть прежние версии автоматически нельзя.")
 
@@ -503,7 +504,10 @@ def recover(workspace, project, folder, *, preview=False, undo=False, paste=Fals
             locks.close()
         writes, modes = reversal(workspace, data, roots, folder, done, preview=preview, undo=undo)
         if preview and writes:
-            return dict(title=data["title"], done=len(writes), total=len(data["files"]))
+            title = data["title"]
+            if title in (PASTE_TITLE, tr.mark("Отмена. Вставка объектов")):
+                title = tr(title)
+            return dict(title=title, done=len(writes), total=len(data["files"]))
         if preview:
             locks.enter_context(locked(roots))
             if not (folder / name).is_file():

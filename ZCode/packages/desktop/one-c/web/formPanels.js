@@ -128,8 +128,8 @@ function updateFormActions(t) {
   reload.hidden = !!state.minimal;
   if (state.minimal) {
     const add = document.createElement("button");
-    add.textContent = "Добавить разметку";
-    add.title = t.dirty ? "Сначала сохраните изменения формы" : "Заимствовать элементы формы и используемые поля";
+    add.textContent = tr("Добавить разметку");
+    add.title = t.dirty ? tr("Сначала сохраните изменения формы") : tr("Заимствовать элементы формы и используемые поля");
     add.disabled = !t.support || t.dirty || t.saving || !!t.previewing;
     add.onclick = () => projects.borrowFormAttribute(t, "", "Form").catch(err => status(err.message, true));
     badge.append(add);

@@ -216,7 +216,7 @@ class BorrowPlan:
                 if member.tag == parts[2] and object_name(member) == parts[3]:
                     self.field(rel, [(member, ref)])
                     return
-        raise ValueError("Не найдено место хранения функциональной опции: " + location)
+        raise ValueError(tr("Не найдено место хранения функциональной опции: {location}", {"location": location}))
 
     def ensure(self, rel, shell=False):
         if rel in self.adopted:
@@ -372,11 +372,11 @@ class BorrowPlan:
             if self.current(item) is not None:
                 continue
             if not safe_file(self.source.root, item).is_file():
-                missing.append("Не найдена картинка исходной формы · " + item)
+                missing.append(tr("Не найдена картинка исходной формы · {item}", {"item": item}))
             else:
                 self.files[item] = self.input(item)
         if missing:
-            raise ValueError("Не удалось добавить в расширение\n" + "\n".join(missing))
+            raise ValueError(tr("Не удалось добавить в расширение\n{details}", {"details": "\n".join(missing)}))
 
     def form(self, rel, mode, attribute, updating=False, *, minimal=False):
         from extension_forms import borrowed_form_xml, form_attribute_paths, refresh
@@ -416,7 +416,7 @@ class BorrowPlan:
 
     def module(self, rel, mode):
         if mode and not rel.endswith("/Ext/Form/Module.bsl"):
-            raise ValueError("Выберите модуль формы")
+            raise ValueError(tr("Выберите модуль формы"))
         if rel.startswith("Ext/"):
             if rel not in module_slots.ROOT_MODULES:
                 raise ValueError(tr("Неизвестный модуль конфигурации"))
