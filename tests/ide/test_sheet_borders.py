@@ -286,6 +286,22 @@ class SheetCommands(Browser):
             expect(page.locator("#sheetLock")).to_have_attribute("title", "Этот вид XML редактор не записывает")
             expect(page.locator("#sheetBorders")).to_be_disabled()
 
+    def test_named_columns_on_default_grid(self):
+        extra = f"<columns><id>{GRID}</id><size>2</size></columns>".encode()
+        raw = SHEET.replace(b"</columns>", b"</columns>" + extra)
+        raw = raw.replace(b"<row>", f"<row><columnsID>{GRID}</columnsID>".encode(), 1)
+        area = dict(name="Итог", r=-1, end=-1, c=5, right=5, grid="")
+        (self.root / PATH).write_bytes(patch(raw, {"area:new1": area}))
+        with self.session() as page:
+            open_sheet(page)
+            page.select_option("#sheetArea", label="Итог")
+            expect(page.locator("#sheetAddress")).to_have_text("R2C6")
+            page.fill("#sheetValue", "Сумма")
+            save(page)
+            rows = project((self.root / PATH).read_bytes())["rows"]
+            self.assertEqual(rows[1]["cells"][5]["value"], "Сумма")
+            self.assertEqual(rows[0], project(raw)["rows"][0])
+
     def test_column_merge_and_address_names(self):
         (self.root / PATH).write_bytes(SAMPLES["Сетки"])
         with self.session() as page:
