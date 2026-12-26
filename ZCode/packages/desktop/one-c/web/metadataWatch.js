@@ -290,7 +290,7 @@ window.watchMetadata = () => {
     const changed = new Set(changes.paths);
     moduleSearch.sync(changes);
     const reset = (project) => changes.reset || changes.roots.includes(project.workspaceId);
-    const retry = tabs.some(t => t.pendingMetadata && !editing(t));
+    const retry = tabs.some(t => t.ready && t.pendingMetadata && !editing(t));
     if (!manual && !changes.polling && !changes.reset && !changes.roots.length && !changed.size && !retry) {
       token = changes.token;
       revision = changes.revision;
@@ -299,7 +299,8 @@ window.watchMetadata = () => {
     await window.thumbnails.refresh(changes, manual);
     // The answer to a request in progress may be older than the change.
     for (const t of tabs)
-      if (t.loading && (changed.has(t.path) || reset(projects.forPath(t.path) || {}))) t.pendingMetadata = true;
+      if (t.loading && (changed.has(t.path) || reset(projects.forPath(t.path) || {}) ||
+          (t.mode === "form" && (changed.size || changes.roots.length)))) t.pendingMetadata = true;
     const loaded = targets();
     const contextChanges = new Set(changes.roots);
     const affected = new Set();
