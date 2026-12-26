@@ -66,8 +66,10 @@ window.gitTree = (() => {
   async function refresh(changes, manual) {
     const nodes = projects.nodes.filter(n => n.project.gitRoot);
     if (!nodes.length) return;
-    const poll = changes.polling && performance.now() >= nextPoll;
-    if (poll) nextPoll = performance.now() + 10000;
+    // Finish the scheduled poll even if the watcher has since started. It
+    // cannot report a write between the initial snapshot and its first watch.
+    const poll = (changes.polling || nextPoll > 0) && performance.now() >= nextPoll;
+    if (poll) nextPoll = changes.polling ? performance.now() + 10000 : 0;
     const affected = new Set(changes.roots);
     for (const path of changes.paths) affected.add(projects.forPath(path)?.workspaceId);
     for (const n of nodes) {
