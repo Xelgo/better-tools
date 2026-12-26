@@ -344,6 +344,15 @@ class Restore(unittest.TestCase):
         write(self.root, COMMON + "/Ext/Module.bsl", "// Правка")
         self.refused("подмодуль", COMMON + ".xml", commit=self.commit(add=False))
 
+    def test_plan_uses_a_private_index(self):
+        hook = self.repo / ".git/hooks/post-index-change"
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_bytes(b"#!/bin/sh\n: > .git/seen\n")
+        hook.chmod(0o755)
+        write(self.root, COMMON + "/Ext/Module.bsl", "// Правка")
+        self.plan(COMMON + ".xml")
+        self.assertFalse((self.repo / ".git/seen").exists())
+
     def test_filters_and_pointers(self):
         file = self.root / COMMON / "Ext/Template.bin"
         file.write_bytes(b"version https://git-lfs.github.com/spec/v1\noid sha256:0\nsize 1\n")

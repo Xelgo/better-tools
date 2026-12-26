@@ -314,10 +314,10 @@ class Python(Folder):
         path, count = str(self.root / "system"), self.root / "count"
         self.assertIn("Python 3.11", self.find(path, "win32")[0])
         file = Path(self.fake("system", "py", 0))
-        self.assertEqual(self.find(path, "win32", VIRTUAL_ENV="own"), ["py", path, None, "own"])
+        self.assertEqual(self.find(path, "win32", VIRTUAL_ENV="own"), [str(file), path, None, "own"])
         # An active environment is stronger than PY_PYTHON.
         file.write_text('#!/bin/sh\n[ "$PY_PYTHON$PYTHON_MANAGER_DEFAULT$VIRTUAL_ENV" = 3.123.12 ]\n')
-        self.assertEqual(self.find(path, "win32", PY_PYTHON="3.9", VIRTUAL_ENV="old"), ["py", path, "3.12", None])
+        self.assertEqual(self.find(path, "win32", PY_PYTHON="3.9", VIRTUAL_ENV="old"), [str(file), path, "3.12", None])
         # Python must not be downloaded without consent.
         file.write_text('#!/bin/sh\necho >>"$COUNT"\n[ "$PYTHON_MANAGER_AUTOMATIC_INSTALL$PYLAUNCHER_ALLOW_INSTALL" != false ]\n')
         self.assertIn("Python 3.11", self.find(path, "win32", COUNT=str(count), PYLAUNCHER_ALLOW_INSTALL="1")[0])
@@ -325,7 +325,7 @@ class Python(Folder):
 
     @unittest.skipUnless(os.name == "nt", "The command py exists only in Windows")
     def test_real_launcher(self):
-        self.assertEqual(self.find(os.environ["PATH"], "win32")[0], "py")
+        self.assertEqual(Path(self.find(os.environ["PATH"], "win32")[0]), Path(shutil.which("py.exe")))
 
     @POSIX
     def test_finder_path(self):

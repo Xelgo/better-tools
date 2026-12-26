@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 
 from base_changes import ORDER, ROOT, part
+from git_command import matches_pointer, read_settings
 from git_connection import project_folder
 from git_workspace import LIMIT, STATUS_LIMIT, file_path, file_stamps, run
 from metadata import EXTRAS, MODULES
@@ -101,13 +102,18 @@ def composition(files, prefix, external=None):
     return dict(objects=rows, other=other, outside=outside)
 
 
-def name_status(output):
-    """Rows of "git diff-tree -z --name-status"."""
+def name_status(output, *, lfs_root=None, reverse=False):
+    """For local LFS use --raw to get the commit blob and both modes in the same diff."""
     fields = iter(output.split("\0"))
     rows = []
     for status in fields:
         if status:
             old = next(fields)
+            if lfs_root:
+                before, after, left, right, status = status[1:].split()
+                if (status == "M" and before == after and before.startswith("100")
+                        and matches_pointer(lfs_root / old, right if reverse else left)):
+                    continue
             # Another type of the file and a conflict are changes as well.
             rows.append((status[0], next(fields), old) if status[0] in "RC" else
                         ("M" if status[0] in "TU" else status[0], old, ""))
@@ -296,17 +302,19 @@ class History:
             base = self.git("merge-base", *commits, diff=True).strip()
             if base == sides[1] or base != sides[0] and info[sides[0]]["time"] > info[sides[1]]["time"]:
                 sides.reverse()
-        changes = ("-z", "--find-renames", "-l400", "--name-status")
+        changes = ("-z", "--find-renames", "-l400")
         if len(commits) == 2:
-            files = name_status(self.git("diff-tree", "-r", *changes, *sides, "--", limit=STATUS_LIMIT))
+            files = name_status(self.git("diff-tree", "-r", "--name-status", *changes, *sides, "--", limit=STATUS_LIMIT))
         else:
             files = self.working_changes(commits[0], changes, sides[0] == WORK)
         return dict(compare=[info.get(side) for side in sides], parent=sides[0], hash=sides[1], cut=False, **self.listing(files))
 
     def working_changes(self, commit, changes, reverse):
+        lfs = "lfs" in read_settings(self.top).drivers
+        output = ("--raw", "--no-abbrev") if lfs else ("--name-status",)
         rows = name_status(self.git(
-            "diff", "--no-ext-diff", "--no-textconv", "--ignore-submodules=dirty", *changes,
-            *(["-R"] if reverse else []), commit, "--", limit=STATUS_LIMIT))
+            "diff", *changes, *output, *(["-R"] if reverse else []), commit, "--", limit=STATUS_LIMIT),
+            lfs_root=self.top if lfs else None, reverse=reverse)
         absent, new = ("A", "D") if reverse else ("D", "A")
         files = {row[1]: row for row in rows}
         left = set()
@@ -322,7 +330,7 @@ class History:
             rows = self.git("ls-tree", "-r", "-z", commit, limit=STATUS_LIMIT).split("\0")
             kept = {name: meta.split()[2] for meta, _, name in (row.partition("\t") for row in rows) if name in left}
             for name, value in zip(present, hashes):
-                if kept.get(name) == value:
+                if kept.get(name) == value or lfs and name in kept and matches_pointer(self.top / name, kept[name]):
                     del files[name]
         return sorted(files.values(), key=lambda row: row[1])
 
@@ -383,7 +391,7 @@ class History:
         """The whole commit as one text, compared with the parent that the panel shows."""
         value, parent = commit_hash(body["hash"]), body.get("parent")
         about = self.git("show", "--no-patch", "--no-color", "--no-show-signature", "--encoding=UTF-8", "--format=medium", value, "--")
-        changes = self.git("diff-tree", "--patch", "--no-commit-id", "--no-ext-diff", "--no-textconv", "--find-renames", "-l400",
+        changes = self.git("diff-tree", "--patch", "--no-commit-id", "--find-renames", "-l400",
                            *([commit_hash(parent)] if parent else ["--root"]), value, "--")
         return dict(text=about + "\n" + changes)
 

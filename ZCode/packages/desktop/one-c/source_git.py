@@ -1,14 +1,13 @@
 """Explicit Git checkout for discovery. Never update an existing worktree."""
 
 from language import tr
-import os
 from pathlib import Path
 import re
-import shutil
 import subprocess
 from urllib.parse import urlsplit
 
-from storage import process_env, temp_parent
+from git_command import git_command
+from storage import temp_parent
 
 
 def repository_address(value):
@@ -37,20 +36,16 @@ def clone(parent, repository, folder):
     target = parent / folder
     if protocol == "file" and target.is_relative_to(Path(source)):
         raise ValueError(tr("Выберите папку вне исходного репозитория."))
-    git = shutil.which("git")
-    if not git:
-        raise ValueError(tr("Не найден Git. Установите Git и перезапустите IDE."))
+    args, env = git_command(parent, ["clone", "--quiet", "--no-local", "--no-recurse-submodules", "--template=",
+                                     "--", source, str(target)], protocol=protocol)
     try:
         target.mkdir()
     except FileExistsError:
         raise ValueError(tr("Папка уже существует. Выберите другое имя или используйте «Найти в папке».")) from None
 
-    env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_ALLOW_PROTOCOL=protocol)
     try:
         result = subprocess.run(
-            [git, "clone", "--quiet", "--no-local", "--no-recurse-submodules", "--template=",
-             "--", source, str(target)],
-            cwd=parent, env=process_env(env), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            args, cwd=parent, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), timeout=900,
         )
     except subprocess.TimeoutExpired:
@@ -67,10 +62,11 @@ def clone(parent, repository, folder):
 
 def git_read(root, *args, output=None, request=None):
     try:
+        command, env = git_command(root, args)
         result = subprocess.run(
-            ["git", "--no-pager", *args], cwd=root, stdout=output or subprocess.PIPE,
+            command, cwd=root, stdout=output or subprocess.PIPE,
             input=request, stdin=subprocess.DEVNULL if request is None else None, stderr=subprocess.DEVNULL, timeout=300,
-            env=process_env(dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_NO_LAZY_FETCH="1")),
+            env=env,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except (OSError, subprocess.TimeoutExpired):
         raise ValueError(tr("Не удалось запустить Git или превышено время ожидания")) from None
@@ -80,7 +76,7 @@ def git_read(root, *args, output=None, request=None):
 
 
 def history(root):
-    log = git_read(root, "log", "-100", "--format=%H%x09%as%x09%s", "--", ".")
+    log = git_read(root, "log", "--no-show-signature", "-100", "--format=%H%x09%as%x09%s", "--", ".")
     return [line.split("\t", 2) for line in log.decode("utf8", "replace").splitlines() if line]
 
 

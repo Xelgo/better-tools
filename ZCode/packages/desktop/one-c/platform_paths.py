@@ -1,4 +1,4 @@
-"""Resolve 1C programs from host installations, never from the project or PATH."""
+"""Locate host tools and installed 1C platforms."""
 import os
 from pathlib import Path
 import platform
@@ -12,6 +12,19 @@ def program(name):
 
 def available(path):
     return path.is_file() and (os.name == "nt" or os.access(path, os.X_OK))
+
+
+def executable(name, override=None):
+    """Return the full path of a program found in PATH."""
+    if override and Path(override).is_absolute():
+        return override
+    for entry in os.get_exec_path():
+        folder = Path(entry.strip('"'))
+        if folder.is_absolute():
+            path = folder / program(name)
+            if available(path):
+                return str(path)
+    raise ValueError(f"Не найдена программа {name}. Проверьте PATH.")
 
 
 def build_number(folder):

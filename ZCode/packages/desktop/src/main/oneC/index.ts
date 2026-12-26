@@ -4,6 +4,7 @@ import { translator } from "./language.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
+import { findPython } from "../../../one-c/python.mjs";
 import { createBslHost } from "./bslHost.js";
 import type { OneCWorkspace } from "./contract.js";
 import { savedLanguage, savedTheme, themeChoice } from "./theme.js";
@@ -157,6 +158,8 @@ export async function showOneCWindow(root?: OneCWorkspace["root"], refreshMenu?:
     ).filePaths[0];
   if (!folder || current) return;
   if (!root) prepareLanguage(folder);
+  const python = findPython(process.env, process.platform, tr);
+  if (process.platform !== "win32") process.env.ONEC_PYTHON = python;
 
   // Only in the application of the IDE: the theme also belongs to the other windows of ZCode.
   if (refreshMenu) {
@@ -249,7 +252,6 @@ export async function showOneCWindow(root?: OneCWorkspace["root"], refreshMenu?:
   });
   win.webContents.on("will-navigate", (event) => event.preventDefault());
   const script = join(app.getAppPath(), "one-c", "app.py");
-  const python = process.env.ONEC_PYTHON || (process.platform === "win32" ? "py" : "python3");
   const reader = spawn(
     python,
     [

@@ -1,7 +1,6 @@
 import { app, BrowserWindow, Menu, dialog } from "electron";
 import { resolve, join } from "node:path";
 import { createHash } from "node:crypto";
-import { findPython } from "../ZCode/packages/desktop/one-c/python.mjs";
 import { prepareLanguage, tr, oneCDebugMenu, oneCPanelsMenu, oneCToolbarMenu, showOneCWindow, workspaceBrand } from "../ZCode/packages/desktop/src/main/oneC/index.ts";
 
 app.setName(workspaceBrand.name);
@@ -61,7 +60,6 @@ if (!app.requestSingleInstanceLock()) {
   app.whenReady().then(async () => {
     prepareLanguage(root);
     rebuildMenu();
-    process.env.ONEC_PYTHON = findPython(process.env, process.platform, tr);
     await showOneCWindow(root, rebuildMenu);
     // The starter waits for this line, see STARTED in starter/native/src/app.rs.
     BrowserWindow.getAllWindows()[0]?.webContents.once("did-finish-load", () => console.error("Better Tools IDE: started"));

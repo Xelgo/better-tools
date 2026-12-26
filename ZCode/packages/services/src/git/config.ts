@@ -1,4 +1,4 @@
-import { join } from "node:path";
+import { delimiter, isAbsolute, join } from "node:path";
 
 export const DEFAULT_GIT_DISCOVERY_TIMEOUT_MS = 3_000;
 export const DEFAULT_GIT_COMMAND_TIMEOUT_MS = 15_000;
@@ -61,12 +61,18 @@ const FIXED_GIT_COMMAND_ENV = {
 const FIXED_GIT_COMMAND_ENV_KEYS = new Set(Object.keys(FIXED_GIT_COMMAND_ENV));
 
 export function getGitBinaryCandidates(): string[] {
-  const candidates = [process.env.ZCODE_GIT_BINARY?.trim(), "git"];
-  if (process.platform === "win32") {
-    candidates.push(...WINDOWS_GIT_BINARY_CANDIDATES);
+  const preferred = process.env.ZCODE_GIT_BINARY?.trim();
+  if (process.platform !== "win32") {
+    return preferred ? [preferred, "git"] : ["git"];
   }
 
-  return candidates.filter((candidate): candidate is string => Boolean(candidate));
+  const folders = (process.env.PATH ?? "").split(delimiter).map((dir) => dir.replace(/^"|"$/g, ""));
+  const candidates = [
+    ...(preferred ? [preferred] : []),
+    ...folders.filter(isAbsolute).map((dir) => join(dir, "git.exe")),
+    ...WINDOWS_GIT_BINARY_CANDIDATES,
+  ];
+  return candidates.filter(isAbsolute);
 }
 
 export function getGitCommandEnv(baseEnv: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
