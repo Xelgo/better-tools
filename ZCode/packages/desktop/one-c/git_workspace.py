@@ -1,7 +1,7 @@
 """Workspace Git operations. Only registered project roots are accepted."""
 
 from concurrent.futures import ThreadPoolExecutor, wait
-from contextlib import suppress
+from contextlib import nullcontext, suppress
 from hashlib import sha256
 import json
 import os
@@ -9,7 +9,9 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+from threading import Lock
 from time import monotonic
+from weakref import WeakValueDictionary
 
 import git_ops
 from git_connection import RULES, connect, project_folder
@@ -26,6 +28,8 @@ TIMEOUT = 120
 LIMIT = 8 * 1024 * 1024
 STATUS_LIMIT = 64 * 1024 * 1024
 FOLDERS = {plural(kind): kind for kind in LABELS}
+_fetch_locks = WeakValueDictionary()
+_fetch_guard = Lock()
 
 
 class Cancelled(Exception):
@@ -364,12 +368,27 @@ def blame(git, file, path, body, gone):
 
 @workspace_method
 def execute(workspace, body, *, gone=None):
-    if body.get("revision", workspace.state["revision"]) != workspace.state["revision"]:
+    state = workspace.state
+    if body.get("revision", state["revision"]) != state["revision"]:
         raise ValueError("Состав проектов изменился. Обновите рабочую область.")
-    project = workspace.require(workspace.state["projects"], body["project"])
+    project = workspace.require(state["projects"], body["project"])
     root = project_folder(project)
     if root.resolve(strict=True) != root:
         raise ValueError("Изменился путь проекта.")
+    if body["op"] in ("fetch", "pull"):
+        common = run(root, ("rev-parse", "--git-common-dir")).rstrip("\n")
+        directory = (root / common).resolve(strict=True)
+        with _fetch_guard:
+            lock = _fetch_locks.setdefault(directory, Lock())
+        # fetch 和 pull 都写 FETCH_HEAD，各工作树还共享远程引用。先释放表锁，再取仓库锁，只有 pull 最后取 writer。
+        with lock, workspace.writer if body["op"] == "pull" else nullcontext():
+            if state["revision"] != workspace.state["revision"] or root.resolve(strict=True) != root:
+                raise ValueError("Состав проектов изменился. Обновите рабочую область.")
+            return _execute(workspace, body, project, root, gone)
+    return _execute(workspace, body, project, root, gone)
+
+
+def _execute(workspace, body, project, root, gone):
     external = Path(project["path"]) if project["kind"] == "external" else None
     scope = [external.name, external.stem] if external else ["."]
 
