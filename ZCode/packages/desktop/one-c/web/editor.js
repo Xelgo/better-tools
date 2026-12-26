@@ -371,6 +371,7 @@ async function createEditor() {
     id: "one-c.usages", label: "Найти использования", contextMenuGroupId: "navigation",
     contextMenuOrder: 1.5, precondition: "editorLangId == bsl", run: () => usageSearch.start(),
   });
+  bslIndents.install(editor);
   codeFolding.install(editor);
   gitBlame.install(editor);
   editor.onDidChangeModel(bslContext.clearPreview);

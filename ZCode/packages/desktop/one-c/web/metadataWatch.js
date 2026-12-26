@@ -48,6 +48,7 @@ window.reloadText = (t, text) => {
 
 window.reloadModule = (t, doc) => {
   usageSearch.changed(t.path);
+  moduleSearch.changed(t.path);
   t.revision = doc.revision;
   t.support = doc.support;
   t.moduleEvents = doc.moduleEvents;
@@ -287,6 +288,7 @@ window.watchMetadata = () => {
     if (changes.cacheRunning || changes.platformRunning) projects.processStarted();
     await projects.updateBaseStatus(changes.baseStatus);
     const changed = new Set(changes.paths);
+    moduleSearch.sync(changes);
     const reset = (project) => changes.reset || changes.roots.includes(project.workspaceId);
     const retry = tabs.some(t => t.pendingMetadata && !editing(t));
     if (!manual && !changes.polling && !changes.reset && !changes.roots.length && !changed.size && !retry) {

@@ -11,6 +11,7 @@ window.panelList = [
   {id: "wsBasesPanel", title: "Информационные базы", icon: "server", group: "Разработка"},
   {id: "journal", title: "Журнал событий", icon: "logs", group: "Разработка", button: "toggleJournal"},
   {id: "usages", title: "Использования", icon: "search", group: "Разработка"},
+  {id: "searchPanel", title: "Поиск", icon: "search", group: "Разработка"},
   {id: "dbgPoints", title: "Точки останова", icon: "circle-dot", group: "Отладка", quick: true},
   {id: "dbgTargets", title: "Предметы отладки", icon: "monitor-dot", group: "Отладка"},
   {id: "dbgStack", title: "Стек вызовов", icon: "layers", group: "Отладка"},

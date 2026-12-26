@@ -32,8 +32,8 @@ window.ideSettings = (() => {
     ["treeFolderChoiceForm", "Открыть основную форму для выбора группы", ""],
   ];
   const inTree = id => id.startsWith("tree");
-  const folding = id => ["fold", "unfold", "foldAll", "unfoldAll"].includes(id);
-  const editorOnly = id => id === "point" || id === "watch" || id === "definition" || folding(id);
+  const editorAction = id => ["fold", "unfold", "foldAll", "unfoldAll", "formatBlock", "togglePipe"].includes(id);
+  const editorOnly = id => id === "point" || id === "watch" || id === "definition" || editorAction(id);
   const overlaps = (id, other) => !(inTree(id) && editorOnly(other) || inTree(other) && editorOnly(id));
   // Minus and plus are stored as KeyboardEvent.code: the main row and the numeric pad are different keys.
   const signs = { Minus: ["-", "-"], Equal: ["+", "="], NumpadSubtract: ["Num -", "numsub"], NumpadAdd: ["Num +", "numadd"] };
@@ -59,6 +59,8 @@ window.ideSettings = (() => {
     ["unfold", "Развернуть блок под курсором", ""],
     ["foldAll", "Свернуть всё в модуле", "Ctrl+NumpadSubtract"],
     ["unfoldAll", "Развернуть всё в модуле", "Ctrl+NumpadAdd"],
+    ["formatBlock", "Форматировать", "Alt+Shift+F"],
+    ["togglePipe", "Добавить/убрать перенос строки", ""],
     ["dbgMeasure", "Начать или завершить замер", ""],
     ["dbgDisconnect", "Отключить отладчик", ""],
     ["dbgTerminate", "Завершить отладку", ""],
@@ -66,6 +68,9 @@ window.ideSettings = (() => {
     ["save", "Сохранить текущую вкладку", "Ctrl+S", "save"],
     ["panelToggle", "Свойства или структура модуля", "F4", "panelToggle"],
     ["toggleProblems", "Проблемы BSL", "Ctrl+Shift+M", "toggleProblems"],
+    ["searchModules", "Найти в модулях", "Ctrl+Shift+F"],
+    ["searchNext", "Следующее совпадение в модулях", "F8", "searchNext"],
+    ["searchPrevious", "Предыдущее совпадение в модулях", "Shift+F8", "searchPrevious"],
     ["locate", "Показать в дереве", "Ctrl+T", "locate"],
     ["codeBack", "Вернуться к предыдущему месту в коде", mac ? "Ctrl+Minus" : "Alt+ArrowLeft"],
     ["codeForward", "Перейти к следующему месту в коде", mac ? "Ctrl+Shift+Minus" : "Alt+ArrowRight"],
@@ -141,8 +146,8 @@ window.ideSettings = (() => {
     const key = keyName(e, navigator);
     if (!key) return;
     const command = commands.find(([id]) => bindings[id] === key && (inTree(id) ? navigator : !editorOnly(id) || !navigator)) ||
-      commands.find(([id]) => ["save", "locate", "toggleProblems"].includes(id) &&
-        bindings[id] === defaults[id] && key === defaults[id].replace("Ctrl+", "Meta+")) ||
+      commands.find(([id]) => ["save", "locate", "toggleProblems", "searchModules"].includes(id) &&
+        bindings[id] === defaults[id] && key.replace("Shift+Meta+", "Meta+Shift+") === defaults[id].replace("Ctrl+", "Meta+")) ||
       // A browser on Windows and Linux keeps Ctrl+T for its tabs, so the previous default still works.
       commands.find(([id]) => id === "locate" && bindings[id] === defaults[id] && key === "Ctrl+Alt+T");
     const module = active?.mode === "bsl" && editor?.hasTextFocus();
@@ -158,7 +163,10 @@ window.ideSettings = (() => {
     // Keep Monaco's built-in navigation and choice of definitions on the default key.
     if (id === "definition" && key === defaults.definition) return;
     if ((id === "definition" || id === "findUsages" && !navigator) && !module) return;
-    if (editorOnly(id) && id !== "definition" && !(folding(id) ? editor?.hasTextFocus() : debugTools.editorFocused())) return;
+    if (editorOnly(id) && id !== "definition" && !(editorAction(id) ? editor?.hasTextFocus() : debugTools.editorFocused())) return;
+    // Leave Monaco's diagnostics keys alone outside the search results.
+    if (["searchNext", "searchPrevious"].includes(id) &&
+        ($(id).disabled || !panelDock.isActive($("searchPanel")))) return;
     altUsed = e.altKey;
     if (inTree(id) || navigator && id === "findUsages") {
       if (!e.repeat) window.runTreeCommand(id);
@@ -179,12 +187,13 @@ window.ideSettings = (() => {
     else if (id === "findUsages") usageSearch.start();
     else if (id === "update") projects.updateDefault();
     else if (id === "codeBack" || id === "codeForward") codeHistory.go(id === "codeBack" ? -1 : 1);
+    else if (id === "searchModules") moduleSearch.open();
     else if (id === "searchTree") {
       $("navigator").hidden = false;
       panelDock.refresh?.("navigator");
       $("filter").focus();
       $("filter").select();
-    } else if (folding(id)) {
+    } else if (editorAction(id)) {
       if (editor?.getModel()) editor.getAction((id.endsWith("All") ? "editor." : "one-c.") + id).run();
     }
     else if (id === "point" || id === "watch") debugTools.editorCommand(id);

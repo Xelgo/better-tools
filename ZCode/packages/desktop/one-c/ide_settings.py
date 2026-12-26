@@ -84,7 +84,8 @@ def validate(data):
             raise ValueError("Проверьте команду и сочетание клавиш")
         if key:
             tree = command.startswith("tree")
-            editor = command in ("point", "watch", "definition", "fold", "unfold", "foldAll", "unfoldAll")
+            editor = command in ("point", "watch", "definition", "fold", "unfold", "foldAll", "unfoldAll",
+                                 "formatBlock", "togglePipe")
             scope = "tree" if tree else "editor" if editor else "global"
             scopes = assigned.setdefault(key, set())
             named = key.split("+")[-1] in ("Insert", "Delete", "Enter", "ArrowUp", "ArrowDown")
