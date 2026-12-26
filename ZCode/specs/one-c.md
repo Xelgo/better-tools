@@ -761,7 +761,15 @@ For borrowed objects, resolve exported manager and common module methods first i
 
 Verify F12 and Ctrl+click from an unsaved form module with an omitted manager module, a partially extended common module, and a local export shadowing an inherited one.
 
-In the desktop editor, Ctrl over a resolved procedure or function call underlines its name and shows a hand pointer. Releasing Ctrl removes the link. Ctrl+click and F12 go to the declaration, including from another definition. Resolve local names and explicit self references in the current draft. For common modules and metadata managers, resolve exported methods in the named module using the same metadata as completion. Never fall back to an unrelated local method for an unknown receiver. Ignore strings and comments.
+In the desktop editor, Ctrl over a resolved procedure or function call underlines its name and shows a hand pointer. Releasing Ctrl removes the link. Ctrl+click and F12 go to the declaration, including from another definition. Resolve local names and explicit self references in the current draft. For common modules and metadata managers, resolve exported methods in the named module using the same metadata as completion. Never fall back to an unrelated local method for an unknown receiver. Ignore strings and comments for method calls.
+
+F12 and Ctrl+click (Cmd+click on macOS) on metadata names open the object card and reveal the node in the navigator. Resolve manager collections, common modules, query tables and quoted types. Select a trailing attribute or enum value in the card. Respect local variables, parameters and the module's project context.
+
+Shift+F12 and "Найти использования" in the editor and navigator use /api/usages. Methods, objects, attributes, tabular sections and forms share the same cancellable scan of saved files in the selected configuration and linked projects. Include local calls and XML handlers of external modules. The panel and MCP find_usages share group totals and reasons for possible uses, including names in dynamic code, short form names, fields in composition settings and handlers assigned by other modules. Group repeated uncertain calls and field names by file and reason, count mentions and collapse "Возможно" after the certain results. Exclude references to a different owner. A query field with an unresolved source is a possible use.
+
+Show progress and pages of 1000 matches. Distinguish platform events and missing declarations from empty results. Keep the next page available after cancellation or failure. Scan the descriptor of an external project even without a module folder. Report unread projects and files and explain the limits of an empty search (drafts, protected modules without text, Form.bin and assembled names). Mark results stale after source changes or checkout. Click or Enter opens the source without closing the list. Repeat starts a fresh search. Both function keys are configurable.
+
+Keep separate results and selections for "Поиск" and "Использования". Within each usage group, show the same project, object and file hierarchy as in module search. Up and Down move focus. F8 and Shift+F8 follow matches in the active panel, skipping "Показать ещё". Select the original match only if the text at its saved position still agrees. Both panels warn about drafts and stale results within their own scope.
 
     hover → Monaco definition provider → current draft or local reader → link only
     click / F12 → same provider → activate existing or new tab → reveal declaration
@@ -2009,7 +2017,7 @@ Ctrl+Shift+F открывает панель "Поиск". В IDE /api/search п
 о черновиках отдельно. После изменения модуля на диске, массового изменения,
 сброса наблюдения или смены ветки Git отмечать результаты как устаревшие.
 Повторять поиск только по команде, в том числе из истории запросов.
-Для MCP сохранять ответ по строкам одного проекта.
+Для MCP сохранять ответ по строкам одного проекта. В `search_in_code` включать модули на поддержке и отмечать совпадения в закрытых для правки модулях полем `readOnly: true`. Сначала показывать совпадения в доступных для правки модулях. В `find_usages` возвращать название проекта и путь внутри него. Модули на поддержке доступны для чтения, просмотра структуры и проверки через MCP. При отказе в записи указывать причину.
 
 Ctrl+Shift+H раскрывает замену в панели "Поиск". Сочетание настраивается.
 Поиск с заменой учитывает черновики существующих модулей. Для нового модуля

@@ -693,7 +693,8 @@ class Handler(BaseHTTPRequestHandler):
         if path=='/api/metadata':
             return creation.catalog(dump)
         if path=='/api/modules':
-            return sorted(project_files(dump, include_form_slots=True, skip=self.server.workspace.nested(dump)))
+            return sorted(project_files(dump, include_form_slots=True, include_locked=True,
+                                        skip=self.server.workspace.nested(dump)))
         if path=='/api/subscription-modules':
             return subscriptions.modules(dump, rel)
         if path=='/api/job-modules':

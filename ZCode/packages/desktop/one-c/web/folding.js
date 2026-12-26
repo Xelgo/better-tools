@@ -191,11 +191,17 @@ window.codeFolding = (() => {
         items.forEach(([id, title, , group], order) =>
           MenuRegistry.appendMenuItem(submenu, { command: { id, title }, group, order }));
         const settings = new Map(items.map(([id, , setting]) => [id, setting]));
+        settings.set(editor.getAction("one-c.usages").id, "findUsages");
+        settings.set("editor.action.revealDefinition", "definition");
         for (const id of ["formatBlock", "togglePipe"]) settings.set(editor.getAction("one-c." + id).id, id);
         const monacoKey = contextMenu._keybindingFor.bind(contextMenu);
         // The keys of the IDE settings are handled by the page, the menu of Monaco does not know them.
         contextMenu._keybindingFor = action => {
           if (!settings.has(action.id)) return monacoKey(action);
+          if (["findUsages", "definition"].includes(settings.get(action.id))) {
+            const hint = ideSettings.hint(settings.get(action.id));
+            return hint && { getLabel: () => hint };
+          }
           // The Russian texts of Monaco write the modifiers in capitals, the IDE does not.
           const label = ideSettings.hint(settings.get(action.id)) ||
             monacoKey(action)?.getLabel().replace(/CTRL|SHIFT|ALT/g, name => name[0] + name.slice(1).toLowerCase());

@@ -252,6 +252,7 @@ function treeMenu(n) {
     for (const c of n.children || [])
       if (c.kind === "bsl" || c === layout) action(c.label, c, () => choose(c));
   }
+  if (usageSearch.target(n)) action("Найти использования", "search", () => usageSearch.start(n), "findUsages");
   const extra = [];
   if (n.path?.endsWith(".xml") && (n.kind !== "xml" || n.parent?.kind === "ScheduledJob") && n.exists !== false)
     extra.push(command("Исходный XML", {kind:"xml"}, () => show(n, "xml")));

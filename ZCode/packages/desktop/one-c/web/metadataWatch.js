@@ -47,6 +47,7 @@ window.reloadText = (t, text) => {
 };
 
 window.reloadModule = (t, doc) => {
+  usageSearch.changed(t.path);
   moduleSearch.changed(t.path);
   t.revision = doc.revision;
   t.support = doc.support;
@@ -281,6 +282,7 @@ window.watchMetadata = () => {
     if (!response.ok) throw Error(changes.error);
     void gitTree.refresh(changes, manual);
     gitBlame.sync(changes.git);
+    usageSearch.sync(changes);
     gitHistory.follow(changes.history);
     debugTools.syncPoints(changes.points);
     if (changes.cacheRunning || changes.platformRunning) projects.processStarted();

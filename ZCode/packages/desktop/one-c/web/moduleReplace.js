@@ -93,7 +93,8 @@ window.createModuleReplace = moduleGroup => {
     const missed = new Set(tabs.filter(t => t.dirty && !drafts.has(t.path)).map(t => t.path));
     for (const row of rows) {
       const { hit, button } = row;
-      if (hit.reason) blocked(button.parentElement, hit.reason);
+      if (hit.readOnly) blocked(button.parentElement, "Изменения запрещены правилами поддержки");
+      else if (hit.reason) blocked(button.parentElement, hit.reason);
       else if (missed.has(hit.modulePath)) blocked(button.parentElement, "Есть черновик. Повторите поиск с заменой");
       else register(row);
     }
