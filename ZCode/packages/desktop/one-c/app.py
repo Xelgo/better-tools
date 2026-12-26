@@ -775,7 +775,9 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply(result)
                 return
             if self.path == '/api/git':
-                if body.get("op") == "blame":
+                # Amend takes the writer itself after it has checked the remote branches.
+                if body.get("op") in ("blame", "historyOptions") or (
+                        body.get("op") == "historyAction" and body.get("action") == "amend"):
                     try:
                         self.reply(git_workspace.execute(workspace, body, gone=self.gone))
                     except git_workspace.Cancelled:

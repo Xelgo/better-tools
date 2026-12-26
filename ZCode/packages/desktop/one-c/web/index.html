@@ -198,6 +198,11 @@
               <button id="gitCompare">Сравнить</button>
               <button id="gitRestore">Заменить…</button>
             </div>
+            <div id="gitPending" class="gitRow" hidden>
+              <span id="gitPendingText"></span>
+              <button id="gitContinue">Продолжить</button>
+              <button id="gitAbort">Прервать</button>
+            </div>
             <div id="gitConflict" class="gitRow" hidden>
               Конфликт
               <button id="gitOurs">Взять нашу версию</button>
@@ -1341,6 +1346,7 @@
     <script src="gitPush.js"></script>
     <script src="gitGraph.js"></script>
     <script src="gitHistory.js"></script>
+    <script src="gitOps.js"></script>
     <script src="git.js"></script>
     <script src="gitConnect.js"></script>
     <script src="debugInspector.js"></script>
