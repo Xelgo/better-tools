@@ -193,7 +193,7 @@ def describe_changes(raw, source, nodes):
         if not source:
             info["reason"] = "Исходная форма недоступна или изменился её идентификатор"
         elif empty_snapshot(base):
-            info["available"] = True
+            info.update(available=True, minimal=True)
         else:
             fresh = _snapshot(source, base)
             info.update(available=True, outdated=_signature(base) != _signature(fresh))
@@ -280,6 +280,10 @@ def _merge(old, local, fresh):
                 elif merged[k].hasAttribute(attr):
                     merged[k].removeAttribute(attr)
         for tag in old.props[k].keys() | local.props[k].keys() | fresh.props[k].keys():
+            if k == ROOT and tag == "Title" and tag in local.props[k] and empty_snapshot(a):
+                # A module-only snapshot has no source title to compare with a local one.
+                props[k][tag] = local.props[k][tag]
+                continue
             values = _pick(old.props[k].get(tag), local.props[k].get(tag), fresh.props[k].get(tag),
                            label + " · " + tag, _values)
             if values:

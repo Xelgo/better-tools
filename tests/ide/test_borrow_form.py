@@ -63,6 +63,23 @@ class BorrowForm(McpArea):
         self.assertTrue(result.get("created"), result)
         return xml(self.ext / BODY)
 
+    def test_tool_enums(self):
+        names = self.call(("get_server_status", {}))[0]["tools"]
+        self.assertIn("borrow_metadata", names)
+        guides = self.call(*[("get_tool_guide", dict(toolName=name)) for name in names])
+
+        def check(value):
+            if isinstance(value, dict):
+                self.assertNotIn("", value.get("enum", []), name)
+                for child in value.values():
+                    check(child)
+            elif isinstance(value, list):
+                for child in value:
+                    check(child)
+
+        for name, guide in zip(names, guides, strict=True):
+            check(guide["schema"])
+
     def test_minimal_module(self):
         picture = BODY[:-4] + "/Items/Проба/Picture.png"
         button = '<Button name="Проба" id="3">'
@@ -106,6 +123,41 @@ class BorrowForm(McpArea):
             page.wait_for_function("active?.mode === 'form' && active.ready")
             self.assertFalse(page.evaluate("active.doc.extensionForm.outdated"))
             self.assertIsNone(xml(self.ext / BODY).find("BaseForm/ChildItems"))
+            self.assertIn("Заимствован только модуль", page.inner_text("#extensionFormStatus"))
+            module = (self.ext / MODULE).read_bytes()
+            page.get_by_role("button", name="Добавить разметку").click()
+            page.wait_for_function("active?.doc?.extensionForm && !active.doc.extensionForm.minimal")
+            self.assertIn("Основа актуальна", page.inner_text("#extensionFormStatus"))
+            self.assertIn("Таблица", page.inner_text("#outline"))
+            self.assertEqual(xml(self.ext / BODY).findtext("BaseForm/ChildItems/Table/DataPath"), "Список")
+            self.assertEqual((self.ext / MODULE).read_bytes(), module)
+
+    def test_minimal_local_title(self):
+        def titled(raw, title):
+            value = f"<Title><v8:item><v8:lang>ru</v8:lang><v8:content>{title}</v8:content></v8:item></Title>"
+            return raw.replace("<AutoCommandBar", value + "<AutoCommandBar", 1)
+
+        write(self.src, BODY, titled(listing(["Create"]), "Основа"))
+        self.add(modulePath=MODULE, mainAttribute="")
+        write(self.ext, BODY, titled(self.text(self.ext, BODY), "Свой"))
+        form = self.add(fqn=FQN)
+        self.assertEqual(form.findtext("Title/item/content"), "Свой")
+        self.assertEqual(form.findtext("BaseForm/Title/item/content"), "Основа")
+
+    def test_refresh_old_form(self):
+        self.add(fqn=FQN, mainAttribute="")
+        old = self.text(self.ext, BODY).replace("<AutoCommandBar",
+              "<CommandSet><ExcludedCommand>Create</ExcludedCommand></CommandSet><AutoCommandBar")
+        write(self.ext, BODY, old)
+        for args in (dict(modulePath=MODULE), dict(fqn=FQN, mainAttribute="")):
+            reply = self.ask("borrow_metadata", **args)
+            self.assertIn("refresh_form", reply.get("hint", ""))
+            self.assertEqual(self.text(self.ext, BODY), old)
+        state = self.ask("get_form_layout_snapshot", formPath=FQN)
+        self.assertTrue(state["extensionForm"]["outdated"])
+        result = self.ask("refresh_form", formPath=FQN, revision=state["revision"], stamp=state["stamp"])
+        self.assertTrue(result.get("updated"), result)
+        self.assertNotIn("ExcludedCommand", self.text(self.ext, BODY))
 
     def test_minimal_upgrade_keeps_edits(self):
         self.add(modulePath=MODULE)
@@ -198,6 +250,30 @@ class BorrowForm(McpArea):
             self.assertIsNone(visibility.find("Value"))
         self.assertFalse((self.ext / "Roles").exists())
 
+    def test_attribute_and_column_roles(self):
+        def setting(key, common, override):
+            return (f'<{key}><xr:Common>{common}</xr:Common>'
+                    f'<xr:Value name="Role.Колорист">{override}</xr:Value></{key}>')
+
+        rights = setting("View", "false", "true") + setting("Edit", "true", "false")
+        table = ('<Attribute name="Пробники" id="2"><Type><v8:Type>v8:ValueTable</v8:Type></Type>'
+                 + setting("View", "true", "false") + setting("Edit", "false", "true")
+                 + '<Columns><Column name="Тон" id="1">' + BOOLEAN + rights + '</Column></Columns></Attribute>')
+        source = listing([]).replace("<MainAttribute>", rights + "<MainAttribute>")
+        source = source.replace("</Attributes>", table + "</Attributes>").replace(
+            "</Button>", '</Button><Table name="Пробы" id="4"><DataPath>Пробники</DataPath></Table>')
+        write(self.src, BODY, source.replace("</Command>", setting("Use", "false", "true") + "</Command>"))
+        form = self.add(fqn=FQN)
+        self.assertNotIn("Role.", self.text(self.ext, BODY))
+        for part in (form, form.find("BaseForm")):
+            self.assertIsNone(part.find("Commands"))
+            main, rows = part.findall("Attributes/Attribute")
+            for node in (main, rows.find("Columns/Column")):
+                self.assertEqual(node.findtext("View/Common"), "false")
+                self.assertIsNone(node.find("Edit"))
+            self.assertEqual(rows.findtext("Edit/Common"), "false")
+            self.assertIsNone(rows.find("View"))
+
     def test_options_and_storage(self):
         before = files(self.src)
         form = self.add(fqn=FQN)
@@ -220,7 +296,9 @@ class BorrowForm(McpArea):
     def test_add_list_later(self):
         commands = ["Close", "Create", "CustomizeForm", "Help", "Refresh"]
         write(self.src, BODY, listing(commands))
-        form = self.add(fqn=FQN, mainAttribute="")
+        self.assertIn("refused", self.ask("borrow_metadata", fqn=FQN, mainAttribute="Unknown"))
+        self.assertIn("error", self.ask("borrow_metadata", modulePath=MODULE, mainAttribute="Layout"))
+        form = self.add(fqn=FQN, mainAttribute="Layout")
         for part in (form, form.find("BaseForm")):
             self.assertEqual([c.text for c in part.find("CommandSet")], ["Close", "CustomizeForm", "Help"])
         write(self.ext, MODULE, "// Правка")

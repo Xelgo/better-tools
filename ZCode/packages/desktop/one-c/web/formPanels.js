@@ -120,10 +120,20 @@ function updateFormActions(t) {
   toggle.setAttribute("aria-pressed", String(!!t.changedFormOnly));
   const state = t.doc.extensionForm;
   const unavailable = state?.reason || "Нет связи с основной конфигурацией";
-  const message = !state?.available ? unavailable : state.outdated ? "Основная форма изменилась" : "Основа актуальна";
+  const message = !state?.available ? unavailable : state.minimal ? "Заимствован только модуль" :
+    state.outdated ? "Основная форма изменилась" : "Основа актуальна";
   const removed = (state?.removed || []).map(item => item.name).filter(Boolean);
   badge.textContent = message + (removed.length ? " · Удалено объектов " + removed.length : "");
   badge.title = [message, ...removed].join("\n");
+  reload.hidden = !!state.minimal;
+  if (state.minimal) {
+    const add = document.createElement("button");
+    add.textContent = "Добавить разметку";
+    add.title = t.dirty ? "Сначала сохраните изменения формы" : "Заимствовать элементы формы и используемые поля";
+    add.disabled = !t.support || t.dirty || t.saving || !!t.previewing;
+    add.onclick = () => projects.borrowFormAttribute(t, "", "Form").catch(err => status(err.message, true));
+    badge.append(add);
+  }
   badge.classList.toggle("outdated", !state?.available || state.outdated);
   reload.disabled = !state?.available || !state.outdated || !t.support || t.dirty || t.saving || !!t.previewing || !!t.refreshingForm;
   reload.title = !state?.available ? unavailable : t.dirty ? "Сначала сохраните изменения формы" :
