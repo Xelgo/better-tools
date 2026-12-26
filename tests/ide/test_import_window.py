@@ -580,27 +580,32 @@ class ImportWindow(unittest.TestCase):
 
     def test_late_command_status(self):
         page = self.page
+        # The launch and all polls must see the same history, including background polls.
+        job = dict(state="idle", message="")
+        page.route("**/api/progress*", lambda route: route.fulfill(json=job))
         row = self.open_bases()
-        job = dict(chainId="launch", state="done", message="Команда запуска передана платформе")
+        message = "Команда запуска передана платформе"
 
         def reply(route):
             page.evaluate('status("Проект подключён")')
-            if job["chainId"] == "poll":
-                page.evaluate("value => projects.progress(value)", job)
-            route.fulfill(json=dict(job, message=job["message"] + "\n" + job["chainId"]))
+            job.update(chainId=chain, state="done", message=message + "\n" + chain)
+            if chain == "poll":
+                page.evaluate("value => projects.progress(value)", dict(job, message=message))
+            route.fulfill(json=job)
 
         page.route("**/api/workspace", reply)
         for chain in ("launch", "poll"):
-            job["chainId"] = chain
             row.click(button="right")
             self.item("Запустить Конфигуратор").click()
-            expect(page.locator("#wsProgress")).to_have_attribute("title", job["message"] + "\n" + chain)
+            expect(page.locator("#wsProgress")).to_have_attribute("title", message + "\n" + chain)
             self.assertEqual(page.text_content("#status"), "Проект подключён")
-            page.evaluate("value => projects.progress(value)", job)
+            page.evaluate("async () => projects.progress(await api('progress'))")
             self.assertEqual(page.text_content("#status"), "Проект подключён")
-        page.evaluate("value => projects.progress(value)", dict(job, chainId="next"))
-        self.assertEqual(page.text_content("#status"), job["message"])
-        page.evaluate("value => projects.progress(value)", dict(job, chainId="next", state="error"))
+        job.update(chainId="next")
+        page.evaluate("value => projects.progress(value)", job)
+        self.assertEqual(page.text_content("#status"), message)
+        job.update(state="error")
+        page.evaluate("value => projects.progress(value)", job)
         self.assertTrue(page.locator("#status").evaluate("el => el.classList.contains('error')"))
 
     def test_export_window(self):
