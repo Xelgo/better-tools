@@ -1164,9 +1164,13 @@ class Handler(BaseHTTPRequestHandler):
                                     payload['build'] = build
                     else:
                         payload=save(dump,body,self.path=='/api/preview')
-                    if (self.path == '/api/save' and 'X-Better-Tools-Workspace' in self.headers
-                            and body["path"].lower().endswith(".bsl") and payload["revision"] != body["revision"]):
-                        self.server.modules.changed(scope + body["path"], payload["revision"])
+                    if self.path == '/api/save' and 'X-Better-Tools-Workspace' in self.headers:
+                        if address.lower().endswith(".bsl") and payload["revision"] != body["revision"]:
+                            self.server.modules.changed(address, payload["revision"])
+                        elif "bindCommand" in body:
+                            current = payload["bindingInfo"]["moduleRevision"]
+                            if current != body["bindCommand"]["moduleRevision"]:
+                                self.server.modules.changed(address[:-4] + "/Module.bsl", current)
                     qualify(payload,scope)
                 workspace.events.completed(self.path, body, payload)
             self.reply(payload)

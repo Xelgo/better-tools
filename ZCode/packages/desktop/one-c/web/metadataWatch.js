@@ -84,7 +84,7 @@ window.reloadModule = (t, doc, agent = false) => {
     debugTools.saved(t, doc.text, t.saved);
     if (draft) t.mcpNotice = merged
       ? "MCP обновил модуль. Ваши правки остались во вкладке."
-      : "MCP обновил модуль. Ctrl+Z вернёт ваш черновик.";
+      : "MCP обновил модуль. " + ideSettings.commandKey("Ctrl+Z") + " вернёт ваш черновик.";
   }
   mark(t);
   if (active === t) {
@@ -136,10 +136,11 @@ window.watchMetadata = () => {
       await t.loading;
       await t.saving;
       if (!current() || !t.ready || t.revision === revision) return;
+      const previous = t.revision;
       const doc = await api("document", path);
       await t.saving;
       // A newer write (including a non-MCP save) must never inherit the agent's priority.
-      if (current() && doc.revision === revision && t.revision !== revision) window.reloadModule(t, doc, true);
+      if (current() && doc.revision === revision && t.revision === previous) window.reloadModule(t, doc, true);
     } catch (error) {
       if (current()) status(error.message, true);
     }

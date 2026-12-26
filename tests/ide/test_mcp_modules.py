@@ -76,7 +76,7 @@ class McpArea(unittest.TestCase):
         with sync_playwright() as pw:
             browser = pw.chromium.launch()
             try:
-                page = browser.new_page(viewport={"width": 1500, "height": 900})
+                page = browser.new_context(viewport={"width": 1500, "height": 900}).new_page()
                 page.set_default_timeout(20000)
                 page.goto(self.origin)
                 # With several projects no document opens by itself.
@@ -94,7 +94,7 @@ class McpModules(McpArea):
     def setUp(self):
         super().setUp()
         self.main = self.folder / "Учёт"
-        check_forms.project(self.main, extra="<CommonModule>Общий</CommonModule>")
+        self.data = check_forms.project(self.main, extra="<CommonModule>Общий</CommonModule>")
         write(self.main, "CommonModules/Общий.xml", descriptor("CommonModule", "Общий"))
         write(self.main, COMMON, method("Основной"))
         self.attach("configuration", self.main)
@@ -381,6 +381,10 @@ class McpModules(McpArea):
             self.assertEqual(result["tabs"][0]["state"], "edited")
             self.assertEqual(result["diagnostics"], checks[0]["diagnostics"])
             self.assertTrue(page.evaluate(marker, "ВНИМАНИЕ"))
+            page.evaluate("() => { bslContext.rpc = async () => ({}); }")
+            result = self.ask("check_module", modulePath=COMMON)
+            self.assertEqual(result["tabs"][0]["state"], "unknown")
+            self.assertEqual(result["state"], "checked")
 
     def hold_read(self, page):
         page.evaluate("""() => {
@@ -403,7 +407,8 @@ class McpModules(McpArea):
             page.wait_for_function("active.dirty")
             page.evaluate("setAutosave(600)")
             self.ask("write_module_source", modulePath=COMMON, revision=self.revision(), source=method("Агент"))
-            expect(page.locator("#status")).to_contain_text("Ctrl+Z", timeout=8000)
+            key = "⌘Z" if sys.platform == "darwin" else "Ctrl+Z"
+            expect(page.locator("#status")).to_contain_text(key, timeout=8000)
             self.assertEqual(page.evaluate("active.model.getValue(1)"), method("Агент"))
             page.evaluate("autosave()")
             self.assertFalse(page.evaluate("active.dirty"))
@@ -439,6 +444,20 @@ class McpModules(McpArea):
             self.assertEqual([t["state"] for t in result["tabs"]], ["current", "edited"])
             first.evaluate("autosave()")
             self.assertEqual(self.text(self.extension), source + second.replace("1", "2"))
+
+    def test_generated_form_handler(self):
+        form = f"Document.{self.data['doc']}.Form.{self.data['form']}"
+        path = self.data["path"] + "/Ext/Form/Module.bsl"
+        state = self.ask("get_form_layout_snapshot", "Учёт", formPath=form)
+        with self.page() as page:
+            self.open_module(page, path)
+            page.evaluate("editor.setValue('// Черновик')")
+            result = self.ask("bind_form_command", "Учёт", formPath=form, revision=state["revision"],
+                              moduleRevision=state["moduleRevision"], command="Проверка", handler="Проверка",
+                              createHandler=True)
+            self.assertNotIn("error", result)
+            page.wait_for_function("active.model.getValue().includes('Процедура Проверка(')")
+            self.assertEqual(page.evaluate("active.model.getValue(1)"), self.text(self.main, path))
 
     def test_open_during_write(self):
         path = f"@{self.ws.state['projects'][-1]['id']}/{COMMON}"

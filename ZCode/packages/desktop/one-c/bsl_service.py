@@ -694,8 +694,10 @@ class LanguageServer:
         # The last report may be older than changes in other modules.
         self._sync(uri, text, force=True)
         try:
-            return dict(self._diagnose(uri, rel, text), revision=sha256(raw).hexdigest(),
-                        textHash=sha256(lines(text).encode()).hexdigest(), platform=self.platform)
+            result = dict(self._diagnose(uri, rel, text), revision=sha256(raw).hexdigest(), platform=self.platform)
+            if saved:
+                result["textHash"] = sha256(lines(text).encode()).hexdigest()
+            return result
         finally:
             if not version:
                 self._close_document(uri)
