@@ -373,11 +373,19 @@ class GitPanel(Tree):
             }""")
             expect(fields).to_contain_text("Настройки проекта")
             page.click("#wsApply")
-            page.get_by_role("button", name="Вернуть прежние файлы").click()
+            expect(fields).to_contain_text('операция "Проверка"')
+
+            def checked(response):
+                return (response.url.endswith("/api/workspace") and response.request.method == "POST"
+                        and response.request.post_data_json.get("op") == "unfinishedWrites")
+
+            # The dialog checks for the next operation. Let that answer arrive before navigating away.
+            with page.expect_response(checked) as after:
+                page.get_by_role("button", name="Вернуть прежние файлы").click()
+            self.assertEqual(after.value.json()["writes"], [])
             expect(page.locator("#wsDialog")).to_be_hidden()
             self.assertEqual(file.read_bytes(), old)
-            with page.expect_response(lambda response: response.url.endswith("/api/workspace") and response.request.method == "POST"
-                                      and response.request.post_data_json.get("op") == "unfinishedWrites") as answer:
+            with page.expect_response(checked) as answer:
                 page.reload()
             self.assertEqual(answer.value.json()["writes"], [])
             expect(page.locator("#wsDialog")).to_be_hidden()

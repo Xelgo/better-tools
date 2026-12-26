@@ -185,7 +185,7 @@ def prepare(roots, paths, writes, folder, step, about):
             info = base.stat()
             local = not scratch or info.st_dev != device
             parents[parent] = (stamp(info)[:2] if base == parent else None, parent if local else scratch, info.st_dev, base)
-        if os.name != "nt" and old is None:
+        if os.name != "nt" and (old is None or new is None):
             _, temp, dev, base = parents[parent]
             volumes[dev] = base if temp == parent else temp
         before = inspect(path, True)
@@ -221,7 +221,7 @@ def stage_name(token, index):
 
 
 def commit(writes, token, activity=None, update_identities=None, identities=None, source=None,
-           *, title="", parent=None, modes=None, guard=None, remove=(), held=False):
+           *, title="", parent=None, modes=None, guard=None, remove=(), held=False, scope=None):
     """One manifest and one append-only progress file, including for a configuration with extensions."""
     roots, paths = split(writes, source)
     if not roots:
@@ -266,16 +266,17 @@ def commit(writes, token, activity=None, update_identities=None, identities=None
         mode = (modes or {}).get(path, [0, 0, None, before[3]] if before else None)
         put(path, old, new, original=before, mode=mode, verify=verify,
             stage=temp / stage_name(token, index), record=record)
-        completed.append((path, old, new, before))
+        after = stamp(path.stat()) if new is not None else None
+        completed.append((path, old, new, before, after))
         if guard:
             guard[1](path)
-        append(["done", index, stamp(path.stat()) if new is not None else None])
+        append(["done", index, after])
 
     with ExitStack() as locks:
         if not held:
             locks.enter_context(locked(roots))
         parents, files = prepare(roots, paths, writes, folder, step,
-                                  dict(title=title, parent=parent, registry=bool(identities)))
+                                  dict(title=title, parent=parent, registry=bool(identities), scope=scope))
         completed, created = [], []
         registered = False
         try:
@@ -291,9 +292,10 @@ def commit(writes, token, activity=None, update_identities=None, identities=None
             if registered:
                 raise ValueError(f"{error}. Проверьте реестр и файлы. Прежние версии: {folder}") from error
             changed, failed = [], []
-            for path, old, new, before in reversed(completed):
+            for path, old, new, before, after in reversed(completed):
                 try:
-                    put(path, new, old, mode=before)
+                    checked(path)
+                    put(path, new, old, mode=before, original=after)
                 except Changed:
                     changed.append(path.name)
                 except (OSError, ValueError):
@@ -327,7 +329,7 @@ def valid_hash(value):
 
 def manifest(workspace, project, folder, name):
     """Resolve only registered projects, never an address supplied by a journal."""
-    from git_restore import RESERVED
+    from git_restore import RESERVED, unit
     from metadata_merge import accepted
     path = checked(folder / name)
     if inspect(path) is None:
@@ -356,7 +358,17 @@ def manifest(workspace, project, folder, name):
                 and all(valid_hash(value) for value in guards.values()))
         require(len({os.path.normcase(rel) for rel in group}) == len(group))
     parent = data["parent"]
-    require(parent is None or len(roots) == 1 and (parent == "" or parent in names[0]))
+    if parent is not None:
+        file, members = data["scope"]
+        require(isinstance(file, str) and accepted(file) and isinstance(members, dict) and len(roots) == 1)
+        descriptor, directory, _, _ = unit(file)
+        require(file == descriptor and (parent == "" or parent in names[0] and directory
+                and parent == (CONFIG if file.count("/") == 1 else file.rsplit("/", 2)[0] + ".xml")))
+        require(all(rel in (file, parent) or directory and rel.startswith(directory) for rel in names[0]))
+        require(all(accepted(rel) and (rel == file or directory and rel.startswith(directory))
+                    and valid_hash(value) for rel, value in members.items()))
+    else:
+        require(data["scope"] is None)
     return data, roots
 
 
@@ -408,20 +420,29 @@ def clean_stage(pending):
 
 def reversal(workspace, data, roots, folder, done, *, preview=False, undo=False):
     """Preflight the entire group. At startup only descriptions have to stay in memory."""
-    from git_restore import check, described, read
+    from git_restore import SIZE, boundary, check, described, present_files, read, unit
     from projects import prefix
     groups = [{} for _ in roots]
     writes, modes = {}, {}
+    # Bound both the list offered at startup and the actual undo. A Git plan can have
+    # one object and its parent descriptor on each side.
+    remaining = 4 * SIZE
     require(not data["registry"])
     for i, (number, rel, old, new, before) in enumerate(data["files"]):
         root = roots[number]
         target = root / rel
         require(rel != RULES)
+        boundary(root, target)
         now = fingerprint(target)
         if now == old and not undo:
             continue
         if i not in done or now != new or inspect(target, True) != done[i]:
             raise Changed(UNSAFE + " " + rel)
+        for item, expected in ((target, new), (folder / f"{i}.copy", old)):
+            if expected is not None:
+                length = checked(item).stat().st_size
+                require(length <= min(SIZE, remaining))
+                remaining -= length
         if preview and not described(rel):
             if old is not None:
                 require(fingerprint(folder / f"{i}.copy") == old)
@@ -440,6 +461,12 @@ def reversal(workspace, data, roots, folder, done, *, preview=False, undo=False)
         for rel, expected in guards.items():
             if fingerprint(root / rel) != expected:
                 raise Changed(UNSAFE + " " + rel)
+    if data["scope"]:
+        file, members = data["scope"]
+        directory = unit(file)[1]
+        paths = {row[1] for row in data["files"]}
+        if present_files(roots[0], file, directory, except_paths=paths) != members:
+            raise Changed(UNSAFE)
     return writes, modes
 
 
@@ -447,7 +474,8 @@ def recover(workspace, project, folder, *, preview=False, undo=False):
     from git_restore import publication_guard
     name = WRITTEN if undo else JOURNAL
     data, roots = manifest(workspace, project, folder, name)
-    with locked(roots):
+    with ExitStack() as locks:
+        locks.enter_context(locked(roots))
         if any(workspace.busy(identity[0]) for identity, _ in data["projects"]):
             raise ValueError("Дождитесь завершения операции платформы 1С.")
         done, dirs, complete, pending = progress(folder, roots, data["files"])
@@ -459,9 +487,16 @@ def recover(workspace, project, folder, *, preview=False, undo=False):
         else:
             clean_stage(pending)
         created = [path for path, key in dirs if checked(path).is_dir() and stamp(path.stat())[:2] == key]
+        if preview:
+            # An idle journal cannot acquire new steps. Let the editor save while we hash.
+            locks.close()
         writes, modes = reversal(workspace, data, roots, folder, done, preview=preview, undo=undo)
         if preview and writes:
             return dict(title=data["title"], done=len(writes), total=len(data["files"]))
+        if preview:
+            locks.enter_context(locked(roots))
+            if not (folder / name).is_file():
+                return None
         if writes:
             token = uuid4().hex
             guard = publication_guard(workspace, roots, writes)
@@ -500,6 +535,7 @@ def unfinished(workspace):
 @workspace_method
 def finish(workspace, body):
     project = workspace.require(workspace.state["projects"], body["project"])
+    require(project["kind"] != "external")
     root = Path(project["path"])
     folder = folder_of(root, body["token"])
     if body.get("keep") is True:

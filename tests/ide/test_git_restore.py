@@ -532,6 +532,12 @@ class Restore(unittest.TestCase):
         self.assertFalse((self.root / f"{FORM_PATH}.xml").exists())
         self.refused_undo("уже отменено|изменились", token)
 
+    def test_unchanged_member_edited_before_undo(self):
+        write(self.root, FORM_PATH + "/Ext/Form/Module.bsl", "// Правка")
+        token = self.restore(FORM_PATH + ".xml")
+        write(self.root, FORM_PATH + "/Ext/Form.xml", "<Form/>")
+        self.refused_undo("изменились", token)
+
     def test_full_disk_at_every_step(self):
         commit = self.mixed()
         before = self.snapshot()
@@ -817,6 +823,62 @@ with workspace_scope(ws):
         self.assertTrue(second["retry"])
         self.assertTrue(path.is_file())
         self.finish(row)
+
+    @unittest.skipIf(os.name == "nt", "Windows uses rename")
+    def test_stop_between_link_and_unlink(self):
+        new = self.root / COMMON / "Ext/New.txt"
+        unlink = Path.unlink
+
+        def stop(path, **options):
+            if new.exists() and path.name.startswith(".bt-"):
+                raise KeyboardInterrupt
+            unlink(path, **options)
+
+        with workspace_scope(self.workspace), patch.object(Path, "unlink", stop), self.assertRaises(KeyboardInterrupt):
+            project_writes.commit({new: (None, b"new")}, "2" * 32)
+        self.assertEqual(new.stat().st_nlink, 2)
+        [row] = project_writes.unfinished(self.workspace)
+        self.assertEqual(new.stat().st_nlink, 1)
+        self.assertEqual(new.read_bytes(), b"new")
+        self.assertEqual(row["total"], 0)
+
+    def test_recovery_checks_owner_and_support_for_the_group(self):
+        module = self.root / COMMON / "Ext/Module.bsl"
+        owner = self.root / (COMMON + ".xml")
+        original = owner.read_bytes()
+        other = self.root / COMMON / "Ext/new.txt"
+        self.interrupt({module: (module.read_bytes(), b"new"), other: (None, b"")}, other)
+        [row] = project_writes.unfinished(self.workspace)
+        write(self.root, COMMON + ".xml", descriptor("CommonModule", "ОбщегоНазначения"))
+        with self.assertRaises(ValueError):
+            self.finish(row)
+        owner.write_bytes(original)
+        self.protect(xml(original)[0].get("uuid"))
+        with self.assertRaises(ValueError):
+            self.finish(row)
+        self.assertEqual(module.read_bytes(), b"new")
+
+    def test_recovery_checks_the_whole_form(self):
+        module = self.root / FORM_PATH / "Ext/Form/Module.bsl"
+        module.unlink()
+        commit = self.commit()
+        self.drop(FORM_PATH, f"Documents/{DOCUMENT}.xml", f"<Form>{FORM}</Form>")
+        put = project_writes.put
+
+        def stop(path, *args, **options):
+            if path == self.root / f"Documents/{DOCUMENT}.xml":
+                raise KeyboardInterrupt
+            put(path, *args, **options)
+
+        with patch.object(project_writes, "put", stop), self.assertRaises(KeyboardInterrupt):
+            self.restore(FORM_PATH + ".xml", commit)
+        [row] = project_writes.unfinished(self.workspace)
+        self.assertGreater(row["done"], 0)
+        write(self.root, FORM_PATH + "/Ext/Form/Module.bsl", "// Позже")
+        after = self.snapshot()
+        with self.assertRaises(ValueError):
+            self.finish(row)
+        self.assertEqual(self.snapshot(), after)
 
     def test_completed_before_rename(self):
         module = COMMON + "/Ext/Module.bsl"

@@ -90,7 +90,7 @@ def boundary(root, path):
     raise ValueError("Файл вне проекта")
 
 
-def present_files(root, file, folder):
+def present_files(root, file, folder, *, except_paths=None):
     """The files of the object on the disk. Another repository or project inside belongs to somebody else."""
     boundary(root, root / file)
     names = [file] if (root / file).exists() else []
@@ -114,6 +114,8 @@ def present_files(root, file, folder):
                     size += entry.stat().st_size
         if len(names) > MAX_FILES or size > SIZE:
             raise ValueError("Объект слишком большой для восстановления")
+    if except_paths is not None:
+        return {rel: fingerprint(root / rel) for rel in names if rel not in except_paths}
     found, left = {}, SIZE
     for rel in names:
         found[rel] = read(root, rel, left)
@@ -227,6 +229,10 @@ def check_support(dump, writes, parent):
         raise ValueError("Не удалось прочитать правила поддержки, поэтому восстановить файлы нельзя.")
     if not rules.rules and rules.mode(""):
         return
+    for owner in dependencies(writes) - {RULES}:
+        raw = read(dump.root, owner)
+        if raw is not None and not rules.mode(xml(raw)[0].get("uuid", "").lower()):
+            raise ValueError("Владелец на замке поддержки: " + owner)
     known = {}
     for rel, (old, new) in writes.items():
         owner = descriptor_path(rel)
@@ -241,7 +247,7 @@ def check_support(dump, writes, parent):
         closed = not all(uid and rules.mode(uid) for uid in needed)
         if rel == owner and old and new and rel != parent:
             # References in ChildObjects carry only names. A move also changes the protected part.
-            before, after = (references(xml(raw)[0].find("ChildObjects") or ()) for raw in (old, new))
+            before, after = (references(xml(raw)[0].findall("ChildObjects/*")) for raw in (old, new))
             if before != after:
                 for child in set(before) & set(after):
                     if child.startswith("#") or before.index(child) == after.index(child):
@@ -270,6 +276,7 @@ def check(workspace, project, dump, writes, parent):
     workspace.check_kind(project)
     check_support(dump, writes, parent)
     check_adoption(dump, writes)
+    check_unique(dump.root, writes)
     validate_structure(dump.root, paths)
 
 
@@ -374,10 +381,13 @@ class Plan:
         self.check_content()
         self.check_owners()
         self.register()
-        check_unique(self.root, self.writes)
+        self.members = {rel: digest(raw) for rel, raw in old.items() if rel not in self.writes}
+        if body["op"] == "restoreCommit":
+            paths = {self.root / rel: pair for rel, pair in self.writes.items()}
+            self.guard = publication_guard(workspace, [self.root], paths)
         check(workspace, project, self.dump, self.writes, self.parent)
         self.missing = self.missing_references()
-        state = [self.commit, self.file, self.missing, self.owners,
+        state = [self.commit, self.file, self.missing, self.owners, sorted(self.members.items()),
                  [(rel, digest(old), digest(new)) for rel, (old, new) in self.writes.items()]]
         self.digest = sha256(json.dumps(state).encode()).hexdigest()
 
@@ -561,10 +571,11 @@ def execute(workspace, body):
         if not current.writes or current.digest != body.get("digest"):
             raise ValueError(CHANGED)
         writes = {root / rel: pair for rel, pair in current.writes.items()}
-        modes = {root / rel: mode for rel, mode in current.modes.items() if current.writes.get(rel, (False,))[0] is None}
+        modes = {root / rel: mode for rel, mode in current.modes.items() if rel in current.writes and current.writes[rel][0] is None}
         if any(old is None or new is None for old, new in writes.values()):
             workspace.release_indexer(current.dump)
         token = uuid4().hex
         publish(writes, token, source=root, title=current.title, parent=current.parent, held=True,
-                modes=modes, guard=publication_guard(workspace, [root], writes))
+                scope=[current.file, current.members],
+                modes=modes, guard=current.guard)
         return dict(token=token)

@@ -64,6 +64,18 @@ class Writes(unittest.TestCase):
         self.assertEqual(self.content(), dict(self.before, **{"Last.xml": b"their"}))
         self.assertFalse(self.new.parent.exists())
 
+    def test_foreign_change_at_each_step(self):
+        for index, target in enumerate(self.writes, 1):
+            with self.subTest(file=target.name), self.between(lambda: target.write_bytes(b"other"), index), \
+                    self.assertRaises(ValueError):
+                self.commit()
+            self.assertEqual(self.content(), dict(self.before, **{target.name: b"other"}))
+            if target in (self.first, self.gone, self.last):
+                target.write_bytes(self.before[target.name])
+            else:
+                target.unlink()
+                target.parent.rmdir()
+
     def test_rollback_keeps_what_others_have_changed(self):
         def change():
             self.first.write_bytes(b"their root")
@@ -198,9 +210,11 @@ except ValueError:
 
     @unittest.skipUnless(os.name == "nt", "Only Windows keeps an open file from being replaced")
     def test_file_open_in_another_program(self):
-        with patch.object(creation.time, "sleep"), self.last.open("rb"), self.assertRaises(PermissionError):
-            self.commit()
-        self.assertEqual(self.content(), self.before)
+        for target in self.first, self.gone, self.last:
+            with self.subTest(file=target.name), patch.object(creation.time, "sleep"), target.open("rb"), \
+                    self.assertRaises(PermissionError):
+                self.commit()
+            self.assertEqual(self.content(), self.before)
         opened = []
         with patch.object(creation.time, "sleep"), self.between(lambda: opened.append(self.first.open("rb"))), \
                 patch.dict(self.writes, {self.last: (b"other", b"new last")}), \
