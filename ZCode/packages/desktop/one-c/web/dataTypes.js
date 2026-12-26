@@ -29,6 +29,7 @@ window.dataTypeEditor = (schema, initial, { numeric, focusType, formAttribute, o
   const selected = new Set(initial.map(keyOf));
   const modes = new Map(initial.map(item => [keyOf(item), item.mode]));
   const modeNames = { Extend:"＋ Расширяемое", Check:"✓✓ Проверять, не подключать", Notify:"✓ Проверять, подключать" };
+  // undefined 会切换当前状态，所以每次打开都显式设置模式。
   field("Dialog").classList.toggle("adoptedType", !!adopted);
   field("TypeEditor").setAttribute("aria-label", sourceGroups ? "Источник" : "Тип данных");
   tree.setAttribute("aria-label", sourceGroups ? "Источники" : "Типы данных");

@@ -1,11 +1,13 @@
 """Rename a placed form control and review references in the form's own module."""
 
+import json
 import re
 from collections import Counter
 
 import extension_forms
 import form_commands
 import form_controls
+import form_resources
 from metadata import validate_name, xml
 from module_methods import TOKEN, line_end, line_number, line_start
 from properties import _ITEM_REFERENCES, _spans, inspect_xml, item_links
@@ -81,9 +83,11 @@ def reference(parent, node, names, links):
 
 
 def rename(dump, rel, raw, spec, support, mode):
-    if not isinstance(spec, dict) or spec.keys() - {"name", "newName", "moduleRevision", "selected"}:
+    if not isinstance(spec, dict) or spec.keys() - {"name", "newName", "moduleRevision", "selected", "reviewRevision"}:
         raise ValueError("Укажите элемент формы и новое имя")
     name, new = validate_name(spec.get("name")), validate_name(spec.get("newName"))
+    if "reviewRevision" in spec and name == new:
+        raise ValueError("Укажите новое имя группы")
     root = xml(raw)
     source = extension_forms.original(dump, rel) if root.find("BaseForm") is not None else None
     changes = replacements(root, name, new, source)
@@ -155,7 +159,7 @@ def review_keys(rows, revision):
         yield [row["line"], row["name"], f"{key}:{seen[key]}:{counts[key]}"]
 
 
-def module_edits(dump, rel, steps, support, revision, preview, skipped):
+def module_edits(dump, rel, steps, support, revision, preview, skipped, *, form_revision, conflict):
     address, path, old = form_commands.module(dump, rel)
     locked = not dump.permission(address, old, support)[0]
     updated = old
@@ -166,9 +170,24 @@ def module_edits(dump, rel, steps, support, revision, preview, skipped):
                      name=text[a:b], after=text[b:line_end(text, b)], newName=new, certain=certain)
                 for a, b, new, certain in hits]
         stamp = list(review_keys(rows, revision))
-        if preview and spec is steps[-1][0] and "selected" not in spec:
+        if "reviewRevision" in spec:
+            if len(steps) != 1:
+                raise ValueError("Проверьте переименование отдельно от других изменений")
+            resources = form_resources.rename_stamps(dump.root, rel, changes)
+            review = revision(json.dumps(
+                [str(dump.root), rel, form_revision, spec["name"], spec["newName"],
+                 revision(old) if old is not None else None, locked, rows, resources], sort_keys=True
+            ).encode())
+            if preview:
+                return dict(rows=rows, locked=locked, reviewRevision=review)
+            if spec["reviewRevision"] != review:
+                raise conflict("Форма, модуль или ресурсы изменились. Повторите обзор ссылок.")
+            original = stamp
+        elif preview and spec is steps[-1][0] and "selected" not in spec:
             return dict(rows=rows, locked=locked, revision=stamp)
-        selected, original = spec.get("selected"), spec.get("moduleRevision")
+        else:
+            original = spec.get("moduleRevision")
+        selected = spec.get("selected")
         if (not isinstance(original, list) or not isinstance(selected, list)
                 or any(type(i) is not int or not 0 <= i < len(original) for i in selected)):
             raise ValueError("Проверьте выбранные места в модуле")

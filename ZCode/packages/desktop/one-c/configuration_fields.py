@@ -24,6 +24,7 @@ USE = {"DontUse": "Не использовать", "UseWithWarnings": "Испо�
        "Use": "Использовать"}
 PURPOSES = {"PlatformApplication": "Приложение для платформы",
             "MobilePlatformApplication": "Приложение для мобильной платформы"}
+EXTENSION_PURPOSES = {"Patch": "Исправление", "Customization": "Адаптация", "AddOn": "Дополнение"}
 REFERENCES = {"DefaultRoles": "Role", "StandaloneConfigurationRestrictionRoles": "Role",
               "AdditionalFullTextSearchDictionaries": "CommonTemplate"}
 VALUES = {"UsePurposes": "app:ApplicationUsePurpose", "MobileApplicationURLs": "xs:string",
@@ -159,7 +160,7 @@ def fields(cfg, version):
     add(DEV, "Version", "Версия")
     if extension:
         add(MAIN, "ConfigurationExtensionPurpose", "Назначение расширения конфигурации",
-            {"Patch": "Исправление", "Customization": "Адаптация", "AddOn": "Дополнение"})
+            EXTENSION_PURPOSES)
         add(MAIN, "KeepMappingToExtendedConfigurationObjectsByIDs",
             "Поддерживать соответствие объектам расширяемой конфигурации по внутренним идентификаторам", "bool")
         add(MAIN, "NamePrefix", "Префикс имён")

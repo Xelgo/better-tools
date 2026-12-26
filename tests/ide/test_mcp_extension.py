@@ -366,7 +366,7 @@ class McpExtension(McpArea):
         root = self.folder / "Обработки"
         write(root, "Обмен.xml", descriptor("ExternalDataProcessor", "Обмен"))
         self.attach("external", root / "Обмен.xml", owner="main")
-        self.refused("внешних отчётов", "create_metadata", "Обмен", fqn="ExternalDataProcessor.Обмен.Attribute.Дата")
+        self.refused("форму или реквизит", "create_metadata", "Обмен", fqn="ExternalDataProcessor.Обмен.Template.Данные")
         self.refused("не расширение", "borrow_metadata", "Обмен", fqn="Catalog.Товары")
         alone = self.folder / "Отдельное"
         configuration(alone, "Отдельное", PURPOSE)

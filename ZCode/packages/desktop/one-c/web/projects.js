@@ -97,7 +97,7 @@ window.projects = (() => {
           ? "Расширение · " + (data.projects.find((x) => x.id === p.owner)?.label || "Без конфигурации")
           : p.kind === "external"
             ? externalName(n) + " · " + externalBuild(p)
-            : appFor(p.id)?.base.name,
+            : p.buildApplicationId ? externalBuild(p) : appFor(p.id)?.base.name,
       ]
         .filter(Boolean)
         .join("\n");
@@ -171,7 +171,12 @@ window.projects = (() => {
     apps();
   }
   function externalBuild(p) {
-    return appFor(p.owner)?.base.name || (p.externalFolder ? (p.owner ? "назначьте приложение" : "без ИБ") : "без сборки");
+    const folder = p.externalFolder ? data.projects.find((item) => item.id === p.externalFolder) : p;
+    const selected = folder?.buildApplicationId;
+    const app = selected ? data.apps.find((a) => a.id === selected && a.owner === folder.owner) : appFor(p.owner);
+    if (app) return "база сборки «" + app.base.name + "»";
+    if (selected) return "приложение сборки недоступно";
+    return p.externalFolder ? (p.owner ? "назначьте приложение" : "без ИБ") : "без сборки";
   }
   function folder(type, project = current) {
     const parent = type === "DocumentNumerator" || type === "Sequence" ? "Document" : "General";
