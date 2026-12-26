@@ -323,7 +323,8 @@ def document(dump, rel, raw, *, renames=(), copied=None):
             if not dump.external and re.fullmatch(r"Documents/[^/]+/Forms/[^/]+/Ext/Form\.xml", rel):
                 doc['documentPurpose'] = managed_forms.document_purpose(raw, rel.split("/")[1])
             source = extension_forms.describe(dump, rel, raw, doc)
-            doc['layout'] = dump.form(rel, raw, source=source, picture_sources=form_resources.picture_sources(renames), copied=copied)
+            doc['layout'] = dump.form(rel, raw, source=source, picture_sources=form_resources.picture_sources(renames),
+                                      copied=copied, minimal=doc.get("extensionForm", {}).get("minimal", False))
             if b"Abs>" in raw and form_resources.valid_form(rel):
                 doc["pictureStamps"] = form_resources.picture_stamps(dump.root, rel, raw)
             extension_fields.annotate(dump, source, raw, doc)
