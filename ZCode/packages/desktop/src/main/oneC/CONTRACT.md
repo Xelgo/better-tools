@@ -56,7 +56,10 @@ The sandboxed workspace preload exposes oneCChooseFolder() without arguments. On
 workspace main frame can invoke one-c:choose-folder. Electron owns the directory picker and
 parents it to that window. Return the selected path or an empty string on cancellation. The
 renderer only updates the field that initiated the request while its dialog remains open.
-Browser sessions and file pickers keep using POST /api/browse.
+oneCChooseFile(mode, name) uses the same frame check on one-c:choose-file. Electron opens
+a single file for processor or restore and suggests a name for cf, cfe or backup. Only the
+path is returned. The reader still validates the target and publishes the export.
+Browser sessions keep using POST /api/browse.
 For a picked or pasted infobase folder, POST /api/workspace with op fileBase checks the
 absolute path for 1Cv8.1CD and returns a file connection without changing the launcher
 or workspace. The assistant passes it to listExtensions and databaseImport as usual.

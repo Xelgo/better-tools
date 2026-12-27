@@ -352,7 +352,7 @@ window.projects = (() => {
         const input = b.previousElementSibling;
         const active = () => dialog.open && b.isConnected && b.dataset.browse === mode;
         try {
-          const path = await browse(mode);
+          const path = await browse(mode, input.value);
           if (path && active()) {
             input.value = path;
             input.dispatchEvent(new Event("input", { bubbles: true }));

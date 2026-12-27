@@ -334,10 +334,10 @@ window.createPlatformLogin = (field, val, dialog, supportsWindowsAuth, { note, p
       prompt.showModal();
     });
   }
-  async function browse(mode) {
-    return mode === "folder" && window.oneCChooseFolder
-      ? window.oneCChooseFolder()
-      : (await post({ mode }, "browse")).path;
+  async function browse(mode, name = "") {
+    if (mode === "folder" && window.oneCChooseFolder) return window.oneCChooseFolder();
+    if (mode !== "folder" && window.oneCChooseFile) return window.oneCChooseFile(mode, name);
+    return (await post({ mode }, "browse")).path;
   }
   async function offerCreation(body, chooseFolder) {
     const action = await missingBase(body);

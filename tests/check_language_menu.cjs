@@ -34,11 +34,11 @@ async function check() {
     await desktop.evaluate(({ dialog }) => {
       dialog.showOpenDialog = async (_parent, options) => {
         globalThis.openOptions = options;
-        return { canceled: true, filePaths: [] };
+        return globalThis.openResult ?? { canceled: true, filePaths: [] };
       };
       dialog.showSaveDialog = async (_parent, options) => {
         globalThis.saveOptions = options;
-        return { canceled: true };
+        return globalThis.saveResult ?? { canceled: true };
       };
     });
     for (const lang of system === "en" ? ["ru", "en"] : ["en", "ru"]) {
@@ -66,6 +66,25 @@ async function check() {
       assert.deepEqual(titles, lang === "ru"
         ? [["Выберите папку", "Выбрать"], ["Экспорт настроек IDE", "Сохранить"]]
         : [["Select folder", "Select"], ["Export IDE settings", "Save"]]);
+      for (const [mode, extensions] of [["processor", ["xml", "epf", "erf"]], ["restore", ["dt"]]]) {
+        await desktop.evaluate(() => { globalThis.openResult = { canceled: false, filePaths: ["selected"] }; });
+        assert.equal(await page.evaluate(mode => oneCChooseFile(mode, ""), mode), "selected");
+        const options = await desktop.evaluate(() => globalThis.openOptions);
+        assert.deepEqual(options.properties, ["openFile"]);
+        assert.deepEqual(options.filters[0].extensions, extensions);
+      }
+      for (const [mode, extension] of [["cf", "cf"], ["cfe", "cfe"], ["backup", "dt"]]) {
+        const name = "Проверка." + extension;
+        const pick = () => page.evaluate(([mode, file]) => oneCChooseFile(mode, file), [mode, path.join(root, name)]);
+        await desktop.evaluate(() => { globalThis.saveResult = { canceled: true }; });
+        assert.equal(await pick(), "");
+        const options = await desktop.evaluate(() => globalThis.saveOptions);
+        assert.equal(options.defaultPath, name);
+        assert.deepEqual(options.filters[0].extensions, [extension]);
+        await desktop.evaluate(() => { globalThis.saveResult = { canceled: false, filePath: "Проверка" }; });
+        assert.equal(await pick(), name);
+      }
+      await desktop.evaluate(() => { delete globalThis.openResult; delete globalThis.saveResult; });
       if (!process.env.LANGUAGE_SHOTS || process.env.GITHUB_ACTIONS !== "true" || process.platform !== "linux") continue;
       for (const theme of ["light", "dark"]) {
         await page.evaluate(theme => ideTheme.set(theme), theme);

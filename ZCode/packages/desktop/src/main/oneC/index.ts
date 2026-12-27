@@ -2,7 +2,7 @@ import { app, BrowserWindow, dialog, nativeImage, nativeTheme, screen, shell } f
 import { spawn, type ChildProcess } from "node:child_process";
 import { translator } from "./language.js";
 import { writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, extname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { findPython } from "../../../one-c/python.mjs";
 import { createBslHost } from "./bslHost.js";
@@ -384,6 +384,26 @@ export async function showOneCWindow(root?: OneCWorkspace["root"], refreshMenu?:
         properties: ["openDirectory", "createDirectory"],
       });
       return result.canceled ? "" : result.filePaths[0] ?? "";
+    });
+    win.webContents.ipc.handle("one-c:choose-file", async (event, mode: unknown, name: unknown) => {
+      if (win !== current || event.senderFrame !== win.webContents.mainFrame || event.senderFrame.url !== url)
+        throw new Error(tr("Не удалось открыть диалог выбора. Введите путь вручную."));
+      if (mode === "processor" || mode === "restore") {
+        const filter = mode === "processor"
+          ? { name: tr("Внешние обработки и отчёты 1С"), extensions: ["xml", "epf", "erf"] }
+          : { name: tr("Выгрузка базы"), extensions: ["dt"] };
+        const result = await dialog.showOpenDialog(win, { properties: ["openFile"], filters: [filter] });
+        return result.canceled ? "" : result.filePaths[0] ?? "";
+      }
+      if (mode !== "cf" && mode !== "cfe" && mode !== "backup")
+        throw new Error(tr("Неизвестный режим выбора пути"));
+      const extension = mode === "backup" ? "dt" : mode;
+      const { canceled, filePath } = await dialog.showSaveDialog(win, {
+        defaultPath: typeof name === "string" ? basename(name) : undefined,
+        filters: [{ name: mode === "backup" ? tr("Выгрузка базы") : tr("Файл платформы"), extensions: [extension] }],
+      });
+      if (canceled || !filePath) return "";
+      return extname(filePath) ? filePath : filePath + "." + extension;
     });
     win.webContents.ipc.handle("one-c:save-settings", async (event, name: unknown, text: unknown) => {
       if (win !== current || event.senderFrame !== win.webContents.mainFrame || event.senderFrame.url !== url ||

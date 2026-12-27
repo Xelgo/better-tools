@@ -1,6 +1,8 @@
 import { contextBridge, ipcRenderer } from "electron";
 
 contextBridge.exposeInMainWorld("oneCChooseFolder", () => ipcRenderer.invoke("one-c:choose-folder"));
+contextBridge.exposeInMainWorld("oneCChooseFile", (mode: string, name: string) =>
+  ipcRenderer.invoke("one-c:choose-file", mode, name));
 contextBridge.exposeInMainWorld("oneCLanguage", (lang: string) => ipcRenderer.send("one-c:language", lang));
 contextBridge.exposeInMainWorld("oneCSaveSettings", (name: string, text: string) =>
   ipcRenderer.invoke("one-c:save-settings", name, text));
