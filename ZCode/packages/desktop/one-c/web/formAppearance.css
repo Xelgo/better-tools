@@ -36,7 +36,7 @@
 .apEditor .dcs-settings-list col:nth-child(2) {width:40%!important}
 .apEditor .dcs-settings-list col:nth-child(3) {width:28%!important}
 .apEditor .dcs-settings-list col:nth-child(4) {width:32%!important}
-.apEditor :is(.dcs-grid,.dcs-rows-box,.dcs-add-form,.dcs-add-input,.dcs-rows-input,.dcs-cell-editor,.dcs-cell-choice,.apExtra input,.apExtra select,.apLeft) {
+.apEditor :is(.dcs-grid,.dcs-rows-box,.dcs-add-form,.dcs-add-input,.dcs-rows-input,.dcs-cell-editor,.dcs-cell-choice,.apExtra input,.apExtra select,.apLeft,.apRight,.apKind) {
   background:var(--bg);color:var(--fg);border-color:var(--line);font:inherit;
 }
 .apEditor .dcs-grid td,.apEditor .dcs-rows-cell {color:var(--fg);border-color:var(--line)}
@@ -44,7 +44,11 @@
 .apEditor .dcs-grid .dcs-selected td,.apEditor .dcs-rows-row.dcs-selected td {background:var(--active);color:var(--fg)}
 .apEditor :is(.dcs-modal-caption,.dcs-add-label,.dcs-add-title,.dcs-root-name) {background:var(--bg);color:var(--fg)}
 .apEditor .dcs-settings-grid tr td {height:25px}
-.apEditor .apLeft {width:100%;border:0;background:transparent}
+.apEditor .dcs-grid :is(.apLeft,.apRight) {width:100%;min-width:0;border:0;background:transparent}
+.apEditor .apOperand:not([hidden]) {display:flex;gap:4px;min-width:0}
+.apEditor .apOperand .apRight {flex:1;min-width:0;width:0}
+.apEditor .apOperand .apKind {width:105px}
+.apEditor tr[data-invalid] .apRight {outline:1px solid var(--accent)}
 .apEditor .dcs-ca-top {grid-template-columns:minmax(0, 3fr) minmax(0, 2fr)}
 .apEditor .dcs-ca-top:nth-child(2) {display:block}
 .apEditor .dcs-rows-box {min-height:74px;max-height:165px}
@@ -66,8 +70,12 @@
   .apFont {grid-column:1/-1}
   .apEditor .dcs-ca-top {grid-template-columns:minmax(0, 1fr)}
 }
-.apEditor .dcs-settings-grid .dcs-row td:has(.apKind) {position:relative;padding-right:80px}
-.apEditor .apKind {position:absolute;right:1px;top:2px;width:73px;background:var(--sidebg);color:var(--muted);border:1px solid var(--line);font:inherit}
+.apEditor .dcs-settings-grid .dcs-row td:has(.apKind) {position:relative;padding-right:96px}
+.apEditor .dcs-grid .apKind {position:absolute;right:1px;top:2px;width:92px;background:var(--sidebg);color:var(--muted);border:1px solid var(--line);font:inherit}
+@media (max-width:850px) {
+  .apEditor .dcs-settings-grid .dcs-row td:has(.apKind) {padding-right:3px;white-space:normal}
+  .apEditor .dcs-grid .apKind {position:static;display:block;width:100%}
+}
 .apEditor .dcs-settings-grid [hidden] {display:none}
 .apEditor .dcs-grid .dcs-root-row .dcs-root-name span {background:transparent;color:var(--fg)}
 .apEditor .dcs-settings-grid .dcs-row.dcs-selected .dcs-setting-name {color:var(--fg)}

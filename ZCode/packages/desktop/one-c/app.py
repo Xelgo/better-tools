@@ -598,7 +598,7 @@ def save(dump, body, preview=False):
     mode,_=dump.permission(rel,raw,data)
     if body.get('revision') != revision(raw):
         raise Conflict(conflict)
-    if preview and "copyItems" in body:
+    if preview and ("copyItems" in body or body.get("appearanceDraft")):
         if not rel.endswith("/Ext/Form.xml"):
             raise Conflict(conflict)
         renames, copied = [], {}
@@ -608,6 +608,14 @@ def save(dump, body, preview=False):
         removed = body.get("removed", [])
         extension_forms.check_items(raw, removed, None)
         raw = attribute_removal.checked_patch(raw, body.get("changes", {}), body.get("orders", {}), data, mode, removed)
+        if body.get("appearanceDraft"):
+            source = extension_forms.original(dump, rel) if b"<BaseForm" in raw else None
+            fields = form_elements.appearance_fields(dump, rel, raw, body.get("ownerDraft"), source)
+            names = [n["name"] for n in inspect_xml(raw)["nodes"] if n.get("orderGroup")]
+            if source:
+                names.extend(n["name"] for n in inspect_xml(source[1])["nodes"] if n.get("orderGroup"))
+            return dict(appearanceRules=form_appearance.describe(raw, source, fields), paths=fields,
+                        names=list(dict.fromkeys(names)))
         return form_clipboard.copy_items(dump, rel, raw, body["copyItems"], renames, copied)
     if preview and "copyMembers" in body:
         creation.owner_chain(dump, rel)

@@ -8,10 +8,11 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from check_forms import expect, project, reader, sync_playwright
+from check_forms import descriptor, expect, project, reader, sync_playwright, write
 from app import revision, save
 from designer_xml import ext_xml
-from form_appearance import describe, update
+from form_appearance import TYPE, describe, fields, update
+from properties import inspect_xml
 from metadata import Dump, Support, xml
 from projects import Workspace
 from storage import workspace_scope
@@ -45,6 +46,13 @@ def section(rules):
     return f"<ConditionalAppearance>{rules}</ConditionalAppearance>"
 
 
+def action(raw, op, index, source=None, **kw):
+    rows = describe(raw, source)
+    if op in ("up", "down"):
+        kw["neighbor"] = rows[index + (1 if op == "down" else -1)]["xml"]
+    return dict(op=op, index=index, original=rows[index]["xml"], **kw)
+
+
 class Appearance(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(TemporaryDirectory())).resolve() / "project"
@@ -58,25 +66,25 @@ class Appearance(unittest.TestCase):
             raw = form(section(rule + item(parts()))).replace(b"\r\n", nl)
             rows = describe(raw)
             self.assertEqual(rows[0]["locked"], ["filter"])
-            self.assertEqual(update(raw, dict(op="edit", index=1, parts=parts()), Support(), 2), raw)
+            self.assertEqual(update(raw, action(raw, "edit", 1, parts=parts()), Support(), 2), raw)
             before = rows[0]["xml"]
             with self.assertRaises(ValueError):
-                update(raw, dict(op="edit", index=0, parts=parts()), Support(), 2)
-            edited = update(raw, dict(op="edit", index=0, parts=dict(selection=parts("Другое")["selection"])), Support(), 2)
+                update(raw, action(raw, "edit", 0, parts=parts()), Support(), 2)
+            edited = update(raw, action(raw, "edit", 0, parts=dict(selection=parts("Другое")["selection"])), Support(), 2)
             self.assertIn(before[before.index("<dcsset:filter>"):].encode(), edited)
             self.assertEqual(describe(edited)[1]["xml"], rows[1]["xml"])
             self.assertEqual(describe(edited)[0]["locked"], ["filter"])
             with self.assertRaises(ValueError):
-                update(raw, dict(op="remove", index=0), Support(), 0)
+                update(raw, action(raw, "remove", 0), Support(), 0)
 
     def test_future_setting_and_comments(self):
         rule = item(parts()).replace("v8ui:Color", "v8ui:HorizontalAlign").replace("ЦветФона", "ГоризонтальноеПоложение")
         raw = form(section(rule + "<!-- keep -->"))
         self.assertEqual(describe(raw)[0]["locked"], ["appearance"])
-        edited = update(raw, dict(op="edit", index=0, parts=dict(use="<dcsset:use>false</dcsset:use>")), Support(), 2)
+        edited = update(raw, action(raw, "edit", 0, parts=dict(use="<dcsset:use>false</dcsset:use>")), Support(), 2)
         self.assertEqual(describe(edited)[0]["locked"], ["appearance"])
         self.assertIn(b"#ffaa00", edited)
-        self.assertIn(b"<!-- keep -->", update(edited, dict(op="remove", index=0), Support(), 2))
+        self.assertIn(b"<!-- keep -->", update(edited, action(edited, "remove", 0), Support(), 2))
 
     def test_adopted_and_minimal(self):
         main = section(item(parts()))
@@ -88,16 +96,81 @@ class Appearance(unittest.TestCase):
         self.assertEqual([bool(row.get("inherited")) for row in describe(own)], [True, False])
         for op in ("remove", "edit", "down", "copy"):
             with self.assertRaises(ValueError):
-                update(own, dict(op=op, index=0), Support(), 2)
+                update(own, action(own, op, 0), Support(), 2)
         with self.assertRaises(ValueError):
-            update(own, dict(op="up", index=1), Support(), 2)
-        self.assertEqual(update(own, dict(op="remove", index=1), Support(), 2), raw)
+            update(own, action(own, "up", 1), Support(), 2)
+        self.assertEqual(update(own, action(own, "remove", 1), Support(), 2), raw)
         minimal = form("", "<BaseForm><AutoCommandBar/><Attributes/></BaseForm>")
         source = (None, form(main))
         added = update(minimal, step, Support(), 2, source)
         self.assertEqual(len(describe(added, source)), 2)
         self.assertEqual(added.count(b"<ConditionalAppearance>"), 1)
-        self.assertEqual(update(added, dict(op="remove", index=1), Support(), 2, source), minimal)
+        self.assertEqual(update(added, action(added, "remove", 1, source), Support(), 2, source), minimal)
+
+    def test_draft_identity_after_last_target_removed(self):
+        rules = [item(parts("Поле" if c == "A" else "Второе", c)) for c in "ABC"]
+        raw = form(section("".join(rules))).replace(
+            b"</ChildItems>", '<InputField name="Второе" id="2"/></ChildItems>'.encode())
+        self.file.write_bytes(raw)
+        removed = [next(n["id"] for n in inspect_xml(raw)["nodes"] if n["name"] == "Поле")]
+        dump = Dump(self.root)
+        req = dict(path=self.path, revision=revision(raw), changes={})
+        draft = save(dump, dict(req, appearanceDraft=True, removed=removed), preview=True)
+        self.assertEqual(draft["names"], ["Второе"])
+        a, b, c = [it["xml"] for it in describe(raw)]
+        self.assertEqual([it["xml"] for it in draft["appearanceRules"]], [b, c])
+
+        def replay(spec):
+            step = dict(removed=removed, appearance=spec)
+            doc = save(dump, dict(req, structure=dict(formSteps=[step])), preview=True)
+            return [it["xml"] for it in doc["appearanceRules"]]
+
+        for op, values, expected in [
+            ("edit", dict(filter=parts(text="New")["filter"]), "New"),
+            ("edit", dict(use="<dcsset:use>false</dcsset:use>"), "B"),
+            ("copy", {}, [b, b, c]), ("down", {}, [c, b]), ("remove", {}, [c]),
+        ]:
+            with self.subTest(op=op, values=values):
+                spec = dict(op=op, index=0, parts=values, neighbor=c)
+                for bad in (spec, dict(spec, original=a), dict(spec, original=b, index=1)):
+                    with self.assertRaises(ValueError):
+                        replay(bad)
+                result = replay(dict(spec, original=b))
+                if op == "edit":
+                    self.assertEqual(result[1], c)
+                    self.assertIn(">" + expected + "</dcsset:right>", result[0])
+                    if "use" in values:
+                        self.assertIn(values["use"], result[0])
+                else:
+                    self.assertEqual(result, expected)
+        with self.assertRaises(ValueError):
+            replay(dict(op="down", original=b, index=0, neighbor=a))
+        self.assertEqual(self.file.read_bytes(), raw)
+
+    def test_form_support_rule(self):
+        raw = form(section(item(parts())))
+        self.file.write_bytes(raw)
+        dump = Dump(self.root)
+        support = Support()
+        support.rules[dump.owner_id(self.path)] = (0, 0, 0)
+        req = dict(path=self.path, revision=revision(raw), changes={})
+        with patch.object(Dump, "support", support):
+            draft = save(dump, dict(req, appearanceDraft=True), preview=True)
+            self.assertEqual(len(draft["appearanceRules"]), 1)
+            step = dict(appearance=action(raw, "remove", 0))
+            with self.assertRaises(ValueError):
+                save(dump, dict(req, structure=dict(formSteps=[step])), preview=True)
+        self.assertEqual(self.file.read_bytes(), raw)
+
+    def test_add_copy_move_crlf(self):
+        raw = form().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
+        for name in ("A", "B"):
+            raw = update(raw, dict(op="add", parts=parts(text=name)), Support(), 2)
+        a, b = [it["xml"] for it in describe(raw)]
+        copied = update(raw, action(raw, "copy", 0), Support(), 2)
+        moved = update(copied, action(copied, "up", 2), Support(), 2)
+        self.assertEqual([it["xml"] for it in describe(moved)], [a, b, a])
+        self.assertNotIn(b"\n", moved.replace(b"\r\n", b""))
 
     def test_combined_draft_outside_workspace(self):
         folder = self.root.parent / "workspace"
@@ -110,6 +183,10 @@ class Appearance(unittest.TestCase):
         body = dict(path=self.path, revision=revision(raw), changes={}, structure=dict(formSteps=steps))
         with workspace_scope(ws):
             dump = Dump(self.root)
+            steps.append(dict(removeAttribute=dict(name="Итог")))
+            draft = save(dump, dict(body, appearanceDraft=True), preview=True)
+            self.assertEqual(set(draft["paths"]), {"Основание"})
+            self.assertIn("Основание", draft["appearanceRules"][0]["xml"])
             preview = save(dump, body, preview=True)
             self.assertEqual(self.file.read_bytes(), raw)
             self.assertIn("Основание", preview["appearanceRules"][0]["xml"])
@@ -139,6 +216,134 @@ class Appearance(unittest.TestCase):
         page.fill("#filterProps", "Условное" if lang == "ru" else "Conditional")
         page.locator('#palette [data-key="ConditionalAppearance"] button').click()
         return page
+
+    def test_open_with_pending_delete(self):
+        a = item(parts(text="First"))
+        b = item(parts(text="Second")).replace(parts()["selection"], "<dcsset:selection/>")
+        c = b.replace("Second", "Third")
+        self.file.write_bytes(form(section(a + b + c)))
+        page = self.page()
+        rows = page.locator(".apList tbody tr")
+        expect(rows).to_have_count(3)
+        page.click("#wsCancel")
+        page.evaluate('active.removed = [active.doc.nodes.find(n => n.name === "Поле").id]')
+        page.locator('#palette [data-key="ConditionalAppearance"] button').click()
+        expect(rows).to_have_count(2)
+        expect(rows.first).to_contain_text("Second")
+        rows.nth(1).press("ArrowUp")
+        expect(rows.first).to_be_focused()
+        page.click('[data-op="down"]')
+        expect(rows.first).to_contain_text("Third")
+        expect(rows.last).to_be_focused()
+        page.click('[data-op="remove"]')
+        expect(rows).to_have_count(1)
+        expect(rows.first).to_contain_text("Third")
+        page.click("#wsCancel")
+        page.evaluate("saveActive()")
+        page.wait_for_function("!active.dirty && !active.saving")
+        self.assertIsNone(xml(self.file).find("ChildItems/InputField"))
+        self.assertEqual(xml(self.file).findtext(".//right"), "Third")
+
+    def typed_form(self):
+        write(self.root, "Enums/Статусы.xml", descriptor("Enum", "Статусы",
+              "<EnumValue><Properties><Name>Закрыт</Name></Properties></EnumValue>"))
+        write(self.root, "Catalogs/Склады.xml", descriptor("Catalog", "Склады"))
+        write(self.root, "Catalogs/Склады/Ext/Predefined.xml",
+              '<PredefinedData><Item id="1"><Name>Главный</Name></Item></PredefinedData>')
+        attrs = {"Статус": ["cfg:EnumRef.Статусы"], "Склад": ["cfg:CatalogRef.Склады"],
+                 "Сумма": ["xs:decimal"], "Дата": ["xs:dateTime"], "Флаг": ["xs:boolean"],
+                 "Документ": ["cfg:DocumentRef.Акт"], "Неизвестный": [],
+                 "Составной": ["xs:string", "xs:decimal"]}
+        extra = ""
+        for i, (name, types) in enumerate(attrs.items(), 3):
+            values = "".join(f"<v8:Type>{t}</v8:Type>" for t in types)
+            extra += f'<Attribute name="{name}" id="{i}"><Type>{values}</Type></Attribute>'
+        raw = form().replace(b"</Attributes>", extra.encode() + b"</Attributes>")
+        self.file.write_bytes(raw)
+        return raw
+
+    def test_list_field_alias_and_qualifiers(self):
+        paths = fields(Dump(self.root), {"Список.Number": dict(alias="Список.Номер", dataType="Строка (10)"),
+                                        "Список.Сумма": dict(dataType="Число (15, 2)")})
+        self.assertEqual(paths["Список.Сумма"]["types"], ["xs:decimal"])
+        self.assertEqual(paths["Список.Number"]["types"], ["xs:string"])
+        rule = item(parts(text="001")).replace("Строка", "Список.Номер")
+        self.assertFalse(describe(form(section(rule)), fields=paths)[0]["locked"])
+        wrong = rule.replace("xs:string", "xs:decimal")
+        self.assertEqual(describe(form(section(wrong)), fields=paths)[0]["locked"], ["filter"])
+
+    def test_wrong_type_and_missing_reference(self):
+        raw = self.typed_form()
+        dump = Dump(self.root)
+        req = dict(path=self.path, revision=revision(raw), changes={})
+        for name, kind, text in [("Строка", "xs:decimal", "1"), ("Статус", "xs:string", "Закрыт"),
+                                 ("Склад", "dcscor:DesignTimeValue", "Справочник.Склады.Чужой"),
+                                 ("Документ", "dcscor:DesignTimeValue", "Документ.Акт.Первый")]:
+            values = parts(text=text)
+            values["filter"] = values["filter"].replace("Строка", name).replace("xs:string", kind)
+            step = dict(appearance=dict(op="add", parts=values))
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                save(dump, dict(req, structure=dict(formSteps=[step])), preview=True)
+        raw = raw.replace(b"</Attributes>", section(item(values)).encode() + b"</Attributes>")
+        self.file.write_bytes(raw)
+        draft = save(dump, dict(req, revision=revision(raw), appearanceDraft=True), preview=True)
+        self.assertEqual(draft["appearanceRules"][0]["locked"], ["filter"])
+
+    def test_typed_conditions(self):
+        self.typed_form()
+        page = self.page()
+        page.click('[data-op="add"]')
+        frame = page.frame_locator("#appearance iframe")
+        popup = frame.locator(".dcs-add-form")
+        add = popup.locator(".dcs-button").first
+        expected = []
+        for name, kind, text, result in [
+            ("Строка", "xs:string", "001", "001"), ("Строка", "xs:string", "Да", "Да"),
+            ("Строка", "xs:string", "2026-01-01", "2026-01-01"), ("Строка", "xs:string", "", ""),
+            ("Флаг", "xs:boolean", "false", "false"), ("Сумма", "xs:decimal", "11,5", "11.5"),
+            ("Составной", "xs:string", "01", "01"), ("Неизвестный", "xs:decimal", "25", "25"),
+            ("Склад", "dcscor:DesignTimeValue", "Справочник.Склады.Главный", "Справочник.Склады.Главный"),
+            ("Статус", "dcscor:DesignTimeValue", "Перечисление.Статусы.Закрыт", "Перечисление.Статусы.Закрыт"),
+            ("Дата", "xs:dateTime", "31.12.2025", "2025-12-31T00:00:00"),
+        ]:
+            with self.subTest(name=name, text=text):
+                frame.locator(f'[data-path="{name}"]').dblclick()
+                if name in ("Составной", "Неизвестный"):
+                    expect(popup.locator(".apKind")).to_have_value("")
+                    popup.locator(".apKind").select_option(kind)
+                control = popup.locator(".apRight")
+                if kind in ("dcscor:DesignTimeValue", "xs:boolean"):
+                    control.select_option(text)
+                else:
+                    control.fill(text)
+                add.click()
+                expect(popup).to_have_count(0)
+                expected.append((kind, result))
+        frame.locator('[data-path="Документ"]').dblclick()
+        add.click()
+        expect(popup.locator(".dcs-add-message")).to_contain_text("предопределённых")
+        popup.locator(".dcs-button").last.click()
+        style = frame.locator(".dcs-ca .dcs-modal-section").first
+        style.locator(".dcs-tool").first.click()
+        style.locator("input").fill("#FF5500")
+        date = frame.locator(".dcs-settings-grid .apRight").last
+        date.fill("31.02.2025")
+        page.locator("#appearance .primary").click()
+        expect(page.locator("#wsError")).to_contain_text("Проверьте дату")
+        date.fill("2025-12-31")
+        page.locator("#appearance .primary").click()
+        expect(page.locator(".apList tbody tr")).to_have_count(1)
+        page.click('[data-op="edit"]')
+        expect(frame.locator(".dcs-window[inert]")).to_have_count(0)
+        expect(frame.locator(".apRight").first).to_have_value("001")
+        frame.locator(".apRight").nth(1).fill("0002")
+        expected[1] = ("xs:string", "0002")
+        page.locator("#appearance .primary").click()
+        expect(page.locator(".apList tbody")).to_contain_text("0002")
+        page.click("#wsCancel")
+        page.evaluate("saveActive()")
+        page.wait_for_function("!active.dirty && !active.saving")
+        self.assertEqual([(n.get(TYPE), n.text or "") for n in xml(self.file).iter("right")], expected)
 
     def test_new_rule_groups_history_save(self):
         page = self.page()
@@ -196,6 +401,7 @@ class Appearance(unittest.TestCase):
         self.assertEqual(rule.findtext("selection/item/field"), "Поле")
         params = {n.findtext("parameter"): n.find("value") for n in rule.find("appearance")}
         self.assertEqual(params["Шрифт"].get("bold"), "true")
+        self.assertIsNone(params["Шрифт"].get("italic"))
         self.assertEqual(params["ЦветФона"].text, "#FF9900")
         self.assertEqual(params["Видимость"].text, "false")
         self.assertEqual(params["Доступность"].text, "false")
@@ -211,9 +417,7 @@ class Appearance(unittest.TestCase):
         frame = page.frame_locator("#appearance iframe")
         frame.locator('[data-prop="comparisonType"]').dblclick()
         frame.locator(".dcs-cell-choice").select_option("NotEqual")
-        frame.locator('[data-prop="right"]').dblclick()
-        frame.locator(".dcs-cell-editor").fill("Change")
-        frame.locator(".dcs-cell-editor").press("Enter")
+        frame.locator(".apRight").fill("Change")
         frame.locator('input[type="text"][aria-label="Font"]').fill("")
         page.locator("#appearance .primary").click()
         expect(page.locator(".apList tbody")).to_contain_text("Строка Not equal to Change")

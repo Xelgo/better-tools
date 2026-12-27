@@ -53,13 +53,25 @@ window.formAppearance = (() => {
     if (t.saving || t.previewing || active !== t || $("wsDialog").open) return;
     let doc = t.doc, index = 0, pending = false;
     const locked = () => !t.support || !t.byId.get("0")?.support;
-    const rows = () => doc.appearanceRules;
+    let snapshot, version;
+    const request = () => ({ appearanceDraft: true, path: t.path, revision: t.revision, structure: t.structure,
+      ownerDraft: formElementsDraft.ownerDraft(t), changes: t.changes, orders: t.orders, removed: t.removed });
+    const stale = () => active !== t || doc !== t.doc || JSON.stringify(request()) !== version;
+    const rows = () => snapshot.appearanceRules;
     const own = i => rows()[i] && !rows()[i].inherited && !locked();
     const title = tr("Условное оформление");
     projects.modal(title, '<div id="appearance"></div>', "", () => false);
     const box = $("appearance");
     $("wsCancel").textContent = tr("Закрыть");
 
+    async function refresh(next) {
+      const body = request();
+      version = JSON.stringify(body);
+      snapshot = await metadataTools.post("preview", body);
+      if (!box.isConnected || !$("wsDialog").open) return;
+      if (stale()) throw Error(hint());
+      list(next);
+    }
     function select(i, initial = false) {
       index = i;
       for (const [j, row] of box.querySelectorAll("tbody tr").entries())
@@ -76,19 +88,23 @@ window.formAppearance = (() => {
       details.querySelector("pre").textContent = item?.xml || "";
     }
     async function change(op, parts, next) {
-      if (pending || doc !== t.doc || active !== t || !box.isConnected || !$("wsDialog").open)
+      if (pending || stale() || !box.isConnected || !$("wsDialog").open)
         throw Error(hint());
       pending = box.inert = true;
       try {
-        await formElementsDraft.changeAppearance(t, { op, index, parts });
+        const original = op === "add" ? undefined : rows()[index].xml;
+        const neighbor = op === "up" || op === "down" ? rows()[next].xml : undefined;
+        await formElementsDraft.changeAppearance(t, { op, index, parts, original, neighbor });
         doc = t.doc;
-        if (box.isConnected && $("wsDialog").open) list(next);
+        box.replaceChildren();
+        await refresh(next);
       } finally {
         pending = box.inert = false;
+        box.querySelector("tr.selected")?.focus();
       }
     }
     function report(e) {
-      $("wsError").textContent = e.message;
+      if (box.isConnected) $("wsError").textContent = e.message;
     }
     function list(next) {
       $("wsTitle").textContent = title;
@@ -142,9 +158,23 @@ window.formAppearance = (() => {
           const note = document.createElement("small");
           note.textContent = item.inherited ? tr("Основная форма · только для чтения") :
             item.locked.length ? tr("Только для чтения · {parts}", { parts: partsText(item.locked) }) : readonly();
+          if (item.invalidOperand && own(i))
+            note.append(" " + tr("Проверьте тип реквизита и наличие значения в выгрузке."));
           row.cells[1].append(note);
         }
+        row.tabIndex = 0;
         row.onclick = () => select(i);
+        row.addEventListener("focusin", () => select(i));
+        row.onkeydown = e => {
+          if (e.key === "Enter" && e.target === row && own(i)) {
+            e.preventDefault();
+            edit("edit");
+          }
+          if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+            e.preventDefault();
+            (e.key === "ArrowDown" ? row.nextElementSibling : row.previousElementSibling)?.focus();
+          }
+        };
         row.ondblclick = e => { if (own(i) && e.target !== check) edit("edit"); };
       }
       select(Math.max(0, Math.min(next, rows().length - 1)), true);
@@ -165,7 +195,7 @@ window.formAppearance = (() => {
       frame.onload = () => {
         if (!frame.isConnected) return;
         try {
-          const read = editor(t, frame, current);
+          const read = editor(t, frame, current, snapshot);
           apply.disabled = false;
           apply.onclick = async () => {
             try {
@@ -179,7 +209,7 @@ window.formAppearance = (() => {
       frame.srcdoc = dcsEditor.frameSource();
       box.replaceChildren(frame, back, apply);
     }
-    list(0);
+    refresh(0).catch(report);
   }
 
   // DOM serialization adds declarations inherited from the synthetic root.
@@ -187,7 +217,7 @@ window.formAppearance = (() => {
     return node.outerHTML.replace(/ xmlns:(dcsset|dcscor|v8|xsi)="[^"]*"/g, "");
   }
 
-  function editor(t, frame, current) {
+  function editor(t, frame, current, snapshot) {
     const win = frame.contentWindow, core = win.DcsPreview, doc = frame.contentDocument;
     const host = doc.getElementById("form-preview");
     const link = doc.createElement("link");
@@ -198,7 +228,7 @@ window.formAppearance = (() => {
     for (const name of ["bg", "fg", "muted", "sidebg", "hover", "active", "line", "accent"])
       doc.body.style.setProperty("--" + name, getComputedStyle(document.body).getPropertyValue("--" + name));
     doc.body.style.colorScheme = document.body.classList.contains("dark") ? "dark" : "light";
-    const paths = new Map([...Object.entries(t.doc.formPaths || {}), ...formElementsDraft.paths(t)]);
+    const paths = new Map(Object.entries(snapshot.paths));
     const fields = [...paths.keys()].map(path => '<field xsi:type="DataSetFieldField"><dataPath>' +
       esc(path) + "</dataPath><field>" + esc(path) + "</field></field>").join("");
     const original = current && parse(current.xml);
@@ -231,17 +261,15 @@ window.formAppearance = (() => {
     function commit(edit) {
       if (edit?.error) return { error: tr("Проверьте поле, вид сравнения и значение.") };
       if (edit?.text?.includes('xsi:type="dcscor:Parameter"')) return { error: tr("Укажите значение или выберите поле.") };
-      const input = host.querySelector(".dcs-add-form input");
-      if (input && !paths.has(input.value.trim())) return { error: tr("Выберите реквизит формы.") };
       if (edit) source = source.slice(0, edit.start) + edit.text + source.slice(edit.end);
       return { source, id: edit?.id };
     }
+    const values = formAppearanceValues(doc, host, paths, model, commit, child);
     core.render(model(), host, {
       onSchemaEdit(compute) {
-        const edit = compute(model());
-        if (!saving) return commit(edit);
-        result = edit;
-        return edit?.error ? edit : null;
+        if (!saving) return values.apply(compute);
+        result = compute(model());
+        return result?.error ? result : null;
       },
       onPropertyEdit(key, prop, v) {
         return commit(core.schemaEdit(model(), { op: "set", id: key, prop, value: v }));
@@ -272,14 +300,14 @@ window.formAppearance = (() => {
       warning.querySelector("pre").textContent = current.xml;
       host.prepend(warning);
     }
-    const names = t.doc.nodes.filter(n => n.orderGroup && !t.removed.includes(n.id)).map(n => n.name);
+    const names = snapshot.names;
     const choices = doc.createElement("datalist");
     choices.id = "targets";
     for (const name of names) choices.append(new win.Option(name));
     selection.append(choices);
     const attributes = doc.createElement("datalist");
     attributes.id = "attributes";
-    for (const path of paths.keys()) attributes.append(new win.Option(path));
+    for (const [path, info] of paths) attributes.append(new win.Option(info.alias, path));
     host.append(attributes);
     dialog.addEventListener("focusin", e => {
       if (selection.contains(e.target)) e.target.setAttribute("list", choices.id);
@@ -303,7 +331,10 @@ window.formAppearance = (() => {
       grid.querySelectorAll(".dcs-add-form input")[1].focus();
     }, true);
     const initial = source;
-    const refresh = () => decorate(doc, host, style, paths, model, commit);
+    const refresh = () => {
+      values.decorate();
+      decorate(host, style, paths);
+    };
     const observer = new win.MutationObserver(refresh);
     refresh();
     observer.observe(host, { childList: true, subtree: true });
@@ -314,6 +345,7 @@ window.formAppearance = (() => {
     }
     return () => {
       doc.activeElement?.blur();
+      values.check();
       if (host.querySelector(".dcs-add-form")) throw Error(tr("Завершите добавление условия или группы."));
       const before = model();
       const tree = before.source.owners[filter]?.el;
@@ -428,7 +460,9 @@ window.formAppearance = (() => {
         let attrs = type.startsWith("mxl:") ? ' xmlns:mxl="' + mxl + '"' : "";
         attrs += ' xsi:type="' + type + '"';
         if (picture && content) {
-          content = "<xr:Ref>" + content + "</xr:Ref><xr:LoadTransparent>true</xr:LoadTransparent>";
+          const transparent = child(setting, "LoadTransparent");
+          content = "<xr:Ref>" + content + "</xr:Ref>" + (transparent ? sectionXml(transparent) :
+            setting ? "" : "<xr:LoadTransparent>true</xr:LoadTransparent>");
         } else if (type === "v8ui:Font" && !content) {
           if (row.querySelector("input[name]:checked") || row.querySelector("input[type=number]").value)
             throw Error(tr("Укажите шрифт стиля или системный шрифт."));
@@ -439,7 +473,9 @@ window.formAppearance = (() => {
           const height = row.querySelector("input[type=number]");
           if (!height.validity.valid) throw Error(tr("Проверьте размер шрифта."));
           if (height.value) attrs += ' height="' + height.value + '"';
-          for (const flag of row.querySelectorAll("input[name]")) attrs += " " + flag.name + '="' + flag.checked + '"';
+          for (const flag of row.querySelectorAll("input[name]")) {
+            if (flag.checked || setting?.hasAttribute(flag.name)) attrs += " " + flag.name + '="' + flag.checked + '"';
+          }
           attrs += ' kind="' + (field.value.startsWith("sys:") ? "WindowsFont" : "StyleItem") + '"';
           content = "";
         } else if (type === "v8ui:Color" && !/^(#[\da-f]{6}|(?:web|win|style):[\wА-Яа-яЁё]+|auto)$/i.test(field.value))
@@ -463,7 +499,7 @@ window.formAppearance = (() => {
   }
 
   // Keep the bundled core isolated. Localize its fixed captions only, never names or user data.
-  function decorate(doc, host, style, paths, model, commit) {
+  function decorate(host, style, paths) {
     for (const el of host.querySelectorAll(".dcs-grid-empty")) {
       if (el.closest(".dcs-ca") && el.textContent !== tr("Нет строк")) el.textContent = tr("Нет строк");
     }
@@ -495,7 +531,7 @@ window.formAppearance = (() => {
       tool.title = tr(tool.title);
     }
     for (const el of host.querySelectorAll(".dcs-head th,.dcs-modal-caption,.dcs-add-title,.dcs-add-label," +
-      ".dcs-add-buttons .dcs-button,.dcs-root-name span,.dcs-folder span,select option,.dcs-cell-text[data-prop=comparisonType]," +
+      ".dcs-add-buttons .dcs-button,.dcs-root-name span,.dcs-folder span,select:not(.apRight,.apKind) option,.dcs-cell-text[data-prop=comparisonType]," +
       ".dcs-cell-text[data-prop=filterGroup]")) {
       const text = el.firstChild;
       if (text?.nodeType === 3 && text.data !== tr(text.data)) text.data = tr(text.data);
@@ -506,67 +542,6 @@ window.formAppearance = (() => {
     }
     for (const el of host.querySelectorAll("[placeholder]")) {
       el.placeholder = el.placeholder.includes("&Параметр") ? tr("Текст, число, Да/Нет или ДД.ММ.ГГГГ") : tr(el.placeholder);
-    }
-    const rows = host.querySelectorAll(".dcs-settings-grid tr[data-id]:not([data-ready])");
-    if (!rows.length) return;
-    const current = model();
-    for (const row of rows) {
-      row.dataset.ready = "1";
-      const key = row.dataset.id;
-      const owner = current.source.owners[key]?.el;
-      const left = child(owner, "left");
-      if (!left) continue;
-      const field = doc.createElement("input");
-      field.value = left.textContent;
-      field.className = "apLeft";
-      field.setAttribute("list", "attributes");
-      field.setAttribute("aria-label", tr("Поле отбора"));
-      row.cells[1].replaceChildren(field);
-      const right = child(owner, "right");
-      if (!["Filled", "NotFilled"].includes(value(owner, "comparisonType"))) {
-        const cell = row.cells[3];
-        const kind = doc.createElement("select");
-        kind.className = "apKind";
-        kind.setAttribute("aria-label", tr("Тип значения"));
-        const original = right?.getAttribute("xsi:type") || "xs:string";
-        kind.append(new Option(tr("Строка"), "xs:string"), new Option(tr("Поле"), "dcscor:Field"));
-        const types = { "xs:decimal": tr("Число"), "xs:dateTime": tr("Дата"), "xs:boolean": tr("Булево") };
-        if (Object.hasOwn(types, original)) kind.append(new Option(types[original], original));
-        kind.value = original;
-        const literal = cell.firstChild;
-        const ref = field.cloneNode();
-        ref.setAttribute("aria-label", tr("Сравнить с полем"));
-        ref.value = right?.textContent || "";
-        cell.append(ref, kind);
-        const show = () => {
-          const byField = kind.value === "dcscor:Field";
-          literal.hidden = byField || original === "dcscor:Field";
-          ref.hidden = !literal.hidden;
-          if (byField) ref.setAttribute("list", "attributes");
-          else ref.removeAttribute("list");
-        };
-        show();
-        kind.onchange = ref.onchange = () => {
-          const m = model(), item = m.source.owners[key].el, node = child(item, "right");
-          const { start, close } = m.source.pos.rec(node || child(item, "comparisonType"));
-          show();
-          if (kind.value === "dcscor:Field" && !paths.has(ref.value)) ref.value = field.value;
-          const text = literal.hidden ? ref.value : (right && original === kind.value ? right : node)?.textContent || "";
-          literal.textContent = text;
-          commit({ start: node ? start : close, end: close,
-            text: '<dcsset:right xsi:type="' + kind.value + '">' + esc(text) + "</dcsset:right>" });
-        };
-      }
-      field.onchange = () => {
-        const m = model(), node = child(m.source.owners[key].el, "left");
-        if (!paths.has(field.value)) {
-          field.value = node.textContent;
-          $("wsError").textContent = tr("Выберите реквизит формы.");
-          return;
-        }
-        const { start, close } = m.source.pos.rec(node);
-        commit({ start, end: close, text: '<dcsset:left xsi:type="dcscor:Field">' + esc(field.value) + "</dcsset:left>" });
-      };
     }
   }
   return { open };
