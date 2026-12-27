@@ -266,8 +266,13 @@ class FoldModule(Browser):
         point = self.point(page, line, gutter)
         page.mouse.click(point["x"], point["y"], button="right")
         expect(self.item(page, "Сворачивание")).to_be_visible()
-        # The menu ignores the mouse for a moment after it appears.
-        page.wait_for_timeout(200)
+
+    def click_item(self, page, item):
+        # Monaco включает выбор по mouseup и подавление contextmenu одним отложенным вызовом.
+        # Событие без всплытия проверяет готовность именно этого пункта, не выполняя команду.
+        page.wait_for_function("""link => !link.parentElement.dispatchEvent(
+            new MouseEvent("contextmenu", {cancelable: true}))""", arg=item.element_handle())
+        item.click()
 
     def submenu(self, page, keys):
         names = ("Свернуть", "Развернуть", "Свернуть всё", "Развернуть всё")
@@ -276,10 +281,9 @@ class FoldModule(Browser):
 
     def choose(self, page, line, name, gutter=False):
         self.open_menu(page, line, gutter)
-        self.item(page, "Сворачивание").click()
-        page.wait_for_timeout(200)
-        page.locator(".monaco-submenu .action-menu-item").filter(
-            has=page.get_by_text(name, exact=True)).click()
+        self.click_item(page, self.item(page, "Сворачивание"))
+        item = page.locator(".monaco-submenu .action-menu-item").filter(has=page.get_by_text(name, exact=True))
+        self.click_item(page, item)
         expect(page.locator(".monaco-menu")).to_have_count(0)
 
     def test_folds_and_unfolds_block_by_block(self):
