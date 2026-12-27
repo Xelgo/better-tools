@@ -7,7 +7,7 @@ from language import tr
 from xml_schema import Field
 
 
-PICTURES = {"ChoiceButtonPicture", "ValuesPicture"}
+PICTURES = {"ChoiceButtonPicture", "ValuesPicture", "HeaderPicture"}
 NESTED = PICTURES | {"Border", "TypeLink"}
 _CONTROL_TYPE = "{http://www.w3.org/2001/XMLSchema-instance}type"
 _BORDERS = {
@@ -59,7 +59,7 @@ def list_groups(root):
     return dict.fromkeys(lists, choices)
 
 
-def schema_for(item, schema, targets, groups):
+def schema_for(item, schema, targets, groups, *, column):
     replacements = {}
     if item.tag == "Table" and "UserSettingsGroup" in schema and len(item.findall("DataPath")) == 1:
         choices = groups.get(item.findtext("DataPath"))
@@ -76,6 +76,8 @@ def schema_for(item, schema, targets, groups):
             choices.pop(current, None)
         replacements["TypeLink"] = Field("choice", default="", choices=choices, label=schema["TypeLink"].label)
     for key in PICTURES.intersection(schema):
+        if key == "HeaderPicture" and not column:
+            continue
         replacements[key] = Field("picture", default="", label=schema[key].label)
     return schema | replacements if replacements else schema
 

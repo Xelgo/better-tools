@@ -657,7 +657,7 @@ def _project(raw, changes=(), *, explicit=False, title_languages=()):
             marked = {ref for ref, (start, end) in _spans(raw, containers, whole=True).items()
                       if b"<!" in raw[start:end] or b"<?" in raw[start:end]}
 
-    def visit(el, parent, group, order_group=None):
+    def visit(el, parent, group, order_group=None, *, column=False):
         prop_root = el.find("Properties")
         if prop_root is None:
             prop_root = el
@@ -668,7 +668,7 @@ def _project(raw, changes=(), *, explicit=False, title_languages=()):
         node_id = ids[el]
         schema = form_fields(version, el.tag) if form else {}
         if schema:
-            schema = form_field_values.schema_for(el, schema, link_targets, list_groups)
+            schema = form_field_values.schema_for(el, schema, link_targets, list_groups, column=column)
         root_fields = configuration.fields(el, version) if el.tag == "Configuration" and parent is None else {}
         standard = el.tag == "StandardAttribute"
         metadata_settings = root.tag == "MetaDataObject" and not standard and el.tag != "Configuration"
@@ -1175,7 +1175,8 @@ def _project(raw, changes=(), *, explicit=False, title_languages=()):
                 elif child.tag in _FORM_GROUPS:
                     for item in child:
                         visit(item, node_id, _FORM_GROUPS[child.tag],
-                              ids[child] if child.tag == "ChildItems" else None)
+                              ids[child] if child.tag == "ChildItems" else None,
+                              column=child.tag == "ChildItems" and el.tag in ("Table", "ColumnGroup"))
                 elif el.tag == "AdditionalColumns" and child.tag == "Column":
                     visit(child, node_id, "Колонки")
                 elif child.tag in ("SelectedItemsActionsPanel", "RowActionsPanel", "SearchStringAddition",

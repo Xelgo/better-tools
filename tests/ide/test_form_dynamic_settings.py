@@ -91,7 +91,14 @@ class ListEditor(McpArea):
         self.assertNotIn("ViewMode", props)
         result = self.request(PROPERTIES, **args, changes=[dict(name="CommandSet", value=["Refresh"])])
         self.request("add_form_element", revision=result["revision"], parent=table, dataPath=nested)
+        state = self.request(SNAPSHOT)
+        item = next(i for i in state["children"] if i["name"] == table)
+        column = next(i for i in item["children"] if i.get("data") == nested)
+        self.request(PROPERTIES, revision=state["revision"], refs=[column["ref"]],
+                     changes=[dict(name="HeaderPicture", value="StdPicture.Print"), dict(name="CellHyperlink", value=True)])
         element = xml(self.file).find(f".//Table[@name='{table}']")
+        self.assertEqual(element.findtext(".//HeaderPicture/Ref"), "StdPicture.Print")
+        self.assertEqual(element.findtext(".//CellHyperlink"), "true")
         self.assertEqual(element.findtext("CommandSet/ExcludedCommand"), "Refresh")
         self.assertIn(nested, [p.text for p in element.iter("DataPath")])
         self.assertEqual(element.findtext("RowPictureDataPath"), self.list_name + ".DefaultPicture")
@@ -119,6 +126,7 @@ class ListEditor(McpArea):
         self.assertEqual(info["settings"]["keys"], ["Ключ"])
         raw = self.file.read_bytes()
         for patch in (dict(parameters=[dict(params, value="строка")]), dict(filter=[dict(rule, items=[])]),
+                      dict(dataParameters=[dict(params, type="xs:dateTime", value="2026-02-29T00:00:00")]),
                       dict(always=["Чужая.Ключ"]), dict(fields=[*sections["fields"], *sections["fields"]])):
             failed = self.ask(TOOL, self.root.name, formPath=self.form, name=self.list_name,
                               revision=state["revision"], sections=patch)
