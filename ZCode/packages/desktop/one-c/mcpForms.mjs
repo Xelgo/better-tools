@@ -327,7 +327,7 @@ export function registerFormTools(register, { fqn, properties, fieldNames, resol
   );
   tool(
     "add_form_element",
-    "Добавить элемент управляемой формы, в том числе во внешнем объекте. Для dataPath можно задать kind из dataPaths[путь].kinds в снимке или оставить вид по умолчанию. Без привязки возьмите kind из formElementKinds либо formFieldKinds для полей. parent и before — имена контейнера и следующего элемента, source — таблица дополнения. Для реквизита формы укажите kind=Attribute, name и type как в create_metadata. Для списка используйте form_dynamic_list. Для таблицы списка columns задаёт пути колонок в нужном порядке, [] создаёт пустую таблицу.",
+    "Добавить элемент управляемой формы, в том числе во внешнем объекте. Для dataPath можно задать kind из dataPaths[путь].kinds в снимке или оставить вид по умолчанию. Без привязки возьмите kind из formElementKinds либо formFieldKinds для полей. parent и before — имена контейнера и следующего элемента, source — таблица дополнения. Для реквизита формы укажите kind=Attribute, name и type как в create_metadata. Для списка используйте form_dynamic_list. Для таблицы списка columns задаёт пути колонок в нужном порядке, [] создаёт пустую таблицу. Чтобы добавить несколько колонок в готовую таблицу или группу колонок, передайте parent и columns без dataPath.",
     {
       formPath: fqn,
       revision: z.string(),
@@ -365,6 +365,7 @@ export function registerFormTools(register, { fqn, properties, fieldNames, resol
         controls: [element.parent, element.before, element.source, attribute ? undefined : name],
         attribute: attribute ? name : element.dataPath?.split(".")[0], command: element.command,
       });
+      for (const path of element.columns ?? []) checkFormSource(doc, { attribute: path.split(".")[0] });
       if (attribute ? !name || !type || Object.keys(options).length : type !== undefined)
         throw Error("Для Attribute нужны name и type без параметров размещения. Для других элементов уберите type.");
       const step = attribute ? { attribute: { name, ...attributeType(type, dataType) } } : { element };
@@ -373,6 +374,8 @@ export function registerFormTools(register, { fqn, properties, fieldNames, resol
         changes: {},
         structure: { formSteps: [step] },
       });
+      if (saved.addedElement?.names)
+        return { revision: saved.revision, names: saved.addedElement.names, ...languageHint(project.name, saved) };
       return { revision: saved.revision, name: saved.addedElement, dataPath: element.dataPath, ...languageHint(project.name, saved) };
     },
   );

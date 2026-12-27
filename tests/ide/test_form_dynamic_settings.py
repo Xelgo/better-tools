@@ -180,6 +180,25 @@ class ListEditor(McpArea):
         self.assertIn("error", invalid)
         self.assertEqual(original, self.file.read_bytes())
 
+    def test_add_columns_together(self):
+        self.fixture("<ListSettings/>")
+        self.attach("configuration", self.root)
+        state = self.request(SNAPSHOT)
+        group, table = name(), name()
+        state = self.request("add_form_element", revision=state["revision"], dataPath=self.list_name, name=table, columns=[])
+        state = self.request("add_form_element", revision=state["revision"], kind="ColumnGroup", parent=table, name=group)
+        args = dict(parent=group, revision=state["revision"])
+        columns = [self.list_name + suffix for suffix in (".Ref.Number", ".Date")]
+        before = self.file.read_bytes()
+        for invalid in ([], [*columns, "Чужой.Номер"], columns * 2):
+            failed = self.ask("add_form_element", self.root.name, formPath=self.form, **args, columns=invalid)
+            self.assertTrue("error" in failed or "refused" in failed)
+            self.assertEqual(before, self.file.read_bytes())
+        added = self.request("add_form_element", **args, columns=columns)
+        self.assertEqual(len(added["names"]), len(columns))
+        saved = xml(self.file).find(f".//ColumnGroup[@name='{group}']")
+        self.assertEqual([p.text for p in saved.iter("DataPath")], columns)
+
     def test_user_settings_group(self):
         self.fixture("<ListSettings/>")
         self.attach("configuration", self.root)

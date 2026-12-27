@@ -265,8 +265,16 @@ def template(root, spec, available, source_names=()):
     base = root.find("BaseForm")
     selected = spec.get("columns")
     if "columns" in spec:
-        if (paths or kind != "Table" or not available.get(path, {}).get("dynamicList") or not isinstance(selected, list)
-                or not all(isinstance(p, str) and available.get(p, {}).get("table") == path for p in selected)
+        if not path and parent.tag in ("Table", "ColumnGroup") and not spec.keys() - {"columns", "parent", "before"}:
+            table = next((c for c in working if c.tag == "Table" and parent in c.iter()), None)
+            source_path = table.findtext("DataPath") if table is not None else None
+            paths = selected
+            if not paths:
+                raise ValueError(tr("Проверьте колонки динамического списка"))
+        else:
+            source_path = path if kind == "Table" and not paths else None
+        if (not available.get(source_path, {}).get("dynamicList") or not isinstance(selected, list)
+                or not all(isinstance(p, str) and available.get(p, {}).get("table") == source_path for p in selected)
                 or len(set(selected)) != len(selected)):
             raise ValueError(tr("Проверьте колонки динамического списка"))
     if not paths:
@@ -388,6 +396,8 @@ def template(root, spec, available, source_names=()):
                 check_placement(working, parent, available, key, field.get("kind"), borrowed=base is not None)
                 fragment, name = build(field["kind"], key)
             except ValueError as error:
+                if selected is not None:
+                    raise
                 skipped.append(f"{key} — {error}")
                 continue
             fragments.append(fragment)
