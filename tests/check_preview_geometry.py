@@ -5,7 +5,6 @@ python tests/check_preview_geometry.py --compare reference.json --app <ката�
 """
 
 import argparse
-import hashlib
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -44,7 +43,10 @@ SNAPSHOT = """async () => {
       style.display, style.visibility, style.opacity, el.hidden, text, el.value, el.checked, el.placeholder, picture]);
   }
   if (rows.length < 2 || !root().closest("#form-preview")) throw Error("Нет элементов движка");
-  return rows;
+  // Из браузера передаём только размер и отпечаток. Тексты формы остаются на странице.
+  const bytes = new TextEncoder().encode(JSON.stringify(rows));
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return [rows.length, Array.from(new Uint8Array(digest), x => x.toString(16).padStart(2, "0")).join("")];
 }"""
 
 
@@ -64,9 +66,7 @@ def capture(page, path, widths, looks, both):
             for tab in range(2 if both else 1):
                 if both:
                     page.evaluate("i => measureForm.pages()[i].click()", tab)
-                rows = page.evaluate(SNAPSHOT)
-                data = json.dumps(rows, ensure_ascii=False, separators=(",", ":")).encode()
-                yield f"{look}-{width}-{tab}", [len(rows), hashlib.sha256(data).hexdigest()]
+                yield f"{look}-{width}-{tab}", page.evaluate(SNAPSHOT)
 
 
 def main():
