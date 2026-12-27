@@ -172,7 +172,7 @@ def properties(spec):
 
     def text(key):
         s = spec.get(key, "")
-        if not isinstance(s, str) or len(s) > 65535:
+        if not isinstance(s, str) or (key != "comment" and len(s) > 65535):
             raise ValueError(tr("Некорректное текстовое свойство"))
         return escape(s)
 
@@ -181,7 +181,8 @@ def properties(spec):
     return f"<Name>{name}</Name><Synonym>{item}</Synonym><Comment>{text('comment')}</Comment>"
 
 
-def fragment(spec, cfg, owner=None, uid=None, ancestors=(), *, version="2.20", owner_kind=None, in_section=False):
+def fragment(spec, cfg, owner=None, uid=None, ancestors=(), *, version="2.20", owner_kind=None, in_section=False,
+             dump=None):
     kind = spec["kind"]
     props = properties(spec)
     name = spec["name"]
@@ -209,7 +210,7 @@ def fragment(spec, cfg, owner=None, uid=None, ancestors=(), *, version="2.20", o
     elif kind == "Function":
         type_xml = typed(dict(type="string", length=10), cfg)
     elif kind in TYPED:
-        type_xml = typed(spec, cfg, kind == "Resource" and tag not in ("InformationRegister", "Cube"))
+        type_xml = typed(spec, cfg, kind == "Resource" and tag not in ("InformationRegister", "Cube"), dump=dump)
     if kind in ("Template", "CommonTemplate"):
         template = spec.get("templateType", "SpreadsheetDocument")
         if template not in templates.TYPES:
@@ -922,7 +923,7 @@ def project_fields(dump, raw, draft, data, mode, rel, cleared=None):
         uid = uuid5(NAMESPACE_OID, f"{owner.get('uuid')}:{base}:{kind}:{name}:{token}") if token else None
         copying = "copyFrom" in spec
         if pasted:
-            content = member_clipboard.render(pasted, kind, name, uid, owner, cfg, root.get("version", "2.20"),
+            content = member_clipboard.render(pasted, kind, name, uid, owner, cfg, dump, root.get("version", "2.20"),
                                               parent.tag == "TabularSection", internal, errors)
         elif copying:
             source = next((e for e in children if e.tag == kind and
@@ -932,7 +933,7 @@ def project_fields(dump, raw, draft, data, mode, rel, cleared=None):
             content = tree_edits.clone_member(raw, source, f"{base}.{list(children).index(source)}", name, uid)
         else:
             content = fragment(spec, cfg, owner, uid, Path(rel).with_suffix("").parts[1::2] if rel else (),
-                               version=root.get("version", "2.20"), in_section=parent.tag == "TabularSection")
+                               version=root.get("version", "2.20"), in_section=parent.tag == "TabularSection", dump=dump)
         content = fit_line_numbers(dump, content)
         if copying:
             entry = deepcopy(source)
@@ -977,9 +978,9 @@ def project_fields(dump, raw, draft, data, mode, rel, cleared=None):
                 raise ValueError(tr("У объекта нет свойства «Тип»"))
             numeric = item["kind"] == "Resource" and owner.tag != "InformationRegister"
             if prop.get("adopted"):
-                updates[prop["id"]], type_states[ref] = adopted_description(spec, prop["types"], cfg, numeric)
+                updates[prop["id"]], type_states[ref] = adopted_description(spec, prop["types"], cfg, numeric, dump)
             else:
-                updates[prop["id"]] = typed(spec, cfg, numeric)
+                updates[prop["id"]] = typed(spec, cfg, numeric, dump=dump)
         for field, (key, kinds) in DOCUMENT_LINKS.items():
             if field not in draft:
                 continue

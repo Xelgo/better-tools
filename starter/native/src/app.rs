@@ -376,7 +376,8 @@ impl App {
                 };
                 self.releases.clear();
                 self.source.clear();
-                let feed = apps::catalog(&Source::new(&self.cat.home, source, &self.password)?)?;
+                let place = Source::new(&self.cat.home, source, &self.password)?;
+                let feed = apps::catalog(place, report)?;
                 self.releases = feed
                     .as_array()
                     .context(tr!("Некорректный каталог"))?

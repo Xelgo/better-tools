@@ -2,7 +2,9 @@
 from language import error_text, render, tr
 from pathlib import Path
 import xml.etree.ElementTree as ET
+from xml.parsers import expat
 from collections import defaultdict
+from contextlib import nullcontext
 import re
 import csv
 import hashlib
@@ -324,6 +326,24 @@ def xml(source):
     root=ET.fromstring(source) if isinstance(source,bytes) else ET.parse(source).getroot()
     for el in root.iter():
         el.tag=el.tag.rpartition('}')[2]
+    return root
+
+
+def role_xml(raw, path, needle, key):
+    try:
+        header = raw[:256].lower()
+        utf8 = b"\0" not in header and (b"encoding" not in header or b"utf-8" in header)
+        if utf8 and needle not in raw and b"&#" not in raw and re.search(rb"<Rights[\s/>]", raw):
+            names = re.findall(rb'<(?:\w+:)?name\b[^>]*>([^<.]+\.[^<]+)', raw)
+            if not any(value.decode().strip().casefold() == key for value in names):
+                # Проверить целостность XML без построения дерева прав.
+                expat.ParserCreate(namespace_separator="}").Parse(raw, True)
+                return None
+        root = xml(raw)
+    except (ET.ParseError, expat.ExpatError, ValueError, LookupError) as exc:
+        raise ValueError(tr("Не удалось прочитать права в {path}", {"path": path})) from exc
+    if root.tag != "Rights":
+        raise ValueError(tr("В файле {path} нет корневого элемента Rights", {"path": path}))
     return root
 
 EXTERNAL_FORMATS = {"ExternalDataProcessor": ".epf", "ExternalReport": ".erf"}
@@ -681,8 +701,9 @@ class Dump:
                              synonym=localized(props, "Synonym"), dataType=type_summary(props)))
         return rows
 
-    def _relation_members(self, kind):
-        cfg = xml(self.path('Configuration.xml'))
+    def _relation_members(self, kind, writer=nullcontext()):
+        with writer:
+            cfg = xml(self.path('Configuration.xml'))
         for member in cfg.findall('Configuration/ChildObjects/' + kind):
             label = (member.text or '').strip()
             yield label, object_path(kind, label)
@@ -730,7 +751,7 @@ class Dump:
                 matches[register_key].append(f'Document.{label}')
         return {fqn: matches[fqn.casefold()] for fqn in fqns}
 
-    def relations(self, rel, kind):
+    def relations(self, rel, kind, writer=nullcontext()):
         """Read explicit memberships, never compute effective role permissions."""
         sources = {
             'DocumentJournal': ('', 'DocumentJournal/Properties/RegisteredDocuments/Item'),
@@ -741,11 +762,14 @@ class Dump:
         }
         if kind != 'Document' and kind not in sources:
             raise ValueError(tr('Неизвестный вид связи'))
-        source=xml(self.path(rel))[0]
+        with writer:
+            source=xml(self.path(rel))[0]
         name=source.findtext('Properties/Name')
         if not name or source.tag not in LABELS:
             raise ValueError(tr('Нет имени объекта'))
-        key=f'{source.tag}.{name}'.casefold()
+        address=f'{source.tag}.{name}'
+        key=address.casefold()
+        needle=address.encode()
         result=[]
         missing=0
         if kind=='Document':
@@ -757,9 +781,17 @@ class Dump:
                     result.append(dict(name=label,target=path,detail=tr('Заимствован') if adopted else ''))
             return dict(items=result,missing=missing,damaged=damaged)
         suffix,query=sources[kind]
-        for label, path in self._relation_members(kind):
+        for label, path in self._relation_members(kind, writer):
             try:
-                root=xml(self.path(path[:-4]+suffix if suffix else path))
+                if kind == 'Role':
+                    rights_path = path[:-4] + suffix
+                    with writer:
+                        raw = self.path(rights_path).read_bytes()
+                    root = role_xml(raw, rights_path, needle, key)
+                    if root is None:
+                        continue
+                else:
+                    root=xml(self.path(path[:-4]+suffix if suffix else path))
             except FileNotFoundError:
                 missing+=1
                 continue

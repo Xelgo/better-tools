@@ -102,11 +102,21 @@ _OBJECT_FLAGS = {
     "AllowNull",
 }
 _OBJECT_LIMITS = {
-    "NumberLength": 11,
-    "CodeLength": 25,
-    "DescriptionLength": 150,
+    "NumberLength": 634,
+    "CodeLength": 634,
+    "DescriptionLength": 634,
     "LineNumberLength": 9,
     "LevelCount": 99,
+}
+# В файловой базе 8.5.1 длину строки ограничивает и размер ключа индекса.
+_LENGTH_LIMITS = {
+    ("Catalog", "CodeLength"): 50,
+    ("Document", "NumberLength"): 50,
+    ("DocumentNumerator", "NumberLength"): 4294967295,
+    ("ChartOfCalculationTypes", "CodeLength"): 40,
+    ("ChartOfAccounts", "CodeLength"): 628,
+    ("ChartOfAccounts", "DescriptionLength"): 628,
+    ("Task", "DescriptionLength"): 633,
 }
 _OBJECT_CHOICES = {
     "DependenceOnCalculationTypes": "DontUse OnRegistrationPeriod OnActionPeriod",
@@ -226,7 +236,7 @@ def metadata_field(kind, key, initial=None):
     if key in _OBJECT_CHOICES:
         return Field("choice", initial, choices=dict.fromkeys(_OBJECT_CHOICES[key].split()))
     if key in _OBJECT_LIMITS:
-        return Field("number", initial, limit=_OBJECT_LIMITS[key])
+        return Field("number", initial, limit=_LENGTH_LIMITS.get((kind, key), _OBJECT_LIMITS[key]))
     if key in _SWITCHES or key in _OBJECT_FLAGS or (
         kind == "Subsystem" and key in {"IncludeInCommandInterface", "UseOneCommand"}
     ) or (

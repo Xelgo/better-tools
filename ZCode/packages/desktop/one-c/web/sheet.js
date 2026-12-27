@@ -457,8 +457,14 @@ window.sheetEditor = (() => {
   function moveArea(i) {
     const t=active, area=areas(t).find(a=>String(a.index)===i);
     if (!area) return;
-    const first=area.r<0 && area.grid ? Object.keys(t.sheet.rows).find(r=>row(t,r).grid===area.grid) : area.r;
-    select(t,Number(first??0),area.c,false,"area",null,area.index);
+    let first=area.r;
+    if (first<0) {
+      // 空标识表示默认列网格，XML 中省略的空行也使用它。
+      first=0;
+      while (first<t.sheet.viewHeight && row(t,first).grid!==area.grid) first++;
+      if (first===t.sheet.viewHeight) return;
+    }
+    select(t,first,area.c,false,"area",null,area.index);
   }
   let drag;
   grid.onpointerdown=e=>{
@@ -517,7 +523,7 @@ window.sheetEditor = (() => {
   viewport.onpaste=e=>{
     if (!valid(active) || field.disabled || e.target!==viewport) return;
     e.preventDefault();
-    cellChange({value:e.clipboardData.getData("text/plain")});
+    cellChange({value:e.clipboardData.getData("text/plain").replace(/\r\n?/g,"\n")});
   };
   field.onfocus=()=>{editSession={};};
   field.oninput=()=>cellChange({value:field.value},editSession);

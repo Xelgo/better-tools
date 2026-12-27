@@ -1,4 +1,20 @@
 window.bslLiteral = (() => {
+  // 续行之间的 BSL 注释不属于字符串，保留原文和后面一行的位置。
+  function decode(raw) {
+    const lines = [], comments = [];
+    for (const line of raw.split(/\r?\n/)) {
+      const part = line.trimStart();
+      if (lines.length && (!part || part.startsWith("//")))
+        comments.push({ before: lines.length, line });
+      else lines.push(lines.length && part.startsWith("|") ? part.slice(1) : line);
+    }
+    return {
+      source: lines.join("\n").replaceAll('""', '"'),
+      indent: raw.match(/\n([ \t]*)\|/)?.[1] || "",
+      comments,
+    };
+  }
+
   // Locate the enclosing BSL token. A doubled quote is part of the string.
   function capture(model, selection) {
     const source = model.getValue();
@@ -6,7 +22,8 @@ window.bslLiteral = (() => {
       b = model.getOffsetAt(selection.getEndPosition());
     let start = -1;
     for (let i = 0; i < source.length && (i <= a || start >= 0); i++) {
-      if (start < 0 && source.startsWith("//", i)) {
+      if (source.startsWith("//", i) &&
+          (start < 0 || !source.slice(source.lastIndexOf("\n", i) + 1, i).trim())) {
         i = source.indexOf("\n", i);
         if (i < 0) break;
       } else if (source[i] === '"') {
@@ -14,15 +31,9 @@ window.bslLiteral = (() => {
         else if (source[i + 1] === '"') i++;
         else {
           if (start <= a && b <= i + 1) {
-            const value = source
-              .slice(start + 1, i)
-              .replaceAll('""', '"')
-              .replace(/\r?\n[ \t]*\|/g, "\n");
-            const indent = source.slice(start + 1, i).match(/\r?\n([ \t]*)\|/)?.[1] || "";
             return {
-              source: value,
+              ...decode(source.slice(start + 1, i)),
               mode: "literal",
-              indent,
               range: monaco.Range.fromPositions(
                 model.getPositionAt(start),
                 model.getPositionAt(i + 1),
@@ -46,9 +57,16 @@ window.bslLiteral = (() => {
   }
 
   function quote(target, text) {
-    return (
-      '"' + text.replaceAll('"', '""').replace(/\r?\n/g, "\n" + (target.indent || "") + "|") + '"'
-    );
+    const { indent = "", comments = [] } = target;
+    const lines = text.replaceAll('"', '""').split(/\r?\n/);
+    if (lines.length === 1 && comments.length)
+      return "\n" + comments.map(c => c.line).join("\n") + "\n" + indent + '"' + lines[0] + '"';
+    const result = lines.map((line, i) => (i ? indent + "|" : '"') + line);
+    for (let i = comments.length - 1; i >= 0; i--) {
+      const at = Math.min(comments[i].before, lines.length - 1);
+      result[at] = comments[i].line + "\n" + result[at];
+    }
+    return result.join("\n") + '"';
   }
   return { capture, quote };
 })();
