@@ -68,16 +68,152 @@ window.formList = (() => {
     return rows.map(([key, label, value, removeAlways]) =>
       ({ key, label, value, removeAlways, group: tr.mark("Динамический список"), kind: "formDetail", list: true }));
   }
+  function sectionsEditor(t, node, locked) {
+    const initial = t.doc.layout.listSources[node.name].sections;
+    const draft = structuredClone(initial);
+    const names = { source: tr("Запрос"), fields: tr("Поля"), calculated: tr("Вычисляемые поля"),
+      parameters: tr("Параметры"), filter: tr("Отбор"), order: tr("Порядок"),
+      groups: tr("Группировка"), appearance: tr("Условное оформление") };
+    const types = { "xs:string": tr("Строка"), "xs:decimal": tr("Число"),
+      "xs:boolean": tr("Булево"), "xs:dateTime": tr("Дата") };
+    const comparisons = { Equal: tr("Равно"), NotEqual: tr("Не равно"), Less: tr("Меньше"),
+      LessOrEqual: tr("Меньше или равно"), Greater: tr("Больше"), GreaterOrEqual: tr("Больше или равно"),
+      Contains: tr("Содержит"), NotContains: tr("Не содержит"), BeginsWith: tr("Начинается с"),
+      NotBeginsWith: tr("Не начинается с"), Like: tr("Подобно"), NotLike: tr("Не подобно"),
+      InHierarchy: tr("В иерархии"), NotInHierarchy: tr("Не в иерархии"),
+      Filled: tr("Заполнено"), NotFilled: tr("Не заполнено") };
+    const empty = () => ({ field: "", comparison: "Equal", type: "xs:string", value: "" });
+    const templates = {
+      fields: { path: "", field: "" }, calculated: { name: "", expression: "" },
+      parameters: { name: "", type: "xs:string", value: "" }, filter: empty(),
+      order: { field: "", direction: "Asc" }, groups: { field: "" },
+      appearance: { field: "", parameter: "ЦветФона", value: "#FFFFCC", filter: [] },
+    };
+    const labels = { field: tr("Поле"), path: tr("Путь к данным"), name: tr("Имя"), type: tr("Тип"),
+      value: tr("Значение"), expression: tr("Выражение"), comparison: tr("Вид сравнения"),
+      direction: tr("Направление"), parameter: tr("Оформление"), filter: tr("Условие") };
+    const pick = { comparison: comparisons, direction: { Asc: tr("По возрастанию"), Desc: tr("По убыванию") },
+      parameter: { ЦветФона: tr("Цвет фона"), ЦветТекста: tr("Цвет текста") } };
+    const paths = Object.entries(t.doc.formPaths || {}).filter(([, info]) => info.listField && info.table === node.name);
+    const choices = $("listFieldNames");
+    for (const [path, info] of paths) {
+      const option = document.createElement("option");
+      option.value = path.slice(node.name.length + 1);
+      option.label = info.alias.slice(node.name.length + 1);
+      choices.append(option);
+    }
+    let tab = "source";
+    const rows = $("listRows");
+    function button(parent, label, action, disabled = false) {
+      const el = document.createElement("button");
+      el.type = "button";
+      el.textContent = label;
+      el.disabled = disabled;
+      el.onclick = action;
+      parent.append(el);
+      return el;
+    }
+    function cell(parent, row, key) {
+      const label = document.createElement("label");
+      label.textContent = labels[key];
+      const condition = Object.hasOwn(row, "comparison");
+      const unary = condition && ["Filled", "NotFilled"].includes(row.comparison);
+      const typeOptions = condition ? { ...types, "dcscor:Field": tr("Поле") } : types;
+      let options = key === "type" ? typeOptions : pick[key];
+      if (key === "value" && row.type === "xs:boolean") options = { true: tr("Да"), false: tr("Нет") };
+      const input = document.createElement(options ? "select" : "input");
+      if (options) for (const [value, text] of Object.entries(options)) input.add(new Option(text, value));
+      input.value = row[key];
+      input.disabled = locked || unary && ["type", "value"].includes(key);
+      if (key === "field" || key === "value" && row.type === "dcscor:Field") input.setAttribute("list", choices.id);
+      if (key === "field" && row.parameter) input.placeholder = tr("Вся строка");
+      if (key === "value" && row.type === "xs:dateTime") input.placeholder = "2026-12-31T00:00:00";
+      const color = row.parameter && key === "value";
+      const box = document.createElement("span");
+      box.append(input);
+      if (color) oneCColors.swatch(box, input.value);
+      input.oninput = () => {
+        row[key] = input.value;
+        if (color) {
+          box.querySelector(".colorSwatch")?.remove();
+          oneCColors.swatch(box, input.value);
+        }
+      };
+      input.onchange = () => {
+        if (key === "comparison") {
+          if (["Filled", "NotFilled"].includes(input.value)) Object.assign(row, { type: "", value: "" });
+          else if (!row.type) row.type = "xs:string";
+          paint();
+        }
+        if (key === "type") {
+          if (row.type === "xs:boolean" && !["true", "false"].includes(row.value)) row.value = "false";
+          paint();
+        }
+      };
+      label.append(box);
+      parent.append(label);
+    }
+    function draw(list, nested = false) {
+      list.forEach((row, index) => {
+        const line = document.createElement("div");
+        line.className = nested ? "listEditRow nested" : "listEditRow";
+        for (const key of Object.keys(row)) if (key !== "filter") cell(line, row, key);
+        const actions = document.createElement("div");
+        actions.className = "listRowActions";
+        if (!locked) {
+          function move(delta) {
+            list.splice(index + delta, 0, ...list.splice(index, 1));
+            paint();
+          }
+          if (row.filter) button(actions, tr("Добавить условие"), () => { row.filter.push(empty()); paint(); });
+          button(actions, "↑", () => move(-1), !index).title = tr("Вверх");
+          button(actions, "↓", () => move(1), index === list.length - 1).title = tr("Вниз");
+          button(actions, "×", () => { list.splice(index, 1); paint(); }).title = tr("Удалить");
+        }
+        line.append(actions);
+        rows.append(line);
+        if (row.filter) draw(row.filter, true);
+      });
+    }
+    function paint() {
+      const source = tab === "source";
+      $("listSource").hidden = !source;
+      $("listSection").hidden = source;
+      for (const button of $("listTabs").children) button.setAttribute("aria-pressed", String(tab === button.dataset.listTab));
+      if (source) return;
+      rows.replaceChildren();
+      const list = draft[tab];
+      $("listAddRow").hidden = locked || !list;
+      if (!list) rows.textContent = tr("Раздел содержит сложные настройки. Остальные разделы можно изменить отдельно.");
+      else if (!list.length) rows.textContent = tr("Нет записей");
+      else draw(list);
+    }
+    for (const [key, title] of Object.entries(names))
+      button($("listTabs"), title, () => { tab = key; paint(); }).dataset.listTab = key;
+    $("listAddRow").onclick = () => {
+      draft[tab].push(structuredClone(templates[tab]));
+      paint();
+      rows.lastElementChild.querySelector("input")?.focus();
+    };
+    paint();
+    return () => Object.fromEntries(Object.entries(draft).filter(([key, list]) =>
+      JSON.stringify(initial[key]) !== JSON.stringify(list)));
+  }
+
   function open(t, node, focus) {
     const doc = t.doc, s = settings(t, node);
     if (!s || t.saving || t.previewing || active !== t || $("wsDialog").open) return;
     const locked = !t.support || !node.support || node.extensionOrigin === "source";
     projects.modal(tr("Динамический список · {name}", { name: (node.name) + "" }),
-      '<div id="listSettings">' +
+      '<div id="listSettings"><div id="listTabs"></div><div id="listSource">' +
       `<label class="wsField">${esc(tr("Основная таблица"))}<select id="listTable"></select></label>` +
       `<label class="wsCheck"><input type="checkbox" id="listRead">${esc(tr("Динамическое считывание данных"))}</label>` +
       `<label class="wsCheck"><input type="checkbox" id="listManual">${esc(tr("Произвольный запрос"))}</label>` +
-      '<div id="listManualOptions"><div id="listKeyOptions">' +
+      `<label class="wsCheck"><input type="checkbox" id="listAutoSave">${esc(tr("Автоматически сохранять пользовательские настройки"))}</label>` +
+      `<label class="wsCheck"><input type="checkbox" id="listGetInvisible">${esc(tr("Получать представления невидимых полей"))}</label>` +
+      '<div id="listManualOptions">' +
+      `<label class="wsCheck"><input type="checkbox" id="listAutoFill">${esc(tr("Автозаполнение доступных полей"))}</label>` +
+      '<div id="listKeyOptions">' +
       `<label class="wsField">${esc(tr("Тип ключа"))}<select id="listKeyType"><option value="">${esc(tr("По умолчанию"))}</option>` +
       `<option value="RowNumber">${esc(tr("Номер строки"))}</option><option value="FieldValue">${esc(tr("Значение поля"))}</option>` +
       `<option value="RowKey">${esc(tr("Ключ строки"))}</option></select></label>` +
@@ -85,20 +221,28 @@ window.formList = (() => {
       `<div class="wsInput"><button type="button" id="listBuilder">${esc(tr("Конструктор запроса…"))}</button>` +
       `<button type="button" id="listText">${esc(tr("Текст запроса…"))}</button></div>` +
       `<textarea id="listQuery" spellcheck="false" aria-label="${esc(tr("Запрос списка"))}"></textarea></div>` +
-      `<p class="warning" id="listNotice" hidden>${esc(tr("После применения список вернётся к основной таблице. Текст запроса будет удалён."))}</p></div>`,
+      `<p class="warning" id="listNotice" hidden>${esc(tr("После применения список вернётся к основной таблице. Текст запроса будет удалён."))}</p></div>` +
+      '<div id="listSection" hidden><datalist id="listFieldNames"></datalist>' +
+      `<button type="button" id="listAddRow">${esc(tr("Добавить"))}</button><div id="listRows"></div></div></div>`,
       locked ? "" : tr("Применить"), async () => {
         if (locked) return;
         if (t.doc !== doc) throw Error(tr("Форма изменилась. Откройте настройки заново."));
         const customKey = manual.checked && !table.value;
         const next = {
-          manual: manual.checked, read: $("listRead").checked,
+          manual: manual.checked, read: !!table.value && $("listRead").checked,
           query: manual.checked ? query.value : s.manual ? "" : s.query, table: table.value,
           keyType: customKey ? key.value : "",
           keys: customKey && key.value !== "RowNumber" ? keys.value.split(/[,\s]+/).filter(Boolean) : [],
+          autoFill: $("listAutoFill").checked, autoSave: $("listAutoSave").checked,
+          getInvisible: $("listGetInvisible").checked,
         };
-        if (JSON.stringify(next) !== JSON.stringify(s))
-          await formElementsDraft.changeList(t, { name: node.name, settings: next });
+        const sections = changes();
+        const patch = { name: node.name };
+        if (JSON.stringify(next) !== JSON.stringify(s)) patch.settings = next;
+        if (Object.keys(sections).length) patch.sections = sections;
+        if (patch.settings || patch.sections) await formElementsDraft.changeList(t, patch);
       });
+    const changes = sectionsEditor(t, node, locked);
     const table = $("listTable"), query = $("listQuery"), manual = $("listManual");
     const key = $("listKeyType"), keys = $("listKeys");
     const choices = new Set();
@@ -112,6 +256,9 @@ window.formList = (() => {
     table.value = s.table;
     manual.checked = s.manual;
     $("listRead").checked = s.read;
+    $("listAutoFill").checked = s.autoFill;
+    $("listAutoSave").checked = s.autoSave;
+    $("listGetInvisible").checked = s.getInvisible;
     query.value = s.query;
     key.value = s.keyType;
     keys.value = s.keys.join(", ");
@@ -120,6 +267,7 @@ window.formList = (() => {
       $("listNotice").hidden = manual.checked || !s.manual;
       $("listKeyOptions").hidden = !!table.value;
       keys.disabled = locked || key.value === "RowNumber";
+      $("listRead").disabled = locked || !table.value;
       table.required = !manual.checked;
     }
     manual.onchange = () => {
@@ -134,7 +282,7 @@ window.formList = (() => {
     table.onchange = key.onchange = refresh;
     refresh();
     if (locked) {
-      for (const el of $("listSettings").querySelectorAll("select, input, button")) el.disabled = true;
+      for (const el of $("listSource").querySelectorAll("select, input, button")) el.disabled = true;
       query.readOnly = true;
       $("wsCancel").textContent = tr("Закрыть");
       return;

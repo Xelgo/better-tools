@@ -311,7 +311,19 @@
 .dataRow .formActionLink:hover { text-decoration: underline; }
 .dataRow .formActionLink svg { flex-shrink: 0; }
 
-#wsDialog:has(#listSettings) {width: min(94vw, 690px)}
+#wsDialog:has(#listSettings) {width: min(94vw, 860px)}
+#listTabs, .listEditRow, .listRowActions {display:flex; flex-wrap:wrap; align-items:end; gap:4px}
+#listTabs {margin-bottom:12px; border-bottom:1px solid var(--line)}
+#listTabs button, #listAddRow, .listRowActions button {padding:5px 8px; color:var(--fg)}
+#listTabs button[aria-pressed=true] {color:var(--accent); box-shadow:inset 0 -2px var(--accent)}
+#listRows {margin-top:6px; min-height:180px; max-height:50vh; overflow:auto; border:1px solid var(--line); padding:8px}
+.listEditRow {padding:6px 0; border-bottom:1px solid var(--line)}
+.listEditRow.nested {margin-left:24px; padding-left:12px; border-left:2px solid var(--line)}
+.listEditRow label {flex:1 1 115px; min-width:0; display:grid; gap:4px}
+.listEditRow span {display:flex; gap:5px; align-items:center; min-width:0}
+.listEditRow :is(select,input) {min-width:0; width:100%; background:var(--bg); color:var(--fg); border:1px solid var(--line); padding:5px}
+.listRowActions button:disabled {opacity:.4}
+#formData [data-always] {margin:0; cursor:pointer}
 #listSettings .wsField {grid-template-columns: 145px minmax(0, 1fr)}
 #listManualOptions .wsInput {flex-wrap: wrap; margin: 12px 0 6px}
 #listManualOptions button {color: var(--accent)}

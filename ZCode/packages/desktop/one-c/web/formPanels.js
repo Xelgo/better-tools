@@ -389,6 +389,12 @@ function formDataRows(t, groups, focus) {
     if (!inner && q && !normalized([name,type,title].join(" ")).includes(q)) return "";
     const arrow = (t.changedFormOnly ? inner : subs.length) ? '<button class="twist" data-expand="'+esc(path)+'" aria-expanded="'+open+'" title="'+(open?tr("Свернуть"):tr("Развернуть"))+'">'+icon(open?"chevron-down":"chevron-right")+'</button>' : '<i></i>';
     const used = get("UseAlways")==="true" || t.doc.layout.always?.includes(path);
+    const canToggle = n.listField && t.support && root.support && root.extensionOrigin !== "source" &&
+      Array.isArray(t.doc.layout.listSources?.[root.name]?.sections?.always);
+    const usage = canToggle
+      ? `<input type="checkbox" data-always="${esc(path)}" data-root="${esc(root.id)}" ${used ? "checked" : ""}
+          aria-label="${esc(tr("Использовать всегда"))} · ${esc(path)}">`
+      : used ? "☑" : /^(Строка|ФорматированнаяСтрока|Число)/.test(type) ? "▫" : "";
     const short = type.replace(/ \([0-9, ]+\)| \(неограниченная\)/g, "");
     const english = !cmd && document.documentElement.lang === "en";
     const translateType = value => value.replace(/(^|, )([^,(.]+?)(?= \(|, |\.|$)/g,
@@ -400,7 +406,7 @@ function formDataRows(t, groups, focus) {
     const hint = [title || name, formOrigin(n)].filter(Boolean).join(" · ");
     return '<div'+drag+' class="dataRow '+(inherited ? "inheritedField " : "")+(selected.has(id)?"picked ":"")+(primary?"mainAttribute":"")+'" style="--level:'+depth+'">'+
       '<div>'+arrow+'<button data-field="'+esc(id)+'" title="'+esc(hint)+'">'+formNodeIcon(t,n)+'<span>'+esc(name)+'</span></button></div>'+
-      (attr?'<span class="usage">'+(used?"☑":/^(Строка|ФорматированнаяСтрока|Число)/.test(type)?"▫":"")+'</span>':"")+
+      (attr?'<span class="usage">'+usage+'</span>':"")+
       (listed?savedCell(n,depth,path,root,type):"")+
       (cmd && type && !inherited ? '<button class="formActionLink" data-handler="'+esc(type)+`" title="${esc(tr("Открыть обработчик · {handler}", { handler: type }))}`+'"><span>'+esc(type)+'</span>'+icon("arrow-up-right")+'</button>' :
       '<span title="'+esc(tooltip)+'">'+esc(primary?"("+text+")":text)+'</span>')+'</div>'+(open ? inner : "");
@@ -485,18 +491,29 @@ function formDataRows(t, groups, focus) {
     if (action && !action[2]) action[3]();
   } : null;
   host.onchange = e => {
-    const box = e.target.closest("[data-saved]");
+    const box = e.target.closest("[data-saved], [data-always]");
     if (!box) return;
     if (active !== t || t.saving || t.previewing) {
       box.checked = !box.checked;
       return;
     }
-    const {saved, root} = box.dataset;
+    const {saved, root, always} = box.dataset;
+    if (always) {
+      const name = t.byId.get(root).name;
+      const paths = new Set(t.doc.layout.listSources[name].sections.always);
+      if (box.checked) paths.add(always);
+      else paths.delete(always);
+      formElementsDraft.changeList(t, { name, sections: { always: [...paths] } }).catch(err => {
+        box.checked = !box.checked;
+        status(err.message, true);
+      });
+      return;
+    }
     toggleSavedField(t, t.byId.get(root), saved, box.checked);
     [...host.querySelectorAll("[data-saved]")].find(item => item.dataset.saved === saved)?.focus({preventScroll:true});
   };
   host.onclick = e => {
-    if (e.target.closest("[data-saved]")) return;
+    if (e.target.closest("[data-saved], [data-always]")) return;
     const handler=e.target.closest("[data-handler]")?.dataset.handler;
     if(handler) return openHandler(t,handler);
     const key = e.target.closest("[data-expand]")?.dataset.expand;
