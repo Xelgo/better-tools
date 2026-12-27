@@ -1513,6 +1513,9 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     with self.server.writer:
                         payload = self.api(path,rel)
+                if path == "/api/document" and self.headers.get("X-Better-Tools-Form") == "compact-v1":
+                    import form_preview
+                    form_preview.compact(payload)
                 self.reply(payload)
             else:
                 file=(WEB/(path[1:] or 'index.html')).resolve()

@@ -20,6 +20,32 @@ window.formCoreBridge = (() => {
     </style>
     <script src="formCore/core.min.js"></script></head><body><div id="form-preview"></div></body></html>`;
 
+  function expand(doc) {
+    const { propertyTemplates, linkTargets } = doc;
+    for (const { id, props } of doc.nodes) {
+      for (let i = 0; i < props.length; i++) {
+        const entry = props[i];
+        if (typeof entry === "number") {
+          const template = propertyTemplates[entry];
+          props[i] = { ...template, id: id + template.id };
+        } else if (entry.key === "TypeLink" && Array.isArray(entry.choices)) {
+          const [empty, exclude] = entry.choices;
+          // Полный список нужен при показе свойств выбранного поля.
+          Object.defineProperty(entry, "choices", {
+            enumerable: true, configurable: true,
+            get() {
+              const value = Object.fromEntries([["", empty], ...linkTargets.filter(k => k !== exclude).map(k => [k, k])]);
+              Object.defineProperty(this, "choices", { value, writable: true, enumerable: true, configurable: true });
+              return value;
+            },
+          });
+        }
+      }
+    }
+    delete doc.linkTargets;
+    delete doc.propertyTemplates;
+  }
+
   function pictures(layout, source) {
     const result = Object.create(null);
     for (const [key, value] of Object.entries(layout.pictures || {})) {
@@ -429,5 +455,5 @@ window.formCoreBridge = (() => {
     const frame = $("preview").firstElementChild;
     if (frame?.t === t) frame.request = null;
   }
-  return { show, invalidate, reusable, panels: (t, times) => panelTimes.set(t, times), traces: () => traces.slice() };
+  return { expand, show, invalidate, reusable, panels: (t, times) => panelTimes.set(t, times), traces: () => traces.slice() };
 })();

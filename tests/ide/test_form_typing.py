@@ -12,6 +12,37 @@ from playwright.sync_api import expect
 
 
 class FormTyping(unittest.TestCase):
+    def test_compact_form_matches_full_document(self):
+        with TemporaryDirectory() as temp, sync_playwright() as tools:
+            root = Path(temp).resolve() / "Проект"
+            from check_preview_speed import fixture
+            path = fixture(root, 75).removesuffix(".xml") + "/Ext/Form.xml"
+            browser = launch(tools)
+            with reader(root) as url:
+                page = browser.new_page()
+                page.goto(url)
+                page.wait_for_selector("#tree .row")
+                for lang in ("ru", "en"):
+                    result = page.evaluate("""async ([path, lang]) => {
+                        document.documentElement.lang = lang;
+                        const route = "document?path=" + encodeURIComponent(path);
+                        const full = await (await apiFetch(route)).text();
+                        const small = await (await apiFetch(route, {
+                            headers: {"X-Better-Tools-Form": "compact-v1"}
+                        })).text();
+                        const doc = await api("document", path);
+                        const a = JSON.parse(full), b = JSON.parse(JSON.stringify(doc));
+                        return [small.length / full.length, JSON.stringify(a) === JSON.stringify(b),
+                            doc.nodes.filter(n => n.kind === "InputField").every(n => {
+                                const link = n.props.find(p => p.key === "TypeLink");
+                                const value = n.props.find(p => p.key === "DataPath")?.value;
+                                return !link || !Object.hasOwn(link.choices, value);
+                            })];
+                    }""", [path, lang])
+                    self.assertLess(result[0], 0.55)
+                    self.assertEqual(result[1:], [True, True])
+            browser.close()
+
     def test_large_form_width_scroll_and_module(self):
         controls = "".join(
             f'<InputField name="Поле{i}" id="{i}"><DataPath>Данные{i}</DataPath>'
