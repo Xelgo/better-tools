@@ -21,7 +21,7 @@ def descriptor(kind, key, children="", properties=""):
             f'</{kind}></MetaDataObject>')
 
 
-def project(root, controls="", extra="", column_count=3):
+def project(root, controls="", extra="", column_count=3, *, autofill=False):
     doc, form, main, attr, table, command = (name() for _ in range(6))
     base = f"Documents/{doc}"
     path = f"{base}/Forms/{form}"
@@ -57,7 +57,7 @@ def project(root, controls="", extra="", column_count=3):
           </ChildItems></Page>
         </ChildItems></Pages>"""
     write(root, path + "/Ext/Form.xml", f"""<Form version="2.20" xmlns:v8="v8" xmlns:xr="xr">
-        <AutoCommandBar name="{name()}" id="-1"><Autofill>false</Autofill><ChildItems>
+        <AutoCommandBar name="{name()}" id="-1"><Autofill>{str(autofill).lower()}</Autofill><ChildItems>
         <ButtonGroup name="{name()}" id="7"><CommandSource>Form</CommandSource><ChildItems>
         <Button name="{name()}" id="9"><CommandName>Form.StandardCommand.Write</CommandName></Button>
         </ChildItems></ButtonGroup></ChildItems></AutoCommandBar>
@@ -70,7 +70,7 @@ def project(root, controls="", extra="", column_count=3):
 
 def basis_project(root):
     target = name()
-    data = project(root, extra=f"<Document>{target}</Document>")
+    data = project(root, extra=f"<Document>{target}</Document>", autofill=True)
     write(root, f"Documents/{target}.xml", descriptor("Document", target, properties=
           f'<BasedOn><xr:Item xsi:type="xr:MDObjectRef">Document.{data["doc"]}</xr:Item></BasedOn>'))
     return data
@@ -97,33 +97,35 @@ def inspect(page, url, data):
     assert left.bounding_box()["x"] < right.bounding_box()["x"]
     assert page.locator("#preview").bounding_box()["y"] > right.bounding_box()["y"]
     expect(left).not_to_contain_text(data["main"])
-    expect(page.locator("#preview .primary").first).to_contain_text("Провести и закрыть")
+    preview = page.frame_locator("#preview iframe")
+    bar = preview.locator('[data-tag="AutoCommandBar"]')
+    expect(bar.locator(".fp-button-default")).to_contain_text("Провести и закрыть")
     for action in ["Провести и закрыть", "Записать", "Провести", "Создать на основании ▾"]:
-        expect(page.locator("#preview .commandbar").get_by_text(action, exact=True)).to_have_count(1)
-    for direction in ["Вверх", "Вниз"]:
-        expect(page.locator(f'#preview .grid [aria-label="{direction}"]')).to_be_visible()
-    expect(page.locator("#preview th")).to_have_count(len(data["columns"]) + 1)
-    expect(page.locator("#preview th").first).to_have_text("N")
+        expect(bar.get_by_text(action, exact=True)).to_have_count(1)
+    for direction in ["вверх", "вниз"]:
+        expect(preview.locator(f'[data-tag="Table"] [title="Переместить {direction}"]')).to_be_visible()
+    expect(preview.locator("th")).to_have_count(len(data["columns"]) + 1)
+    expect(preview.locator("th").first).to_have_text("N")
     page.locator("#dataTabs").get_by_text("Команды", exact=True).click()
     expect(right).to_contain_text(data["command"])
     for label in ["Параметры", "Реквизиты"]:
         page.locator("#dataTabs").get_by_text(label, exact=True).click()
-    pages = page.locator("#preview .pagebar button")
+    pages = preview.locator(".fp-pages-tab")
     pages.last.click()
-    expect(page.locator("#preview .sheet .field")).to_have_count(1)
+    expect(preview.locator('[data-tag="Pages"] [data-tag="InputField"]:visible')).to_have_count(1)
     count = page.locator("#tabs .tab").count()
     page.click("#formModule")
     page.wait_for_selector("#editor .view-line")
     expect(page.locator("#structure")).to_be_hidden()
     page.click("#formDesign")
-    expect(page.locator("#preview .pagebar .current")).to_have_text(pages.last.inner_text())
+    expect(pages.last).to_have_attribute("aria-selected", "true")
     page.evaluate("p=>window.openReference(p)", data["path"] + "/Ext/Form/Module.bsl")
     expect(page.locator("#formModule")).to_have_attribute("aria-selected","true")
     expect(page.locator("#tabs .tab")).to_have_count(count)
     page.click("#formDesign")
     pages.first.click()
     page.set_viewport_size({"width":1440,"height":900})
-    page.locator("#preview .field").first.click()
+    preview.locator('[data-tag="InputField"]').first.click()
     if not page.locator("#palette").is_visible():
         page.dispatch_event("#panelToggle", "click")
     page.locator('#palette [data-key="DataPath"]').get_by_role("button", name="Перейти к реквизиту").click()
