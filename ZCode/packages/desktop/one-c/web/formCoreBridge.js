@@ -141,14 +141,19 @@ window.formCoreBridge = (() => {
   function mark(frame) {
     const { root, t, map } = frame;
     if (!map) return;
+    map.controls = new Map();
     for (const el of root.querySelectorAll("[data-id],[data-page-source-name]")) {
       const ref = map.names.get(el.dataset.pageSourceName) || map.refs.get(el.dataset.id);
       if (!ref) continue;
-      el.dataset.control = ref;
+      if (!map.controls.has(ref)) map.controls.set(ref, []);
+      map.controls.get(ref).push(el);
+      if (el.dataset.control !== ref) el.dataset.control = ref;
       el.classList.toggle("noCommand", map.unbound.has(ref));
-      el.draggable = !!t.byId.get(ref)?.orderGroup;
+      const drag = !!t.byId.get(ref)?.orderGroup;
+      if (el.getAttribute("draggable") !== String(drag)) el.draggable = drag;
       el.classList.toggle("controlSelected", ref === t.ref || !!t.multi?.has(ref));
     }
+    map.selected = new Set([t.ref, ...t.multi || []]);
   }
 
   // Only virtual paths are exposed to the shared resolver. The server checks
@@ -208,7 +213,14 @@ window.formCoreBridge = (() => {
     frame.highlightForm = (t, focus) => {
       if (t !== frame.t || !frame.map) return;
       if (focus) frame.api.highlight(frame.root, frame.map.ids.get(t.ref) || "");
-      mark(frame);
+      // Движок может открыть страницу при переходе из дерева. Учитываем и синхронную замену узлов.
+      const map = frame.map;
+      if (observer.takeRecords().length || !map.controls) return mark(frame);
+      const next = new Set([t.ref, ...t.multi || []]);
+      for (const ref of new Set([...map.selected, ...next])) {
+        for (const el of map.controls.get(ref) || []) el.classList.toggle("controlSelected", next.has(ref));
+      }
+      map.selected = next;
     };
     frame.fitPages = () => {
       // LayoutModel observes the preview itself. Avoid duplicating its resize pass.

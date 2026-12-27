@@ -122,13 +122,20 @@ class FormTyping(unittest.TestCase):
                 }"""))
                 for i in range(3):
                     frame.locator('[data-name="Поле"]').first.click()
-                    page.evaluate("window.rowsBefore = [$('outline').firstChild, $('formData').firstChild]")
+                    page.evaluate("""() => {
+                        window.rowsBefore = [$('outline').firstChild, $('formData').firstChild];
+                        window.rewrites = 0;
+                        const observer = new MutationObserver(list => rewrites += list.length);
+                        observer.observe($("preview").firstElementChild.root,
+                            {subtree:true, attributes:true, attributeFilter:["data-control", "draggable"]});
+                    }""")
                     rect = buttons.nth(i).bounding_box()
                     page.mouse.click(rect["x"] + rect["width"] / 2, rect["y"] + rect["height"] / 2)
                     expect(page.locator("#outline .picked")).to_have_text("Вариант")
                     expect(page.locator('#palette [data-key="ChoiceList"]')).to_be_visible()
                     self.assertTrue(page.evaluate("""rowsBefore[0] === $('outline').firstChild &&
-                        rowsBefore[1] === $('formData').firstChild && !active.dirty"""))
+                        rowsBefore[1] === $('formData').firstChild && !active.dirty && !rewrites &&
+                        $("preview").firstElementChild.root.querySelector(".controlSelected").dataset.control === active.ref"""))
             browser.close()
 
     def test_preview(self):
