@@ -6,6 +6,11 @@ The navigator worker owns the incremental search index, including its optional W
 Only the current revision may update the tree or complete a hint request. Load executables
 from the IDE distribution or an explicitly installed development build, never from a 1C project.
 
+The workspace may open temporary, named about:blank panel windows. The original renderer owns
+the panel nodes, editor, debugger and layout. Electron owns window activation, always-on-top
+and display bounds. Only the workspace main frame can control its own panels. Child navigation
+and further windows are blocked. Closing a panel window returns its content to the dock.
+
 workspace_mcp owns the profile's loopback port assignments keyed by canonical workspace root.
 Its persistent_connections table is the legacy workspace value of base.keepConnection. The reader copies it
 once to the default application of the main configuration and sets connectionMigrated in the registry.

@@ -29,9 +29,12 @@ def module_owner(dump, rel):
     from metadata import existing_name, xml, plural
 
     parts = Path(rel).parts
-    if dump.external or len(parts) < 4 or rel != Path(rel).as_posix() or not rel.endswith(".bsl"):
+    if len(parts) < 4 or rel != Path(rel).as_posix() or not rel.endswith(".bsl"):
         raise ValueError(tr("Недопустимый путь модуля"))
     depth = 3 if parts[-3:] == ("Ext","Form","Module.bsl") else 2
+    if dump.external and (depth != 3 or len(parts) != 6 or parts[1] != "Forms"
+                          or not dump.path(rel.removesuffix("/Module.bsl") + ".xml").is_file()):
+        raise ValueError(tr("Недопустимый путь модуля"))
     if parts[-depth] != "Ext":
         raise ValueError(tr("Ожидается модуль в Ext"))
     owner = parts[:-depth]

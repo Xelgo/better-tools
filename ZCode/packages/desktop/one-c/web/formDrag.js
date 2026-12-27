@@ -87,9 +87,10 @@ window.formDrag = (() => {
         ["UsualGroup", "Page"].includes(node.kind) ||
         (node.kind === "Table" && drag.column));
     if (drag.path && node && !inside && (!node.orderGroup || !node.support)) return;
-    let anchor = el || e.currentTarget;
-    if (command && !node?.orderGroup) anchor = e.currentTarget;
-    const horizontal = anchor.parentElement?.matches(".horizontal:not(.stackGroup),.pages:not(.sideTabs)>.pagebar");
+    const container = e.currentTarget.documentElement || e.currentTarget;
+    let anchor = el || container;
+    if (command && !node?.orderGroup) anchor = container;
+    const horizontal = anchor.parentElement?.matches(".horizontal:not(.stackGroup),.pages:not(.sideTabs)>.pagebar,.fp-children-horizontal,.fp-pages-tabs");
     const rect = anchor.getBoundingClientRect();
     const fraction = horizontal ? (e.clientX - rect.left) / rect.width : (e.clientY - rect.top) / rect.height;
     const after = fraction >= 0.5;
@@ -175,5 +176,12 @@ window.formDrag = (() => {
     });
     host.addEventListener("drop", drop);
   }
-  return { prepare };
+  function connectPreview(doc) {
+    doc.addEventListener("dragstart", start);
+    doc.addEventListener("dragend", finish);
+    doc.addEventListener("dragover", destination);
+    doc.addEventListener("dragleave", clear);
+    doc.addEventListener("drop", drop);
+  }
+  return { prepare, connectPreview };
 })();

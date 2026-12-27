@@ -30,6 +30,7 @@ window.initPanelChoice = function initPanelChoice() {
   const reason = panel => panel.reason && $(panel.button).disabled ? panel.reason : "";
 
   function open(panel) {
+    if (panelDock.focusDetached?.(panel.id)) return;
     if (reason(panel)) return;
     // The project and the branch are chosen in this perspective only.
     if (panel.group === "Гит") panelDock.switchTo("git");

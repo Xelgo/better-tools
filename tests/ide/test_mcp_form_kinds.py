@@ -225,15 +225,52 @@ class McpFormKinds(McpArea):
         edit([])
         self.assertNotIn("ChoiceList", self.text(self.root, self.data["path"] + "/Ext/Form.xml"))
 
+    def test_translated_choices(self):
+        def item(en, ru):
+            return ('<xr:Item><xr:Presentation/><xr:CheckState>0</xr:CheckState>'
+                    '<xr:Value xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" '
+                    'xsi:type="FormChoiceListDesTimeValue"><Presentation>'
+                    f'<v8:item><v8:lang>en</v8:lang><v8:content>{en}</v8:content></v8:item>'
+                    f'<v8:item><v8:lang>ru</v8:lang><v8:content>{ru}</v8:content></v8:item>'
+                    '</Presentation><Value xsi:type="xs:string">A</Value></xr:Value></xr:Item>')
+
+        self.fixture(f'<RadioButtonField name="{name()}" id="1"><ChoiceList>'
+                     + item("A &amp; B", "Первый") + item("Other", "Второй")
+                     + '</ChoiceList></RadioButtonField>')
+        self.attach("configuration", self.root)
+
+        def params():
+            state = self.request(SNAPSHOT)
+            return {"refs": [state["children"][0]["ref"]], "revision": state["revision"]}
+
+        def read():
+            props = self.request(PROPS, **params())["properties"]
+            prop = next(p for p in props if p["key"] == "ChoiceList")
+            self.assertFalse(prop["readOnly"])
+            return prop["value"]
+
+        first, second = read()
+        self.assertEqual([first["title"], second["title"]], ["Первый", "Второй"])
+        rows = [dict(second, title="Новый", value="B"), dict(first, title=""), first,
+                {"type": "xs:string", "value": "C", "title": "Третий"}]
+        self.request(PROPS, **params(), changes=[{"name": "ChoiceList", "value": rows}])
+        self.assertEqual([r["title"] for r in read()], ["Новый", "", "Первый", "Третий"])
+        form = xml(self.root / self.data["path"] / "Ext/Form.xml")
+        titles = form.findall(".//RadioButtonField/ChoiceList/Item/Value/Presentation")
+        self.assertEqual([{i[0].text: i[1].text for i in title} for title in titles],
+                         [{"en": "Other", "ru": "Новый"}, {"en": "A & B"},
+                          {"en": "A & B", "ru": "Первый"}, {"ru": "Третий"}])
+
     def test_complex_choices_are_read_only(self):
         row = ('<xr:Item><xr:Presentation/><xr:CheckState>0</xr:CheckState>'
                '<xr:Value xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" '
                'xsi:type="FormChoiceListDesTimeValue"><Presentation/>'
                '<Value xsi:type="xs:boolean">false</Value></xr:Value></xr:Item>')
-        translated = ('<Presentation><v8:item><v8:lang>en</v8:lang>'
-                      '<v8:content>Off</v8:content></v8:item></Presentation>')
+        duplicate = ('<Presentation><v8:item><v8:lang>en</v8:lang><v8:content>Off</v8:content></v8:item>'
+                     '<v8:item><v8:lang>en</v8:lang><v8:content>On</v8:content></v8:item></Presentation>')
         cases = [row + "<!-- keep -->", row.replace(">0<", ">1<"), row.replace("false", "0"),
-                 row.replace("<Presentation/>", translated), row.replace("xs:boolean", "xr:DesignTimeRef")]
+                 row.replace("<Presentation/>", duplicate),
+                 row.replace("xs:boolean", "xr:DesignTimeRef")]
         self.fixture("".join(f'<InputField name="{name()}" id="{i}"><ChoiceList>{item}</ChoiceList>'
                              '</InputField>' for i, item in enumerate(cases, 1)))
         self.attach("configuration", self.root)

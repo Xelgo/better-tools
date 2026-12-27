@@ -517,14 +517,60 @@ function formDataRows(t, groups, focus) {
     } else pick(e,id,attr || members.has(id));
   };
 }
-window.paintFormPanels = (t,groups,lineage,focus) => {
+// Selecting another visible control changes neither the tree rows nor the data panel.
+// A filtered or collapsed branch still needs the normal rebuild to reveal its target.
+const renderedForms = new WeakMap();
+function scheduleFormEdit(t, node, prop) {
+  window.formCoreBridge.invalidate(t);
+  const sizeEdit = prop.kind === "number" && ["Width", "Height"].includes(prop.key);
+  // Mark each changed row even when the next edit supersedes the pending render.
+  if (!sizeEdit || !updateFormSizeMarker(t, node)) t.pendingOutline = true;
+  const redraw = () => {
+    if (active !== t) return;
+    if (t.pendingOutline) paintOutline(t);
+    t.pendingOutline = false;
+    paintForm(t);
+  };
+  if (sizeEdit) t.previewTimer = setTimeout(redraw, 120);
+  else if (["text", "multiline"].includes(prop.kind)) t.previewTimer = setTimeout(redraw, 300);
+  else t.frame = requestAnimationFrame(redraw);
+}
+function updateFormSizeMarker(t, node) {
+  if (t.changedFormOnly || t.leftPane !== "elements" || renderedForms.get(t.doc) !== $("outline").firstElementChild)
+    return false;
+  const line = $("outline").querySelector('[data-ref="' + CSS.escape(node.id) + '"]');
+  if (!line) return false;
+  line.classList.toggle("modified", changedFormNode(t, node));
+  updateFormActions(t);
+  return true;
+}
+function moveFormSelection(t, previous) {
+  if (!previous || renderedForms.get(t.doc) !== $("outline").firstElementChild || t.leftPane !== "elements" ||
+      t.formMember || t.fieldSelection || t.changedFormOnly || t.outlineQuery) return false;
+  const outline = $("outline");
+  const selected = outline.querySelectorAll(".picked");
+  if (![...selected].some(el => el.dataset.ref === previous)) return false;
+  const current = outline.querySelector('[data-ref="' + CSS.escape(t.ref) + '"]');
+  if (!current) return false;
+  for (const el of selected) el.classList.remove("picked");
+  current.classList.add("picked");
+  if (t.multi) {
+    for (const el of outline.querySelectorAll("[data-ref]"))
+      if (t.multi.has(el.dataset.ref)) el.classList.add("picked");
+  }
+  current.scrollIntoView({block:"nearest"});
+  return true;
+}
+window.paintFormPanels = (t,groups,lineage,focus,previous) => {
   updateFormActions(t);
   t.openFields ??= new Set();
   t.leftPane ??= "elements";
   t.dataPane ??= "Реквизиты";
+  if (moveFormSelection(t, previous)) return;
   formElements(t,groups,lineage,focus);
   formDataRows(t,groups,focus);
   formDrag.prepare(t);
+  renderedForms.set(t.doc, $("outline").firstElementChild);
 };
 for (const id of ["elementTabs","dataTabs"]) {
   $(id).onclick = e => {

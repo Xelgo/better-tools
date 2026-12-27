@@ -85,6 +85,30 @@ async function checkFolderPicker(desktop, page, win, tmp) {
   await page.click("#wsCancel");
 }
 
+async function checkPanelWindow(desktop,page) {
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.message));
+  await page.evaluate(() => panelDock.show("dbgMeasurePanel"));
+  const slot = "#dbgMeasurePanel";
+  const [popup] = await Promise.all([desktop.waitForEvent("window", {timeout:8000}), page.click(slot + " .panelDetach")]);
+  popup.setDefaultTimeout(6500);
+  await popup.waitForSelector(slot);
+  const panelWin = await desktop.browserWindow(popup);
+  assert.equal(await panelWin.evaluate(w => w.isResizable() && w.isMaximizable() && w.isMinimizable()),true);
+  await popup.click(slot + " .panelPin");
+  assert.equal(await panelWin.evaluate(w => w.isAlwaysOnTop()),true);
+  await panelWin.evaluate(w => w.maximize());
+  await popup.waitForFunction(() => document.querySelector("#dbgMeasurePanel").clientWidth > innerWidth * .93);
+  await panelWin.evaluate(w => w.unmaximize());
+  await panelWin.evaluate(w => w.minimize());
+  await page.evaluate(() => panelDock.show("dbgMeasurePanel"));
+  await panelWin.evaluate(w => w.close());
+  await page.waitForSelector(slot + " .panelDetach",{timeout:5000});
+  assert.equal(await page.locator(slot).count(),1);
+  assert.deepEqual(errors,[]);
+  await page.evaluate(() => panelDock.show("dbgMeasurePanel",false));
+}
+
 async function check(tmp) {
   const root = path.join(tmp, "workspace");
   await fs.mkdir(root);
@@ -116,6 +140,7 @@ async function check(tmp) {
     await page.bringToFront();
     const win = await desktop.browserWindow(page);
     await win.evaluate(w => w.focus());
+    await checkPanelWindow(desktop, page);
     assert.equal(await win.evaluate(w => w.isMenuBarAutoHide()), false);
     assert.equal(await win.evaluate(w => w.isMenuBarVisible()), true);
     await pressAlt(win);

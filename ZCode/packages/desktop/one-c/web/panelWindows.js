@@ -1,0 +1,224 @@
+// A detached panel keeps its nodes and handlers. Only its document changes.
+window.createPanelWindows = (main, tabs, render, restoreTab) => {
+  const floating = new Map(), actions = new Map();
+  let zoom, leaving = false;
+
+  function command(button, title, glyph, click) {
+    button.title = title;
+    button.setAttribute("aria-label", title);
+    button.innerHTML = icon(glyph);
+    button.onclick = click;
+  }
+
+  function controls(panel) {
+    const { expand, detach, pin } = actions.get(panel.id);
+    const out = floating.has(panel.id);
+    expand.hidden = out;
+    pin.hidden = !out || !window.oneCPanelAction;
+    command(expand, zoom === panel ? tr("Восстановить размер панели") : tr("Развернуть панель"),
+      zoom === panel ? "minimize-2" : "maximize-2", () => toggle(panel));
+    command(detach, out ? tr("Вернуть панель в IDE") : tr("Открепить панель"),
+      out ? "panel-bottom-open" : "external-link", () => out ? attach(panel.id) : separate(panel));
+  }
+
+  function size() {
+    if (!zoom) return;
+    const r = main.getBoundingClientRect();
+    zoom.style.setProperty("--panel-inset", [r.top, innerWidth-r.right, innerHeight-r.bottom, r.left]
+      .map(v => v + "px").join(" "));
+  }
+
+  function restoreZoom(except) {
+    if (!zoom || zoom.id === except) return;
+    const panel = zoom;
+    zoom = null;
+    panel.classList.remove("panelZoom");
+    panel.style.removeProperty("--panel-inset");
+    controls(panel);
+  }
+
+  function toggle(panel) {
+    if (floating.has(panel.id)) return;
+    const previous = zoom;
+    restoreZoom();
+    if (previous === panel) return;
+    zoom = panel;
+    size();
+    panel.classList.add("panelZoom");
+    controls(panel);
+  }
+
+  new ResizeObserver(size).observe(main);
+  window.addEventListener("keydown", e => {
+    if (!zoom || e.key !== "Escape" || e.defaultPrevented ||
+        document.querySelector("dialog[open], :popover-open, #wsMenu:not([hidden])")) return;
+    e.preventDefault();
+    restoreZoom();
+  });
+
+  function scrollState(panel) {
+    const rows = [];
+    for (const el of [panel, ...panel.querySelectorAll("*")]) {
+      if (el.scrollTop || el.scrollLeft) rows.push([el, el.scrollLeft, el.scrollTop]);
+    }
+    return () => {
+      for (const [el, left, top] of rows) el.scrollTo(left, top);
+    };
+  }
+
+  function attach(id, closing = false) {
+    const entry = floating.get(id);
+    if (!entry || leaving) return;
+    const { panel, child, doc } = entry;
+    const restoreScroll = scrollState(panel);
+    for (const menu of doc.querySelectorAll("#wsMenu, #context")) {
+      menu.hidden = true;
+      document.body.append(menu);
+    }
+    floating.delete(id);
+    main.querySelector(".dock").append(panel);
+    controls(panel);
+    restoreTab(id);
+    panel.dispatchEvent(new Event("panelvisibility"));
+    restoreScroll();
+    if (!closing && !child.closed) child.close();
+    tabs.get(id).focus({ preventScroll: true });
+    editor?.layout();
+  }
+
+  function focus(id) {
+    const entry = floating.get(id);
+    if (!entry) return false;
+    entry.panel.hidden = false;
+    if (window.oneCPanelAction) window.oneCPanelAction(id, "focus");
+    else entry.child.focus();
+    return true;
+  }
+
+  function theme(doc) {
+    doc.documentElement.lang = document.documentElement.lang;
+    doc.body.classList.toggle("dark", document.body.classList.contains("dark"));
+    doc.body.dataset.density = document.body.dataset.density || "";
+    doc.body.style.cssText = document.body.style.cssText;
+    doc.documentElement.style.cssText = document.documentElement.style.cssText;
+  }
+
+  const observer = new MutationObserver(() => {
+    for (const { doc } of floating.values()) theme(doc);
+  });
+  for (const node of [document.body, document.documentElement])
+    observer.observe(node, { attributes: true, attributeFilter: ["class", "style", "lang", "data-density"] });
+
+  function separate(panel) {
+    const id = panel.id;
+    if (focus(id)) return;
+    const width = Math.min(1100, Math.max(600, panel.clientWidth));
+    const height = Math.min(850, Math.max(500, panel.clientHeight));
+    const child = window.open("about:blank", "bt-panel-" + id, "popup,width=" + width + ",height=" + height);
+    if (!child) return status(tr("Не удалось открыть окно панели. Разрешите всплывающие окна."), true);
+    const doc = child.document;
+    const { title, pin } = actions.get(id);
+    doc.title = title + " · Better Tools";
+    const base = doc.createElement("base");
+    base.href = document.baseURI;
+    doc.head.append(base);
+    doc.body.classList.add("panelWindow");
+    theme(doc);
+    const styles = [...document.head.querySelectorAll('link[rel="stylesheet"]')].map(link => {
+      const copy = doc.createElement("link");
+      copy.rel = "stylesheet";
+      copy.href = link.href;
+      return new Promise(resolve => {
+        copy.onload = copy.onerror = resolve;
+        doc.head.append(copy);
+      });
+    });
+    const host = doc.createElement("div");
+    host.className = "dock";
+    doc.body.append(host);
+    const restoreScroll = scrollState(panel);
+    restoreZoom();
+    floating.set(id, { child, doc, panel });
+    const bar = panel.firstElementChild;
+    bar.classList.remove("grouped");
+    bar.querySelector(".dockTabs").append(tabs.get(id));
+    host.append(panel);
+    doc.addEventListener("visibilitychange", () => panel.dispatchEvent(new Event("panelvisibility")));
+    panel.dispatchEvent(new Event("panelvisibility"));
+    pin.setAttribute("aria-pressed", "false");
+    controls(panel);
+    child.addEventListener("pagehide", () => {
+      if (floating.get(id)?.child === child) attach(id, true);
+    }, { once: true });
+    doc.addEventListener("pointerdown", e => {
+      for (const menu of doc.querySelectorAll("#wsMenu, #context"))
+        if (!menu.contains(e.target)) menu.hidden = true;
+    });
+    doc.addEventListener("keydown", e => {
+      const menu = doc.getElementById("wsMenu");
+      if (e.key === "Escape" && menu) menu.hidden = true;
+    });
+    render();
+    Promise.all(styles).then(() => {
+      if (floating.get(id)?.child === child) restoreScroll();
+    });
+    editor?.layout();
+  }
+
+  function install(panel, tab, title) {
+    const bar = panel.firstElementChild;
+    const button = name => {
+      const item = document.createElement("button");
+      item.type = "button";
+      item.className = name;
+      return item;
+    };
+    const expand = button("panelExpand"), detach = button("panelDetach"), pin = button("panelPin");
+    actions.set(panel.id, { expand, detach, pin, title });
+    command(pin, tr("Поверх остальных окон"), "pin", () => {
+      const pressed = pin.getAttribute("aria-pressed") !== "true";
+      window.oneCPanelAction(panel.id, pressed ? "pin" : "unpin");
+      pin.setAttribute("aria-pressed", String(pressed));
+    });
+    const close = bar.querySelector('[data-icon="x"]');
+    if (close) {
+      close.classList.add("panelHide");
+      close.before(pin, detach, expand);
+    }
+    else bar.append(pin, detach, expand);
+    controls(panel);
+    tab.ondblclick = () => toggle(panel);
+    bar.addEventListener("dblclick", e => {
+      if (e.target === bar || e.target.classList.contains("fill")) toggle(panel);
+    });
+  }
+
+  window.addEventListener("pagehide", () => {
+    leaving = true;
+    observer.disconnect();
+    for (const { child } of floating.values()) child.close();
+  });
+  panelDock.findDetached = id => {
+    for (const { doc } of floating.values()) {
+      const el = doc.getElementById(id);
+      if (el) return el;
+    }
+  };
+  panelDock.restoreZoom = restoreZoom;
+  panelDock.focusDetached = focus;
+  panelDock.focusEditor = () => {
+    restoreZoom();
+    if (floating.size) window.focus();
+  };
+  return {
+    install, restoreZoom, focus, attach, detached: id => floating.has(id),
+    choices: panel => [
+      [actions.get(panel.id).expand.title, zoom === panel ? "minimize-2" : "maximize-2", () => toggle(panel)],
+      [tr("Открепить панель"), "external-link", () => separate(panel)],
+    ],
+    refresh() {
+      if (zoom?.hidden) restoreZoom();
+      for (const { panel } of floating.values()) panel.hidden = false;
+    },
+  };
+};

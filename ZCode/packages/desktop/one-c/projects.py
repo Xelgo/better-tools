@@ -94,7 +94,7 @@ def existing_kind(project):
 
 
 def context_candidates(projects, project):
-    if project["kind"] not in ("extension", "external") or not project["owner"]:
+    if project["kind"] not in ("extension", "external", EXTERNAL_FOLDER) or not project["owner"]:
         return []
     return [p for p in projects if p["kind"] == "extension" and p["id"] != project["id"]
             and p["owner"] == project["owner"]]
@@ -219,7 +219,10 @@ class Workspace:
                 bsl.append(dict(server.activity.snapshot, chainId="bsl-start-" + project["id"],
                                 operation=project["label"], bslProject=project["id"],
                                 missing=server.state == "missing" and self.analyzer.available()))
-            return dict(current, chains=jobs, bslProcesses=bsl, selectedChain=preferred.chain_id if preferred else None)
+            builds = {key: dict(buildId=item["buildId"], state=item["state"])
+                      for key, item in self.external_builds.items()}
+            return dict(current, chains=jobs, bslProcesses=bsl, externalBuilds=builds,
+                        selectedChain=preferred.chain_id if preferred else None)
 
     def start_sync(self, app, projects, body):
         # 以真实连接地址互斥，同一项目可以向不同的库并行发送。
@@ -516,9 +519,34 @@ class Workspace:
                     current.update(state=state, message=message)
                     if output is not None:
                         current.update(outputPath=str(output), lastSuccessfulPath=str(output))
+                        session = self.platform.debug_session
+                        if session and not session.done.is_set():
+                            session.rebuilt.put(key)
 
             worker.enqueue_build(Path(project["path"]), base, report=report, **options)
             return self.progress()
+
+    def debug_member(self, key, app):
+        project = self.require(self.state["projects"], key)
+        folder = project.get("externalFolder")
+        group = self.require(self.state["projects"], folder) if folder else project
+        if (project["kind"] != "external" or project.get("owner") != app["owner"]
+                or self.external_build_application(group) != app):
+            raise ValueError(tr("Проверьте приложение сборки внешнего объекта."))
+        return project, group
+
+    def debug_binary(self, body, app):
+        from debug_external import binary
+
+        key = body["externalProject"]
+        project, group = self.debug_member(key, app)
+        request = self.external_builds.get(key, {})
+        root = Path(group["path"]) if group is not project else None
+        output = binary(Path(project["path"]), root)
+        if (request.get("state") != "done" or request.get("buildId") != body.get("buildId")
+                or request.get("outputPath") != str(output) or not output.is_file()):
+            raise ValueError(tr("Сборка изменилась. Повторите запуск отладки."))
+        return output
 
     def external_build_status(self, key):
         with self.guard:
@@ -548,8 +576,7 @@ class Workspace:
     def language(self, dump, *, refresh=False):
         with self.guard:
             previous = self.languages.get(dump)
-            if previous and (refresh or (not dump.external and
-                                         previous.base_dump is not getattr(dump, "base_dump", None))):
+            if previous and (refresh or previous.base_dump is not LanguageServer.configuration_dump(dump)):
                 self.languages.pop(dump).close()
             if dump not in self.languages:
                 project = next((p for p in self.state["projects"] if self.dumps.get(p["id"]) is dump), None)
@@ -803,6 +830,8 @@ class Workspace:
         member = self.attach(projects, path, "external")
         member.update(label=label(item["name"]), owner=group["owner"], version=group["version"],
                       externalFolder=group["id"], sourceUuid=item["uuid"])
+        if group.get("visibleExtensions"):
+            member["visibleExtensions"] = list(group["visibleExtensions"])
         if original:
             member["source"] = str(original)
         return member
@@ -1354,6 +1383,9 @@ class Workspace:
                 return qualify(dict(result, project=target["id"]), scope)
             if op in ("compare", "commits"):
                 return self.compare(self.require(projects, b["id"]), b)
+            if op == "buildForDebug":
+                self.debug_member(b["externalProject"], self.command_app(b))
+                return self.build_external(b["externalProject"])
             if op == "run":
                 app = self.command_app(b)
                 if b["command"] in ("debugCheck", "debug") and any(p.review for p in self.platforms()):
@@ -1370,8 +1402,14 @@ class Workspace:
                 publish = self.export_attachment(s, app, b) if b["command"] in ("import", "importExtension") else None
                 self.platform.discard_review()
                 execution = self.debug_execution(app["base"]) if b["command"] == "debug" else None
-                self.platform.start(app, projects, b, publish=publish, debug_execution=execution)
+                if b["command"] == "debug" and "externalProject" in b:
+                    output = self.debug_binary(b, app)
+                    self.platform.start(app, projects, b, debug_execution=execution, external_file=output)
+                else:
+                    self.platform.start(app, projects, b, publish=publish, debug_execution=execution)
                 result = self.progress(self.platform)
+                if b["command"] == "debug" and "externalProject" in b and output.suffix.lower() == ".erf":
+                    result["openReport"] = str(output)
                 if b["command"] == "debug" and b.get("profile"):
                     try:
                         result["lastLaunched"] = ide_settings.remember_launch(self, b["profile"])
@@ -1404,10 +1442,14 @@ class Workspace:
                 item = self.require(projects, b["id"])
                 ids = b.get("visibleExtensions")
                 allowed = {p["id"] for p in context_candidates(projects, item)}
-                if (item["kind"] not in ("extension", "external") or not isinstance(ids, list)
+                if (item["kind"] not in ("extension", "external", EXTERNAL_FOLDER) or not isinstance(ids, list)
                         or any(not isinstance(key, str) or key not in allowed for key in ids)):
                     raise ValueError(tr("Выберите другие расширения этой конфигурации"))
                 item["visibleExtensions"] = ids
+                if item["kind"] == EXTERNAL_FOLDER:
+                    for member in projects:
+                        if member.get("externalFolder") == item["id"]:
+                            member["visibleExtensions"] = list(ids)
             elif op == "project":
                 item = self.require(projects, b["id"]) if b.get("id") else None
                 owner = b.get("owner", item["owner"] if item else "")

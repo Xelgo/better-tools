@@ -2118,6 +2118,10 @@ global:
   acceptedUpstreamSnapshot: scripts/architecture/upstream-snapshot.json
 
 exceptions:
+  - id: one-c-generated-form-preview
+    rule: max-file-lines
+    paths: [packages/desktop/one-c/web/formCore/core.min.js]
+    reason: Generated MIT browser bundle from ci/import-form-preview.mjs. Both the preview and its worker load the same upstream scripts in manifest order.
   - id: official-glm54-model-id-catalog-edit
     rule: unmanaged-new-file
     paths: [packages/shared/src/official-glm-model-id.ts]

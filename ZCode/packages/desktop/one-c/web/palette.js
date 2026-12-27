@@ -190,6 +190,8 @@ function applyValue(t, p, value) {
 }
 function selectItem(t, ref, focus = true, inspect = true, event, member = null, fieldSelection = null) {
   if (active !== t || !t.byId.has(ref)) return;
+  const previous = t.mode === "form" && !t.formMember && !t.fieldSelection &&
+    t.leftPane === "elements" && !t.outlineQuery && t.ref;
   if (t.mode === "form") ref = formSelection.pick(t,ref,event);
   t.ref = ref;
   if (t.mode === "form") {
@@ -218,23 +220,28 @@ function selectItem(t, ref, focus = true, inspect = true, event, member = null, 
   t.propQuery = "";
   $("filterProps").value = "";
   if (t.mode === "object") window.renderObjectEditor(t);
-  paintOutline(t, true);
+  paintOutline(t, true, previous);
   paintPalette(t);
   if (t.mode === "form") highlightControl(t, focus);
 }
-function paintDocument(t, focus = false) {
+function paintDocument(t, focus = false, returningToForm = false) {
   clearTimeout(t.previewTimer);
   if (!t.byId.has(t.ref)) t.ref = t.doc.nodes[0].id;
   if (t.mode === "object") window.renderObjectEditor(t);
-  paintOutline(t, true);
+  const start = performance.now();
+  if (returningToForm && window.formCoreBridge.reusable(t) &&
+      renderedForms.get(t.doc) === $("outline").firstElementChild) updateFormActions(t);
+  else paintOutline(t, true);
+  const outline = performance.now();
   paintPalette(t);
   if (t.mode === "form") {
+    window.formCoreBridge.panels(t, { outlineMs: outline - start, paletteMs: performance.now() - outline });
     catalogFormFields.toolbar(t);
     formBindings.toolbar(t);
     paintForm(t, focus);
   }
 }
-function paintOutline(t, focus = false) {
+function paintOutline(t, focus = false, previous = null) {
   if ($("elementsPane").hidden) return;
   const q = normalized(t.outlineQuery),
     root = t.doc.nodes[0],
@@ -263,7 +270,7 @@ function paintOutline(t, focus = false) {
   $("moveUp").disabled = idx <= 0 || !current.support || !siblings[idx - 1]?.support;
   $("moveDown").disabled = idx < 0 || !current.support || !siblings[idx + 1]?.support;
   if (t.mode === "form") {
-    window.paintFormPanels(t, groups, lineage, focus);
+    window.paintFormPanels(t, groups, lineage, focus, previous);
     return;
   }
   for (const id of ["moveUp","moveDown","foldOutline"]) $(id).hidden = false;
@@ -747,14 +754,12 @@ function propertyRow(t, node, p, central) {
       }
       clearTimeout(t.previewTimer);
       cancelAnimationFrame(t.frame);
-      const redraw = () => {
+      if (t.mode === "form") return scheduleFormEdit(t, node, p);
+      t.frame = requestAnimationFrame(() => {
         if (active !== t) return;
         if (t.n.kind === "HTTPService" && t.mode === "object") updateHttpRoutes(t);
         paintOutline(t);
-        if (t.mode === "form") paintForm(t);
-      };
-      if (t.mode === "form" && ["text", "multiline"].includes(p.kind)) t.previewTimer = setTimeout(redraw, 300);
-      else t.frame = requestAnimationFrame(redraw);
+      });
     };
     if (p.titleMode) {
       row.append(formTitleProperty(t, node, p, row, field));

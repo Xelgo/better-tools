@@ -529,7 +529,7 @@ class CopyItems(unittest.TestCase):
         self.assertFalse(page.evaluate("active.dirty"))
         page.click("#redoDraft")
         part("Поле1").click()
-        preview = page.locator(f"#preview [data-control='{page.evaluate('active.ref')}']").first
+        preview = page.frame_locator("#preview iframe").locator(f"[data-control='{page.evaluate('active.ref')}']").first
         preview.click(button="right")
         menu = page.locator("#context")
         mod = "⌘" if sys.platform == "darwin" else "Ctrl+"

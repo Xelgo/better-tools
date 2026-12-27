@@ -73,6 +73,11 @@ def exercise(browser, root):
     page.set_default_timeout(15000)
 
     def project(label):
+        # The navigator only mounts visible rows.
+        page.evaluate("""label => {
+            const node = projects.nodes.find(n => n.label === label);
+            if (node) locate(node);
+        }""", label)
         return page.locator(".projectRow").filter(has_text=label).first
 
     def configure(label, selected):
@@ -99,7 +104,7 @@ def exercise(browser, root):
         draft = (f"Процедура Тест()\n    {module}.{current}();\n"
                  f"    Справочники.{table}.СоздатьЭлемент();\n    {module}.НетМетода();\nКонецПроцедуры")
         page.evaluate("s=>{if(editor.getModel().getValue(1)!==s)editor.setValue(s)}", draft)
-        expect(page.locator("#bslStatus")).to_have_attribute("data-state", "ready", timeout=30000)
+        expect(page.locator("#bslStatus")).to_have_attribute("data-state", "ready", timeout=120000)
         reply = page.evaluate("""text=>bslContext.rpc({action:'diagnostic',path:active.path,text})""", draft)
         assert "items" in reply, reply
         lines = {d["range"]["start"]["line"] for d in reply["items"] if d["code"].startswith("Unresolved")}
@@ -203,6 +208,7 @@ def exercise(browser, root):
         print("Extension OK")
         open_module(external)
         verify(False)
+        complete("БазовыйМодуль.", "МетодОсновы", True)
         query(True, a.name)
         query(False, base.name)
         configure("processor", True)

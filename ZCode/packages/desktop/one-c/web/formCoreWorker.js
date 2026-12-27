@@ -1,0 +1,57 @@
+// The same renderer runs in both realms. Only layout and picture decoding run here.
+self.window = self;
+importScripts("formCore/core.min.js");
+
+let previous = {};
+self.onmessage = async ({ data: { model, width, height, edits } }) => {
+  try {
+    const start = performance.now();
+    for (const { item, value } of edits || []) item.properties.Width = item.authoredProperties.Width = value;
+    const parser = self.FormPreview, layout = self.LayoutModel;
+    const profile = parser.isInterface85Mode(model.interfaceMode) ? "clean-8.5.1" :
+      parser.isPlatform85Model(model) ? "taxi-8.5.1" : "taxi-8.3.27";
+    const pictures = model.commonPictures || {};
+    // Reuse only decoded variants from the same bytes, never across documents.
+    for (const [key, resource] of Object.entries(pictures)) {
+      const old = previous[key];
+      if (resource && old?.data === resource.data && old?.mime === resource.mime)
+        resource._layoutVariants = old?._layoutVariants;
+    }
+    previous = pictures;
+    // The model measures PictureDecoration by its natural dimensions. Resolve
+    // referenced archives first so it doesn't have to lay the form out twice.
+    const pending = new Set();
+    function prepare(items) {
+      for (const item of items || []) {
+        if (item.tag === "PictureDecoration") {
+          const picture = item.properties?.Picture;
+          const match = /^CommonPicture\.(.+)$/i.exec(picture?.ref || picture);
+          const resource = match && layout.pictureResource(pictures, match[1]);
+          if (resource?.data && resource._layoutVariants === undefined && /zip/i.test(resource.mime))
+            pending.add(layout.pictureVariantsLater(resource));
+        }
+        prepare(item.childItems);
+      }
+    }
+    prepare(model.childItemsRoot);
+    await Promise.all(pending);
+    const measured = performance.now();
+    const context = {
+      profile, window: { width, height }, estimate: true,
+      typeOf: item => parser.layoutType(item, model),
+      titleOf: item => parser.layoutType(item, model, true),
+      requiredOf: item => parser.layoutRequired(item, model),
+      pictureVariants(name) {
+        const resource = layout.pictureResource(pictures, name);
+        if (!resource?.data) return null;
+        return layout.pictureVariantsNow(resource);
+      },
+    };
+    const result = layout.layout(model, context);
+    // The procedure contains closures used only during measurement.
+    delete result.procedure;
+    self.postMessage({ result, layoutMs: performance.now() - measured, picturesMs: measured - start });
+  } catch (error) {
+    self.postMessage({ error: String(error) });
+  }
+};

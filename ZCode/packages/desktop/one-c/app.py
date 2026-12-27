@@ -336,9 +336,14 @@ def document(dump, rel, raw, *, renames=(), copied=None, form_paths=None):
             if not dump.external and re.fullmatch(r"Documents/[^/]+/Forms/[^/]+/Ext/Form\.xml", rel):
                 doc['documentPurpose'] = managed_forms.document_purpose(raw, rel.split("/")[1])
             source = extension_forms.describe(dump, rel, raw, doc)
+            import form_preview
+            doc["formPreview"] = form_preview.describe(dump, rel, raw)
+            if source:
+                doc["formPreview"]["base"] = source[1].decode("utf-8-sig")
             doc['appearanceRules'] = form_appearance.describe(raw, source)
             doc['layout'] = dump.form(rel, raw, source=source, picture_sources=form_resources.picture_sources(renames),
-                                      copied=copied, minimal=doc.get("extensionForm", {}).get("minimal", False))
+                                      copied=copied, minimal=doc.get("extensionForm", {}).get("minimal", False),
+                                      preview=doc["formPreview"])
             if b"Abs>" in raw and form_resources.valid_form(rel):
                 doc["pictureStamps"] = form_resources.picture_stamps(dump.root, rel, raw)
             extension_fields.annotate(dump, source, raw, doc)
@@ -500,6 +505,9 @@ def save(dump, body, preview=False):
     rel = body.get('path')
     if not isinstance(rel, str) or not rel or Path(rel).is_absolute():
         raise ValueError(tr('Нужен относительный путь к существующему файлу'))
+    if preview and "formContext" in body:
+        import form_preview
+        return form_preview.batch(dump, rel, body["formContext"])
     sheet_owner = None
     if 'sheetChanges' in body:
         if preview or set(body) != {'path', 'revision', 'sheetChanges'}:
@@ -606,7 +614,7 @@ def save(dump, body, preview=False):
     mode,_=dump.permission(rel,raw,data)
     if body.get('revision') != revision(raw):
         raise Conflict(conflict)
-    if preview and ("copyItems" in body or body.get("appearanceDraft")):
+    if preview and ("copyItems" in body or body.get("appearanceDraft") or body.get("renderDraft")):
         if not rel.endswith("/Ext/Form.xml"):
             raise Conflict(conflict)
         renames, copied = [], {}
@@ -617,6 +625,8 @@ def save(dump, body, preview=False):
         extension_forms.check_items(raw, removed, None)
         raw = attribute_removal.checked_patch(raw, body.get("changes", {}), body.get("orders", {}), data, mode,
                                               removed, dump=dump)
+        if body.get("renderDraft"):
+            return {"xml": raw.decode("utf-8-sig")}
         if body.get("appearanceDraft"):
             source = extension_forms.original(dump, rel) if b"<BaseForm" in raw else None
             fields = form_elements.appearance_fields(dump, rel, raw, body.get("ownerDraft"), source)
@@ -1285,8 +1295,8 @@ class Handler(BaseHTTPRequestHandler):
                     project=scope[1:-1] if scope else 'main'
                     module_preview = self.path == '/api/preview' and body["path"].lower().endswith(".bsl")
                     external_main_dcs = self.path == '/api/create' and body.get('externalMainDcs') is True
-                    if module_preview or external_main_dcs or (not dump.external and self.path in (
-                            '/api/save', '/api/create', '/api/remove-object', '/api/support')):
+                    if module_preview or external_main_dcs or self.path == '/api/remove-object' or (not dump.external and self.path in (
+                            '/api/save', '/api/create', '/api/support')):
                         locks.enter_context(project_lock(dump.root))
                     if (self.path != '/api/preview' or module_preview) and workspace.busy(project):
                         raise Conflict(tr('Платформа читает файлы этого проекта. Повторите сохранение после завершения обновления.'))
@@ -1306,7 +1316,12 @@ class Handler(BaseHTTPRequestHandler):
                         payload = standalone.validate(folder, dump.root)
                     elif self.path == '/api/remove-object':
                         workspace.check_removal(dump, body["path"])
-                        payload = object_removal.archive(dump, body, commit, Conflict, lambda: workspace.release_indexer(dump))
+                        with workspace.guard if dump.external else nullcontext():
+                            payload = object_removal.archive(dump, body, commit, Conflict, lambda: workspace.release_indexer(dump))
+                            if dump.external:
+                                build = workspace.build_external(project)
+                                if build:
+                                    payload["build"] = build
                     elif self.path == '/api/create':
                         with workspace.guard if dump.external else nullcontext():
                             payload = creation.create(dump, body, Conflict, lambda: workspace.release_indexer(dump),

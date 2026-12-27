@@ -65,7 +65,9 @@ window.initPanels = function initPanels(saved) {
     common: ["objectOtherFields", "standardArea", "commonDivider", "--standardHeight", true],
     role: ["rights", "roleGrid", "roleDivider", "--roleGridWidth", false],
   };
-  const visible = () => panels.filter(panel => !panel.hidden).map(panel => panel.id);
+  let windows;
+  const visible = () => panels.filter(panel => windows?.detached(panel.id)
+    ? layout.visible.includes(panel.id) : !panel.hidden).map(panel => panel.id);
   defaults.visible = visible();
   defaults.inspector = true;
   function normalize(layout, debug = false) {
@@ -165,8 +167,15 @@ window.initPanels = function initPanels(saved) {
     save();
   };
   const areaOf = id => Object.values(layout.docks).flat().find(area => area.tabs.includes(id));
-  const selected = area => !$(area.active).hidden ? area.active : area.tabs.find(id => !$(id).hidden);
+  const available = id => !windows.detached(id) && !$(id).hidden;
+  const selected = area => available(area.active) ? area.active : area.tabs.find(available);
   const tabs = new Map();
+  windows = createPanelWindows(main, tabs, renderDocks, id => {
+    const area = areaOf(id);
+    if (area) area.active = id;
+    $(id).hidden = false;
+    renderDocks();
+  });
   let saving = Promise.resolve();
   gitTree.initFilter(saved?.changedOnly, save);
 
@@ -196,6 +205,7 @@ window.initPanels = function initPanels(saved) {
   }
 
   function renderDocks() {
+    windows.refresh();
     $("applications").setAttribute("aria-expanded", String(!$("wsPanel").hidden || !$("wsBasesPanel").hidden));
     for (const edge of edges) {
       const host = dock(edge);
@@ -211,9 +221,11 @@ window.initPanels = function initPanels(saved) {
           $("toggleJournal").setAttribute("aria-expanded", String(active === "journal"));
         if (area.tabs.includes("dbgTargets"))
           $("toggleDebug").setAttribute("aria-expanded", String(active === "dbgTargets"));
-        const strip = $(active || area.active).firstElementChild.querySelector(".dockTabs");
-        strip.parentElement.classList.toggle("grouped", area.tabs.filter(id => !$(id).hidden).length > 1);
-        for (const [i, id] of area.tabs.entries()) {
+        const here = area.tabs.filter(id => !windows.detached(id));
+        if (!here.length) continue;
+        const strip = $(active || here[0]).firstElementChild.querySelector(".dockTabs");
+        strip.parentElement.classList.toggle("grouped", here.filter(available).length > 1);
+        for (const [i, id] of here.entries()) {
           const panel = $(id), tab = tabs.get(id);
           panel.classList.toggle("dockInactive", id !== active);
           panel.style.flexGrow = area.weight;
@@ -235,10 +247,11 @@ window.initPanels = function initPanels(saved) {
   }
 
   function restore() {
-    for (const panel of panels) panel.hidden = !layout.visible.includes(panel.id);
+    windows.restoreZoom();
+    for (const panel of panels) if (!windows.detached(panel.id)) panel.hidden = !layout.visible.includes(panel.id);
     // A comparison may cover the module, its panel cannot be closed then.
     const module = active?.ready && active.mode === "bsl" && !$("panelToggle").disabled;
-    if (module) $("inspector").hidden = !layout.inspector;
+    if (module && !windows.detached("inspector")) $("inspector").hidden = !layout.inspector;
     if (module && layout.inspector) paintPalette(active);
     $("panelToggle").classList.toggle("pressed", !$("inspector").hidden);
     renderDocks();
@@ -254,6 +267,7 @@ window.initPanels = function initPanels(saved) {
   // Capture only the handle. Moving the actual node is deferred until release.
   function gesture(handle, start) {
     handle.addEventListener("pointerdown", down => {
+      if (handle.ownerDocument !== document || handle.closest(".panelZoom")) return;
       if (down.button !== 0 || !down.isPrimary) return;
       const action = start(down);
       if (!action) return;
@@ -394,7 +408,7 @@ window.initPanels = function initPanels(saved) {
       item.onclick = () => {
         menu.hidePopover();
         apply();
-        button.focus({preventScroll: true});
+        if (button.ownerDocument === document) button.focus({preventScroll: true});
       };
       menu.append(item);
     }
@@ -419,7 +433,16 @@ window.initPanels = function initPanels(saved) {
     button.setAttribute("aria-label", tr("Переместить панель «{title}»", { title: (title) + "" }));
     button.setAttribute("aria-controls", menu.id);
     bar.prepend(button);
-    if (wholeBar) bar.classList.add("panelBar");
+    if (wholeBar) {
+      bar.classList.add("panelBar");
+      const tab = tabs.get(bar.parentElement.id);
+      tab.oncontextmenu = e => {
+        if (tab.ownerDocument !== document) return;
+        e.preventDefault();
+        activate(tab.dataset.panel);
+        openMenu(tab, choices());
+      };
+    }
     draggable(wholeBar ? bar : button, button, destination, () => openMenu(button, choices()));
   }
 
@@ -458,6 +481,8 @@ window.initPanels = function initPanels(saved) {
   }
   // 隐藏表示面板已关闭，非活动标签只隐藏内容，保留原有搜索和编辑状态。
   function refreshPanels(id) {
+    if (id && windows.focus(id)) return;
+    if (id) windows.restoreZoom(id);
     const area = id && areaOf(id);
     const changed = area && !$(id).hidden && area.active !== id;
     if (changed) area.active = id;
@@ -472,6 +497,7 @@ window.initPanels = function initPanels(saved) {
   }
 
   function place(id, edge, {target, join, after = false, anchor} = {}) {
+    windows.restoreZoom();
     const source = areaOf(id);
     const oldIndex = source.tabs.indexOf(id);
     source.tabs.splice(oldIndex, 1);
@@ -585,10 +611,12 @@ window.initPanels = function initPanels(saved) {
     tab.append(heading);
     strip.append(tab);
     tabs.set(id, tab);
+    windows.install(panel, tab, title);
     const destination = (x, y) => dockTarget(id, x, y);
     draggable(tab, tab, destination, () => activate(id));
     tab.onkeydown = e => {
-      const ids = areaOf(id).tabs.filter(key => !$(key).hidden);
+      if (windows.detached(id)) return;
+      const ids = areaOf(id).tabs.filter(available);
       const offset = ids.indexOf(id);
       const target = {ArrowLeft: (offset + ids.length - 1) % ids.length,
         ArrowRight: (offset + 1) % ids.length, Home: 0, End: ids.length - 1}[e.key];
@@ -607,7 +635,7 @@ window.initPanels = function initPanels(saved) {
           ]);
         }
       }
-      return choices;
+      return [...windows.choices(panel), ...choices];
     }, destination, true);
   }
   draggable($("wsBases"), null, (x, y, row) => {
@@ -629,6 +657,11 @@ window.initPanels = function initPanels(saved) {
   restore();
   panelDock.refresh = refreshPanels;
   panelDock.show = (id, open = true) => {
+    if (windows.detached(id)) {
+      if (open) windows.focus(id);
+      else windows.attach(id);
+      return;
+    }
     $(id).hidden = !open;
     refreshPanels(open ? id : null);
     if (open) tabs.get(id).scrollIntoView({block: "nearest", inline: "nearest"});

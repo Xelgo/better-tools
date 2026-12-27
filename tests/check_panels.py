@@ -3,6 +3,7 @@ from contextlib import contextmanager
 from pathlib import Path
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -56,6 +57,43 @@ def move_onto(page, handle, destination):
     rect = box(page, destination)
     with commit(page):
         drag(page, handle, rect["x"] + rect["width"] / 2, rect["y"] + rect["height"] / 2)
+
+
+def temporary_panels(page):
+    page.evaluate("panelDock.show('dbgMeasurePanel')")
+    panel = page.locator("#dbgMeasurePanel")
+    tab = panel.locator(".dockTab[aria-selected=true]")
+    height = panel.bounding_box()["height"]
+    tab.dblclick()
+    expect(panel).to_have_class(re.compile(r"\bpanelZoom\b"))
+    assert panel.bounding_box()["height"] >= box(page, "main")["height"] - 1
+    page.keyboard.press("Escape")
+    assert panel.bounding_box()["height"] == height
+    panel.locator(".panelExpand").click()
+    panel.locator(".panelExpand").click()
+    assert panel.bounding_box()["height"] == height
+    page.fill("#filter", "Проба")
+    with page.expect_popup() as opened:
+        page.click("#navigator .panelDetach")
+    nav = opened.value
+    expect(nav.locator("#filter")).to_have_value("Проба")
+    nav.fill("#filter", "Из окна")
+    assert page.evaluate("$('filter').value") == "Из окна"
+    with page.expect_popup() as opened:
+        panel.locator(".panelDetach").click()
+    measures = opened.value
+    expect(measures.locator("#dbgMeasurePanel")).to_be_visible()
+    page.evaluate("panelDock.switchTo('debug')")
+    page.evaluate("panelDock.show('dbgMeasurePanel')")
+    expect(measures.locator("#dbgMeasurePanel")).to_be_visible()
+    page.evaluate("panelDock.switchTo('development')")
+    nav.locator(".panelDetach").click()
+    expect(page.locator("#filter")).to_have_value("Из окна")
+    page.fill("#filter", "")
+    measures.close()
+    expect(panel).to_be_visible()
+    expect(page.locator('.dockTab[data-panel="dbgMeasurePanel"]')).to_have_count(1)
+    page.evaluate("panelDock.show('dbgMeasurePanel', false)")
 
 
 def debug_layout(page):
@@ -198,7 +236,7 @@ def document_panels(browser, root, profile):
         p.keyboard.press("F4")
         assert box(p, "#inspector")["x"] == 0
         p.locator("#tabs .tab").filter(has_text=data["form"]).first.click()
-        p.wait_for_selector("#preview .field")
+        p.frame_locator("#preview iframe").locator("#form-preview [data-id]").first.wait_for()
         move_onto(p, "#elementsPane .panelHandle", "#dataPane")
         move_onto(p, "#dataPane .panelHandle", "#preview")
         assert box(p, "#dataPane")["x"] < box(p, "#elementsPane")["x"]
@@ -223,7 +261,7 @@ def document_panels(browser, root, profile):
         open_document(p, data)
         assert box(p, "#inspector")["x"] == 0
         p.locator("#tabs .tab").filter(has_text=data["form"]).first.click()
-        p.wait_for_selector("#preview .field")
+        p.frame_locator("#preview iframe").locator("#form-preview [data-id]").first.wait_for()
         assert box(p, "#dataPane")["x"] < box(p, "#elementsPane")["x"]
         assert box(p, "#preview")["y"] < box(p, "#structure")["y"]
         assert box(p, "#elementsPane")["width"] > width
@@ -238,6 +276,8 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
             "<ChildObjects/></Configuration></MetaDataObject>", "utf8",
         )
     browser = launch(pw)
+    with session(browser, a, Path(tmp) / "panel-profile") as p:
+        temporary_panels(p)
     with session(browser, a, profile) as p:
         original = box(p, "#navigator")["width"]
         drag(p, "#navigator b", 1470, 410, cancel=True)

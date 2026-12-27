@@ -1,0 +1,89 @@
+"""Read-only batch IO for 1c-preview-core's FormContext, scoped to the open dump."""
+import base64
+import re
+
+from form_resources import safe_file, valid_form
+from object_kinds import KINDS, plural
+from storage import checked
+
+_LIMIT = 64 * 1024 * 1024
+_PICTURE = re.compile(r"CommonPictures/\w+/Ext/Picture/Picture\.(?:png|jpe?g|gif|bmp|ico|svg|tiff?|emf|wmf|zip)", re.I)
+
+
+def describe(dump, rel, raw):
+    directory, _, tail = rel.partition("/")
+    owner, _, form = tail.partition("/Forms/")
+    label = next((name for kind, name in KINDS.items() if plural(kind) == directory), "")
+    title = [label.replace(" ", ""), owner, form.partition("/")[0]] if form else [label.replace(" ", ""), owner.partition("/")[0]]
+    prefix = "/project/cfe/extension/" if getattr(dump, "base_dump", None) else "/project/cf/"
+    return dict(xml=raw.decode("utf-8-sig"), file=prefix + rel, title=".".join(part for part in title if part))
+
+
+def _target(dump, rel, name):
+    if not isinstance(name, str) or len(name) > 1024:
+        return None
+    if name.startswith("/project/cfe/extension/") and getattr(dump, "base_dump", None):
+        name = name.removeprefix("/project/cfe/extension/")
+    elif name.startswith("/project/cf/"):
+        dump = getattr(dump, "base_dump", None) or dump
+        name = name.removeprefix("/project/cf/")
+    else:
+        return None
+    if name.startswith(rel[:-4] + "/Items/"):
+        return safe_file(dump.root, name)
+    if not dump.external and _PICTURE.fullmatch(name):
+        return checked(dump.root / name)
+    if name == rel or re.fullmatch(r"(?:\w+/)*\w+\.xml", name):
+        return dump.path(name)
+    return None
+
+
+def _filtered(data, mode):
+    # These projections are idempotent. FormContext.filterText applies the
+    # reference filters again. Only send relevant fragments of large indexes.
+    if mode == "command-metadata":
+        return b"\n".join(m[0] for m in re.finditer(rb'<Metadata\s+name="([^"]+)"', data)
+                          if m[1].startswith((b"CommonCommand.", b"CommandGroup.")) or b".Command." in m[1])
+    if mode == "picture-ids":
+        return b"\n".join(re.findall(rb'<Metadata\s+name="CommonPicture\.[^".]+"\s+id="[^"]+"', data))
+    if mode == "md-links":
+        # The form resolver's inverse BasedOn index consumes only the owner's BasedOn.
+        return b"\n".join(re.findall(rb"<BasedOn>.*?</BasedOn>", data.partition(b"<ChildObjects>")[0], re.S))
+    if mode == "command-blocks":
+        return b"\n".join(re.findall(rb"<Command\b[^>]*>.*?</Command>", data, re.I | re.S))
+    if mode == "configuration-properties":
+        return data.partition(b"<ChildObjects>")[0]
+    return data
+
+
+def batch(dump, rel, request):
+    files = request["files"]
+    if (not valid_form(rel) or not isinstance(files, list) or len(files) > 512
+            or not dump.path(rel).is_file()):
+        raise ValueError("FormContext")
+    exists = request.get("exists", False)
+    cap = min(_LIMIT, max(0, int(request.get("limit") or _LIMIT)))
+    left = _LIMIT
+    results = []
+    for name in files:
+        value = False if exists else None
+        try:
+            target = _target(dump, rel, name)
+            if target and target.is_file():
+                if exists:
+                    value = True
+                elif (size := target.stat().st_size) <= cap:
+                    with target.open("rb") as stream:
+                        data = stream.read(size + 1)
+                    if len(data) != size:
+                        results.append(None)
+                        continue
+                    if len(data) <= cap:
+                        data = _filtered(data, request.get("filter"))
+                        if len(data) <= left:
+                            left -= len(data)
+                            value = base64.b64encode(data).decode("ascii")
+        except (OSError, ValueError, RuntimeError):
+            pass  # Missing and out-of-scope resources are unavailable to the renderer.
+        results.append(value)
+    return {"items": results}

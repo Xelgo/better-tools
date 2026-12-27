@@ -1,6 +1,7 @@
 """The XML protocol of the 1C HTTP debug server."""
 
 from language import tr
+from debug_external import ExternalModule
 import base64
 import xml.etree.ElementTree as ET
 from http.client import HTTPConnection, HTTPException, HTTPSConnection
@@ -176,15 +177,20 @@ class DebugHTTP:
     def breakpoints(self, groups):
         node = self.request()
         workspace = add(node, "bpWorkspace")
-        for (ext, obj, prop), points in groups.items():
+        for identity, points in groups.items():
             group = add(workspace, "bp:moduleBPInfo")
             module = add(group, "bp:id")
-            add(module, "d:type", "ExtensionModule" if ext else "ConfigModule")
-            add(module, "d:URL", "")
-            add(module, "d:extensionName", ext)
-            add(module, "d:objectID", obj)
-            add(module, "d:propertyID", prop)
-            add(module, "d:extId", 0)
+            if isinstance(identity, ExternalModule):
+                for name, value in identity.fields():
+                    add(module, "d:" + name, value)
+            else:
+                ext, obj, prop = identity
+                add(module, "d:type", "ExtensionModule" if ext else "ConfigModule")
+                add(module, "d:URL", "")
+                add(module, "d:extensionName", ext)
+                add(module, "d:objectID", obj)
+                add(module, "d:propertyID", prop)
+                add(module, "d:extId", 0)
             for line, condition in points:
                 point = add(group, "bp:bpInfo")
                 for field, val in {

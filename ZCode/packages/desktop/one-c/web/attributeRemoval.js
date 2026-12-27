@@ -20,7 +20,7 @@ window.attributeRemoval = (() => {
     if (!n?.path || !isForm(n) || !n.support || n.exists === false) return;
     const project = projects.forPath(n.path);
     const owner = formOwner(n);
-    if (!owner?.support || !project || project.project.kind === "external") return;
+    if (!owner?.support || !project) return;
     if (n.kind === "CommonForm" ? !n.top || !project.schema.kinds.CommonForm :
       !project.schema.descriptors[owner.kind]?.includes("Form")) return;
     return [tr("Удалить форму…"), "trash-2", () => fromTree(n), false, "Del"];

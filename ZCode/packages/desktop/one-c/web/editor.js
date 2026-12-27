@@ -1,4 +1,4 @@
-const $ = (id) => document.getElementById(id);
+const $ = (id) => document.getElementById(id) ?? window.panelDock?.findDetached?.(id) ?? null;
 let editor;
 const monacoReady = new Promise((ok, fail) => {
   require.config({

@@ -142,7 +142,7 @@ window.createDebugValues = ({ bodies, request, panel, debugContext, current, emp
     const focus = () => bodies.watch.querySelector(
       `[data-value-row="${valueRows.watch.findIndex((row) => row.value === value)}"] [data-expand]`,
     )?.focus({ preventScroll: true });
-    const restoreFocus = document.activeElement === control;
+    const restoreFocus = control.ownerDocument.activeElement === control;
     if (!value.open || value.children || value.loading) {
       renderTable("watch");
       if (restoreFocus) focus();
@@ -162,8 +162,9 @@ window.createDebugValues = ({ bodies, request, panel, debugContext, current, emp
     } finally {
       value.loading = false;
       if (token === generation && value.open && valueRows.watch.some((row) => row.value === value)) {
-        const focused = bodies.watch.contains(document.activeElement) &&
-          document.activeElement.closest("[data-value-row]")?.dataset.valueRow ===
+        const currentControl = bodies.watch.ownerDocument.activeElement;
+        const focused = bodies.watch.contains(currentControl) &&
+          currentControl.closest("[data-value-row]")?.dataset.valueRow ===
             String(valueRows.watch.findIndex((row) => row.value === value));
         renderTable("watch");
         if (focused) focus();

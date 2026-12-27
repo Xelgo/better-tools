@@ -589,6 +589,7 @@ function refreshDocumentAccess(t) {
   else if (t.doc) paintDocument(t);
 }
 async function activate(t, jump = false, restoring = false) {
+  if (!restoring) panelDock.restoreZoom?.();
   // Restoring the previous tab must not cancel a selection still waiting for expand().
   if (!restoring) ++treeRequest;
   const request = ++activationRequest;
@@ -617,6 +618,7 @@ async function activate(t, jump = false, restoring = false) {
     active.scrolls = ["outline", "formData", "preview"].map(id => [id, $(id).scrollLeft, $(id).scrollTop]);
   }
   if (active?.model && active.model === editor?.getModel()) active.view = editor.saveViewState();
+  const returningToForm = active?.formTab === t;
   active = t;
   gitTools.showComparison(false);
   projects.focus(t.n);
@@ -701,7 +703,7 @@ async function activate(t, jump = false, restoring = false) {
     else if (mode === "sheet") sheetEditor.render(t);
     else if (structured) {
       showInspector(!t.panelClosed);
-      paintDocument(t);
+      paintDocument(t, false, returningToForm);
       if (form) for (const [id, x, y] of t.scrolls || []) $(id).scrollTo(x, y);
     } else {
       editor.setModel(t.model);

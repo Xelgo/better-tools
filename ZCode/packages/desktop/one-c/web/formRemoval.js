@@ -143,5 +143,5 @@ window.formRemoval = (() => {
       else remove(active);
     });
   }
-  return { history, toolbar, showMenu };
+  return { history, toolbar, showMenu, context };
 })();

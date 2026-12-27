@@ -793,6 +793,8 @@ html[lang="en"] .attributeList .dataRow>span:last-child {white-space:normal;over
 
 /* The preview has a fixed design surface inside a scrollable workspace. */
 #work.withForm #preview {background:var(--bg);padding:3px 7px 12px;scrollbar-gutter:stable}
+#work.withForm #preview:has(>.formCore) {overflow:hidden;scrollbar-gutter:auto}
+#preview>.formCore {display:block;width:100%;height:100%;border:0}
 #preview .paper {
   width:var(--design-width,max(100%,668px));
   border-radius:0;
@@ -1060,7 +1062,7 @@ html[lang="en"] .attributeList .dataRow>span:last-child {white-space:normal;over
   color:var(--accent);
   flex:none;
 }
-.paper .check:not(.switcher):before {
+.paper.modern .check:not(.switcher):before {
   content:"✓";
   font:bold 15px/13px sans-serif;
   text-align:center;
@@ -1082,7 +1084,8 @@ html[lang="en"] .attributeList .dataRow>span:last-child {white-space:normal;over
 .paper .tumbler .radio {border:1px solid var(--line);padding:3px 8px}
 .paper .tumbler .radio:before {display:none}
 .paper:not(.modern) .tumbler {border-radius:var(--radius);overflow:hidden;background:var(--button-fill)}
-.paper:not(.modern) .tumbler .radio {min-height:var(--field-height);padding:3px 10px;border-color:inherit}
+.paper:not(.modern) .tumbler .radio {min-height:var(--field-height);padding:3px 10px;border-color:inherit;white-space:nowrap;flex:none}
+.paper:not(.modern) .horizontal>.tumbler {min-width:max-content}
 .paper:not(.modern) .tumbler .radio+.radio {border-left:0}
 .paper .options {border-color:var(--line)}
 .paper .fieldArea {
@@ -1120,7 +1123,7 @@ html[lang="en"] .attributeList .dataRow>span:last-child {white-space:normal;over
   max-width:100%;
   color:var(--fg);
 }
-.paper .input.required:before {content:"";position:absolute;left:2px;right:calc(var(--buttons,0px) + 2px);bottom:2px;border-bottom:1px dotted #df3f3f}
+.paper.modern .input.required:before {content:"";position:absolute;left:2px;right:calc(var(--buttons,0px) + 2px);bottom:2px;border-bottom:1px dotted #df3f3f}
 .paper .input .chooser {border-left:1px solid var(--line);display:grid;place-items:center;height:100%;min-width:var(--chooser-width);padding:0;color:#444}
 .paper .coloredInput .chooser {background:white}
 .paper .input .chooser+.chooser,.paper .zero+.chooser {margin-left:0}
@@ -1166,6 +1169,12 @@ html[lang="en"] .attributeList .dataRow>span:last-child {white-space:normal;over
   text-decoration:underline;
   cursor:pointer;
 }
+.paper:not(.modern) .sectionToggle {text-decoration:none}
+.paper:not(.modern) .sectionToggle:before {
+  content:"";display:inline-block;width:7px;height:7px;margin:0 9px 3px 4px;
+  border:solid currentColor;border-width:0 1px 1px 0;transform:rotate(-45deg)
+}
+.paper:not(.modern) .sectionToggle[aria-expanded=true]:before {transform:rotate(45deg)}
 .paper .indentSection {padding-left:10px}
 .paper .withTip:after {content:"?";color:#0073cb;font:14px "Segoe UI",sans-serif;margin-left:2px;flex:none}
 .paper .picture {display:grid;place-items:center;flex:none;padding:0;min-width:0;color:inherit}
@@ -1181,6 +1190,14 @@ html[lang="en"] .attributeList .dataRow>span:last-child {white-space:normal;over
 .paper .pages:not(.wideContent) {align-self:flex-start;max-width:100%}
 .paper .sheet {padding:8px 10px 9px;gap:var(--row-gap);border-color:var(--page-line)}
 .paper .sheet.tabless {padding:0;border:0}
+.paper .sheet.scrollPage {overflow:auto}
+.paper .scrollPage>* {flex-shrink:0}
+.paper .sheet>.horizontal:has(>.grid:only-child>.stretchHeight) {flex-grow:1}
+.paper .sheet>.horizontal>.grid:only-child:has(>.stretchHeight) {align-self:stretch}
+.paper .sheet>.grid:has(>.stretchHeight),.paper .sheet>.horizontal>.grid:only-child:has(>.stretchHeight) {
+  display:flex;flex-direction:column;flex-grow:1
+}
+.paper .sheet .grid>.cells.stretchHeight {flex-grow:1}
 .paper .tableTitle {font-weight:400;margin-bottom:3px}
 .paper .popupGroup {position:relative;align-self:flex-start;max-width:100%}
 .paper .popupTrigger {padding:0;border:0;background:transparent;font:inherit}
@@ -1246,6 +1263,10 @@ html[lang="en"] .attributeList .dataRow>span:last-child {white-space:normal;over
 .paper .listNavigation .glyph {width:24px;height:20px;color:#aaa;border-left:1px solid var(--line);border-top:1px solid var(--line)}
 .paper .listNavigation .glyph svg {width:13px;height:13px}
 .paper .spreadsheet {border:1px solid var(--line);overflow:auto}
+.paper :is(.sheet,.vertical)>.spreadsheet.growAcross {width:100%!important}
+.paper .sheet>.spreadsheet.growDown {flex:1 0 auto}
+.paper:not(.modern) .sheetCursor {width:82px;height:20px;background:#f3f3f3;border:1px solid #ffc000}
+.paper:not(.modern) .horizontal.legendRow>.valueTitle:first-child:has(+.formattedTitle:last-child) {margin-right:auto}
 .paper :is(.spreadsheet,.cells)::-webkit-scrollbar {height:13px;width:13px;background:white}
 .paper :is(.spreadsheet,.cells)::-webkit-scrollbar-thumb {background:#a8a8a8;border:3px solid white;border-radius:8px}
 .paper :is(.spreadsheet,.cells)::-webkit-scrollbar-track {background:#ddd;border:3px solid white;border-radius:8px}

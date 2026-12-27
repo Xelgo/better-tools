@@ -16,6 +16,11 @@ const knownPictures = {
   SaveFile: "save",
   ReportSettings: "settings",
   InputOnBasis: "files",
+  CreateListItem: "circle-plus",
+  Change: "pencil",
+  InputFieldOpen: "copy",
+  GotoExternalURL: "globe",
+  Add: "circle-plus",
   Report: "file-chart-column",
 };
 
@@ -471,7 +476,7 @@ window.renderForm = function renderForm(root, n, state = {}, fields = [], look =
     formSizing.fitRows(pane, metrics);
     formSizing.fitTables(pane);
     formSizing.alignRows(pane);
-    if (formSizing.fitHeight(pane)) formSizing.alignRows(pane);
+    if (formSizing.fitHeight(pane, frames)) formSizing.alignRows(pane);
     // 在同一网格单元中测量所有页，侧边页签不会分走多份宽度。先批量读取再写入，避免重复布局。
     fitted = overlay ? "" : formRoom();
     const room = frames.length && formWidth();
@@ -515,6 +520,7 @@ window.renderForm = function renderForm(root, n, state = {}, fields = [], look =
         alignFields(sheet);
       };
       if (autoSize || p === selected) fill();
+      if (autoSize && !modern && p.ScrollOnCompress === "true") sheet.classList.add("scrollPage");
       if (autoSize) sheets.push(sheet);
       if (p === selected) {
         body = sheet;
@@ -592,6 +598,8 @@ window.renderForm = function renderForm(root, n, state = {}, fields = [], look =
     content.append(...items);
     if (horizontal) {
       if (x.Group !== "AlwaysHorizontal") content.classList.add("canWrap");
+      if (!modern && x.Group === "HorizontalIfPossible" && !Number(x.Width))
+        content.classList.add("wrapToFit");
       if (x.HorizontalAlign === "Right") content.classList.add("alignEnd");
       if (x.HorizontalAlign === "Center") content.classList.add("alignCenter");
       // 静态文字与按钮先按内容排版，避免旁边的弹性间隔把它们压成多行。

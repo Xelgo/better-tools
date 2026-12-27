@@ -92,6 +92,27 @@ class Recording(test_mcp_debug.Debugger):
 
 
 class Measurements(Browser):
+    def test_popout_preserves_results(self):
+        save(self.root, 1, [row(i, i, i, "Расчёт") for i in range(1, 220)])
+        with self.session() as page:
+            self.panel(page, 1).click()
+            page.fill("#dbgFilter", "Расчёт")
+            page.click('[data-sort="line"]')
+            page.eval_on_selector("#dbgResults", "el => el.scrollTop = 420")
+            with page.expect_popup() as event:
+                page.click("#dbgMeasurePanel .panelDetach")
+            window = event.value
+            window.wait_for_function("document.getElementById('dbgResults')?.scrollTop === 420")
+            expect(window.locator("#dbgFilter")).to_have_value("Расчёт")
+            expect(window.locator('#dbgResults th[aria-sort] [data-sort="line"]')).to_be_visible()
+            window.fill("#dbgFilter", "расчёт")
+            window.click("#dbgMeasurePanel .panelDetach")
+            expect(page.locator("#dbgFilter")).to_have_value("расчёт")
+            page.locator('#dbgMeasurePanel .dockTab[aria-selected=true]').dblclick()
+            expect(page.locator("#dbgMeasurePanel.panelZoom")).to_be_visible()
+            page.locator("#dbgResults [data-index]").first.click()
+            expect(page.locator("#dbgMeasurePanel.panelZoom")).to_have_count(0)
+
     def panel(self, page, count):
         command(page, "dbgShowMeasure")
         entries = page.locator("[data-measure]")

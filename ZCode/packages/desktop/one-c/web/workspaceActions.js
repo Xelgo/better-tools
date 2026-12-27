@@ -53,6 +53,7 @@ window.workspaceActions = ({
         "</small></span></label>";
     }).join("");
     modal(tr("Контекст · {label}", { label: (p.label) + "" }),
+      (p.kind === "externalFolder" ? note(tr("Выбор заменит настройки контекста всех обработок и отчётов в папке и будет применяться к новым объектам.")) : "") +
       (base ? note(tr("Основная конфигурация · {label}", { label: (base.label) + "" })) +
         (choices || note(tr("Других расширений этой конфигурации в рабочей области нет.")))
         : note(tr("Сначала выберите основную конфигурацию в настройках проекта."))) +
@@ -65,6 +66,9 @@ window.workspaceActions = ({
   }
   function menuAt(e, items) {
     e.preventDefault();
+    const doc = e.target?.ownerDocument || document;
+    const view = doc.defaultView;
+    if (popup.ownerDocument !== doc) doc.body.append(popup);
     popup.replaceChildren();
     for (const item of items) {
       if (!item) {
@@ -84,8 +88,8 @@ window.workspaceActions = ({
       popup.append(button);
     }
     popup.hidden = false;
-    popup.style.left = Math.max(4, Math.min(e.clientX, innerWidth - popup.offsetWidth - 6)) + "px";
-    popup.style.top = Math.max(4, Math.min(e.clientY, innerHeight - popup.offsetHeight - 6)) + "px";
+    popup.style.left = Math.max(4, Math.min(e.clientX, view.innerWidth - popup.offsetWidth - 6)) + "px";
+    popup.style.top = Math.max(4, Math.min(e.clientY, view.innerHeight - popup.offsetHeight - 6)) + "px";
     popup.querySelector("button:enabled")?.focus({ preventScroll: true });
   }
 
