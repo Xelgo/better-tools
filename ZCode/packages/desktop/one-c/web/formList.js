@@ -11,7 +11,7 @@ window.formList = (() => {
     for (const [path, f] of Object.entries(t.doc.formPaths || {})) {
       if (!f.listField || f.table !== node.name) continue;
       const row = { kind: "Column", label: f.listField, dataName: path.split(".").at(-1),
-        owner: t.path, listField: true, synonym: f.title, dataType: f.dataType || "Произвольный" };
+        owner: t.path, listField: true, standard: f.standard, synonym: f.title, dataType: f.dataType || "Произвольный" };
       byPath.set(path, row);
       const parent = f.nested && byPath.get(path.slice(0, path.lastIndexOf(".")));
       if (parent) {
@@ -47,7 +47,7 @@ window.formList = (() => {
     for (const [path, info] of options) {
       const input = document.createElement("input");
       input.type = "checkbox";
-      input.checked = !info.nested;
+      input.checked = !info.nested && !info.standard;
       input.value = path;
       input.onchange = count;
       const label = document.createElement("label");
@@ -225,7 +225,16 @@ window.formList = (() => {
       paint();
     }
     const addFilterGroup = button($("listSection"), tr("Добавить группу условий"), () => addGroup(draft.filter));
-    rows.before(addFilterGroup);
+    const copy = button($("listSection"), tr("Добавить текущие поля"), () => {
+      const calculated = t.doc.formPaths[node.name].calculated || [];
+      const used = new Set(draft.fields.map(row => row.path));
+      for (const [, info] of paths) {
+        if (info.standard || info.nested || calculated.includes(info.listField) || used.has(info.listField)) continue;
+        draft.fields.push({ path: info.listField, field: info.listField });
+      }
+      paint();
+    });
+    rows.before(addFilterGroup, copy);
     function paint() {
       const source = tab === "source";
       $("listSource").hidden = !source;
@@ -235,6 +244,7 @@ window.formList = (() => {
       rows.replaceChildren();
       const list = draft[tab];
       $("listAddRow").hidden = locked || !list;
+      copy.hidden = locked || tab !== "fields" || !list;
       addFilterGroup.hidden = locked || tab !== "filter" || !list;
       if (!list) rows.textContent = tr("Раздел содержит сложные настройки. Остальные разделы можно изменить отдельно.");
       else if (!list.length) rows.textContent = tr("Нет записей");
@@ -326,7 +336,7 @@ window.formList = (() => {
       if (manual.checked && !query.value && table.value) {
         const initial = table.value === s.table && !s.manual ? fields(t, node) : [];
         const calculated = doc.formPaths?.[node.name]?.calculated || [];
-        const select = initial.filter(f => !calculated.includes(f.dataName)).map(f => "Т." + f.label).join(",\n    ");
+        const select = initial.filter(f => !f.standard && !calculated.includes(f.dataName)).map(f => "Т." + f.label).join(",\n    ");
         query.value = "ВЫБРАТЬ\n    " + (select || "*") + "\nИЗ\n    " + tableName(table.value) + " КАК Т";
       }
       refresh();

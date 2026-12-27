@@ -386,6 +386,11 @@ def add_paths(result, prefix, fields, obj, dump):
         if pair not in expanded:
             target = targets[pair] if pair in targets else source(dump, kind + "." + name)
             expanded[pair] = table_fields(target)
+            if target is not None and kind in ("Catalog", "Document"):
+                expanded[pair]["DataVersion"] = ("ВерсияДанных", tr("Версия данных"), "Строка")
         for child, data in expanded[pair].items():
             if child != "Ref":
                 add(child, data, key + ".", label + ".")
+    if result[prefix].get("mainTable") and prefix + ".DefaultPicture" not in result:
+        add("DefaultPicture", ("СтандартнаяКартинка", tr("Стандартная картинка"), "Картинка"))
+        result[prefix + ".DefaultPicture"].update(standard=True, kind="PictureField", types=["v8ui:Picture"])

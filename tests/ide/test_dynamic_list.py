@@ -87,7 +87,7 @@ class DynamicList(unittest.TestCase):
             box = xml(result).find("Attributes/Attribute/Settings")
             self.assertEqual([n.tag for n in box], ["ManualQuery", "DynamicDataRead", "QueryText", "MainTable", "ListSettings"])
             self.assertEqual(box.findtext("QueryText"), QUERY)
-            self.assertEqual({k for k, v in paths.items() if not v.get("nested")}, {"Список", "Список.Заказ", "Список.Товар", "Список.Код"})
+            self.assertEqual({k for k, v in paths.items() if not v.get("nested") and not v.get("standard")}, {"Список", "Список.Заказ", "Список.Товар", "Список.Код"})
             self.assertEqual(paths["Список.Товар"]["dataType"], "Строка")
             self.assertEqual(paths["Список.Заказ.Number"]["alias"], "Список.Заказ.Номер")
             self.assertEqual(xml(result).findtext(".//LabelField/DataPath"), "Список.Date")
@@ -183,7 +183,7 @@ class DynamicList(unittest.TestCase):
                  'ВЫБРАТЬ Д.Ссылка, Вр.Временная КАК Итог, ";" КАК Знак ИЗ Документ.Заказы КАК Д '
                  'СОЕДИНЕНИЕ ВТ КАК Вр ПО Д.Ссылка = Вр.Временная; ; // конец')
         result, _, paths = self.edit(raw, manual=True, query=query)
-        self.assertEqual({k for k, v in paths.items() if not v.get("nested")}, {"Список", "Список.Ref", "Список.Итог", "Список.Знак"})
+        self.assertEqual({k for k, v in paths.items() if not v.get("nested") and not v.get("standard")}, {"Список", "Список.Ref", "Список.Итог", "Список.Знак"})
         self.assertEqual(paths["Список"]["lostAlways"], ["Список.Артикул"])
         self.assertEqual([e.text for e in xml(result).iterfind(".//UseAlways/Field")], ["Список.Ref", "Список.Артикул"])
         with self.assertRaisesRegex(ValueError, "Состав полей"):
@@ -196,7 +196,7 @@ class DynamicList(unittest.TestCase):
         fixed = patch_xml(result, {prop["id"]: ""}, {}, [])
         self.assertIsNone(xml(fixed).find(".//RowPictureDataPath"))
         result, _, paths = self.edit(fixed, query="ВЫБРАТЬ Д.Ссылка КАК Ссылка ИЗ Документ.Заказы КАК Д")
-        self.assertEqual({k for k, v in paths.items() if not v.get("nested")}, {"Список", "Список.Ссылка"})
+        self.assertEqual({k for k, v in paths.items() if not v.get("nested") and not v.get("standard")}, {"Список", "Список.Ссылка"})
         self.assertTrue(paths["Список.Ссылка.Date"]["nested"])
         result, _, _ = self.remove_always(result, ["Список.Ref"])
         self.assertIsNone(xml(result).find(".//UseAlways"))

@@ -73,6 +73,8 @@ class ListEditor(McpArea):
         state = self.request(SNAPSHOT)
         self.assertEqual(state["revision"], result["revision"])
         self.assertEqual(state["dataPaths"][nested]["table"], self.list_name)
+        self.assertEqual(state["dataPaths"][self.list_name + ".DefaultPicture"]["kind"], "PictureField")
+        self.assertIn(self.list_name + ".Ref.DataVersion", state["dataPaths"])
         info = self.request(TOOL, name=self.list_name)
         self.assertFalse(info["settings"]["autoSave"])
         self.assertEqual(info["sections"]["always"], [nested])
