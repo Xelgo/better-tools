@@ -14,11 +14,13 @@ LINE = "|"
 UNDO, REDO, HELP = ("⌘Z", "⇧⌘Z", "⌘F1") if sys.platform == "darwin" else ("Ctrl+Z", "Ctrl+Y", "Ctrl+F1")
 MOD = "⌘" if sys.platform == "darwin" else "Ctrl+"
 PROBLEMS = "⇧⌘M" if sys.platform == "darwin" else "Ctrl+Shift+M"
+STEPS = ("F10 / ⌃⌘6", "F11 / ⌃⌘7", "Shift+F11 / ⌃⌘8") if sys.platform == "darwin" else ("F10", "F11", "Shift+F11")
 SETS = {
     "development": [f"Сохранить ({MOD}S)", f"Отменить ({UNDO})", f"Повторить ({REDO})", LINE, "Обновить базу (F7)",
                     "Запустить отладку (F5)", "Запустить без отладки", LINE, f"Поиск по метаданным ({MOD}P)",
                     "Показать в дереве (Ctrl+T)", f"Проблемы ({PROBLEMS})", f"Синтакс-помощник ({HELP})"],
-    "debug": ["Продолжить (F5)", "Шаг через (F10)", "Шаг в (F11)", "Шаг из (Shift+F11)", "Идти до курсора", "Завершить", LINE,
+    "debug": ["Продолжить (F5)", f"Шаг через ({STEPS[0]})", f"Шаг в ({STEPS[1]})", f"Шаг из ({STEPS[2]})",
+              "Идти до курсора", "Завершить", LINE,
               "Точка останова (F9)", "Остановка по ошибке", "Добавить в табло (Shift+F9)", "Замер", LINE,
               f"Сохранить ({MOD}S)", "Обновить базу (F7)"],
     "git": ["Обновить состояние", "Получить изменения", "Получить и обновить", "Отправить", LINE, "Закоммитить",
@@ -95,6 +97,53 @@ class Toolbar(Browser):
                     for glyph in page.locator("#toolbar use").evaluate_all("all => all.map(u => u.href.baseVal.split('#')[1])"):
                         self.assertIn(f'id="{glyph}"', sprite)
             self.assertFalse(list((self.root / ".BetterTools").glob("*/toolbar.json")))
+
+    def test_mac_debug_steps(self):
+        actions = []
+
+        def debug(route):
+            op = route.request.post_data_json["op"]
+            if op == "evaluate":
+                return route.fulfill(json={"values": []})
+            if op.startswith("Step"):
+                actions.append(op)
+            route.fulfill(json=dict(CONNECTED, stops={"t": dict(id="1", frames=[dict(name="Тест", line=2)])}))
+
+        with self.session() as page:
+            page.route("**/api/debug", debug)
+            page.add_init_script("""Object.defineProperty(navigator, "platform", {value: "MacIntel"});
+                window.oneCDebugMenu = {onCommand() {}, update() {}, look(v) { if (v.keys) window.nativeKeys = v.keys; }};""")
+            page.reload()
+            open_module(page, COMMON)
+            expect(page.locator("#dbgStep")).to_be_enabled()
+            page.evaluate("editor.focus()")
+            for digit, (command, key, op) in enumerate((
+                ("dbgStep", "F10", "Step"), ("dbgIn", "F11", "StepIn"), ("dbgOut", "Shift+F11", "StepOut")
+            ), 6):
+                hint = f"{key} / ⌃⌘{digit}"
+                self.assertEqual(page.evaluate("id => nativeKeys[id]", command), f"Ctrl+Meta+{digit}")
+                expect(page.locator(f"#{command} kbd")).to_have_text(hint)
+                expect(self.tool(page, command).locator("kbd")).to_have_text(hint)
+                for combination in (f"Control+Meta+{digit}", key):
+                    with page.expect_response(lambda r: r.url.endswith("/api/debug") and r.request.post_data_json["op"] == op):
+                        page.keyboard.press(combination)
+            self.assertEqual(actions, ["Step", "Step", "StepIn", "StepIn", "StepOut", "StepOut"])
+            page.click("#ideSettings")
+            step = page.locator('[data-binding="dbgIn"]')
+            expect(step).to_have_text("F11 / ⌃⌘7")
+            page.click('[data-binding="sidebar"]')
+            page.keyboard.press("Control+Meta+7")
+            expect(step).to_have_text("F11")
+            page.click('[data-binding="dbgOut"]')
+            page.keyboard.press("Backspace")
+            page.click("#wsApply")
+            expect(page.locator("#wsDialog")).to_be_hidden()
+            self.assertEqual(page.evaluate("nativeKeys.dbgIn"), "F11")
+            self.assertNotIn("dbgOut", page.evaluate("nativeKeys"))
+            page.keyboard.press("Control+Meta+7")
+            expect(page.locator("#navigator")).to_be_hidden()
+            page.keyboard.press("Control+Meta+8")
+            self.assertEqual(len(actions), 6)
 
     def test_mac_tab_shortcuts(self):
         with self.session() as page:

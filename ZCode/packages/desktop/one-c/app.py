@@ -1524,7 +1524,10 @@ class Handler(BaseHTTPRequestHandler):
                     content = ide_settings.page(self.server.workspace, content, self.preferred_language())
                 self.reply(content,200,mimetypes.guess_type(file.name)[0] or 'application/octet-stream')
         except FileNotFoundError as exc:
-            self.failure(exc, 404 if path in ("/api/branch", "/api/document", "/api/text") else 400)
+            if path == "/api/document":
+                self.failure(exc, 404, tr("Файл не найден."))
+            else:
+                self.failure(exc, 404 if path in ("/api/branch", "/api/text") else 400)
         except (OSError,ValueError,IndexError,AttributeError,ET.ParseError) as exc:
             self.failure(exc)
         except Exception as exc:

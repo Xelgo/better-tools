@@ -24,7 +24,7 @@ async function resolve(schema, address, { api: read, missing } = { api }) {
     } else if (i === 0 ? Object.hasOwn(schema.kinds, key) : schema.descriptors[kind]?.includes(key)) {
       path = (path ? path.slice(0, -4) + "/" : "") + schema.fileFolders[key] + "/" + name + ".xml";
       doc = await read("document", path).catch((error) => {
-        throw missing && /\[(?:Errno|WinError) [23]\]/.test(error.message) ? Error(missing(address)) : error;
+        throw missing && error.status === 404 ? Error(missing(address)) : error;
       });
       node = doc.nodes[0];
     } else if (schema.children[kind]?.includes(key)) {
