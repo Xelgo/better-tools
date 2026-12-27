@@ -4,6 +4,7 @@ from xml.sax.saxutils import escape
 
 import choice_forms
 from creation import validate_name
+from designer_xml import namespaces
 
 
 LAYOUT = ("UsualGroup", "InvisibleGroup", "Pages", "CommandBar", "InputField", "Button", "Table",
@@ -179,6 +180,16 @@ def main_list_binding(path):
             f"<DefaultItem>true</DefaultItem><DataPath>{escape(path)}</DataPath><ShowCommandBar>false</ShowCommandBar>")
 
 
+def list_table_defaults():
+    return ('<AutoRefresh>false</AutoRefresh><AutoRefreshPeriod>60</AutoRefreshPeriod>'
+            f'<Period{namespaces("v8 xsi", "2.20")}><v8:variant xsi:type="v8:StandardPeriodVariant">Custom</v8:variant>'
+            '<v8:startDate>0001-01-01T00:00:00</v8:startDate><v8:endDate>0001-01-01T00:00:00</v8:endDate></Period>'
+            '<ChoiceFoldersAndItems>Items</ChoiceFoldersAndItems><RestoreCurrentRow>false</RestoreCurrentRow>'
+            f'<TopLevelParent{namespaces("xsi", "2.20")} xsi:nil="true"/><ShowRoot>true</ShowRoot>'
+            '<AllowRootChoice>false</AllowRootChoice><UpdateOnDataChange>Auto</UpdateOnDataChange>'
+            '<AllowGettingCurrentRowURL>true</AllowGettingCurrentRowURL>')
+
+
 def table_command_bar(attrs, main_list):
     if main_list:
         return f"<AutoCommandBar {attrs}><Autofill>false</Autofill></AutoCommandBar>"
@@ -323,6 +334,7 @@ def template(root, spec, available, source_names=()):
                          f"<EnableStartDrag>true</EnableStartDrag><DataPath>{escape(key)}</DataPath>")
             if field["mainTable"]:
                 parts.append(f"<RowPictureDataPath>{escape(key)}.DefaultPicture</RowPictureDataPath>")
+            parts.append(list_table_defaults())
         elif key:
             parts.append(f"<DataPath>{escape(key)}</DataPath>")
         if field.get("defaultItem"):

@@ -108,6 +108,8 @@ class ListEditor(McpArea):
         self.assertEqual(element.findtext("CommandSet/ExcludedCommand"), "Refresh")
         self.assertIn(nested, [p.text for p in element.iter("DataPath")])
         self.assertEqual(element.findtext("RowPictureDataPath"), self.list_name + ".DefaultPicture")
+        self.assertEqual(element.findtext("Period/variant"), "Custom")
+        self.assertEqual(element.findtext("AutoRefreshPeriod"), "60")
         self.assertFalse((self.root / ".metadata").exists())
 
     def test_query_sections_and_groups(self):
