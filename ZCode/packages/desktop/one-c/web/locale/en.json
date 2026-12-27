@@ -898,6 +898,7 @@
   "Загружаем изменения…": "Loading changes…",
   "Загружаем…": "Loading…",
   "Загружено {count}, при прокрутке загрузятся следующие": "Loaded {count}. Scroll to load more.",
+  "Загружено, но не применено к базе": "Imported but not applied to the infobase",
   "Загрузить из файла": "Load from file",
   "Загрузить информационную базу…": "Restore infobase…",
   "Загрузка журнала…": "Loading log…",
