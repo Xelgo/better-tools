@@ -536,7 +536,7 @@ function registerDynamicList(tool, fqn, formFile) {
       if (settings) {
         const next = { ...(source?.settings ?? { manual: false, read: true, query: "", table: "", keyType: "", keys: [] }),
           ...settings };
-        if (settings.manual === false && settings.query) throw Error("Для текста запроса укажите manual=true");
+        if (!next.manual && settings.query) throw Error("Для текста запроса укажите manual=true");
         if (next.table && !settings.keyType && !settings.keys) Object.assign(next, { keyType: "", keys: [] });
         if (next.keyType === "RowNumber" && !settings.keys) next.keys = [];
         dynamicList.settings = next;

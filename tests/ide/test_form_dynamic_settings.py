@@ -120,3 +120,16 @@ class ListEditor(McpArea):
         row.dblclick()
         expect(page.locator("#listAutoSave")).to_be_checked()
         page.click("#wsCancel")
+        row.click()
+        page.click("#addFormElement")
+        panel = page.locator("#newListColumns")
+        expect(panel).to_be_visible()
+        panel.locator("summary").click()
+        panel.locator("button").last.click()
+        nested = self.list_name + ".Ref.Number"
+        panel.locator(f'input[value="{nested}"]').check()
+        page.click("#wsApply")
+        expect(page.locator("#wsDialog")).to_be_hidden()
+        page.wait_for_function("""path => active.doc.nodes.some(n => n.props.some(
+            p => p.key === 'DataPath' && p.value === path))""", arg=nested)
+        self.assertEqual(original, self.file.read_bytes())

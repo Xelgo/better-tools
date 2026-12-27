@@ -21,6 +21,47 @@ window.formList = (() => {
     }
     return rows;
   }
+  function columnPicker(t, name, host) {
+    if (host.dataset.list === name) return;
+    host.dataset.list = name;
+    host.replaceChildren();
+    host.hidden = !t.doc.formPaths?.[name]?.dynamicList;
+    if (host.hidden) return;
+    const options = Object.entries(t.doc.formPaths).filter(([, f]) => f.table === name && f.listField);
+    const summary = document.createElement("summary");
+    host.append(summary);
+    const boxes = [];
+    function count() {
+      summary.textContent = tr("Колонки") + " · " + boxes.filter(input => input.checked).length + " / " + boxes.length;
+    }
+    for (const [caption, checked] of [[tr("Выбрать все"), true], [tr("Снять все отметки"), false]]) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = caption;
+      button.onclick = () => {
+        for (const input of boxes) input.checked = checked;
+        count();
+      };
+      host.append(button);
+    }
+    for (const [path, info] of options) {
+      const input = document.createElement("input");
+      input.type = "checkbox";
+      input.checked = !info.nested;
+      input.value = path;
+      input.onchange = count;
+      const label = document.createElement("label");
+      label.className = "wsCheck";
+      label.append(input, info.alias.slice(name.length + 1));
+      label.title = path;
+      host.append(label);
+      boxes.push(input);
+    }
+    count();
+  }
+  function chosenColumns(host) {
+    return [...host.querySelectorAll("input:checked")].map(input => input.value);
+  }
   function warning(t, name) {
     const info = t.doc.formPaths?.[name];
     if (!info || info.unchecked) return { text: tr("Поля списка не удалось проверить. Проверьте запрос и пути к данным.") };
@@ -297,5 +338,5 @@ window.formList = (() => {
     const control = { ManualQuery: manual, DynamicDataRead: $("listRead"), KeyField: keys, QueryText: query };
     (control[focus] || table).focus();
   }
-  return { settings, fields, properties, open, warning };
+  return { settings, fields, properties, open, warning, columnPicker, chosenColumns };
 })();

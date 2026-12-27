@@ -311,6 +311,9 @@
 .dataRow .formActionLink:hover { text-decoration: underline; }
 .dataRow .formActionLink svg { flex-shrink: 0; }
 
+#newListColumns {max-height:38vh; overflow:auto}
+#newListColumns summary {cursor:pointer; padding:6px 0}
+#newListColumns button {margin:0 6px 5px 0}
 #wsDialog:has(#listSettings) {width: min(94vw, 860px)}
 #listTabs, .listEditRow, .listRowActions {display:flex; flex-wrap:wrap; align-items:end; gap:4px}
 #listTabs {margin-bottom:12px; border-bottom:1px solid var(--line)}

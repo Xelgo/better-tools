@@ -1,5 +1,5 @@
 window.formElementsDraft = (() => {
-  const containers = new Set(["UsualGroup", "Page", "Table"]);
+  const containers = new Set(["UsualGroup", "Page", "Table", "ColumnGroup"]);
   const button = $("addFormElement");
   const owner = (t) => (t.n.kind === "Form" ? t.n.parent?.parent : null);
 
@@ -330,6 +330,7 @@ window.formElementsDraft = (() => {
         field(tr("Имя"), "newElementName", `maxlength="80" placeholder="${esc(tr("Автоматически"))}"`) +
         field(tr("Заголовок"), "newElementTitle", `placeholder="${esc(tr("По реквизиту"))}"`) +
         select(tr("Расположение"), "newElementParent") +
+        '<details id="newListColumns" hidden></details>' +
         "</div>",
       tr("Добавить"),
       async () => {
@@ -342,6 +343,8 @@ window.formElementsDraft = (() => {
           parent,
           before: parent === (place.parent || "") ? place.before : undefined,
         };
+        if (element.dataPath && !$("newListColumns").hidden)
+          element.columns = formList.chosenColumns($("newListColumns"));
         await change(t, { element });
       },
       back,
@@ -370,6 +373,7 @@ window.formElementsDraft = (() => {
         option.disabled = group && table;
       }
       input.closest(".wsField").hidden = group;
+      if (group) formList.columnPicker(t, "", $("newListColumns"));
       input.disabled = group;
       $("newElementName").required = group;
       if (!group) {
@@ -387,6 +391,7 @@ window.formElementsDraft = (() => {
     function sync() {
       $("wsError").textContent = "";
       const entry = choices.get(input.value.trim());
+      formList.columnPicker(t, input.value.trim(), $("newListColumns"));
       kind.replaceChildren(new Option(tr("Автоматически"), ""));
       if (entry?.kinds) {
         for (const [key, label] of Object.entries(entry.kinds)) kind.add(new Option(label, key));
@@ -492,6 +497,16 @@ window.formElementsDraft = (() => {
       if (dataPaths.length) {
         const element = dataPaths.length > 1 || skipped.length ? { dataPaths } : { dataPath: dataPaths[0] };
         const doc = t.doc;
+        if (element.dataPath && doc.formPaths?.[element.dataPath]?.dynamicList) {
+          projects.modal(tr("Колонки динамического списка"), '<details id="newListColumns" open></details>',
+            tr("Добавить"), async () => {
+              if (t.doc !== doc) throw Error(tr("Форма изменилась. Повторите действие."));
+              const columns = formList.chosenColumns($("newListColumns"));
+              await change(t, { element: { ...element, ...position, columns } });
+            });
+          formList.columnPicker(t, element.dataPath, $("newListColumns"));
+          return;
+        }
         await change(t, { element: { ...element, ...position } });
         if (element.dataPaths && t.doc !== doc) skipped.push(...t.doc.addedElement.skipped);
       }
