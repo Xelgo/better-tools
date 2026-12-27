@@ -85,7 +85,9 @@ window.reloadModule = (t, doc, { agent = false, notified = false } = {}) => {
   const text = draft ? mergeDraft(t, doc.text) : doc.text;
   // 内容变更通知会清除提示。保留被替换的草稿，直到用户编辑或保存，文件重载也并入同一步撤销。
   const replaced = !t.dirty && t.mcpNotice;
+  const warning = !t.dirty && t.borrowWarning;
   const changed = window.reloadText(t, text, agent || replaced, replaced);
+  if (warning) t.borrowWarning = warning;
   t.savedText = doc.text;
   const merged = draft && text.replace(/\r\n?/g, "\n") !== doc.text.replace(/\r\n?/g, "\n");
   t.saved = merged ? null : t.model.getAlternativeVersionId();
