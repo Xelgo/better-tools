@@ -53,7 +53,7 @@ globalThis.checkFormSource = (doc, { refs = [], controls = [], command, attribut
 // The same suggested procedure name in the editor and MCP. The reader supplies the target and its events.
 globalThis.formHandler = (() => {
   const tr = globalThis.tr || (text => text);
-  globalThis.formSourceHint = tr("Разметка не заимствована. Элементы из основной конфигурации доступны только для чтения. Нажмите \"Добавить разметку\" или вызовите borrow_metadata с fqn формы и mainAttribute=Form.");
+  globalThis.formSourceHint = tr("Элементы основной формы доступны только для чтения. Чтобы добавить разметку, обновите форму или вызовите refresh_form. Чтобы добавить и используемые поля, нажмите \"Добавить разметку\" или вызовите borrow_metadata с mainAttribute=Form.");
   const calls = {before:"Перед", after:"После", instead:"Вместо"};
   const contexts = {client:"НаКлиенте", serverNoContext:"НаСервереБезКонтекста", server:"НаСервере"};
   function generated(info, { elementRef = "0", event, generation = "client", callType }) {

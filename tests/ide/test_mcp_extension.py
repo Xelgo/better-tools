@@ -241,7 +241,7 @@ class McpExtension(McpArea):
     def test_borrowed_controls(self):
         form = "Catalog.Товары.Form.Карточка"
         self.refused("borrow_metadata", "get_form_layout_snapshot", formPath=form)
-        self.borrow(fqn=form)
+        self.borrow(fqn=form, mainAttribute="Form")
         self.original(CATALOG, "ChildObjects/TabularSection/ChildObjects/Attribute")
         state = check_form(self.ok, form)
         price = next(n for n in state["children"] if n["name"] == "Цены")
@@ -294,7 +294,7 @@ class McpExtension(McpArea):
 
     def test_long_field_handlers(self):
         form = "Catalog.Товары.Form.Карточка"
-        self.borrow(fqn=form)
+        self.borrow(fqn=form, mainAttribute="Form")
         state = check_form(self.ok, form)
         fields = ["Поле" * size + digit for size in (18, 15) for digit in "12"]
         for name in fields:
@@ -316,7 +316,7 @@ class McpExtension(McpArea):
 
     def test_own_handlers_and_paths_in_borrowed_form(self):
         form = "Catalog.Товары.Form.Карточка"
-        self.borrow(fqn=form)
+        self.borrow(fqn=form, mainAttribute="Form")
         state = check_form(self.ok, form)
         self.ok("add_form_element", formPath=form, revision=state["revision"], dataPath="Объект.Артикул", name="Свой")
         state = check_form(self.ok, form)

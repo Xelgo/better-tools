@@ -71,7 +71,7 @@ async function borrowObject(source, resolve, fqn, mainAttribute) {
       name: node.name,
       ref: node.parent ? node.id : "",
       sourceRevision: revision,
-      mainAttribute: mainAttribute ?? (form ? "Form" : ""),
+      mainAttribute: mainAttribute ?? "",
     },
   };
 }
@@ -119,8 +119,10 @@ export async function borrowMetadata(api, resolve, { projectName, fqn, modulePat
     item.mainAttribute = "";
   }
   const result = await source.api("workspace", path, { op: "borrow", revision, id: target.id, ...item });
-  const existingForm = !result.created && (form || path.endsWith("/Ext/Form/Module.bsl"));
-  const hint = [existingForm && "Чтобы исправить ранее заимствованную форму, вызовите refresh_form с revision и stamp из get_form_layout_snapshot.",
+  const isForm = form || path.endsWith("/Ext/Form/Module.bsl");
+  const hint = [result.formWarning,
+    isForm && !result.created && "Чтобы исправить ранее заимствованную форму, вызовите refresh_form с revision и stamp из get_form_layout_snapshot.",
+    isForm && !mainAttribute && !result.formWarning && "Чтобы добавить используемые поля, повторите borrow_metadata с mainAttribute=Form.",
     result.listWarning, languageHint(projectName, result).hint].filter(Boolean).join(" ");
   return {
     ...(fqn ? { fqn } : { modulePath, namePrefix: result.prefix }),

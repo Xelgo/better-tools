@@ -150,10 +150,10 @@ def partial_export(folder, raw, button, png):
     image.parent.mkdir(parents=True)
     (folder / path).write_bytes(raw)
     (folder / module).write_bytes(b"")
-    # Missing pictures are checked when applying the form, without expanding the export.
+    # The export includes only the pictures actually received alongside the form.
     assert selected_files(folder, older, newer) == {path, module}
     image.write_bytes(png)
-    assert selected_files(folder, older, newer) == {path, module}
+    assert selected_files(folder, older, newer) == {path, module, image.relative_to(folder).as_posix()}
     image.unlink()
     (folder / path).write_bytes(raw.replace(b"BaseForm", b"Other"))
     assert selected_files(folder, older, newer) == {path, module}
@@ -173,7 +173,8 @@ def merge_pictures(local, incoming, body, image, png):
         rejects(lambda: comparison.apply(ids))
         assert files(local) == before
         (incoming / image).write_bytes(png)
-        assert comparison.apply(ids) == 5  # Configuration, descriptor, Form.xml, Module.bsl and PNG
+        assert comparison.apply(ids) == 4  # Configuration, descriptor, Form.xml and PNG
+        assert not (local / (body[:-4] + "/Module.bsl")).exists()
     assert (local / image).read_bytes() == png
 
     # A standalone edit may export the resource next to Form.xml without its own version ID.

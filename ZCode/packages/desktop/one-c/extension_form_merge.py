@@ -193,11 +193,11 @@ def describe_changes(raw, source, nodes):
         info["changedCount"] = sum(node["extensionChanged"] for node in nodes) + len(info["removed"])
         if not source:
             info["reason"] = tr("Исходная форма недоступна или изменился её идентификатор")
-        elif empty_snapshot(base):
-            info.update(available=True, minimal=True)
         else:
             fresh = _snapshot(source, base)
             info.update(available=True, outdated=_signature(base) != _signature(fresh))
+            if empty_snapshot(base) and not empty_snapshot(fresh):
+                info["minimal"] = True
     except ValueError as error:
         info["reason"] = str(error)
     return info
@@ -321,6 +321,19 @@ def _merge(old, local, fresh):
     return result
 
 
+def _remove_repeated_namespaces(node, inherited):
+    # 旧版添加按钮时会在标题上重复声明 v8。配置器导出时只保留有效作用域中的首个声明。
+    scope = inherited.copy()
+    for key, value in node.attributes.items():
+        if key.startswith("xmlns:"):
+            if scope.get(key) == value:
+                node.removeAttribute(key)
+            else:
+                scope[key] = value
+    for child in _children(node):
+        _remove_repeated_namespaces(child, scope)
+
+
 def refresh(source: Path, existing: bytes) -> bytes:
     working = _parse(existing)
     before = _section(working, "BaseForm")
@@ -348,6 +361,8 @@ def refresh(source: Path, existing: bytes) -> bytes:
             if result.hasAttribute(key) and result.getAttribute(key) != value:
                 raise ValueError(tr("Изменилось пространство имён исходной формы"))
             result.setAttribute(key, value)
+    if empty_snapshot(before):
+        _remove_repeated_namespaces(result, {})
     result.appendChild(fresh)
     return b'\xef\xbb\xbf<?xml version="1.0" encoding="UTF-8"?>\r\n' + result.toprettyxml(
         indent="\t", newl="\r\n", encoding="utf-8").rstrip()

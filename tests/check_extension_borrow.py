@@ -172,6 +172,7 @@ def check(folder):
         else:
             raise AssertionError("stale form accepted")
         module = target.with_suffix("") / "Module.bsl"
+        module.parent.mkdir(exist_ok=True)
         module.write_text("// preserved", "utf8")
         current = inspect()
         assert current["extensionForm"]["outdated"]

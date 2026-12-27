@@ -335,8 +335,7 @@ def empty_snapshot(base):
     return parts == [("AutoCommandBar", 0), ("Attributes", 0)]
 
 
-def borrowed_form_xml(source: Path, mode: str = "", existing: bytes | None = None, form_attribute: str = "",
-                      *, minimal=False) -> bytes:
+def borrowed_form_xml(source: Path, mode: str = "", existing: bytes | None = None, form_attribute: str = "") -> bytes:
     if mode not in ("", "Form", "All"):
         raise ValueError(tr("Неизвестный режим заимствования формы"))
     raw = source.read_bytes()
@@ -353,20 +352,14 @@ def borrowed_form_xml(source: Path, mode: str = "", existing: bytes | None = Non
         if empty_snapshot(base):
             # First merge the missing controls with local edits, then add the requested bindings.
             existing = refresh(source, existing)
+            if not mode and not form_attribute:
+                return existing
             dest = minidom.parseString(existing).documentElement
             base = _section(dest, "BaseForm")
         attrs = _section(base, "Attributes") if base else None
         if attrs:
             previous.update(n.getAttribute("name") for n in _children(attrs, "Attribute"))
-    if minimal:
-        bar = _section(form, "AutoCommandBar")
-        form = form.cloneNode(False)
-        empty = form.appendChild(doc.createElement("AutoCommandBar"))
-        empty.setAttribute("name", bar.getAttribute("name") if bar else "ФормаКоманднаяПанель")
-        empty.setAttribute("id", "-1")
-        form.appendChild(doc.createElement("Attributes"))
-    else:
-        _project(form, mode, form_attribute, previous)
+    _project(form, mode, form_attribute, previous)
     if dest is not None:
         if not _merge(form, dest):
             return existing

@@ -342,7 +342,7 @@ export function registerFormTools(tool, { fqn, properties, fieldNames, resolve, 
   );
   tool(
     "get_form_layout_snapshot",
-    "Дерево управляемой формы, её пути данных, команды и версии файлов. Для внешнего отчёта или обработки передайте FQN формы и projectName. В расширении extensionForm.outdated показывает, изменилась ли основная форма. При extensionForm.minimal разметка не заимствована, элементы с origin=source доступны только для чтения. Для правки вызовите borrow_metadata с mainAttribute=Form.",
+    "Дерево управляемой формы, её пути данных, команды и версии файлов. Для внешнего отчёта или обработки передайте FQN формы и projectName. В расширении extensionForm.outdated показывает, изменилась ли основная форма. В старых формах с extensionForm.minimal элементы с origin=source доступны только для чтения. Чтобы добавить разметку, вызовите refresh_form или повторите borrow_metadata.",
     { formPath: fqn },
     async ({ formPath }, project) => {
       const file = await formFile(project, formPath.replace(".Forms.", ".Form."));
@@ -358,7 +358,7 @@ export function registerFormTools(tool, { fqn, properties, fieldNames, resolve, 
   );
   tool(
     "refresh_form",
-    "Обновить заимствованную форму по revision и stamp из снимка. При конфликте файлы не меняются.",
+    "Обновить заимствованную форму по revision и stamp из снимка. Для старой формы с пустым BaseForm добавить разметку с сохранением своих элементов и модуля. При конфликте файлы не меняются.",
     { formPath: fqn, revision: z.string().min(1), stamp: z.string().min(1) },
     async ({ formPath, revision: formRevision, stamp }, project) => {
       const file = await formFile(project, formPath);
