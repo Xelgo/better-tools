@@ -104,6 +104,7 @@ class Dictionaries(unittest.TestCase):
         self.assertEqual(reader["Описание веб-сервиса"], "WSDL definition")
         self.assertEqual(reader["Русский"], "Russian")
         self.assertEqual(page["Включить возможность изменения"], "Enable editing")
+        self.assertEqual(page["Загружено, но не применено к базе"], "Imported but not applied to the infobase")
         self.assertEqual(page["Без поддержки"], "Not under support")
         self.assertEqual(reader["Без поддержки"], "Not under support")
         self.assertEqual(page["Редактируются с сохранением поддержки"], "Editable, under support")

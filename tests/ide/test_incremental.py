@@ -235,6 +235,14 @@ class Incremental(unittest.TestCase):
         update.record("", self.index)
         return update
 
+    def test_debug_before_pending_apply(self):
+        update = self.sync_fixture()
+        update.pending_file("").write_bytes(b"")
+        with patch("infobase_sync.generation_id", return_value="a" * 40) as generation:
+            reason = update.debug_status(self.folder, update.base, self.activity)
+            self.assertIn("Загружено, но не применено к базе", reason)
+            generation.assert_not_called()
+
     def check_queued_merge(self, *, resume=True, stale=False, fail_upload=False, reconnected=False):
         update = self.sync_fixture()
         update.body["confirm"] = "app"
