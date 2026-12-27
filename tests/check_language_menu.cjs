@@ -60,7 +60,8 @@ async function check() {
       await page.waitForFunction("window.oneCLanguage && window.openReference");
       assert.equal(await page.locator("html").getAttribute("lang"), lang);
       await page.evaluate(() => oneCChooseFolder());
-      await page.evaluate(() => oneCSaveSettings("settings.json", "{}"));
+      await page.evaluate(() => oneCSaveSettings("better-tools-settings.json",
+        JSON.stringify({ format: "better-tools-ide-settings", version: 1 })));
       const titles = await desktop.evaluate(() => [globalThis.openOptions, globalThis.saveOptions]
         .map(({ title, buttonLabel }) => [title, buttonLabel]));
       assert.deepEqual(titles, lang === "ru"
@@ -79,7 +80,7 @@ async function check() {
         await desktop.evaluate(() => { globalThis.saveResult = { canceled: true }; });
         assert.equal(await pick(), "");
         const options = await desktop.evaluate(() => globalThis.saveOptions);
-        assert.equal(options.defaultPath, name);
+        assert.equal(options.defaultPath, path.join(root, name));
         assert.deepEqual(options.filters[0].extensions, [extension]);
         await desktop.evaluate(() => { globalThis.saveResult = { canceled: false, filePath: "Проверка" }; });
         assert.equal(await pick(), name);

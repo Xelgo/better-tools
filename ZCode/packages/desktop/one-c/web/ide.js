@@ -793,4 +793,5 @@ async function init() {
   refreshActions();
   notice(tr("Выберите объект в навигаторе"));
 }
-init().finally(ideLanguage.restore).catch((e) => notice(e.message));
+init().finally(ideLanguage.restore).then(() => window.oneCOpenDocument?.(tabBar.openDocument))
+  .catch((e) => notice(e.message));

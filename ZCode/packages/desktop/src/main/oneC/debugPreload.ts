@@ -1,7 +1,7 @@
 import { contextBridge, ipcRenderer } from "electron";
 
-contextBridge.exposeInMainWorld("oneCChooseFolder", () => ipcRenderer.invoke("one-c:choose-folder"));
-contextBridge.exposeInMainWorld("oneCChooseFile", (mode: string, name: string) =>
+contextBridge.exposeInMainWorld("oneCChooseFolder", (path = "") => ipcRenderer.invoke("one-c:choose-folder", path));
+contextBridge.exposeInMainWorld("oneCChooseFile", (mode: string, name = "") =>
   ipcRenderer.invoke("one-c:choose-file", mode, name));
 contextBridge.exposeInMainWorld("oneCLanguage", (lang: string) => ipcRenderer.send("one-c:language", lang));
 contextBridge.exposeInMainWorld("oneCSaveSettings", (name: string, text: string) =>
@@ -14,6 +14,10 @@ contextBridge.exposeInMainWorld("oneCErrorArrival", {
 });
 
 if (process.argv.includes("--one-c-debug-menu")) {
+  contextBridge.exposeInMainWorld("oneCOpenDocument", (handler: (project: string, path: string) => void) => {
+    ipcRenderer.on("one-c:open-document", (_event, project: string, path: string) => handler(project, path));
+    ipcRenderer.send("one-c:documents-ready");
+  });
   contextBridge.exposeInMainWorld("oneCReload", () => ipcRenderer.send("one-c:reload"));
   contextBridge.exposeInMainWorld("oneCTheme", (theme: string) => ipcRenderer.send("one-c:theme", theme));
   contextBridge.exposeInMainWorld("oneCPanelsMenu", {

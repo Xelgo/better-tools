@@ -352,7 +352,7 @@ window.projects = (() => {
         const input = b.previousElementSibling;
         const active = () => dialog.open && b.isConnected && b.dataset.browse === mode;
         try {
-          const path = await browse(mode, input.value);
+          const path = await browse(mode, input.value || input.dataset.suggest);
           if (path && active()) {
             input.value = path;
             input.dispatchEvent(new Event("input", { bubbles: true }));
@@ -362,6 +362,7 @@ window.projects = (() => {
         } finally {
           delete b.dataset.picking;
           b.disabled = input.disabled;
+          if (active() && (mode === "folder" ? window.oneCChooseFolder : window.oneCChooseFile)) input.focus();
         }
       };
   }

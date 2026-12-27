@@ -1,0 +1,187 @@
+// Запускать в Actions с каталогом приложения, который создаёт build_app, или с файлом IDE.
+const { _electron } = require("playwright-core");
+const assert = require("node:assert/strict");
+const { execFileSync } = require("node:child_process");
+const fs = require("node:fs/promises");
+const os = require("node:os");
+const path = require("node:path");
+
+async function dialogs(desktop, page, root) {
+  // Подменяем только ответ системного окна. Вызовы проходят через страницу, preload и главный процесс.
+  await desktop.evaluate(({ BrowserWindow, dialog }) => {
+    globalThis.calls = [];
+    const capture = (kind, parent, options) => {
+      calls.push({ kind, owned: parent === BrowserWindow.getAllWindows()[0], options });
+      return globalThis.hold ? new Promise(resolve => { globalThis.release = resolve; }) : globalThis.result;
+    };
+    dialog.showOpenDialog = (parent, options) => capture("open", parent, options);
+    dialog.showSaveDialog = (parent, options) => capture("save", parent, options);
+    dialog.showMessageBox = async (parent, options) => {
+      capture("question", parent, options);
+      return { response: globalThis.response ?? 0 };
+    };
+  });
+  const answer = result => desktop.evaluate((_, value) => { globalThis.result = value; }, result);
+  const last = () => desktop.evaluate(() => calls.at(-1));
+  const count = () => desktop.evaluate(() => calls.length);
+  const file = (mode, name = "") => page.evaluate(args => oneCChooseFile(...args), [mode, name]);
+  const folder = value => page.evaluate(value => oneCChooseFolder(value), value);
+  const base = path.join(root, "Моя копия");
+  await answer({ canceled: false, filePaths: [root] });
+  assert.equal(await folder(root), root);
+  assert.deepEqual((await last()).options.properties, ["openDirectory", "createDirectory"]);
+  assert.equal((await last()).options.defaultPath, root);
+  for (const [mode, extensions] of [["processor", ["xml", "epf", "erf"]], ["restore", ["dt"]]]) {
+    const selected = base + "." + extensions.at(-1);
+    await answer({ canceled: false, filePaths: [selected] });
+    assert.equal(await file(mode, selected), selected);
+    const { kind, options, owned } = await last();
+    assert.ok(owned);
+    assert.equal(kind, "open");
+    assert.deepEqual(options.properties, ["openFile"]);
+    assert.deepEqual(options.filters[0].extensions, extensions);
+    assert.equal(options.defaultPath, selected);
+    await answer({ canceled: true, filePaths: [selected] });
+    assert.equal(await file(mode), "");
+  }
+  for (const [mode, suffix] of [["cf", ".cf"], ["cfe", ".cfe"], ["backup", ".dt"]]) {
+    const selected = base + suffix;
+    await answer({ canceled: true, filePath: selected });
+    assert.equal(await file(mode, selected), "");
+    const { kind, options, owned } = await last();
+    assert.ok(owned);
+    assert.equal(kind, "save");
+    assert.equal(options.defaultPath, selected);
+    assert.deepEqual(options.filters[0].extensions, [suffix.slice(1)]);
+    assert.ok(options.properties.includes("showOverwriteConfirmation"));
+    await answer({ canceled: false, filePath: base });
+    assert.equal(await file(mode, selected), selected);
+    await answer({ canceled: false, filePath: selected.toUpperCase() });
+    assert.equal(await file(mode, selected), selected.toUpperCase());
+  }
+  if (process.platform === "win32") {
+    const unc = String.raw`\\server\share\Общая папка`;
+    await answer({ canceled: false, filePaths: [unc] });
+    assert.equal(await folder(""), unc);
+    await answer({ canceled: false, filePath: unc + "\\Файл" });
+    assert.equal(await file("cfe", "Выбор.cfe"), unc + "\\Файл.cfe");
+  }
+  const settings = JSON.stringify({ format: "better-tools-ide-settings", version: 1 });
+  const exportSettings = () => page.evaluate(text => oneCSaveSettings("better-tools-settings.json", text), settings);
+  const json = base + ".json";
+  await fs.writeFile(json, "old");
+  await answer({ canceled: false, filePath: base });
+  assert.deepEqual(await exportSettings(), { canceled: true });
+  assert.equal((await last()).kind, "question");
+  assert.equal((await last()).options.detail, json);
+  assert.equal(await fs.readFile(json, "utf8"), "old");
+  await desktop.evaluate(() => { globalThis.response = 1; });
+  assert.deepEqual(await exportSettings(), {});
+  assert.equal(await fs.readFile(json, "utf8"), settings);
+  await page.evaluate(() => projects.modal("Git", window.gitAddressField(), "", () => {}));
+  const remote = page.locator("#gitAddress");
+  const browse = page.locator("#gitAddress + button");
+  await remote.fill("https://example.org/project");
+  await answer({ canceled: true, filePaths: [] });
+  await browse.click();
+  await page.waitForSelector("#gitAddress:focus");
+  assert.equal(await remote.inputValue(), "https://example.org/project");
+  await answer({ canceled: false, filePaths: [root] });
+  await browse.click();
+  await page.waitForSelector("#gitAddress:focus");
+  assert.equal(await remote.inputValue(), root);
+  await page.click("#wsCancel");
+  const before = await count();
+  for (const args of [["other", ""], ["cf", {}], ["cf", "a\0b"], [null, ""], ["backup", "x".repeat(33000)]])
+    await assert.rejects(file(...args));
+  await assert.rejects(folder({ properties: ["multiSelections"] }));
+  await assert.rejects(page.evaluate(() => oneCSaveSettings("other.json", "{}")));
+  await page.evaluate(() => history.replaceState(null, "", "/other"));
+  await assert.rejects(file("cf"));
+  await page.evaluate(() => history.replaceState(null, "", "/"));
+  assert.equal(await count(), before);
+
+  await desktop.evaluate(() => { globalThis.hold = true; });
+  await page.evaluate(() => { window.first = oneCChooseFile("restore", ""); });
+  assert.equal(await folder(""), "");
+  assert.equal(await count(), before + 1);
+  await desktop.evaluate(() => { globalThis.hold = false; release({ canceled: true, filePaths: [] }); });
+  assert.equal(await page.evaluate(() => first), "");
+  await answer({ canceled: false, filePaths: [root] });
+  assert.equal(await folder(""), root);
+  console.log("Проверены пути, фильтры, отмена и повторный вызов", process.platform);
+}
+
+async function check() {
+  const profile = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "bt-files-")));
+  const root = path.join(profile, "Мой проект");
+  const data = JSON.parse(execFileSync("python", ["-B", "-c",
+    'import json,sys; from pathlib import Path; sys.path.insert(0, "tests"); from check_forms import project; print(json.dumps(project(Path(sys.argv[1]))))',
+    root], { encoding: "utf8" }));
+  const module = "Documents/" + data.doc + "/Ext/ObjectModule.bsl";
+  const form = data.path + "/Ext/Form.xml";
+  const target = path.resolve(process.argv[2]);
+  const packaged = (await fs.stat(target)).isFile();
+  const exe = packaged ? target : require("electron");
+  const args = packaged ? [] : [target];
+  const env = { ...process.env, ONEC_NO_LSP: "1", ZCODE_DATA_BASE_DIR: profile };
+  delete env.ZCODE_1C_ROOT;
+  delete env.ZCODE_DESKTOP_USER_DATA_DIR;
+  const open = file => _electron.launch({ executablePath: exe, args: [...args, file], env });
+  const desktop = await open(path.join(root, module));
+  try {
+    const page = await desktop.firstWindow();
+    page.on("pageerror", error => console.error(error));
+    const activeTab = (file, mode) => page.waitForFunction(([file, mode]) =>
+      typeof active !== "undefined" && active?.ready && active.path === file && active.mode === mode, [file, mode]);
+    await page.waitForFunction("typeof projects !== 'undefined' && window.openReference");
+    await page.waitForFunction(root => projects.nodes.some(n => n.project.path === root), root);
+    await activeTab(module, "bsl");
+    const again = file => execFileSync(exe, [...args, file], { env, cwd: root, timeout: 20000 });
+    const original = await page.evaluate(() => editor.getValue());
+    await page.evaluate(() => editor.executeEdits("test", [
+      { range: editor.getModel().getFullModelRange(), text: "// Черновик" },
+    ]));
+    again(form);
+    await activeTab(form, "xml");
+    again(module);
+    await activeTab(module, "bsl");
+    assert.equal(await page.evaluate(name => tabs.filter(t => t.path === name).length, module), 1);
+    assert.equal(await page.evaluate(() => editor.getValue()), "// Черновик");
+    await page.evaluate(() => active.model.undo());
+    assert.equal(await page.evaluate(() => editor.getValue()), original);
+    assert.equal(desktop.windows().length, 1);
+    const epf = path.join(root, "Обработка.epf");
+    await fs.writeFile(epf, "");
+    const hint = await desktop.evaluate(({ app, dialog }, file) => new Promise(resolve => {
+      dialog.showErrorBox = (_title, message) => resolve(message);
+      app.emit("open-file", { preventDefault() {} }, file);
+    }), epf);
+    assert.match(hint, /EPF/);
+    assert.doesNotMatch(hint, /Python/);
+    await activeTab(module, "bsl");
+    await dialogs(desktop, page, root);
+    console.log("Проверены запуск с модулем и передача XML формы в то же окно");
+  } finally {
+    await desktop.close();
+  }
+  const group = path.join(profile, "Папка отчётов");
+  const name = "Проверка";
+  const report = path.join(group, name, name + ".xml");
+  await fs.mkdir(path.dirname(report), { recursive: true });
+  await fs.mkdir(path.join(group, ".BetterTools"));
+  await fs.writeFile(path.join(group, ".BetterTools/external-folder.json"), JSON.stringify({ format: 1, version: "2.20" }));
+  await fs.writeFile(report, '<MetaDataObject version="2.20"><ExternalReport uuid="' + crypto.randomUUID() +
+    '"><Properties><Name>' + name + '</Name></Properties><ChildObjects/></ExternalReport></MetaDataObject>');
+  const reports = await open(report);
+  try {
+    const page = await reports.firstWindow();
+    await page.waitForFunction(name => typeof active !== "undefined" && active?.ready &&
+      active.n.kind === "ExternalReport" && active.mode === "object" && active.path.endsWith("/" + name + ".xml"), name);
+    console.log("Проверено открытие XML внешнего отчёта");
+  } finally {
+    await reports.close();
+  }
+}
+
+check().catch(error => { console.error(error); process.exitCode = 1; });

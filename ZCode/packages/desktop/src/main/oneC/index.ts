@@ -1,8 +1,8 @@
 import { app, BrowserWindow, dialog, nativeImage, nativeTheme, screen, shell } from "electron";
 import { spawn, type ChildProcess } from "node:child_process";
 import { translator } from "./language.js";
-import { writeFile } from "node:fs/promises";
-import { basename, extname, join } from "node:path";
+import { installFileDialogs } from "./fileDialogs.js";
+import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { findPython } from "../../../one-c/python.mjs";
 import { createBslHost } from "./bslHost.js";
@@ -140,22 +140,26 @@ export function oneCDebugMenu(): Electron.MenuItemConstructorOptions {
   };
 }
 
-export async function showOneCWindow(root?: OneCWorkspace["root"], refreshMenu?: () => void) {
+export async function chooseWorkspaceFolder() {
+  const result = await dialog.showOpenDialog({
+    title: tr("better tools — выберите папку рабочей области"),
+    buttonLabel: tr("Выбрать"),
+    properties: ["openDirectory"],
+  });
+  return result.canceled ? undefined : result.filePaths[0];
+}
+
+type OpenDocument = (file: { project: string; path: string }) => void;
+
+export async function showOneCWindow(root?: OneCWorkspace["root"], refreshMenu?: () => void,
+  documentsReady?: (send?: OpenDocument) => void) {
   if (current) {
     current.show();
     current.focus();
     return;
   }
   prepareLanguage(root);
-  const folder =
-    root ||
-    (
-      await dialog.showOpenDialog({
-        title: tr("better tools — выберите папку рабочей области"),
-        buttonLabel: tr("Выбрать"),
-        properties: ["openDirectory"],
-      })
-    ).filePaths[0];
+  const folder = root || await chooseWorkspaceFolder();
   if (!folder || current) return;
   if (!root) prepareLanguage(folder);
   const python = findPython(process.env, process.platform, tr);
@@ -331,6 +335,15 @@ export async function showOneCWindow(root?: OneCWorkspace["root"], refreshMenu?:
       }
     });
     if (win.isDestroyed()) return;
+    if (documentsReady) {
+      win.webContents.on("did-start-navigation", event => {
+        if (event.isMainFrame && !event.isSameDocument) documentsReady();
+      });
+      win.webContents.ipc.on("one-c:documents-ready", event => {
+        if (win !== current || event.senderFrame !== win.webContents.mainFrame || event.senderFrame.url !== url) return;
+        documentsReady(({ project, path }) => win.webContents.send("one-c:open-document", project, path));
+      });
+    }
     // Renderer-initiated navigation is blocked. Only reload this reader at its original URL.
     win.webContents.ipc.on("one-c:reload", (event) => {
       if (win !== current || event.senderFrame !== win.webContents.mainFrame || event.senderFrame.url !== url) return;
@@ -374,55 +387,7 @@ export async function showOneCWindow(root?: OneCWorkspace["root"], refreshMenu?:
         nativeRaise?.stdin?.end();
       }, 1400);
     });
-    // Tk 的独立进程没有编辑器作为父窗口，目录对话框可能被编辑器遮住。
-    win.webContents.ipc.handle("one-c:choose-folder", async (event) => {
-      if (win !== current || event.senderFrame !== win.webContents.mainFrame || event.senderFrame.url !== url)
-        throw new Error(tr("Выбор папки доступен только в окне рабочей области"));
-      const result = await dialog.showOpenDialog(win, {
-        title: tr("Выберите папку"),
-        buttonLabel: tr("Выбрать"),
-        properties: ["openDirectory", "createDirectory"],
-      });
-      return result.canceled ? "" : result.filePaths[0] ?? "";
-    });
-    win.webContents.ipc.handle("one-c:choose-file", async (event, mode: unknown, name: unknown) => {
-      if (win !== current || event.senderFrame !== win.webContents.mainFrame || event.senderFrame.url !== url)
-        throw new Error(tr("Не удалось открыть диалог выбора. Введите путь вручную."));
-      if (mode === "processor" || mode === "restore") {
-        const filter = mode === "processor"
-          ? { name: tr("Внешние обработки и отчёты 1С"), extensions: ["xml", "epf", "erf"] }
-          : { name: tr("Выгрузка базы"), extensions: ["dt"] };
-        const result = await dialog.showOpenDialog(win, { properties: ["openFile"], filters: [filter] });
-        return result.canceled ? "" : result.filePaths[0] ?? "";
-      }
-      if (mode !== "cf" && mode !== "cfe" && mode !== "backup")
-        throw new Error(tr("Неизвестный режим выбора пути"));
-      const extension = mode === "backup" ? "dt" : mode;
-      const { canceled, filePath } = await dialog.showSaveDialog(win, {
-        defaultPath: typeof name === "string" ? basename(name) : undefined,
-        filters: [{ name: mode === "backup" ? tr("Выгрузка базы") : tr("Файл платформы"), extensions: [extension] }],
-      });
-      if (canceled || !filePath) return "";
-      return extname(filePath) ? filePath : filePath + "." + extension;
-    });
-    win.webContents.ipc.handle("one-c:save-settings", async (event, name: unknown, text: unknown) => {
-      if (win !== current || event.senderFrame !== win.webContents.mainFrame || event.senderFrame.url !== url ||
-          typeof name !== "string" || typeof text !== "string" || text.length > 65_536)
-        throw new Error(tr("Экспорт настроек доступен только в окне рабочей области"));
-      const { canceled, filePath } = await dialog.showSaveDialog(win, {
-        title: tr("Экспорт настроек IDE"),
-        buttonLabel: tr("Сохранить"),
-        defaultPath: name,
-        filters: [{ name: tr("Настройки IDE"), extensions: ["json"] }],
-      });
-      if (canceled || !filePath) return { canceled: true };
-      try {
-        await writeFile(filePath, text, "utf8");
-        return {};
-      } catch (error) {
-        return { error: (error as Error).message };
-      }
-    });
+    installFileDialogs(win, url, () => current === win, () => tr);
     void win.loadURL(url).catch(fail);
   });
 }
