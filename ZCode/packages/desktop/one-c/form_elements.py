@@ -135,6 +135,8 @@ def data_paths(root, owner, dump=None, *, only=None):
             fields, complete, implicit = dynamic_list.columns(attr, obj, dump)
             result[prefix].update(dynamic_list.bindings(root, attr, fields, complete, implicit, dump))
             result[prefix].update(dynamicList=True, mainTable=table)
+            if kind == "Document" and obj is not None:
+                result[prefix]["posting"] = obj.findtext("Properties/Posting") == "Allow"
             dynamic_list.add_paths(result, prefix, fields, obj, dump)
         for col in columns:
             add(prefix + "." + col.get("name", ""), col, table=prefix)
@@ -671,7 +673,7 @@ def command_options(kind, path, available):
     if kind == "Table":
         info = available.get(path, {})
         if info.get("dynamicList"):
-            return dynamic_list.commands(info.get("mainTable", ""))
+            return dynamic_list.commands(info.get("mainTable", ""), info.get("posting"))
         if info.get("types") != ["v8:ValueTable"]:
             return ()
     return _COMMANDS.get(kind, ())

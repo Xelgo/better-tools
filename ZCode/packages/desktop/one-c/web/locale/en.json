@@ -2059,6 +2059,7 @@
   "Отменить последнее изменение текста (Ctrl+Z)": "Undo last text change (Ctrl+Z)",
   "Отменить последнее изменение текста ({key})": "Undo last text change ({key})",
   "Отменить правку": "Cancel edit",
+  "Отменить проведение": "Undo posting",
   "Отменить слияние": "Abort merge",
   "Отметка незаполненного": "Mark incomplete",
   "Отметьте необязательные соединения построителя.": "Select optional builder joins.",

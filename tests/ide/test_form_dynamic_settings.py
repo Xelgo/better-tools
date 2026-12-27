@@ -91,7 +91,8 @@ class ListEditor(McpArea):
         args = dict(refs=[item["ref"]], revision=state["revision"])
         palette = self.request(PROPERTIES, **args)
         props = {p["key"]: p for p in palette["properties"]}
-        self.assertIn("ListSettings", props["CommandSet"]["choices"])
+        for command in ("ListSettings", "SetDateInterval", "Post", "UndoPosting"):
+            self.assertIn(command, props["CommandSet"]["choices"])
         self.assertFalse(props["AutoRefresh"]["readOnly"])
         self.assertFalse(props["UserSettingsGroup"]["readOnly"])
         self.assertNotIn("ViewMode", props)
@@ -111,6 +112,18 @@ class ListEditor(McpArea):
         self.assertEqual(element.findtext("Period/variant"), "Custom")
         self.assertEqual(element.findtext("AutoRefreshPeriod"), "60")
         self.assertFalse((self.root / ".metadata").exists())
+
+    def test_table_commands_follow_source(self):
+        from form_elements import command_options
+
+        def choices(table, posting=False):
+            return command_options("Table", "rows", {"rows": dict(dynamicList=True, mainTable=table, posting=posting)})
+
+        self.assertIn("SetDateInterval", choices(self.table))
+        self.assertNotIn("Post", choices(self.table))
+        self.assertNotIn("UndoPosting", choices(self.table))
+        self.assertNotIn("SetDateInterval", choices("Catalog.Товары"))
+        self.assertNotIn("Create", choices(""))
 
     def test_query_sections_and_groups(self):
         self.attach("configuration", self.root)

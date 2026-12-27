@@ -345,12 +345,16 @@ def bindings(root, attr, fields, complete, implicit, dump):
                 calculated=[e.text for e in attr.findall("Settings/CalculatedField/dataPath")])
 
 
-def commands(table):
-    # Каталог команд для таблицы справочника проверен по ExcludedCommand.
+def commands(table, posting):
+    # Исключения сверены по CommandSet форм списка справочника и документа.
     common = ("FindByCurrentValue", "Find", "SearchHistory", "CancelSearch", "ListSettings",
               "LoadDynamicListSettings", "SaveDynamicListSettings", "DynamicListStandardSettings",
               "OutputList", "Refresh", "ShowMultipleSelection")
     changes = ("Create", "Copy", "Change", "SetDeletionMark", "Delete", "ChangeHistory", "GetURL")
+    if table.startswith("Document."):
+        common += ("SetDateInterval",)
+        if posting:
+            changes += ("Post", "UndoPosting")
     return common + (changes if table.startswith(("Catalog.", "Document.")) else ()) + (
         "CopyToClipboard", "SelectAll", "DeselectAll", "SearchEverywhere")
 
