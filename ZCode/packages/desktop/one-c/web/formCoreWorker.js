@@ -2,8 +2,14 @@
 self.window = self;
 importScripts("formCore/core.min.js");
 
-let previous = {};
-self.onmessage = async ({ data: { model, width, height, edits } }) => {
+let previous = {}, currentOwner;
+self.onmessage = async ({ data: { owner, forget, model, width, height, edits } }) => {
+  if (forget !== undefined) {
+    if (forget === currentOwner) previous = {};
+    return;
+  }
+  if (owner !== currentOwner) previous = {};
+  currentOwner = owner;
   try {
     const start = performance.now();
     for (const { item, value } of edits || []) item.properties.Width = item.authoredProperties.Width = value;

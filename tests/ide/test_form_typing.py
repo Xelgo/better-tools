@@ -43,6 +43,24 @@ class FormTyping(unittest.TestCase):
                     self.assertEqual(result[1:], [True, True])
             browser.close()
 
+    def test_worker_survives_reopening_without_sharing_frames(self):
+        with TemporaryDirectory() as temp, sync_playwright() as tools:
+            root = Path(temp).resolve() / "Проект"
+            data = project(root)
+            browser = launch(tools)
+            with reader(root) as url:
+                page = browser.new_page()
+                page.goto(url)
+                page.wait_for_selector("#tree .row")
+                workers = []
+                page.on("worker", lambda worker: workers.append(worker) if worker.url.endswith("formCoreWorker.js") else None)
+                for _ in range(2):
+                    page.evaluate("path => window.openReference(path)", data["path"] + ".xml")
+                    page.wait_for_function("() => $('preview').firstElementChild?.drawn?.times.background")
+                    page.evaluate("() => closeOwners(tabs.slice())")
+                self.assertEqual(len(workers), 1)
+            browser.close()
+
     def test_large_form_width_scroll_and_module(self):
         controls = "".join(
             f'<InputField name="Поле{i}" id="{i}"><DataPath>Данные{i}</DataPath>'

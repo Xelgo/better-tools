@@ -181,12 +181,15 @@ window.formCoreBridge = (() => {
     return frame.contentWindow.FormContext.createResolver(io);
   }
 
+  let worker, job, sequence = 0;
   function connect(frame) {
     const doc = frame.contentDocument;
     const view = frame.contentWindow;
     if (!view.FormPreview || !view.LayoutModel) throw Error("1c-preview-core");
     doc.body.insertAdjacentHTML("afterbegin", view.formIcons);
     frame.root = doc.getElementById("form-preview");
+    frame.number = ++sequence;
+    view.addEventListener("pagehide", () => worker?.postMessage({ forget: frame.number }), { once: true });
     frame.api = view.FormPreview;
     const observer = new MutationObserver(() => mark(frame));
     observer.observe(frame.root, { childList: true, subtree: true });
@@ -258,12 +261,11 @@ window.formCoreBridge = (() => {
     return frame.request === request && frame.isConnected && active === frame.t;
   }
 
-  // One active job per iframe, superseded edits skip their turn. Creating the
-  // worker in the frame also ties its lifetime to that preview.
+  // Окно держит один движок. Пока он занят, из ожидающих правок остаётся только текущая.
   async function measure(frame, request, model, edits) {
     const { root } = frame;
-    while (frame.job) {
-      await frame.job;
+    while (job) {
+      await job;
       if (!current(frame, request)) return;
     }
     if (frame.noWorker) return;
@@ -271,18 +273,18 @@ window.formCoreBridge = (() => {
     if (!width || !height) return;
     const start = performance.now();
     try {
-      const worker = frame.worker ||= new frame.contentWindow.Worker(new URL("formCoreWorker.js", document.baseURI));
+      worker ||= new Worker(new URL("formCoreWorker.js", document.baseURI));
       const commonPictures = Object.fromEntries(Object.entries(model.commonPictures || {}).map(
         ([key, value]) => [key, value && { mime: value.mime, data: value.data }]));
-      const job = new Promise((resolve, reject) => {
+      const resultReady = new Promise((resolve, reject) => {
         worker.onmessage = event => event.data.error ? reject(Error(event.data.error)) : resolve(event.data);
         worker.onerror = event => reject(Error(event.message));
         worker.onmessageerror = () => reject(Error("Layout message"));
         // Structured cloning preserves each edit's reference into model.
-        worker.postMessage({ width, height, model: { ...model, commonPictures }, edits });
+        worker.postMessage({ owner: frame.number, width, height, model: { ...model, commonPictures }, edits });
       });
-      frame.job = job.catch(() => {});
-      const { result, layoutMs, picturesMs } = await job;
+      job = resultReady.catch(() => {});
+      const { result, layoutMs, picturesMs } = await resultReady;
       Object.assign(request.times, { layoutMs, picturesMs, workerMs: performance.now() - start });
       if (current(frame, request)) {
         if (width === root.clientWidth && height === root.clientHeight) return result;
@@ -291,9 +293,11 @@ window.formCoreBridge = (() => {
     } catch (error) {
       console.warn("Form layout worker", error);
       frame.noWorker = true;
-      frame.worker?.terminate();
+      worker?.terminate();
+      worker = null;
     } finally {
-      frame.job = null;
+      if (worker) worker.onmessage = worker.onerror = worker.onmessageerror = null;
+      job = null;
     }
   }
 
