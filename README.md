@@ -4,13 +4,13 @@
 |---|---:|---:|
 | Bugs | 0 | ≤ 0 |
 | Code smells | 99 |  |
-| Coverage (%) | 52.8 | ≥ 30 |
-| Line coverage (%) | 49.3 |  |
-| Condition coverage (%) | 66.8 |  |
+| Coverage (%) | 53.6 | ≥ 30 |
+| Line coverage (%) | 49.8 |  |
+| Condition coverage (%) | 68.6 |  |
 | Duplicated lines (%) | 0.2 | ≤ 1 |
 | Duplicated blocks | 11 |  |
-| Lines of code | 91375 |  |
-| Cyclomatic complexity | 38862 |  |
-| Cognitive complexity | 41599 |  |
+| Lines of code | 94519 |  |
+| Cyclomatic complexity | 40568 |  |
+| Cognitive complexity | 43708 |  |
 
-[Commit 04ce9600](https://github.com/Xelgo/better-tools/commit/04ce96001faded5974032fd4996b9bd90312eb0e) · [GitHub Actions](https://github.com/Xelgo/better-tools/actions/runs/52005588044)
+[Commit 3b74bae8](https://github.com/Xelgo/better-tools/commit/3b74bae8d7a074d5329e6cc292a3b963213dc729) · [GitHub Actions](https://github.com/Xelgo/better-tools/actions/runs/52062903644)
