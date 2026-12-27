@@ -166,7 +166,8 @@ $("refreshExtensionForm").onclick = () => {
       try {
         const result = await projects.post({op:"refreshForm", path:t.path, formRevision:revision, stamp});
         await window.refreshBorrowedMetadata(project, result.paths);
-        status(result.updated ? tr("Форма обновлена · {label}", { label: (t.n.label) + "" }) : tr("Основа актуальна"));
+        const message = result.updated ? tr("Форма обновлена · {label}", { label: (t.n.label) + "" }) : tr("Основа актуальна");
+        status(result.listWarning ? message + ". " + result.listWarning : message, !!result.listWarning);
       } finally {
         t.refreshingForm = false;
         if (active === t) updateFormActions(t);

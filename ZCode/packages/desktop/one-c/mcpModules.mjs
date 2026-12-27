@@ -121,7 +121,7 @@ export async function borrowMetadata(api, resolve, { projectName, fqn, modulePat
   const result = await source.api("workspace", path, { op: "borrow", revision, id: target.id, ...item });
   const existingForm = !result.created && (form || path.endsWith("/Ext/Form/Module.bsl"));
   const hint = [existingForm && "Чтобы исправить ранее заимствованную форму, вызовите refresh_form с revision и stamp из get_form_layout_snapshot.",
-    languageHint(projectName, result).hint].filter(Boolean).join(" ");
+    result.listWarning, languageHint(projectName, result).hint].filter(Boolean).join(" ");
   return {
     ...(fqn ? { fqn } : { modulePath, namePrefix: result.prefix }),
     origin: "borrowed",

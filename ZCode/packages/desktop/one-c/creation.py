@@ -14,7 +14,7 @@ import filter_criterion
 import external_report_dcs
 from data_types import ENUM_NAMES, FORM_GROUPS, FORM_NAMES, GROUPS, PRIMITIVES, REFS, adopted_description, description as typed
 from designer_xml import ext_xml, formatted, namespaces
-from metadata import NAME as NAME, TYPE_NAMES, indexed, validate_name
+from metadata import NAME as NAME, TYPE_NAMES, existing_name, indexed, validate_name
 from module_slots import SLOTS
 from object_kinds import KINDS as KINDS, creatable_kinds
 from xml_profiles import VERSIONS
@@ -451,7 +451,7 @@ def owner_chain(dump, rel):
         raise ValueError(tr("Нужен объект метаданных"))
     ancestor = "Configuration.xml"
     for i in range(0, len(parts), 2):
-        name = validate_name(parts[i + 1])
+        name = existing_name(parts[i + 1])
         parent = xml(dump.path(ancestor))[0]
         if not any(plural(e.tag) == parts[i] and e.text == name for e in parent.findall("ChildObjects/*")):
             raise ValueError(tr("Владелец не зарегистрирован"))

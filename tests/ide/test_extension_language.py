@@ -65,6 +65,24 @@ class ExtensionLanguage(McpArea):
     def test_creation(self):
         self.verify_language(self.create())
 
+    def long_language(self):
+        name = LANG * 6
+        write(self.main, CFG, self.text(self.main, CFG).replace(LANG, name))
+        describe(self.main, f"Languages/{name}.xml", descriptor("Language", name, "<LanguageCode>ru</LanguageCode>"))
+        return name
+
+    def test_creation_with_long_language(self):
+        name = self.long_language()
+        target = self.create()
+        self.assertEqual(xml(target / CFG)[0].findtext("Properties/DefaultLanguage"), "Language." + name)
+        self.assertTrue((target / "Languages" / (name + ".xml")).is_file())
+
+    def test_missing_long_language(self):
+        name = self.long_language()
+        self.existing()
+        result = self.ask("borrow_metadata", fqn="CommonForm.Карточка")
+        self.assertIn("Language." + name, result.get("hint", ""), result)
+
     def test_creation_without_the_language_file(self):
         (self.main / FILE).unlink()
         target = self.create()

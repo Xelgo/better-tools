@@ -2309,6 +2309,7 @@
   "Проверьте параметры условного оформления.": "Check the conditional appearance settings.",
   "Проверьте параметры элемента формы": "Check form item settings",
   "Проверьте поля конфигурации отладки": "Check debug configuration fields",
+  "Проверьте поля списка регистра бухгалтерии. IDE не распознала {fields}.": "Check the accounting register list. The IDE did not recognize {fields}.",
   "Проверьте поля характеристики": "Check characteristic fields",
   "Проверьте последний профиль отладки": "Check last debug profile",
   "Проверьте правила остановки по ошибке. Фильтров может быть до {MAX_FILTERS}.": "Check stop on error rules. Maximum filters: {MAX_FILTERS}.",

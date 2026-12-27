@@ -152,10 +152,10 @@ window.workspaceActions = ({
         else focus();
       }
       const title = request.formAttribute || request.name;
-      const warning = result.languageWarning;
+      const warning = [result.listWarning, result.languageWarning?.message].filter(Boolean).join(" ");
       status((result.created ? tr("Добавлено в расширение") : tr("Уже в расширении")) +
         " «" + target.project.label + "» · " + title + (draft?.dirty ? tr(" · {value} для сохранения", { value: (ideSettings.saveHint()) + "" }) : "") +
-        (warning ? ". " + warning.message : ""), !!warning);
+        (warning ? ". " + warning : ""), !!warning);
       return result;
     } finally {
       borrowing.delete(id);

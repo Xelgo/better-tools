@@ -25,8 +25,8 @@ SLOTS = {
 
 def module_owner(dump, rel):
     """Resolve a module only under a registered owner, including inline commands."""
-    from creation import owner_chain, validate_name
-    from metadata import xml, plural
+    from creation import owner_chain
+    from metadata import existing_name, xml, plural
 
     parts = Path(rel).parts
     if dump.external or len(parts) < 4 or rel != Path(rel).as_posix() or not rel.endswith(".bsl"):
@@ -46,7 +46,7 @@ def module_owner(dump, rel):
     kind = obj.tag
     name = None
     if inline:
-        name = validate_name(owner[-1])
+        name = existing_name(owner[-1])
         if not any(c.findtext("Properties/Name") == name for c in obj.findall("ChildObjects/Command")):
             raise ValueError(tr("Команда отсутствует"))
         kind = "Command"
