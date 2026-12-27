@@ -114,7 +114,7 @@ window.formList = (() => {
     const draft = structuredClone(initial);
     const names = { source: tr("Запрос"), fields: tr("Поля"), calculated: tr("Вычисляемые поля"),
       parameters: tr("Параметры"), dataParameters: tr("Значения параметров"), filter: tr("Отбор"), order: tr("Порядок"),
-      groups: tr("Группировка"), appearance: tr("Условное оформление") };
+      functionalOptions: tr("Функциональные опции"), groups: tr("Группировка"), appearance: tr("Условное оформление") };
     const types = { "xs:string": tr("Строка"), "xs:decimal": tr("Число"),
       "xs:boolean": tr("Булево"), "xs:dateTime": tr("Дата") };
     const comparisons = { Equal: tr("Равно"), NotEqual: tr("Не равно"), Less: tr("Меньше"),
@@ -125,7 +125,7 @@ window.formList = (() => {
       Filled: tr("Заполнено"), NotFilled: tr("Не заполнено") };
     const empty = () => ({ field: "", comparison: "Equal", type: "xs:string", value: "" });
     const templates = {
-      fields: { path: "", field: "" }, calculated: { name: "", expression: "" },
+      functionalOptions: { name: "" }, fields: { path: "", field: "" }, calculated: { name: "", expression: "" },
       parameters: { name: "", type: "xs:string", value: "" },
       dataParameters: { name: "", type: "xs:string", value: "" }, filter: empty(),
       order: { field: "", direction: "Asc" }, groups: { field: "" },
@@ -139,6 +139,8 @@ window.formList = (() => {
       parameter: { ЦветФона: tr("Цвет фона"), ЦветТекста: tr("Цвет текста") } };
     const paths = Object.entries(t.doc.formPaths || {}).filter(([, info]) => info.listField && info.table === node.name);
     const choices = $("listFieldNames");
+    const options = $("listOptionNames");
+    for (const option of projects.group("FunctionalOption", t.n)) options.append(new Option(option.label, option.label));
     for (const [path, info] of paths) {
       const option = document.createElement("option");
       option.value = path.slice(node.name.length + 1);
@@ -169,6 +171,7 @@ window.formList = (() => {
       input.value = row[key];
       input.disabled = locked || unary && ["type", "value"].includes(key);
       if (key === "field" || key === "value" && row.type === "dcscor:Field") input.setAttribute("list", choices.id);
+      if (tab === "functionalOptions" && key === "name") input.setAttribute("list", "listOptionNames");
       if (key === "field" && row.parameter) input.placeholder = tr("Вся строка");
       if (key === "value" && row.type === "xs:dateTime") input.placeholder = "2026-12-31T00:00:00";
       const color = row.parameter && key === "value";
@@ -284,7 +287,7 @@ window.formList = (() => {
       `<button type="button" id="listText">${esc(tr("Текст запроса…"))}</button></div>` +
       `<textarea id="listQuery" spellcheck="false" aria-label="${esc(tr("Запрос списка"))}"></textarea></div>` +
       `<p class="warning" id="listNotice" hidden>${esc(tr("После применения список вернётся к основной таблице. Текст запроса будет удалён."))}</p></div>` +
-      '<div id="listSection" hidden><datalist id="listFieldNames"></datalist>' +
+      '<div id="listSection" hidden><datalist id="listFieldNames"></datalist><datalist id="listOptionNames"></datalist>' +
       `<button type="button" id="listAddRow">${esc(tr("Добавить"))}</button><div id="listRows"></div></div></div>`,
       locked ? "" : tr("Применить"), async () => {
         if (locked) return;

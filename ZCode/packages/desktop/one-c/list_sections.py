@@ -17,6 +17,7 @@ from properties import _spans
 # Path to the container, repeating element and its place among siblings.
 LAYOUT = {
     "always": (("UseAlways",), "Field", ()),
+    "functionalOptions": (("FunctionalOptions",), "Item", ()),
     "fields": (("Settings",), "Field", ORDER),
     "calculated": (("Settings",), "CalculatedField", ORDER),
     "parameters": (("Settings",), "Parameter", ORDER),
@@ -127,6 +128,9 @@ def render(key, row):
     if key == "always":
         return f"<Field>{field(row)}</Field>"
     require(isinstance(row, dict))
+    if key == "functionalOptions":
+        require(row.keys() == {"name"} and isinstance(row["name"], str) and NAME.fullmatch(row["name"]))
+        return f'<Item>FunctionalOption.{row["name"]}</Item>'
     if key in ("parameters", "dataParameters"):
         return parameter(row, setting=key == "dataParameters")
     if key == "filter":
@@ -162,6 +166,8 @@ def read(key, item):
 
     if key == "always":
         return item.text or ""
+    if key == "functionalOptions":
+        return dict(name=(item.text or "").removeprefix("FunctionalOption."))
     if key == "fields":
         return dict(path=value("dataPath"), field=value("field"))
     if key == "calculated":
@@ -261,7 +267,7 @@ def replace(raw, ref, key, values):
             for wrapper in reversed(path[i:]):
                 tag_name = "dcsset:" + wrapper if wrapper in LIST_ORDER else wrapper
                 content = f"<{tag_name}>{content}</{tag_name}>"
-            sequence = ("UseAlways", "Save", "Settings") if i == 0 else ORDER if i == 1 else LIST_ORDER
+            sequence = ("UseAlways", "Save", "FunctionalOptions", "Settings") if i == 0 else ORDER if i == 1 else LIST_ORDER
             before = rank(parent, name, sequence)
             return creation.insert(raw, ref, formatted(qualify(content), ref.count(".") + 1), before, container=parent.tag)
         ref += "." + str(list(parent).index(child))
@@ -272,7 +278,7 @@ def replace(raw, ref, key, values):
     spans = _spans(raw, {*addresses, ref}, whole=True)
     level = ref.count(".") + 1
     line = b"\r\n" if b"\r\n" in raw else b"\n"
-    if key == "always" and not parts:
+    if key in ("always", "functionalOptions") and not parts:
         start, end = spans[ref]
         require(not parent.attrib and len(parent) == len(indices) and not (parent.text or "").strip()
                 and b"<!" not in raw[start:end] and b"<?" not in raw[start:end])
@@ -295,8 +301,12 @@ def replace(raw, ref, key, values):
     return raw
 
 
-def update(raw, ref, sections):
+def update(raw, ref, sections, dump):
     require(isinstance(sections, dict) and sections.keys() <= LAYOUT.keys())
     for key, values in sections.items():
         raw = replace(raw, ref, key, values)
+        if key == "functionalOptions":
+            for row in values:
+                if dump.preview_object(row["name"], "FunctionalOption") is None:
+                    raise ValueError(tr("Функциональная опция не найдена в проекте"))
     return raw

@@ -947,7 +947,7 @@ def project(dump, rel, raw, structure, draft, support, mode, renames=None, pictu
             else:
                 raw = dynamic_list.update(raw, xml(raw), node, spec.get("settings"), dump)
                 if "sections" in spec:
-                    raw = list_sections.update(raw, node["id"], spec["sections"])
+                    raw = list_sections.update(raw, node["id"], spec["sections"], dump)
                     if "always" in spec["sections"]:
                         current = paths(dump, rel, raw, draft)
                         for path in spec["sections"]["always"]:

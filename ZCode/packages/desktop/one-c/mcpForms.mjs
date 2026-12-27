@@ -503,6 +503,7 @@ function registerDynamicList(tool, fqn, formFile) {
     groups: z.array(z.strictObject({ field })),
     appearance: z.array(z.strictObject({ field: z.string(), parameter: z.enum(["ЦветТекста", "ЦветФона"]),
       value: z.string().regex(/^#[\da-f]{6}$/i), filter: z.array(condition) })),
+    functionalOptions: z.array(z.strictObject({ name: field })).describe("Функциональные опции реквизита формы"),
     always: z.array(field).describe("Полные пути из dataPaths этой таблицы, например Список.Ref.Code."),
   }).partial();
   const settings = z.strictObject({

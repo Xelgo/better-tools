@@ -3075,6 +3075,7 @@
   "Фрагменты сообщений не должны повторяться": "Message fragments must be unique",
   "Функции": "Functions",
   "Функциональная опция": "Functional option",
+  "Функциональная опция не найдена в проекте": "The functional option was not found in the project",
   "Функциональность мобильного приложения": "Mobile app functionality",
   "Функциональные опции": "Functional options",
   "Характеристики": "Characteristics",
