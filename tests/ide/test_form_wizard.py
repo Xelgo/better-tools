@@ -76,6 +76,54 @@ class FormWizard(Browser):
                              ["Список.Артикул", "Список.Code"])
             self.same_as_mcp(page, GOODS, "LIST", ["Артикул", "Код"], "Список")
 
+    def test_choice_columns(self):
+        with self.session() as page:
+            box = self.wizard(page, GOODS, "CHOICE")
+            expect(box).to_be_visible()
+            expect(box.locator("label")).to_have_text(["Код", "Наименование", "Артикул"])
+            expect(box.locator("input:checked")).to_have_count(3)
+            self.move(box, "Артикул", "вверх")
+            box.get_by_label("Код", exact=True).uncheck()
+            page.check("#metadataDefault")
+            self.create(page, "Подбор")
+            form = xml(self.form(GOODS, "Подбор"))
+            table = form.find("ChildItems/Table")
+            self.assertEqual(table.findtext("ChoiceMode"), "true")
+            self.assertEqual([c.findtext("DataPath") for c in table.find("ChildItems")],
+                             ["Список.Артикул", "Список.Description"])
+            self.assertEqual(xml(self.root / GOODS)[0].findtext("Properties/DefaultChoiceForm"),
+                             "Catalog.Товары.Form.Подбор")
+            self.same_as_mcp(page, GOODS, "CHOICE", ["Артикул", "Наименование"], "Подбор")
+
+    def test_drag_main_list(self):
+        for purpose, name in (("CHOICE", "Подбор"), ("LIST", "ФормаВыбора")):
+            with self.subTest(purpose=purpose), self.session() as page:
+                box = self.wizard(page, GOODS, purpose)
+                box.get_by_role("button", name="Снять все", exact=True).click()
+                page.check("#metadataDefault")
+                self.create(page, name)
+                self.assertIsNone(xml(self.form(GOODS, name)).find("ChildItems"))
+                page.locator("#formData .mainAttribute").drag_to(page.locator('#outline [data-ref="0"]'))
+                page.wait_for_function("active.dirty && !active.previewing")
+                page.evaluate("saveActive()")
+                page.wait_for_function("!active.dirty && !active.saving")
+                table = xml(self.form(GOODS, name)).find("ChildItems/Table")
+                self.assertEqual(table.findtext("DataPath"), "Список")
+                self.assertEqual(table.findtext("ChoiceMode") == "true", purpose == "CHOICE")
+
+    def test_document_choice(self):
+        with self.session() as page:
+            box = self.wizard(page, ORDER, "CHOICE")
+            expect(box.locator("label")).to_have_text(
+                ["Дата", "Номер", "Склад", "Комментарий", "Ссылка", "Проведен", "ПометкаУдаления"])
+            expect(box.locator("input:checked")).to_have_count(4)
+            box.get_by_label("Проведен", exact=True).check()
+            self.create(page, "Подбор")
+            self.assertEqual(page.evaluate("active.doc.documentPurpose"), "CHOICE")
+            table, = xml(self.form(ORDER, "Подбор")).findall("ChildItems/Table")
+            self.assertEqual([c.findtext("DataPath") for c in table.find("ChildItems")],
+                             ["Список.Date", "Список.Number", "Список.Склад", "Список.Комментарий", "Список.Posted"])
+
     def test_list_commands_and_search(self):
         for path in (GOODS, ORDER):
             with self.subTest(path=path), self.session() as page:
@@ -84,6 +132,7 @@ class FormWizard(Browser):
                 form = xml(self.form(path, "Список"))
                 self.assertIsNone(form.find("AutoCommandBar").find("Autofill"))
                 table = form.find("ChildItems/Table")
+                self.assertIsNone(table.find("ChoiceMode"))
                 self.assertEqual(table.findtext("DefaultItem"), "true")
                 self.assertEqual(table.findtext("CommandBarLocation"), "None")
                 self.assertEqual(table.findtext("ShowCommandBar"), "false")
@@ -136,7 +185,8 @@ class FormWizard(Browser):
         ext = self.folder / "extension"
         uuid = "11111111-2222-3333-4444-555555555555"
         write(self.root, GOODS, f'<MetaDataObject version="2.20"><Catalog uuid="{uuid}"><Properties><Name>Товары</Name>'
-              "<CodeLength>0</CodeLength></Properties><ChildObjects/></Catalog></MetaDataObject>")
+              "<CodeLength>0</CodeLength></Properties><ChildObjects>" + field("НеЗаимствован")
+              + "</ChildObjects></Catalog></MetaDataObject>")
         write(ext, "Configuration.xml", descriptor("Configuration", "Дополнение", "<Catalog>Товары</Catalog>"))
         write(ext, GOODS, descriptor("Catalog", "Товары", field("Доп_Марка"),
               "<ObjectBelonging>Adopted</ObjectBelonging>"
@@ -144,7 +194,8 @@ class FormWizard(Browser):
         dump = Dump(ext)
         dump.base_dump = Dump(self.root)
         owner = xml((ext / GOODS).read_bytes())[0]
-        self.assertEqual(wizard_fields(owner, dump)["LIST"], ["Наименование", "Доп_Марка"])
+        for purpose in ("LIST", "CHOICE"):
+            self.assertEqual(wizard_fields(owner, dump)[purpose], ["Наименование", "Доп_Марка"])
 
 
 if __name__ == "__main__":

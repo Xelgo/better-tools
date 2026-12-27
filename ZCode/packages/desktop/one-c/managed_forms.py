@@ -4,6 +4,7 @@ from language import tr
 import re
 from xml.sax.saxutils import escape
 
+import choice_forms
 from designer_xml import ext_xml
 from properties import _spans
 from metadata import EXTERNAL_FORMATS, xml
@@ -61,9 +62,9 @@ def purposes_for(kind):
     return ("OBJECT",) if kind in EXTERNAL_FORMATS else PURPOSES.get(kind, ())
 
 
-def list_settings(table):
+def list_settings(table, settings="<ListSettings/>"):
     return ('<Settings xsi:type="DynamicList"><ManualQuery>false</ManualQuery>'
-            f'<DynamicDataRead>true</DynamicDataRead><MainTable>{table}</MainTable><ListSettings/></Settings>')
+            f'<DynamicDataRead>true</DynamicDataRead><MainTable>{table}</MainTable>{settings}</Settings>')
 
 
 def document_list(owner, name, purpose, form=()):
@@ -149,8 +150,17 @@ def build(spec, owner, version, ancestors=(), *, dump=None):
         tail = "" if tag in ("Report", "DataProcessor") or tag in EXTERNAL_FORMATS else "<SavedData>true</SavedData>"
         if purpose in ("LIST", "CHOICE", "FOLDER_CHOICE"):
             attr, datatype = "Список", "DynamicList"
-            tail = list_settings(reference(owner, ancestors))
-            if tag == "Document":
+            list_options = "<ListSettings/>"
+            if purpose in choice_forms.PURPOSES:
+                folder = purpose == "FOLDER_CHOICE"
+                settings = "<WindowOpeningMode>LockOwner</WindowOpeningMode>"
+                if folder:
+                    settings += choice_forms.EXCLUDE_CREATE
+                list_options = choice_forms.list_settings(folder)
+                if "formFields" in spec:
+                    controls = choice_forms.settings_group()
+            tail = list_settings(reference(owner, ancestors), list_options)
+            if tag == "Document" and "formFields" not in spec:
                 controls = "<ChildItems>" + document_list(owner, attr, purpose) + "</ChildItems>"
         elif purpose == "RECORD":
             attr, datatype = "Запись", f"{tag}RecordManager.{name}"
@@ -177,8 +187,8 @@ def build(spec, owner, version, ancestors=(), *, dump=None):
         version, versioned=True,
     )
     if "formFields" in spec:
-        if purpose == "LIST":
-            return _place_list_columns(raw, owner, attr, spec["formFields"], dump)
+        if purpose in ("LIST", *choice_forms.PURPOSES):
+            return _place_list_columns(raw, owner, attr, spec["formFields"], dump, purpose)
         return place_fields(raw, owner, spec["formFields"])
     return raw
 
@@ -310,17 +320,19 @@ def wizard_fields(owner, dump):
         return [p.findtext("Name") for p in owner.findall(f"ChildObjects/{kind}/Properties")
                 if not any(t.text == "v8:ValueStorage" for t in p.findall("Type/Type"))]
 
+    source = owner
+    if owner.tag != "Table" and owner.findtext("Properties/ObjectBelonging") == "Adopted":
+        source = dynamic_list.source(dump, reference(owner, ()))
+    columns = choice_forms.fields(owner, source)
+    result = dict(CHOICE=columns)
     if owner.tag == "Document":
         standard = ["Номер"] if available(owner, "Number") else []
-        return dict(OBJECT=[*standard, "Дата", *children("Attribute"), *children("TabularSection")])
-    source = owner
-    if owner.findtext("Properties/ObjectBelonging") == "Adopted":
-        source = dynamic_list.source(dump, reference(owner, ()))
-    # The same columns that the reader accepts for a list.
-    columns = {info[0] for info in dynamic_list.table_fields(source).values()}
-    fields = catalog_fields(owner)
-    shown = {"Код", "Наименование", *children("Attribute")}
-    return dict(OBJECT=fields, LIST=[name for name in fields if name in columns & shown])
+        result["OBJECT"] = [*standard, "Дата", *children("Attribute"), *children("TabularSection")]
+    if owner.tag == "Catalog":
+        result.update(OBJECT=catalog_fields(owner), LIST=columns)
+    if "FOLDER_CHOICE" in purposes_for(owner.tag) and owner.findtext("Properties/Hierarchical") == "true":
+        result["FOLDER_CHOICE"] = columns
+    return result
 
 
 def _validate_field_selection(names):
@@ -328,7 +340,7 @@ def _validate_field_selection(names):
         raise ValueError(tr("Выберите от 1 до 128 полей"))
 
 
-def _place_list_columns(raw, owner, attribute, names, dump):
+def _place_list_columns(raw, owner, attribute, names, dump, purpose):
     from form_elements import data_path, data_paths, place
 
     _validate_field_selection(names)
@@ -337,14 +349,24 @@ def _place_list_columns(raw, owner, attribute, names, dump):
     # 动态列表的字段路径不同于对象属性。筛选公共布局生成器的字段后再按请求顺序生成整张表。
     for name in names:
         if not isinstance(name, str):
-            raise ValueError(tr("Укажите имя колонки списка справочника"))
+            raise ValueError(tr("Укажите имя колонки списка"))
         path = data_path(attribute + "." + name, available)
         field = available.get(path)
         if not field or field["table"] != attribute:
-            raise ValueError(tr("Нет такой колонки списка справочника — {name}", {"name": name}))
+            raise ValueError(tr("Нет такой колонки списка — {name}", {"name": name}))
         if path in selected:
             raise ValueError(tr("Поле уже размещено — {name}", {"name": name}))
         selected[path] = field
+    if purpose in choice_forms.PURPOSES:
+        selected[attribute].update(title="", choice=choice_forms.options(owner, purpose == "FOLDER_CHOICE", wizard=True))
+        preferred = {"Document": "Date", "Task": "Number", "BusinessProcess": "Number"}.get(owner.tag, "Description")
+        default = attribute + "." + preferred
+        if default not in selected:
+            default = list(selected)[1]
+        for path, field in selected.items():
+            if path != attribute:
+                field.update(title="", defaultItem=path == default or (
+                    owner.tag == "ChartOfCharacteristicTypes" and path == attribute + ".Code"))
     result, _ = place(raw, dict(dataPath=attribute), selected)
     return result
 

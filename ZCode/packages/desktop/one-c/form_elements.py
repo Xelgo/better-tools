@@ -5,6 +5,7 @@ import re
 from hashlib import sha256
 from xml.sax.saxutils import escape
 
+import choice_forms
 import creation
 import dynamic_list
 import extension_forms
@@ -33,7 +34,12 @@ def paths(dump, rel, raw, draft=None):
                     raise ValueError(tr("Нет доступа к изменению владельца формы"))
                 source = creation.project(dump, source, draft, dump.support, mode, path)
             owner = xml(source)[0]
-    return data_paths(xml(raw), owner, dump)
+    root = xml(raw)
+    available = data_paths(root, owner, dump)
+    if owner is not None and "CHOICE" in managed_forms.purposes_for(owner.tag):
+        reference = managed_forms.reference(owner, base.split("/")[1::2])
+        choice_forms.mark_main(root, owner, reference, rel.split("/")[-3], available)
+    return available
 
 
 def data_paths(root, owner, dump=None, *, only=None):
@@ -109,6 +115,9 @@ def data_paths(root, owner, dump=None, *, only=None):
             table = attr.findtext("Settings/MainTable", "")
             kind, _, name = table.partition(".")
             obj = sources.get((kind, name))
+            if kind == "ExternalDataSource" and owner is not None and owner.tag == "Table" and (
+                    name.partition(".Table.")[2] == owner.findtext("Properties/Name")):
+                obj = owner
             if obj is None or obj.findtext("Properties/ObjectBelonging") == "Adopted":
                 obj = dynamic_list.source(dump, table)
             fields, complete, implicit = dynamic_list.columns(attr, obj, dump)
@@ -117,7 +126,7 @@ def data_paths(root, owner, dump=None, *, only=None):
                 path = prefix + "." + key
                 result[path] = dict(kind="CheckBoxField" if datatype == "Булево" else "LabelField",
                                     table=prefix, member=False, enum=False, title=title, dataType=datatype,
-                                    listField=label, alias=prefix + "." + label, controlName=(prefix + label)[:80])
+                                    listField=label, alias=prefix + "." + label, controlName=(prefix + label.replace("-", ""))[:80])
         for col in columns:
             add(prefix + "." + col.get("name", ""), col, table=prefix)
     return result

@@ -2,6 +2,7 @@
 from language import tr
 from xml.sax.saxutils import escape
 
+import choice_forms
 from creation import validate_name
 
 
@@ -166,10 +167,14 @@ def template(root, spec, available, source_names=()):
         tag = {"InvisibleGroup": "UsualGroup", "FormItemAddition": ADDITIONS[addition][0]}.get(kind, kind)
         parts = [f"<{tag} {tag_name(candidate)}>"]
         main_list = field.get("mainList", False)
-        if main_list:
+        if field.get("choice"):
+            parts.append(choice_forms.binding(key, field["choice"]))
+        elif main_list:
             parts.append(main_list_binding(key))
         elif key:
             parts.append(f"<DataPath>{escape(key)}</DataPath>")
+        if field.get("defaultItem"):
+            parts.append("<DefaultItem>true</DefaultItem>")
         if kind == "Button":
             style = "CommandBarButton" if parent.tag in PANELS else "UsualButton"
             parts.append(f"<Type>{style}</Type><CommandName>{'Form.Command.' + command if command else '0'}</CommandName>")

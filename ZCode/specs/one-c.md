@@ -2290,6 +2290,21 @@ Verify data paths, available enum values, list source, column order, and the def
 reference in a disposable project and in a 1C export after loading. A rejected create request
 leaves the catalog descriptor and form files unchanged.
 
+For CHOICE and FOLDER_CHOICE forms the wizard and create_metadata accept ordered
+dynamic list columns through `formFields`. Use the same columns as LIST for catalogs.
+Support documents, charts, enums, exchange plans, business processes, tasks and object
+tables of external data sources. Restrict folder choice to hierarchical catalogs and
+charts of characteristic types. Keep the empty layout when columns are omitted, except
+for the existing document date and optional number. The MCP guide explains this default.
+
+A choice table has ChoiceMode enabled, the form command bar and user settings, and
+WindowOpeningMode LockOwner on the form. Folder choice uses a tree filtered by IsFolder.
+When placing the main dynamic list on an empty form, match the full DefaultChoiceForm or
+DefaultFolderChoiceForm reference. An unassigned wizard form retains LockOwner and the
+standard list settings. Never infer the purpose from the form name. Verify in the thin
+client that both double-click and Select return a reference after Show all and that
+double-click in a regular list opens the item.
+
 For a new document OBJECT form, the reader accepts the names of document attributes
 and tabular sections in `formFields`. Place controls in request order, using the
 main document attribute as the data source. For each selected tabular section,
