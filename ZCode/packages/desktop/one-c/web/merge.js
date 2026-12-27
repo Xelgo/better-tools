@@ -555,6 +555,7 @@ window.createMerge = ({ post, modal, field, select, note, val, progress, refresh
         );
       const deleted = current.rows.filter((r) => selected.has(r.id) && r.kind === "remove").length;
       const rules = current.rows.filter((r) => selected.has(r.id) && r.rule).length;
+      const renamed = current.rows.filter((r) => r.renamed && selected.has(r.id)).map((r) => r.file);
       const whole = current.rows
         .filter((r) => selected.has(r.id) && r.group != null && (r.composition || (r.exact && r.kind === "edit")))
         .map((r) => r.path.join(" → "));
@@ -565,6 +566,10 @@ window.createMerge = ({ post, modal, field, select, note, val, progress, refresh
             size: (selected.size) + "", deleted: (deleted) + "", value: (rules ? tr("\nПравил поддержки к изменению · {rules}", { rules: (rules) + "" }) : "") + ""
           }
         ) +
+        (renamed.length
+          ? "\n" + tr("Проверьте ссылки на прежние имена. Изменения типов реквизитов и кода отметьте отдельно.") +
+            "\n" + limitedList(renamed)
+          : "") +
         (whole.length
           ? "\n" + tr("IDE заменит эти строки целиком.") + "\n" + limitedList(whole)
           : "");

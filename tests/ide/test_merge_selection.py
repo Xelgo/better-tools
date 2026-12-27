@@ -77,16 +77,36 @@ class MergeSelection(unittest.TestCase):
             ids = list(range(len(review.rows)))
             for row in review.rows:
                 self.assertEqual(review.members(row), ids)
+            self.assertIn("Catalogs/Items/Forms/Main.xml", [r["file"] for r in review.rows if r.get("renamed")])
             with self.assertRaisesRegex(ValueError, "связанные"):
                 review.apply(ids[1:])
             review.apply(ids)
-            self.assertFalse((self.root / "Catalogs/Items/Forms/Main.xml").exists())
+            old = self.root / "Catalogs/Items/Forms/Main"
+            self.assertFalse(old.with_suffix(".xml").exists())
+            self.assertFalse(old.exists())
+            self.assertEqual((self.root / "Catalogs/Items").exists(), OWNER in other)
             self.assertTrue(all((self.root / rel).exists() for rel in other))
 
         review = self.compare(form(), form("Goods", n=3))
+        self.assertFalse(any(r.get("renamed") for r in review.rows))
         review.apply([r["id"] for r in review.rows if "Goods" in r["path"]])
         self.assertTrue((self.root / OWNER).exists())
         self.assertTrue((self.root / "Catalogs/Goods.xml").exists())
+
+    def test_removed_folders(self):
+        module = "CommonModules/Code/Ext/Module.bsl"
+        left = {CONFIG: obj("Configuration", "Sample", 1, "<CommonModule>Code</CommonModule>"),
+                "CommonModules/Code.xml": obj("CommonModule", "Code", 2), module: b"// code"}
+        for keep in (False, True):
+            extra = {"CommonModules/Code/.notes": b"notes"} if keep else {}
+            review = self.compare(left | extra, {CONFIG: obj("Configuration", "Sample", 1)})
+            folder = self.root / "CommonModules/Code"
+            review.apply(available(review))
+            self.assertEqual(folder.exists(), keep)
+            self.assertTrue(folder.parent.is_dir())
+            if keep:
+                self.assertEqual((folder / ".notes").read_bytes(), b"notes")
+                self.assertEqual((self.root / module).read_bytes(), left[module])
 
     def test_supplier_attribute(self):
         def attr(n, name):

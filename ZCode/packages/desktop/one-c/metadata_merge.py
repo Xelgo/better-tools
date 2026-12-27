@@ -405,6 +405,20 @@ def command_module(owner, name):
     return folder / "Ext/CommandModule.bsl"
 
 
+def removed_folders(deleted):
+    """Only paths that held deleted files beneath a removed descriptor, parents first for commit."""
+    folders = set()
+    for root, rel in deleted:
+        branch = []
+        for folder in rel.parents:
+            if len(folder.parts) < 2:
+                break
+            branch.append(root / folder)
+            if "Ext" not in folder.parts and (root, folder.with_name(folder.name + ".xml")) in deleted:
+                folders.update(branch)
+    return sorted(folders, key=lambda folder: len(folder.parts))
+
+
 def default_target(path, obj, prop):
     value = (prop.text or "").strip()
     if obj.tag == "Configuration" and (prop.tag == "DefaultLanguage" or prop.tag in FORMS):
@@ -911,7 +925,11 @@ class Comparison:
                     if pos and pos in positions:
                         self.rows[positions[pos]]["composition"] = True
 
-        pairs = [list(pair.values()) for pair in renamed.values() if len(pair) == 2]
+        pairs = []
+        for pair in renamed.values():
+            if len(pair) == 2:
+                self.rows[pair["remove"]]["renamed"] = True
+                pairs.append(list(pair.values()))
         needs = list(structure.finish(self.changes, self.rows))
         link_choices(self.changes, self.rows, [*pairs, *(list(g) for g in groups.values()),
                                               *(support.groups.values() if support else [])], self.groups, needs)
@@ -1056,6 +1074,7 @@ class Comparison:
         if not groups:
             return 0
         writes = {}
+        deleted = set()
         identities = {}
         if activity:
             activity.step(tr("Проверка правил поддержки"))
@@ -1121,6 +1140,8 @@ class Comparison:
                 updated.decode("utf-8-sig")
             root = self.targets[project][0].root
             writes[root / rel] = (a, updated)
+            if updated is None:
+                deleted.add((root, Path(rel)))
             if activity:
                 activity.files(len(writes), len(groups))
         self.include_form_pictures(groups, writes)
@@ -1136,7 +1157,8 @@ class Comparison:
             activity.step(tr("Запись файлов проекта и резервных копий"))
         # 仅提交阶段与文档读写互斥，等待平台和扫描目录不占用 HTTP 写锁。
         with writer if writer is not None else nullcontext():
-            commit(writes, self.token, activity, update_identities, identities, title=self.title)
+            commit(writes, self.token, activity, update_identities, identities, title=self.title,
+                   remove=removed_folders(deleted))
         return len(writes)
 
 
