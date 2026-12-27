@@ -443,7 +443,7 @@ fn run() -> Result<()> {
     }
     let events = EventLoopBuilder::<Ui>::with_user_event().build();
     #[cfg(target_os = "macos")]
-    menu::install();
+    let menu = menu::install();
     let mut choice = theme::load(&home);
     let win = WindowBuilder::new()
         .with_theme(choice)
@@ -601,7 +601,7 @@ fn run() -> Result<()> {
                 let result = match language::save(&home, value) {
                     Ok(()) => {
                         #[cfg(target_os = "macos")]
-                        menu::install();
+                        menu.translate();
                         win.set_title(tr!("Рабочие области · better tools"));
                         json!({"language":value})
                     }

@@ -17,9 +17,10 @@ fn main() {
     use std::sync::atomic::Ordering::Relaxed;
 
     let app = NSApplication::sharedApplication(MainThreadMarker::new().unwrap());
+    let menu = menu::install();
     for english in [false, true, false] {
         words::ENGLISH.store(english, Relaxed);
-        menu::install();
+        menu.translate();
         let bar = app.mainMenu().unwrap();
         let section = |index| bar.itemAtIndex(index).unwrap().submenu().unwrap();
         let application = section(0);
