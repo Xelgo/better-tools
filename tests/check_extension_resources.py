@@ -173,7 +173,8 @@ def merge_pictures(local, incoming, body, image, png):
         rejects(lambda: comparison.apply(ids))
         assert files(local) == before
         (incoming / image).write_bytes(png)
-        assert comparison.apply(ids) == 5  # Configuration, descriptor, Form.xml, Module.bsl and PNG
+        assert comparison.apply(ids) == 4  # Configuration, descriptor, Form.xml and PNG
+        assert not (local / (body[:-4] + "/Module.bsl")).exists()
     assert (local / image).read_bytes() == png
 
     # A standalone edit may export the resource next to Form.xml without its own version ID.
