@@ -31,6 +31,7 @@
   "1С не создала {name} · код {returncode} {details}": "1C did not create {name} · code {returncode} {details}",
   "1С не создала файл базы 1Cv8.1CD": "1C did not create infobase file 1Cv8.1CD",
   "1С не установила новое значение": "1C did not set the new value",
+  "1С отменила применение. Повторная попытка через {delay} с": "1C canceled the update. Retrying in {delay} s",
   "<тело модуля>": "<module body>",
   "BSL Analyzer {version} готов": "BSL Analyzer {version} is ready",
   "BSL Analyzer · Запуск": "BSL Analyzer · Starting",
