@@ -113,7 +113,7 @@ window.formList = (() => {
     const initial = t.doc.layout.listSources[node.name].sections;
     const draft = structuredClone(initial);
     const names = { source: tr("Запрос"), fields: tr("Поля"), calculated: tr("Вычисляемые поля"),
-      parameters: tr("Параметры"), filter: tr("Отбор"), order: tr("Порядок"),
+      parameters: tr("Параметры"), dataParameters: tr("Значения параметров"), filter: tr("Отбор"), order: tr("Порядок"),
       groups: tr("Группировка"), appearance: tr("Условное оформление") };
     const types = { "xs:string": tr("Строка"), "xs:decimal": tr("Число"),
       "xs:boolean": tr("Булево"), "xs:dateTime": tr("Дата") };
@@ -126,14 +126,16 @@ window.formList = (() => {
     const empty = () => ({ field: "", comparison: "Equal", type: "xs:string", value: "" });
     const templates = {
       fields: { path: "", field: "" }, calculated: { name: "", expression: "" },
-      parameters: { name: "", type: "xs:string", value: "" }, filter: empty(),
+      parameters: { name: "", type: "xs:string", value: "" },
+      dataParameters: { name: "", type: "xs:string", value: "" }, filter: empty(),
       order: { field: "", direction: "Asc" }, groups: { field: "" },
       appearance: { field: "", parameter: "ЦветФона", value: "#FFFFCC", filter: [] },
     };
     const labels = { field: tr("Поле"), path: tr("Путь к данным"), name: tr("Имя"), type: tr("Тип"),
       value: tr("Значение"), expression: tr("Выражение"), comparison: tr("Вид сравнения"),
-      direction: tr("Направление"), parameter: tr("Оформление"), filter: tr("Условие") };
-    const pick = { comparison: comparisons, direction: { Asc: tr("По возрастанию"), Desc: tr("По убыванию") },
+      direction: tr("Направление"), group: tr("Группа условий"), parameter: tr("Оформление"), filter: tr("Условие") };
+    const pick = { comparison: comparisons, group: { AndGroup: tr("И"), OrGroup: tr("ИЛИ"), NotGroup: tr("НЕ") },
+      direction: { Asc: tr("По возрастанию"), Desc: tr("По убыванию") },
       parameter: { ЦветФона: tr("Цвет фона"), ЦветТекста: tr("Цвет текста") } };
     const paths = Object.entries(t.doc.formPaths || {}).filter(([, info]) => info.listField && info.table === node.name);
     const choices = $("listFieldNames");
@@ -198,7 +200,7 @@ window.formList = (() => {
       list.forEach((row, index) => {
         const line = document.createElement("div");
         line.className = nested ? "listEditRow nested" : "listEditRow";
-        for (const key of Object.keys(row)) if (key !== "filter") cell(line, row, key);
+        for (const key of Object.keys(row)) if (!["filter", "items"].includes(key)) cell(line, row, key);
         const actions = document.createElement("div");
         actions.className = "listRowActions";
         if (!locked) {
@@ -206,16 +208,24 @@ window.formList = (() => {
             list.splice(index + delta, 0, ...list.splice(index, 1));
             paint();
           }
-          if (row.filter) button(actions, tr("Добавить условие"), () => { row.filter.push(empty()); paint(); });
+          const children = row.filter || row.items;
+          if (children) button(actions, tr("Добавить условие"), () => { children.push(empty()); paint(); });
+          if (row.filter) button(actions, tr("Добавить группу условий"), () => addGroup(row.filter));
           button(actions, "↑", () => move(-1), !index).title = tr("Вверх");
           button(actions, "↓", () => move(1), index === list.length - 1).title = tr("Вниз");
           button(actions, "×", () => { list.splice(index, 1); paint(); }).title = tr("Удалить");
         }
         line.append(actions);
         rows.append(line);
-        if (row.filter) draw(row.filter, true);
+        if (row.filter || row.items) draw(row.filter || row.items, true);
       });
     }
+    function addGroup(list) {
+      list.push({ group: "AndGroup", items: [empty()] });
+      paint();
+    }
+    const addFilterGroup = button($("listSection"), tr("Добавить группу условий"), () => addGroup(draft.filter));
+    rows.before(addFilterGroup);
     function paint() {
       const source = tab === "source";
       $("listSource").hidden = !source;
@@ -225,6 +235,7 @@ window.formList = (() => {
       rows.replaceChildren();
       const list = draft[tab];
       $("listAddRow").hidden = locked || !list;
+      addFilterGroup.hidden = locked || tab !== "filter" || !list;
       if (!list) rows.textContent = tr("Раздел содержит сложные настройки. Остальные разделы можно изменить отдельно.");
       else if (!list.length) rows.textContent = tr("Нет записей");
       else draw(list);

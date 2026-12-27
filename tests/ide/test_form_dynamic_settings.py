@@ -97,6 +97,34 @@ class ListEditor(McpArea):
         self.assertEqual(element.findtext("RowPictureDataPath"), self.list_name + ".DefaultPicture")
         self.assertFalse((self.root / ".metadata").exists())
 
+    def test_query_sections_and_groups(self):
+        self.attach("configuration", self.root)
+        state = self.request(SNAPSHOT)
+        condition = dict(field="Ключ", comparison="Greater", type="xs:decimal", value="0")
+        rule = dict(group="OrGroup", items=[condition, dict(condition, comparison="Filled", type="", value="")])
+        params = dict(name="Порог", type="xs:decimal", value="1")
+        settings = dict(manual=True, query="ВЫБРАТЬ &Порог КАК Ключ", keyType="FieldValue", keys=["Ключ"],
+                        autoFill=False, getInvisible=False)
+        sections = dict(fields=[dict(path="Ключ", field="Ключ")],
+                        calculated=[dict(name="Итог", expression="Ключ + 1")],
+                        parameters=[params], dataParameters=[dict(params, value="2")],
+                        filter=[rule], order=[dict(field="Ключ", direction="Desc")],
+                        appearance=[dict(field="", parameter="ЦветТекста", value="#FFCC00", filter=[rule])],
+                        groups=[dict(field="Ключ")], always=[self.list_name + ".Ключ"])
+        state = self.request(TOOL, name=self.list_name, create=True, revision=state["revision"],
+                             settings=settings, sections=sections)
+        info = self.request(TOOL, name=self.list_name)
+        self.assertEqual(info["sections"], sections)
+        self.assertFalse(info["settings"]["read"])
+        self.assertEqual(info["settings"]["keys"], ["Ключ"])
+        raw = self.file.read_bytes()
+        for patch in (dict(parameters=[dict(params, value="строка")]), dict(filter=[dict(rule, items=[])]),
+                      dict(always=["Чужая.Ключ"]), dict(fields=[*sections["fields"], *sections["fields"]])):
+            failed = self.ask(TOOL, self.root.name, formPath=self.form, name=self.list_name,
+                              revision=state["revision"], sections=patch)
+            self.assertTrue("error" in failed or "refused" in failed)
+            self.assertEqual(raw, self.file.read_bytes())
+
     def test_user_settings_group(self):
         self.fixture("<ListSettings/>")
         self.attach("configuration", self.root)

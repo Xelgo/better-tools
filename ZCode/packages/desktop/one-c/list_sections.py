@@ -2,6 +2,7 @@
 
 from datetime import datetime
 import re
+from xml.etree.ElementTree import SubElement
 from xml.sax.saxutils import escape
 
 import creation
@@ -19,6 +20,7 @@ LAYOUT = {
     "fields": (("Settings",), "Field", ORDER),
     "calculated": (("Settings",), "CalculatedField", ORDER),
     "parameters": (("Settings",), "Parameter", ORDER),
+    "dataParameters": (("Settings", "ListSettings", "dataParameters"), "item", ("item", "viewMode", "userSettingID")),
     "filter": (("Settings", "ListSettings", "filter"), "item", ("item", "viewMode", "userSettingID")),
     "order": (("Settings", "ListSettings", "order"), "item", ("item", "viewMode", "userSettingID")),
     "appearance": (("Settings", "ListSettings", "conditionalAppearance"), "item", ("item", "viewMode", "userSettingID")),
@@ -60,10 +62,14 @@ def literal(kind, value):
     return text(value)
 
 
-def parameter(row):
+def parameter(row, *, setting=False):
     require(row.keys() == {"name", "type", "value"} and isinstance(row["name"], str) and NAME.fullmatch(row["name"]))
     name, kind = row["name"], row["type"]
     value = literal(kind, row["value"])
+    if setting:
+        return ('<dcscor:item xsi:type="dcsset:SettingsParameterValue">'
+                f'<dcscor:parameter>{name}</dcscor:parameter><dcscor:value xsi:type="{kind}">{value}</dcscor:value>'
+                '</dcscor:item>')
     qualifiers = {
         "xs:string": "<v8:StringQualifiers><v8:Length>0</v8:Length><v8:AllowedLength>Variable</v8:AllowedLength></v8:StringQualifiers>",
         "xs:decimal": "<v8:NumberQualifiers><v8:Digits>0</v8:Digits><v8:FractionDigits>0</v8:FractionDigits>"
@@ -92,14 +98,25 @@ def comparison(row):
             f'<dcsset:comparisonType>{op}</dcsset:comparisonType>{right}</dcsset:item>')
 
 
+def condition(row):
+    if isinstance(row, dict) and "group" in row:
+        require(row.keys() == {"group", "items"} and row["group"] in ("AndGroup", "OrGroup", "NotGroup")
+                and isinstance(row["items"], list) and 0 < len(row["items"]) <= 1000)
+        children = "".join(comparison(child) for child in row["items"])
+        return ('<dcsset:item xsi:type="dcsset:FilterItemGroup">'
+                f'<dcsset:groupType>{row["group"]}</dcsset:groupType>{children}</dcsset:item>')
+    return comparison(row)
+
+
 def appearance(row):
     require(row.keys() == {"field", "parameter", "value", "filter"} and isinstance(row["filter"], list))
     prop, value = row["parameter"], row["value"]
     require(isinstance(prop, str) and prop in COLORS and isinstance(value, str) and re.fullmatch("#[0-9A-Fa-f]{6}", value))
+    require(isinstance(row["field"], str))
     selection = ""
     if row["field"]:
         selection = f'<dcsset:item><dcsset:field>{field(row["field"])}</dcsset:field></dcsset:item>'
-    conditions = "".join(comparison(c) for c in row["filter"])
+    conditions = "".join(condition(c) for c in row["filter"])
     return (f'<dcsset:item><dcsset:selection>{selection}</dcsset:selection><dcsset:filter>{conditions}</dcsset:filter>'
             '<dcsset:appearance><dcscor:item xsi:type="dcsset:SettingsParameterValue">'
             f'<dcscor:parameter>{prop}</dcscor:parameter><dcscor:value xsi:type="v8ui:Color">{value}</dcscor:value>'
@@ -110,10 +127,10 @@ def render(key, row):
     if key == "always":
         return f"<Field>{field(row)}</Field>"
     require(isinstance(row, dict))
-    if key == "parameters":
-        return parameter(row)
+    if key in ("parameters", "dataParameters"):
+        return parameter(row, setting=key == "dataParameters")
     if key == "filter":
-        return comparison(row)
+        return condition(row)
     if key == "appearance":
         return appearance(row)
     if key == "calculated":
@@ -151,7 +168,12 @@ def read(key, item):
         return dict(name=value("dataPath"), expression=value("expression"))
     if key == "parameters":
         return dict(name=value("name"), type=value("valueType/Type"), value=value("value"))
-    if key == "filter":
+    if key == "dataParameters":
+        data = item.find("value")
+        return dict(name=value("parameter"), type=data.get(TYPE, "") if data is not None else "", value=value("value"))
+    if key == "filter" and item.get(TYPE) == "dcsset:FilterItemGroup":
+        return dict(group=value("groupType"), items=[read("comparison", c) for c in item.findall("item")])
+    if key in ("filter", "comparison"):
         right = item.find("right")
         return dict(field=value("left"), comparison=value("comparisonType"),
                     type=right.get(TYPE, "") if right is not None else "", value=value("right"))
@@ -187,7 +209,12 @@ def rows(attr, key):
         except ValueError:
             return None
         if shape(item) != shape(sample):
-            return None
+            if key != "appearance" or row["field"]:
+                return None
+            # Конфигуратор может оставить одну пустую строку в списке оформляемых полей.
+            SubElement(SubElement(sample.find("selection"), "item"), "field")
+            if shape(item) != shape(sample):
+                return None
         result.append(row)
     return result
 
