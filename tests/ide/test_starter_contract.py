@@ -284,7 +284,7 @@ class PythonForIde(Native):
         clean = {k: v for k, v in os.environ.items() if not k.upper().startswith(("PY", "ONEC_"))}
         return subprocess.run([EXE, "--cli", *args], capture_output=True, encoding="utf8", timeout=180, env={
             **clean, "ZCODE_DATA_BASE_DIR": str(self.home.parent), "PATH": str(path or self.folder),
-            "BT_TEST_PYTHON": "9.9.9 1 -", **env})
+            "BT_TEST_PYTHON": "9.9.9 1 -", "BT_TEST_PYTHON_DIRS": "", **env})
 
     def python(self, **options):
         result = self.run_starter("python", self.parent, **options)
@@ -320,6 +320,15 @@ class PythonForIde(Native):
         self.assertEqual(state["state"], "installed", state)
         version = subprocess.run([state["note"], "-V"], capture_output=True, encoding="utf8", timeout=180).stdout
         self.assertEqual(version.split()[1], state["status"])
+
+    @unittest.skipUnless(sys.platform == "darwin", "Finder PATH")
+    def test_short_path(self):
+        brew = self.root / "Homebrew" / "bin"
+        python = fake_python(brew / "python3", (3, 14, 2))
+        state = self.python(path="/usr/bin:/bin:/usr/sbin:/sbin", BT_TEST_PYTHON_DIRS=str(brew))
+        self.assertEqual(state["note"], str(python))
+        fake_python(self.file, (3, 12, 1))
+        self.assertEqual(self.python(BT_TEST_PYTHON_DIRS=str(brew))["note"], str(self.file))
 
     def test_suitable(self):
         fake_python(self.file, (3, 11, 0))

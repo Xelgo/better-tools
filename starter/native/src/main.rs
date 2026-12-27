@@ -1,6 +1,9 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 #[macro_use]
+mod words;
 mod language;
+#[cfg(target_os = "macos")]
+mod menu;
 mod analyzer;
 mod app;
 mod apps;
@@ -14,6 +17,7 @@ mod proxy;
 mod python;
 mod setup;
 mod theme;
+mod ui;
 #[cfg(windows)]
 mod winhttp;
 use anyhow::{bail, Context, Result};
@@ -38,16 +42,12 @@ use tao::{
     event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy},
     window::{Theme, Window, WindowBuilder},
 };
+use ui::Ui;
 use wry::{http::Response, WebContext, WebView, WebViewBuilder};
 
-enum Ui {
-    Request(Value),
-    Reply(u64, Value),
-    Focus,
-    Exit,
-}
-
 fn main() {
+    #[cfg(target_os = "macos")]
+    python::extend_path();
     let mut args = env::args_os().skip(1);
     if args.next().is_some_and(|a| a == "--cli") {
         match cli(args.collect()) {
@@ -59,7 +59,7 @@ fn main() {
         }
         return;
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(windows)]
     python::extend_path();
     if let Err(e) = run() {
         #[cfg(not(windows))]
@@ -437,6 +437,8 @@ fn run() -> Result<()> {
         }
     }
     let events = EventLoopBuilder::<Ui>::with_user_event().build();
+    #[cfg(target_os = "macos")]
+    let menu = menu::install(events.create_proxy());
     let mut choice = theme::load(&home);
     let win = WindowBuilder::new()
         .with_theme(choice)
@@ -566,7 +568,9 @@ fn run() -> Result<()> {
             Event::WindowEvent {
                 event: WindowEvent::CloseRequested,
                 ..
-            } if !busy => *flow = ControlFlow::Exit,
+            } => *flow = ui::request_close(&win, busy),
+            #[cfg(target_os = "macos")]
+            Event::UserEvent(Ui::Quit) => *flow = ui::request_close(&win, busy),
             Event::WindowEvent {
                 event: WindowEvent::ThemeChanged(theme),
                 ..
@@ -593,6 +597,8 @@ fn run() -> Result<()> {
                 let value = req["data"]["language"].as_str().unwrap_or("");
                 let result = match language::save(&home, value) {
                     Ok(()) => {
+                        #[cfg(target_os = "macos")]
+                        menu.translate();
                         win.set_title(tr!("Рабочие области · better tools"));
                         json!({"language":value})
                     }

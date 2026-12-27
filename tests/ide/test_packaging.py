@@ -205,6 +205,23 @@ class Bundle(Folder):
             self.assertEqual(self.info(helper)["CFBundleIdentifier"], "com.bettertools.ide.helper")
             self.assertTrue((helper / "Contents/MacOS" / helper.stem).is_file())
 
+    def test_starter_deployment_target(self):
+        app = self.application(self.root / "Better Tools Starter.app")
+        exe = app / "Contents/MacOS" / app.stem
+        with patch.object(macos, "sign"), patch.object(subprocess, "check_output") as inspect:
+            for version in ("11.0", "13.2.1"):
+                inspect.return_value = f"  cmd LC_BUILD_VERSION\n    minos {version}\n      sdk 15.4\n"
+                native.bundle_starter(exe, "1.2.3")
+                inspect.assert_called_with(["xcrun", "vtool", "-show-build", exe], text=True)
+                self.assertEqual(self.info(app)["LSMinimumSystemVersion"], version)
+            inspect.return_value = "sdk 15.4"
+            with self.assertRaises(ValueError):
+                native.bundle_starter(exe, "1.2.3")
+
+    @unittest.skipUnless(sys.platform == "darwin" and os.getenv("BT_STARTER"), "macOS starter build")
+    def test_native_deployment_target(self):
+        self.assertRegex(macos.minimum_version(os.environ["BT_STARTER"]), r"^\d+\.\d+(?:\.\d+)?$")
+
     def test_mac_application_menu(self):
         menu = (BASE / "packaging/ide.mjs").read_text("utf8").split('label: tr("Файл")')[0]
         for role, label in (("about", "О программе"), ("hide", "Скрыть"), ("quit", "Завершить")):

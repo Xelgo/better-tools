@@ -1,6 +1,7 @@
 """Name, icon and signature of the macOS applications."""
 from pathlib import Path
 import plistlib
+import re
 import struct
 import subprocess
 
@@ -32,6 +33,15 @@ def write_resources(app, name):
         localized = folder / f"{language}.lproj"
         localized.mkdir(exist_ok=True)
         (localized / "InfoPlist.strings").write_text(f'CFBundleDisplayName = "{name}";\n', encoding="utf8")
+
+
+def minimum_version(exe):
+    """Read the deployment target of the arm64 executable, independent of the SDK and build host."""
+    build = subprocess.check_output(["xcrun", "vtool", "-show-build", exe], text=True)
+    version = re.search(r"(?m)^\s*minos\s+(\d+\.\d+(?:\.\d+)?)\s*$", build)
+    if not version:
+        raise ValueError("Missing Mach-O deployment target")
+    return version[1]
 
 
 def edit_plist(app, **values):

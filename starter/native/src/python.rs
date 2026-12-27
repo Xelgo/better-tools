@@ -68,6 +68,13 @@ pub fn extend_path() {
         "/Library/Frameworks/Python.framework/Versions/Current/bin",
     ]
     .map(PathBuf::from);
+    // Package tests run the release binary. Only replace the extra search folders,
+    // never the release metadata or the installed interpreter in the profile.
+    #[cfg(target_os = "macos")]
+    let extra = match env::var_os("BT_TEST_PYTHON_DIRS") {
+        Some(path) => env::split_paths(&path).filter(|p| p.is_absolute()).collect::<Vec<_>>(),
+        None => extra.to_vec(),
+    };
     let mut folders: Vec<_> = env::split_paths(&env::var_os("PATH").unwrap_or_default()).collect();
     for folder in extra {
         if !folders.contains(&folder) {

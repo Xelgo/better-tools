@@ -237,6 +237,14 @@ class Workspace(browser.Browser):
         page.click("#ideSettings")
         page.click('[data-section="interface"]')
 
+    def test_object_form_label(self):
+        with self.window() as page:
+            path = f"Documents/{browser.DOCUMENT}.xml"
+            page.evaluate("path => openReference(path)", path)
+            page.locator("#objectTabs").get_by_role("tab", name="Forms", exact=True).click()
+            page.locator("#ownerForms").get_by_role("button", name="Create form…").click()
+            expect(page.locator('#metadataPurpose input[value="OBJECT"]')).to_have_accessible_name("Object form")
+
     def test_first_response(self):
         with self.window() as page:
             for code, lang in (("ru-RU", "ru"), ("ru-KZ", "ru"), ("en-US", "en"), ("de-DE", "en")):

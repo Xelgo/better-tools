@@ -3516,6 +3516,7 @@
   "Форма набора записей": "Record set form",
   "Форма не сохранена. Проверьте сообщение в строке состояния.": "Form not saved. Check the status bar message.",
   "Форма обновлена · {label}": "Form updated · {label}",
+  "Форма объекта\u0004purpose": "Object form",
   "Форма перемещена в архив · {backup}": "Form archived · {backup}",
   "Форма проверена, ошибок нет": "Form checked. No errors",
   "Форма сохранена. {message}": "Form saved. {message}",

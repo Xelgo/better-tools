@@ -98,6 +98,7 @@ class FormWizard(Browser):
     def test_document_header_and_table(self):
         with self.session() as page:
             box = self.wizard(page, ORDER, "OBJECT")
+            expect(page.locator('#metadataPurpose input[value="OBJECT"]')).to_have_accessible_name("Форма объекта")
             expect(box.locator("label")).to_have_text(["Номер", "Дата", "Склад", "Комментарий", "Позиции"])
             expect(box.locator("input:checked")).to_have_count(5)
             self.move(box, "Номер", "вниз")

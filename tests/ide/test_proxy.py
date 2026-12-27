@@ -1220,7 +1220,7 @@ exec(sys.argv[sys.argv.index("-c") + 1])
 
     def python_profile(self):
         self.save(self.form(self.proxy()))
-        self.enterContext(patch.dict(os.environ, PATH=str(self.root / "bin"), ONEC_PYTHON=""))
+        self.enterContext(patch.dict(os.environ, PATH=str(self.root / "bin"), ONEC_PYTHON="", BT_TEST_PYTHON_DIRS=""))
         return self.root / "one-c/tools/python" / packages.TARGET
 
     def test_python_setup(self):

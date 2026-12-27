@@ -54,12 +54,17 @@ def build_native(root, version):
                 raise RuntimeError("WebView2Loader.dll not found")
             shutil.copy(max(loaders, key=lambda p: p.stat().st_mtime), root)
     elif SYSTEM == "mac":
-        name = product("starter")
-        info = dict(CFBundleName=name, CFBundleDisplayName=name, CFBundleExecutable=name,
-                    CFBundleIdentifier="com.bettertools.starter", CFBundleShortVersionString=version,
-                    CFBundleVersion=version, CFBundlePackageType="APPL", NSHighResolutionCapable=True,
-                    CFBundleLocalizations=macos.LANGUAGES, CFBundleDevelopmentRegion="en", CFBundleIconFile=macos.ICON)
-        (exe.parents[1] / "Info.plist").write_bytes(plistlib.dumps(info))
-        macos.write_resources(exe.parents[2], name)
-        macos.sign(exe.parents[2])
+        bundle_starter(exe, version)
     print(f"Starter executable: {exe.stat().st_size:,} bytes")
+
+
+def bundle_starter(exe, version):
+    name = product("starter")
+    info = dict(LSMinimumSystemVersion=macos.minimum_version(exe),
+                CFBundleName=name, CFBundleDisplayName=name, CFBundleExecutable=name,
+                CFBundleIdentifier="com.bettertools.starter", CFBundleShortVersionString=version,
+                CFBundleVersion=version, CFBundlePackageType="APPL", NSHighResolutionCapable=True,
+                CFBundleLocalizations=macos.LANGUAGES, CFBundleDevelopmentRegion="en", CFBundleIconFile=macos.ICON)
+    (exe.parents[1] / "Info.plist").write_bytes(plistlib.dumps(info))
+    macos.write_resources(exe.parents[2], name)
+    macos.sign(exe.parents[2])
