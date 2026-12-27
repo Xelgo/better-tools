@@ -112,7 +112,7 @@ function paintForm(t, focus = false) {
         const items = node.props.find(p => p.key === "ChoiceList")?.choiceItems;
         if (items?.length) x.choices = items.map((item, i) => x.choices?.[i] || item.title || item.value);
       }
-      const title = node.props.find((p) => p.key === "Title");
+      const title = formPrimaryTitle(t, node);
       if (title && (title.value || title.id in t.changes)) x.title = valueOfProp(t, title);
       const command = x.CommandName?.startsWith("Form.Command.") && commands.get(x.cmd);
       if (command) {
@@ -127,6 +127,10 @@ function paintForm(t, focus = false) {
         x.picture = (t.changes[own.id] ?? x.ownPicture) || commandPicture;
       }
       for (const p of node.props) {
+        if (p.key === "TitleFormatted") {
+          x.formattedTitle = valueOfProp(t, p) === "true";
+          continue;
+        }
         // В 8.5 группа без Representation выше группы с явным WeakSeparation.
         const implicitGroup = look !== "taxi" && x.kind === "UsualGroup" && p.key === "Representation";
         if ((layout.previewAttributes || implicitGroup) && p.implicit && !(p.id in t.changes)) continue;

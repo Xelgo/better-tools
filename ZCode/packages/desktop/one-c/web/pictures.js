@@ -300,7 +300,7 @@ window.pictureEditor = (() => {
     return box;
   }
 
-  function chooseReference(t, current, set) {
+  function chooseReference(t, current, set, inline = false) {
     const dialog = document.createElement("dialog");
     dialog.className = "preModal picturePicker";
     dialog.setAttribute("aria-label", tr("Выбор картинки"));
@@ -320,7 +320,7 @@ window.pictureEditor = (() => {
 
     // 1С теряет ссылку расширения на картинку основной конфигурации, которой нет в расширении.
     const project = projects.forPath(t.n.path);
-    const common = projects.objects("CommonPicture", project);
+    const common = inline ? projects.group("CommonPicture", t.n) : projects.objects("CommonPicture", project);
     const options = [];
     function group(title, kind, items) {
       const section = objectGroup(list, title);
@@ -340,8 +340,10 @@ window.pictureEditor = (() => {
       }
     }
     group(tr("Общие картинки"), "CommonPicture", common);
-    const standard = Object.keys(knownPictures).sort((a, b) => a.localeCompare(b, "en"));
-    group(tr("Стандартные картинки"), "StdPicture", standard.map(label => ({ label })));
+    if (!inline) {
+      const standard = Object.keys(knownPictures).sort((a, b) => a.localeCompare(b, "en"));
+      group(tr("Стандартные картинки"), "StdPicture", standard.map(label => ({ label })));
+    }
     const empty = objectNote(list, tr("Ничего не найдено"));
     search.oninput = () => {
       const q = normalized(search.value);
@@ -369,5 +371,5 @@ window.pictureEditor = (() => {
     }).catch(() => { search.placeholder = tr("Поиск по имени"); });
   }
 
-  return { render, history, availability, reference };
+  return { render, history, availability, reference, chooseReference };
 })();

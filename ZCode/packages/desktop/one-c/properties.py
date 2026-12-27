@@ -13,6 +13,7 @@ from xml.parsers import expat
 from xml.sax.saxutils import escape, quoteattr
 import designer_xml
 import form_field_values
+import form_titles
 import standard_attributes
 import web_service
 import configuration_fields as configuration
@@ -611,7 +612,7 @@ def _picture_ref(field, item=None):
     return field.findtext("Ref", "")
 
 
-def _project(raw, changes=(), *, explicit=False):
+def _project(raw, changes=(), *, explicit=False, title_languages=()):
     # Element indices are shared with Expat's start/end events during patching.
     if b"<!DOCTYPE" in raw or b"\x00" in raw:
         raise ValueError(tr("Поддерживается XML в UTF-8 без DTD"))
@@ -624,6 +625,9 @@ def _project(raw, changes=(), *, explicit=False):
     nodes, editable, sparse = [], {}, {}
     form = root.tag == "Form"
     link_targets = form_field_values.link_targets(root) if form else {}
+    available_languages = dict.fromkeys(code for code in title_languages if form_titles.valid_code(code))
+    if form:
+        available_languages.update((lang.text, None) for lang in root.iter("lang") if form_titles.valid_code(lang.text))
     version = root.get("version", "2.20")
     service = root.tag == "MetaDataObject" and len(root) == 1 and root[0].tag == "WebService"
     service_types = web_service.type_names(raw, root) if service else {}
@@ -750,6 +754,36 @@ def _project(raw, changes=(), *, explicit=False):
                 editable[ident] = (ids[element], editor, value, insert_locale)
                 if mapping and mapping.default is not None and (element is el or reset is not None):
                     sparse[ident] = (key, mapping, schema, el, reset)
+
+        def decoration_title(field, spec):
+            translations = form_titles.translations(field)
+            if translations is None or len(el.findall("Title")) > 1:
+                add(field, "Title", "")
+                return
+            owner = el if field is None else field
+            reset = ids.get(field)
+            mode = field.get("formatted", "false") if field is not None else "false"
+            add(el, "TitleFormatted", mode, "bool", _LABELS["Title"], "Основные", suffix="@TitleFormatted")
+            plan = ("Title", spec, schema, el, reset)
+            if fields[-1]["id"] in changes:
+                sparse[fields[-1]["id"]] = plan
+            for code in dict.fromkeys(("ru", *translations, *available_languages)):
+                label = _LABELS["Title"] + (f" ({code})" if code != "ru" else "")
+                if code in translations:
+                    content = translations[code]
+                    add(content, "Title", content.text or "", "multiline", label)
+                else:
+                    original = code == "ru" and not translations
+                    suffix = ("@Title" if field is None else "") if original else "@Title:" + code
+                    add(owner, "Title", "", "multiline", label, suffix=suffix)
+                    if not original:
+                        fields[-1].update(newTranslation=True, implicit=True)
+                    elif field is None:
+                        fields[-1].update(implicit=True, default="")
+                    if fields[-1]["id"] in changes:
+                        sparse[fields[-1]["id"]] = plan
+                if code != "ru":
+                    fields[-1]["language"] = code
 
         if prop_root.find("Name") is None:
             add(el, "Name", name, suffix="@name")
@@ -933,6 +967,9 @@ def _project(raw, changes=(), *, explicit=False):
                                 add(part, subkey, part.text, "number" if numeric else "readonly",
                                     category="Тип данных")
                     continue
+            if form and mapping and mapping.formatted and key == "Title":
+                decoration_title(field, mapping)
+                continue
             items = field.findall("item")
             if items and items[0].find("lang") is not None:
                 command_tooltip = mapping and mapping.localized and el.tag == "Command" and key == "ToolTip" and form
@@ -1076,6 +1113,9 @@ def _project(raw, changes=(), *, explicit=False):
             for key, spec in schema.items():
                 if key not in present:
                     value = spec.default or ""
+                    if key == "Title" and spec.formatted:
+                        decoration_title(None, spec)
+                        continue
                     if key == "Picture" and form_picture:
                         add(el, key, "", "picture", suffix="@Picture", mapping=spec)
                         if fields[-1]["id"] in changes:
@@ -1141,8 +1181,8 @@ def _project(raw, changes=(), *, explicit=False):
     return nodes, editable, sparse
 
 
-def inspect_xml(raw: bytes, *, explicit=False) -> dict:
-    nodes, _, _ = _project(raw, explicit=explicit)
+def inspect_xml(raw: bytes, *, explicit=False, title_languages=()) -> dict:
+    nodes, _, _ = _project(raw, explicit=explicit, title_languages=title_languages)
     return {"nodes": nodes}
 
 
@@ -1254,7 +1294,7 @@ def configuration_changes(raw, values):
     return changes
 
 
-def _spans(raw, wanted, whole=False):
+def _spans(raw, wanted, whole=False, *, append=False):
     """Locate leaf text or, for all or selected paths, complete elements."""
     parser = expat.ParserCreate()
     stack, spans = [], {}
@@ -1281,6 +1321,9 @@ def _spans(raw, wanted, whole=False):
             spans[path] = (pos, stop if empty else raw.index(b">", stop) + 1)
         elif empty:
             spans[path] = (stop-2, stop, b">", b"</" + tag.encode() + b">")
+        elif append and b"<" in raw[opening.end():stop]:
+            # A container without child elements may still contain comments or processing instructions.
+            spans[path] = (stop, stop, b"", b"")
         else:
             # Reject mixed content rather than dropping comments or CDATA.
             if b"<" in raw[opening.end():stop]:
@@ -1365,6 +1408,7 @@ def _children_xml(raw, path, items):
 
 def _apply_values(raw, editable, changes, sparse):
     wanted, added, collections, removed = {}, {}, {}, set()
+    titles = {}
     for key, value in changes.items():
         if key not in editable or not isinstance(value, str):
             raise ValueError(tr("Свойство недоступно для изменения"))
@@ -1373,7 +1417,7 @@ def _apply_values(raw, editable, changes, sparse):
             tag, spec, schema, element, reset = sparse[key]
             if spec.pattern and spec.editor(value) == "readonly":
                 raise ValueError(tr("Недопустимое значение свойства «{value}»", {"value": tr(spec.label)}))
-            if value == spec.default:
+            if value == spec.default and not spec.formatted:
                 if reset:
                     removed.add(reset)
                 continue
@@ -1384,6 +1428,11 @@ def _apply_values(raw, editable, changes, sparse):
         text = escape(value.replace("\r\n", "\n").replace("\r", "\n"))
         if b"\r\n" in raw:
             text = text.replace("\n", "\r\n")
+        if key in sparse and spec.formatted:
+            values = titles.setdefault(reset or path, (schema, element, reset, {}))[3]
+            code = None if kind == "bool" else key.partition("@Title:")[2] or "ru"
+            values[code] = text
+            continue
         if key in sparse and (spec.font or tag in ("Border", "TypeLink") or
                               (spec.pattern and tag.endswith("Color") and ":" in value)):
             if tag in ("Border", "TypeLink"):
@@ -1502,6 +1551,28 @@ def _apply_values(raw, editable, changes, sparse):
                 values[tag] = spec.render(tag, text).encode("utf-8")
         else:
             wanted[path] = text.encode("utf-8")
+    if titles:
+        spans = _spans(raw, {path for path, (_, _, reset, _) in titles.items() if reset}, whole=True)
+        for path, (schema, element, reset, values) in titles.items():
+            mode = values.pop(None, None)
+            owner = path if reset else path + ".0"
+            items = []
+            ns = f' xmlns:v8="{_CORE}"'
+            for code, text in values.items():
+                parts = _children_xml(raw, owner + ".0", [f"<v8:lang>{code}</v8:lang>",
+                                                         f"<v8:content>{text}</v8:content>"])
+                items.append(f"<v8:item{ns}>{parts}</v8:item>")
+            if reset:
+                start, end = spans[path]
+                fragment = raw[start:end]
+            else:
+                fragment = b'<Title formatted="false"/>'
+            content = _children_xml(raw, owner, items).encode() if items else b""
+            updated = form_titles.update(fragment, mode, content)
+            if reset:
+                collections[path] = updated
+            else:
+                added.setdefault(path, (schema, element, {}))[2]["Title"] = updated
     if collections:
         spans=_spans(raw,collections,whole=True)
         for ref,(start,end) in sorted(spans.items(),key=lambda item:item[1],reverse=True):
@@ -1571,7 +1642,7 @@ def _patch_sparse(raw, added, removed, orders):
                 edits.append((start, start, gap.join(left) + gap))
             if right:
                 edits.append((end, end, gap + gap.join(right)))
-    leaves = _spans(raw, empty) if empty else {}
+    leaves = _spans(raw, empty, append=True) if empty else {}
     for key, (start, end, prefix, suffix) in leaves.items():
         edits.append((start, end, prefix + b"".join(empty[key]) + suffix))
     if spans.keys() != anchors or leaves.keys() != empty.keys():
@@ -1657,10 +1728,11 @@ def _release_items(raw, names):
     return raw
 
 
-def patch_xml(raw: bytes, changes: dict[str, str], orders: dict[str, str] | None = None, remove_items=()) -> bytes:
+def patch_xml(raw: bytes, changes: dict[str, str], orders: dict[str, str] | None = None, remove_items=(),
+              *, title_languages=()) -> bytes:
     if not isinstance(changes, dict) or (orders is not None and not isinstance(orders, dict)):
         raise ValueError(tr("Некорректный набор изменений"))
-    nodes, editable, sparse = _project(raw, changes)
+    nodes, editable, sparse = _project(raw, changes, title_languages=title_languages)
     if remove_items:
         # Remove only visual controls. Auxiliary nodes such as ContextMenu belong to their field.
         controls = {n["id"] for n in nodes if n.get("orderGroup") and n["group"] == "Элементы"}

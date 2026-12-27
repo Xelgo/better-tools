@@ -131,8 +131,10 @@ globalThis.commonFormProperties = (nodes, changes = {}) => {
   const groupKey = (p) => p.key + ":" + (p.language ?? "ru");
   const indexes = nodes.map((n) => new Map(n.props.map((p) => [groupKey(p), p])));
   const result = [];
+  const formatted = nodes.some(n => n.props.some(p => p.key === "TitleFormatted" && value(p) === "true"));
   for (const first of nodes[0].props) {
     if (
+      first.key === "TitleFormatted" || first.newTranslation || (formatted && first.key === "Title") ||
       first.disabled || !["bool", "number", "text", "multiline", "choice", "picture"].includes(first.kind) ||
       (first.key === "ElementKind" && nodes.length > 1) ||
       ["Name", "DataPath", "CommandName", "Action", "ID", "UUID", "Handler", "Event"].includes(
@@ -141,7 +143,7 @@ globalThis.commonFormProperties = (nodes, changes = {}) => {
     )
       continue;
     const group = indexes.map((index) => index.get(groupKey(first)));
-    if (group.some((p) => !p || p.disabled || p.kind !== first.kind)) continue;
+    if (group.some((p) => !p || p.newTranslation || p.disabled || p.kind !== first.kind)) continue;
     const prop = {
       ...first,
       ids: group.map((p) => p.id),

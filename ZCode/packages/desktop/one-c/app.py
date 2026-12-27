@@ -47,6 +47,7 @@ import form_controls
 import form_elements
 import form_rename
 import form_resources
+import form_titles
 import extension_forms
 import extension_fields
 from extension_borrow import form_stamp, main_attribute_plan, missing_language
@@ -311,7 +312,10 @@ def document(dump, rel, raw, *, renames=(), copied=None, form_paths=None):
         else:
             doc['schema'] = schema
     else:
-        doc.update(inspect_xml(raw))
+        languages = form_titles.languages(dump, raw) if rel.replace("\\", "/").endswith("/Ext/Form.xml") else {}
+        doc.update(inspect_xml(raw, title_languages=languages))
+        if languages:
+            doc["titleLanguages"] = languages
         data.annotate(doc['nodes'],mode)
         if not dump.external and doc['nodes'][0]['kind'] == 'EventSubscription':
             doc['subscriptionTypes'] = subscriptions.source_types()
@@ -611,7 +615,8 @@ def save(dump, body, preview=False):
                                               data, mode, renames, copied)
         removed = body.get("removed", [])
         extension_forms.check_items(raw, removed, None)
-        raw = attribute_removal.checked_patch(raw, body.get("changes", {}), body.get("orders", {}), data, mode, removed)
+        raw = attribute_removal.checked_patch(raw, body.get("changes", {}), body.get("orders", {}), data, mode,
+                                              removed, dump=dump)
         if body.get("appearanceDraft"):
             source = extension_forms.original(dump, rel) if b"<BaseForm" in raw else None
             fields = form_elements.appearance_fields(dump, rel, raw, body.get("ownerDraft"), source)
@@ -714,7 +719,7 @@ def save(dump, body, preview=False):
         if removals or "moveFormItem" in body:
             extension_forms.check_items(projected, removals, body.get("moveFormItem"))
         updated = attribute_removal.checked_patch(projected, body.get("changes"), body.get("orders", {}),
-                                                  data, mode, removals)
+                                                  data, mode, removals, dump=dump)
         if isinstance(body.get("structure"), dict):
             updated = creation.attribute_order(updated, body["structure"], raw)
     if path.suffix.lower() == '.xml':

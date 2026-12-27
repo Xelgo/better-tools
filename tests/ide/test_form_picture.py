@@ -14,7 +14,7 @@ from check_extension_archive import hashes
 from check_forms import descriptor, expect, write
 from form_resources import picture_paths, replace_pictures
 from incremental import VersionIndex, zip_steps
-from metadata import xml
+from metadata import Dump, xml
 from properties import inspect_xml, patch_xml
 
 FORM = "Catalogs/Товары/Forms/Карточка"
@@ -74,6 +74,33 @@ class FormPicture(unittest.TestCase):
         self.local = self.root / LOCAL
         self.local.parent.mkdir(parents=True)
         self.local.write_bytes(png(220, 64, 32))
+
+    def test_formatted_title_pictures(self):
+        path = "CommonPictures/Доставка.xml"
+        uid = xml(self.root / path)[0].get("uuid")
+        ext = self.root / "Расширение"
+        write(ext, "Configuration.xml", descriptor("Configuration", "Расширение",
+              "<CommonPicture>Доставка</CommonPicture>", test_mcp_modules.PURPOSE))
+        write(ext, path, descriptor("CommonPicture", "Доставка"))
+        local = xml(ext / path)[0].get("uuid").upper()
+        self.put("Доставка", "png", png(255, 0, 0), ext)
+        raw = f"""<Form version="2.20"><ChildItems><LabelDecoration name="Знак" id="1">
+            <Title formatted="true">
+                <item><lang>ru</lang><content>&lt;link 1&gt;Текст&lt;/&gt; &lt;img 0:{uid}/&gt;</content></item>
+                <item><lang>en</lang><content>&lt;img 0:{local}/&gt; &lt;img 0/&gt;</content></item>
+            </Title></LabelDecoration></ChildItems></Form>""".encode()
+        write(ext, LAYOUT, raw.decode())
+        base, extension = Dump(self.root), Dump(ext)
+        expected = {"0:" + uid: inline(png(20, 134, 207))}
+        self.assertEqual(base.form(LAYOUT, raw)["pictures"], expected)
+        self.assertFalse(base.form(LAYOUT, raw.replace(b'"true"', b'"false"'))["pictures"])
+        extension.base_dump = base
+        expected["0:" + local] = inline(png(255, 0, 0))
+        self.assertEqual(extension.form(LAYOUT)["pictures"], expected)
+        # Reprojecting a draft must not substitute another picture with the same name.
+        write(self.root, path, descriptor("CommonPicture", "Доставка"))
+        del expected["0:" + uid]
+        self.assertEqual(extension.form(LAYOUT, raw)["pictures"], expected)
 
     def test_schema_order_clear_and_preservation(self):
         for version in ("2.20", "2.21"):

@@ -637,6 +637,13 @@ function propertyRow(t, node, p, central) {
     }
     row.append(box);
     row.onfocusin = row.onpointerenter = () => help.textContent = tr("Тип данных · Выбрать тип");
+  } else if (p.titleMode && p.kind === "readonly") {
+    const field = document.createElement("textarea");
+    field.disabled = true;
+    field.value = value;
+    field.rows = 1;
+    field.id = label.htmlFor = "prop-" + p.id;
+    row.append(formTitleProperty(t, node, p, row, field));
   } else if (p.kind === "readonly" || p.kind === "handler") {
     const link = bindingAction(t, p);
     const out = document.createElement(link ? "button" : "span");
@@ -749,7 +756,9 @@ function propertyRow(t, node, p, central) {
       if (t.mode === "form" && ["text", "multiline"].includes(p.kind)) t.previewTimer = setTimeout(redraw, 300);
       else t.frame = requestAnimationFrame(redraw);
     };
-    if (p.kind === "picture") {
+    if (p.titleMode) {
+      row.append(formTitleProperty(t, node, p, row, field));
+    } else if (p.kind === "picture") {
       // 分组只生成展示投影，图片编辑器通过原始属性对象识别过期文档。
       row.append(pictureEditor.reference(t, p.ids ? p : t.props.get(p.id), field));
     } else if (["color", "shortcut", "font"].includes(editor)) {

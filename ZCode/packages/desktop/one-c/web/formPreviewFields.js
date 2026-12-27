@@ -1,21 +1,44 @@
 // 1C 的格式化字符串用 </> 逐层结束样式，不是 HTML。预览链接只参与控件选择。
-function renderFormattedTitle(caption, text, cssColor) {
+function renderFormattedTitle(caption, text, cssColor, pictures) {
   caption.classList.add("formattedTitle");
   let parent = caption;
   let start = 0;
   const tags =
-    /<(\/|b|i|u|font|fontsize|color|bgcolor|link|fontstyle|colorstyle|bgcolorstyle)(?:\s([^<>]*))?>/gi;
+    /<(\/|b|i|u|font|fontsize|color|bgcolor|link|fontstyle|colorstyle|bgcolorstyle)(?:\s([^<>]*))?>|<img\s+([^<>]+?)\s*\/>/gi;
   for (const match of text.matchAll(tags)) {
-    const tag = match[1].toLowerCase();
-    const value = match[2]?.trim() || "";
+    const tag = match[1]?.toLowerCase() || "img";
+    const value = (match[2] ?? match[3] ?? "").trim();
     if (match.index > start) parent.append(text.slice(start, match.index));
     start = match.index + match[0].length;
     if (tag === "/") {
       if (parent !== caption) parent = parent.parentElement;
       continue;
     }
+    if (tag === "img") {
+      const img = document.createElement("img");
+      img.dataset.tag = tag;
+      img.dataset.value = value;
+      img.className = "inlineTitlePicture";
+      img.draggable = false;
+      img.alt = "";
+      const missing = () => {
+        img.onerror = null;
+        img.title = img.alt = tr("Картинка не найдена");
+        img.classList.add("missing");
+        img.removeAttribute("src");
+      };
+      // References are opaque 1C IDs. Never load a URL supplied in the title.
+      if (pictures && Object.hasOwn(pictures, value) && pictures[value]) {
+        img.onerror = missing;
+        img.src = pictures[value];
+      } else missing();
+      parent.append(img);
+      continue;
+    }
     // 命名样式引用也占一层，未解析时继承外层样式，避免 </> 提前关闭链接。
     const span = document.createElement("span");
+    span.dataset.tag = tag;
+    span.dataset.value = value;
     if (tag === "link") {
       span.className = "form-link";
       span.title = value;
