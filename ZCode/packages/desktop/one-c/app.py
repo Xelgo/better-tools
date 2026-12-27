@@ -39,6 +39,7 @@ from data_types import MissingTypeReference
 import member_clipboard
 import xml_conversion
 import managed_forms
+import choice_forms
 import form_appearance
 import form_clipboard
 import form_commands
@@ -339,9 +340,10 @@ def document(dump, rel, raw, *, renames=(), copied=None):
             extension_fields.annotate(dump, source, raw, doc)
             form_elements.main_paths(dump, source, doc)
             doc['bindingInfo'] = form_commands.describe(dump, rel, raw, revision, source)
-        elif len(Path(rel).parts) == 2 and Path(rel).parts[0] in ('Catalogs', 'Documents'):
+        elif 'CHOICE' in managed_forms.purposes_for(doc['nodes'][0]['kind']):
             owner = creation.xml(raw)[0]
             doc['formFields'] = managed_forms.wizard_fields(owner, dump)
+            doc['optionalChoiceFields'] = choice_forms.optional_fields(owner)
             if owner.tag == 'Catalog':
                 doc['catalogFields'] = doc['formFields']['OBJECT']
     if "nodes" in doc:

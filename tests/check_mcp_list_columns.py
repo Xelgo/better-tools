@@ -98,7 +98,7 @@ def exercise(client, root, catalog, attribute, form):
     assert "Поле уже размещено" in reject(list_form, ["Код", "Code"])
     reject(list_form, [])
     reject(list_form, ["Код"], revision="stale")
-    assert "формы элемента или списка" in reject(list_form, ["Код"], purpose="CHOICE")
+    assert "Нет такой колонки" in reject(list_form, ["Детали"], purpose="CHOICE")
     reject(document + ".Form.Запрещенная", ["Дата"])
     assert (catalog_path.read_bytes(), document_path.read_bytes()) == before
     assert not (catalog_path.with_suffix("") / "Forms").exists()
@@ -138,6 +138,10 @@ def exercise(client, root, catalog, attribute, form):
     create(choice, "CHOICE")
     assert snapshot(choice)["children"] == []
     assert snapshot(choice)["listSources"]["Список"]["settings"]["table"] == catalog_fqn
+    create(forms + "Подбор", "CHOICE", formFields=fields, setAsDefault=True)
+    table = form_xml(root, catalog, "Подбор").find("ChildItems/Table")
+    assert table.findtext("ChoiceMode") == "true"
+    assert [col.findtext("DataPath") for col in table.findall("ChildItems/*")] == ["Список." + key for key in keys]
     document_list = document + ".Form.Журнал"
     create(document_list, "LIST")
     table, = snapshot(document_list)["children"]
@@ -145,6 +149,7 @@ def exercise(client, root, catalog, attribute, form):
 
     create_guide = client.call("get_tool_guide", toolName="create_metadata")
     assert "колонки новой формы списка (LIST)" in create_guide["schema"]["properties"]["formFields"]["description"]
+    assert "Без formFields" in create_guide["schema"]["properties"]["formFields"]["description"]
     add_guide = client.call("get_tool_guide", toolName="add_form_fields")
     assert "сохранённую форму элемента" in add_guide["description"] and "add_form_element" in add_guide["description"]
 

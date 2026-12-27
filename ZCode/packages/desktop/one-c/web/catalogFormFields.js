@@ -1,7 +1,7 @@
 window.catalogFormFields = (() => {
   const LIMIT = 128; // The reader accepts no more fields in one request.
 
-  function render(box, names, owner, checked = false) {
+  function render(box, names, owner, checked = false, optional = []) {
     const fields = new Map(owner.nodes.filter(n => n.parent === owner.nodes[0].id)
       .map(n => [n.name, n.kind]));
     const title = document.createElement("legend");
@@ -10,14 +10,14 @@ window.catalogFormFields = (() => {
     // Tabular sections go last, so the attributes beyond the limit stay unchecked instead of them.
     const sections = names.filter(name => fields.get(name) === "TabularSection").length;
     const plain = names.length - sections;
-    names.forEach((name, i) => {
+    [...names, ...optional].forEach((name, i) => {
       const row = document.createElement("div");
       row.className = "formField";
       const label = document.createElement("label");
       const input = document.createElement("input");
       input.type = "checkbox";
       input.value = name;
-      input.checked = checked && (i < plain ? i < LIMIT - sections : i - plain < LIMIT);
+      input.checked = checked && i < names.length && (i < plain ? i < LIMIT - sections : i - plain < LIMIT);
       label.append(input);
       label.insertAdjacentHTML("beforeend", nodeIcon(fields.get(name) || "StandardAttribute"));
       label.append(name);
@@ -33,7 +33,7 @@ window.catalogFormFields = (() => {
       };
       title.append(clear);
     }
-    if (!names.length) box.append(tr("Нет доступных полей."));
+    if (!names.length && !optional.length) box.append(tr("Нет доступных полей."));
   }
 
   function mover(row, name, step) {

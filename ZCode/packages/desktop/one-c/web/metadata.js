@@ -482,6 +482,8 @@ window.metadataTools = (() => {
       }
       if (property("Hierarchical")?.value !== "true") {
         purposes = purposes.filter(p => !p.startsWith("FOLDER"));
+      } else if (property("HierarchyType")?.value === "HierarchyOfItems") {
+        purposes = purposes.filter(p => p !== "FOLDER_CHOICE");
       }
       const form = k === "Form" && purposes.length > 0;
       const box = field("Purpose");
@@ -493,8 +495,11 @@ window.metadataTools = (() => {
         const fields = field("Fields");
         const names = form && t.doc.formFields?.[purpose];
         fields.hidden = !names;
-        // An element form keeps its empty start. A list and a document start with all their fields.
-        if (names) catalogFormFields.render(fields, names, t.doc, t.n.kind === "Document" || purpose === "LIST");
+        if (names) {
+          const checked = t.n.kind === "Document" || purpose !== "OBJECT";
+          const optional = purpose.endsWith("CHOICE") ? t.doc.optionalChoiceFields : [];
+          catalogFormFields.render(fields, names, t.doc, checked, optional);
+        }
         showField("Default", form && !["CUSTOM","RECORD_SET"].includes(purpose));
         if (form && t.n.kind === "Document" && (!name.value || name.value === suggested)) {
           const base = {OBJECT:"ФормаДокумента",LIST:"ФормаСписка",CHOICE:"ФормаВыбора",CUSTOM:"Форма"}[purpose];

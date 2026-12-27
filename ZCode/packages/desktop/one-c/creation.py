@@ -335,6 +335,7 @@ def catalog(dump):
                       {cfg.tag: managed_forms.purposes_for(cfg.tag)}),
         catalogFormFields=True,
         documentFormFields=True,
+        choiceFormFields=True,
         fileFolders={k: plural(k) for k in set(KINDS) | {c for kinds in SEPARATE.values() for c in kinds}},
         groups=groups,
         typed=["Attribute"] if dump.external else sorted(TYPED),
@@ -556,10 +557,11 @@ def create(dump, body, conflict, release=None, *, external_main_dcs=False):
         allowed = creatable_kinds(root.get("version")) if top else SEPARATE.get(cfg.tag, ())
     if "formFields" in body:
         purpose = managed_forms.purpose_for(body, cfg)
-        if kind != "Form" or (cfg.tag, purpose) not in {
+        choice = purpose in ("CHOICE", "FOLDER_CHOICE") and purpose in managed_forms.purposes_for(cfg.tag)
+        if kind != "Form" or not choice and (cfg.tag, purpose) not in {
             ("Catalog", "OBJECT"), ("Catalog", "LIST"), ("Document", "OBJECT"),
         }:
-            raise ValueError(tr("Поля доступны при создании формы элемента или списка справочника либо формы объекта документа"))
+            raise ValueError(tr("Поля доступны при создании формы выбора, формы элемента или списка справочника и формы документа"))
     if kind not in allowed:
         raise ValueError(tr("Недопустимый вид метаданных для этого владельца"))
     name = validate_name(body.get("name"))
