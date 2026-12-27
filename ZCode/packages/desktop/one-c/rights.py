@@ -6,10 +6,12 @@ import re
 from collections import defaultdict
 from hashlib import sha256
 from pathlib import Path
+from xml.etree.ElementTree import ParseError
 from xml.sax.saxutils import escape
 
 from metadata import LABELS, object_path, xml
 from properties import _spans
+import standard_attributes
 
 NS = "http://v8.1c.ru/8.2/roles"
 FLAGS = dict(setForNewObjects=False, setForAttributesByDefault=True, independentRightsOfChildObjects=False)
@@ -85,10 +87,11 @@ def fields(dump, rel):
         raise ValueError(tr("Не найдено описание объекта"))
     result = []
 
-    def collect(node, base):
-        for attr in node.findall("Properties/StandardAttributes/StandardAttribute"):
-            if attr.get("name"):
-                result.append(base + ".StandardAttribute." + attr.get("name"))
+    def collect(node, base, path):
+        attrs = node.find("Properties/StandardAttributes")
+        names = (standard_attributes.defaults(node) if attrs is None else
+                 [attr.get("name") for attr in attrs.findall("StandardAttribute")])
+        result.extend(base + ".StandardAttribute." + name for name in names if name)
         for el in node.findall("ChildObjects/*"):
             title = el.findtext("Properties/Name") or (el.text or "").strip()
             if not title or (el.tag not in TYPES and el.tag != "URLTemplate"):
@@ -96,9 +99,18 @@ def fields(dump, rel):
             key = f"{base}.{el.tag}.{title}"
             if el.tag in TYPES:
                 result.append(key)
-            collect(el, key)
+            if el.tag == "Subsystem":
+                nested = path[:-4] + "/" + object_path("Subsystem", title)
+                try:
+                    child = xml(dump.path(nested)).find("Subsystem")
+                except (FileNotFoundError, ParseError, LookupError, ValueError):
+                    continue
+                if child is not None and child.findtext("Properties/Name") == title:
+                    collect(child, key, nested)
+            else:
+                collect(el, key, path)
 
-    collect(obj, f"{obj.tag}.{name}")
+    collect(obj, f"{obj.tag}.{name}", rel)
     return result
 
 

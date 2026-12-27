@@ -79,9 +79,33 @@ def templates():
 
 
 SAMPLES = dict(templates())
+PARAMETER = SAMPLES["Новый"].replace(b"</document>", b"<format><fillType>Parameter</fillType></format></document>")
+PARAMETER_ROW = PARAMETER.replace(b"<empty>true</empty>", b"<formatIndex>1</formatIndex>")
 
 
 class SheetXML(unittest.TestCase):
+    def test_inherited_parameter(self):
+        for source in (
+            PARAMETER.replace(b"<height>", b"<defaultFormatIndex>1</defaultFormatIndex><height>"),
+            PARAMETER.replace(b"</columns>", b"<columnsItem><index>2</index><column><formatIndex>1</formatIndex>"
+                              b"</column></columnsItem></columns>"),
+            PARAMETER_ROW,
+        ):
+            self.assertEqual(patch(source, {"0:2": dict(value="")}), source)
+            with self.assertRaisesRegex(ValueError, "имя параметра"):
+                patch(source, {"0:2": dict(value="Два слова")})
+            saved = patch(source, {"0:2": dict(value="Сумма")})
+            self.assertIn("<parameter>Сумма</parameter>".encode(), saved)
+            cell = project(saved)["rows"][0]["cells"][2]
+            self.assertEqual((cell["type"], cell["value"], cell["f"]), ("Parameter", "Сумма", 0))
+            saved = patch(source, {"0:2": dict(type="Text", value="Два слова")})
+            self.assertEqual(project(saved)["rows"][0]["cells"][2]["value"], "Два слова")
+
+    def test_cell_line_breaks(self):
+        raw = patch(SAMPLES["Новый"], {"0:0": dict(value="А\r\nБ\rВ\n")})
+        self.assertIn("А\r\nБ\r\nВ\r\n".encode(), raw)
+        self.assertEqual(project(raw)["rows"][0]["cells"][0]["value"], "А\nБ\nВ\n")
+
     def test_designer_layout(self):
         source = SHEET.replace(b"\n ", b"\r\n\t").replace(b"\n</document>", b"\r\n</document>")
         area = dict(name="Итог", r=4, end=4, c=-1, right=-1, grid="")
@@ -256,6 +280,34 @@ class SheetCommands(Browser):
               "<TemplateType>SpreadsheetDocument</TemplateType>"))
         write(self.root, PATH, SHEET.decode("utf-8-sig"))
 
+    def test_parameter_in_spare_column(self):
+        (self.root / PATH).write_bytes(PARAMETER_ROW)
+        with self.session() as page:
+            open_sheet(page)
+            select(page, 'cell="0:10"')
+            expect(page.locator("#sheetType")).to_have_value("Parameter")
+            page.fill("#sheetValue", "Итого")
+            save(page)
+            expect(page.locator('[data-cell="0:10"]')).to_have_text("<Итого>")
+            cell = project((self.root / PATH).read_bytes())["rows"][0]["cells"][10]
+            self.assertEqual(cell["value"], "Итого")
+
+    def test_paste_line_breaks(self):
+        (self.root / PATH).write_bytes(SAMPLES["Новый"])
+        with self.session() as page:
+            open_sheet(page)
+            for col, eol in enumerate(("\r\n", "\n", "\r")):
+                select(page, f'cell="0:{col}"')
+                page.locator("#sheetViewport").evaluate("""(el, text) => {
+                    const data = new DataTransfer();
+                    data.setData("text/plain", text);
+                    el.dispatchEvent(new ClipboardEvent("paste", {clipboardData: data, bubbles: true, cancelable: true}));
+                }""", "А" + eol + "Б" + eol)
+                self.assertEqual(page.evaluate("key => active.changes[key].value", f"0:{col}"), "А\nБ\n")
+            save(page)
+            cells = project((self.root / PATH).read_bytes())["rows"][0]["cells"]
+            self.assertEqual([cells[c]["value"] for c in range(3)], ["А\nБ\n"] * 3)
+
     def test_xml_lock_reason(self):
         raw = SHEET.replace(b"<row>", b"<row><columnsID>missing</columnsID>", 1)
         (self.root / PATH).write_bytes(raw)
@@ -264,6 +316,22 @@ class SheetCommands(Browser):
             expect(page.locator("#sheetLock")).to_be_visible()
             expect(page.locator("#sheetLock")).to_have_attribute("title", "Этот вид XML редактор не записывает")
             expect(page.locator("#sheetBorders")).to_be_disabled()
+
+    def test_named_columns_on_default_grid(self):
+        extra = f"<columns><id>{GRID}</id><size>2</size></columns>".encode()
+        raw = SHEET.replace(b"</columns>", b"</columns>" + extra)
+        raw = raw.replace(b"<row>", f"<row><columnsID>{GRID}</columnsID>".encode(), 1)
+        area = dict(name="Итог", r=-1, end=-1, c=5, right=5, grid="")
+        (self.root / PATH).write_bytes(patch(raw, {"area:new1": area}))
+        with self.session() as page:
+            open_sheet(page)
+            page.select_option("#sheetArea", label="Итог")
+            expect(page.locator("#sheetAddress")).to_have_text("R2C6")
+            page.fill("#sheetValue", "Сумма")
+            save(page)
+            rows = project((self.root / PATH).read_bytes())["rows"]
+            self.assertEqual(rows[1]["cells"][5]["value"], "Сумма")
+            self.assertEqual(rows[0], project(raw)["rows"][0])
 
     def test_column_merge_and_address_names(self):
         (self.root / PATH).write_bytes(SAMPLES["Сетки"])

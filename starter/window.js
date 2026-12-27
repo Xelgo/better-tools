@@ -105,8 +105,9 @@ function newer(version, current) {
 
 function activeIDE() {
   const choice = edit.open ? $("#ideVersion").value : entries.find(e => e.path === selected)?.ideVersion;
+  if (!choice) return info.versions[0];
   if (info.versions.includes(choice)) return choice;
-  return info.resolved[choice] || info.versions[0];
+  return info.resolved[choice] || info.versions.findLast(v => newer(v, choice)) || info.versions[0];
 }
 
 function displaySummary() {

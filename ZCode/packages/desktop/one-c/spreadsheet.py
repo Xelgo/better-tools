@@ -222,7 +222,8 @@ def bounded(v, low, high):
 def verify_text(v):
     if not isinstance(v,str) or len(v)>65535 or re.search(r'[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]',v):
         raise ValueError(tr('Недопустимое содержимое ячейки'))
-    return v
+    # 序列化时统一换成文件的换行符，避免 CRLF 多出一个 CR。
+    return v.replace('\r\n','\n').replace('\r','\n')
 
 
 def format_key(node):
@@ -504,6 +505,11 @@ class SheetWriter:
         prev=info.get('cells',{}).get(c,{})
         if prev.get('special'):
             raise ValueError(tr('Ячейка со значением или картинкой доступна только для чтения'))
+        if not prev and updates.get('value')=='' and 'type' not in updates:
+            updates=updates.copy()
+            del updates['value']
+            if not updates:
+                return False
         gid=info.get('grid','')
         grid=self.sheet['grids'][gid]
         inherited=[self.sheet['default'],grid['cols'].get(c,0),info.get('f',0)]
@@ -535,12 +541,16 @@ class SheetWriter:
         if first(cell,'f') is None:
             put(cell,'f',0,('tl','parameter','detailParameter'))
         font=-1
+        # 新单元格没有旧类型，按读取时的顺序继承填充类型。
+        kind='Text'
         for ix in [*inherited,prev.get('f',0)]:
-            font=int(self.sheet['formats'][ix].get('font',font))
+            fmt=self.sheet['formats'][ix]
+            font=int(fmt.get('font',font))
+            kind=fmt.get('fillType',kind)
         self.style(cell,'f',updates,prev.get('f',0),font)
         if 'value' in updates or 'type' in updates:
             text=verify_text(updates.get('value',prev.get('value','')))
-            if updates.get('type',prev.get('type'))=='Parameter':
+            if updates.get('type',prev.get('type',kind))=='Parameter':
                 if not re.fullmatch(r'[^\W\d]\w*',text):
                     raise ValueError(tr('Укажите имя параметра без пробелов и угловых скобок'))
                 remove(cell,'tl')

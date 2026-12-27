@@ -2,7 +2,7 @@
 use crate::{
     app::parse,
     catalog::key,
-    download::{aside, check, last_stage, progress, receive},
+    download::{aside, check, last_stage, progress, receive, Cancelled},
     github, package, proxy,
 };
 use anyhow::{anyhow, ensure, Context, Error, Result};
@@ -262,8 +262,10 @@ fn packages(source: &Source) -> Result<Vec<(Value, PathBuf)>> {
                 if !name.ends_with(".zip") || !file.is_file() || !checksum.is_file() {
                     continue;
                 }
-                let text = fs::read_to_string(&checksum)
+                let bytes = fs::read(&checksum)
                     .with_context(|| tr!("Не удалось прочитать \"{path}\"", { path: checksum.display() }))?;
+                let data = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
+                let text = String::from_utf8_lossy(data);
                 let digest = text.split_whitespace().next().unwrap_or("");
                 if let Some(item) = package(name, digest) {
                     found.push((item, file));
@@ -274,11 +276,19 @@ fn packages(source: &Source) -> Result<Vec<(Value, PathBuf)>> {
     Ok(found)
 }
 
-pub fn catalog(source: &Source) -> Result<Value> {
-    Ok(packages(source)?
-        .into_iter()
-        .map(|(item, _)| item)
-        .collect())
+pub fn catalog(source: Source, report: &dyn Fn(Value)) -> Result<Value> {
+    let items = if matches!(source, Source::GitHub(_)) {
+        report(progress(tr!("Соединяемся с GitHub…"), 0, 0));
+        match aside(move || packages(&source)) {
+            Err(e) if e.is::<Cancelled>() => {
+                return Err(Cancelled(tr!("Проверка обновлений отменена.")).into())
+            }
+            result => result??,
+        }
+    } else {
+        packages(&source)?
+    };
+    Ok(items.into_iter().map(|(item, _)| item).collect())
 }
 
 struct Hashing<'a>(&'a File, Sha256);
@@ -392,6 +402,16 @@ pub fn install(
         _ => home.into(),
     };
     let dest = location(&parent, kind, version)?;
+    let recorded = match kind {
+        "ide" => old["ide"][version].as_str().map(Path::new) == Some(parent.as_path()),
+        _ => old["starter"] == version,
+    };
+    if recorded && dest.is_dir() && plain(&dest) && installed(&parent, kind, version)?.is_none() {
+        return Err(anyhow!(tr!(
+            "Установка повреждена. Переместите папку целиком и повторите установку.\n{path}",
+            { path: dest.display() }
+        )));
+    }
     // Windows can resolve only an existing folder, and this one may be new.
     let mut known = parent.ancestors();
     let known = known.find(|p| cfg!(not(windows)) || p.symlink_metadata().is_ok());

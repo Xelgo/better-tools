@@ -30,7 +30,7 @@ window.dataTypeEditor = (schema, initial, {
     folders.add("SystemEnums");
   }
   const keys = objectOnly ? Object.keys(schema.formTypeGroups).filter(k => /Object$|RecordManager$/.test(k))
-    : numeric ? ["decimal"] : Object.keys(labels);
+    : numeric ? ["decimal", "DefinedType"] : Object.keys(labels);
   const keyOf = item => [item.type, item.reference].filter(Boolean).join(".");
   const selected = new Set(initial.map(keyOf));
   const modes = new Map(initial.map(item => [keyOf(item), item.mode]));
