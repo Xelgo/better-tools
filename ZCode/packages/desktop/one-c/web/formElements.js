@@ -83,6 +83,7 @@ window.formElementsDraft = (() => {
       ownerDraft !== card?.structure
     )
       throw Error(tr("Форма изменилась. Повторите действие."));
+    if (operation.appearance && doc.previewRevision === (before.doc.previewRevision || t.revision)) return;
     step.previewRevision = doc.previewRevision;
     if (doc.clearedHandlers) step.element.clearedHandlers = doc.clearedHandlers;
     if (rename && doc.renameReview) {
@@ -105,7 +106,7 @@ window.formElementsDraft = (() => {
         : doc.nodes.find(n => n.kind === "Attribute" && n.parent === "0" && n.name === (table || doc.addedElement));
       selected = [table ? doc.nodes.find(n => n.parent === root?.id && n.kind === "Column" && n.name === doc.addedElement)
         : removeAttribute && !root ? doc.nodes[0] : root];
-    } else selected = [purpose ? doc.nodes[0] : controls.get(doc.addedElement)];
+    } else selected = [purpose || operation.appearance ? doc.nodes[0] : controls.get(doc.addedElement)];
     if (selected.some(n => !n)) throw Error(tr("Элемент не найден в предпросмотре"));
     const node = selected[0];
     if (operation.element?.kind === "PictureDecoration")
@@ -158,6 +159,7 @@ window.formElementsDraft = (() => {
     else if (operation.element?.dataPaths) status(tr("Добавлено элементов — {length} · {value}", { length: (selected.length) + "", value: (ideSettings.saveHint()) + "" }));
     else if (renameAttribute) status(tr("Новое имя «{name}» · Проверьте обращения в модуле · {value}", { name: (node.name) + "", value: (ideSettings.saveHint()) + "" }));
     else if (removeAttribute) status(tr("Удалено с формы «{name}» · Отменить — {value}", { name: (removeAttribute.name) + "", value: (ideSettings.commandKey("Ctrl+Z")) + "" }));
+    else if (operation.appearance) status(tr("Условное оформление изменено · {hint}", { hint: ideSettings.saveHint() }));
     else if (dynamicList) {
       const warning = formList.warning(t, node.name);
       if (warning.error) window.eventLog?.report("error", warning.text);
@@ -517,6 +519,7 @@ window.formElementsDraft = (() => {
     placement, paste: (t, element) => change(t, {element}),
     ownerDraft: t => tabs.find(tab => tab.mode === "object" && tab.n === owner(t))?.structure,
     removeAttribute: (t, removeAttribute) => change(t, { removeAttribute }),
+    changeAppearance: (t, appearance) => change(t, { appearance }),
     changeList: (t, dynamicList) => change(t, { dynamicList }),
     changePurpose: (t, purpose) => change(t, { purpose }) };
 })();
