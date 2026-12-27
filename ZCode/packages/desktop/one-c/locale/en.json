@@ -2344,6 +2344,7 @@
   "Проверьте имя удалённого репозитория.": "Check remote name.",
   "Проверьте имя шрифта редактора": "Check editor font name",
   "Проверьте кнопки панели": "Check toolbar buttons",
+  "Проверьте колонки динамического списка": "Check the dynamic list columns",
   "Проверьте команду и расширение файла": "Check command and file extension",
   "Проверьте команду и сочетание клавиш": "Check command and shortcut",
   "Проверьте локальный репозиторий и выбранный коммит": "Check local repository and selected commit",

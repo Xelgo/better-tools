@@ -237,7 +237,7 @@ def check_placement(working, parent, available, path, kind, *, borrowed):
 
 
 def template(root, spec, available, source_names=()):
-    if not isinstance(spec, dict) or not all(isinstance(v, str) for k, v in spec.items() if k != "dataPaths"):
+    if not isinstance(spec, dict) or not all(isinstance(v, str) for k, v in spec.items() if k not in ("dataPaths", "columns")):
         raise ValueError(tr("Проверьте параметры элемента формы"))
     working = controls(root)
     parent = find(working, spec["parent"]) if spec.get("parent") else root
@@ -249,6 +249,12 @@ def template(root, spec, available, source_names=()):
     path = spec.get("dataPath", "").strip()
     kind = spec.get("kind") or available.get(path, {}).get("kind")
     base = root.find("BaseForm")
+    selected = spec.get("columns")
+    if "columns" in spec:
+        if (paths or kind != "Table" or not available.get(path, {}).get("dynamicList") or not isinstance(selected, list)
+                or not all(isinstance(p, str) and available.get(p, {}).get("table") == path for p in selected)
+                or len(set(selected)) != len(selected)):
+            raise ValueError(tr("Проверьте колонки динамического списка"))
     if not paths:
         check_placement(working, parent, available, path, kind, borrowed=base is not None)
     source = spec.get("source", "")
@@ -345,9 +351,10 @@ def template(root, spec, available, source_names=()):
                 parts.extend([f"<{child} {tag_name(control)}>", addition_source(candidate, mode),
                               auxiliary("FormItemAddition", control), f"</{child}>"])
             if key:
-                columns = [build(meta["kind"], col)[0] for col, meta in available.items()
-                           if meta["table"] == key and not meta.get("standard") and not meta.get("nested")
-                           and meta.get("kinds", True)]
+                keys = selected if selected is not None else [
+                    col for col, meta in available.items() if meta["table"] == key and not meta.get("standard")
+                    and not meta.get("nested") and meta.get("kinds", True)]
+                columns = [build(available[col]["kind"], col)[0] for col in keys]
                 if columns:
                     parts.extend(["<ChildItems>", *columns, "</ChildItems>"])
         parts.append(f"</{tag}>")

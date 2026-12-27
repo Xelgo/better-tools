@@ -174,9 +174,10 @@ export function registerFormTools(register, { fqn, properties, fieldNames, resol
     return path.slice(0, -4) + "/Ext/Form.xml";
   }
   registerFormRenameTool(tool, { fqn, formFile });
+  registerDynamicList(tool, fqn, formFile);
   tool(
     "add_form_fields",
-    "Добавить поля в сохранённую форму элемента справочника (OBJECT). fields — имена реквизитов, например Наименование. Для новой формы списка (LIST) задайте колонки через formFields в create_metadata. Готовую форму списка редактируйте через add_form_element. Повторы запрещены.",
+    "Добавить поля в сохранённую форму элемента справочника (OBJECT). fields — имена реквизитов, например Наименование. Для новой формы списка (LIST) задайте колонки через formFields в create_metadata. Настройки списка меняйте через form_dynamic_list, колонки через add_form_element. Повторы запрещены.",
     { formPath: fqn, fields: fieldNames, revision: z.string().optional() },
     async ({ formPath, fields, revision }, project) => {
       const { api } = project;
@@ -326,11 +327,12 @@ export function registerFormTools(register, { fqn, properties, fieldNames, resol
   );
   tool(
     "add_form_element",
-    "Добавить элемент управляемой формы, в том числе во внешнем объекте. Для dataPath можно задать kind из dataPaths[путь].kinds в снимке или оставить вид по умолчанию. Без привязки возьмите kind из formElementKinds либо formFieldKinds для полей. parent и before — имена контейнера и следующего элемента, source — таблица дополнения. Для реквизита формы укажите kind=Attribute, name и type как в create_metadata.",
+    "Добавить элемент управляемой формы, в том числе во внешнем объекте. Для dataPath можно задать kind из dataPaths[путь].kinds в снимке или оставить вид по умолчанию. Без привязки возьмите kind из formElementKinds либо formFieldKinds для полей. parent и before — имена контейнера и следующего элемента, source — таблица дополнения. Для реквизита формы укажите kind=Attribute, name и type как в create_metadata. Для списка используйте form_dynamic_list. Для таблицы списка columns задаёт пути колонок в нужном порядке, [] создаёт пустую таблицу.",
     {
       formPath: fqn,
       revision: z.string(),
       dataPath: z.string().optional(),
+      columns: z.array(z.string().min(1)).max(1000).optional(),
       name: z.string().optional(),
       title: z.string().optional(),
       type: z.union([z.string().min(1), z.array(z.string().min(1)).min(1)]).optional()
@@ -445,7 +447,7 @@ export function registerFormTools(register, { fqn, properties, fieldNames, resol
   );
   tool(
     "get_form_layout_snapshot",
-    "Дерево управляемой формы, пути данных с типами и видами (dataPaths), команды и версии файлов. Для свойств передайте ref и revision в form_element_properties. Для внешнего отчёта или обработки передайте FQN формы и имя объекта или общей папки в projectName. В расширении extensionForm.outdated показывает, изменилась ли основная форма. В старых формах с extensionForm.minimal элементы с origin=source доступны только для чтения. Чтобы добавить разметку, вызовите refresh_form или повторите borrow_metadata.",
+    "Дерево управляемой формы, пути данных с типами и видами (dataPaths), команды и версии файлов. Для listSources используйте form_dynamic_list. Для свойств передайте ref и revision в form_element_properties. Для внешнего отчёта или обработки передайте FQN формы и имя объекта или общей папки в projectName. В расширении extensionForm.outdated показывает, изменилась ли основная форма. В старых формах с extensionForm.minimal элементы с origin=source доступны только для чтения. Чтобы добавить разметку, вызовите refresh_form или повторите borrow_metadata.",
     { formPath: fqn },
     async ({ formPath }, project) => {
       const file = await formFile(project, formPath.replace(".Forms.", ".Form."));
@@ -477,4 +479,72 @@ export function registerFormTools(register, { fqn, properties, fieldNames, resol
         ...(result.listWarning && { hint: result.listWarning }) };
     },
   );
+}
+
+// The reader owns XML and the form revision, including for an attribute created in this call.
+function registerDynamicList(tool, fqn, formFile) {
+  const field = z.string().min(1);
+  const literal = z.enum(["xs:string", "xs:decimal", "xs:dateTime", "xs:boolean"]);
+  const condition = z.strictObject({
+    field, comparison: field.describe("Например Equal, NotEqual, Greater, Contains. Для Filled и NotFilled type и value пустые."),
+    type: z.union([literal, z.literal("dcscor:Field"), z.literal("")]), value: z.string(),
+  });
+  const sections = z.strictObject({
+    fields: z.array(z.strictObject({ path: field, field })),
+    calculated: z.array(z.strictObject({ name: field, expression: field })),
+    parameters: z.array(z.strictObject({ name: field, type: literal, value: z.string() })),
+    filter: z.array(condition),
+    order: z.array(z.strictObject({ field, direction: z.enum(["Asc", "Desc"]) })),
+    groups: z.array(z.strictObject({ field })),
+    appearance: z.array(z.strictObject({ field: z.string(), parameter: z.enum(["ЦветТекста", "ЦветФона"]),
+      value: z.string().regex(/^#[\da-f]{6}$/i), filter: z.array(condition) })),
+    always: z.array(field).describe("Полные пути из dataPaths этой таблицы, например Список.Ref.Code."),
+  }).partial();
+  const settings = z.strictObject({
+    table: z.string().describe("Полное имя основной таблицы, например Catalog.Товары. Пустая строка для запроса без таблицы."),
+    manual: z.boolean(), read: z.boolean(), query: z.string(),
+    keyType: z.enum(["", "RowNumber", "FieldValue", "RowKey"]), keys: z.array(field),
+    autoFill: z.boolean(), autoSave: z.boolean(), getInvisible: z.boolean(),
+  }).partial();
+  tool("form_dynamic_list",
+    "Прочитать динамический список по имени реквизита name. Для записи передайте revision и изменения settings или sections. " +
+    "Создать реквизит — create=true и settings.table либо manual=true с query внутри settings. Без основной таблицы задайте keyType и keys. " +
+    "Каждый переданный раздел sections заменяет свои строки целиком, [] очищает, null в ответе означает только чтение. " +
+    "Для отбора, порядка, группировки и оформления укажите поле без имени списка. Для всей строки оформления field пустое. " +
+    "Через add_form_element разместите таблицу с dataPath=name и columns или добавьте колонку с parent и полным dataPath. " +
+    "Свойства таблицы и CommandSet меняет form_element_properties, события — bind_form_event.",
+    { formPath: fqn, name: field, revision: field.optional(), create: z.boolean().optional(),
+      settings: settings.optional(), sections: sections.optional() },
+    async ({ formPath, name, revision, create, settings, sections }, project) => {
+      const file = await formFile(project, formPath);
+      const doc = await project.api("document", file);
+      const write = create || settings || sections;
+      if (write && !revision) throw Error("Для записи передайте revision из снимка формы");
+      if (revision && revision !== doc.revision) throw Error("Версия формы изменилась");
+      const lists = doc.layout?.listSources ?? {};
+      const source = Object.hasOwn(lists, name) && lists[name];
+      if (create && source) throw Error("Динамический список с таким именем уже есть");
+      if (!create && !source) throw Error("Не найден реквизит типа ДинамическийСписок");
+      if (!write) {
+        const tables = doc.nodes.filter(n => n.kind === "Table" && n.props.some(p => p.key === "DataPath" && p.value === name))
+          .map(n => ({ name: n.name, ref: n.id }));
+        return { name, revision: doc.revision, settings: source.settings, sections: source.sections, tables };
+      }
+      checkFormSource(doc, { attribute: name });
+      if (create && !settings) throw Error("Укажите основную таблицу или произвольный запрос в settings");
+      const dynamicList = { name };
+      if (settings) {
+        const next = { ...(source?.settings ?? { manual: false, read: true, query: "", table: "", keyType: "", keys: [] }),
+          ...settings };
+        if (settings.manual === false && settings.query) throw Error("Для текста запроса укажите manual=true");
+        if (next.table && !settings.keyType && !settings.keys) Object.assign(next, { keyType: "", keys: [] });
+        if (next.keyType === "RowNumber" && !settings.keys) next.keys = [];
+        dynamicList.settings = next;
+      }
+      if (sections) dynamicList.sections = sections;
+      const formSteps = create ? [{ attribute: { name, type: "DynamicList" } }] : [];
+      formSteps.push({ dynamicList });
+      const saved = await project.api("save", file, { revision, changes: {}, structure: { formSteps } });
+      return { name, revision: saved.revision, updated: true };
+    });
 }
