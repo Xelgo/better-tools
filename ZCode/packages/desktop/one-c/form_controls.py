@@ -333,11 +333,13 @@ def template(root, spec, available, source_names=()):
         tag = {"InvisibleGroup": "UsualGroup", "FormItemAddition": ADDITIONS[addition][0]}.get(kind, kind)
         parts = [f"<{tag} {tag_name(candidate)}>"]
         main_list = field.get("mainList", False)
+        # 保存后的主列表不一定保留向导标记，不能套用附加列表的选择设置。
+        secondary = field.get("dynamicList") and not field.get("mainAttribute") and not main_list
         if field.get("choice"):
             parts.append(choice_forms.binding(key, field["choice"]))
         elif main_list:
             parts.append(main_list_binding(key))
-        elif field.get("dynamicList"):
+        elif secondary:
             parts.append("<UseAlternationRowColorBWA>true</UseAlternationRowColorBWA>"
                          f"<EnableStartDrag>true</EnableStartDrag><DataPath>{escape(key)}</DataPath>")
             if field["mainTable"]:
@@ -366,7 +368,7 @@ def template(root, spec, available, source_names=()):
             parts.append("<Representation>None</Representation><ShowTitle>false</ShowTitle>")
         if field.get("enum") and kind == "InputField":
             parts.append("<DropListButton>true</DropListButton><QuickChoice>true</QuickChoice>")
-        if field.get("dynamicList") and not main_list and not field.get("choice"):
+        if secondary:
             parts.append(list_table_defaults())
         parts.append(auxiliary(kind, candidate, main_list))
         if kind == "Table":

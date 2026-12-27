@@ -134,7 +134,7 @@ def data_paths(root, owner, dump=None, *, only=None):
                 obj = dynamic_list.source(dump, table)
             fields, complete, implicit = dynamic_list.columns(attr, obj, dump)
             result[prefix].update(dynamic_list.bindings(root, attr, fields, complete, implicit, dump))
-            result[prefix].update(dynamicList=True, mainTable=table)
+            result[prefix].update(dynamicList=True, mainTable=table, mainAttribute=attr.findtext("MainAttribute") == "true")
             if kind == "Document" and obj is not None:
                 result[prefix]["posting"] = obj.findtext("Properties/Posting") == "Allow"
             dynamic_list.add_paths(result, prefix, fields, obj, dump)
