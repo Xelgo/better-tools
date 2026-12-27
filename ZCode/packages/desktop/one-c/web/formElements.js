@@ -14,10 +14,12 @@ window.formElementsDraft = (() => {
         const key = prefix + "." + child.label;
         if (child.extensionOrigin && !Object.hasOwn(t.doc.formPaths || {}, key)) continue;
         const collection = child.kind === "TabularSection";
+        const source = t.doc.formPaths?.[key];
         result.set(key, {
+          ...source,
           title: child.synonym || child.label,
           table,
-          kind: collection ? "Table" : child.dataType === "Булево" ? "CheckBoxField" : "InputField",
+          kind: source?.kind ?? (collection ? "Table" : child.dataType === "Булево" ? "CheckBoxField" : "InputField"),
         });
         if (collection) members(child, key, key);
       }
@@ -60,6 +62,7 @@ window.formElementsDraft = (() => {
     if (active !== t || !t.ready || t.saving || !t.support || t.previewing)
       throw Error(tr("Форма занята или недоступна для изменения"));
     const before = snapshot(t);
+    const editingControl = operation.changeKind || operation.changeDataPath;
     const rename = operation.renameItem;
     if (rename && (t.moduleTab?.dirty || t.moduleTab?.saving || t.moduleTab?.loading))
       throw Error(tr("Сначала сохраните модуль формы."));
@@ -77,6 +80,7 @@ window.formElementsDraft = (() => {
     if (
       active !== t ||
       t.doc !== before.doc ||
+      (editingControl && (t.ref !== before.ref || t.multi !== before.multi || t.formMember !== before.formMember)) ||
       t.orders !== before.orders ||
       t.removed !== before.removed ||
       JSON.stringify(t.changes) !== JSON.stringify(before.changes) ||
@@ -109,7 +113,7 @@ window.formElementsDraft = (() => {
     } else selected = [purpose || operation.appearance ? doc.nodes[0] : controls.get(doc.addedElement)];
     if (selected.some(n => !n)) throw Error(tr("Элемент не найден в предпросмотре"));
     const node = selected[0];
-    if (operation.element?.kind === "PictureDecoration")
+    if ((operation.element || operation.changeKind) && node.kind === "PictureDecoration")
       (t.pages.newPictures ??= new Set()).add(node.name);
     const after = {
       doc,
@@ -173,6 +177,8 @@ window.formElementsDraft = (() => {
       else status(tr("Изменён тип реквизита «{name}» · {value}", { name: (node.name) + "", value: (ideSettings.saveHint()) + "" }));
     }
     else if (attribute) status(tr("Перетащите реквизит на форму или нажмите «Добавить элемент» · {value}", { value: (ideSettings.saveHint()) + "" }));
+    else if (editingControl)
+      status(tr("Изменён элемент «{name}» · {hint}", { name: node.name, hint: ideSettings.saveHint() }));
     else if (operation.element?.kind === "Button" && !operation.element.command)
       status(tr("Добавлена кнопка \"{name}\" без команды. 1С её не покажет", { name: (node.name) + "" }), true);
     else status(purpose ? tr("Изменён тип формы · {value}", { value: (ideSettings.saveHint()) + "" }) : tr("Добавлен элемент «{name}» · {value}", { name: (node.name) + "", value: (ideSettings.saveHint()) + "" }));
@@ -292,7 +298,8 @@ window.formElementsDraft = (() => {
       ? kind => openByPath(t, () => open(t, kind)) : null;
     const tables = t.doc.nodes.filter(n => n.kind === "Table" && n.extensionOrigin !== "source" && !t.removed.includes(n.id)).map(n => n.name);
     const commands = t.doc.nodes.filter(n => n.kind === "Command").map(n => n.name);
-    window.chooseFormElementKind(allowed, spec => change(t, { element: {...spec, ...place} }), byPath, selected, tables, commands);
+    const fields = ["Table", "ColumnGroup"].includes(host.kind) ? t.doc.formColumnKinds : t.doc.formFieldKinds;
+    window.chooseFormElementKind(allowed, spec => change(t, { element: {...spec, ...place} }), byPath, selected, tables, commands, fields);
   }
 
   function openByPath(t, back) {
@@ -380,7 +387,9 @@ window.formElementsDraft = (() => {
       $("wsError").textContent = "";
       const entry = choices.get(input.value.trim());
       kind.replaceChildren(new Option(tr("Автоматически"), ""));
-      if (entry?.kind === "Table") kind.add(new Option(tr("Таблица"), "Table"));
+      if (entry?.kinds) {
+        for (const [key, label] of Object.entries(entry.kinds)) kind.add(new Option(label, key));
+      } else if (entry?.kind === "Table") kind.add(new Option(tr("Таблица"), "Table"));
       else {
         kind.add(new Option(tr("Поле ввода"), "InputField"));
         kind.add(new Option(tr("Поле надписи"), "LabelField"));
@@ -521,5 +530,7 @@ window.formElementsDraft = (() => {
     removeAttribute: (t, removeAttribute) => change(t, { removeAttribute }),
     changeAppearance: (t, appearance) => change(t, { appearance }),
     changeList: (t, dynamicList) => change(t, { dynamicList }),
+    changeKind: (t, changeKind) => change(t, { changeKind }),
+    changeDataPath: (t, changeDataPath) => change(t, { changeDataPath }),
     changePurpose: (t, purpose) => change(t, { purpose }) };
 })();

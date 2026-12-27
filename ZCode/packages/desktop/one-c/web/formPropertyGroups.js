@@ -28,6 +28,122 @@ window.formPropertyGroups = (() => {
     CommandBarLocation: tr("Положение командной панели"),
   };
   const links = new Set(["CommandSet", "MobileDeviceCommandBarContent", "ConditionalAppearance"]);
+  function description(node) {
+    const family = node.elementType;
+    if (!family) return "";
+    const view = node.props.find(p => p.key === "ElementKind")?.display || tr(kindNames[node.kind]);
+    if (!view || view === family) return family;
+    return view.startsWith(family + " ") ? view : family + " · " + view;
+  }
+  function controlSelect(t, node, p, label, link) {
+    const box = document.createElement("div");
+    box.className = "formatProperty";
+    const select = document.createElement("select");
+    select.id = label.htmlFor = "prop-" + p.id;
+    select.setAttribute("aria-label", p.label);
+    const path = p.kind === "dataPath";
+    if (path) {
+      for (const [key, entry] of formFieldPaths(t.doc.formPaths, t.byId, node)) {
+        const option = new Option(key, key);
+        option.title = entry.title || key;
+        select.add(option);
+      }
+      if (![...select.options].some(option => option.value === p.value)) {
+        const current = new Option(p.value || tr("Выбрать путь к данным"), p.value);
+        current.disabled = true;
+        select.add(current, 0);
+      }
+    } else {
+      for (const [key, title] of Object.entries(p.choices)) select.add(new Option(title, key));
+    }
+    select.value = p.value;
+    select.title = select.selectedOptions[0]?.text ?? p.value;
+    select.disabled = !t.support || !node.support || p.disabled || select.length < 2;
+    select.onchange = async () => {
+      const next = select.value;
+      select.value = p.value;
+      if (next === p.value || select.disabled || t.saving || active !== t || t.ref !== node.id) return;
+      select.disabled = true;
+      try {
+        if (path) await formElementsDraft.changeDataPath(t, { name: node.name, dataPath: next });
+        else await formElementsDraft.changeKind(t, { name: node.name, kind: next });
+      } catch (error) {
+        status(error.message, true);
+      } finally {
+        if (select.isConnected) select.disabled = false;
+      }
+    };
+    box.append(select);
+    if (link) {
+      const go = document.createElement("button");
+      go.title = tr("Перейти к реквизиту");
+      go.setAttribute("aria-label", go.title);
+      go.innerHTML = icon("arrow-up-right");
+      go.onclick = link;
+      box.append(go);
+    }
+    return box;
+  }
+  function shortcut(t, field, label, title, apply) {
+    const button = document.createElement("button");
+    button.className = "formShortcutChoice";
+    button.id = label.htmlFor = "shortcut-" + field.id;
+    button.disabled = field.disabled;
+    const draw = () => button.textContent = field.value || field.placeholder || tr("Назначить");
+    field.hidden = true;
+    field.addEventListener("input", draw);
+    draw();
+    button.onclick = () => {
+      if (t.saving) return;
+      const initial = field.value;
+      let changed = false;
+      projects.modal(title,
+        `<label class="wsField"><span>${esc(tr("Нажмите клавиши…"))}</span>` +
+        `<span class="wsInput"><input id="formShortcut" readonly placeholder="${esc(tr("Без назначения"))}">` +
+        `<button type="button" id="clearFormShortcut" aria-label="${esc(tr("Очистить"))}">${icon("x")}</button></span></label>` +
+        `<p>${esc(tr("Backspace снимает назначение, Esc отменяет ввод."))}</p>`,
+        tr("ОК"), () => {
+          if (!button.isConnected || active !== t || t.saving || field.value !== initial)
+            throw Error(tr("Форма изменилась. Повторите действие."));
+          if (changed && (input.value !== initial || field.placeholder)) apply(input.value);
+        });
+      const input = $("formShortcut");
+      input.value = initial;
+      function assign(key) {
+        input.value = key;
+        changed = true;
+        $("wsError").textContent = "";
+        $("wsApply").disabled = false;
+      }
+      $("clearFormShortcut").onclick = () => {
+        assign("");
+        input.focus();
+      };
+      input.onkeydown = e => {
+        const modifiers = [e.ctrlKey && "Ctrl", e.altKey && "Alt", e.shiftKey && "Shift"].filter(Boolean);
+        if (e.key === "Escape" || (e.key === "Tab" && !e.ctrlKey && !e.altKey) ||
+            (e.key === "Enter" && !modifiers.length)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (e.repeat || e.isComposing || ["Control", "Shift", "Alt", "Meta"].includes(e.key)) return;
+        if (!modifiers.length && e.key === "Backspace") return assign("");
+        const key = /^(Key[A-Z]|Digit\d)$/.test(e.code) ? e.code.at(-1) :
+          e.code === "Space" ? "Space" : e.key.replace(/^Arrow/, "");
+        if (!e.metaKey && (/^F([1-9]|1[0-2])$/.test(key) || (modifiers.length &&
+            /^([A-Z0-9]|Space|Enter|Tab|Backspace|Insert|Delete|Home|End|PageUp|PageDown|Left|Right|Up|Down)$/.test(key)))) {
+          assign([...modifiers, key].join("+"));
+        } else {
+          $("wsApply").disabled = true;
+          $("wsError").textContent = tr("Используйте F1–F12 или сочетание с Ctrl, Alt или Shift.");
+        }
+      };
+      input.focus();
+    };
+    const box = document.createElement("div");
+    box.className = "formatProperty";
+    box.append(field, button);
+    return box;
+  }
   const special = {
     OnOpen: tr("При открытии на клиенте"),
     OnClose: tr("При закрытии на клиенте"),
@@ -127,7 +243,10 @@ window.formPropertyGroups = (() => {
           continue;
         result.push({ ...p, group: tr.mark("Дополнительно") });
       }
-    } else result.push(...props.filter((p) => p.kind !== "handler"));
+    } else {
+      const fields = props.filter((p) => p.kind !== "handler");
+      result.push(...(node.elementType ? formControlProperties(fields) : fields));
+    }
     for (const e of rows) {
       result.push({
         key: e.event,
@@ -290,5 +409,5 @@ window.formPropertyGroups = (() => {
     }
     return {changed, decorate, only: !!t.changedPropsOnly};
   }
-  return { events, eventLabel, parameters, properties, row, comparison };
+  return { events, eventLabel, parameters, properties, row, comparison, description, controlSelect, shortcut };
 })();

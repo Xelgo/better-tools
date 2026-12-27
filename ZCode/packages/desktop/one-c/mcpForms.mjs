@@ -35,6 +35,69 @@ function sourceProperties(selected) {
     .map(p => ({ ...p, kind: "readonly", mixed: others.some(index => index.get(key(p)) !== p.value) }));
 }
 
+function elementInfo(node, doc) {
+  const view = node.props.find((p) => p.key === "ElementKind");
+  const dataPath = node.props.find((p) => p.key === "DataPath")?.value;
+  const path = doc.formPaths?.[dataPath];
+  return {
+    ref: node.id, name: node.name, kind: node.kind, elementType: node.elementType,
+    display: view?.display, origin: node.extensionOrigin, dataPath,
+    types: path?.types, dataType: path?.dataType,
+  };
+}
+
+function palette(doc, selected, common, byId) {
+  const single = selected.length === 1 ? selected[0] : null;
+  const target = single && doc.bindingInfo?.eventTargets?.[single.id];
+  const properties = single?.elementType ? globalThis.formControlProperties(single.props) : single?.props ?? common;
+  const writable = new Set(common.filter((p) => p.kind !== "readonly" && !p.language).map((p) => p.id));
+  const choices = (p) => single && p.kind === "dataPath"
+    ? Object.fromEntries(globalThis.formFieldPaths(doc.formPaths, byId, single).map(([key, entry]) => [key, entry.title || key]))
+    : p.choices;
+  return {
+    revision: doc.revision,
+    elements: selected.map((node) => elementInfo(node, doc)),
+    properties: properties.map((p) => ({
+      key: p.key, language: p.language, label: p.label, group: p.group,
+      kind: p.kind, editor: globalThis.formPropertyEditor(p),
+      readOnly: !writable.has(p.id),
+      value: p.mixed ? null : p.value, mixed: Boolean(p.mixed),
+      display: single ? p.display : undefined,
+      choices: choices(p), max: p.max, default: p.default, implicit: single ? p.implicit : undefined,
+    })),
+    events: single ? (doc.bindingInfo?.eventTypes?.[target?.type] ?? []).map((event) => ({
+      ...event, bindings: target.bindings[event.event] ?? [],
+    })) : undefined,
+  };
+}
+
+function attributeType(type, dataType) {
+  if (!Array.isArray(type)) return dataType(type);
+  const types = type.map((value) => {
+    const entry = dataType(value);
+    // 单类型命令会在读取器内展开日期限定符，复合类型需要显式传递。
+    return ["Date", "Time", "DateTime"].includes(entry.type) && entry.reference === undefined
+      ? { type: "dateTime", fractions: entry.type } : entry;
+  });
+  return { types };
+}
+
+function structuralChange(selected, common, changes) {
+  const change = changes.find(({ name }) => name === "ElementKind" || name === "DataPath");
+  if (!change) return;
+  if (selected.length !== 1 || changes.length !== 1)
+    throw Error("Вид или путь к данным меняется отдельно для одного элемента формы");
+  const { name, value } = change;
+  const prop = common.find((p) => p.key === name);
+  const element = selected[0].name;
+  if (typeof value !== "string" || !prop)
+    throw Error("Недоступное свойство или неверное значение " + name);
+  if (name === "DataPath") return { changeDataPath: { name: element, dataPath: value } };
+  if (prop.kind !== "choice" || !Object.hasOwn(prop.choices, value))
+    throw Error("Выберите доступный вид элемента из ElementKind.choices");
+  return { changeKind: { name: element, kind: value } };
+}
+
 function layout(doc, project) {
   if (!project.extension) return doc.layout;
   const nodes = new Map(doc.nodes.map((n) => [n.id, n]));
@@ -179,7 +242,7 @@ export function registerFormTools(register, { fqn, properties, fieldNames, resol
   );
   tool(
     "form_element_properties",
-    "Общие свойства элементов. Передайте refs и revision из снимка формы. Без changes только читает, с changes применяет пары name/value ко всему выделению. Элементы с origin=source доступны только для чтения.",
+    "Передайте refs и revision из снимка формы. Для одного элемента доступны тип, вид, свойства и события, для нескольких — общие свойства. Без changes только читает. Для записи передайте пары name/value с readOnly=false. ElementKind (ключ из choices) и DataPath (путь из dataPaths) меняйте отдельными вызовами для одного элемента, затем обновите снимок. Элементы с origin=source доступны только для чтения.",
     {
       formPath: fqn,
       refs: z.array(z.string()).min(1).max(1000),
@@ -197,20 +260,19 @@ export function registerFormTools(register, { fqn, properties, fieldNames, resol
       const source = selected.some(n => n?.extensionOrigin === "source");
       if (selected.some(n => !n?.orderGroup && n?.extensionOrigin !== "source")) throw Error("Нужны элементы формы");
       const common = source ? sourceProperties(selected) : globalThis.commonFormProperties(selected);
-      if (!changes?.length)
-        return {
-          revision,
-          properties: common.map(({ key, language, label, kind, value, mixed, choices, max }) => ({
-            key,
-            language,
-            label,
-            kind,
-            value: mixed ? null : value,
-            mixed,
-            choices,
-            max,
-          })),
-        };
+      const single = selected.length === 1 && selected[0];
+      if (single && !source && single.support !== 0) {
+        const path = single.props.find((p) => p.key === "DataPath" && p.kind === "dataPath" && !p.disabled);
+        if (path) common.push(path);
+      }
+      if (!changes?.length) return palette(doc, selected, common, byId);
+      const step = structuralChange(selected, common, changes);
+      if (step) {
+        const saved = await api("save", file, {
+          revision, changes: {}, structure: { formSteps: [step] }, pictureStamps: doc.pictureStamps,
+        });
+        return { revision: saved.revision, updated: 1, ...languageHint(project.name, saved) };
+      }
       const patch = {};
       for (const { name, value } of changes) {
         const prop = common.find((p) => p.key === name && p.language === undefined);
@@ -227,16 +289,21 @@ export function registerFormTools(register, { fqn, properties, fieldNames, resol
   );
   tool(
     "add_form_element",
-    "Добавить элемент управляемой формы по kind или dataPath из снимка, в том числе во внешнем объекте. parent и before — имена контейнера и следующего элемента, source — таблица дополнения. Для реквизита формы укажите kind=Attribute, name и type как в create_metadata.",
+    "Добавить элемент управляемой формы, в том числе во внешнем объекте. Для dataPath можно задать kind из dataPaths[путь].kinds в снимке или оставить вид по умолчанию. Без привязки возьмите kind из formElementKinds либо formFieldKinds для полей. parent и before — имена контейнера и следующего элемента, source — таблица дополнения. Для реквизита формы укажите kind=Attribute, name и type как в create_metadata.",
     {
       formPath: fqn,
       revision: z.string(),
       dataPath: z.string().optional(),
       name: z.string().optional(),
       title: z.string().optional(),
-      type: z.string().min(1).optional(),
+      type: z.union([z.string().min(1), z.array(z.string().min(1)).min(1)]).optional()
+        .describe('Для Attribute укажите простой тип, например TextDocument, или составной, например ["String(50)","Number(12,2)"].'),
       kind: z.enum([
-        "Attribute", "InputField", "LabelField", "CheckBoxField", "Table", "ColumnGroup", "UsualGroup", "InvisibleGroup",
+        "Attribute", "InputField", "LabelField", "CheckBoxField", "PictureField", "RadioButtonField",
+        "SpreadSheetDocumentField", "TextDocumentField", "CalendarField", "PeriodField", "ProgressBarField",
+        "TrackBarField", "ChartField", "GanttChartField", "DendrogramField", "GraphicalSchemaField",
+        "HTMLDocumentField", "GeographicalSchemaField", "FormattedDocumentField", "PlannerField", "PDFDocumentField",
+        "Table", "ColumnGroup", "UsualGroup", "InvisibleGroup",
         "Pages", "Page", "CommandBar", "Button", "Popup", "ButtonGroup", "LabelDecoration", "PictureDecoration",
         "FormItemAddition",
       ]).optional(),
@@ -261,7 +328,7 @@ export function registerFormTools(register, { fqn, properties, fieldNames, resol
       });
       if (attribute ? !name || !type || Object.keys(options).length : type !== undefined)
         throw Error("Для Attribute нужны name и type без параметров размещения. Для других элементов уберите type.");
-      const step = attribute ? { attribute: { name, ...dataType(type) } } : { element };
+      const step = attribute ? { attribute: { name, ...attributeType(type, dataType) } } : { element };
       const saved = await api("save", file, {
         revision,
         changes: {},
@@ -341,7 +408,7 @@ export function registerFormTools(register, { fqn, properties, fieldNames, resol
   );
   tool(
     "get_form_layout_snapshot",
-    "Дерево управляемой формы, её пути данных, команды и версии файлов. Для внешнего отчёта или обработки передайте FQN формы и имя объекта или общей папки в projectName. В расширении extensionForm.outdated показывает, изменилась ли основная форма. В старых формах с extensionForm.minimal элементы с origin=source доступны только для чтения. Чтобы добавить разметку, вызовите refresh_form или повторите borrow_metadata.",
+    "Дерево управляемой формы, пути данных с типами и видами (dataPaths), команды и версии файлов. Для свойств передайте ref и revision в form_element_properties. Для внешнего отчёта или обработки передайте FQN формы и имя объекта или общей папки в projectName. В расширении extensionForm.outdated показывает, изменилась ли основная форма. В старых формах с extensionForm.minimal элементы с origin=source доступны только для чтения. Чтобы добавить разметку, вызовите refresh_form или повторите borrow_metadata.",
     { formPath: fqn },
     async ({ formPath }, project) => {
       const file = await formFile(project, formPath.replace(".Forms.", ".Form."));
@@ -353,6 +420,7 @@ export function registerFormTools(register, { fqn, properties, fieldNames, resol
         hint: globalThis.formSourceHint,
       };
       return { ...layout(doc, project), ...hint, dataPaths: doc.formPaths, formElementKinds: doc.formElementKinds,
+        formFieldKinds: doc.formFieldKinds, formColumnKinds: doc.formColumnKinds,
         revision: doc.revision, ...bindings(doc, project) };
     },
     false,

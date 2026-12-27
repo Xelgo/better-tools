@@ -9,6 +9,7 @@ from itertools import permutations
 import xml.etree.ElementTree as ET
 from xml.parsers import expat
 from xml.sax.saxutils import escape
+import designer_xml
 import standard_attributes
 import web_service
 import configuration_fields as configuration
@@ -1244,6 +1245,8 @@ def _apply_values(raw, editable, changes, sparse):
         path, kind, before, insert_locale = editable[key]
         if key in sparse:
             tag, spec, schema, element, reset = sparse[key]
+            if spec.pattern and spec.editor(value) == "readonly":
+                raise ValueError(tr("Недопустимое значение свойства «{value}»", {"value": tr(spec.label)}))
             if value == spec.default:
                 if reset:
                     removed.add(reset)
@@ -1255,6 +1258,17 @@ def _apply_values(raw, editable, changes, sparse):
         text = escape(value.replace("\r\n", "\n").replace("\r", "\n"))
         if b"\r\n" in raw:
             text = text.replace("\n", "\r\n")
+        if key in sparse and spec.pattern and tag.endswith("Color") and ":" in value:
+            # A QName in the scalar value also requires a binding on minimal form documents.
+            prefix = value.split(":", 1)[0]
+            declaration = designer_xml.namespaces(prefix, "2.20")
+            if declaration.strip().encode() not in raw:
+                fragment = f"<{tag}{declaration}>{text}</{tag}>".encode()
+                if reset is None:
+                    added.setdefault(path, (schema, element, {}))[2][tag] = fragment
+                else:
+                    collections[path] = fragment
+                continue
         if kind == "picture":
             if not value:
                 collections[path] = b"<Picture/>"

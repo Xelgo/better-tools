@@ -184,7 +184,7 @@ function formElements(t, groups, lineage, focus) {
   function item(n, depth, matched) {
     const name = n.kind === "Form" && n.name === "Форма" ? tr("Форма") :
       ({AutoCommandBar:tr("Командная панель"), ContextMenu:tr("Контекстное меню"), ExtendedTooltip:tr("Подсказка")})[n.kind] || n.name;
-    const tip = [name, formProp(t,n,"DataPath"),formProp(t,n,"Title"),formOrigin(n)].filter(Boolean).join(" · ");
+    const tip = [name, formPropertyGroups.description(n), formProp(t,n,"DataPath"),formProp(t,n,"Title"),formOrigin(n)].filter(Boolean).join(" · ");
     const hit = matched || !q || normalized(tip).includes(q);
     const children = Array.from(groups.get(n.id) || []).filter(([key]) =>
       ["Элементы","Командная панель"].includes(key)).flatMap(([,nodes])=>nodes);

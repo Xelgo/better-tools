@@ -30,6 +30,93 @@ MENU = ("ContextMenu", "КонтекстноеМеню")
 TIP = ("ExtendedTooltip", "РасширеннаяПодсказка")
 TABLE = (MENU, ("AutoCommandBar", "КоманднаяПанель"), TIP)
 
+FIELDS = {
+    "InputField": tr.mark("Поле ввода"), "LabelField": tr.mark("Поле надписи"), "CheckBoxField": tr.mark("Поле флажка"),
+    "RadioButtonField": tr.mark("Поле переключателя"), "PictureField": tr.mark("Поле картинки"),
+    "HTMLDocumentField": tr.mark("Поле HTML документа"), "TextDocumentField": tr.mark("Поле текстового документа"),
+    "SpreadSheetDocumentField": tr.mark("Поле табличного документа"),
+    "FormattedDocumentField": tr.mark("Поле форматированного документа"), "PDFDocumentField": tr.mark("Поле PDF документа"),
+    "CalendarField": tr.mark("Поле календаря"), "PeriodField": tr.mark("Поле периода"),
+    "ProgressBarField": tr.mark("Поле индикатора"), "TrackBarField": tr.mark("Поле регулирования"),
+    "ChartField": tr.mark("Поле диаграммы"), "GanttChartField": tr.mark("Поле диаграммы Ганта"),
+    "DendrogramField": tr.mark("Поле дендрограммы"), "GraphicalSchemaField": tr.mark("Поле графической схемы"),
+    "GeographicalSchemaField": tr.mark("Поле географической схемы"), "PlannerField": tr.mark("Поле планировщика"),
+}
+DECORATIONS = {"LabelDecoration": tr.mark("Надпись"), "PictureDecoration": tr.mark("Картинка")}
+ELEMENT_TYPES = {
+    **dict.fromkeys(FIELDS, tr.mark("Поле")), **dict.fromkeys(DECORATIONS, tr.mark("Декорация")),
+    **dict.fromkeys(("UsualGroup", "Pages", "Page", "CommandBar", "AutoCommandBar", "ButtonGroup",
+                     "ColumnGroup", "Popup", "ContextMenu"), "Группа"),
+    **dict.fromkeys((tag for tag, _ in ADDITIONS.values()), tr.mark("Дополнение элемента формы")),
+    "Button": tr.mark("Кнопка"), "Table": tr.mark("Таблица"),
+}
+_SPECIALIZED = {
+    "SpreadsheetDocument": "SpreadSheetDocumentField", "TextDocument": "TextDocumentField",
+    "FormattedDocument": "FormattedDocumentField", "PDFDocument": "PDFDocumentField",
+    "Picture": "PictureField", "Chart": "ChartField", "GanttChart": "GanttChartField",
+    "Dendrogram": "DendrogramField", "FlowchartContextType": "GraphicalSchemaField",
+    "GeographicalSchema": "GeographicalSchemaField", "Planner": "PlannerField",
+    "StandardPeriod": "PeriodField",
+}
+_COLUMNS = {"InputField", "LabelField", "CheckBoxField", "PictureField", "ProgressBarField"}
+
+
+def kinds_for(info):
+    """Keep Designer order. XML prefixes for platform types can be generated per document."""
+    if info["kind"] == "Table":
+        return {"Table": tr("Таблица")}
+    types = info.get("types", ())
+    value = types[0].split(":")[-1] if len(types) == 1 else {
+        "Дата": "dateTime", "Строка": "string", "Число": "decimal", "Булево": "boolean",
+    }.get(info.get("dataType"))
+    if value in _SPECIALIZED:
+        kinds = [_SPECIALIZED[value]]
+    else:
+        kinds = ["InputField", "LabelField"]
+        if value == "boolean" or info["kind"] == "CheckBoxField":
+            kinds.append("CheckBoxField")
+        kinds.append("RadioButtonField")
+        if value == "string":
+            kinds.extend(("PictureField", "HTMLDocumentField", "TextDocumentField"))
+        elif value == "decimal":
+            kinds.extend(("ProgressBarField", "TrackBarField"))
+        elif value == "dateTime":
+            kinds.append("CalendarField")
+    return {key: tr(FIELDS[key]) for key in kinds if not info.get("table") or key in _COLUMNS}
+
+
+def describe(doc):
+    """Attach structural properties to the outgoing snapshot, never to the generic XML patcher."""
+    doc["formFieldKinds"] = {key: tr(label) for key, label in FIELDS.items()}
+    doc["formColumnKinds"] = {key: label for key, label in doc["formFieldKinds"].items() if key in _COLUMNS}
+    nodes = {n["id"]: n for n in doc["nodes"]}
+    for node in nodes.values():
+        kind = node["kind"]
+        if kind not in ELEMENT_TYPES:
+            continue
+        family = ELEMENT_TYPES[kind]
+        node["elementType"] = tr(family, meaning="form" if family == "Группа" else None)
+        if kind not in FIELDS and kind not in DECORATIONS:
+            continue
+        editable = node["support"] and node.get("extensionOrigin") not in ("source", "borrowed")
+        if kind in DECORATIONS:
+            choices = {key: tr(label) for key, label in DECORATIONS.items()}
+        else:
+            paths = [p for p in node["props"] if p["key"] == "DataPath"]
+            if len(paths) == 1 and editable:
+                paths[0]["kind"] = "dataPath"
+            path = paths[0]["value"] if paths else ""
+            column = nodes.get(node["parent"], {}).get("kind") in ("Table", "ColumnGroup")
+            if path:
+                choices = doc["formPaths"].get(path, {}).get("kinds", {})
+            else:
+                choices = doc["formColumnKinds" if column else "formFieldKinds"]
+            if kind not in choices:
+                choices = {kind: tr(FIELDS[kind]), **choices}
+        node["props"].insert(1, dict(id=node["id"] + ":ElementKind", key="ElementKind", label="Вид",
+                                    group="Основные", value=kind, display=choices[kind], choices=choices,
+                                    kind="choice" if editable and len(choices) > 1 else "readonly"))
+
 
 def main_list_binding(path):
     # The form supplies the commands and search for its main list.
@@ -58,8 +145,7 @@ def find(items, name):
 def companions(kind):
     if kind == "Table":
         return TABLE
-    if kind in ("InputField", "LabelField", "CheckBoxField", "LabelDecoration", "PictureDecoration",
-                "FormItemAddition"):
+    if kind in FIELDS or kind in DECORATIONS or kind == "FormItemAddition":
         return (MENU, TIP)
     return (TIP,)
 
@@ -81,10 +167,7 @@ def check_placement(working, parent, available, path, kind, *, borrowed):
             message += " " + tr("Чтобы добавить используемые поля, повторите borrow_metadata с mainAttribute=Form.")
         raise ValueError(message)
     if info:
-        allowed = {"Table"} if info["kind"] == "Table" else {"InputField", "LabelField"}
-        if info["kind"] == "CheckBoxField":
-            allowed.add("CheckBoxField")
-        if kind not in allowed:
+        if kind not in (info["kinds"] if "kinds" in info else kinds_for(info)):
             raise ValueError(tr("Вид элемента не подходит к типу данных"))
         if info["table"]:
             if parent.tag not in ("Table", "ColumnGroup"):
@@ -94,7 +177,9 @@ def check_placement(working, parent, available, path, kind, *, borrowed):
                 raise ValueError(tr("Колонка не принадлежит этой таблице"))
         elif parent.tag in ("Table", "ColumnGroup"):
             raise ValueError(tr("В таблицу можно добавить только её колонки"))
-    placement = "InputField" if info and kind in ("CheckBoxField", "LabelField") else kind
+    if parent.tag in ("Table", "ColumnGroup") and kind in FIELDS and kind not in _COLUMNS:
+        raise ValueError(tr("Этот вид поля нельзя разместить в таблице"))
+    placement = "InputField" if kind in FIELDS else kind
     if placement not in KINDS.get(parent.tag, ()):
         raise ValueError(tr("Элемент этого вида нельзя разместить в выбранном контейнере"))
 
@@ -141,7 +226,8 @@ def template(root, spec, available, source_names=()):
         return f'name="{key}" id="{highest}"'
 
     def unique(kind, name, field, key):
-        stem = validate_name(name or field.get("controlName") or key.split(".")[-1] or NAMES[kind])
+        stem = validate_name(name or field.get("controlName") or key.split(".")[-1]
+                             or ("Поле" if kind in FIELDS else NAMES[kind]))
         number = 0 if name or key else 1
         while True:
             suffix = str(number) if number else ""

@@ -63,7 +63,9 @@ def exercise(base, exe):
     values = {
         "Form": {"Width": "80"},
         "UsualGroup": {"ShowTitle": "false", "Group": "Vertical"},
-        "InputField": {"Width": "21", "Visible": "false", "MultiLine": "true", "Title": "Тест & <1>"},
+        "InputField": {"Width": "21", "Visible": "false", "MultiLine": "true", "Title": "Тест & <1>",
+                       "TextColor": "web:Red", "BackColor": "#123456", "BorderColor": "style:FormTextColor",
+                       "Shortcut": "Ctrl+Shift+Q"},
         "Button": {"HorizontalStretch": "true", "DefaultButton": "true"},
     }
 
@@ -78,7 +80,8 @@ def exercise(base, exe):
         save(dump, {"path": rel, "revision": revision(data), "changes": changes, "orders": {a: b, b: a}})
 
     assert patch_xml(raw, {}) == raw
-    for key, val in (("Width", "-5"), ("Visible", "auto"), ("MultiLine", "Auto")):
+    for key, val in (("Width", "-5"), ("Visible", "auto"), ("MultiLine", "Auto"),
+                     ("Shortcut", "Ctrl+Ctrl+Q"), ("BackColor", "#123"), ("TextColor", "web:Red<"), ("BorderColor", "style:")):
         try:
             patch_xml(raw, {before["InputField"][key]["id"]: val})
         except ValueError:

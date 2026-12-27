@@ -206,6 +206,12 @@ function paintForm(t, focus = false) {
         // В 8.5 группа без Representation выше группы с явным WeakSeparation.
         const implicitGroup = look !== "taxi" && x.kind === "UsualGroup" && p.key === "Representation";
         if ((layout.previewAttributes || implicitGroup) && p.implicit && !(p.id in t.changes)) continue;
+        if (formPropertyEditor(p) === "color" && p.id in t.changes) {
+          const color = valueOfProp(t, p);
+          if (color === "auto") delete x[p.key];
+          else x[p.key] = color;
+          continue;
+        }
         if (!["bool", "number", "choice"].includes(p.kind) &&
             !["InputHint","NonselectedPictureText","EditFormat","Format","ToolTip","FooterText"].includes(p.key)) continue;
         x[p.key] = valueOfProp(t, p);
@@ -534,8 +540,10 @@ function paintPalette(t) {
   $("foldMethods").hidden = true;
   $("foldMethods").onclick = null;
   const node = t.formMember || t.byId.get(t.ref);
-  subject.textContent =
-    (t.mode === "form" && node.kind === "Column" ? tr("Колонка") : node.kind === "UsualGroup" ? tr("Группа", {}, "form") : tr(kindNames[node.kind]) || node.kind) + " · " + (node.parent ? node.name : t.n.label);
+  const description = t.mode === "form" && formPropertyGroups.description(node);
+  const family = description || (t.mode === "form" && node.kind === "Column" ? tr("Колонка") :
+    node.kind === "UsualGroup" ? tr("Группа", {}, "form") : tr(kindNames[node.kind]) || node.kind);
+  subject.textContent = family + " · " + (node.parent ? node.name : t.n.label);
   subject.title = subject.textContent;
   area.onclick = null;
   const scroll = area.dataset.at === t.path + "#" + node.id ? area.scrollTop : 0;
@@ -617,12 +625,15 @@ function propertyRow(t, node, p, central) {
             ? tr(" · Да / нет")
             : p.kind === "number"
               ? tr(" · Целое число")
-              : ["choice", "picture"].includes(p.kind) ? tr(" · Выбор из списка") : tr(" · Текст"));
+          : ["choice", "picture", "dataPath"].includes(p.kind) ? tr(" · Выбор из списка") : tr(" · Текст"));
   };
   row.onfocusin = describe;
   row.onpointerenter = describe;
   const qualifier = p.group === tr.mark("Тип данных");
-  if (p.kind === "schedule") {
+  const editor = t.mode === "form" ? formPropertyEditor(p) : p.kind;
+  if (["elementKind", "dataPath"].includes(editor)) {
+    row.append(formPropertyGroups.controlSelect(t, node, p, label, bindingAction(t, p)));
+  } else if (p.kind === "schedule") {
     scheduledJobs.scheduleField(t, row, label, central);
   } else if (subscription && p.key === "Source" && p.kind === "multiline") {
     row.append(subscriptions.sourceField(t, node, p, label, central));
@@ -673,14 +684,7 @@ function propertyRow(t, node, p, central) {
       p.display || (value === "true" ? tr("Да") : value === "false" ? tr("Нет") : value || "—");
     out.title = value;
     if (p.key.endsWith("Color") || (p.key === "Value" && ["StyleItem", "PaletteColor"].includes(node.kind))) {
-      const color = window.oneCColors.resolve(value, t.doc.layout?.styleColors);
-      if (color) {
-        const swatch = document.createElement("i");
-        swatch.className = "colorSwatch";
-        swatch.style.backgroundColor = color.hex;
-        swatch.title = color.label ? color.label + " · " + color.hex : color.hex;
-        out.prepend(swatch);
-      }
+      window.oneCColors.swatch(out, value, t.doc.layout?.styleColors);
     }
     if (link) {
       out.onclick = link;
@@ -779,7 +783,15 @@ function propertyRow(t, node, p, central) {
     };
     if (p.kind === "picture") {
       row.append(pictureEditor.reference(t, p, field));
-    } else if (p.key === "Format" || p.key === "EditFormat") {
+    } else if (editor === "color" || editor === "shortcut") {
+      const custom = editor === "color" ? oneCColors.editor : formPropertyGroups.shortcut;
+      row.append(custom(t, field, label, p.label, value => {
+        session = {};
+        field.value = value;
+        field.dispatchEvent(new Event("input"));
+        session = {};
+      }));
+    } else if (editor === "format" || (t.mode !== "form" && ["Format", "EditFormat"].includes(p.key))) {
       const box = document.createElement("div");
       box.className = "formatProperty";
       const button = document.createElement("button");

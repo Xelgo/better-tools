@@ -16,10 +16,11 @@ window.chooseFormElementKind = (() => {
     Popup: [tr("Группа - Подменю"), tr("Открывает вложенный список команд.")],
   };
 
-  return (allowed, create, byPath, selected, tables, commands) => {
+  return (allowed, create, byPath, selected, tables, commands, fieldKinds) => {
     projects.modal(
       tr("Тип элемента"),
       `<select id="formElementKinds" aria-label="${esc(tr("Тип элемента"))}" size="10" required></select>` +
+      `<label id="formFieldOptions" class="wsField" hidden><span>${esc(tr("Вид элемента"))}</span><select id="formFieldKind"></select></label>` +
       '<div id="formAdditionOptions" hidden>' +
         `<label class="wsField"><span>${esc(tr("Вид дополнения"))}</span><select id="formAdditionType">` +
           `<option value="SearchStringRepresentation">${esc(tr("Строка поиска"))}</option>` +
@@ -36,12 +37,14 @@ window.chooseFormElementKind = (() => {
       '</div><p id="formKindInfo" role="status" hidden></p>',
       tr("ОК"), () => {
         const kind = list.value;
+        if (kind === "InputField" && fieldKinds) return create({kind: $("formFieldKind").value});
         if (kind === "Button") return create({kind, command: $("formButtonCommand").value.trim()});
         if (kind !== "FormItemAddition") return create({kind});
         return create({kind, source: $("formAdditionSource").value, additionType: $("formAdditionType").value});
       },
     );
     const list = $("formElementKinds");
+    for (const [key, label] of Object.entries(fieldKinds || {})) $("formFieldKind").add(new Option(label, key));
     for (const name of tables) $("formAdditionSource").add(new Option(name, name));
     $("formButtonCommands").append(...commands.map(name => new Option(name, name)));
     const taken = new Set(commands.map(name => name.toLowerCase()));
@@ -56,6 +59,7 @@ window.chooseFormElementKind = (() => {
     list.value = allowed.includes(selected) ? selected : allowed[0];
     list.onchange = () => {
       $("wsError").textContent = "";
+      $("formFieldOptions").hidden = list.value !== "InputField" || !fieldKinds;
       $("formAdditionOptions").hidden = list.value !== "FormItemAddition";
       $("formButtonOptions").hidden = list.value !== "Button";
       info.textContent = types[list.value][1];

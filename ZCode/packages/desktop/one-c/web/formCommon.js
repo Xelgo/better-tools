@@ -1,4 +1,43 @@
 // Shared by the desktop and stdio. References are valid only at the supplied form revision.
+globalThis.formPropertyEditor = (prop) => {
+  if (prop.kind === "choice" && prop.key === "ElementKind") return "elementKind";
+  if (prop.kind === "text" && prop.key.endsWith("Color")) return "color";
+  if (prop.kind === "text" && prop.key === "Shortcut") return "shortcut";
+  if (["text", "multiline"].includes(prop.kind) && ["Format", "EditFormat"].includes(prop.key)) return "format";
+  return prop.kind;
+};
+
+globalThis.formFieldPaths = (paths, byId, node) => {
+  let parent = byId.get(node.parent);
+  while (parent?.kind === "ColumnGroup") parent = byId.get(parent.parent);
+  const column = parent?.kind === "Table";
+  const table = column ? parent.props.find(p => p.key === "DataPath")?.value : "";
+  if (column && !table) return [];
+  return Object.entries(paths).filter(([, entry]) =>
+    (entry.table || "") === table && Object.hasOwn(entry.kinds || {}, node.kind));
+};
+
+globalThis.formControlProperties = (() => {
+  const tr = globalThis.tr?.mark ? globalThis.tr : {mark: text => text};
+  const sections = [tr.mark("Основные"), tr.mark("Использование"), tr.mark("Оформление"), tr.mark("Расположение")];
+  const basic = "Name Title ElementKind Type DataPath CommandName TitleLocation Visible UserVisible Enabled ReadOnly SkipOnInput DefaultItem DefaultButton DisplayImportance OnMainServerUnavalableBehavior RadioButtonType CheckBoxType Hyperlink Representation Group".split(" ");
+  return function controlProperties(props) {
+    const main = [], usage = [], style = [], placement = [], internal = [];
+    for (const prop of props) {
+      const {key} = prop;
+      if (basic.includes(key)) main.push(prop);
+      else if (prop.group === tr.mark("Служебные")) internal.push(prop);
+      else if (/(Color|Font|Border|Picture|PictureSize|PictureShape|Shape|Mark|Format)$/.test(key)) style.push(prop);
+      else if (/(Align|Width|Height|Stretch|Spacing|Location|ColumnsCount)$/.test(key) ||
+        ["FixingInTable", "AutoMaxRowsCount", "MaxRowsCount", "HeightInTableRows"].includes(key)) placement.push(prop);
+      else usage.push(prop);
+    }
+    main.sort((a, b) => basic.indexOf(a.key) - basic.indexOf(b.key));
+    return [main, usage, style, placement].flatMap((list, i) =>
+      list.map(prop => ({...prop, group: sections[i]}))).concat(internal);
+  };
+})();
+
 globalThis.commonFormProperties = (nodes, changes = {}) => {
   if (!nodes.length || nodes.some((n) => !n?.orderGroup || n.support === 0)) return [];
   const value = (p) => changes[p.id] ?? p.value;
@@ -8,6 +47,7 @@ globalThis.commonFormProperties = (nodes, changes = {}) => {
   for (const first of nodes[0].props) {
     if (
       !["bool", "number", "text", "multiline", "choice", "picture"].includes(first.kind) ||
+      (first.key === "ElementKind" && nodes.length > 1) ||
       ["Name", "DataPath", "CommandName", "Action", "ID", "UUID", "Handler", "Event"].includes(
         first.key,
       )

@@ -12,12 +12,14 @@ import extension_forms
 import form_appearance
 import form_clipboard
 import form_controls
+import form_events
 import form_rename
 import managed_forms
 from data_types import attribute_source, description, form_object, read_types
 from extension_fields import standards
 from metadata import existing_name, localized, object_path, xml
 from properties import _spans, inspect_xml, patch_xml
+from xml_schema import form_fields
 
 
 def paths(dump, rel, raw, draft=None):
@@ -129,6 +131,10 @@ def data_paths(root, owner, dump=None, *, only=None):
                                     listField=label, alias=prefix + "." + label, controlName=(prefix + label.replace("-", ""))[:80])
         for col in columns:
             add(prefix + "." + col.get("name", ""), col, table=prefix)
+    for info in result.values():
+        kinds = info["kinds"] = form_controls.kinds_for(info)
+        if kinds and info["kind"] not in kinds:
+            info["kind"] = next(iter(kinds))
     return result
 
 
@@ -491,17 +497,21 @@ def attribute_step(raw, spec, cfg, editing, support, mode, available=None):
         field = next((p for p in node["props"] if p["key"] == "Type" and p.get("types") is not None), None)
         if not field:
             raise ValueError(tr("Тип реквизита формы недоступен для изменения"))
-        # 已绑定的复选框和新建复选框必须使用相同的布尔类型约束。
+        # 已绑定的控件和新建控件使用同一套类型约束。
         types = xml(datatype.encode())
         if any(p["key"] == "MainAttribute" and p["value"] == "true" for p in node["props"]):
             if not form_object(read_types(types, form=True)):
                 raise ValueError(tr("Выберите один тип объекта для основного реквизита"))
-        if len(types) != 1 or types.findtext("Type") != "xs:boolean":
-            path = table + "." + name if table else name
-            for node in nodes:
-                if node["kind"] == "CheckBoxField" and any(
-                        p["key"] == "DataPath" and p["value"].casefold() == path.casefold() for p in node["props"]):
+        path = table + "." + name if table else name
+        values = [t.text or "" for t in types if t.tag in ("Type", "TypeSet", "TypeId")]
+        allowed = form_controls.kinds_for(dict(kind="InputField", table=table, types=values))
+        for node in nodes:
+            kind = node["kind"]
+            if kind in form_controls.FIELDS and kind not in allowed and any(
+                    p["key"] == "DataPath" and p["value"].casefold() == path.casefold() for p in node["props"]):
+                if kind == "CheckBoxField":
                     raise ValueError(tr("Поле флажка «{value}» требует тип Булево", {'value': format(node['name'])}))
+                raise ValueError(tr("Поле «{name}» не поддерживает выбранный тип", {"name": node["name"]}))
         ref = field["id"]
         start, end = _spans(raw, {ref}, whole=True)[ref]
         return raw[:start] + creation.formatted(datatype, ref.count(".")).encode() + raw[end:], name
@@ -544,6 +554,84 @@ def place(raw, spec, available, source_names=()):
     return raw, name
 
 
+def check_conversion(root, item, kind):
+    """Never carry an incompatible property or handler into the new control."""
+    version = root.get("version", "2.20")
+    old, new = (form_fields(version, tag) for tag in (item.tag, kind))
+    if not old or not new:
+        raise ValueError(tr("Неизвестный формат элемента формы"))
+    unsupported = [p.tag for p in item if p.tag not in ("ContextMenu", "ExtendedTooltip", "Events")
+                   and (p.tag not in old or p.tag not in new or old[p.tag].kind != new[p.tag].kind)]
+    if item.find("Events") is not None:
+        owner = form_events.owner_kind(root)
+        signatures = [{row["event"]: (row["context"], row["args"])
+                       for row in form_events.definitions(root, tag, owner)} for tag in (item.tag, kind)]
+        for event in item.findall("Events/*"):
+            key = event.get("name", "")
+            if event.tag != "Event" or key not in signatures[0] or signatures[0][key] != signatures[1].get(key):
+                unsupported.append(key or event.tag)
+    if unsupported:
+        raise ValueError(tr("Новый вид не поддерживает свойства или события: {names}",
+                            {"names": ", ".join(unsupported)}))
+
+
+def change_control(raw, spec, key, available, support, mode):
+    if not isinstance(spec, dict) or spec.keys() != {"name", key} or not isinstance(spec[key], str) or not spec[key]:
+        raise ValueError(tr("Укажите элемент формы и новое значение"))
+    name = existing_name(spec["name"])
+    root = xml(raw)
+    working = form_controls.controls(root)
+    item = form_controls.find(working, name)
+    field = item.tag in form_controls.FIELDS
+    if not field and (key == "dataPath" or item.tag not in form_controls.DECORATIONS):
+        raise ValueError(tr("Выберите поле или декорацию формы"))
+    if item in extension_forms.borrowed_items(root):
+        raise ValueError(tr("Заимствованный элемент принадлежит основной форме"))
+    refs = {root: "0"}
+    parents = {}
+    for parent in root.iter():
+        for i, child in enumerate(parent):
+            refs[child] = f"{refs[parent]}.{i}"
+            parents[child] = parent
+    ref = refs[item]
+    if not mode or parents[item].tag != "ChildItems" or len(item.findall("DataPath")) > 1:
+        raise ValueError(tr("Элемент формы недоступен для изменения"))
+    if support.rules:
+        nodes = inspect_xml(raw)["nodes"]
+        support.annotate(nodes, mode)
+        if any(not n["support"] and (n["id"] == ref or n["id"].startswith(ref + ".")) for n in nodes):
+            raise ValueError(tr("Изменение запрещено правилами поддержки"))
+    kind = spec.get("kind", item.tag)
+    path = data_path(spec.get("dataPath", item.findtext("DataPath", "")).strip(), available)
+    if kind not in (form_controls.FIELDS if field else form_controls.DECORATIONS) or key == "dataPath" and not path:
+        raise ValueError(tr("Вид элемента не подходит к типу данных"))
+    form_controls.check_placement(working, parents[parents[item]], available, path, kind,
+                                  borrowed=root.find("BaseForm") is not None)
+    if key == "dataPath":
+        binding = item.find("DataPath")
+        if binding is None:
+            text = f"<DataPath>{escape(path)}</DataPath>"
+            return creation.insert(raw, ref, text, 0 if len(item) else None, container=item.tag), name
+        if binding.attrib:
+            raise ValueError(tr("Сложное содержимое свойства доступно только для просмотра"))
+        address = refs[binding]
+        start, end, prefix, suffix = _spans(raw, {address})[address]
+        return raw[:start] + prefix + escape(path).encode() + suffix + raw[end:], name
+    if kind == item.tag:
+        return raw, name
+    check_conversion(root, item, kind)
+    # 仅替换首尾的标签名，保留原始命名空间前缀、属性、注释和内部节点。
+    start, end = _spans(raw, {ref}, whole=True)[ref]
+    fragment = raw[start:end]
+    opening = re.match(rb"<([^\s/>]+)", fragment)
+    qname = opening[1]
+    target = qname[:-len(item.tag)] + kind.encode()
+    if not fragment.endswith(b"/>"):
+        closing = fragment.rindex(b"</") + 2
+        fragment = fragment[:closing] + target + fragment[closing + len(qname):]
+    return raw[:start + 1] + target + fragment[opening.end():] + raw[end:], name
+
+
 def project(dump, rel, raw, structure, draft, support, mode, renames=None, pictures=None):
     if pictures is None:
         pictures = {}
@@ -577,7 +665,8 @@ def project(dump, rel, raw, structure, draft, support, mode, renames=None, pictu
                                              any(p["id"] in changes for p in n["props"])):
                         raise ValueError(tr("Изменение запрещено правилами поддержки"))
             raw = patch_xml(raw, changes, orders, removed)
-        if len(step.keys() & {"move", "purpose", "attribute", "attributeType", "removeAttribute", "renameAttribute", "dynamicList", "appearance", "renameItem", "element"}) != 1:
+        if len(step.keys() & {"move", "purpose", "attribute", "attributeType", "removeAttribute", "renameAttribute",
+                              "dynamicList", "appearance", "renameItem", "element", "changeKind", "changeDataPath"}) != 1:
             raise ValueError(tr("За один шаг можно выполнить только одну операцию формы"))
         if b"<BaseForm" in raw:
             if "purpose" in step:
@@ -598,6 +687,10 @@ def project(dump, rel, raw, structure, draft, support, mode, renames=None, pictu
                 # The IDE does not know all fields of a type: with the same type they all stay.
                 if value_types(before, table, name) != value_types(raw, table, name):
                     raw = drop_lost_fields(raw, table, name, available)
+        elif "changeKind" in step:
+            raw, name = change_control(raw, step["changeKind"], "kind", available, support, mode)
+        elif "changeDataPath" in step:
+            raw, name = change_control(raw, step["changeDataPath"], "dataPath", available, support, mode)
         elif "appearance" in step:
             source = extension_forms.original(dump, rel) if b"<BaseForm" in raw else None
             spec = step["appearance"]
