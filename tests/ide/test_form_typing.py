@@ -105,7 +105,24 @@ class FormTyping(unittest.TestCase):
                 page.wait_for_function("active.mode === 'form' && trace().path === 'reuse'")
                 self.assertTrue(page.evaluate("""canvas.isConnected && treeRow.isConnected &&
                     before === port().scrollTop"""))
-                page.evaluate('change("Title", "Подпись внизу")')
+                page.evaluate("""() => {
+                    const fetch = window.apiFetch;
+                    window.apiFetch = (op, options) => {
+                        if (op !== "preview" || !JSON.parse(options.body).renderDraft) return fetch(op, options);
+                        window.apiFetch = fetch;
+                        window.pendingDraft = options.signal;
+                        return new Promise((resolve, reject) => pendingDraft.addEventListener("abort",
+                            () => reject(pendingDraft.reason), {once: true}));
+                    };
+                    change("Title", "Промежуточная подпись");
+                }""")
+                page.wait_for_function("!!window.pendingDraft")
+                page.evaluate("""() => {
+                    paintForm(active);
+                    if (pendingDraft.aborted) throw Error("Повторный запрос для того же состояния");
+                    change("Title", "Подпись внизу");
+                    if (!pendingDraft.aborted) throw Error("Загрузка устаревшего черновика не отменена");
+                }""")
                 expect(field).to_contain_text("Подпись внизу")
                 self.assertTrue(page.evaluate("!canvas.isConnected && before === port().scrollTop"))
             browser.close()

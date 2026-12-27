@@ -189,7 +189,10 @@ window.formCoreBridge = (() => {
     doc.body.insertAdjacentHTML("afterbegin", view.formIcons);
     frame.root = doc.getElementById("form-preview");
     frame.number = ++sequence;
-    view.addEventListener("pagehide", () => worker?.postMessage({ forget: frame.number }), { once: true });
+    view.addEventListener("pagehide", () => {
+      cancel(frame);
+      worker?.postMessage({ forget: frame.number });
+    }, { once: true });
     frame.api = view.FormPreview;
     const observer = new MutationObserver(() => mark(frame));
     observer.observe(frame.root, { childList: true, subtree: true });
@@ -366,10 +369,11 @@ window.formCoreBridge = (() => {
     if (edits && await resizeFields(frame, request, edits)) return;
     if (!current(frame, request)) return;
     const draft = t.removed.length || Object.keys(t.changes).length || Object.keys(t.orders).length;
+    if (draft) request.controller = new AbortController();
     const [, data] = await Promise.all([frame.ready, draft ? metadataTools.post("preview", {
       path: t.path, revision: t.revision, structure: t.structure, changes: t.changes,
       orders: t.orders, removed: t.removed, renderDraft: true, ownerDraft: formElementsDraft.ownerDraft(t),
-    }) : source]);
+    }, null, request.controller.signal) : source]);
     if (!current(frame, request)) return;
     const loaded = performance.now();
     const api = frame.api;
@@ -439,6 +443,12 @@ window.formCoreBridge = (() => {
   }
 
   const panelTimes = new WeakMap();
+  function cancel(frame) {
+    const pending = frame.request;
+    frame.request = null;
+    pending?.controller?.abort();
+  }
+
   function show(t, focus, look) {
     const pane = $("preview").firstElementChild;
     const frame = pane?.t === t ? pane : create(t);
@@ -448,7 +458,7 @@ window.formCoreBridge = (() => {
     panelTimes.delete(t);
     const request = { doc: t.doc, changes: { ...t.changes }, settings, key, look, focus, start: performance.now(), times };
     if (matches(frame.drawn, t.doc, settings, key)) {
-      frame.request = null;
+      cancel(frame);
       frame.highlightForm(t, focus);
       record(request, "reuse");
       return true;
@@ -457,6 +467,7 @@ window.formCoreBridge = (() => {
       frame.request.focus ||= focus;
       return true;
     }
+    cancel(frame);
     frame.request = request;
     render(frame, t, request).catch(error => {
       if (!current(frame, request)) return;
@@ -469,7 +480,7 @@ window.formCoreBridge = (() => {
   }
   function invalidate(t) {
     const frame = $("preview").firstElementChild;
-    if (frame?.t === t) frame.request = null;
+    if (frame?.t === t) cancel(frame);
   }
   return { expand, show, invalidate, reusable, panels: (t, times) => panelTimes.set(t, times), traces: () => traces.slice() };
 })();
