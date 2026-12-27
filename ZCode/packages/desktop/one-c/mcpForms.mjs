@@ -509,7 +509,7 @@ function registerDynamicList(tool, fqn, formFile) {
   const settings = z.strictObject({
     table: z.string().describe("Полное имя основной таблицы, например Catalog.Товары. Пустая строка для запроса без таблицы."),
     manual: z.boolean(), read: z.boolean(), query: z.string(),
-    keyType: z.enum(["", "RowNumber", "FieldValue", "RowKey"]), keys: z.array(field),
+    keyType: z.enum(["Auto", "RowNumber", "FieldValue", "RowKey"]), keys: z.array(field),
     autoFill: z.boolean(), autoSave: z.boolean(), getInvisible: z.boolean(),
   }).partial();
   tool("form_dynamic_list",
@@ -534,7 +534,8 @@ function registerDynamicList(tool, fqn, formFile) {
       if (!write) {
         const tables = doc.nodes.filter(n => n.kind === "Table" && n.props.some(p => p.key === "DataPath" && p.value === name))
           .map(n => ({ name: n.name, ref: n.id }));
-        return { name, revision: doc.revision, settings: source.settings, sections: source.sections, tables };
+        const settings = { ...source.settings, keyType: source.settings.keyType || "Auto" };
+        return { name, revision: doc.revision, settings, sections: source.sections, tables };
       }
       checkFormSource(doc, { attribute: name });
       if (create && !settings) throw Error("Укажите основную таблицу или произвольный запрос в settings");
@@ -542,6 +543,7 @@ function registerDynamicList(tool, fqn, formFile) {
       if (settings) {
         const next = { ...(source?.settings ?? { manual: false, read: true, query: "", table: "", keyType: "", keys: [] }),
           ...settings };
+        if (next.keyType === "Auto") next.keyType = "";
         if (!next.manual && settings.query) throw Error("Для текста запроса укажите manual=true");
         if (next.table && !settings.keyType && !settings.keys) Object.assign(next, { keyType: "", keys: [] });
         if (next.keyType === "RowNumber" && !settings.keys) next.keys = [];
