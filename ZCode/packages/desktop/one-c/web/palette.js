@@ -482,6 +482,10 @@ function paintPalette(t) {
       : tr("Основная конфигурация · Только чтение");
   const groups = new Map();
   const props = t.multi ? formSelection.props(t,subject,help) : t.mode==="form" ? formPropertyGroups.properties(t,node) : node.props.slice();
+  const hiddenBackColor = t.mode === "form" && [...(t.multi || [node.id])].some(id => {
+    const control = t.byId.get(id);
+    return control?.kind === "RadioButtonField" && formProp(t, control, "RadioButtonType") !== "Tumbler";
+  });
   if (!compare?.only && !t.multi && !t.formMember && node.extensionOrigin !== "source" && t.mode === "form" && t.doc.bindingInfo && ["Button", "Command"].includes(node.kind)) {
     const action = document.createElement("button");
     action.textContent = tr("Привязать команду…");
@@ -490,6 +494,7 @@ function paintPalette(t) {
   }
   if (t.mode === "object" && !node.parent) addModuleProperties(t, props);
   for (const p of arranged(props)) {
+    if (hiddenBackColor && p.key === "BackColor") continue;
     if (compare?.only && !compare.changed(p)) continue;
     const value = valueOfProp(t, p);
     if (!match(p.label + " " + p.key + " " + value + " " + (p.choices?.[value] || p.display || ""))) continue;
@@ -550,13 +555,15 @@ function propertyRow(t, node, p, central) {
             ? tr(" · Да / нет")
             : p.kind === "number"
               ? tr(" · Целое число")
-          : ["choice", "picture", "dataPath", "userVisible", "choiceList"].includes(p.kind) ? tr(" · Выбор из списка") : tr(" · Текст"));
+          : ["choice", "picture", "dataPath", "userVisible", "choiceList", "commandSet"].includes(p.kind) ? tr(" · Выбор из списка") : tr(" · Текст"));
   };
   row.onfocusin = describe;
   row.onpointerenter = describe;
   const qualifier = p.group === tr.mark("Тип данных");
   const editor = t.mode === "form" ? formPropertyEditor(p) : p.kind;
-  if (editor === "userVisible") {
+  if (editor === "commandSet") {
+    row.append(formPropertyGroups.commandSet(t, node, p, label));
+  } else if (editor === "userVisible") {
     row.append(formPropertyGroups.visibility(t, node, p, label));
   } else if (["elementKind", "dataPath"].includes(editor)) {
     row.append(formPropertyGroups.controlSelect(t, node, p, label, bindingAction(t, p)));
@@ -652,6 +659,11 @@ function propertyRow(t, node, p, central) {
       if (p.xdtoType && t.doc.webService) serviceTypeList(t, row, field);
     }
     if (p.ids) formSelection.initField(t,p,field,row);
+    function refreshDependentProperties() {
+      if (p.key !== "RadioButtonType") return;
+      paintPalette(t);
+      $(field.id)?.focus({ preventScroll: true });
+    }
     let session = {};
     const reset = hasDefault && !field.disabled
       ? window.formResetButton(row, label, defaultText, !p.mixed && value === p.default, () => {
@@ -675,7 +687,9 @@ function propertyRow(t, node, p, central) {
       if (p.xdtoType) field.title = after;
       if (p.ids) {
         if (reset) reset.hidden = after === p.default;
-        return formSelection.apply(t,p,field,row,session,after);
+        formSelection.apply(t,p,field,row,session,after);
+        refreshDependentProperties();
+        return;
       }
       const last = t.history.at(-1);
       if (!bool && !["choice", "picture"].includes(p.kind) && last?.session === session && !t.redo.length) {
@@ -684,6 +698,7 @@ function propertyRow(t, node, p, central) {
       } else t.history.push({ ref: node.id, page: t.objectPage, session, id: p.id, before, after });
       t.redo = [];
       applyValue(t, p, after);
+      refreshDependentProperties();
       if (reset) reset.hidden = after === p.default;
       mark(t);
       row.classList.toggle("modified", p.id in t.changes);

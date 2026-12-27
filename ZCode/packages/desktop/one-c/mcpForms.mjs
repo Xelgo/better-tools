@@ -12,9 +12,11 @@ const choiceList = z.array(z.strictObject({
   title: z.string(),
 }));
 const visibility = z.strictObject({ common: z.boolean(), roles: z.record(z.string(), z.boolean()) });
+const commandSet = z.array(z.string().min(1)).describe("Исключённые команды из choices без повторов. [] возвращает все команды.");
 const structuredProperties = z.array(z.union([
   z.strictObject({ name: z.literal("ChoiceList"), value: choiceList }),
   z.strictObject({ name: z.literal("UserVisible"), value: visibility }),
+  z.strictObject({ name: z.literal("CommandSet"), value: commandSet }),
 ])).length(1);
 
 // Keep the reader's distinction between a borrowed member and a read-only member of the original.
@@ -59,7 +61,7 @@ function elementInfo(node, doc) {
 function propertyValue(p) {
   if (p.mixed) return null;
   if (p.kind === "choiceList") return p.choiceItems;
-  if (p.kind === "userVisible") return JSON.parse(p.value);
+  if (p.kind === "userVisible" || p.kind === "commandSet") return JSON.parse(p.value);
   return p.value;
 }
 
@@ -101,13 +103,18 @@ function attributeType(type, dataType) {
 }
 
 function structuralChange(selected, common, changes) {
-  const change = changes.find(({ name }) => ["ElementKind", "DataPath", "ChoiceList", "UserVisible"].includes(name));
+  const change = changes.find(({ name }) => ["ElementKind", "DataPath", "ChoiceList", "UserVisible", "CommandSet"].includes(name));
   if (!change) return;
   if (selected.length !== 1 || changes.length !== 1)
     throw Error("Свойство " + change.name + " меняется отдельно для одного элемента формы");
   const { name, value } = change;
   const prop = common.find((p) => p.key === name);
   const element = selected[0].name;
+  if (prop?.kind === "commandSet" && commandSet.safeParse(value).success) {
+    if (new Set(value).size !== value.length || value.some(id => !prop.choices.includes(id)))
+      throw Error("Укажите исключённые команды из CommandSet.choices без повторов");
+    return { changeCommandSet: { name: element, excluded: value } };
+  }
   if (prop?.kind === "choiceList" && choiceList.safeParse(value).success)
     return { changeChoices: { name: element, items: value } };
   if (prop?.kind === "userVisible" && visibility.safeParse(value).success)
@@ -265,7 +272,7 @@ export function registerFormTools(register, { fqn, properties, fieldNames, resol
   );
   tool(
     "form_element_properties",
-    "Передайте refs и revision из снимка формы. Для одного элемента доступны тип, вид, свойства и события, для нескольких — общие свойства. Без changes только читает. Для записи передайте пары name/value для свойств с readOnly=false. По одному для одного элемента меняйте ElementKind (ключ choices), DataPath (путь), ChoiceList (массив {type, value, title}, тип из valueTypes), UserVisible ({common, roles} с именами из visibilityRoles). Затем обновите снимок. Элементы с origin=source доступны только для чтения.",
+    "Передайте refs и revision из снимка формы. Для одного элемента доступны тип, вид, свойства и события, для нескольких — общие свойства. Без changes только читает. Для записи передайте пары name/value для свойств с readOnly=false. По одному для одного элемента меняйте ElementKind (ключ choices), DataPath (путь), ChoiceList (массив {type, value, title}, тип из valueTypes), UserVisible ({common, roles} с именами из visibilityRoles), CommandSet (массив исключённых команд из choices). Затем обновите снимок. Элементы с origin=source доступны только для чтения.",
     {
       formPath: fqn,
       refs: z.array(z.string()).min(1).max(1000),
@@ -285,7 +292,7 @@ export function registerFormTools(register, { fqn, properties, fieldNames, resol
       const common = source ? sourceProperties(selected) : globalThis.commonFormProperties(selected);
       const single = selected.length === 1 && selected[0];
       if (single && !source && single.support !== 0) {
-        common.push(...single.props.filter((p) => ["dataPath", "choiceList", "userVisible"].includes(p.kind) && !p.disabled));
+        common.push(...single.props.filter((p) => ["dataPath", "choiceList", "userVisible", "commandSet"].includes(p.kind) && !p.disabled));
       }
       if (!changes?.length) return palette(doc, selected, common, byId);
       const step = structuralChange(selected, common, changes);

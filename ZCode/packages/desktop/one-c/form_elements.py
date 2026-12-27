@@ -3,7 +3,6 @@
 from language import tr
 import json
 import re
-from datetime import datetime
 from hashlib import sha256
 from xml.sax.saxutils import escape
 
@@ -21,7 +20,7 @@ import managed_forms
 from data_types import attribute_source, description, form_object, read_types
 from extension_fields import standards
 from metadata import existing_name, localized, object_path, xml
-from properties import _spans, inspect_xml, literal_choices, patch_xml
+from properties import _spans, inspect_xml, literal_choices, patch_xml, valid_choice
 from xml_schema import form_fields
 
 
@@ -116,6 +115,12 @@ def data_paths(root, owner, dump=None, *, only=None):
         if obj_type is None or attr.findtext("MainAttribute") != "true":
             collection = bool(columns) or datatype.split(":")[-1] in ("ValueTable", "ValueTree", "DynamicList")
             add(prefix, attr, collection=collection)
+        if datatype.split(":")[-1] == "ValueListType":
+            for key, title, value in (("Check", "Пометка", "xs:boolean"), ("Value", "Значение", None),
+                                      ("Presentation", "Представление", "xs:string"), ("Picture", "Картинка", "v8ui:Picture")):
+                result[prefix + "." + key] = dict(kind="CheckBoxField" if key == "Check" else "InputField",
+                                                 table=prefix, member=False, enum=False, title=title,
+                                                 types=[value] if value else [], controlName=prefix[:60] + title)
         if datatype.split(":")[-1] == "DynamicList":
             table = attr.findtext("Settings/MainTable", "")
             kind, _, name = table.partition(".")
@@ -510,10 +515,8 @@ def attribute_step(raw, spec, cfg, editing, support, mode, available=None):
         allowed = form_controls.kinds_for(dict(kind="InputField", table=table, types=values))
         for node in nodes:
             kind = node["kind"]
-            if kind in form_controls.FIELDS and kind not in allowed and any(
+            if (kind in form_controls.FIELDS or kind == "Table") and kind not in allowed and any(
                     p["key"] == "DataPath" and p["value"].casefold() == path.casefold() for p in node["props"]):
-                if kind == "CheckBoxField":
-                    raise ValueError(tr("Поле флажка «{value}» требует тип Булево", {'value': format(node['name'])}))
                 raise ValueError(tr("Поле «{name}» не поддерживает выбранный тип", {"name": node["name"]}))
         ref = field["id"]
         start, end = _spans(raw, {ref}, whole=True)[ref]
@@ -650,13 +653,71 @@ def read_visibility(field, roles):
     return dict(common=field[0].text == "true", roles=overrides)
 
 
-def describe_visibility(dump, raw, doc):
+_PRINT = ("Print", "PrintImmediately", "PageSetup", "Preview")
+_FORMAT = ("CopyToClipboard", "PasteFromClipboard", "SelectAll", "Undo", "Redo",
+           "Bold", "Italic", "Underline", "TextColor", "BackColor", "Font", "SaveAs")
+_COMMANDS = {
+    "Table": ("Add", "Change", "Copy", "Delete", "MoveUp", "MoveDown", "Find", "OutputList"),
+    "PDFDocumentField": ("Print",),
+    "GraphicalSchemaField": _PRINT,
+    "SpreadSheetDocumentField": _FORMAT + _PRINT + ("Find", "FindNext", "FindPrevious", "Save"),
+    "FormattedDocumentField": _FORMAT + ("CutToClipboard", "Strikeout", "Print", "Preview"),
+}
+
+
+def command_options(kind, path, available):
+    if kind == "Table" and available.get(path, {}).get("types") != ["v8:ValueTable"]:
+        return ()
+    return _COMMANDS.get(kind, ())
+
+
+def read_commands(field, choices):
+    if field is None:
+        return []
+    if field.attrib or (field.text or "").strip():
+        return
+    result = []
+    for child in field:
+        if (child.tag != "ExcludedCommand" or len(child) or child.attrib or (child.tail or "").strip()
+                or child.text not in choices or child.text in result):
+            return
+        result.append(child.text)
+    return result
+
+
+def change_command_set(raw, spec, available, support, mode):
+    if not isinstance(spec, dict) or spec.keys() != {"name", "excluded"}:
+        raise ValueError(tr("Укажите элемент формы и новое значение"))
+    root, item, ref, _, _ = editable_control(raw, spec["name"], support, mode)
+    choices = command_options(item.tag, item.findtext("DataPath"), available)
+    excluded = spec["excluded"]
+    if not choices or read_commands(item.find("CommandSet"), choices) is None:
+        raise ValueError(tr("Сложное содержимое свойства доступно только для просмотра"))
+    if (not isinstance(excluded, list) or any(name not in choices for name in excluded)
+            or len(set(excluded)) != len(excluded)):
+        raise ValueError(tr("Проверьте состав команд элемента формы"))
+    commands = "".join(f"<ExcludedCommand>{name}</ExcludedCommand>" for name in excluded)
+    text = f"<CommandSet>{commands}</CommandSet>" if excluded else ""
+    return write_control_property(raw, root, item, ref, "CommandSet", text), spec["name"]
+
+
+def describe_control_settings(dump, raw, doc):
     doc["visibilityRoles"] = visibility_roles(dump)
     roles = set(doc["visibilityRoles"])
     explicit = {}
     for node in doc["nodes"]:
         if not node.get("orderGroup") or not node["support"] or node.get("extensionOrigin") in ("source", "borrowed"):
             continue
+        if node["kind"] in _COMMANDS:
+            commands = [p for p in node["props"] if p["key"] == "CommandSet"]
+            paths = [p["value"] for p in node["props"] if p["key"] == "DataPath"]
+            choices = command_options(node["kind"], paths[0] if paths else "", doc["formPaths"])
+            if choices and len(commands) == 1 and len(paths) <= 1:
+                prop = commands[0]
+                if prop.get("implicit"):
+                    prop.update(kind="commandSet", choices=list(choices), value="[]")
+                else:
+                    explicit[prop["id"]] = prop, choices
         fields = [p for p in node["props"] if p["key"] == "UserVisible"]
         if len(fields) != 1:
             continue
@@ -664,7 +725,7 @@ def describe_visibility(dump, raw, doc):
         if field.get("implicit"):
             field.update(kind="userVisible", value='{"common":true,"roles":{}}')
         else:
-            explicit[field["id"]] = field
+            explicit[field["id"]] = field, None
     if explicit:
         root = xml(raw)
         for ref, (start, end) in _spans(raw, explicit, whole=True).items():
@@ -673,9 +734,15 @@ def describe_visibility(dump, raw, doc):
             field = root
             for i in ref.split(".")[1:]:
                 field = field[int(i)]
-            value = read_visibility(field, roles)
-            if value:
-                explicit[ref].update(kind="userVisible", value=json.dumps(value, ensure_ascii=False))
+            prop, choices = explicit[ref]
+            if choices:
+                excluded = read_commands(field, choices)
+                if excluded is not None:
+                    prop.update(kind="commandSet", choices=list(choices), value=json.dumps(excluded))
+            else:
+                value = read_visibility(field, roles)
+                if value:
+                    prop.update(kind="userVisible", value=json.dumps(value, ensure_ascii=False))
 
 
 def change_visibility(dump, raw, spec, support, mode):
@@ -695,21 +762,6 @@ def change_visibility(dump, raw, spec, support, mode):
         text = ('<UserVisible xmlns:xr="http://v8.1c.ru/8.3/xcf/readable">'
                 f'<xr:Common>{str(common).lower()}</xr:Common>{values}</UserVisible>')
     return write_control_property(raw, root, item, ref, "UserVisible", text), spec["name"]
-
-
-def valid_choice(kind, value):
-    if kind == "xs:boolean":
-        return value in ("true", "false")
-    if kind == "xs:decimal":
-        return re.fullmatch(r"-?[0-9]+(?:\.[0-9]+)?", value) and sum(c.isdigit() for c in value) <= 38
-    if kind == "xs:dateTime":
-        if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}", value):
-            return False
-        try:
-            datetime.fromisoformat(value)
-        except ValueError:
-            return False
-    return True
 
 
 def change_choices(raw, spec, available, support, mode):
@@ -772,6 +824,10 @@ def change_control(raw, spec, key, available, support, mode):
         return raw[:start] + prefix + escape(path).encode() + suffix + raw[end:], name
     if kind == item.tag:
         return raw, name
+    if item.find("CommandSet") is not None:
+        choices = command_options(kind, path, available)
+        if not choices or read_commands(item.find("CommandSet"), choices) is None:
+            raise ValueError(tr("Проверьте состав команд элемента формы"))
     check_conversion(root, item, kind)
     # 仅替换首尾的标签名，保留原始命名空间前缀、属性、注释和内部节点。
     start, end = _spans(raw, {ref}, whole=True)[ref]
@@ -820,7 +876,7 @@ def project(dump, rel, raw, structure, draft, support, mode, renames=None, pictu
             raw = patch_xml(raw, changes, orders, removed)
         if len(step.keys() & {"move", "purpose", "attribute", "attributeType", "removeAttribute", "renameAttribute",
                               "dynamicList", "appearance", "renameItem", "element", "changeKind", "changeDataPath",
-                              "changeVisibility", "changeChoices"}) != 1:
+                              "changeVisibility", "changeChoices", "changeCommandSet"}) != 1:
             raise ValueError(tr("За один шаг можно выполнить только одну операцию формы"))
         if b"<BaseForm" in raw:
             if "purpose" in step:
@@ -847,6 +903,8 @@ def project(dump, rel, raw, structure, draft, support, mode, renames=None, pictu
             raw, name = change_control(raw, step["changeDataPath"], "dataPath", available, support, mode)
         elif "changeVisibility" in step:
             raw, name = change_visibility(dump, raw, step["changeVisibility"], support, mode)
+        elif "changeCommandSet" in step:
+            raw, name = change_command_set(raw, step["changeCommandSet"], available, support, mode)
         elif "changeChoices" in step:
             raw, name = change_choices(raw, step["changeChoices"], available, support, mode)
         elif "appearance" in step:

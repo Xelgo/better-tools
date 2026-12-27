@@ -8,8 +8,11 @@ from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ZCode/packages/desktop/one-c"))
 from app import Conflict, Dump, document, revision, save
+from form_controls import FIELDS, DECORATIONS
 from form_elements import project
+from form_events import CATALOG
 from metadata import xml
+from xml_schema import form_elements, form_fields
 
 
 def field(name, datatype):
@@ -70,6 +73,26 @@ class KindChanges(unittest.TestCase):
         with self.assertRaises(Conflict):
             self.apply(step)
 
+    def test_designer_primitive_kinds_in_order(self):
+        doc = self.form("", field("Count", "xs:decimal") + field("Day", "xs:dateTime"))
+        expected = {
+            "Text": ["RadioButtonField", "PictureField", "HTMLDocumentField", "TextDocumentField"],
+            "Count": ["CheckBoxField", "RadioButtonField", "PictureField", "ProgressBarField", "TrackBarField"],
+            "Day": ["CalendarField"],
+            "Flag": ["CheckBoxField", "PictureField"],
+        }
+        for path, extra in expected.items():
+            info = doc["formPaths"][path]
+            self.assertEqual(list(info["kinds"]), ["InputField", "LabelField", *extra])
+            self.assertEqual(info["kind"], "CheckBoxField" if path == "Flag" else "InputField")
+        for path in ("Day", "Flag"):
+            self.reject(dict(element=dict(kind="RadioButtonField", dataPath=path)))
+        bind = dict(element=dict(name="Sample", kind="CheckBoxField", dataPath="Count"))
+        self.reject(bind, dict(changeDataPath=dict(name="Sample", dataPath="Day")))
+        self.apply(bind, dict(changeKind=dict(name="Sample", kind="PictureField")),
+                   dict(changeDataPath=dict(name="Sample", dataPath="Flag")))
+        self.assertEqual(xml(self.file).findtext("ChildItems/PictureField/DataPath"), "Flag")
+
     def test_create_and_rebind(self):
         doc = self.form('<InputField name="Sample" id="8"/>')
         self.assertEqual(prop(doc, "Sample", "DataPath")["kind"], "dataPath")
@@ -123,6 +146,40 @@ class KindChanges(unittest.TestCase):
                    dict(element=dict(dataPath="Graph")))
         self.assertEqual(xml(self.file).findtext(".//InputField/DataPath"), "Rows.Text")
         self.assertEqual(xml(self.file).findtext(".//ChartField/DataPath"), "Graph")
+
+    def test_field_catalog_and_legacy_names(self):
+        aliases = {"LableField", "LableDecoration"}
+        for version in ("2.20", "2.21"):
+            tags = {t for t in form_elements(version) if t.endswith(("Field", "Decoration"))}
+            self.assertEqual(tags - aliases, (FIELDS | DECORATIONS).keys())
+            for tag in tags - aliases:
+                self.assertIn(tag, CATALOG)
+                self.assertIn("UserVisible", form_fields(version, tag))
+                if tag in FIELDS:
+                    self.assertIn("DataPath", form_fields(version, tag))
+        doc = self.form('<LableField name="Old" id="2"/><LableDecoration name="Other" id="3"/>')
+        for name in ("Old", "Other"):
+            self.assertEqual(prop(doc, name, "ElementKind")["kind"], "readonly")
+
+    def test_list_as_table_and_incompatible_type_change(self):
+        doc = self.form('<InputField name="Input" id="1"><DataPath>Items</DataPath></InputField>',
+                        field("Items", "v8:ValueListType"))
+        self.assertIn("Table", doc["formPaths"]["Items"]["kinds"])
+        self.assertNotIn("Table", prop(doc, "Input", "ElementKind")["choices"])
+        table = dict(element=dict(kind="Table", dataPath="Items"))
+        self.reject(table, dict(attributeType=dict(name="Items", type="string")))
+        self.apply(table)
+        columns = xml(self.file).findall("ChildItems/Table/ChildItems/*")
+        self.assertEqual([(n.tag, n.findtext("DataPath")) for n in columns],
+                         [("CheckBoxField", "Items.Check"), ("InputField", "Items.Value"),
+                          ("InputField", "Items.Presentation"), ("PictureField", "Items.Picture")])
+
+    def test_auto_columns_skip_incompatible_types(self):
+        doc = self.form("", '<Attribute name="Rows"><Type><Type>v8:ValueTable</Type></Type><Columns>'
+                        '<Column name="Graph"><Type><Type>chart:Chart</Type></Type></Column></Columns></Attribute>')
+        self.assertFalse(doc["formPaths"]["Rows.Graph"]["kinds"])
+        self.apply(dict(element=dict(dataPath="Rows")))
+        self.assertIsNone(xml(self.file).find("ChildItems/Table/ChildItems"))
 
     def test_role_exceptions_and_reset(self):
         cfg = self.dump.root / "Configuration.xml"

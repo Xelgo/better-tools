@@ -37,12 +37,13 @@ FIELDS = {
     "SpreadSheetDocumentField": tr.mark("Поле табличного документа"),
     "FormattedDocumentField": tr.mark("Поле форматированного документа"), "PDFDocumentField": tr.mark("Поле PDF документа"),
     "CalendarField": tr.mark("Поле календаря"), "PeriodField": tr.mark("Поле периода"),
-    "ProgressBarField": tr.mark("Поле индикатора"), "TrackBarField": tr.mark("Поле регулирования"),
+    "ProgressBarField": tr.mark("Поле индикатора"), "TrackBarField": tr.mark("Поле полосы регулирования"),
     "ChartField": tr.mark("Поле диаграммы"), "GanttChartField": tr.mark("Поле диаграммы Ганта"),
     "DendrogramField": tr.mark("Поле дендрограммы"), "GraphicalSchemaField": tr.mark("Поле графической схемы"),
     "GeographicalSchemaField": tr.mark("Поле географической схемы"), "PlannerField": tr.mark("Поле планировщика"),
 }
 DECORATIONS = {"LabelDecoration": tr.mark("Надпись"), "PictureDecoration": tr.mark("Картинка")}
+_LEGACY = {"LableField": "LabelField", "LableDecoration": "LabelDecoration"}
 ELEMENT_TYPES = {
     **dict.fromkeys(FIELDS, tr.mark("Поле")), **dict.fromkeys(DECORATIONS, tr.mark("Декорация")),
     **dict.fromkeys(("UsualGroup", "Pages", "Page", "CommandBar", "AutoCommandBar", "ButtonGroup",
@@ -59,6 +60,12 @@ _SPECIALIZED = {
     "StandardPeriod": "PeriodField",
 }
 _COLUMNS = {"InputField", "LabelField", "CheckBoxField", "PictureField", "ProgressBarField"}
+_PRIMITIVE_KINDS = {
+    "string": ("RadioButtonField", "PictureField", "HTMLDocumentField", "TextDocumentField"),
+    "decimal": ("CheckBoxField", "RadioButtonField", "PictureField", "ProgressBarField", "TrackBarField"),
+    "dateTime": ("CalendarField",),
+    "boolean": ("CheckBoxField", "PictureField"),
+}
 
 
 def kinds_for(info):
@@ -69,20 +76,18 @@ def kinds_for(info):
     value = types[0].split(":")[-1] if len(types) == 1 else {
         "Дата": "dateTime", "Строка": "string", "Число": "decimal", "Булево": "boolean",
     }.get(info.get("dataType"))
+    if value in ("ValueTable", "ValueTree", "DynamicList"):
+        return {} if info.get("table") else {"Table": tr("Таблица")}
     if value in _SPECIALIZED:
         kinds = [_SPECIALIZED[value]]
     else:
-        kinds = ["InputField", "LabelField"]
-        if value == "boolean" or info["kind"] == "CheckBoxField":
-            kinds.append("CheckBoxField")
-        kinds.append("RadioButtonField")
-        if value == "string":
-            kinds.extend(("PictureField", "HTMLDocumentField", "TextDocumentField"))
-        elif value == "decimal":
-            kinds.extend(("ProgressBarField", "TrackBarField"))
-        elif value == "dateTime":
-            kinds.append("CalendarField")
-    return {key: tr(FIELDS[key]) for key in kinds if not info.get("table") or key in _COLUMNS}
+        if not value and info["kind"] == "CheckBoxField":
+            value = "boolean"
+        kinds = ["InputField", "LabelField", *_PRIMITIVE_KINDS.get(value, ("RadioButtonField",))]
+    result = {key: tr(FIELDS[key]) for key in kinds if not info.get("table") or key in _COLUMNS}
+    if value == "ValueListType" and not info.get("table"):
+        result["Table"] = tr("Таблица")
+    return result
 
 
 def choice_types(path, available):
@@ -101,15 +106,18 @@ def describe(doc):
     doc["formColumnKinds"] = {key: label for key, label in doc["formFieldKinds"].items() if key in _COLUMNS}
     nodes = {n["id"]: n for n in doc["nodes"]}
     for node in nodes.values():
-        kind = node["kind"]
+        stored = node["kind"]
+        kind = _LEGACY.get(stored, stored)
         if kind not in ELEMENT_TYPES:
             continue
         family = ELEMENT_TYPES[kind]
         node["elementType"] = tr(family, meaning="form" if family == "Группа" else None)
         if kind not in FIELDS and kind not in DECORATIONS:
             continue
-        editable = node["support"] and node.get("extensionOrigin") not in ("source", "borrowed")
-        if kind in DECORATIONS:
+        editable = stored == kind and node["support"] and node.get("extensionOrigin") not in ("source", "borrowed")
+        if stored != kind:
+            choices = {stored: tr((FIELDS | DECORATIONS)[kind])}
+        elif kind in DECORATIONS:
             choices = {key: tr(label) for key, label in DECORATIONS.items()}
         else:
             paths = [p for p in node["props"] if p["key"] == "DataPath"]
@@ -118,7 +126,8 @@ def describe(doc):
             path = paths[0]["value"] if paths else ""
             column = nodes.get(node["parent"], {}).get("kind") in ("Table", "ColumnGroup")
             if path:
-                choices = doc["formPaths"].get(path, {}).get("kinds", {})
+                choices = {k: label for k, label in doc["formPaths"].get(path, {}).get("kinds", {}).items()
+                           if k in FIELDS}
             else:
                 choices = doc["formColumnKinds" if column else "formFieldKinds"]
             if kind not in choices:
@@ -132,7 +141,7 @@ def describe(doc):
                     if rows is not None and all(r["type"] in allowed for r in rows):
                         prop.update(kind="choiceList", choiceItems=rows, valueTypes=allowed)
         node["props"].insert(1, dict(id=node["id"] + ":ElementKind", key="ElementKind", label="Вид",
-                                    group="Основные", value=kind, display=choices[kind], choices=choices,
+                                    group="Основные", value=stored, display=choices[stored], choices=choices,
                                     kind="choice" if editable and len(choices) > 1 else "readonly"))
 
 
@@ -307,7 +316,7 @@ def template(root, spec, available, source_names=()):
                               auxiliary("FormItemAddition", control), f"</{child}>"])
             if key:
                 columns = [build(meta["kind"], col)[0] for col, meta in available.items()
-                           if meta["table"] == key and not meta.get("standard")]
+                           if meta["table"] == key and not meta.get("standard") and meta.get("kinds", True)]
                 if columns:
                     parts.extend(["<ChildItems>", *columns, "</ChildItems>"])
         parts.append(f"</{tag}>")

@@ -47,7 +47,12 @@ def exercise(root):
         expect(path).to_have_value(data["main"] + "." + data["attr"])
         kind.select_option("RadioButtonField")
         expect(page.locator("#subject")).to_contain_text("Поле переключателя")
-        expect(palette.locator('[data-key="RadioButtonType"] select')).to_be_visible()
+        radio_type = palette.locator('[data-key="RadioButtonType"] select')
+        expect(radio_type).to_have_value("Auto")
+        expect(color).to_have_count(0)
+        placeholders = [f"<Значение {i}>" for i in range(1, 4)]
+        options = page.locator("#preview .options")
+        expect(options.locator(".radio")).to_have_text(placeholders)
         expect(palette.locator('[data-key="PasswordMode"]')).to_have_count(0)
         page.evaluate("historyStep(false)")
         expect(kind).to_have_value("InputField")
@@ -61,11 +66,22 @@ def exercise(root):
         expect(page.locator("#wsDialog")).to_be_hidden()
         page.evaluate("historyStep(false)")
         expect(visibility).to_have_text(initial_visibility)
+        radio_type.select_option("Tumbler")
+        expect(page.locator("#preview .tumbler .radio")).to_have_text(placeholders)
+        palette.locator('[data-key="ChoiceList"] button').click()
+        expect(page.locator(".formChoiceRow")).to_have_count(0)
+        for value, title in [("first", "Первый"), ("Второй", "")]:
+            page.click("#addChoiceItem")
+            row = page.locator(".formChoiceRow").last
+            row.locator("input").first.fill(value)
+            row.locator("input").last.fill(title)
+        page.click("#wsApply")
+        expect(page.locator("#preview .tumbler .radio")).to_have_text(["Первый", "Второй"])
         color.locator(".formColorChoice").click()
-        options = page.locator("#formColorList option").evaluate_all("items => items.map(o => o.value)")
-        assert len(options) == len(set(options))
-        assert "style:FormBackColor" in options
-        assert "web:Red" in options
+        colors = page.locator("#formColorList option").evaluate_all("items => items.map(o => o.value)")
+        assert len(colors) == len(set(colors))
+        assert "style:FormBackColor" in colors
+        assert "web:Red" in colors
         page.select_option("#formColorList", "style:FormBackColor")
         page.click("#wsCancel")
         expect(color.locator(".colorSwatch")).to_have_count(0)
@@ -74,6 +90,13 @@ def exercise(root):
         page.click("#wsApply")
         expect(color).to_contain_text("web:Red")
         expect(color.locator(".colorSwatch")).to_have_css("background-color", "rgb(255, 0, 0)")
+        expect(options).to_have_css("background-color", "rgb(255, 0, 0)")
+        radio_type.select_option("RadioButtons")
+        expect(color).to_have_count(0)
+        expect(options.locator(".radio")).to_have_text(["Первый", "Второй"])
+        expect(options).not_to_have_css("background-color", "rgb(255, 0, 0)")
+        page.evaluate("historyStep(false)")
+        expect(options).to_have_css("background-color", "rgb(255, 0, 0)")
         color.locator(".resetProperty").click()
         expect(color.locator(".colorSwatch")).to_have_count(0)
         page.evaluate("historyStep(false)")
@@ -87,8 +110,9 @@ def exercise(root):
         shortcut.click()
         page.keyboard.press("a")
         expect(page.locator("#wsApply")).to_be_disabled()
-        page.keyboard.press("Control+Delete")
-        expect(page.locator("#formShortcut")).to_have_value("Ctrl+Del")
+        for key, stored in [("Delete", "Del"), ("Insert", "Ins"), ("Backspace", "BackSpace")]:
+            page.keyboard.press("Control+" + key)
+            expect(page.locator("#formShortcut")).to_have_value("Ctrl+" + stored)
         page.keyboard.press("Control+Shift+Q")
         page.click("#wsApply")
         expect(shortcut).to_contain_text("Ctrl+Shift+Q")
@@ -121,7 +145,30 @@ def exercise(root):
         page.select_option("#formFieldKind", "RadioButtonField")
         page.click("#wsApply")
         expect(kind).to_have_value("RadioButtonField")
+        select_element(field, modifiers=["ControlOrMeta"])
+        expect(color).to_have_count(0)
+        radio_type.select_option("Tumbler")
+        expect(color).to_have_count(1)
         page.evaluate("historyStep(false)")
+        expect(color).to_have_count(0)
+        page.evaluate("historyStep(false)")
+        page.click("#addFormElement")
+        page.select_option("#formElementKinds", "InputField")
+        page.select_option("#formFieldKind", "PDFDocumentField")
+        page.click("#wsApply")
+        expect(kind).to_have_value("PDFDocumentField")
+        commands = palette.locator('[data-key="CommandSet"] button')
+        commands.click()
+        printing = page.locator('#formCommandSet input[value="Print"]')
+        expect(printing).to_be_checked()
+        printing.uncheck()
+        page.click("#wsApply")
+        expect(commands).to_contain_text("0 / 1")
+        page.evaluate("historyStep(false)")
+        expect(commands).to_contain_text("1 / 1")
+        page.evaluate("historyStep(true)")
+        expect(commands).to_contain_text("0 / 1")
+        page.click('#outline [data-ref="0"]')
         page.click("#addFormElement")
         page.select_option("#formElementKinds", "LabelDecoration")
         page.click("#wsApply")
@@ -138,6 +185,7 @@ def exercise(root):
         doc = xml(source)
         assert doc.findtext(f"ChildItems/RadioButtonField[@name='{field}']/BackColor") == "web:Red"
         assert doc.findtext(f"ChildItems/RadioButtonField[@name='{field}']/Shortcut") == "Ctrl+Shift+Q"
+        assert doc.findtext("ChildItems/PDFDocumentField/CommandSet/ExcludedCommand") == "Print"
         attrs = doc.find(f"ChildItems/RadioButtonField[@name='{field}']/Font").attrib
         assert attrs["faceName"] == "Arial" and attrs["height"] == "13" and attrs["bold"] == "true"
         assert doc.find(f"ChildItems/PictureDecoration[@name='{decoration}']") is not None
@@ -147,6 +195,7 @@ def exercise(root):
         select_element(field)
         expect(kind).to_have_value("RadioButtonField")
         expect(color).to_contain_text("web:Red")
+        expect(page.locator("#preview .tumbler .radio")).to_have_text(["Первый", "Второй"])
         expect(font).to_contain_text("Arial")
         assert not errors, errors
         browser.close()

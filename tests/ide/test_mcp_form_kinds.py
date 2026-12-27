@@ -17,8 +17,11 @@ ADD = "add_form_element"
 class McpFormKinds(McpArea):
     def setUp(self):
         super().setUp()
+        self.fixture()
+
+    def fixture(self, controls="", extra=""):
         self.root = self.folder / name()
-        self.data = data = project(self.root)
+        self.data = data = project(self.root, controls, extra)
         self.form = f"Document.{data['doc']}.Form.{data['form']}"
         self.path = f"{data['main']}.{data['attr']}"
 
@@ -36,6 +39,13 @@ class McpFormKinds(McpArea):
         self.assertLessEqual(set(state["formFieldKinds"]), set(schema["properties"]["kind"]["enum"]))
         self.assertEqual(path["kind"], "InputField")
         self.assertIn("RadioButtonField", path["kinds"])
+        main = self.data["main"]
+        self.assertEqual(list(state["dataPaths"][main + ".Posted"]["kinds"]),
+                         ["InputField", "LabelField", "CheckBoxField", "PictureField"])
+        self.assertEqual(list(state["dataPaths"][main + ".Date"]["kinds"]),
+                         ["InputField", "LabelField", "CalendarField"])
+        self.assertEqual(list(state["dataPaths"][main + "." + self.data["table"] + ".LineNumber"]["kinds"]),
+                         ["InputField", "LabelField", "CheckBoxField", "PictureField", "ProgressBarField"])
         before = files(self.root)
         key = name()
         self.request(ADD, revision=state["revision"], name=key, kind="RadioButtonField", dataPath=self.path)
@@ -132,6 +142,46 @@ class McpFormKinds(McpArea):
         self.assertEqual((own["kind"], own["origin"]), ("PictureDecoration", "own"))
         self.assertEqual(files(self.root), base)
 
+    def test_command_set(self):
+        self.attach("configuration", self.root)
+        state = self.request(SNAPSHOT)
+        key = name()
+        saved = self.request(ADD, revision=state["revision"], kind="Attribute", type="PDFDocument", name=key)
+        self.request(ADD, revision=saved["revision"], dataPath=key)
+        state = self.request(SNAPSHOT)
+        field = next(n for n in state["children"] if n.get("data") == key)
+        args = dict(projectName=self.root.name, formPath=self.form, refs=[field["ref"]], revision=state["revision"])
+
+        def read():
+            result, = self.call((PROPS, args))
+            prop = next(p for p in result["properties"] if p["key"] == "CommandSet")
+            self.assertEqual((prop["editor"], prop["choices"], prop["readOnly"]), ("commandSet", ["Print"], False))
+            return prop["value"]
+
+        self.assertEqual(read(), [])
+        changes = [dict(name="CommandSet", value=["Print"])]
+        edit = dict(args, changes=changes)
+        other = state["children"][0]["ref"]
+        before = files(self.root)
+        invalid = [dict(edit, refs=[other]), dict(edit, refs=[other, field["ref"]]), dict(edit, revision="stale")]
+        invalid.extend(dict(args, changes=[dict(name="CommandSet", value=value)])
+                       for value in (["Print", "Print"], ["Save"], "Print"))
+        invalid.append(dict(edit, changes=[*changes, dict(name="Enabled", value=False)]))
+        malformed = dict(args, changes=[dict(name="CommandSet", value=[False])])
+        *errors, bad_type = self.call(*[(PROPS, item) for item in [*invalid, malformed]])
+        for result in errors:
+            self.assertIn("error", result)
+        self.assertIn("refused", bad_type)
+        self.assertEqual(files(self.root), before)
+        for excluded in (["Print"], []):
+            result, = self.call((PROPS, dict(args, changes=[dict(name="CommandSet", value=excluded)])))
+            self.assertEqual(result["updated"], 1)
+            args["revision"] = result["revision"]
+            self.assertEqual(read(), excluded)
+            form = xml(self.root / self.data["path"] / "Ext/Form.xml")
+            commands = form.findall("ChildItems/PDFDocumentField/CommandSet/ExcludedCommand")
+            self.assertEqual([c.text for c in commands], excluded)
+
     def test_choice_list(self):
         self.attach("configuration", self.root)
         state = self.request(SNAPSHOT)
@@ -167,6 +217,31 @@ class McpFormKinds(McpArea):
         self.assertEqual(edit(None)[0], choices[::-1])
         edit([])
         self.assertNotIn("ChoiceList", self.text(self.root, self.data["path"] + "/Ext/Form.xml"))
+
+    def test_complex_choices_are_read_only(self):
+        row = ('<xr:Item><xr:Presentation/><xr:CheckState>0</xr:CheckState>'
+               '<xr:Value xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" '
+               'xsi:type="FormChoiceListDesTimeValue"><Presentation/>'
+               '<Value xsi:type="xs:boolean">false</Value></xr:Value></xr:Item>')
+        translated = ('<Presentation><v8:item><v8:lang>en</v8:lang>'
+                      '<v8:content>Off</v8:content></v8:item></Presentation>')
+        cases = [row + "<!-- keep -->", row.replace(">0<", ">1<"), row.replace("false", "0"),
+                 row.replace("<Presentation/>", translated), row.replace("xs:boolean", "xr:DesignTimeRef")]
+        self.fixture("".join(f'<InputField name="{name()}" id="{i}"><ChoiceList>{item}</ChoiceList>'
+                             '</InputField>' for i, item in enumerate(cases, 1)))
+        self.attach("configuration", self.root)
+        state = self.request(SNAPSHOT)
+        calls = [(PROPS, dict(projectName=self.root.name, formPath=self.form, refs=[node["ref"]],
+                              revision=state["revision"])) for node in state["children"]]
+        before = files(self.root)
+        for case, result in zip(cases, self.call(*calls), strict=True):
+            with self.subTest(case=case):
+                prop = next(p for p in result["properties"] if p["key"] == "ChoiceList")
+                self.assertTrue(prop["readOnly"])
+        changes = [dict(name="ChoiceList", value=[])]
+        for result in self.call(*[(tool, dict(args, changes=changes)) for tool, args in calls]):
+            self.assertIn("error", result)
+        self.assertEqual(files(self.root), before)
 
     def test_palette_choices(self):
         file = self.root / self.data["path"] / "Ext/Form.xml"
@@ -213,8 +288,7 @@ class McpFormKinds(McpArea):
 
     def test_visibility_rules(self):
         role = name()
-        self.data = project(self.root, extra=f"<Role>{role}</Role>")
-        self.form = f"Document.{self.data['doc']}.Form.{self.data['form']}"
+        self.fixture(extra=f"<Role>{role}</Role>")
         self.attach("configuration", self.root)
         state = self.request(SNAPSHOT)
         args = dict(refs=[state["children"][0]["ref"]], revision=state["revision"])

@@ -35,6 +35,63 @@ window.formPropertyGroups = (() => {
     if (!view || view === family) return family;
     return view.startsWith(family + " ") ? view : family + " · " + view;
   }
+  function commandSet(t, node, p, label) {
+    const initial = new Set(JSON.parse(p.value));
+    const button = document.createElement("button");
+    button.id = label.htmlFor = "command-set-" + p.id;
+    button.disabled = !node.support || !t.support || p.disabled;
+    button.textContent = tr("Открыть") + " · " + (p.choices.length - initial.size) + " / " + p.choices.length;
+    button.onclick = () => {
+      if (active !== t || t.saving) return;
+      const names = {
+        Add: tr("Добавить"),
+        Change: tr("Изменить"),
+        Copy: tr("Скопировать"),
+        Delete: tr("Удалить"),
+        MoveUp: tr("Вверх"),
+        MoveDown: tr("Вниз"),
+        Find: tr("Найти"),
+        OutputList: tr("Вывести список"),
+        Print: tr("Печать"),
+        PrintImmediately: tr("Печать сразу"),
+        PageSetup: tr("Параметры страницы"),
+        Preview: tr("Предварительный просмотр"),
+        CopyToClipboard: tr("Копировать"),
+        PasteFromClipboard: tr("Вставить"),
+        SelectAll: tr("Выделить все"),
+        Undo: tr("Отменить"),
+        Redo: tr("Повторить"),
+        Bold: tr("Полужирный"),
+        Italic: tr("Курсив"),
+        Underline: tr("Подчёркнутый"),
+        TextColor: tr("Цвет текста"),
+        BackColor: tr("Цвет фона"),
+        Font: tr("Шрифт"),
+        SaveAs: tr("Сохранить как"),
+        FindNext: tr("Найти далее"),
+        FindPrevious: tr("Найти предыдущее"),
+        Save: tr("Сохранить"),
+        CutToClipboard: tr("Вырезать"),
+        Strikeout: tr("Зачёркнутый"),
+      };
+      const items = p.choices.map(key =>
+        `<label class="wsCheck"><input type="checkbox" value="${esc(key)}">${esc(names[key] || key)}</label>`).join("");
+      projects.modal(tr("Состав команд"),
+        `<button type="button" id="formCommandsAll">${esc(tr("Включить все"))}</button>` +
+        `<button type="button" id="formCommandsNone">${esc(tr("Выключить все"))}</button>` + `<div id="formCommandSet">${items}</div>`, tr("ОК"), () => {
+          if (!button.isConnected || active !== t || t.saving || t.ref !== node.id)
+            throw Error(tr("Форма изменилась. Повторите действие."));
+          const excluded = inputs.filter(input => !input.checked).map(input => input.value);
+          if (excluded.length === initial.size && excluded.every(key => initial.has(key))) return;
+          return formElementsDraft.changeCommandSet(t, { name: node.name, excluded });
+        });
+      const inputs = [...$("formCommandSet").querySelectorAll("input")];
+      for (const input of inputs) input.checked = !initial.has(input.value);
+      $("formCommandsAll").onclick = () => inputs.forEach(input => input.checked = true);
+      $("formCommandsNone").onclick = () => inputs.forEach(input => input.checked = false);
+    };
+    return button;
+  }
   function visibility(t, node, p, label) {
     const initial = JSON.parse(p.value);
     const count = Object.keys(initial.roles).length;
@@ -244,7 +301,8 @@ window.formPropertyGroups = (() => {
           e.code === "Space" ? "Space" : e.key.replace(/^Arrow/, "");
         if (!e.metaKey && (/^F([1-9]|1[0-2])$/.test(key) || (modifiers.length &&
             /^([A-Z0-9]|Space|Enter|Tab|Backspace|Insert|Delete|Home|End|Left|Right|Up|Down)$/.test(key)))) {
-          assign([...modifiers, key].join("+"));
+          const platformKey = { Backspace: "BackSpace", Insert: "Ins", Delete: "Del" }[key] || key;
+          assign([...modifiers, platformKey].join("+"));
         } else {
           $("wsApply").disabled = true;
           $("wsError").textContent = tr("Используйте F1–F12 или сочетание с Ctrl, Alt или Shift.");
@@ -522,5 +580,5 @@ window.formPropertyGroups = (() => {
     }
     return {changed, decorate, only: !!t.changedPropsOnly};
   }
-  return { events, eventLabel, parameters, properties, row, comparison, description, controlSelect, shortcut, visibility, font };
+  return { events, eventLabel, parameters, properties, row, comparison, description, controlSelect, shortcut, visibility, commandSet, font };
 })();

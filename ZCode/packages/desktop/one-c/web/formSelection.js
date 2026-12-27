@@ -108,6 +108,10 @@ function paintForm(t, focus = false) {
   function patch(x) {
     const node = t.byId.get(x.ref);
     if (node) {
+      if (node.kind === "RadioButtonField") {
+        const items = node.props.find(p => p.key === "ChoiceList")?.choiceItems;
+        if (items?.length) x.choices = items.map((item, i) => x.choices?.[i] || item.title || item.value);
+      }
       const title = node.props.find((p) => p.key === "Title");
       if (title && (title.value || title.id in t.changes)) x.title = valueOfProp(t, title);
       const command = x.CommandName?.startsWith("Form.Command.") && commands.get(x.cmd);

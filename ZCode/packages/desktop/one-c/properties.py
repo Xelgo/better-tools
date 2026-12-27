@@ -6,6 +6,7 @@ whole ElementTree: prefix bindings in the export also occur in text values.
 import json
 from language import current, dictionary, tr
 import re
+from datetime import datetime
 from itertools import permutations
 import xml.etree.ElementTree as ET
 from xml.parsers import expat
@@ -514,6 +515,22 @@ def _saved_fields(field):
     return "\n".join(x.text for x in field)
 
 
+def valid_choice(kind, value):
+    if kind == "xs:boolean":
+        return value in ("true", "false")
+    if kind == "xs:decimal":
+        return re.fullmatch(r"-?[0-9]+(?:\.[0-9]+)?", value) and sum(c.isdigit() for c in value) <= 38
+    if kind == "xs:dateTime":
+        if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}", value):
+            return False
+        try:
+            datetime.fromisoformat(value)
+        except ValueError:
+            return False
+        return True
+    return kind == "xs:string"
+
+
 def literal_choices(field):
     """Only simple typed Designer rows, with either no caption or a single Russian caption."""
     xsi = "{http://www.w3.org/2001/XMLSchema-instance}type"
@@ -537,7 +554,7 @@ def literal_choices(field):
             return None
         title, value = data
         kind = value.get(xsi)
-        if not leaf(value, {xsi: kind}) or kind not in ("xs:string", "xs:boolean", "xs:decimal", "xs:dateTime"):
+        if not leaf(value, {xsi: kind}) or not valid_choice(kind, value.text or ""):
             return None
         if not tree(title, []) and not (tree(title, ["item"]) and tree(title[0], ["lang", "content"])
                                         and leaf(title[0][0]) and title[0][0].text == "ru" and leaf(title[0][1])):
@@ -612,7 +629,7 @@ def _project(raw, changes=(), *, explicit=False):
         # ElementTree отбрасывает комментарии и инструкции. Проверяем исходную разметку.
         containers = {ids[x] for x in root.iter("Picture")}
         if form:
-            containers.update(ids[x] for x in root.iter() if x.tag.endswith("Font"))
+            containers.update(ids[x] for x in root.iter() if x.tag.endswith(("Font", "Color")) or x.tag == "Shortcut")
             containers.update(ids[x] for x in root.iterfind(".//Attribute/Save"))
             containers.update(ids[x] for x in root.iter("ChoiceList"))
         if containers:
@@ -811,6 +828,10 @@ def _project(raw, changes=(), *, explicit=False):
                     fields[-1]["items"] = [dict(name=x.text, target=_target(x.text)) for x in field]
                     editable[ids[field]] = (ids[field], "Field", selection.initial, key)
                     continue
+            if form and mapping and mapping.pattern and (
+                    ids[field] in marked or field.attrib or len(field) or len(prop_root.findall(key)) != 1):
+                add(field, key, field.text or "", mapping=mapping)
+                continue
             if form and mapping and mapping.font:
                 attrs = field.attrib
                 value = json.dumps(attrs, ensure_ascii=False, separators=(",", ":")) if attrs else ""
@@ -1337,24 +1358,18 @@ def _apply_values(raw, editable, changes, sparse):
         text = escape(value.replace("\r\n", "\n").replace("\r", "\n"))
         if b"\r\n" in raw:
             text = text.replace("\n", "\r\n")
-        if key in sparse and spec.font:
-            fragment = _font_xml(tag, value, spec.label)
+        if key in sparse and (spec.font or (spec.pattern and tag.endswith("Color") and ":" in value)):
+            if spec.font:
+                fragment = _font_xml(tag, value, spec.label)
+            else:
+                # A binding on a sibling does not apply to this element.
+                declaration = designer_xml.namespaces(value.split(":", 1)[0], "2.20")
+                fragment = f"<{tag}{declaration}>{text}</{tag}>".encode()
             if reset is None:
                 added.setdefault(path, (schema, element, {}))[2][tag] = fragment
             else:
                 collections[path] = fragment
             continue
-        if key in sparse and spec.pattern and tag.endswith("Color") and ":" in value:
-            # A QName in the scalar value also requires a binding on minimal form documents.
-            prefix = value.split(":", 1)[0]
-            declaration = designer_xml.namespaces(prefix, "2.20")
-            if declaration.strip().encode() not in raw:
-                fragment = f"<{tag}{declaration}>{text}</{tag}>".encode()
-                if reset is None:
-                    added.setdefault(path, (schema, element, {}))[2][tag] = fragment
-                else:
-                    collections[path] = fragment
-                continue
         if kind == "picture":
             if not value:
                 collections[path] = b"<Picture/>"

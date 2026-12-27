@@ -104,7 +104,8 @@ window.formChoiceListButton = (t, node, prop, label) => {
           throw Error(tr("Форма изменилась. Повторите действие."));
         const items = [...rows.children].map(row => {
           const [type, value, title] = row.children;
-          return { type: type.value, value: value.value, title: title.value };
+          const read = field => field.value === field.defaultValue ? field.originalText : field.value;
+          return { type: type.value, value: read(value), title: read(title) };
         });
         if (JSON.stringify(items) !== JSON.stringify(prop.choiceItems))
           return formElementsDraft.changeChoices(t, {name: node.name, items});
@@ -124,8 +125,10 @@ window.formChoiceListButton = (t, node, prop, label) => {
       type.value = entry?.type || prop.valueTypes[0];
       type.setAttribute("aria-label", headers[0]);
       function text(value, index) {
-        const box = document.createElement(value.includes("\n") ? "textarea" : "input");
+        const box = document.createElement(/[\r\n]/.test(value) ? "textarea" : "input");
+        box.originalText = value;
         box.value = value;
+        box.defaultValue = box.value;
         box.setAttribute("aria-label", headers[index]);
         return box;
       }

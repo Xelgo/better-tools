@@ -727,7 +727,6 @@ window.renderForm = function renderForm(root, n, state = {}, fields = [], look =
       paintCaption(el, x);
     } else if (kind === "RadioButtonField") {
       el = radioButtons(x, label);
-      paintColors(el, x);
     } else if (kind === "SearchStringAddition") {
       el = make("input search-placeholder", tr("Поиск"));
     } else if (kind === "ViewStatusAddition") {
