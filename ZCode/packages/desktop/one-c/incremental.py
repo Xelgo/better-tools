@@ -15,7 +15,7 @@ from xml.etree import ElementTree as ET
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from form_resources import picture_paths, safe_file, valid_form
-from incoming import EMPTY_MODULES, SINGLE_XML
+from incoming import EMPTY_MODULES, SINGLE_XML, picture_owner
 from merge_support import RULES, changed_outside, edited_delivery
 from metadata import xml
 from metadata_merge import changed_files, foreign
@@ -628,8 +628,8 @@ class VersionIndex:
         """A picture has no version of its own. Load the form even if only the picture changed."""
         dependencies = set()
         for path in added | changed | removed:
-            form, sep, _ = path.partition("/Ext/Form/Items/")
-            if not sep:
+            form = picture_owner(path)
+            if not form:
                 continue
             layout = form + "/Ext/Form.xml"
             if layout not in current or (form not in self.forms and layout not in added):

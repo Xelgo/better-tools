@@ -816,7 +816,7 @@ class Incremental(unittest.TestCase):
             self.assertEqual(self.index.plan(self.root, old, new).files, [])
             self.assertEqual(module_plan(old, new).files, [])
         self.assertEqual(self.prepare("auto", "ibcmd")[1], [])
-        with patch("infobase_sync.generation_id", return_value="a" * 40):
+        with patch.object(update, "inspect", return_value={"": self.index.version}):
             self.assertEqual(update.debug_status(self.folder, update.base, self.activity), "")
 
     def test_designer_uses_returned_resource_without_another_export(self):
@@ -854,8 +854,8 @@ class Incremental(unittest.TestCase):
         descriptor = self.root / "Catalogs/Тест/Forms/Выбор.xml"
         descriptor.parent.mkdir(parents=True)
         descriptor.write_bytes(b"<MetaDataObject><Form/></MetaDataObject>")
-        original = {xml: b"<Form/>", module: b"\xef\xbb\xbf"}
-        changed = {xml: b'<Form id="2"/>', module: b"// incoming"}
+        original = {xml: b"<Form/>", module: b"\xef\xbb\xbf", FORM_PICTURE: b"before"}
+        changed = {xml: b'<Form id="2"/>', module: b"// incoming", FORM_PICTURE: b"after"}
         agent = SimpleNamespace(autonomous=False, label="Designer")
 
         def delta(folder, base, output, name, baseline, callback):
@@ -868,7 +868,7 @@ class Incremental(unittest.TestCase):
         for direct in (True, False):
             workspace = self.root if direct else self.folder / "workspace"
             self.workspace.runtime = runtime(workspace)
-            for returned in ({xml}, {module}, {xml, module}):
+            for returned in ({xml}, {module}, {xml, module}, {xml, FORM_PICTURE}):
                 with self.subTest(direct=direct, returned=returned), workspace_scope(self.workspace):
                     for rel, data in original.items():
                         (self.root / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -884,9 +884,13 @@ class Incremental(unittest.TestCase):
                             closing(update.before(self.folder, update.base, self.activity)) as review:
                         request.assert_called_once()
                         self.assertTrue(review.folder.is_relative_to(self.workspace.runtime))
-                        self.assertEqual({r["file"] for r in review.rows}, returned)
-                        self.assertEqual(review.apply([r["id"] for r in review.rows]), len(returned))
-                        for rel in original:
+                        gone = {FORM_PICTURE} - returned if xml in returned else set()
+                        self.assertEqual({r["file"] for r in review.rows}, returned | gone)
+                        self.assertEqual(review.apply([r["id"] for r in review.rows]), len(returned | gone))
+                        for rel in gone:
+                            self.assertFalse((self.root / rel).exists())
+                            self.assertNotIn(rel, update.review_files["Демо"])
+                        for rel in original.keys() - gone:
                             expected = changed[rel] if rel in returned else original[rel]
                             self.assertEqual((self.root / rel).read_bytes(), expected)
                             self.assertEqual(update.review_files["Демо"][rel], sha256(expected).hexdigest())
@@ -953,6 +957,7 @@ class Incremental(unittest.TestCase):
                     "ibcmd", None, {"Catalog.Тест.Form.Выбор": "form", "Catalog.Тест.Form.Выбор.Form": "form.0"},
                     {**FORM_FILES, FORM_PICTURE: b"old"}, {**FORM_FILES, FORM_PICTURE: b"base"},
                     lambda: (self.root / FORM_PICTURE).write_bytes(b"local"))
+                self.assertIsNotNone(review)
                 with closing(review):
                     row, = review.rows
                     self.assertEqual((row["file"], row["kind"], row["origin"]), (FORM_PICTURE, "edit", "Обе стороны"))
@@ -996,10 +1001,11 @@ class Incremental(unittest.TestCase):
         command = FORM_LAYOUT[:-4] + "/Items/Picture.png"
         update, review = self.partial_review(
             "ibcmd", None, {"Catalog.Тест.Form.Выбор.Form": "form.0"},
-            {**FORM_FILES, FORM_PICTURE: b"gone", command: b"keep"}, {FORM_LAYOUT: layout})
+            {**FORM_FILES, FORM_PICTURE: b"gone", command: b"keep", command + ".bak": b"backup"}, {FORM_LAYOUT: layout})
         with closing(review):
             self.assertEqual({row["file"] for row in review.rows}, {FORM_LAYOUT, FORM_PICTURE})
             self.assertIn(command, update.review_files[""])
+            self.assertIn(command + ".bak", update.review_files[""])
 
     def test_interrupted_picture_transfer_is_recoverable(self):
         self.configure_source()
@@ -1011,6 +1017,7 @@ class Incremental(unittest.TestCase):
             _, review = self.partial_review(
                 "ibcmd", None, {"Catalog.Тест.Form.Выбор.Form": "form.0"},
                 {**FORM_FILES, **old}, {FORM_LAYOUT: b"<Form/>", FORM_PICTURE: b"updated"})
+            self.assertIsNotNone(review)
             put = project_writes.put
             written = []
 

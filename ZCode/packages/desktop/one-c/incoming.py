@@ -4,7 +4,7 @@ from codecs import BOM_UTF8
 from dataclasses import dataclass
 from hashlib import sha256
 
-from form_resources import picture_paths, safe_file
+from form_resources import local_picture, picture_paths, safe_file
 from object_kinds import plural
 from merge_support import RULES
 from metadata_merge import accepted, descriptor_path, foreign
@@ -117,6 +117,15 @@ def emptied_modules(output, paths, baseline, stop=None):
     return emptied
 
 
+def picture_owner(rel):
+    """A backup or a note in Items is not a picture of the form."""
+    owner, sep, item = rel.partition("/Ext/Form/Items/")
+    if sep:
+        name, _, filename = item.rpartition("/")
+        if local_picture(name, filename) == "Items/" + item:
+            return owner
+
+
 def missing_files(output, paths, baseline, stop=None):
     """Pictures and pages beside Ext/X.xml that this export proves to be absent from the base."""
     # Расширение может вернуть разметку со всеми картинками без описания формы.
@@ -138,8 +147,8 @@ def missing_files(output, paths, baseline, stop=None):
     missing = set()
     required = {}
     for rel in baseline:
-        if layouts and "/Ext/Form/Items/" in rel:
-            layout = rel.partition("/Ext/Form/Items/")[0] + "/Ext/Form.xml"
+        if layouts and "/Ext/Form/Items/" in rel and (owner := picture_owner(rel)):
+            layout = owner + "/Ext/Form.xml"
             if layout not in layouts or rel in paths or not accepted(rel):
                 continue
             if layout not in required:
