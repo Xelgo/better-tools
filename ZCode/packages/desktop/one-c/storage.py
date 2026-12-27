@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 import re
 import tempfile
+import time
 from uuid import uuid4
 
 
@@ -392,13 +393,38 @@ def move_verified(source, target, *, on_verified=None):
         raise
 
 
+def _file_version(path):
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return None
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
+
+
+def _publish_write(tmp, path):
+    if os.name != "nt":
+        return os.replace(tmp, path)
+    # A reader can briefly block replacement. Never retry over a newer publication.
+    before = _file_version(path)
+    for delay in (0.01, 0.02, 0.04, 0.08):
+        try:
+            return os.replace(tmp, path)
+        except PermissionError as error:
+            if getattr(error, "winerror", None) not in (5, 32):
+                raise
+            time.sleep(delay)
+            if _file_version(path) != before:
+                raise
+    os.replace(tmp, path)
+
+
 def atomic_write(path, content):
     checked(path).parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=publication_dir(path), delete=False) as file:
         tmp = Path(file.name)
     try:
         tmp.write_bytes(content)
-        os.replace(tmp, path)
+        _publish_write(tmp, path)
     finally:
         tmp.unlink(missing_ok=True)
 

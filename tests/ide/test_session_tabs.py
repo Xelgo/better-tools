@@ -183,6 +183,26 @@ class SessionTabs(Browser):
             self.reload(page)
             expect(page.locator("#tabs .tab.pinned")).to_have_count(0)
 
+    def test_open_object_while_session_is_loading(self):
+        with self.session() as page:
+            open_module(page, COMMON)
+            page.evaluate("flushTabs()")
+            session, branch = [], []
+            page.route("**/api/session?*", session.append)
+            page.route("**/api/branch?path=Catalogs*", branch.append)
+            page.reload()
+            page.wait_for_selector("#tree .row")
+            with page.expect_request("**/api/branch?path=Catalogs*"):
+                page.evaluate("path => { window.opening = openReference(path); }", CATALOG_PATH)
+            # The session arrives while the chosen object's branch is still loading.
+            session.pop().continue_()
+            expect(page.locator("#tabs .tab")).to_have_count(1)
+            branch.pop().continue_()
+            page.evaluate("opening")
+            page.wait_for_function("active?.ready")
+            self.assertEqual(page.evaluate("active.path"), CATALOG_PATH)
+            expect(page.locator("#tabs .tab")).to_have_count(2)
+
     def test_expand_during_restore_and_pin_during_switch(self):
         with self.session() as page:
             open_module(page, COMMON)

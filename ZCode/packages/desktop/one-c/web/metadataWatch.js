@@ -72,9 +72,12 @@ window.reloadText = (t, text, undoable = false, join = false) => {
   return true;
 };
 
-window.reloadModule = (t, doc, agent = false) => {
-  usageSearch.changed(t.path);
-  moduleSearch.changed(t.path);
+window.reloadModule = (t, doc, { agent = false, notified = false } = {}) => {
+  // A search repeated after sync() already reads the new file, even while the tab is reloading.
+  if (!notified) {
+    usageSearch.changed(t.path);
+    moduleSearch.changed(t.path);
+  }
   t.revision = doc.revision;
   t.support = doc.support;
   t.moduleEvents = doc.moduleEvents;
@@ -155,7 +158,7 @@ window.watchMetadata = () => {
       const doc = await api("document", path);
       await t.saving;
       // A newer write (including a non-MCP save) must never inherit the agent's priority.
-      if (current() && doc.revision === revision && t.revision === previous) window.reloadModule(t, doc, true);
+      if (current() && doc.revision === revision && t.revision === previous) window.reloadModule(t, doc, { agent: true });
     } catch (error) {
       if (current()) status(error.message, true);
     }
@@ -305,7 +308,7 @@ window.watchMetadata = () => {
     t.pendingMetadata = false;
   }
 
-  async function updateText(t) {
+  async function updateText(t, notified) {
     t.pendingMetadata = true;
     if (editing(t)) return;
     const project = projects.forPath(t.path);
@@ -315,7 +318,7 @@ window.watchMetadata = () => {
     if (!tabs.includes(t) || editing(t) || t.revision !== revision || projects.forPath(t.path) !== project) return;
     t.pendingMetadata = false;
     if (xml) window.reloadText(t, doc);
-    else if (doc.revision !== revision) window.reloadModule(t, doc);
+    else if (doc.revision !== revision) window.reloadModule(t, doc, { notified });
   }
 
   /** Schemas, spreadsheets, rights and other documents with their own editors. */
@@ -469,7 +472,7 @@ window.watchMetadata = () => {
       const other = loaded.get(t.path);
       if (t.mode === "xml" && other && other !== t && !editing(other)) continue;
       try {
-        await (t.model ? updateText(t) : updateVisual(t));
+        await (t.model ? updateText(t, reset(project) || changes.paths.includes(t.path)) : updateVisual(t));
       } catch (error) {
         failed(t);
         if (active === t) status(error.message, true);

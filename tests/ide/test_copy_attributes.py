@@ -339,6 +339,7 @@ class Clipboard(unittest.TestCase):
             def show(name):
                 page.fill("#filter", name)
                 tree.get_by_text(name, exact=True).first.click()
+                page.wait_for_function("name => active?.ready && active.n.label === name", arg=name)
                 page.click("#locate")
                 expect(tree.locator(".selected .label")).to_have_text(name)
 
