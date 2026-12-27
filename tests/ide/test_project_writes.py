@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "ZCode/packages/desktop/one-c"))
 import creation
 import project_writes
-from storage import project_data, project_lock, workspace_scope
+from storage import atomic_write, project_data, project_lock, workspace_scope
 
 TOKEN = "0" * 32
 
@@ -109,6 +109,46 @@ class Writes(unittest.TestCase):
             self.commit()
         put.assert_not_called()
         self.assertEqual(self.content(), self.before)
+
+    def test_atomic_write_while_reader_closes(self):
+        replace = os.replace
+        with self.first.open("rb") as reader:
+            def publish(source, target):
+                try:
+                    replace(source, target)
+                finally:
+                    reader.close()
+
+            with patch("os.replace", publish):
+                atomic_write(self.first, b"new")
+        self.assertEqual(self.first.read_bytes(), b"new")
+
+    def test_atomic_write_reports_refusal_and_cleans_up(self):
+        for code in (5, 32, 19):
+            error = PermissionError()
+            error.winerror = code
+            with self.subTest(code=code), patch("os.replace", side_effect=error) as publish, \
+                    patch("time.sleep"), self.assertRaises(PermissionError) as raised:
+                atomic_write(self.first, b"new")
+            self.assertIs(raised.exception, error)
+            self.assertEqual(publish.call_count, 5 if os.name == "nt" and code in (5, 32) else 1)
+            self.assertEqual(self.content(), self.before)
+
+    def test_atomic_write_does_not_retry_over_a_newer_file(self):
+        replace = os.replace
+        newer = self.root / "next"
+        newer.write_bytes(b"newer")
+
+        def busy(source, target):
+            replace(newer, target)
+            error = PermissionError()
+            error.winerror = 5
+            raise error
+
+        with patch("os.replace", side_effect=busy) as publish, self.assertRaises(PermissionError):
+            atomic_write(self.first, b"old")
+        publish.assert_called_once()
+        self.assertEqual(self.content(), dict(self.before, **{"Configuration.xml": b"newer"}))
 
     def test_retry_renaming_the_completed_journal(self):
         replace = os.replace

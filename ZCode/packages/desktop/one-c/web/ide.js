@@ -586,7 +586,8 @@ function refreshDocumentAccess(t) {
   else if (t.doc) paintDocument(t);
 }
 async function activate(t, jump = false, restoring = false) {
-  ++treeRequest;
+  // Restoring the previous tab must not cancel a selection still waiting for expand().
+  if (!restoring) ++treeRequest;
   const request = ++activationRequest;
   if (active?.mode === "dcs" && active !== t && !dcsEditor.flush(active)) return;
   const deferred = t.n.deferred;
