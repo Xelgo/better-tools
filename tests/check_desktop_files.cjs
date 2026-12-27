@@ -75,6 +75,13 @@ async function dialogs(desktop, page, root) {
   assert.equal((await last()).kind, "question");
   assert.equal((await last()).options.detail, json);
   assert.equal(await fs.readFile(json, "utf8"), "old");
+  if (process.platform === "linux") {
+    await answer({ canceled: false, filePath: json });
+    assert.deepEqual(await exportSettings(), { canceled: true });
+    assert.equal((await last()).kind, "question");
+    assert.equal((await last()).options.detail, json);
+    assert.equal(await fs.readFile(json, "utf8"), "old");
+  }
   await desktop.evaluate(() => { globalThis.response = 1; });
   assert.deepEqual(await exportSettings(), {});
   assert.equal(await fs.readFile(json, "utf8"), settings);

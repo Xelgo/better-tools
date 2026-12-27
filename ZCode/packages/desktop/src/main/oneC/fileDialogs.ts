@@ -55,7 +55,7 @@ export function installFileDialogs(win: BrowserWindow, url: string, current: () 
       ...(title ? { title, buttonLabel: tr("Сохранить") } : {}),
       defaultPath: initialPath(name),
       filters: [{ name: filter, extensions: [extension] }],
-      properties: ["showOverwriteConfirmation"],
+      properties: extension === "json" && process.platform === "linux" ? [] : ["showOverwriteConfirmation"],
     });
     return canceled ? "" : filePath ?? "";
   }
@@ -101,9 +101,10 @@ export function installFileDialogs(win: BrowserWindow, url: string, current: () 
       const file = await save("better-tools-settings.json", tr("Настройки IDE"), "json", tr("Экспорт настроек IDE"));
       if (!file || !allowed(event)) return { canceled: true };
       try {
-        // Системное окно проверило имя до добавления расширения. Файл с полным именем уже мог существовать.
+        // В Linux системное окно может вернуть занятый путь без вопроса.
+        // На всех платформах оно видит имя до того, как IDE добавит расширение.
         const target = extname(file) ? file : file + ".json";
-        if (target !== file) {
+        if (process.platform === "linux" || target !== file) {
           try {
             await writeFile(target, text, { flag: "wx" });
             return {};
