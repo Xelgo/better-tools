@@ -129,6 +129,39 @@ class FormWizard(Browser):
                 self.assertEqual(table.findtext("DataPath"), "Список")
                 self.assertEqual(table.findtext("ChoiceMode") == "true", purpose == "CHOICE")
 
+    def test_replace_table_before_saving(self):
+        write(self.root, GOODS, descriptor("Catalog", "Товары", field("Артикул") + field("Файл", "v8:ValueStorage"),
+                                         "<Hierarchical>true</Hierarchical>"))
+        for purpose, default, count in (("CHOICE", True, 1), ("FOLDER_CHOICE", False, 2), ("LIST", True, 1)):
+            with self.subTest(purpose=purpose), self.session() as page:
+                self.wizard(page, GOODS, purpose)
+                page.set_checked("#metadataDefault", default)
+                self.create(page, purpose)
+                original = self.form(GOODS, purpose)
+                row = page.locator("#outline .part").get_by_text("Список", exact=True)
+                for _ in range(count):
+                    row.click()
+                    page.click("#removeFormElement")
+                    expect(row).to_have_count(0)
+                    page.locator("#formData .mainAttribute").drag_to(page.locator('#outline [data-ref="0"]'))
+                    expect(row).to_be_visible()
+                    page.wait_for_function("!active.previewing && active.dirty")
+                page.click("#undoDraft")
+                expect(row).to_have_count(0)
+                page.click("#redoDraft")
+                expect(row).to_be_visible()
+                self.assertEqual(self.form(GOODS, purpose), original)
+                choice = purpose != "LIST"
+                self.assertEqual(page.evaluate("active.doc.layout.children.find(n => n.kind === 'Table').ChoiceMode === 'true'"),
+                                 choice)
+                page.keyboard.press("ControlOrMeta+s")
+                page.wait_for_function("!active.dirty && !active.saving")
+                table, = xml(self.form(GOODS, purpose)).findall("ChildItems/Table")
+                self.assertEqual(table.findtext("ChoiceMode") == "true", choice)
+                if choice:
+                    self.assertEqual([c.get("name") for c in table.find("ChildItems")], ["Наименование", "Код", "Артикул"])
+                    self.assertEqual(table.findtext("ChoiceFoldersAndItems"), "Folders" if count == 2 else "Items")
+
     def test_document_choice(self):
         with self.session() as page:
             box = self.wizard(page, ORDER, "CHOICE")

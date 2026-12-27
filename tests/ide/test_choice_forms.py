@@ -1,14 +1,17 @@
 """Choice table defaults, owner references and the metadata adapter."""
 
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 
-from test_mcp_modules import McpArea
+from test_mcp_modules import McpArea, PURPOSE
 from check_forms import descriptor, write
-from form_elements import paths, place
+from form_elements import paths, place, project
 import choice_forms
 from dynamic_list import table_fields
 from managed_forms import build, wizard_fields
-from metadata import Dump, xml
+from metadata import Dump, object_path, xml
+from properties import inspect_xml
 
 
 def owner(kind, properties="", children=""):
@@ -98,6 +101,85 @@ class ChoiceForms(unittest.TestCase):
             choice(obj, ["Номер"])
 
 
+class ReplaceTable(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(TemporaryDirectory())).resolve()
+        write(self.root, "Configuration.xml", descriptor("Configuration", "Склад"))
+        self.dump = Dump(self.root)
+
+    def replace(self, kind, slots="", purpose="CHOICE", props="", children="", multiple=False):
+        base = "ExternalDataSources/Источник/Tables/Проба" if kind == "Table" else object_path(kind, "Проба")[:-4]
+        ref = "ExternalDataSource.Источник.Table.Проба" if kind == "Table" else kind + ".Проба"
+        rel = base + "/Forms/Подбор/Ext/Form.xml"
+        props += "".join(f"<{slot}>{ref}.Form.Подбор</{slot}>" for slot in slots.split())
+        write(self.root, base + ".xml", descriptor(kind, "Проба", children, props))
+        obj = owner(kind, props, children)
+        raw = build(dict(kind="Form", formType=purpose, formFields=wizard_fields(obj, None)[purpose]),
+                    obj, "2.20", ("Источник", "Проба"))
+        ref = next(n["id"] for n in inspect_xml(raw)["nodes"] if n["kind"] == "Table")
+        steps = [dict(removed=[ref], element=dict(dataPath="Список"))]
+        if multiple:
+            steps = [dict(removed=[ref], element=dict(kind="UsualGroup", name="Группа")),
+                     dict(element=dict(dataPaths=["Список"], parent="Группа")),
+                     dict(element=dict(dataPath="Список"))]
+        result, _, _ = project(self.dump, rel, raw, dict(formSteps=steps), None, self.dump.support, 1)
+        return xml(result)
+
+    def test_designer_drop_with_choice_enabled(self):
+        for kind, keys in {
+            "Catalog": "Description Code", "Enum": "Ref", "Document": "Date Number",
+            "ChartOfAccounts": "Code Description Type OffBalance",
+            "ChartOfCharacteristicTypes": "Code Description ValueType",
+            "ChartOfCalculationTypes": "Code Description", "ExchangePlan": "Code Description ExchangeDate",
+            "Task": "Date Number Description Executed BusinessProcess RoutePoint",
+            "BusinessProcess": "Date Number Started Completed HeadTask", "Table": "Марка",
+        }.items():
+            with self.subTest(kind=kind):
+                opts = dict(props="<TableDataType>ObjectData</TableDataType>",
+                            children="<Field><Properties><Name>Марка</Name></Properties></Field>") if kind == "Table" else {}
+                form = self.replace(kind, "DefaultChoiceForm", **opts)
+                table, = form.findall("ChildItems/Table")
+                self.assertEqual(table.findtext("ChoiceMode"), "true")
+                self.assertEqual(table.findtext("ShowCommandBar"), "auto")
+                self.assertIsNone(table.find("AutoCommandBar/Autofill"))
+                self.assertEqual(table.findtext("UseAlternationRowColorBWA"), "true")
+                self.assertEqual(table.findtext("RowPictureDataPath"), ("~" if kind == "Enum" else "") + "Список.DefaultPicture")
+                self.assertIsNone(table.find(".//Title"))
+                self.assertEqual([c.findtext("DataPath") for c in table.find("ChildItems")],
+                                 ["Список." + key for key in keys.split()])
+                for i, column in enumerate(table.find("ChildItems")):
+                    self.assertEqual(column.get("id"), str(24 + 4 * i))
+                    self.assertEqual(column.findtext("EditMode"), "EnterOnInput")
+                    self.assertEqual(column.findtext("AutoEditMode"), "true")
+                if kind == "Task":
+                    self.assertEqual(table.find("ChildItems")[4].get("name"), "БизнесПроцесс")
+                if kind == "BusinessProcess":
+                    self.assertEqual(table.find("ChildItems")[-1].get("name"), "ВедущаяЗадача")
+
+    def test_draft_and_second_table(self):
+        for purpose, slots, expected in (
+            ("CHOICE", "", "Items"), ("FOLDER_CHOICE", "", "Folders"),
+            ("FOLDER_CHOICE", "DefaultFolderChoiceForm", "Folders"),
+            ("CHOICE", "DefaultChoiceForm DefaultFolderChoiceForm", "Items"),
+            ("LIST", "", None), ("LIST", "DefaultListForm DefaultChoiceForm", None),
+            ("CHOICE", "DefaultListForm DefaultChoiceForm", None),
+            ("FOLDER_CHOICE", "DefaultListForm DefaultFolderChoiceForm", None),
+        ):
+            with self.subTest(purpose=purpose, slots=slots):
+                form = self.replace("Catalog", slots, purpose, "<Hierarchical>true</Hierarchical>", multiple=True)
+                first, second = form.iter("Table")
+                self.assertEqual(first.findtext("ChoiceMode") == "true", bool(expected))
+                self.assertEqual(first.findtext("ChoiceFoldersAndItems"), expected)
+                self.assertIsNone(second.find("ChoiceMode"))
+                if "DefaultListForm" in slots:
+                    self.assertEqual(first.findtext("ShowCommandBar"), "auto")
+                    self.assertEqual([c.get("name") for c in first.find("ChildItems")], ["Наименование", "Код"])
+                if expected == "Folders":
+                    self.assertEqual(first.findtext("Representation"), "Tree")
+                    self.assertEqual(first.findtext("AllowRootChoice"), "true")
+                    self.assertEqual(form.findtext(".//ListSettings/filter/item/left"), "IsFolder")
+
+
 class ChoiceAdapter(McpArea):
     def setUp(self):
         super().setUp()
@@ -160,6 +242,27 @@ class ChoiceAdapter(McpArea):
                 table = xml(placed).find("ChildItems/Table")
                 self.assertEqual(table.findtext("ChoiceMode") == "true", bool(expected))
                 self.assertEqual(table.findtext("ChoiceFoldersAndItems"), expected)
+
+    def test_replace_in_extension(self):
+        root = self.folder / "Дополнение"
+        write(root, "Configuration.xml", descriptor("Configuration", root.name, "<Catalog>ТД_Виды</Catalog>", PURPOSE))
+        write(root, "Catalogs/ТД_Виды.xml", descriptor("Catalog", "ТД_Виды", "", "<Hierarchical>true</Hierarchical>"))
+        self.attach("extension", root, owner="main")
+        for purpose, expected in (("CHOICE", "Items"), ("FOLDER_CHOICE", "Folders"), ("LIST", None)):
+            with self.subTest(purpose=purpose):
+                form = "Catalog.ТД_Виды.Form." + purpose
+                created = self.ask("create_metadata", fqn=form, formType=purpose, formFields=["Код"], setAsDefault=True)
+                self.assertNotIn("error", created)
+                state = self.ask("get_form_layout_snapshot", formPath=form)
+                table, = [n for n in state["children"] if n["kind"] == "Table"]
+                removed = self.ask("remove_form_elements", formPath=form, refs=[table["ref"]], revision=state["revision"])
+                self.assertNotIn("error", removed)
+                added = self.ask("add_form_element", formPath=form, dataPath="Список", revision=removed["revision"])
+                self.assertNotIn("error", added)
+                table = xml(root / f"Catalogs/ТД_Виды/Forms/{purpose}/Ext/Form.xml").find("ChildItems/Table")
+                self.assertEqual(table.findtext("ChoiceMode") == "true", bool(expected))
+                self.assertEqual(table.findtext("ChoiceFoldersAndItems"), expected)
+                self.assertEqual([c.get("name") for c in table.find("ChildItems")], ["Наименование", "Код"])
 
 
 if __name__ == "__main__":

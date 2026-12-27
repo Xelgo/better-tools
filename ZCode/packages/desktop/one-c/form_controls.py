@@ -222,6 +222,7 @@ def template(root, spec, available, source_names=()):
                 or spec.keys() - {"dataPaths", "parent", "before"}):
             raise ValueError(tr("Проверьте пути к данным"))
     path = spec.get("dataPath", "").strip()
+    available = choice_forms.for_placement(root, available, paths or [path])
     kind = spec.get("kind") or available.get(path, {}).get("kind")
     base = root.find("BaseForm")
     if not paths:
@@ -275,6 +276,7 @@ def template(root, spec, available, source_names=()):
         return f"<AdditionSource><Item>{escape(table)}</Item><Type>{mode}</Type></AdditionSource>"
 
     def build(kind, key="", name="", title=""):
+        nonlocal highest
         field = available[key] if key else {}
         candidate = unique(kind, name, field, key)
         tag = {"InvisibleGroup": "UsualGroup", "FormItemAddition": ADDITIONS[addition][0]}.get(kind, kind)
@@ -286,6 +288,8 @@ def template(root, spec, available, source_names=()):
             parts.append(main_list_binding(key))
         elif key:
             parts.append(f"<DataPath>{escape(key)}</DataPath>")
+        if field.get("editOnInput"):
+            parts.append("<EditMode>EnterOnInput</EditMode><AutoEditMode>true</AutoEditMode>")
         if field.get("defaultItem"):
             parts.append("<DefaultItem>true</DefaultItem>")
         if kind == "Button":
@@ -309,12 +313,16 @@ def template(root, spec, available, source_names=()):
         if field.get("enum") and kind == "InputField":
             parts.append("<DropListButton>true</DropListButton><QuickChoice>true</QuickChoice>")
         parts.append(auxiliary(kind, candidate, main_list))
+        if field.get("editOnInput"):
+            highest += 1  # Designer leaves one ID between successive list columns.
         if kind == "Table":
             for mode, (child, suffix) in ADDITIONS.items():
                 control = candidate + suffix
                 parts.extend([f"<{child} {tag_name(control)}>", addition_source(candidate, mode),
                               auxiliary("FormItemAddition", control), f"</{child}>"])
             if key:
+                if field.get("dropList") and field.get("choice"):
+                    highest += 8  # Designer reserves eight IDs after the search controls on drop.
                 columns = [build(meta["kind"], col)[0] for col, meta in available.items()
                            if meta["table"] == key and not meta.get("standard") and meta.get("kinds", True)]
                 if columns:
