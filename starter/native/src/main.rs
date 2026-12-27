@@ -1,6 +1,9 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 #[macro_use]
+mod words;
 mod language;
+#[cfg(target_os = "macos")]
+mod menu;
 mod analyzer;
 mod app;
 mod apps;
@@ -48,6 +51,8 @@ enum Ui {
 }
 
 fn main() {
+    #[cfg(target_os = "macos")]
+    python::extend_path();
     let mut args = env::args_os().skip(1);
     if args.next().is_some_and(|a| a == "--cli") {
         match cli(args.collect()) {
@@ -59,7 +64,7 @@ fn main() {
         }
         return;
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(windows)]
     python::extend_path();
     if let Err(e) = run() {
         #[cfg(not(windows))]
@@ -437,6 +442,8 @@ fn run() -> Result<()> {
         }
     }
     let events = EventLoopBuilder::<Ui>::with_user_event().build();
+    #[cfg(target_os = "macos")]
+    menu::install();
     let mut choice = theme::load(&home);
     let win = WindowBuilder::new()
         .with_theme(choice)
@@ -593,6 +600,8 @@ fn run() -> Result<()> {
                 let value = req["data"]["language"].as_str().unwrap_or("");
                 let result = match language::save(&home, value) {
                     Ok(()) => {
+                        #[cfg(target_os = "macos")]
+                        menu::install();
                         win.set_title(tr!("Рабочие области · better tools"));
                         json!({"language":value})
                     }

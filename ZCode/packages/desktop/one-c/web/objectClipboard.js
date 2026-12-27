@@ -1,7 +1,6 @@
 // The navigator and F9 share a preview of the complete write, including the owner.
 window.objectClipboard = (() => {
   const mime = "web application/x-bettertools-objects";
-  const mod = /Mac/.test(navigator.platform) ? "Cmd+" : "Ctrl+";
   const part = n => ["Form","Template","Command"].includes(n?.kind);
   const top = n => !!(n?.top && n.path?.endsWith(".xml") && n.kind !== "group");
   const parent = n => n.parent?.parent;
@@ -121,8 +120,8 @@ window.objectClipboard = (() => {
     if (!group && !container(n) && n.kind !== "Configuration" && !["Table","Cube","DimensionTable"].includes(n.kind)) return [];
     const items = [];
     if (container(n))
-      items.push([tr("Копировать"),"copy",() => ideClipboard.copy(mime,snapshot(n,selection)),false,mod+"C"]);
-    items.push([tr("Вставить"),"clipboard-paste",() => paste(n,fallback),false,mod+"V"]);
+      items.push([tr("Копировать"),"copy",() => ideClipboard.copy(mime,snapshot(n,selection)),false,ideSettings.commandKey("Ctrl+C")]);
+    items.push([tr("Вставить"),"clipboard-paste",() => paste(n,fallback),false,ideSettings.commandKey("Ctrl+V")]);
     if (undo.has(project)) items.push([tr("Отменить вставку"),"undo-2",() => revert(project)]);
     return items;
   }

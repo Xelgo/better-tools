@@ -254,7 +254,7 @@ window.metadataTools = (() => {
     select.replaceChildren(...entries.map(([k, v]) => new Option(v, k, false, k === value)));
   }
   function purposeOptions(box, purposes, current) {
-    const labels = { OBJECT:tr("Объект"), LIST:tr("Форма списка"), CHOICE:tr("Форма выбора"),
+    const labels = { OBJECT:tr("Форма объекта", {}, "purpose"), LIST:tr("Форма списка"), CHOICE:tr("Форма выбора"),
       CUSTOM:tr("Произвольная форма"), RECORD:tr("Форма записи"), RECORD_SET:tr("Форма набора записей"),
       SAVE:tr("Форма сохранения"), LOAD:tr("Форма загрузки"), FOLDER:tr("Форма группы"), FOLDER_CHOICE:tr("Форма выбора группы") };
     const legend = document.createElement("legend");

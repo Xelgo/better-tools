@@ -68,6 +68,12 @@ pub fn extend_path() {
         "/Library/Frameworks/Python.framework/Versions/Current/bin",
     ]
     .map(PathBuf::from);
+    // Keep a simulated missing or broken Python isolated from the CI machine.
+    #[cfg(all(target_os = "macos", debug_assertions))]
+    let extra = match env::var_os("BT_TEST_PYTHON_DIRS") {
+        Some(path) => env::split_paths(&path).filter(|p| p.is_absolute()).collect::<Vec<_>>(),
+        None => extra.to_vec(),
+    };
     let mut folders: Vec<_> = env::split_paths(&env::var_os("PATH").unwrap_or_default()).collect();
     for folder in extra {
         if !folders.contains(&folder) {

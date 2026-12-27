@@ -125,6 +125,53 @@ class TabSigns(Browser):
             expect(recent.last.locator(".baseFormMark")).to_be_visible()
             expect(recent.last.locator(".tabExtension")).to_be_visible()
 
+    def test_inactive_tabs_keep_their_icons(self):
+        base = f"Catalogs/{CATALOG}"
+        command = base + "/Commands/Печать/Ext/CommandModule.bsl"
+        write(self.root, command, "// Печать")
+        children = '<Command uuid="11111111-2222-3333-4444-555555555555"><Properties><Name>Печать</Name></Properties></Command>'
+        entries = [(command, "bsl"), (base + ".xml", "object"), (base + ".xml", "xml")]
+        for name, kind, file, mode in (
+            ("Ценник", "SpreadsheetDocument", "Template.xml", "sheet"),
+            ("Схема", "DataCompositionSchema", "Template.xml", "dcs"),
+            ("Текст", "TextDocument", "Template.txt", "plaintext"),
+            ("Страница", "HTMLDocument", "Template/ru.html", "html"),
+        ):
+            children += f"<Template>{name}</Template>"
+            template = base + "/Templates/" + name
+            write(self.root, template + ".xml", descriptor("Template", name,
+                  properties=f"<TemplateType>{kind}</TemplateType>"))
+            path = template + "/Ext/" + file
+            write(self.root, path, "<Template/>")
+            entries.append((path, mode))
+        write(self.root, base + ".xml", descriptor("Catalog", CATALOG, children))
+        with self.session() as page:
+            page.evaluate("""async entries => {
+                for (const [path, mode] of entries) await show(await resolveFileNode(path), mode, true);
+            }""", entries)
+            open_module(page, COMMON)
+            page.evaluate("flushTabs()")
+            icons = page.locator("#tabs .tabType use")
+            expected = icons.evaluate_all("items => items.map(i => i.getAttribute('href'))")
+            self.assertEqual(len(expected), len(entries) + 1)
+            self.assertEqual(expected.count("vendor/lucide-static/sprite.svg#layout-template"), 4)
+            self.assertEqual(expected[0], "vendor/lucide-static/sprite.svg#square-terminal")
+            paths = reads(page)
+            for _ in range(2):
+                page.reload()
+                wait_for_ide(page)
+                expect(icons).to_have_count(len(expected))
+                self.assertEqual(icons.evaluate_all("items => items.map(i => i.getAttribute('href'))"), expected)
+                expect(page.locator("#tabs .Template + .supportIcon")).to_have_count(0)
+                page.click("#tabListButton")
+                expect(page.locator("#tabResults .Template")).to_have_count(4)
+                page.keyboard.press("Escape")
+                page.evaluate("() => { tabBar.persist(); return flushTabs(); }")
+            self.assertFalse(any(p.startswith(base) for p in paths), paths)
+            page.evaluate("async path => { await expand(await resolveFileNode(path)); }", base + ".xml")
+            expect(page.locator("#tabs .Template + .rule2")).to_have_count(4)
+            expect(page.locator("#tabs .Command + .rule2")).to_be_visible()
+
     def test_form_icon_before_loading_its_branch(self):
         with self.session() as page:
             page.evaluate("path => openReference(path)", FORM_PATH + ".xml")

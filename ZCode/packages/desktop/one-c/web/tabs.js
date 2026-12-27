@@ -30,12 +30,13 @@ window.createTabBar = function createTabBar(closeOwners) {
   const current = () => ownerTab(active);
   function tabNode(t, project) {
     const path = t.n.path;
-    const node = project.byPath.get(path);
+    const node = project?.byPath.get(path);
     if (!node) {
-      if (t.mode === "form") return t.n;
       // A restored module can have a loaded owner before its branch is requested.
       const ext = path.lastIndexOf("/Ext/");
-      return ext < 0 ? undefined : project.byPath.get(path.slice(0, ext) + ".xml");
+      const owner = ext < 0 ? null : project?.byPath.get(path.slice(0, ext) + ".xml");
+      if (owner && (t.mode === "bsl" || owner.kind === t.n.kind)) return owner;
+      return t.n;
     }
     if (node.kind === "bsl") return node.parent.kind === "group" ? project.cfg : node.parent;
     if (node.inline || ["Template", "CommonTemplate"].includes(node.parent.kind)) return node.parent;
@@ -101,7 +102,9 @@ window.createTabBar = function createTabBar(closeOwners) {
     timer = null;
     const docs = documents();
     const records = docs.map(t => ({
-      path: t.n.path, mode: t.mode, title: t.title, kind: t.n.kind,
+      path: t.n.path, mode: t.mode, title: t.title,
+      // Keep the displayed kind even when the child file belongs to a collapsed branch.
+      kind: tabNode(t, projects.forPath(t.n.path)).kind,
       pinned: t.pinned || undefined,
       module: t.n.deferred?.module || (t.lastView && t.lastView !== t ? t.lastView.path : undefined),
     }));

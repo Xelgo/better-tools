@@ -17,8 +17,8 @@ from test_base_status import patiently
 
 COMMON = "CommonModules/ОбщегоНазначения/Ext/Module.bsl"
 MANAGER = f"Catalogs/{CATALOG}/Ext/ManagerModule.bsl"
-MODIFIER = "Cmd" if sys.platform == "darwin" else "Ctrl"
-COPY_ACTIONS = [f"Копировать{MODIFIER}+C", f"Вставить{MODIFIER}+V", "Создать копию…F9"]
+MODIFIER = "⌘" if sys.platform == "darwin" else "Ctrl+"
+COPY_ACTIONS = [f"Копировать{MODIFIER}C", f"Вставить{MODIFIER}V", "Создать копию…F9"]
 
 
 class Browser(unittest.TestCase):
