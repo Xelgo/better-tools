@@ -635,6 +635,7 @@ def _project(raw, changes=(), *, explicit=False, title_languages=()):
     nodes, editable, sparse = [], {}, {}
     form = root.tag == "Form"
     link_targets = form_field_values.link_targets(root) if form else {}
+    list_groups = form_field_values.list_groups(root) if form else {}
     available_languages = dict.fromkeys(code for code in title_languages if form_titles.valid_code(code))
     if form:
         available_languages.update((lang.text, None) for lang in root.iter("lang") if form_titles.valid_code(lang.text))
@@ -667,7 +668,7 @@ def _project(raw, changes=(), *, explicit=False, title_languages=()):
         node_id = ids[el]
         schema = form_fields(version, el.tag) if form else {}
         if schema:
-            schema = form_field_values.schema_for(el, schema, link_targets)
+            schema = form_field_values.schema_for(el, schema, link_targets, list_groups)
         root_fields = configuration.fields(el, version) if el.tag == "Configuration" and parent is None else {}
         standard = el.tag == "StandardAttribute"
         metadata_settings = root.tag == "MetaDataObject" and not standard and el.tag != "Configuration"
@@ -1235,7 +1236,7 @@ def translate_properties(nodes):
                 prop["label"] = lookup(label, label)
             # A large form has many thousands of simple fields. Only its enums need another lookup.
             if form and "display" not in prop:
-                if prop["key"] == "TypeLink" and "choices" in prop:
+                if prop["key"] in ("TypeLink", "UserSettingsGroup") and "choices" in prop:
                     # Attribute names stay verbatim even if they coincide with translated property names.
                     prop["choices"] = {**prop["choices"], "": tr("Не задано")}
                     continue

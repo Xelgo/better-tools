@@ -87,6 +87,7 @@ class ListEditor(McpArea):
         props = {p["key"]: p for p in palette["properties"]}
         self.assertIn("ListSettings", props["CommandSet"]["choices"])
         self.assertFalse(props["AutoRefresh"]["readOnly"])
+        self.assertFalse(props["UserSettingsGroup"]["readOnly"])
         self.assertNotIn("ViewMode", props)
         result = self.request(PROPERTIES, **args, changes=[dict(name="CommandSet", value=["Refresh"])])
         self.request("add_form_element", revision=result["revision"], parent=table, dataPath=nested)
@@ -95,6 +96,27 @@ class ListEditor(McpArea):
         self.assertIn(nested, [p.text for p in element.iter("DataPath")])
         self.assertEqual(element.findtext("RowPictureDataPath"), self.list_name + ".DefaultPicture")
         self.assertFalse((self.root / ".metadata").exists())
+
+    def test_user_settings_group(self):
+        self.fixture("<ListSettings/>")
+        self.attach("configuration", self.root)
+        state = self.request(SNAPSHOT)
+        group, table = name(), name()
+        for options in (dict(name=group, kind="UsualGroup"), dict(name=table, dataPath=self.list_name, columns=[])):
+            state = self.request("add_form_element", revision=state["revision"], **options)
+        state = self.request(SNAPSHOT)
+        item = next(i for i in state["children"] if i["name"] == table)
+        args = dict(refs=[item["ref"]], revision=state["revision"])
+        palette = self.request(PROPERTIES, **args)
+        prop = next(p for p in palette["properties"] if p["key"] == "UserSettingsGroup")
+        self.assertIn(group, prop["choices"])
+        before = self.file.read_bytes()
+        invalid = self.ask(PROPERTIES, self.root.name, formPath=self.form, **args,
+                           changes=[dict(name="UserSettingsGroup", value=table)])
+        self.assertTrue("error" in invalid or "refused" in invalid)
+        self.assertEqual(before, self.file.read_bytes())
+        self.request(PROPERTIES, **args, changes=[dict(name="UserSettingsGroup", value=group)])
+        self.assertEqual(xml(self.file).findtext(f".//Table[@name='{table}']/UserSettingsGroup"), group)
 
     def test_dialog_and_nested_path(self):
         original = self.fixture("<ListSettings/>")

@@ -46,8 +46,26 @@ def link_targets(root):
     return result
 
 
-def schema_for(item, schema, targets):
+def list_groups(root):
+    lists = {attr.get("name") for attr in root.findall("Attributes/Attribute")
+             if attr.findtext("Type/Type", "").split(":")[-1] == "DynamicList"}
+    if not lists:
+        return {}
+    choices = {"": tr.mark("Не задано")}
+    for group in root.findall("ChildItems//UsualGroup"):
+        name = group.get("name", "")
+        if name.isidentifier():
+            choices[name] = name
+    return dict.fromkeys(lists, choices)
+
+
+def schema_for(item, schema, targets, groups):
     replacements = {}
+    if item.tag == "Table" and "UserSettingsGroup" in schema and len(item.findall("DataPath")) == 1:
+        choices = groups.get(item.findtext("DataPath"))
+        if choices and len(item.findall("UserSettingsGroup")) <= 1:
+            replacements["UserSettingsGroup"] = Field("choice", default="", choices=choices,
+                                                       label=schema["UserSettingsGroup"].label)
     if item.tag in ("LabelField", "PictureField") and "Border" in schema:
         default = "Single" if item.tag == "PictureField" else "WithoutBorder"
         replacements["Border"] = Field("choice", default=default, choices=_BORDERS, label=schema["Border"].label)
