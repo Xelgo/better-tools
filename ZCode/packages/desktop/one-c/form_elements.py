@@ -17,10 +17,11 @@ import form_controls
 import form_events
 import form_rename
 import managed_forms
+from attribute_removal import checked_patch
 from data_types import attribute_source, description, form_object, read_types
 from extension_fields import standards
 from metadata import existing_name, localized, object_path, xml
-from properties import _spans, inspect_xml, literal_choices, patch_xml, valid_choice
+from properties import _spans, inspect_xml, literal_choices, valid_choice
 from xml_schema import form_fields
 
 
@@ -866,14 +867,7 @@ def project(dump, rel, raw, structure, draft, support, mode, renames=None, pictu
         if changes or orders or removed:
             if not all(isinstance(s, str) for s in removed):
                 raise ValueError(tr("Неверные элементы для удаления"))
-            if support.rules:
-                nodes = inspect_xml(raw)["nodes"]
-                support.annotate(nodes, mode)
-                for n in nodes:
-                    if not n["support"] and (n["id"] in orders or n["id"] in removed or
-                                             any(p["id"] in changes for p in n["props"])):
-                        raise ValueError(tr("Изменение запрещено правилами поддержки"))
-            raw = patch_xml(raw, changes, orders, removed)
+            raw = checked_patch(raw, changes, orders, support, mode, removed, dump=dump)
         if len(step.keys() & {"move", "purpose", "attribute", "attributeType", "removeAttribute", "renameAttribute",
                               "dynamicList", "appearance", "renameItem", "element", "changeKind", "changeDataPath",
                               "changeVisibility", "changeChoices", "changeCommandSet"}) != 1:

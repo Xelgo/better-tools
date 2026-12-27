@@ -288,7 +288,12 @@ export function registerFormTools(register, { fqn, properties, fieldNames, resol
       if (doc.revision !== revision) throw Error("Версия формы изменилась");
       if (changes?.length) checkFormSource(doc, { refs });
       const byId = new Map(doc.nodes.map((n) => [n.id, n]));
-      const selected = [...new Set(refs)].map((id) => globalThis.formPaletteNode(byId.get(id), doc.formPaths));
+      const selected = [...new Set(refs)].map((id) => {
+        const node = globalThis.formPaletteNode(byId.get(id), doc.formPaths);
+        // Keep the MCP contract limited to actual translations, without editor-only helpers.
+        if (!node?.props.some((p) => p.key === "TitleFormatted")) return node;
+        return { ...node, props: node.props.filter((p) => p.key !== "TitleFormatted" && !p.newTranslation) };
+      });
       const source = selected.some(n => n?.extensionOrigin === "source");
       if (selected.some(n => !n?.orderGroup && n?.extensionOrigin !== "source")) throw Error("Нужны элементы формы");
       const common = source ? sourceProperties(selected) : globalThis.commonFormProperties(selected);

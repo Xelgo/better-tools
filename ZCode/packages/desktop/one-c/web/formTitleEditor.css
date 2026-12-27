@@ -1,0 +1,128 @@
+#wsDialog:has(.formTitleEditor) {
+  width: min(94vw, 675px);
+}
+#wsDialog:has(.formTitleEditor) :is(.wsBar, #wsFields) {
+  padding: 8px 10px;
+}
+#wsForm:has(.formTitleEditor) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
+#wsForm:has(.formTitleEditor) > :is(.wsBar, #wsError) {
+  grid-column: 1 / -1;
+}
+#wsDialog #wsForm:has(.formTitleEditor) > .wsFoot {
+  grid-area: 2 / 2;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  border: 0;
+  padding: 8px 10px 8px 0;
+  background: none;
+}
+#wsForm:has(.formTitleEditor) > .wsFoot button {
+  min-width: 80px;
+  justify-content: center;
+}
+.formTitleEditor .titleModes, .formTitleEditor label, .formTitleEditor .titleTools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.formTitleEditor .titleModes {
+  gap: 4px 16px;
+}
+#wsFields .formTitleEditor input[type="radio"] {
+  width: auto;
+  margin: 0;
+  padding: 0;
+  flex: none;
+  accent-color: var(--accent);
+}
+.formTitleEditor section {
+  margin-top: 10px;
+}
+.formTitleEditor strong {
+  display: block;
+  font-weight: 500;
+  margin-bottom: 3px;
+}
+.formTitleEditor .titleTools {
+  gap: 1px;
+  margin-bottom: 3px;
+}
+.formTitleEditor .titleTools button {
+  padding: 4px;
+  color: var(--fg);
+  border-radius: 3px;
+}
+.formTitleEditor button[data-tag="b"], .formTitleEditor button[data-tag="bgcolor"],
+.formTitleEditor button[data-tag="link"] {
+  margin-left: 5px;
+}
+.formTitleEditor button:is([data-tag="link"], [data-tag="bgcolor"], [data-tag="color"]) {
+  color: var(--accent);
+}
+.formTitleEditor button[data-tag="img"] { color: var(--green) }
+.formTitleEditor button[aria-pressed="true"] {
+  background: var(--active);
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+.formTitleEditor :is(.titleText, textarea) {
+  box-sizing: border-box;
+  display: block;
+  width: 100%;
+  height: clamp(84px, 21vh, 165px);
+  padding: 7px;
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  white-space: pre-wrap;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  font: inherit;
+  resize: vertical;
+}
+.formTitleEditor :is(.titleText, textarea):focus {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+.formTitleEditor:not(.isRich) :is(.titleTools, .titleText), .formTitleEditor.isRich textarea {
+  display: none;
+}
+.titleToolDialog {
+  padding: 0;
+  width: min(360px, 94vw);
+}
+.titleToolDialog form > :is(label, strong, .titleSymbols) {
+  display: flex;
+  align-items: center;
+  margin: var(--ui-inset);
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.titleToolDialog input {
+  flex: 1;
+  min-width: 0;
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  padding: var(--ui-pad);
+}
+.titleToolDialog .titleSymbols button {
+  width: 28px;
+  justify-content: center;
+  color: var(--fg);
+}
+@media (max-width: 525px) {
+  #wsForm:has(.formTitleEditor) { display: flex; }
+  #wsDialog #wsForm:has(.formTitleEditor) > .wsFoot {
+    flex-direction: row;
+    justify-content: flex-end;
+  }
+}

@@ -473,7 +473,11 @@ window.formPropertyGroups = (() => {
     const handlers = events(info, node.id);
     const rows = layout ? layout.events(handlers) : handlers;
     const known = new Set(rows.map((e) => e.event));
-    const props = node.props.filter((p) => p.key !== "BaseForm" && !known.has(p.event));
+    const titleMode = node.props.find(p => p.key === "TitleFormatted");
+    const primary = titleMode && formPrimaryTitle(t, node);
+    const props = node.props.filter((p) => p.key !== "BaseForm" && !known.has(p.event) && p !== titleMode &&
+      !(primary && p.key === "Title" && p !== primary));
+    if (primary) props[props.indexOf(primary)] = { ...primary, titleMode };
     const result = [];
     if (node.kind === "Attribute" && node.parent === "0") {
       const otherMain = t.doc.nodes.some(n => n !== node && n.kind === "Attribute" &&
@@ -672,6 +676,8 @@ window.formPropertyGroups = (() => {
     if (!enabled) return;
     function changed(p) {
       if (p.ids) return p.ids.some(id => changed(t.props.get(id)));
+      if (p.titleMode) return node.props.some(field =>
+        (field.key === "Title" || field === p.titleMode) && changed(field));
       if (p.kind === "formEvent") return !!node.changedEvents?.includes(p.key);
       if (p.kind === "formDetail") return !!node.changedProperties?.includes(p.list ? "Settings" : p.key);
       if (node.field) return !!node.field.changedProperties?.includes(p.key);

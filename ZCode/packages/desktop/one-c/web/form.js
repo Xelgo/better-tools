@@ -717,7 +717,7 @@ window.renderForm = function renderForm(root, n, state = {}, fields = [], look =
       }
       else if (!x.title) el.classList.add("emptyDecoration");
       else if (x.formattedTitle) {
-        renderFormattedTitle(el, label, cssColor);
+        renderFormattedTitle(el, label, cssColor, root.pictures);
         if (Number(x.Width) > 0 && x.HorizontalStretch !== "true")
           el.style.width = Number(x.Width) * metrics.unit + 4 + "px";
       } else el.textContent = label;

@@ -1078,6 +1078,21 @@ Consume this routing field before validating the rule payload. Reject other path
 Verify new catalog, document, register and inline field descriptors through
 creation, projection, editing and reimport on both platforms.
 
+### Decoration titles
+
+Expose a decoration's localized Title as one palette row with a formatted
+indicator, rendered value and a chooser. The multilingual editor switches
+between ordinary and formatted text for the whole property. Each translation
+supports text styling, links, symbols and inline pictures. Render 1C markup
+only when formatted is true, as inert text and supported runs in the palette,
+editor and preview. Resolve inline picture references from the project,
+including base configuration pictures in extensions. Preserve missing picture
+references with a visible placeholder. Never interpret a title as HTML.
+
+Cancel discards the dialog draft. Accept changes all edited translations and
+their shared mode in one undoable form edit. Preserve untouched translations,
+unknown markup and picture IDs through save and reopen.
+
 ### Managed form property defaults
 
 The local reader resolves the form XML version and element type against a bundled

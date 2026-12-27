@@ -369,6 +369,7 @@ def group(t,children):
     return node(tr(LABELS[t]) if t in LABELS else t,'group',type=t,children=children)
 
 PICTURE_TYPES = {"png": "png", "jpg": "jpeg", "gif": "gif", "bmp": "bmp", "ico": "x-icon", "svg": "svg+xml"}
+TITLE_IMAGE = re.compile(r'<img\s+(0:[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12})\s*/>', re.I | re.ASCII)
 
 
 class Dump:
@@ -383,6 +384,7 @@ class Dump:
         self._stamp=None
         self._preview_owners = None, None, ()
         self._preview_commands = {}
+        self._preview_picture_ids = {}
         self._preview_bases = {}
         self._movements = {}
         self._preview_config = None, None
@@ -949,6 +951,49 @@ class Dump:
         except (OSError, ValueError):
             return None
 
+    def _title_pictures(self, wanted):
+        """Look up UUIDs in this dump only. A namesake in another dump is not a match."""
+        if self.external or not wanted:
+            return {}
+        result = {}
+        # The support index is optional and can be stale. Verify hits against descriptors.
+        for ref, uid in self.support.names.items():
+            if uid in wanted and ref.startswith("CommonPicture."):
+                obj = self.preview_object(ref.partition(".")[2], "CommonPicture")
+                if obj is not None and obj.get("uuid", "").lower() == uid:
+                    result[uid] = ref
+                    if wanted <= result.keys():
+                        return result
+        folder = self.root / "CommonPictures"
+        try:
+            if folder.resolve() != folder:
+                return result
+            with os.scandir(folder) as entries:
+                for item in entries:
+                    if not item.name.endswith(".xml") or not item.name[:-4].isidentifier():
+                        continue
+                    name = item.name[:-4]
+                    try:
+                        if not item.is_file(follow_symlinks=False):
+                            continue
+                        info = item.stat(follow_symlinks=False)
+                    except OSError:
+                        continue
+                    stamp = info.st_mtime_ns, info.st_size, info.st_ino
+                    previous, uid = self._preview_picture_ids.get(name, (None, None))
+                    if previous != stamp:
+                        obj = self.preview_object(name, "CommonPicture")
+                        uid = obj.get("uuid", "").lower() if obj is not None else None
+                        if uid:
+                            self._preview_picture_ids[name] = stamp, uid
+                    if uid in wanted:
+                        result[uid] = "CommonPicture." + name
+                        if wanted <= result.keys():
+                            break
+        except (OSError, RuntimeError):
+            pass
+        return result
+
     def preview_picture(self, ref):
         # 只读取导出目录中的固定资源，不展开外部压缩包。
         if self.external or not re.fullmatch(r'CommonPicture\.\w+', ref):
@@ -1171,6 +1216,7 @@ class Dump:
                 reader = extension_forms.Preview(self, source, root, minimal)
         commands={x.get('name'):x for x in root.findall('Commands/Command')}
         pictures={}
+        title_images = {}
         fonts = {}
         color_refs = set()
         common_commands = {}
@@ -1355,8 +1401,16 @@ class Dump:
                                 lengths[target]['inputCodeLength'] = props.findtext('CodeLength')
                     fields.update(lengths[target])
             color_refs.update(fields[key] for key in color_keys if key in fields)
-            if x.find("Title[@formatted='true']") is not None:
+            formatted = x.find("Title[@formatted='true']")
+            if formatted is not None:
                 fields['formattedTitle']=True
+                for content in formatted.findall("item/content"):
+                    for match in TITLE_IMAGE.finditer(content.text or ""):
+                        if len(pictures) >= 128:
+                            break
+                        key = match[1]
+                        pictures[key] = None
+                        title_images[key] = key[2:].lower()
             if command is not None:
                 fields['commandRepresentation']=command.findtext('Representation','Auto')
             own = item_picture(x)
@@ -1442,6 +1496,15 @@ class Dump:
                                                 picture=picture, Representation=mode))
                 if picture and picture not in pictures and len(pictures) < 128:
                     pictures[picture] = reader.preview_picture(picture)
+        if title_images:
+            base = reader.base if reader is not self else getattr(self, "base_dump", None)
+            for dump in (self, base):
+                if dump is None:
+                    continue
+                refs = dump._title_pictures({uid for key, uid in title_images.items() if not pictures[key]})
+                for key, uid in title_images.items():
+                    if uid in refs:
+                        pictures[key] = dump.preview_picture(refs[uid])
         layout['pictures']={key:value for key,value in pictures.items() if value}
         layout['styleColors'] = reader.preview_colors(color_refs)
         column_titles.update({a.get('name','')+'.'+c.get('name',''):localized(c,'Title')

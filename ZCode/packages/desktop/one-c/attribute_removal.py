@@ -11,6 +11,7 @@ import threading
 
 from metadata import xml
 from reader_core import core
+import form_titles
 from properties import _spans, _new_slot, inspect_xml, patch_xml
 
 
@@ -32,18 +33,19 @@ def fold_table():
 _FOLD = fold_table()
 
 
-def checked_patch(raw, changes, orders, data, mode, removals=()):
+def checked_patch(raw, changes, orders, data, mode, removals=(), *, dump=None):
     for values in (changes, orders):
         if not isinstance(values, dict) or not all(isinstance(v, str) for v in values.values()):
             raise ValueError(tr("Некорректный набор свойств"))
+    languages = form_titles.languages(dump, raw, changes)
     if data.rules:
-        nodes = inspect_xml(raw)["nodes"]
+        nodes = inspect_xml(raw, title_languages=languages)["nodes"]
         data.annotate(nodes, mode)
         moved = set(orders) | set(orders.values()) | set(removals)
         for n in nodes:
             if not n["support"] and (n["id"] in moved or any(p["id"] in changes for p in n["props"])):
                 raise ValueError(tr("Изменение вложенного объекта запрещено правилами поддержки"))
-    return patch_xml(raw, changes, orders, removals)
+    return patch_xml(raw, changes, orders, removals, title_languages=languages)
 
 
 def files(dump, nested=()):
