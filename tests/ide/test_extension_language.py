@@ -140,6 +140,17 @@ class ExtensionLanguage(McpArea):
             }""")
             self.assertEqual(rows, ["language", "stale"])
 
+    def test_report_survives_a_change_of_the_configuration(self):
+        self.existing()
+        with self.page() as page:
+            page.evaluate("() => objectCheck.run(projects.nodes[1].cfg)")
+            rows = page.evaluate("""() => {
+                const path = projects.nodes[1].cfg.path;
+                objectCheck.changed(new Set([path]));
+                return objectCheck.results.get(path)?.items.map(row => row.code);
+            }""")
+            self.assertEqual(rows, ["language", "stale"])
+
     def test_offer(self):
         self.existing()
         with self.page() as page:

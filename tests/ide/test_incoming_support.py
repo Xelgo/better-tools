@@ -77,9 +77,9 @@ class IncomingSupport(unittest.TestCase):
         self.assertEqual({row["file"] for row in review.rows}, paths)
         for row in review.rows:
             self.assertFalse(row["locked"], row)
-            self.assertEqual(row["linked"], [0, 1, 2])
+            self.assertEqual(review.members(row), [0, 1, 2])
             with self.assertRaises(ValueError):
-                review.apply([i for i in row["linked"] if i != row["id"]])
+                review.apply([i for i in review.members(row) if i != row["id"]])
         original = (self.remote / module).read_bytes()
         (self.remote / module).write_bytes(b"// stale")
         with self.assertRaises(ValueError):
@@ -102,13 +102,13 @@ class IncomingSupport(unittest.TestCase):
         empty, omitted = self.add_common_module("EmptyCode", "55555555-5555-5555-5555-555555555555")
         (self.remote / omitted).unlink()
         review = self.compare()
-        selected = next(row["linked"] for row in review.rows if row["file"] == module)
+        selected = next(review.members(row) for row in review.rows if row["file"] == module)
         self.assertEqual(review.apply(selected), 3)
         self.assertTrue((self.local / descriptor).exists())
         self.assertFalse((self.local / empty).exists())
         self.assertNotIn("EmptyCode", (self.local / "Configuration.xml").read_text())
         remaining = self.compare()
-        self.assertEqual(remaining.apply(remaining.rows[0]["linked"]), 2)
+        self.assertEqual(remaining.apply(remaining.members(remaining.rows[0])), 2)
         self.assertFalse((self.local / omitted).exists())
         self.assertFalse(self.compare().rows)
 
@@ -119,14 +119,14 @@ class IncomingSupport(unittest.TestCase):
         code = next(row for row in review.rows if row["file"] == module)
         self.assertTrue(code["exact"])
         with self.assertRaises(ValueError):
-            review.apply(code["linked"], [dict(index=code["id"], text="manual")])
+            review.apply(review.members(code), [dict(index=code["id"], text="manual")])
         path = self.remote / descriptor
         original = path.read_text()
         for old, new in [("NewCode", "OtherName"), ("CommonModule", "Catalog"), (OTHER, "bad")]:
             path.write_text(original.replace(old, new))
             self.assertTrue(all(row["locked"] for row in self.compare().rows))
         path.write_text(original)
-        self.assertEqual(review.apply(code["linked"]), 3)
+        self.assertEqual(review.apply(review.members(code)), 3)
         path.write_text(original.replace(OTHER, ROOT))
         (self.remote / module).write_bytes(b"// changed")
         self.assertTrue(next(row for row in self.compare().rows if row["file"] == module)["locked"])
@@ -286,7 +286,7 @@ class IncomingSupport(unittest.TestCase):
         (self.remote / RULES).write_bytes(rules(2, 1))
         review = self.compare()
         row = next(r for r in review.rows if r["file"] == MODULE)
-        self.assertEqual(len(row["linked"]), 2)
+        self.assertEqual(len(review.members(row)), 2)
         with self.assertRaises(ValueError):
             review.apply([row["id"]])
         import project_writes
@@ -296,11 +296,11 @@ class IncomingSupport(unittest.TestCase):
                 raise OSError("test")
             original(path, old, data, **options)
         with patch.object(project_writes, "put", fail), self.assertRaises(OSError):
-            review.apply(row["linked"])
+            review.apply(review.members(row))
         self.assertEqual((self.local / MODULE).read_bytes(), b"// original")
         self.assertEqual((self.local / RULES).read_bytes(), rules())
         review = self.compare()
-        self.assertEqual(review.apply(row["linked"]), 2)
+        self.assertEqual(review.apply(review.members(row)), 2)
         self.assertEqual((self.local / RULES).read_bytes(), rules(2))
         self.assertEqual(Dump(self.local).support.mode(OBJ), 2)
 

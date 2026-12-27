@@ -130,29 +130,30 @@ class TransferFiles(unittest.TestCase):
             rows = self.rows(review)
             for key in OBJECTS:
                 with self.subTest(extension=extension, operation=operation, key=key):
-                    linked = rows[base_of(key) + ".xml"]["linked"]
+                    linked = review.members(rows[base_of(key) + ".xml"])
                     self.assertLessEqual(paths_of(key), {review.rows[i]["file"] for i in linked})
                     for rel in paths_of(key):
                         with self.assertRaisesRegex(ValueError, "связанные"):
                             review.apply([row["id"] for row in review.rows if row["file"] != rel])
             self.assertEqual(self.content(local), before)
 
-    def test_reordered_extension_links_its_composition_in_both_languages(self):
+    def test_reordered_extension_selects_order_separately(self):
         a, b, added, removed = list(OBJECTS)[:4]
         local = self.tree({a: {}, b: {}, removed: {}}, extension=True)
         remote = self.tree({b: {}, a: {}, added: {}}, extension=True)
         config = remote / "Configuration.xml"
         config.write_bytes(config.read_bytes().replace(ROOT.encode(), VENDOR.encode()))
-        for lang, label in (("ru", "Состав и порядок"), ("en", "Content and order")):
+        for lang, label in (("ru", "Порядок"), ("en", "Order")):
             with self.subTest(lang=lang), language.using(lang):
                 review = self.compare(local, remote, extension=True)
                 row = next(r for r in review.rows if r["path"][-1] == label)
-                self.assertEqual({review.rows[i]["file"] for i in row["linked"]},
-                                 {"Configuration.xml", base_of(added) + ".xml", base_of(removed) + ".xml"})
+                self.assertNotIn("group", row)
+                review.selection([row["id"]])
                 added_row = next(r for r in review.rows if r["kind"] == "add")
                 self.assertTrue(added_row["right"].endswith(" B" if lang == "en" else " Б"))
-                with self.assertRaises(ValueError):
-                    review.selection([row["id"]])
+                files = {review.rows[i]["file"] for i in review.members(added_row)}
+                self.assertEqual(files, {"Configuration.xml", base_of(added) + ".xml"})
+                review.selection(review.members(added_row))
 
     def test_picture_changes_its_format(self):
         key = ("CommonPicture", "Logo")
@@ -161,7 +162,7 @@ class TransferFiles(unittest.TestCase):
         review = self.compare(local, remote)
         self.assertEqual({row["kind"] for row in review.rows}, {"add", "remove", "edit"})
         for row in review.rows:
-            self.assertEqual(row["linked"], [0, 1, 2])
+            self.assertEqual(review.members(row), [0, 1, 2])
         self.assertEqual(review.apply([0, 1, 2]), 3)
         self.assertEqual(self.content(local), self.content(remote))
 
@@ -244,8 +245,10 @@ class TransferFiles(unittest.TestCase):
         local, remote = self.tree({key: OBJECTS[key]}), self.tree({})
         (local / "CommonTemplates/Data/Ext/.hidden").write_bytes(b"")
         review = self.compare(local, remote)
-        with self.assertRaisesRegex(ValueError, "Остались файлы объекта.*CommonTemplates/Data/Ext/.hidden"):
-            review.apply([row["id"] for row in review.rows])
+        for row in review.rows:
+            self.assertTrue(row["locked"])
+            self.assertRegex(row["reason"], "Остались файлы объекта.*CommonTemplates/Data/Ext/.hidden")
+        self.assertEqual(review.apply([row["id"] for row in review.rows if not row["locked"]]), 0)
         self.assertTrue((local / "CommonTemplates/Data/Ext/Template.bin").is_file())
 
     def test_backup_rollback_and_stale(self):
@@ -307,7 +310,7 @@ class TransferFiles(unittest.TestCase):
                         b"</Name>", b"</Name><ObjectBelonging>Adopted</ObjectBelonging>"))
             review = self.compare(local, remote, extension=True)
             rows = self.rows(review)
-            self.assertIn(rows[picture]["id"], rows[body]["linked"])
+            self.assertIn(rows[picture]["id"], review.members(rows[body]))
             review.apply([row["id"] for row in review.rows])
             self.assertEqual(self.content(local), self.content(remote))
 
