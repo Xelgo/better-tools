@@ -1235,6 +1235,9 @@ def translate_properties(nodes):
                 prop["label"] = lookup(title, title) + " (" + suffix
             else:
                 prop["label"] = lookup(label, label)
+            # 命令集合保存命令标识符列表，不能把它当作可翻译的枚举字典。
+            if form and prop["kind"] == "commandSet":
+                continue
             # A large form has many thousands of simple fields. Only its enums need another lookup.
             if form and "display" not in prop:
                 if prop["key"] in ("TypeLink", "UserSettingsGroup") and "choices" in prop:

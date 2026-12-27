@@ -160,6 +160,8 @@ class ListEditor(McpArea):
         self.assertEqual(xml(self.file).findtext(f".//Table[@name='{table}']/UserSettingsGroup"), group)
 
     def test_create_query_from_ui_in_english(self):
+        self.fixture("<ListSettings/>")
+        self.list_name = name()
         with patch.dict(os.environ, ONEC_SYSTEM_LANGUAGE="en"):
             url = self.enterContext(reader(self.root))
         browser = self.enterContext(sync_playwright()).chromium.launch()
@@ -172,11 +174,14 @@ class ListEditor(McpArea):
         page.wait_for_selector("#tree .row")
         page.evaluate("ideTheme.set('dark')")
         page.evaluate("path => window.openReference(path)", self.data["path"] + ".xml")
+        page.wait_for_function("active?.ready && active.mode === 'form'")
         page.click("#addFormAttribute")
         page.fill("#metadataName", self.list_name)
         page.check('#metadataTypes input[value="DynamicList"]')
         page.click("#metadataDone")
         row = page.locator(f'#formData [data-form-path="{self.list_name}"] [data-field]')
+        expect(page.locator("#metadataDialog")).to_be_hidden()
+        page.wait_for_function("name => !active.previewing && active.doc.layout.listSources[name]", arg=self.list_name)
         row.dblclick()
         expect(page.locator("#listTabs")).to_contain_text("Filter")
         page.check("#listManual")
