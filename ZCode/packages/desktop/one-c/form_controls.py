@@ -85,6 +85,16 @@ def kinds_for(info):
     return {key: tr(FIELDS[key]) for key in kinds if not info.get("table") or key in _COLUMNS}
 
 
+def choice_types(path, available):
+    values = ("xs:string", "xs:decimal", "xs:boolean", "xs:dateTime")
+    if not path:
+        return values
+    data = available.get(path, {})
+    types = data.get("types") or [{"Строка": "xs:string", "Булево": "xs:boolean",
+                                    "Число": "xs:decimal", "Дата": "xs:dateTime"}.get(data.get("dataType"))]
+    return tuple(t for t in values if t in types)
+
+
 def describe(doc):
     """Attach structural properties to the outgoing snapshot, never to the generic XML patcher."""
     doc["formFieldKinds"] = {key: tr(label) for key, label in FIELDS.items()}
@@ -113,6 +123,14 @@ def describe(doc):
                 choices = doc["formColumnKinds" if column else "formFieldKinds"]
             if kind not in choices:
                 choices = {kind: tr(FIELDS[kind]), **choices}
+            if kind in ("InputField", "RadioButtonField") and editable and node.get("orderGroup"):
+                lists = [p for p in node["props"] if p["key"] == "ChoiceList"]
+                allowed = choice_types(path, doc["formPaths"])
+                if len(lists) == 1 and allowed and len(paths) <= 1:
+                    prop = lists[0]
+                    rows = [] if prop.get("implicit") else prop.get("choiceItems")
+                    if rows is not None and all(r["type"] in allowed for r in rows):
+                        prop.update(kind="choiceList", choiceItems=rows, valueTypes=allowed)
         node["props"].insert(1, dict(id=node["id"] + ":ElementKind", key="ElementKind", label="Вид",
                                     group="Основные", value=kind, display=choices[kind], choices=choices,
                                     kind="choice" if editable and len(choices) > 1 else "readonly"))

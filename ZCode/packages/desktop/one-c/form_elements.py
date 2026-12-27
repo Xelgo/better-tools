@@ -1,13 +1,16 @@
 """Data-bound controls in a managed form. XML addresses are local to each draft step."""
 
 from language import tr
+import json
 import re
+from datetime import datetime
 from hashlib import sha256
 from xml.sax.saxutils import escape
 
 import choice_forms
 import creation
 import dynamic_list
+import designer_xml
 import extension_forms
 import form_appearance
 import form_clipboard
@@ -18,7 +21,7 @@ import managed_forms
 from data_types import attribute_source, description, form_object, read_types
 from extension_fields import standards
 from metadata import existing_name, localized, object_path, xml
-from properties import _spans, inspect_xml, patch_xml
+from properties import _spans, inspect_xml, literal_choices, patch_xml
 from xml_schema import form_fields
 
 
@@ -575,16 +578,11 @@ def check_conversion(root, item, kind):
                             {"names": ", ".join(unsupported)}))
 
 
-def change_control(raw, spec, key, available, support, mode):
-    if not isinstance(spec, dict) or spec.keys() != {"name", key} or not isinstance(spec[key], str) or not spec[key]:
-        raise ValueError(tr("Укажите элемент формы и новое значение"))
-    name = existing_name(spec["name"])
+def editable_control(raw, name, support, mode):
+    name = existing_name(name)
     root = xml(raw)
-    working = form_controls.controls(root)
+    working = form_rename.controls(root)
     item = form_controls.find(working, name)
-    field = item.tag in form_controls.FIELDS
-    if not field and (key == "dataPath" or item.tag not in form_controls.DECORATIONS):
-        raise ValueError(tr("Выберите поле или декорацию формы"))
     if item in extension_forms.borrowed_items(root):
         raise ValueError(tr("Заимствованный элемент принадлежит основной форме"))
     refs = {root: "0"}
@@ -601,20 +599,175 @@ def change_control(raw, spec, key, available, support, mode):
         support.annotate(nodes, mode)
         if any(not n["support"] and (n["id"] == ref or n["id"].startswith(ref + ".")) for n in nodes):
             raise ValueError(tr("Изменение запрещено правилами поддержки"))
+    return root, item, ref, parents[parents[item]], working
+
+
+def write_control_property(raw, root, item, ref, key, text):
+    fields = form_fields(root.get("version", "2.20"), item.tag)
+    if key not in fields or len(item.findall(key)) > 1:
+        raise ValueError(tr("Элемент формы недоступен для изменения"))
+    field = item.find(key)
+    content = creation.formatted(text, ref.count(".") + 1)
+    if field is None:
+        if not text:
+            return raw
+        ranks = {tag: i for i, tag in enumerate(fields)}
+        index = next((i for i, child in enumerate(item) if ranks.get(child.tag, len(fields)) > ranks[key]), None)
+        return creation.insert(raw, ref, content, index, container=item.tag)
+    address = f"{ref}.{list(item).index(field)}"
+    start, end = _spans(raw, {address}, whole=True)[address]
+    if b"<!" in raw[start:end] or b"<?" in raw[start:end]:
+        raise ValueError(tr("Сложное содержимое свойства доступно только для просмотра"))
+    if not text:
+        start = len(raw[:start].rstrip())
+    if b"\r\n" not in raw:
+        content = content.replace("\r\n", "\n")
+    return raw[:start] + content.encode() + raw[end:]
+
+
+def visibility_roles(dump):
+    try:
+        owner = creation.type_owner(dump)
+    except (OSError, IndexError):
+        return []
+    return [role.text for role in owner.findall("ChildObjects/Role")
+            if role.text and role.text.isidentifier()] if owner is not None else []
+
+
+def read_visibility(field, roles):
+    if field is None:
+        return dict(common=True, roles={})
+    if (field.attrib or (field.text or "").strip() or not len(field) or field[0].tag != "Common" or field[0].attrib
+            or any(len(child) or child.text not in ("true", "false") or (child.tail or "").strip() for child in field)):
+        return
+    overrides = {}
+    for child in field[1:]:
+        prefix, _, role = child.get("name", "").partition(".")
+        if (child.tag != "Value" or set(child.attrib) != {"name"} or prefix != "Role"
+                or role not in roles or role in overrides):
+            return
+        overrides[role] = child.text == "true"
+    return dict(common=field[0].text == "true", roles=overrides)
+
+
+def describe_visibility(dump, raw, doc):
+    doc["visibilityRoles"] = visibility_roles(dump)
+    roles = set(doc["visibilityRoles"])
+    explicit = {}
+    for node in doc["nodes"]:
+        if not node.get("orderGroup") or not node["support"] or node.get("extensionOrigin") in ("source", "borrowed"):
+            continue
+        fields = [p for p in node["props"] if p["key"] == "UserVisible"]
+        if len(fields) != 1:
+            continue
+        field = fields[0]
+        if field.get("implicit"):
+            field.update(kind="userVisible", value='{"common":true,"roles":{}}')
+        else:
+            explicit[field["id"]] = field
+    if explicit:
+        root = xml(raw)
+        for ref, (start, end) in _spans(raw, explicit, whole=True).items():
+            if b"<!" in raw[start:end] or b"<?" in raw[start:end]:
+                continue
+            field = root
+            for i in ref.split(".")[1:]:
+                field = field[int(i)]
+            value = read_visibility(field, roles)
+            if value:
+                explicit[ref].update(kind="userVisible", value=json.dumps(value, ensure_ascii=False))
+
+
+def change_visibility(dump, raw, spec, support, mode):
+    if not isinstance(spec, dict) or spec.keys() != {"name", "common", "roles"}:
+        raise ValueError(tr("Укажите элемент формы и новое значение"))
+    root, item, ref, _, _ = editable_control(raw, spec["name"], support, mode)
+    allowed = set(visibility_roles(dump))
+    roles, common = spec["roles"], spec["common"]
+    if (not read_visibility(item.find("UserVisible"), allowed) or type(common) is not bool
+            or not isinstance(roles, dict) or not roles.keys() <= allowed
+            or not all(type(value) is bool for value in roles.values())):
+        raise ValueError(tr("Проверьте пользовательскую видимость и роли конфигурации"))
+    text = ""
+    if not common or roles:
+        values = "".join(f'<xr:Value name="Role.{role}">{str(value).lower()}</xr:Value>'
+                         for role, value in roles.items())
+        text = ('<UserVisible xmlns:xr="http://v8.1c.ru/8.3/xcf/readable">'
+                f'<xr:Common>{str(common).lower()}</xr:Common>{values}</UserVisible>')
+    return write_control_property(raw, root, item, ref, "UserVisible", text), spec["name"]
+
+
+def valid_choice(kind, value):
+    if kind == "xs:boolean":
+        return value in ("true", "false")
+    if kind == "xs:decimal":
+        return re.fullmatch(r"-?[0-9]+(?:\.[0-9]+)?", value) and sum(c.isdigit() for c in value) <= 38
+    if kind == "xs:dateTime":
+        if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}", value):
+            return False
+        try:
+            datetime.fromisoformat(value)
+        except ValueError:
+            return False
+    return True
+
+
+def change_choices(raw, spec, available, support, mode):
+    if not isinstance(spec, dict) or spec.keys() != {"name", "items"} or not isinstance(spec["items"], list):
+        raise ValueError(tr("Укажите элемент формы и новое значение"))
+    root, item, ref, _, _ = editable_control(raw, spec["name"], support, mode)
+    allowed = form_controls.choice_types(item.findtext("DataPath"), available)
+    field = item.find("ChoiceList")
+    existing = [] if field is None else literal_choices(field)
+    if (item.tag not in ("InputField", "RadioButtonField") or not allowed or existing is None
+            or any(row["type"] not in allowed for row in existing)):
+        raise ValueError(tr("Сложное содержимое свойства доступно только для просмотра"))
+    rows = []
+    for index, row in enumerate(spec["items"], 1):
+        if (not isinstance(row, dict) or row.keys() != {"type", "value", "title"}
+                or not all(isinstance(v, str) and len(v) <= 65535 and not re.search(
+                    r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]", v) for v in row.values())
+                or row["type"] not in allowed or not valid_choice(row["type"], row["value"])):
+            raise ValueError(tr("Проверьте тип и значение в строке {index} списка выбора", {"index": index}))
+        title = escape(row["title"]).replace("\r", "&#13;")
+        value = escape(row["value"]).replace("\r", "&#13;")
+        caption = (f"<Presentation><v8:item><v8:lang>ru</v8:lang><v8:content>{title}</v8:content>"
+                   "</v8:item></Presentation>") if title else "<Presentation/>"
+        rows.append('<xr:Item><xr:Presentation/><xr:CheckState>0</xr:CheckState>'
+                    f'<xr:Value xsi:type="FormChoiceListDesTimeValue">{caption}'
+                    f'<Value xsi:type="{row["type"]}">{value}</Value></xr:Value></xr:Item>')
+    ns = designer_xml.namespaces("xr v8 xs xsi", root.get("version", "2.20"))
+    text = f'<ChoiceList{ns}>{"".join(rows)}</ChoiceList>' if rows else ""
+    return write_control_property(raw, root, item, ref, "ChoiceList", text), spec["name"]
+
+
+def change_control(raw, spec, key, available, support, mode):
+    if not isinstance(spec, dict) or spec.keys() != {"name", key} or not isinstance(spec[key], str) or not spec[key]:
+        raise ValueError(tr("Укажите элемент формы и новое значение"))
+    name = spec["name"]
+    root, item, ref, parent, working = editable_control(raw, name, support, mode)
+    field = item.tag in form_controls.FIELDS
+    if not field and (key == "dataPath" or item.tag not in form_controls.DECORATIONS):
+        raise ValueError(tr("Выберите поле или декорацию формы"))
     kind = spec.get("kind", item.tag)
     path = data_path(spec.get("dataPath", item.findtext("DataPath", "")).strip(), available)
     if kind not in (form_controls.FIELDS if field else form_controls.DECORATIONS) or key == "dataPath" and not path:
         raise ValueError(tr("Вид элемента не подходит к типу данных"))
-    form_controls.check_placement(working, parents[parents[item]], available, path, kind,
+    form_controls.check_placement(working, parent, available, path, kind,
                                   borrowed=root.find("BaseForm") is not None)
     if key == "dataPath":
+        if item.find("ChoiceList") is not None and path != item.findtext("DataPath"):
+            existing = literal_choices(item.find("ChoiceList"))
+            allowed = form_controls.choice_types(path, available)
+            if existing is None or any(row["type"] not in allowed for row in existing):
+                raise ValueError(tr("Список выбора не соответствует новому пути к данным"))
         binding = item.find("DataPath")
         if binding is None:
             text = f"<DataPath>{escape(path)}</DataPath>"
             return creation.insert(raw, ref, text, 0 if len(item) else None, container=item.tag), name
         if binding.attrib:
             raise ValueError(tr("Сложное содержимое свойства доступно только для просмотра"))
-        address = refs[binding]
+        address = f"{ref}.{list(item).index(binding)}"
         start, end, prefix, suffix = _spans(raw, {address})[address]
         return raw[:start] + prefix + escape(path).encode() + suffix + raw[end:], name
     if kind == item.tag:
@@ -666,7 +819,8 @@ def project(dump, rel, raw, structure, draft, support, mode, renames=None, pictu
                         raise ValueError(tr("Изменение запрещено правилами поддержки"))
             raw = patch_xml(raw, changes, orders, removed)
         if len(step.keys() & {"move", "purpose", "attribute", "attributeType", "removeAttribute", "renameAttribute",
-                              "dynamicList", "appearance", "renameItem", "element", "changeKind", "changeDataPath"}) != 1:
+                              "dynamicList", "appearance", "renameItem", "element", "changeKind", "changeDataPath",
+                              "changeVisibility", "changeChoices"}) != 1:
             raise ValueError(tr("За один шаг можно выполнить только одну операцию формы"))
         if b"<BaseForm" in raw:
             if "purpose" in step:
@@ -691,6 +845,10 @@ def project(dump, rel, raw, structure, draft, support, mode, renames=None, pictu
             raw, name = change_control(raw, step["changeKind"], "kind", available, support, mode)
         elif "changeDataPath" in step:
             raw, name = change_control(raw, step["changeDataPath"], "dataPath", available, support, mode)
+        elif "changeVisibility" in step:
+            raw, name = change_visibility(dump, raw, step["changeVisibility"], support, mode)
+        elif "changeChoices" in step:
+            raw, name = change_choices(raw, step["changeChoices"], available, support, mode)
         elif "appearance" in step:
             source = extension_forms.original(dump, rel) if b"<BaseForm" in raw else None
             spec = step["appearance"]

@@ -3,6 +3,7 @@ globalThis.formPropertyEditor = (prop) => {
   if (prop.kind === "choice" && prop.key === "ElementKind") return "elementKind";
   if (prop.kind === "text" && prop.key.endsWith("Color")) return "color";
   if (prop.kind === "text" && prop.key === "Shortcut") return "shortcut";
+  if (prop.kind === "text" && prop.key.endsWith("Font")) return "font";
   if (["text", "multiline"].includes(prop.kind) && ["Format", "EditFormat"].includes(prop.key)) return "format";
   return prop.kind;
 };

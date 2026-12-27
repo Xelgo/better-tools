@@ -62,7 +62,7 @@ window.formElementsDraft = (() => {
     if (active !== t || !t.ready || t.saving || !t.support || t.previewing)
       throw Error(tr("Форма занята или недоступна для изменения"));
     const before = snapshot(t);
-    const editingControl = operation.changeKind || operation.changeDataPath;
+    const editingControl = operation.changeKind || operation.changeDataPath || operation.changeVisibility || operation.changeChoices;
     const rename = operation.renameItem;
     if (rename && (t.moduleTab?.dirty || t.moduleTab?.saving || t.moduleTab?.loading))
       throw Error(tr("Сначала сохраните модуль формы."));
@@ -532,5 +532,7 @@ window.formElementsDraft = (() => {
     changeList: (t, dynamicList) => change(t, { dynamicList }),
     changeKind: (t, changeKind) => change(t, { changeKind }),
     changeDataPath: (t, changeDataPath) => change(t, { changeDataPath }),
+    changeVisibility: (t, changeVisibility) => change(t, { changeVisibility }),
+    changeChoices: (t, changeChoices) => change(t, { changeChoices }),
     changePurpose: (t, purpose) => change(t, { purpose }) };
 })();

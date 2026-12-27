@@ -1,6 +1,7 @@
 """End-to-end document/preview/save contract shared by the form editor and MCP."""
 
 import sys
+import json
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -122,6 +123,39 @@ class KindChanges(unittest.TestCase):
                    dict(element=dict(dataPath="Graph")))
         self.assertEqual(xml(self.file).findtext(".//InputField/DataPath"), "Rows.Text")
         self.assertEqual(xml(self.file).findtext(".//ChartField/DataPath"), "Graph")
+
+    def test_role_exceptions_and_reset(self):
+        cfg = self.dump.root / "Configuration.xml"
+        cfg.write_bytes(b"<MetaDataObject><Configuration><ChildObjects><Role>Reviewer</Role>"
+                        b"</ChildObjects></Configuration></MetaDataObject>")
+        doc = self.form('<InputField name="Sample" id="7"><DataPath>Text</DataPath></InputField>')
+        self.assertEqual(doc["visibilityRoles"], ["Reviewer"])
+        self.assertEqual(prop(doc, "Sample", "UserVisible")["kind"], "userVisible")
+        values = dict(common=False, roles=dict(Reviewer=True))
+        step = dict(changeVisibility=dict(name="Sample", **values))
+        for invalid in (dict(Reviewer="true"), {"Fake": True}, {"Reviewer><x": False}):
+            self.reject(dict(changeVisibility=dict(name="Sample", common=True, roles=invalid)))
+        preview = self.apply(step, preview=True)
+        self.assertEqual(json.loads(prop(preview, "Sample", "UserVisible")["value"]), values)
+        self.assertEqual(self.file.read_bytes(), self.raw)
+        result = self.apply(step)
+        self.assertEqual(json.loads(prop(result, "Sample", "UserVisible")["value"]), values)
+        self.assertEqual(xml(self.file).findtext(".//UserVisible/Common"), "false")
+        self.assertEqual(xml(self.file).find(".//UserVisible/Value").get("name"), "Role.Reviewer")
+        self.raw = self.file.read_bytes()
+        cfg.write_bytes(b"<MetaDataObject><Configuration/></MetaDataObject>")
+        self.reject(step)
+        cfg.write_bytes(b"<MetaDataObject><Configuration><ChildObjects><Role>Reviewer</Role>"
+                        b"</ChildObjects></Configuration></MetaDataObject>")
+        self.apply(dict(changeVisibility=dict(name="Sample", common=True, roles={})))
+        self.assertIsNone(xml(self.file).find(".//UserVisible"))
+
+    def test_preserve_complex_role_markup(self):
+        for value in ('<Common>false</Common><!--custom-->', '<Common>true</Common><Other/>',
+                      '<Common>false</Common><Value name="Role.Absent">true</Value>'):
+            doc = self.form(f'<Button name="Cmd" id="2"><UserVisible>{value}</UserVisible></Button>')
+            self.assertEqual(prop(doc, "Cmd", "UserVisible")["kind"], "readonly")
+            self.reject(dict(changeVisibility=dict(name="Cmd", common=True, roles={})))
 
 
 if __name__ == "__main__":

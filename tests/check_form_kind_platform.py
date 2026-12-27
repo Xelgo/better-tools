@@ -13,14 +13,17 @@ from creation import create, catalog
 from extension_borrow import borrow
 from form_controls import FIELDS
 from metadata import xml
+from properties import literal_choices
 import storage
 
 
 def exercise(folder, exe):
+    choices = [dict(type="xs:string", value="A & B", title="Выбор")]
     def run(*args):
         env = dict(os.environ, TEMP=str(folder), TMP=str(folder), TMPDIR=str(folder))
         result = subprocess.run([exe, *args, f"--db-path={folder / 'db'}", f"--data={folder / 'data'}"],
-                                capture_output=True, cwd=folder, timeout=180, env=env)
+                                capture_output=True, cwd=folder, timeout=180, env=env,
+                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         log = (result.stdout + result.stderr).decode("utf8", "replace")
         if result.returncode or "[ERROR]" in log or "[WARN]" in log:
             raise RuntimeError(f"{args} {log[-2000:]}")
@@ -37,12 +40,19 @@ def exercise(folder, exe):
         expected, actual = items(root), items(out)
         assert expected == actual, set(expected.items()) ^ set(actual.items())
         assert set(FIELDS) <= {values[0] for values in actual.values()}
+        target = "LocalUnbound" if out.name == "main" else "Test_Unbound"
+        visible = xml(out / rel).find(f"ChildItems/RadioButtonField[@name='{target}']/UserVisible")
+        assert literal_choices(xml(out / rel).find(f"ChildItems/RadioButtonField[@name='{target}']/ChoiceList")) == choices
+        assert visible is not None and visible.findtext("Common") == "false"
+        if out.name == "main":
+            assert visible.findtext("Value[@name='Role.Reader']") == "true"
         print(exe, len(actual), "form items after export", out.name, flush=True)
 
     root, src, ext, out = (folder / name for name in ("input", "main", "extension", "output"))
     run("infobase", "create")
     run("config", "export", root)
     dump = Dump(root)
+    create(dump, dict(kind="Role", name="Reader", revision=catalog(dump)["revision"]), Conflict)
     spec = dict(kind="CommonForm", name="Probe", revision=catalog(dump)["revision"])
     descriptor = create(dump, spec, Conflict)["item"]["path"]
     rel = descriptor[:-4] + "/Ext/Form.xml"
@@ -61,6 +71,9 @@ def exercise(folder, exe):
             dict(element=dict(kind="InputField", name=prefix + "Unbound")),
             dict(changeDataPath=dict(name=prefix + "Unbound", dataPath=prefix + "Entry")),
             dict(changeKind=dict(name=prefix + "Unbound", kind="RadioButtonField")),
+            dict(changeChoices=dict(name=prefix + "Unbound", items=choices)),
+            dict(changeVisibility=dict(name=prefix + "Unbound", common=False,
+                                       roles={"Reader": True} if prefix == "Local" else {})),
         ]
 
     write(dump, steps + conversions("Local"))

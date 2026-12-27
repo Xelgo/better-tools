@@ -1,5 +1,6 @@
 """Round-trip sparse form edits through Designer in a new disposable file database."""
 
+import json
 import subprocess
 import sys
 import tempfile
@@ -65,7 +66,9 @@ def exercise(base, exe):
         "UsualGroup": {"ShowTitle": "false", "Group": "Vertical"},
         "InputField": {"Width": "21", "Visible": "false", "MultiLine": "true", "Title": "Тест & <1>",
                        "TextColor": "web:Red", "BackColor": "#123456", "BorderColor": "style:FormTextColor",
-                       "Shortcut": "Ctrl+Shift+Q"},
+                       "Shortcut": "Ctrl+Shift+Q",
+                       "Font": '{"kind":"Absolute","faceName":"Arial","height":"13","bold":"true"}',
+                       "TitleFont": '{"kind":"StyleItem","ref":"style:NormalTextFont"}'},
         "Button": {"HorizontalStretch": "true", "DefaultButton": "true"},
     }
 
@@ -94,6 +97,11 @@ def exercise(base, exe):
     after = props((out / rel).read_bytes())
     for kind, entries in values.items():
         for key, value in entries.items():
+            if key.endswith("Font"):
+                # Designer supplies the omitted flags and scale for an absolute font.
+                actual = after[kind][key]
+                assert actual["kind"] == "text" and json.loads(value).items() <= json.loads(actual["value"]).items(), actual
+                continue
             assert after[kind][key]["value"] == value, (kind, key, after[kind][key])
     edit(form.read_bytes(), True)
     restored = props(form.read_bytes())

@@ -340,6 +340,7 @@ def document(dump, rel, raw, *, renames=(), copied=None, form_paths=None):
             extension_fields.annotate(dump, source, raw, doc)
             form_elements.main_paths(dump, source, doc)
             form_controls.describe(doc)
+            form_elements.describe_visibility(dump, raw, doc)
             doc['bindingInfo'] = form_commands.describe(dump, rel, raw, revision, source)
         elif 'CHOICE' in managed_forms.purposes_for(doc['nodes'][0]['kind']):
             owner = creation.xml(raw)[0]

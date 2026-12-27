@@ -53,6 +53,14 @@ def exercise(root):
         expect(kind).to_have_value("InputField")
         page.evaluate("historyStep(true)")
         expect(kind).to_have_value("RadioButtonField")
+        visibility = palette.locator('[data-key="UserVisible"] button')
+        initial_visibility = visibility.inner_text()
+        visibility.click()
+        page.uncheck("#formVisibilityCommon")
+        page.click("#wsApply")
+        expect(page.locator("#wsDialog")).to_be_hidden()
+        page.evaluate("historyStep(false)")
+        expect(visibility).to_have_text(initial_visibility)
         color.locator(".formColorChoice").click()
         options = page.locator("#formColorList option").evaluate_all("items => items.map(o => o.value)")
         assert len(options) == len(set(options))
@@ -79,6 +87,8 @@ def exercise(root):
         shortcut.click()
         page.keyboard.press("a")
         expect(page.locator("#wsApply")).to_be_disabled()
+        page.keyboard.press("Control+Delete")
+        expect(page.locator("#formShortcut")).to_have_value("Ctrl+Del")
         page.keyboard.press("Control+Shift+Q")
         page.click("#wsApply")
         expect(shortcut).to_contain_text("Ctrl+Shift+Q")
@@ -88,6 +98,18 @@ def exercise(root):
         expect(shortcut).not_to_contain_text("Ctrl+Shift+Q")
         page.evaluate("historyStep(false)")
         expect(shortcut).to_contain_text("Ctrl+Shift+Q")
+        font = palette.locator('[data-key="Font"] .formFontChoice')
+        font.click()
+        page.fill("#formFontFace", "Arial")
+        page.fill("#formFontSize", "13")
+        page.check("#formFontBold")
+        page.click("#wsApply")
+        expect(font).to_contain_text("Arial")
+        expect(font).to_contain_text("13")
+        palette.locator('[data-key="Font"] .resetProperty').click()
+        expect(font).not_to_contain_text("Arial")
+        page.evaluate("historyStep(false)")
+        expect(font).to_contain_text("Arial")
         page.click("#addFormAttribute")
         for code in ("TextDocument", "FormattedDocument", "PDFDocument"):
             expect(page.locator(f'#metadataTypes input[value="{code}"]')).to_be_visible()
@@ -116,6 +138,8 @@ def exercise(root):
         doc = xml(source)
         assert doc.findtext(f"ChildItems/RadioButtonField[@name='{field}']/BackColor") == "web:Red"
         assert doc.findtext(f"ChildItems/RadioButtonField[@name='{field}']/Shortcut") == "Ctrl+Shift+Q"
+        attrs = doc.find(f"ChildItems/RadioButtonField[@name='{field}']/Font").attrib
+        assert attrs["faceName"] == "Arial" and attrs["height"] == "13" and attrs["bold"] == "true"
         assert doc.find(f"ChildItems/PictureDecoration[@name='{decoration}']") is not None
         page.reload()
         page.wait_for_selector("#tree .row")
@@ -123,6 +147,7 @@ def exercise(root):
         select_element(field)
         expect(kind).to_have_value("RadioButtonField")
         expect(color).to_contain_text("web:Red")
+        expect(font).to_contain_text("Arial")
         assert not errors, errors
         browser.close()
 

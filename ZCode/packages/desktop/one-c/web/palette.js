@@ -180,81 +180,6 @@ function applyValue(t, p, value) {
   if (p.value === value) delete t.changes[p.id];
   else t.changes[p.id] = value;
 }
-function paintForm(t, focus = false) {
-  if (!t.doc.layout) return;
-  const layout = structuredClone(t.doc.layout);
-  const look = previewLook(layout);
-  const commands = new Map(t.doc.nodes.filter(n => n.kind === "Command").map(n => [n.name, n]));
-  function patch(x) {
-    const node = t.byId.get(x.ref);
-    if (node) {
-      const title = node.props.find((p) => p.key === "Title");
-      if (title && (title.value || title.id in t.changes)) x.title = valueOfProp(t, title);
-      const command = x.CommandName?.startsWith("Form.Command.") && commands.get(x.cmd);
-      if (command) {
-        const commandTitle = command.props.find(p=>p.key==="Title");
-        if (commandTitle && !(title && valueOfProp(t, title))) x.title = valueOfProp(t,commandTitle);
-        x.commandRepresentation = formProp(t, command, "Representation") || x.commandRepresentation;
-      }
-      const own = node.props.find(p => p.kind === "picture");
-      const inherited = command && command.props.find(p => p.kind === "picture");
-      if (own) {
-        const commandPicture = inherited ? t.changes[inherited.id] ?? x.commandPicture : x.commandPicture;
-        x.picture = (t.changes[own.id] ?? x.ownPicture) || commandPicture;
-      }
-      for (const p of node.props) {
-        // В 8.5 группа без Representation выше группы с явным WeakSeparation.
-        const implicitGroup = look !== "taxi" && x.kind === "UsualGroup" && p.key === "Representation";
-        if ((layout.previewAttributes || implicitGroup) && p.implicit && !(p.id in t.changes)) continue;
-        if (formPropertyEditor(p) === "color" && p.id in t.changes) {
-          const color = valueOfProp(t, p);
-          if (color === "auto") delete x[p.key];
-          else x[p.key] = color;
-          continue;
-        }
-        if (!["bool", "number", "choice"].includes(p.kind) &&
-            !["InputHint","NonselectedPictureText","EditFormat","Format","ToolTip","FooterText"].includes(p.key)) continue;
-        x[p.key] = valueOfProp(t, p);
-      }
-    }
-    const bar = t.byId.get(x.barRef);
-    if (bar) x.autofill = formProp(t, bar, "Autofill") !== "false";
-    if (x.kind === "Table") for (const key of ["SearchStringAddition", "SearchControlAddition", "ViewStatusAddition"]) {
-      const addition = t.byId.get(x[key]?.ref);
-      if (addition) x[key].Visible = formProp(t, addition, "Visible") || x[key].Visible;
-    }
-    for (const k of ["children", "bar"]) {
-      x[k] = ordered(t, x[k], "ref").filter(n => !t.removed.includes(n.ref));
-      x[k].forEach(patch);
-    }
-  }
-  patch(layout);
-  for (const column of t.doc.nodes) {
-    if (column.kind !== "Column") continue;
-    const parent = t.byId.get(column.parent);
-    const title = column.props.find(p=>p.key==="Title");
-    if (parent?.kind==="Attribute" && title && title.id in t.changes)
-      layout.columnTitles[parent.name+"."+column.name] = valueOfProp(t,title);
-  }
-  const pane = window.renderForm(layout, t.n, t.pages, window.formPreviewAttributes(t), look);
-  $("preview").replaceChildren(pane);
-  // Marked before the sizes are read, otherwise the styles are calculated once more.
-  for (const el of chosenControls(pane, new Set([t.ref, ...t.multi || []]))) el.classList.add("controlSelected");
-  pane.fitPages();
-  highlightControl(t, focus);
-}
-const chosenControls = (pane, ids) =>
-  ids ? [...pane.querySelectorAll("[data-control]")].filter((el) => ids.has(el.dataset.control)) : [];
-function highlightControl(t, focus) {
-  const pane = $("preview").firstElementChild;
-  if (!pane) return;
-  const marked = new Set(chosenControls(pane, t.multi));
-  const el = pane.revealControl?.(t.ref, focus) || pane.querySelector('[data-control="' + t.ref + '"]');
-  marked.add(el);
-  pane.querySelectorAll(".controlSelected").forEach((old) => marked.has(old) || old.classList.remove("controlSelected"));
-  for (const item of marked) item?.classList.add("controlSelected");
-  if (el && focus) el.scrollIntoView({ block: "nearest", inline: "nearest" });
-}
 function selectItem(t, ref, focus = true, inspect = true, event, member = null, fieldSelection = null) {
   if (active !== t || !t.byId.has(ref)) return;
   if (t.mode === "form") ref = formSelection.pick(t,ref,event);
@@ -625,14 +550,18 @@ function propertyRow(t, node, p, central) {
             ? tr(" · Да / нет")
             : p.kind === "number"
               ? tr(" · Целое число")
-          : ["choice", "picture", "dataPath"].includes(p.kind) ? tr(" · Выбор из списка") : tr(" · Текст"));
+          : ["choice", "picture", "dataPath", "userVisible", "choiceList"].includes(p.kind) ? tr(" · Выбор из списка") : tr(" · Текст"));
   };
   row.onfocusin = describe;
   row.onpointerenter = describe;
   const qualifier = p.group === tr.mark("Тип данных");
   const editor = t.mode === "form" ? formPropertyEditor(p) : p.kind;
-  if (["elementKind", "dataPath"].includes(editor)) {
+  if (editor === "userVisible") {
+    row.append(formPropertyGroups.visibility(t, node, p, label));
+  } else if (["elementKind", "dataPath"].includes(editor)) {
     row.append(formPropertyGroups.controlSelect(t, node, p, label, bindingAction(t, p)));
+  } else if (editor === "choiceList") {
+    row.append(formChoiceListButton(t, node, p, label));
   } else if (p.kind === "schedule") {
     scheduledJobs.scheduleField(t, row, label, central);
   } else if (subscription && p.key === "Source" && p.kind === "multiline") {
@@ -782,9 +711,10 @@ function propertyRow(t, node, p, central) {
       else t.frame = requestAnimationFrame(redraw);
     };
     if (p.kind === "picture") {
-      row.append(pictureEditor.reference(t, p, field));
-    } else if (editor === "color" || editor === "shortcut") {
-      const custom = editor === "color" ? oneCColors.editor : formPropertyGroups.shortcut;
+      // 分组只生成展示投影，图片编辑器通过原始属性对象识别过期文档。
+      row.append(pictureEditor.reference(t, p.ids ? p : t.props.get(p.id), field));
+    } else if (["color", "shortcut", "font"].includes(editor)) {
+      const custom = editor === "color" ? oneCColors.editor : formPropertyGroups[editor];
       row.append(custom(t, field, label, p.label, value => {
         session = {};
         field.value = value;

@@ -10,6 +10,31 @@
 #wsDialog:has(#formElementKinds) {
   width: min(94vw, 485px);
 }
+#wsDialog:has(#formChoiceRows) {
+  width: min(94vw, 750px);
+}
+.formChoiceHead, .formChoiceRow {
+  display: grid;
+  grid-template-columns: minmax(90px, 0.7fr) minmax(110px, 1.2fr) minmax(90px, 1fr) repeat(3, 30px);
+  align-items: center;
+  gap: 5px;
+  margin-bottom: 6px;
+}
+.formChoiceHead {
+  color: var(--muted);
+}
+.formChoiceRow textarea {
+  min-width: 0;
+  font: inherit;
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--line);
+  resize: vertical;
+}
+#formChoiceRows .formChoiceRow button {
+  justify-content: center;
+  padding: 3px;
+}
 #wsFields #formElementKinds {
   display: block;
   max-height: 48vh;

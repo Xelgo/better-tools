@@ -6,6 +6,16 @@ import { registerFormRenameTool } from "./mcpFormRename.mjs";
 import "./web/formCommon.js";
 
 const { checkFormSource } = globalThis;
+const choiceList = z.array(z.strictObject({
+  type: z.enum(["xs:string", "xs:decimal", "xs:boolean", "xs:dateTime"]),
+  value: z.string().describe("Точный текст значения. Для дат ГГГГ-ММ-ДДTчч:мм:сс, для булевых true или false."),
+  title: z.string(),
+}));
+const visibility = z.strictObject({ common: z.boolean(), roles: z.record(z.string(), z.boolean()) });
+const structuredProperties = z.array(z.union([
+  z.strictObject({ name: z.literal("ChoiceList"), value: choiceList }),
+  z.strictObject({ name: z.literal("UserVisible"), value: visibility }),
+])).length(1);
 
 // Keep the reader's distinction between a borrowed member and a read-only member of the original.
 function bindings(doc, project) {
@@ -46,6 +56,13 @@ function elementInfo(node, doc) {
   };
 }
 
+function propertyValue(p) {
+  if (p.mixed) return null;
+  if (p.kind === "choiceList") return p.choiceItems;
+  if (p.kind === "userVisible") return JSON.parse(p.value);
+  return p.value;
+}
+
 function palette(doc, selected, common, byId) {
   const single = selected.length === 1 ? selected[0] : null;
   const target = single && doc.bindingInfo?.eventTargets?.[single.id];
@@ -57,11 +74,12 @@ function palette(doc, selected, common, byId) {
   return {
     revision: doc.revision,
     elements: selected.map((node) => elementInfo(node, doc)),
+    visibilityRoles: single?.props.some((p) => p.kind === "userVisible") ? doc.visibilityRoles : undefined,
     properties: properties.map((p) => ({
       key: p.key, language: p.language, label: p.label, group: p.group,
       kind: p.kind, editor: globalThis.formPropertyEditor(p),
       readOnly: !writable.has(p.id),
-      value: p.mixed ? null : p.value, mixed: Boolean(p.mixed),
+      value: propertyValue(p), mixed: Boolean(p.mixed), valueTypes: p.valueTypes,
       display: single ? p.display : undefined,
       choices: choices(p), max: p.max, default: p.default, implicit: single ? p.implicit : undefined,
     })),
@@ -83,17 +101,22 @@ function attributeType(type, dataType) {
 }
 
 function structuralChange(selected, common, changes) {
-  const change = changes.find(({ name }) => name === "ElementKind" || name === "DataPath");
+  const change = changes.find(({ name }) => ["ElementKind", "DataPath", "ChoiceList", "UserVisible"].includes(name));
   if (!change) return;
   if (selected.length !== 1 || changes.length !== 1)
-    throw Error("Вид или путь к данным меняется отдельно для одного элемента формы");
+    throw Error("Свойство " + change.name + " меняется отдельно для одного элемента формы");
   const { name, value } = change;
   const prop = common.find((p) => p.key === name);
   const element = selected[0].name;
-  if (typeof value !== "string" || !prop)
+  if (prop?.kind === "choiceList" && choiceList.safeParse(value).success)
+    return { changeChoices: { name: element, items: value } };
+  if (prop?.kind === "userVisible" && visibility.safeParse(value).success)
+    return { changeVisibility: { name: element, ...value } };
+  if (typeof value === "string" && prop?.kind === "dataPath")
+    return { changeDataPath: { name: element, dataPath: value } };
+  if (name !== "ElementKind" || typeof value !== "string" || prop?.kind !== "choice")
     throw Error("Недоступное свойство или неверное значение " + name);
-  if (name === "DataPath") return { changeDataPath: { name: element, dataPath: value } };
-  if (prop.kind !== "choice" || !Object.hasOwn(prop.choices, value))
+  if (!Object.hasOwn(prop.choices, value))
     throw Error("Выберите доступный вид элемента из ElementKind.choices");
   return { changeKind: { name: element, kind: value } };
 }
@@ -242,12 +265,12 @@ export function registerFormTools(register, { fqn, properties, fieldNames, resol
   );
   tool(
     "form_element_properties",
-    "Передайте refs и revision из снимка формы. Для одного элемента доступны тип, вид, свойства и события, для нескольких — общие свойства. Без changes только читает. Для записи передайте пары name/value с readOnly=false. ElementKind (ключ из choices) и DataPath (путь из dataPaths) меняйте отдельными вызовами для одного элемента, затем обновите снимок. Элементы с origin=source доступны только для чтения.",
+    "Передайте refs и revision из снимка формы. Для одного элемента доступны тип, вид, свойства и события, для нескольких — общие свойства. Без changes только читает. Для записи передайте пары name/value для свойств с readOnly=false. По одному для одного элемента меняйте ElementKind (ключ choices), DataPath (путь), ChoiceList (массив {type, value, title}, тип из valueTypes), UserVisible ({common, roles} с именами из visibilityRoles). Затем обновите снимок. Элементы с origin=source доступны только для чтения.",
     {
       formPath: fqn,
       refs: z.array(z.string()).min(1).max(1000),
       revision: z.string(),
-      changes: properties.optional(),
+      changes: z.union([properties, structuredProperties]).optional(),
     },
     async ({ formPath, refs, revision, changes }, project) => {
       const { api } = project;
@@ -262,8 +285,7 @@ export function registerFormTools(register, { fqn, properties, fieldNames, resol
       const common = source ? sourceProperties(selected) : globalThis.commonFormProperties(selected);
       const single = selected.length === 1 && selected[0];
       if (single && !source && single.support !== 0) {
-        const path = single.props.find((p) => p.key === "DataPath" && p.kind === "dataPath" && !p.disabled);
-        if (path) common.push(path);
+        common.push(...single.props.filter((p) => ["dataPath", "choiceList", "userVisible"].includes(p.kind) && !p.disabled));
       }
       if (!changes?.length) return palette(doc, selected, common, byId);
       const step = structuralChange(selected, common, changes);

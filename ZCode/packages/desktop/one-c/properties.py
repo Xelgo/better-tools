@@ -3,12 +3,13 @@
 Element positions are local to the supplied revision. Never serialize the
 whole ElementTree: prefix bindings in the export also occur in text values.
 """
+import json
 from language import current, dictionary, tr
 import re
 from itertools import permutations
 import xml.etree.ElementTree as ET
 from xml.parsers import expat
-from xml.sax.saxutils import escape
+from xml.sax.saxutils import escape, quoteattr
 import designer_xml
 import standard_attributes
 import web_service
@@ -513,6 +514,65 @@ def _saved_fields(field):
     return "\n".join(x.text for x in field)
 
 
+def literal_choices(field):
+    """Only simple typed Designer rows, with either no caption or a single Russian caption."""
+    xsi = "{http://www.w3.org/2001/XMLSchema-instance}type"
+
+    def tree(el, tags, attrs=None):
+        return (el.attrib == (attrs or {}) and not (el.text or "").strip()
+                and [x.tag for x in el] == tags and not any((x.tail or "").strip() for x in el))
+
+    def leaf(el, attrs=None):
+        return not len(el) and el.attrib == (attrs or {})
+
+    if not tree(field, ["Item"] * len(field)):
+        return None
+    rows = []
+    for item in field:
+        if not tree(item, ["Presentation", "CheckState", "Value"]):
+            return None
+        outer, check, data = item
+        if not tree(outer, []) or not leaf(check) or check.text != "0" or not tree(
+                data, ["Presentation", "Value"], {xsi: "FormChoiceListDesTimeValue"}):
+            return None
+        title, value = data
+        kind = value.get(xsi)
+        if not leaf(value, {xsi: kind}) or kind not in ("xs:string", "xs:boolean", "xs:decimal", "xs:dateTime"):
+            return None
+        if not tree(title, []) and not (tree(title, ["item"]) and tree(title[0], ["lang", "content"])
+                                        and leaf(title[0][0]) and title[0][0].text == "ru" and leaf(title[0][1])):
+            return None
+        rows.append(dict(type=kind, value=value.text or "", title=title.findtext("item/content", "")))
+    return rows
+
+
+_FONT_PROPERTIES = {
+    "kind": r"Absolute|StyleItem", "ref": r"style:[^\W\d]\w{0,79}",
+    "faceName": r"[^\x00-\x1f\ud800-\udfff\ufffe\uffff]{0,127}",
+    "height": r"0|[1-9][0-9]{0,2}", "scale": r"[1-9][0-9]{0,2}|1000",
+    **dict.fromkeys(("bold", "italic", "underline", "strikeout"), r"true|false"),
+}
+
+
+def _font_attributes(attrs):
+    if not isinstance(attrs, dict) or not attrs or (attrs.get("kind") == "StyleItem") != ("ref" in attrs):
+        return False
+    return all(k in _FONT_PROPERTIES and isinstance(v, str) and re.fullmatch(_FONT_PROPERTIES[k], v)
+               for k, v in attrs.items())
+
+
+def _font_xml(tag, value, label):
+    try:
+        attrs = json.loads(value)
+    except (ValueError, RecursionError):
+        attrs = None
+    if not _font_attributes(attrs):
+        raise ValueError(tr("Недопустимое значение свойства «{value}»", {"value": tr(label)}))
+    ns = designer_xml.namespaces("style", "2.20") if "ref" in attrs else ""
+    attributes = "".join(f" {key}={quoteattr(attrs[key])}" for key in _FONT_PROPERTIES if key in attrs)
+    return f"<{tag}{ns}{attributes}/>".encode()
+
+
 def _picture_ref(field, item=None):
     if field.attrib or (field.text or "").strip() or any(len(x) or (x.tail or "").strip() for x in field):
         return None
@@ -552,7 +612,9 @@ def _project(raw, changes=(), *, explicit=False):
         # ElementTree отбрасывает комментарии и инструкции. Проверяем исходную разметку.
         containers = {ids[x] for x in root.iter("Picture")}
         if form:
+            containers.update(ids[x] for x in root.iter() if x.tag.endswith("Font"))
             containers.update(ids[x] for x in root.iterfind(".//Attribute/Save"))
+            containers.update(ids[x] for x in root.iter("ChoiceList"))
         if containers:
             marked = {ref for ref, (start, end) in _spans(raw, containers, whole=True).items()
                       if b"<!" in raw[start:end] or b"<?" in raw[start:end]}
@@ -749,12 +811,29 @@ def _project(raw, changes=(), *, explicit=False):
                     fields[-1]["items"] = [dict(name=x.text, target=_target(x.text)) for x in field]
                     editable[ids[field]] = (ids[field], "Field", selection.initial, key)
                     continue
+            if form and mapping and mapping.font:
+                attrs = field.attrib
+                value = json.dumps(attrs, ensure_ascii=False, separators=(",", ":")) if attrs else ""
+                safe = (ids[field] not in marked and len(el.findall(key)) == 1
+                        and not len(field) and not (field.text or "").strip()
+                        and (not attrs or _font_attributes(attrs)))
+                if safe:
+                    add(field, key, value, "text", mapping=mapping, reset=ids[field])
+                else:
+                    add(field, key, value or (field.text or "").strip(), mapping=mapping)
+                continue
             if (picture or form_picture) and key == "Picture" and ids[field] not in marked:
                 ref = _picture_ref(field, el if form_picture else None)
                 if ref is not None:
                     add(field, key, ref, "picture")
                     if form_picture and ids[field] in changes and not changes[ids[field]]:
                         sparse[ids[field]] = (key, Field(default=""), schema, el, ids[field])
+                    continue
+            if key == "ChoiceList" and form and mapping:
+                items = literal_choices(field) if ids[field] not in marked else None
+                if items is not None:
+                    add(field, key, ", ".join(row["title"] or row["value"] for row in items))
+                    fields[-1]["choiceItems"] = items
                     continue
             if key == "Save" and el.tag == "Attribute" and mapping and ids[field] not in marked:
                 saved = _saved_fields(field)
@@ -1258,6 +1337,13 @@ def _apply_values(raw, editable, changes, sparse):
         text = escape(value.replace("\r\n", "\n").replace("\r", "\n"))
         if b"\r\n" in raw:
             text = text.replace("\n", "\r\n")
+        if key in sparse and spec.font:
+            fragment = _font_xml(tag, value, spec.label)
+            if reset is None:
+                added.setdefault(path, (schema, element, {}))[2][tag] = fragment
+            else:
+                collections[path] = fragment
+            continue
         if key in sparse and spec.pattern and tag.endswith("Color") and ":" in value:
             # A QName in the scalar value also requires a binding on minimal form documents.
             prefix = value.split(":", 1)[0]

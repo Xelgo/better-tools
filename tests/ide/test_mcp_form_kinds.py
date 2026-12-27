@@ -3,8 +3,10 @@
 from test_mcp_modules import McpArea, PURPOSE
 from test_mcp_extension import configuration
 from test_mcp_form_rename import ReaderClient, files
-from check_forms import name, project
+from check_forms import expect, name, project, sync_playwright
 from check_metadata_scenarios import reader
+from clean_dump import launch
+from metadata import xml
 
 
 PROPS = "form_element_properties"
@@ -129,6 +131,104 @@ class McpFormKinds(McpArea):
         own = next(n for n in fresh["children"] if n["name"] == key)
         self.assertEqual((own["kind"], own["origin"]), ("PictureDecoration", "own"))
         self.assertEqual(files(self.root), base)
+
+    def test_choice_list(self):
+        self.attach("configuration", self.root)
+        state = self.request(SNAPSHOT)
+        key = name()
+        self.request(ADD, revision=state["revision"], kind="RadioButtonField", name=key)
+        choices = [dict(type="xs:" + datatype, value=value, title=name()) for datatype, value in (
+            ("string", "А & <Б>"), ("decimal", "123456789012345678.25"), ("boolean", "false"),
+            ("dateTime", "2026-02-28T23:59:58"))]
+
+        def edit(rows, fail=False):
+            snapshot = self.request(SNAPSHOT)
+            node = next(n for n in snapshot["children"] if n["name"] == key)
+            params = dict(refs=[node["ref"]], revision=snapshot["revision"])
+            properties = self.request(PROPS, **params)["properties"]
+            prop = next(p for p in properties if p["key"] == "ChoiceList")
+            self.assertFalse(prop["readOnly"])
+            if rows is None:
+                return prop["value"], node["choices"]
+            changes = [dict(name="ChoiceList", value=rows)]
+            if fail:
+                before = files(self.root)
+                answer = self.ask(PROPS, self.root.name, formPath=self.form, **params, changes=changes)
+                self.assertIn("error", answer)
+                self.assertEqual(files(self.root), before)
+            else:
+                self.request(PROPS, **params, changes=changes)
+
+        edit(choices)
+        self.assertEqual(edit(None), (choices, [r["title"] for r in choices]))
+        for index, bad in ((1, "12e7"), (2, "no"), (3, "2026-02-29T00:00:00")):
+            edit([dict(choices[index], value=bad)], fail=True)
+        edit(choices[::-1])
+        self.assertEqual(edit(None)[0], choices[::-1])
+        edit([])
+        self.assertNotIn("ChoiceList", self.text(self.root, self.data["path"] + "/Ext/Form.xml"))
+
+    def test_palette_choices(self):
+        file = self.root / self.data["path"] / "Ext/Form.xml"
+        before = file.read_bytes()
+        with reader(self.root) as url, sync_playwright() as playwright:
+            browser = launch(playwright, headless=True)
+            page = browser.new_page(viewport={"width": 1520, "height": 950})
+            errors = []
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            page.set_default_timeout(9000)
+            page.goto(url)
+            page.wait_for_selector("#tree .row")
+            page.evaluate("path => window.openReference(path)", self.data["path"] + ".xml")
+            field = xml(file).find("ChildItems/InputField").get("name")
+            page.locator("#outline .part").get_by_text(field, exact=True).click()
+            if not page.locator("#palette").is_visible():
+                page.dispatch_event("#panelToggle", "click")
+            button = page.locator('#palette [data-key="ChoiceList"] button')
+            button.click()
+            page.click("#addChoiceItem")
+            page.click("#wsCancel")
+            button.click()
+            rows = page.locator("#formChoiceRows .formChoiceRow")
+            expect(rows).to_have_count(0)
+            for text in ("А", "Б"):
+                page.click("#addChoiceItem")
+                row = rows.last
+                expect(row.locator("select option")).to_have_count(1)
+                row.locator("input").first.fill(text)
+                row.locator("input").last.fill("Выбор " + text)
+            rows.last.locator("button").first.click()
+            page.click("#wsApply")
+            expect(button).to_contain_text("Выбор Б, Выбор А")
+            self.assertEqual(file.read_bytes(), before)
+            page.evaluate("historyStep(false)")
+            expect(button).not_to_contain_text("Выбор Б")
+            page.evaluate("historyStep(true)")
+            expect(button).to_contain_text("Выбор Б, Выбор А")
+            page.click("#save")
+            page.wait_for_function("!active.dirty && !active.saving")
+            self.assertIn("Выбор Б", file.read_text("utf-8-sig"))
+            self.assertFalse(errors)
+            browser.close()
+
+    def test_visibility_rules(self):
+        role = name()
+        self.data = project(self.root, extra=f"<Role>{role}</Role>")
+        self.form = f"Document.{self.data['doc']}.Form.{self.data['form']}"
+        self.attach("configuration", self.root)
+        state = self.request(SNAPSHOT)
+        args = dict(refs=[state["children"][0]["ref"]], revision=state["revision"])
+        self.assertIn(role, self.request(PROPS, **args)["visibilityRoles"])
+        for value in (dict(common=False, roles={role: True}), dict(common=True, roles={})):
+            saved = self.request(PROPS, **args, changes=[dict(name="UserVisible", value=value)])
+            args["revision"] = saved["revision"]
+            prop = next(p for p in self.request(PROPS, **args)["properties"] if p["key"] == "UserVisible")
+            self.assertEqual(prop["value"], value)
+        before = files(self.root)
+        error = self.ask(PROPS, self.root.name, formPath=self.form, **args,
+                         changes=[dict(name="UserVisible", value=dict(common=True, roles={name(): False}))])
+        self.assertIn("error", error)
+        self.assertEqual(files(self.root), before)
 
     def test_rejected_edits_do_not_write(self):
         self.attach("configuration", self.root)

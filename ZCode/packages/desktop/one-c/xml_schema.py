@@ -166,6 +166,7 @@ class Field:
     label: str | None = None
     localized: bool = False
     formatted: bool = False
+    font: bool = False
     pattern: str | None = None
 
     def editor(self, value):
@@ -325,14 +326,16 @@ def _form_field(key, datatype, default, profile):
             label=label,
             formatted=datatype == "FormattedStringType",
         )
+    if datatype == "Font":
+        return Field("text", default="", label=label, font=True)
     if datatype == "Color":
         return Field("text", default=default, label=label,
                      pattern=r"auto|#[0-9A-Fa-f]{6}|(?:web|win):[A-Za-z][A-Za-z0-9]*|style:[^\W\d]\w{0,79}")
     if datatype == "ShortCutType":
         return Field("text", default=default, label=label,
                      pattern=r"(?:Ctrl\+)?(?:Alt\+)?(?:Shift\+)?(?:F(?:[1-9]|1[0-2])|"
-                             r"(?<=\+)(?:[A-Z0-9]|Space|Enter|Tab|Backspace|Insert|Delete|Home|End|"
-                             r"PageUp|PageDown|Left|Right|Up|Down))|")
+                             r"(?<=\+)(?:[A-Z0-9]|Space|Enter|Tab|BackSpace|Ins|Del|Home|End|"
+                             r"Left|Right|Up|Down))|")
     if datatype == "boolean":
         if default is None:
             return Field(

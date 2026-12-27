@@ -35,6 +35,52 @@ window.formPropertyGroups = (() => {
     if (!view || view === family) return family;
     return view.startsWith(family + " ") ? view : family + " · " + view;
   }
+  function visibility(t, node, p, label) {
+    const initial = JSON.parse(p.value);
+    const count = Object.keys(initial.roles).length;
+    const button = document.createElement("button");
+    button.id = label.htmlFor = "visibility-" + p.id;
+    button.disabled = !node.support || !t.support || p.disabled;
+    button.textContent = initial.common ? tr("Видно по умолчанию") : tr("Скрыто по умолчанию");
+    if (count) button.textContent += tr(" · Настроено ролей — {count}", { count });
+    button.insertAdjacentHTML("beforeend", icon("pencil"));
+    button.onclick = () => {
+      if (active !== t || t.saving) return;
+      const names = t.doc.visibilityRoles;
+      const options = [tr("По умолчанию"), tr("Показывать"), tr("Скрывать")];
+      const rows = names.map(name =>
+        `<label class="wsField"><span>${esc(name)}</span><select aria-label="${esc(name)}">` +
+        ["", "true", "false"].map((value, i) =>
+          `<option value="${value}">${esc(options[i])}</option>`).join("") + "</select></label>");
+      projects.modal(p.label, '<label class="wsCheck"><input id="formVisibilityCommon" type="checkbox">' +
+        esc(tr("Показывать для ролей без отдельной настройки")) + "</label>" +
+        (names.length ? `<label class="wsField"><span>${esc(tr("Поиск роли"))}</span>` +
+          '<input id="formVisibilityFilter" type="search"></label><div id="formVisibilityRoles">' +
+          rows.join("") + "</div>" : ""), tr("ОК"), () => {
+          if (!button.isConnected || active !== t || t.saving || t.ref !== node.id)
+            throw Error(tr("Форма изменилась. Повторите действие."));
+          const roles = Object.fromEntries(selects.flatMap((select, i) =>
+            select.value ? [[names[i], select.value === "true"]] : []));
+          const common = $("formVisibilityCommon").checked;
+          if (common === initial.common && Object.keys(roles).length === count &&
+              Object.entries(roles).every(([name, value]) => initial.roles[name] === value)) return;
+          return formElementsDraft.changeVisibility(t, { name: node.name, common, roles });
+        });
+      $("formVisibilityCommon").checked = initial.common;
+      const selects = [...document.querySelectorAll("#formVisibilityRoles select")];
+      if (names.length) {
+        selects.forEach((select, i) => {
+          if (Object.hasOwn(initial.roles, names[i])) select.value = String(initial.roles[names[i]]);
+        });
+        const search = $("formVisibilityFilter");
+        search.oninput = () => {
+          const filter = search.value.trim().toLowerCase();
+          selects.forEach((select, i) => select.parentElement.hidden = !names[i].toLowerCase().includes(filter));
+        };
+      }
+    };
+    return button;
+  }
   function controlSelect(t, node, p, label, link) {
     const box = document.createElement("div");
     box.className = "formatProperty";
@@ -84,6 +130,73 @@ window.formPropertyGroups = (() => {
     }
     return box;
   }
+  function font(t, field, label, title, apply) {
+    const button = document.createElement("button");
+    button.className = "formFontChoice";
+    button.id = label.htmlFor = "font-" + field.id;
+    button.disabled = field.disabled;
+    const flags = {
+      bold: tr("Полужирный"), italic: tr("Курсив"),
+      underline: tr("Подчёркнутый"), strikeout: tr("Зачёркнутый"),
+    };
+    const fields = {
+      ref: ["formFontRef", tr("Шрифт стиля"), 'list="formStyleFonts" placeholder="style:…"'],
+      faceName: ["formFontFace", tr("Семейство шрифта"), 'maxlength="127"'],
+      height: ["formFontSize", tr("Размер шрифта"), 'type="number" min="0" max="999"'],
+      scale: ["formFontScale", tr("Масштаб, %"), 'type="number" min="1" max="1000" placeholder="100"'],
+    };
+    function draw() {
+      const value = JSON.parse(field.value || "{}");
+      const selected = Object.keys(flags).filter(key => value[key] === "true");
+      const parts = [value.ref, value.faceName, Number(value.height) ? value.height : "",
+        value.scale && value.scale !== "100" ? value.scale + "%" : "", ...selected.map(key => flags[key])];
+      button.textContent = parts.filter(Boolean).join(" · ") || field.placeholder || tr("Авто");
+      button.title = title + " · " + button.textContent;
+    }
+    field.hidden = true;
+    field.addEventListener("input", draw);
+    draw();
+    button.onclick = () => {
+      if (t.saving) return;
+      const initial = field.value;
+      const attrs = JSON.parse(initial || "{}");
+      const flagId = key => "formFont" + key[0].toUpperCase() + key.slice(1);
+      const choices = ["TextFont", "SmallTextFont", "NormalTextFont", "LargeTextFont", "ExtraLargeTextFont"];
+      projects.modal(title,
+        Object.values(fields).map(([id, name, options]) =>
+          `<label class="wsField"><span>${esc(name)}</span><input id="${id}" ${options}></label>`).join("") +
+        '<datalist id="formStyleFonts">' + choices.map(name => `<option value="style:${name}"></option>`).join("") + "</datalist>" +
+        Object.entries(flags).map(([key, name]) =>
+          `<label class="wsCheck"><input type="checkbox" id="${flagId(key)}">${esc(name)}</label>`).join(""),
+        tr("ОК"), () => {
+          if (!button.isConnected || active !== t || t.saving || field.value !== initial)
+            throw Error(tr("Форма изменилась. Повторите действие."));
+          const next = { ...attrs };
+          for (const [key, [id]] of Object.entries(fields)) {
+            const value = $(id).value;
+            if (value === (attrs[key] ?? "")) continue;
+            if (value) next[key] = value;
+            else delete next[key];
+          }
+          if (next.ref && !/^style:[\p{L}_][\p{L}\p{N}_]{0,79}$/u.test(next.ref))
+            throw Error(tr("Укажите шрифт стиля в формате style:Имя."));
+          for (const key of Object.keys(flags)) {
+            const value = $(flagId(key)).checked;
+            if (value !== (attrs[key] === "true")) next[key] = String(value);
+          }
+          if (JSON.stringify(next) === JSON.stringify(attrs)) return;
+          next.kind = next.ref ? "StyleItem" : "Absolute";
+          apply(Object.keys(next).length === 1 ? "" : JSON.stringify(next));
+        });
+      for (const [key, [id]] of Object.entries(fields)) $(id).value = attrs[key] ?? "";
+      for (const key of Object.keys(flags)) $(flagId(key)).checked = attrs[key] === "true";
+      $("formFontFace").focus();
+    };
+    const box = document.createElement("div");
+    box.className = "formatProperty";
+    box.append(field, button);
+    return box;
+  }
   function shortcut(t, field, label, title, apply) {
     const button = document.createElement("button");
     button.className = "formShortcutChoice";
@@ -130,7 +243,7 @@ window.formPropertyGroups = (() => {
         const key = /^(Key[A-Z]|Digit\d)$/.test(e.code) ? e.code.at(-1) :
           e.code === "Space" ? "Space" : e.key.replace(/^Arrow/, "");
         if (!e.metaKey && (/^F([1-9]|1[0-2])$/.test(key) || (modifiers.length &&
-            /^([A-Z0-9]|Space|Enter|Tab|Backspace|Insert|Delete|Home|End|PageUp|PageDown|Left|Right|Up|Down)$/.test(key)))) {
+            /^([A-Z0-9]|Space|Enter|Tab|Backspace|Insert|Delete|Home|End|Left|Right|Up|Down)$/.test(key)))) {
           assign([...modifiers, key].join("+"));
         } else {
           $("wsApply").disabled = true;
@@ -409,5 +522,5 @@ window.formPropertyGroups = (() => {
     }
     return {changed, decorate, only: !!t.changedPropsOnly};
   }
-  return { events, eventLabel, parameters, properties, row, comparison, description, controlSelect, shortcut };
+  return { events, eventLabel, parameters, properties, row, comparison, description, controlSelect, shortcut, visibility, font };
 })();

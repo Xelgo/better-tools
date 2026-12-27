@@ -337,6 +337,18 @@ input:focus {
   width: 100%;
   overflow-wrap: anywhere;
 }
+#formVisibilityRoles {
+  max-height: 46vh;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+#formVisibilityRoles .wsField {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 40%);
+  overflow-wrap: anywhere;
+}
+#formVisibilityRoles .wsField[hidden] {
+  display: none;
+}
 #wsFields #formColorPicker {
   flex: none;
   width: 44px;
