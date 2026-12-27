@@ -1,13 +1,29 @@
 import { z } from "zod";
 import { api } from "./mcpReader.mjs";
-import { borrowReferenceHint } from "./mcpModules.mjs";
+import { borrowReferenceHint, canBorrow } from "./mcpModules.mjs";
 
 // Only an extension has own and borrowed objects. The answers about a configuration stay without the field.
 const origin = (project, node) =>
   project.extension && {
     origin: node?.props.some((p) => p.key === "ObjectBelonging" && p.value === "Adopted") ? "borrowed" : "own",
   };
-async function resolve(schema, address, { api: read, missing } = { api }) {
+async function borrowAdvice(project, address, fallback) {
+  // Проверяем план в службе IDE. Например, команду нельзя заимствовать отдельно по FQN.
+  if (await canBorrow(resolve, project, address).catch(() => false))
+    return "Добавьте его в расширение через borrow_metadata.";
+  return fallback;
+}
+
+async function resolve(schema, address, project = { api }) {
+  const { api: read, missing } = project;
+  async function absent() {
+    if (missing) return missing(address);
+    if (project.extension) {
+      const advice = await borrowAdvice(project, address, "Проверьте имя объекта в get_metadata_objects и его состав в get_metadata_details.");
+      return `В расширении "${project.name}" нет ${address}. ${advice}`;
+    }
+    return "Объект не найден: " + address;
+  }
   const external = schema.externalObject;
   if (!address && !external)
     return { path: "Configuration.xml", kind: "Configuration", revision: schema.revision };
@@ -23,15 +39,15 @@ async function resolve(schema, address, { api: read, missing } = { api }) {
       node = doc.nodes[0];
     } else if (i === 0 ? Object.hasOwn(schema.kinds, key) : schema.descriptors[kind]?.includes(key)) {
       path = (path ? path.slice(0, -4) + "/" : "") + schema.fileFolders[key] + "/" + name + ".xml";
-      doc = await read("document", path).catch((error) => {
-        throw missing && /\[(?:Errno|WinError) [23]\]/.test(error.message) ? Error(missing(address)) : error;
+      doc = await read("document", path).catch(async (error) => {
+        throw (missing || project.extension) && /\[(?:Errno|WinError) [23]\]/.test(error.message) ? Error(await absent()) : error;
       });
       node = doc.nodes[0];
     } else if (schema.children[kind]?.includes(key)) {
       node = doc.nodes.find((n) => n.parent === node.id && n.kind === key && n.name === name);
     } else throw Error("Недопустимый вид метаданных: " + key);
     if (node?.kind !== key || node.name !== name)
-      throw Error(missing ? missing(address) : "Объект не найден: " + address);
+      throw Error(await absent());
     kind = key;
   }
   return { path, doc, node, kind, revision: doc.revision };
@@ -133,8 +149,18 @@ async function change(
     address = kind + "." + name;
   }
   const ownerFqn = parts.slice(0, -2).join(".");
-  if (project.external && create && parts.length === 4 && parts[0] === "ExternalReport" && kind === "Template")
-    throw Error("Для первой основной СКД внешнего отчёта используйте create_external_report_dcs.");
+  if (project.external && create && parts.length === 4 && kind === "Template") {
+    const owner = await resolve(schema, ownerFqn, project);
+    const type = fields.find((p) => p.name.toLowerCase() === "templatetype")?.value;
+    if (type === "DataCompositionSchema") {
+      if (owner.kind !== "ExternalReport")
+        throw Error("Для создания основной СКД выберите внешний отчёт из list_projects.");
+      const current = owner.node.props.find((p) => p.key === "MainDataCompositionSchema")?.value;
+      if (current) throw Error(`Основная СКД уже назначена. Прочитайте ${current} через read_dcs.`);
+      throw Error("Если в отчёте ещё нет СКД, создайте первую через create_external_report_dcs. Укажите свободное имя макета.");
+    }
+    throw Error("Через create_metadata можно добавить форму или реквизит. Создайте макет внешнего объекта в IDE.");
+  }
   if (project.external && create && (parts.length !== 4 || !["Form", "Attribute"].includes(kind)))
     throw Error("Создайте форму или реквизит внутри выбранного внешнего объекта.");
   const owner = await resolve(schema, create ? ownerFqn : address, project);
@@ -143,8 +169,10 @@ async function change(
     const { members } = await project.original(owner).catch((error) => {
       throw Error(`Нельзя добавить ${kind}.${name} в заимствованный объект ${ownerFqn}, оригинал не проверен. ${error.message}`);
     });
-    if (members.some((member) => member.toLowerCase() === `${kind}.${name}`.toLowerCase()))
-      throw Error(`${address} есть в основной конфигурации. Добавьте его в расширение через borrow_metadata.`);
+    if (members.some((member) => member.toLowerCase() === `${kind}.${name}`.toLowerCase())) {
+      const advice = await borrowAdvice(project, address, "Для собственного элемента расширения выберите другое имя.");
+      throw Error(`${address} есть в основной конфигурации. ${advice}`);
+    }
   }
   const body = { revision: revision ?? owner.revision, changes: {} };
   if ((formType || setAsDefault) && (!create || kind !== "Form"))
