@@ -166,6 +166,21 @@ def sections(obj):
     return {e.text.casefold() for e in obj.findall("ChildObjects/TabularSection/Properties/Name") if e.text}
 
 
+def select_query(attr):
+    """Return the last query without SELECT modifiers, comments or string contents."""
+    # Mask literals before splitting the batch. Keep a token for an unnamed string expression.
+    text = re.sub(r'//[^\r\n]*|"[^"]*"', lambda m: " " if m[0].startswith("//") else "?",
+                  attr.findtext("Settings/QueryText", ""))
+    if '"' in text:
+        return ""
+    query = next((part.strip() for part in reversed(text.split(";")) if part.strip()), "")
+    start = re.match(r"(?:ВЫБРАТЬ|SELECT)\b\s*(?:(?:РАЗЛИЧНЫЕ|DISTINCT|РАЗРЕШЕННЫЕ|ALLOWED|"
+                     r"(?:ПЕРВЫЕ|TOP)\s+\d+)\b\s*)*", query, re.I)
+    if not start or re.search(r"\b(?:ПОМЕСТИТЬ|INTO)\b", query, re.I):
+        return ""
+    return query[start.end():]
+
+
 def selection(attr, obj, dump, implicit):
     """Return known columns and whether the selection is complete enough to reject other paths."""
     main = table_fields(obj)
@@ -173,17 +188,10 @@ def selection(attr, obj, dump, implicit):
         implicit.update(sections(obj))
         return main, bool(main)
     main_name = attr.findtext("Settings/MainTable", "").casefold()
-    # Mask literals before splitting the batch. Keep a token for an unnamed string expression.
-    text = re.sub(r'//[^\r\n]*|"[^"]*"', lambda m: " " if m[0].startswith("//") else "?",
-                  attr.findtext("Settings/QueryText", ""))
-    if '"' in text:
+    query = select_query(attr)
+    if not query:
         return {}, False
-    query = next((part.strip() for part in reversed(text.split(";")) if part.strip()), "")
-    start = re.match(r"(?:ВЫБРАТЬ|SELECT)\b\s*(?:(?:РАЗЛИЧНЫЕ|DISTINCT|РАЗРЕШЕННЫЕ|ALLOWED|"
-                     r"(?:ПЕРВЫЕ|TOP)\s+\d+)\b\s*)*", query, re.I)
-    if not start or re.search(r"\b(?:ПОМЕСТИТЬ|INTO)\b", query, re.I):
-        return {}, False
-    query = re.split(r"\b(?:ОБЪЕДИНИТЬ|UNION)\b", query[start.end():], maxsplit=1, flags=re.I)[0]
+    query = re.split(r"\b(?:ОБЪЕДИНИТЬ|UNION)\b", query, maxsplit=1, flags=re.I)[0]
     complete = not re.search(r"\b(?:ВЫБРАТЬ|SELECT)\b", query, re.I) and query.count("(") == query.count(")")
     # The prefix of a virtual table or a tabular section is not its source.
     sources = re.search(r"\b(?:ИЗ|FROM)\b(.*?)(?:\b(?:ГДЕ|WHERE|СГРУППИРОВАТЬ|GROUP|УПОРЯДОЧИТЬ|ORDER)\b|$)", query, re.I | re.S)
@@ -267,6 +275,27 @@ def columns(attr, obj, dump):
         else:
             complete = False
     return result, complete, implicit
+
+
+def unknown_accounting_fields(attr, unknown):
+    """Only report paths attributable to the register, independently of dependency collection."""
+    spec = settings(attr)
+    if not spec["query"].strip() and not spec["manual"]:
+        calculated, _, implicit = columns(attr, None, None)
+        return unknown.difference(implicit, (name.casefold() for name in calculated))
+
+    # 列表路径可能是别名或连接表的列。只检查能明确归属到主表的选择字段。
+    query = select_query(attr)
+    if (not query or query.count("(") != query.count(")")
+            or re.search(r"\b(?:ВЫБРАТЬ|SELECT|ОБЪЕДИНИТЬ|UNION)\b", query, re.I)):
+        return set()
+    name, _, virtual = spec["table"].partition(".")[2].partition(".")
+    table = r"(?:AccountingRegister|РегистрБухгалтерии)\." + re.escape(name)
+    if virtual:
+        table += rf"\.(?:{virtual}|{extension_forms.ACCOUNTING_TABLES[virtual]})" + extension_forms.ACCOUNTING_ARGUMENTS
+    aliases = re.findall(r"\b(?:FROM|ИЗ|JOIN|СОЕДИНЕНИЕ)\s+" + table + r"\s+(?:AS|КАК)\s+(\w+)", query, re.I)
+    owners = {alias.casefold() for alias in aliases}
+    return unknown.intersection(field.casefold() for _, field, owner in projection(query) if owner in owners)
 
 
 def bindings(root, attr, fields, complete, implicit, dump):

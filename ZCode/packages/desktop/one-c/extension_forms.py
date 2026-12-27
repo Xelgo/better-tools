@@ -36,6 +36,9 @@ def form_attribute_paths(source: Path) -> set[str]:
     return _attribute_paths(root, main) if main is not None else set()
 
 
+ACCOUNTING_ARGUMENTS = r"(?:\s*\((?:[^()]|\([^()]*\))*\))?"
+
+
 def _attribute_paths(root, main, *, virtual=False):
     name = main.get("name", "")
     paths = set()
@@ -70,17 +73,21 @@ def _attribute_paths(root, main, *, virtual=False):
             if virtual:
                 # В запросе имя виртуальной таблицы может быть русским, а в XML оно английское.
                 # В параметрах оборотов встречается отбор "В (&Список)" перед псевдонимом таблицы.
-                arguments = r"(?:[^()]|\([^()]*\))*" if accounting else r"[^)]*"
-                table = re.escape(owner.partition(".")[0]) + rf"\.\w+(?:\s*\({arguments}\))?"
+                arguments = ACCOUNTING_ARGUMENTS if accounting else r"(?:\s*\([^)]*\))?"
+                table = re.escape(owner.partition(".")[0]) + r"\.\w+" + arguments
             aliases = re.findall(r"\b\w+\." + table + r"\s+(?:КАК|AS)\s+(\w+)", query, re.I)
             for alias in aliases or [owner]:
                 paths.update(re.findall(r"\b" + re.escape(alias) + r"\.(\w+)", query, re.I))
     return {path for path in paths if all(segment.isidentifier() for segment in path.split("."))}
 
 
+ACCOUNTING_TABLES = {
+    "Balance": "Остатки", "Turnovers": "Обороты", "BalanceAndTurnovers": "ОстаткиИОбороты",
+    "DrCrTurnovers": "ОборотыДтКт", "RecordsWithExtDimensions": "ДвиженияССубконто",
+}
 REGISTER_TABLES = {
     "AccumulationRegister": {"Balance", "Turnovers", "BalanceAndTurnovers"},
-    "AccountingRegister": {"Balance", "Turnovers", "BalanceAndTurnovers", "DrCrTurnovers", "RecordsWithExtDimensions"},
+    "AccountingRegister": ACCOUNTING_TABLES.keys(),
     "InformationRegister": {"SliceFirst", "SliceLast"},
 }
 
@@ -102,7 +109,7 @@ def list_field_paths(base):
         if not virtual and attr.findtext("MainAttribute") == "true":
             continue  # The ordinary main table follows the form's Form/All mode.
         paths = _attribute_paths(base, attr, virtual=bool(virtual))
-        yield kind, name, virtual, {tuple(p.split(".")) for p in paths}
+        yield kind, name, virtual, attr, {tuple(p.split(".")) for p in paths}
 
 
 def form_dependencies(raw: bytes, declared: set[tuple[str, str]] | None = None) -> set[tuple[str, str]]:

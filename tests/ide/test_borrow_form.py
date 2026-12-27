@@ -171,19 +171,50 @@ class BorrowForm(McpArea):
         self.assertTrue((self.ext / "ChartsOfCharacteristicTypes/Виды.xml").is_file())
         self.assertNotIn("hint", self.reply)
 
+    def test_accounting_list_columns_without_hint(self):
+        table = "AccountingRegister.Счета.Balance"
+        calculated = "<CalculatedField><dataPath>Расчёт</dataPath><expression>1</expression></CalculatedField>"
+
+        def manual(query):
+            return f"<ManualQuery>true</ManualQuery><QueryText>{query}</QueryText>"
+
+        lists = [
+            ("Картинки", table, "DefaultPicture", ""),
+            ("Настройки", table, "SettingsComposer.Settings", ""),
+            ("Отбор", table, "Filter", ""),
+            ("Порядок", table, "Order", ""),
+            ("Вычисления", table, "Расчёт", calculated),
+            ("Итоги", table, "Долг", manual(
+                "ВЫБРАТЬ А.СуммаОстаток КАК Долг ИЗ РегистрБухгалтерии.Счета.Остатки() КАК А")),
+            ("Соединение", table, "Description", manual(
+                "SELECT B.Description FROM AccountingRegister.Счета.Balance() AS A "
+                "LEFT JOIN Catalog.Краски AS B ON B.Ref = A.ExtDimension1")),
+            ("Подзапрос", table, "Название", manual(
+                "SELECT A.Название FROM (SELECT B.Description AS Название FROM Catalog.Краски AS B) AS A "
+                "UNION ALL SELECT A.Account FROM AccountingRegister.Счета.Balance() AS A")),
+            ("БезИсточника", table, "Показатель", manual("SELECT * FROM ВременныеДанные")),
+        ]
+        register = self.accounting_form(descriptor("Resource", "Сумма"), *lists)
+        self.assertNotIn("hint", self.reply)
+        self.assertEqual(register.findtext("ChildObjects/Resource/Properties/Name"), "Сумма")
+        self.assertEqual(register.findtext("Properties/ChartOfAccounts"), "ChartOfAccounts.План")
+
     def test_accounting_unknown_columns(self):
         columns = ("Period", "Регистратор", "LineNumber", "УточнениеПериода", "Область", "HourPeriod", "ПериодДекада",
                    "Субконто1", "Счет", "НеизвестноеПоле", "ExtDimension0")
         settings = "".join(f"<Field><field>{name}</field></Field>" for name in columns)
-        query = ("<QueryText>SELECT A.МойПоказатель FROM AccountingRegister.Счета.BalanceAndTurnovers"
+        query = ("<ManualQuery>true</ManualQuery><QueryText>SELECT A.МойПоказатель AS Долг, "
+                 "A.НеизвестноеПоле, A.ExtDimension0 FROM AccountingRegister.Счета.BalanceAndTurnovers"
                  "(,,,,,, Место IN (&amp;Список)) AS A</QueryText>")
         register = self.accounting_form(descriptor("Resource", "Вес"),
-            ("Данные", "AccountingRegister.Счета.BalanceAndTurnovers", "ВесОборот", settings + query), main=True)
+            ("Данные", "AccountingRegister.Счета.BalanceAndTurnovers", "ВесОборот",
+             settings + "<Field><field>Долг</field></Field>" + query), main=True)
         self.assertEqual(register.findtext("ChildObjects/Resource/Properties/Name"), "Вес")
         state = self.ask("get_form_layout_snapshot", formPath=FQN)
         refreshed = self.ask("refresh_form", formPath=FQN, revision=state["revision"], stamp=state["stamp"])
         for answer in (self.reply, self.ask("borrow_metadata", fqn=FQN), refreshed):
             hint = answer.get("hint", "")
+            self.assertNotIn("Долг", hint)
             for unknown in ("НеизвестноеПоле", "МойПоказатель", "ExtDimension0"):
                 self.assertIn(unknown, hint, answer)
             for known in columns[:-2]:

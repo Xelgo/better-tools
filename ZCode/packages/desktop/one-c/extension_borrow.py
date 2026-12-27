@@ -478,12 +478,14 @@ class BorrowPlan:
                 if pair:
                     self.dependency(*pair)
 
-    def accounting_links(self, obj, required, unknown, paths):
-        if unknown:
+    def accounting_links(self, obj, required, unknown, paths, list_attr):
+        if unknown and list_attr is not None:
+            from dynamic_list import unknown_accounting_fields
+
             common = {name.casefold(): name for kind, name in self.names if kind == "CommonAttribute"}
             for key in sorted(unknown & common.keys()):
                 self.dependency("CommonAttribute", common[key])
-            unknown.difference_update(common)
+            unknown = unknown_accounting_fields(list_attr, unknown - common.keys())
             self.unknown_columns.update(p[0] for p in paths if p and p[0].casefold() in unknown)
         if "ChartOfAccounts" not in required:
             return
@@ -505,13 +507,13 @@ class BorrowPlan:
         return dict(listWarning=tr("Проверьте поля списка регистра бухгалтерии. IDE не распознала {fields}.",
                                    {"fields": ", ".join(sorted(self.unknown_columns))}))
 
-    def form_fields(self, rel, paths, all_members, *, virtual=None):
+    def form_fields(self, rel, paths, all_members, *, virtual="", list_attr=None):
         doc = self.descriptor(rel)
         required = set()
         if doc.obj.tag == "AccountingRegister" or (virtual and doc.obj.tag == "AccumulationRegister"):
-            paths, required, unknown = register_paths(doc.obj, paths, virtual or "")
+            paths, required, unknown = register_paths(doc.obj, paths, virtual)
             if doc.obj.tag == "AccountingRegister":
-                self.accounting_links(doc.obj, required, unknown if virtual is not None else set(), paths)
+                self.accounting_links(doc.obj, required, unknown, paths, list_attr)
         self.form_owner(rel, doc, required)
         paths = {tuple(part.casefold() for part in path) for path in paths}
         for obj, ref in indexed(doc.obj, "0.0", "ChildObjects"):
@@ -581,8 +583,8 @@ class BorrowPlan:
                 self.files[item] = self.input(item)
         if missing:
             raise ValueError(tr("Не удалось добавить в расширение\n{details}", {"details": "\n".join(missing)}))
-        for kind, name, virtual, paths in list_field_paths(base):
-            self.form_fields(self.dependency(kind, name), paths, False, virtual=virtual)
+        for kind, name, virtual, attr, paths in list_field_paths(base):
+            self.form_fields(self.dependency(kind, name), paths, False, virtual=virtual, list_attr=attr)
 
     def form(self, rel, mode, attribute, updating=False, *, minimal=False):
         from extension_forms import borrowed_form_xml, form_attribute_paths, refresh
@@ -617,7 +619,7 @@ class BorrowPlan:
                     pair = reference(table or value)
                     if pair:
                         fields = {tuple(p.split(".")) for p in paths}
-                        self.form_fields(self.dependency(*pair), fields, mode == "All", virtual="" if table else None)
+                        self.form_fields(self.dependency(*pair), fields, mode == "All", list_attr=main if table else None)
         if existing is None:
             module = body[:-4] + "/Module.bsl"
             if self.current(module) is None:
