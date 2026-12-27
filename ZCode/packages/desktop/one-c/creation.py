@@ -246,6 +246,12 @@ def descriptor(raw, spec, ancestors=(), owner_kind=None):
     return data
 
 
+def type_owner(dump):
+    """The configuration whose objects give the reference types. An external file takes them from the linked one."""
+    source = getattr(dump, "sheet_configuration", None) if dump.external else dump
+    return xml(source.path("Configuration.xml"))[0] if source else None
+
+
 def external_namespaces(raw, prefixes, version):
     header = re.match(rb".*?<MetaDataObject\b[^>]*>", raw, re.DOTALL)
     missing = [p for p in prefixes.split() if f"xmlns:{p}=".encode() not in header.group()]
@@ -314,7 +320,10 @@ def catalog(dump):
         kinds=creatable_kinds(version),
         xmlVersion=version,
         conversionTargets=[v for v in VERSIONS if v != version] if convertible else [],
-        templateTypes={k: tr(v) for k, v in templates.TYPES.items() if not dump.external or k == "SpreadsheetDocument"},
+        templateTypes=({k: tr(v) for k, v in templates.TYPES.items()} if not dump.external else
+                       {"SpreadsheetDocument": tr(templates.TYPES["SpreadsheetDocument"]),
+                        **({"DataCompositionSchema": tr("Основная схема компоновки данных")}
+                           if cfg.tag == "ExternalReport" else {})}),
         templateFiles=templates.FILES,
         subsystemKinds=[dict(kind=k, label=tr(LABELS[k]), general=k in GENERAL) for k in SUBSYSTEM_KINDS],
         folders={plural(kind): kind for kind in KINDS},
@@ -841,10 +850,10 @@ def project_fields(dump, raw, draft, data, mode, rel, cleared=None):
     external = bool(dump.external and rel == dump.external and owner.tag in EXTERNAL_FORMATS)
     if root.tag != "MetaDataObject" or (owner.tag not in KINDS and owner.tag not in NESTED_TYPES and not external):
         raise ValueError(tr("Требуется описание объекта конфигурации"))
-    cfg = None if external else xml(dump.path("Configuration.xml"))[0]
+    cfg = type_owner(dump)
     # 早期导出未声明类型值所需的命名空间，补齐后再写入字段。
     if external and (additions or types):
-        raw = external_namespaces(raw, "v8 xs xsi", root.get("version"))
+        raw = external_namespaces(raw, "cfg v8 xs xsi", root.get("version"))
     data.annotate(nodes, mode)
     writable = {n["id"] for n in nodes if n["support"]}
     criterion = owner.tag == "FilterCriterion"

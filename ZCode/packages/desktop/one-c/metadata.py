@@ -364,6 +364,7 @@ class Dump:
         self._preview_owners = None, None, ()
         self._preview_commands = {}
         self._preview_bases = {}
+        self._movements = {}
         self._preview_config = None, None
 
     @property
@@ -686,24 +687,46 @@ class Dump:
             label = (member.text or '').strip()
             yield label, object_path(kind, label)
 
-    def register_recorders(self, fqns):
-        """Reverse the saved document movements for a batch of registers in this project."""
-        matches = {fqn.casefold(): [] for fqn in fqns}
-        seen = set()
+    def _document_movements(self, damaged=None):
+        """Yield registered documents with their saved registers, or None without a descriptor.
+
+        Names of unreadable descriptors go to the list, without a list such a descriptor is an error.
+        """
+        seen = {}
         for label, path in self._relation_members('Document'):
             document_key = label.casefold()
             if document_key in seen:
                 continue
-            seen.add(document_key)
+            seen[document_key] = None
             try:
-                root = xml(self.path(path))
+                file = self.path(path)
+                stat = file.stat()
+                stamp = (label, stat.st_mtime_ns, stat.st_size, stat.st_ino)
+                # Large configurations have thousands of documents. Only changed descriptors are read again.
+                known = self._movements.get(document_key)
+                if not known or known[0] != stamp:
+                    props = xml(file).find('Document/Properties')
+                    if props is None or props.findtext('Name') != label:
+                        raise ValueError(f'Неверное описание документа: {path}')
+                    refs = {(item.text or '').strip().casefold() for item in props.findall('RegisterRecords/Item')}
+                    known = stamp, refs, props.findtext('ObjectBelonging') == 'Adopted'
             except FileNotFoundError:
+                yield label, path, None, False
                 continue
-            props = root.find('Document/Properties')
-            if props is None or props.findtext('Name') != label:
-                raise ValueError(f'Неверное описание документа: {path}')
-            refs = {(item.text or '').strip().casefold() for item in props.findall('RegisterRecords/Item')}
-            for register_key in refs & matches.keys():
+            except (OSError, ValueError, SyntaxError):
+                if damaged is None:
+                    raise
+                damaged.append(label)
+                continue
+            seen[document_key] = known
+            yield label, path, *known[1:]
+        self._movements = seen
+
+    def register_recorders(self, fqns):
+        """Reverse the saved document movements for a batch of registers in this project."""
+        matches = {fqn.casefold(): [] for fqn in fqns}
+        for label, _, refs, _ in self._document_movements():
+            for register_key in (refs or set()) & matches.keys():
                 matches[register_key].append(f'Document.{label}')
         return {fqn: matches[fqn.casefold()] for fqn in fqns}
 
@@ -716,16 +739,24 @@ class Dump:
             'ExchangePlan': ('/Ext/Content.xml', 'Item'),
             'Role': ('/Ext/Rights.xml', 'object'),
         }
-        if kind not in sources:
+        if kind != 'Document' and kind not in sources:
             raise ValueError(tr('Неизвестный вид связи'))
         source=xml(self.path(rel))[0]
         name=source.findtext('Properties/Name')
         if not name or source.tag not in LABELS:
             raise ValueError(tr('Нет имени объекта'))
         key=f'{source.tag}.{name}'.casefold()
-        suffix,query=sources[kind]
         result=[]
         missing=0
+        if kind=='Document':
+            damaged=[]
+            for label, path, refs, adopted in self._document_movements(damaged):
+                if refs is None:
+                    missing+=1
+                elif key in refs:
+                    result.append(dict(name=label,target=path,detail=tr('Заимствован') if adopted else ''))
+            return dict(items=result,missing=missing,damaged=damaged)
+        suffix,query=sources[kind]
         for label, path in self._relation_members(kind):
             try:
                 root=xml(self.path(path[:-4]+suffix if suffix else path))

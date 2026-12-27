@@ -337,8 +337,11 @@ def document(dump, rel, raw, *, renames=(), copied=None):
             extension_fields.annotate(dump, source, raw, doc)
             form_elements.main_paths(dump, source, doc)
             doc['bindingInfo'] = form_commands.describe(dump, rel, raw, revision, source)
-        elif len(Path(rel).parts) == 2 and Path(rel).parts[0] == 'Catalogs':
-            doc['catalogFields'] = list(managed_forms.catalog_fields(creation.xml(raw)[0]))
+        elif len(Path(rel).parts) == 2 and Path(rel).parts[0] in ('Catalogs', 'Documents'):
+            owner = creation.xml(raw)[0]
+            doc['formFields'] = managed_forms.wizard_fields(owner, dump)
+            if owner.tag == 'Catalog':
+                doc['catalogFields'] = doc['formFields']['OBJECT']
     if "nodes" in doc:
         translate_properties(doc["nodes"])
     return doc

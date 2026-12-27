@@ -316,7 +316,7 @@ window.metadataTools = (() => {
     dialog.showModal();
     editor.focus();
   }
-  function open(t, preferred, editing, prop, focusType, columnParent) {
+  function open(t, preferred, editing, prop, focusType, columnParent, templateType = "SpreadsheetDocument") {
     if (t?.saving || t?.previewing) return;
     const formAttribute = t?.mode === "form";
     if (t) projects.focus(t.n);
@@ -345,8 +345,9 @@ window.metadataTools = (() => {
     if (!t && !available.includes(preferred)) preferred = "Document";
     field("Form").reset();
     const template = field("Template"), upload = field("TemplateFile");
-    options(template, Object.entries(schema.templateTypes), "SpreadsheetDocument");
-    template.onchange = () => {
+    options(template, Object.entries(schema.templateTypes), templateType);
+    template.onchange = () => update();
+    const showUpload = () => {
       upload.value = "";
       const file = schema.templateFiles[template.value];
       showField("TemplateFile", !template.disabled && !!file);
@@ -366,6 +367,9 @@ window.metadataTools = (() => {
       nested.includes(kind.value) ? selectedNode : t?.doc.nodes[0];
     const separate = () => t && !editing && descriptors(t.n.kind).includes(kind.value);
     const cubeDimension = () => t?.n.kind === "Cube" && actual() === "Dimension";
+    // The first schema of an external report becomes its main one, the server also writes the property.
+    const mainSchema = () => t?.n.kind === "ExternalReport" && !editing && kind.value === "Template" &&
+      template.value === "DataCompositionSchema";
     let manual = false,
       suggested = "",
       busy = false;
@@ -432,15 +436,16 @@ window.metadataTools = (() => {
           ? tr("Изменения останутся в черновике до сохранения объекта.")
           : tr("Объект будет записан в выгрузку и открыт для настройки.");
       if (!editing && (!name.value || name.value === suggested)) {
-        const base =
+        const main = mainSchema();
+        const base = main ? "ОсновнаяСхемаКомпоновкиДанных" :
           prefix + (columnParent || kind.value === "ColumnAttribute" ? "Колонка" : sourceTitle(kind.value).replace(/[^а-яёa-z0-9]/gi, ""));
         const used = new Set(
           (separate() ? (t.n.children.find(g => g.type === k)?.children || []).map(n => n.label)
             : t ? t.doc.nodes.map((n) => n.name) : objects(k).map((n) => n.label)).map((s) => s.toLowerCase()),
         );
-        let i = 1;
-        while (used.has((base + i).toLowerCase())) i++;
-        suggested = name.value = base + i;
+        let i = main ? 0 : 1;
+        while (used.has((base + (i || "")).toLowerCase())) i++;
+        suggested = name.value = base + (i || "");
         suggest();
       }
       const ref = cubeDimension() || t?.n.kind === "Recalculation";
@@ -463,10 +468,12 @@ window.metadataTools = (() => {
       editor = hasType ? dataTypeEditor(schema, initial, {
         numeric, focusType, formAttribute, objectOnly, adopted: prop?.adopted,
         extension: !locked && project.project.kind === "extension" && project.project.owner ? project : null,
+        external: project.project.kind === "external" ? project.project : null,
         borrowType,
       }) : null;
       showField("Template", ["Template","CommonTemplate"].includes(k));
-      template.onchange();
+      showUpload();
+      if (!editing && !formAttribute) for (const key of ["Synonym", "Comment"]) showField(key, !mainSchema());
       const property = key => t?.doc.nodes[0].props.find(p => p.key === key);
       let purposes = schema.formPurposes[t?.n.kind] || [];
       if (t?.n.kind === "Table") {
@@ -484,8 +491,10 @@ window.metadataTools = (() => {
         const purpose = box.querySelector(":checked").value;
         field("Default").checked = false;
         const fields = field("Fields");
-        fields.hidden = !(form && t?.n.kind === "Catalog" && purpose === "OBJECT" && schema.catalogFormFields);
-        if (!fields.hidden) catalogFormFields.render(fields, t.doc.catalogFields, t.doc);
+        const names = form && t.doc.formFields?.[purpose];
+        fields.hidden = !names;
+        // An element form keeps its empty start. A list and a document start with all their fields.
+        if (names) catalogFormFields.render(fields, names, t.doc, t.n.kind === "Document" || purpose === "LIST");
         showField("Default", form && !["CUSTOM","RECORD_SET"].includes(purpose));
         if (form && t.n.kind === "Document" && (!name.value || name.value === suggested)) {
           const base = {OBJECT:"ФормаДокумента",LIST:"ФормаСписка",CHOICE:"ФормаВыбора",CUSTOM:"Форма"}[purpose];
@@ -542,7 +551,8 @@ window.metadataTools = (() => {
           if (t.dirty || t.saving) throw Error(tr("Сначала сохраните изменения владельца."));
           t.saving = true;
           try {
-            const result = await post("create", { ...spec, path: t.path, revision: t.revision }, file);
+            const request = mainSchema() ? { name: spec.name, externalMainDcs: true } : spec;
+            const result = await post("create", { ...request, path: t.path, revision: t.revision }, file);
             if (result.item.kind === "Subsystem") window.refreshSubsystems(projects.forPath(t.path).cfg.path);
             dialog.close();
             const doc = await api("document", t.path);
@@ -664,6 +674,7 @@ window.metadataTools = (() => {
     descriptors,
     addButton,
     add: (t, k) => open(t, k),
+    addMainSchema: t => open(t, "Template", null, null, null, null, "DataCompositionSchema"),
     addFormColumn: (t, parent) => open(t, "Attribute", null, null, null, parent),
     additions,
     created,

@@ -142,7 +142,8 @@ class SheetLanguages(McpArea):
             dump = app.Dump(self.folder, external=name + ".xml")
             catalog = creation.catalog(dump)
             self.assertEqual(set(catalog["descriptors"][kind]), {"Form", "Template"})
-            self.assertEqual(list(catalog["templateTypes"]), ["SpreadsheetDocument"])
+            self.assertEqual(list(catalog["templateTypes"]), ["SpreadsheetDocument"] +
+                             ["DataCompositionSchema"] * (kind == "ExternalReport"))
             with self.assertRaisesRegex(ValueError, "табличный макет"):
                 creation.create(dump, dict(path=dump.external, kind="Template", templateType="TextDocument"), ValueError)
         with self.page() as page:

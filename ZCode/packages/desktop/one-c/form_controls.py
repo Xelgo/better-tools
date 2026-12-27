@@ -30,6 +30,18 @@ TIP = ("ExtendedTooltip", "РасширеннаяПодсказка")
 TABLE = (MENU, ("AutoCommandBar", "КоманднаяПанель"), TIP)
 
 
+def main_list_binding(path):
+    # The form supplies the commands and search for its main list.
+    return ("<Representation>List</Representation><CommandBarLocation>None</CommandBarLocation>"
+            f"<DefaultItem>true</DefaultItem><DataPath>{escape(path)}</DataPath><ShowCommandBar>false</ShowCommandBar>")
+
+
+def table_command_bar(attrs, main_list):
+    if main_list:
+        return f"<AutoCommandBar {attrs}><Autofill>false</Autofill></AutoCommandBar>"
+    return f"<AutoCommandBar {attrs}/>"
+
+
 def controls(root):
     return [node for section in root if section.tag in ("AutoCommandBar", "ChildItems")
             for node in section.iter() if node.get("name")]
@@ -138,8 +150,9 @@ def template(root, spec, available, source_names=()):
                 raise ValueError(tr("Имя элемента уже занято — {name}", {'name': name}))
             number += 1
 
-    def auxiliary(kind, name):
-        return "".join(f'<{tag} {tag_name(name + suffix)}/>' for tag, suffix in companions(kind))
+    def auxiliary(kind, name, main_list=False):
+        return "".join(table_command_bar(tag_name(name + suffix), main_list) if tag == "AutoCommandBar"
+                       else f'<{tag} {tag_name(name + suffix)}/>' for tag, suffix in companions(kind))
 
     def addition_source(table, mode):
         return f"<AdditionSource><Item>{escape(table)}</Item><Type>{mode}</Type></AdditionSource>"
@@ -149,7 +162,10 @@ def template(root, spec, available, source_names=()):
         candidate = unique(kind, name, field, key)
         tag = {"InvisibleGroup": "UsualGroup", "FormItemAddition": ADDITIONS[addition][0]}.get(kind, kind)
         parts = [f"<{tag} {tag_name(candidate)}>"]
-        if key:
+        main_list = field.get("mainList", False)
+        if main_list:
+            parts.append(main_list_binding(key))
+        elif key:
             parts.append(f"<DataPath>{escape(key)}</DataPath>")
         if kind == "Button":
             style = "CommandBarButton" if parent.tag in PANELS else "UsualButton"
@@ -171,7 +187,7 @@ def template(root, spec, available, source_names=()):
             parts.append("<Representation>None</Representation><ShowTitle>false</ShowTitle>")
         if field.get("enum") and kind == "InputField":
             parts.append("<DropListButton>true</DropListButton><QuickChoice>true</QuickChoice>")
-        parts.append(auxiliary(kind, candidate))
+        parts.append(auxiliary(kind, candidate, main_list))
         if kind == "Table":
             for mode, (child, suffix) in ADDITIONS.items():
                 control = candidate + suffix

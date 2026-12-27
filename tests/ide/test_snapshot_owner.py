@@ -91,6 +91,8 @@ class Base:
             with ZipFile(flags[flags.index("-Archive") + 1]) as archive:
                 self.loads.append((name, sorted(archive.namelist())))
                 archive.extractall(self.trees.setdefault(name, self.trees[""].with_name("added")))
+        if flags[0] == "/DumpCfg":
+            Path(flags[1]).write_bytes(b"cf")
         activity.returned(0)
         return [title]
 

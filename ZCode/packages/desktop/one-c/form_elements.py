@@ -568,8 +568,8 @@ def project(dump, rel, raw, structure, draft, support, mode, renames=None, pictu
                 check_name(creation.validate_name(spec.get("newName", spec.get("name"))),
                            (n["name"] for n in extension_forms.base_attributes(dump, rel, xml(raw))))
         if "attribute" in step or "attributeType" in step:
-            if cfg is None and not dump.external:
-                cfg = xml(dump.path("Configuration.xml"))[0]
+            if cfg is None:
+                cfg = creation.type_owner(dump)
             editing = "attributeType" in step
             before = raw
             raw, name = attribute_step(raw, step["attributeType" if editing else "attribute"], cfg, editing, support, mode, available)

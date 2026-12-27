@@ -638,7 +638,7 @@ class ImportWindow(unittest.TestCase):
                 path = self.folder / (command + (".cf" if command == "cf" else ".dt"))
                 if command == "restore":
                     path.touch()
-                self.change(ws, op="run", id=key, command=command, path=str(path), confirm=key)
+                self.change(ws, op="run", id=key, command=command, path=str(path), confirm=key, replace=True)
                 job = self.finish(ws)
                 self.assertEqual(job["state"], "done", job)
             self.assertEqual(ws.file.read_bytes(), before)

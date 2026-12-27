@@ -1,7 +1,11 @@
 // The dialog owns the selection until OK. Filtering only changes visible rows.
 window.dataTypeEditor = (schema, initial, {
-  numeric, focusType, formAttribute, objectOnly, adopted, sourceGroups, extension, borrowType,
+  numeric, focusType, formAttribute, objectOnly, adopted, sourceGroups, extension, external, borrowType,
 }) => {
+  // 1C builds an external file only with the objects of the main configuration.
+  const linked = external && projects.nodes.find(n => n.workspaceId === external.owner);
+  const extensions = linked ? projects.nodes.filter(n => n.project.kind === "extension" && n.project.owner === external.owner) : [];
+  const typeSource = external ? linked || null : extension || undefined;
   const field = key => $("metadata" + key);
   const tree = field("Types"), search = field("Search"), compound = field("Compound");
   const labels = sourceGroups ? Object.create(null) : { ...schema.typeLabels };
@@ -126,6 +130,7 @@ window.dataTypeEditor = (schema, initial, {
     return '<div class="typeRow' + (name || enums[type] ? " child" : "") + '" data-type="' + key + '">' +
       twist + check + glyph + '<span title="' + label + '">' + label + '</span></div>';
   }
+  const unlinked = tr("Внешний объект не связан с конфигурацией. Выберите её в настройках проекта или папки, чтобы указать ссылочный тип.");
   const candidates = new Map();
   const hint = field("Hint"), defaultHint = hint.textContent, hideHint = hint.hidden;
   function render() {
@@ -143,11 +148,13 @@ window.dataTypeEditor = (schema, initial, {
         if (open) for (const [key, text] of items) rows.push(row(key, text));
         continue;
       }
-      let names = [], available = [];
+      let names = [], available = [], refused = [];
       if (groups[type] && (open || query)) {
         if (sourceGroups) names = sourceGroups.get(type).names;
         else {
-          names = projects.objects(groups[type], extension || undefined).map(n => n.label);
+          names = projects.objects(groups[type], typeSource).map(n => n.label);
+          refused = [...new Set(extensions.flatMap(p => projects.objects(groups[type], p).map(n => n.label)))]
+            .filter(name => !names.includes(name) && (match || normalized(label + "." + name).includes(query)));
           if (query && extension) {
             available = projects.group(groups[type], extension).filter(n =>
               n.workspaceId === extension.project.owner && n.exists !== false &&
@@ -160,7 +167,7 @@ window.dataTypeEditor = (schema, initial, {
         if (!match) names = names.filter(n => normalized(label + "." + n).includes(query) ||
           aliases.some(alias => normalized(alias + "." + n).includes(query)));
       }
-      if (!match && !names.length && !available.length) continue;
+      if (!match && !names.length && !available.length && !refused.length) continue;
       rows.push(row(type, label, "", open));
       if (!open) continue;
       for (const name of names) rows.push(row(type, name, name));
@@ -171,9 +178,12 @@ window.dataTypeEditor = (schema, initial, {
           nodeIcon(node.kind) + '<span title="' + esc(node.label) + '">' + esc(node.label) + '</span>' +
           `<small>${esc(tr("Основная конфигурация"))}</small><button type="button">${esc(tr("Добавить в расширение"))}</button></div>`);
       }
-      if (groups[type] && !names.length && !available.length) rows.push(`<div class="typeEmpty">${esc(tr("Нет объектов"))}</div>`);
+      if (refused.length) rows.push(`<div class="typeEmpty">${esc(tr("Есть только в расширении: {names}. 1С не принимает такие типы во внешних отчётах и обработках.", {
+        names: refused.slice(0, 5).join(", ") + (refused.length > 5 ? "…" : "") }))}</div>`);
+      else if (groups[type] && !names.length && !available.length)
+        rows.push(`<div class="typeEmpty">${esc(external && !linked ? unlinked : tr("Нет объектов"))}</div>`);
     }
-    tree.innerHTML = rows.join("") || `<div class="typeEmpty">${esc(tr("Ничего не найдено"))}</div>`;
+    tree.innerHTML = rows.join("") || `<div class="typeEmpty">${esc(external && !linked ? unlinked : tr("Ничего не найдено"))}</div>`;
     hint.hidden = !candidates.size && hideHint;
     hint.textContent = candidates.size
       ? tr('"Добавить в расширение" сразу запишет файлы. Если нажать "Отмена", объект останется в расширении.')
