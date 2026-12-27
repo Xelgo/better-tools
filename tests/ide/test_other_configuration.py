@@ -148,6 +148,15 @@ class OtherConfiguration(unittest.TestCase):
                       "Решение update заменит"):
             self.assertIn(words, alert)
         self.assertEqual({row["reason"] for row in job["diffs"] if row["file"] == "Configuration.xml"}, {FOREIGN})
+        groups = job["groups"]
+        self.assertTrue(groups)
+        for row in job["diffs"]:
+            self.assertNotIn("linked", row)
+            if "group" in row:
+                self.assertIn(row["id"], groups[row["group"]]["members"])
+        pages = [ws.change(dict(call, action="status", operationId=job["operationId"], offset=i, limit=1))
+                 for i in range(job["diffCount"])]
+        self.assertEqual(sum(len(p["groups"]) for p in pages), len(groups))
 
     def test_window(self):
         ws = self.workspace(self.outside)

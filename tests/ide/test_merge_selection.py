@@ -1,5 +1,6 @@
 """Partial selections in disposable Designer exports."""
 
+import json
 import sys
 import unittest
 from collections import Counter
@@ -75,7 +76,7 @@ class MergeSelection(unittest.TestCase):
             review = self.compare(form(), other)
             ids = list(range(len(review.rows)))
             for row in review.rows:
-                self.assertEqual(row.get("linked"), ids)
+                self.assertEqual(review.members(row), ids)
             with self.assertRaisesRegex(ValueError, "связанные"):
                 review.apply(ids[1:])
             review.apply(ids)
@@ -101,17 +102,13 @@ class MergeSelection(unittest.TestCase):
         for add in (True, False):
             review = self.compare(before, after) if add else self.compare(after, before)
             assigned = next(r for r in review.rows if r["path"][-1] == label)
-            for row in review.rows:
-                self.assertEqual(row["linked"], available(review))
+            files = [r["id"] for r in review.rows if r is not assigned]
             with patch("metadata_merge.commit") as commit:
-                with self.assertRaisesRegex(ValueError, "Отметьте.*" + label):
-                    review.apply([r["id"] for r in review.rows if r is not assigned])
-                with self.assertRaisesRegex(ValueError, "Отметьте") as error:
-                    review.apply([assigned["id"]])
-                self.assertTrue(any(f'"{r["path"][-1]}"' in str(error.exception)
-                                    for r in review.rows if r is not assigned))
+                with self.assertRaisesRegex(ValueError, "Отметьте"):
+                    review.apply([assigned["id"]] if add else files)
                 commit.assert_not_called()
-            review.apply(assigned["linked"])
+            review.selection(files if add else [assigned["id"]])
+            review.apply(available(review))
             for rel in after.keys() - before.keys():
                 self.assertEqual((self.root / rel).exists(), add)
 
@@ -139,7 +136,7 @@ class MergeSelection(unittest.TestCase):
         full = command | {MODULE: b"// run"}
         for left, right, missing in ((catalog(), full, "Состав и порядок"), (full, catalog(), "Модуль команды")):
             review = self.compare(left, right)
-            self.assertTrue(all(r["linked"] == [0, 1] for r in review.rows))
+            self.assertTrue(all(review.members(r) == [0, 1] for r in review.rows))
             with patch("metadata_merge.commit") as commit:
                 with self.assertRaisesRegex(ValueError, "Отметьте.*" + missing):
                     review.apply([r["id"] for r in review.rows if r["file"] == (MODULE if MODULE in right else OWNER)])
@@ -147,8 +144,8 @@ class MergeSelection(unittest.TestCase):
             self.assertEqual(review.apply([0, 1]), 2)
         for left, right in ((catalog(), command), (full, command)):
             review = self.compare(left, right)
-            self.assertEqual(review.apply(available(review)), 1)
-            self.assertIn('Нет модуля команды "Run"', " ".join(review.warnings))
+            self.assertEqual(review.apply(available(review)), 0)
+            self.assertIn("В источнике нет файлов объекта", review.rows[0]["reason"])
 
     def test_rule_origin(self):
         for mode, label in ((0, "Обе стороны"), (1, "База"), (2, "Проект")):
@@ -188,12 +185,26 @@ class MergeSelection(unittest.TestCase):
                         review = self.compare(left | support, right | support)
                         self.assertTrue(review.rows)
                         for row in review.rows:
-                            self.assertTrue(row["locked"], row)
-                            self.assertIn(name, row["reason"])
-                            if lang == "en":
-                                self.assertNotRegex(row["reason"], "[А-Яа-я]")
-                        self.assertEqual(review.apply(available(review)), 0)
-                        self.assertTrue(all((self.root / k).read_bytes() == v for k, v in left.items()))
+                            if row["locked"]:
+                                self.assertIn(name, row["reason"])
+                                if lang == "en":
+                                    self.assertNotRegex(row["reason"], "[А-Яа-я]")
+                        self.assertTrue(any(r["locked"] for r in review.rows))
+                        review.apply(available(review))
+                        result = self.files()
+                        self.assertFalse(damage(result) - damage(left))
+                        if target is empty:
+                            self.assertEqual(result, left)
+                        elif locked == 3:
+                            self.assertEqual(result.get(MODULE), left.get(MODULE))
+                        else:
+                            self.assertEqual(result.get(MODULE), right.get(MODULE))
+                            self.assertEqual("Catalogs/Items/Forms/Main.xml" in result, left is full)
+
+    def files(self):
+        return {p.relative_to(self.root).as_posix(): p.read_bytes()
+                for p in self.root.rglob("*") if p.is_file()
+                and not p.relative_to(self.root).parts[0].startswith(".") and p != self.root / RULES}
 
     def test_default_switch(self):
         a = form() | catalog("<Form>Main</Form>", DEFAULT)
@@ -201,7 +212,7 @@ class MergeSelection(unittest.TestCase):
         b["Catalogs/Items/Forms/New.xml"] = obj("Form", "New", 13)
         for left, right in ((a, b), (b, a)):
             review = self.compare(left, right)
-            self.assertTrue(all(r["linked"] == available(review) for r in review.rows))
+            self.assertEqual(len(review.groups), 3)
             review.apply(available(review))
             self.assertFalse(review.warnings)
         both = a | b | catalog("<Form>Main</Form><Form>New</Form>", DEFAULT)
@@ -209,29 +220,103 @@ class MergeSelection(unittest.TestCase):
         self.assertEqual(review.apply(available(review)), 1)
         self.assertFalse(review.warnings)
 
+    def test_independent_defaults(self):
+        for kind, prop, label in (("Form", "DefaultObjectForm", "Форма объекта"),
+                                  ("CommonForm", "DefaultReportForm", "Основная форма отчёта"),
+                                  ("Language", "DefaultLanguage", "Основной язык")):
+            left, right, first, second = switch(kind, prop)
+            for mode in (0, 1):
+                with self.subTest(kind=kind, mode=mode):
+                    support = {RULES: rules(1, [(mode, 12, 12)])}
+                    review = self.compare(left | support, right | support)
+                    assignment = next(r for r in review.rows if r["path"][-1] == label)
+                    old = next(r for r in review.rows if r["file"] == first)
+                    new = next(r for r in review.rows if r["file"] == second)
+                    self.assertEqual(old["locked"], not mode)
+                    self.assertFalse(assignment["locked"] or new["locked"])
+                    with self.assertRaises(ValueError):
+                        review.selection(review.members(old))
+                    with self.assertRaisesRegex(ValueError, "Отметьте"):
+                        review.selection([assignment["id"]])
+                    review.selection(review.members(new))
+                    review.apply(review.members(new) + [assignment["id"]])
+                    files = self.files()
+                    self.assertFalse(damage(files))
+                    self.assertIn(first, files)
+                    self.assertIn(second, files)
+                    self.assertIn(b".New<", files[OWNER if kind == "Form" else CONFIG])
+            support = {RULES: rules(1, [(0, 13, 13)])}
+            review = self.compare(left | support, right | support)
+            self.assertFalse(available(review))
+
+    def test_partial_and_unknown(self):
+        for left, right in incomplete():
+            for scope in (None, left.keys() | right.keys(), left.keys() ^ right.keys()):
+                if not scope and scope is not None:
+                    continue
+                with self.subTest(files=list(right), scope=scope):
+                    review = self.compare(left, right, only=scope)
+                    self.assertTrue(review.rows)
+                    for row in review.rows:
+                        self.assertTrue(row["locked"], row)
+                        self.assertIn("В источнике нет", row["reason"])
+                    self.assertEqual(review.apply(available(review)), 0)
+                    self.assertEqual(self.files(), left)
+                    with self.assertRaises(ValueError):
+                        review.apply([0])
+
+    def test_order_and_identity(self):
+        for left, right in reordered():
+            review = self.compare(left, right)
+            row = next(r for r in review.rows if r["path"][-1] == "Порядок")
+            self.assertNotIn("group", row)
+            for r in review.rows:
+                if r["file"] != CONFIG:
+                    self.assertEqual(len(review.members(r)), 2)
+            if row["locked"]:
+                self.assertFalse(available(review))
+                continue
+            review.apply([row["id"]])
+            self.assertEqual(self.files().keys(), left.keys())
+            self.assertFalse(damage(self.files()))
+            self.assertLess(self.files()[CONFIG].index(b">Y<"), self.files()[CONFIG].index(b">X<"))
+            review = self.compare(left, right)
+            new = next(r for r in review.rows if r["file"] == "Catalogs/New.xml")
+            review.apply(review.members(new))
+            self.assertTrue(left.keys() <= self.files().keys())
+            self.assertLess(self.files()[CONFIG].index(b">X<"), self.files()[CONFIG].index(b">Y<"))
+
+    def test_linear_response(self):
+        from types import SimpleNamespace
+        from merge_support import link_choices
+        rows = [dict(id=i) for i in range(20000)]
+        groups = []
+        link_choices([SimpleNamespace(locked=False)] * len(rows), rows, [list(range(len(rows)))], groups, [])
+        self.assertEqual(len(groups), 1)
+        self.assertEqual(groups[0]["members"], list(range(len(rows))))
+        self.assertTrue(all(r == dict(id=r["id"], group=0) for r in rows))
+        data = json.dumps(dict(rows=rows, groups=groups))
+        self.assertLess(len(data), 40 * len(rows))
+        print("20,000 rows, one group,", len(data), "bytes")
+
     def test_existing_damage(self):
         defined = catalog(member("Command", "Run", 5)) | {MODULE: b"// run"}
         orphan = catalog() | {MODULE: b"// run"}
         assigned = form() | catalog("<Form>Main</Form>", DEFAULT)
-        for left, right, name in (
-            (defined, orphan, "Run"),
-            (defined, {CONFIG: obj("Configuration", "Sample", 1), MODULE: b"// run"}, "Run"),
-            (catalog(), orphan, "Run"),
-            (orphan, catalog() | {MODULE: b"// edit"}, "Run"),
-            (orphan, catalog(props="<Comment>new</Comment>") | {MODULE: b"// run"}, "Run"),
-            (assigned, catalog(props=DEFAULT), "Main"),
-            (catalog(props=EMPTY), catalog(props=DEFAULT), "Main"),
+        for left, right in (
+            (defined, orphan),
+            (defined, {CONFIG: obj("Configuration", "Sample", 1), MODULE: b"// run"}),
+            (catalog(), orphan),
+            (assigned, catalog(props=DEFAULT)),
+            (catalog(props=EMPTY), catalog(props=DEFAULT)),
         ):
             review = self.compare(left, right)
-            review.apply(available(review))
-            self.assertIn(name, " ".join(review.warnings))
-            self.assertTrue(all((self.root / rel).read_bytes() == data for rel, data in right.items() if rel != CONFIG))
-            self.assertFalse(any((self.root / rel).exists() for rel in left.keys() - right.keys()))
-
-        # A composition change unrelated to the orphan cannot fix it.
-        review = self.compare(catalog(), catalog(member("Attribute", "Extra", 8)) | {MODULE: b"// run"})
-        self.assertEqual(review.apply([r["id"] for r in review.rows if r["file"] == MODULE]), 1)
-        self.assertIn("Run", " ".join(review.warnings))
+            self.assertEqual(review.apply(available(review)), 0)
+            self.assertTrue(all(r["locked"] and r["reason"] for r in review.rows))
+        for right in (orphan | {MODULE: b"// edit"}, catalog(props="<Comment>new</Comment>") | {MODULE: b"// run"}):
+            review = self.compare(orphan, right)
+            self.assertEqual(review.apply(available(review)), 1)
+            self.assertIn("Run", " ".join(review.warnings))
 
     def test_command_rename(self):
         new = MODULE.replace("/Run/", "/Go/")
@@ -241,7 +326,7 @@ class MergeSelection(unittest.TestCase):
         ids = [r["id"] for r in review.rows if r["file"] != OWNER or r["path"][-1] == "Имя"]
         self.assertEqual(len(ids), 3)
         for i in ids:
-            self.assertEqual(review.rows[i].get("linked"), ids)
+            self.assertEqual(review.members(review.rows[i]), ids)
             with self.assertRaisesRegex(ValueError, "связанные"):
                 review.apply([j for j in ids if j != i])
         self.assertEqual(review.apply(ids), 3)
@@ -255,8 +340,8 @@ class MergeSelection(unittest.TestCase):
         right = catalog(member("Command", "Go", 5) + member("Command", "Run", 6)) | {MODULE: b"go", other: b"run"}
         review = self.compare(left, right)
         self.assertEqual(len(available(review)), 4)
-        self.assertTrue(all(row["linked"] == available(review) for row in review.rows))
-        review.apply(review.rows[0]["linked"])
+        self.assertTrue(all(review.members(row) == available(review) for row in review.rows))
+        review.apply(review.members(review.rows[0]))
         self.assertTrue(all((self.root / k).read_bytes() == v for k, v in right.items()))
 
     def test_supplier_command_rename(self):
@@ -266,7 +351,7 @@ class MergeSelection(unittest.TestCase):
         review = self.compare(left, right, supplier=True)
         ids = available(review)
         self.assertEqual(len(ids), 3)
-        self.assertTrue(all(review.rows[i]["linked"] == ids for i in ids))
+        self.assertTrue(all(review.members(review.rows[i]) == ids for i in ids))
         review.apply(ids)
         self.assertEqual((self.root / OWNER).read_bytes(), left[OWNER].replace(b"Run", b"Go"))
         self.assertEqual((self.root / new).read_bytes(), right[new])
@@ -298,7 +383,8 @@ class MergeSelection(unittest.TestCase):
 
     def test_all_available(self):
         for case, (left, right) in enumerate(transfers()):
-            existing = damage(left) | damage(right)
+            existing = damage(left)
+            same_root = ET.fromstring(left[CONFIG])[0].get("uuid") == ET.fromstring(right[CONFIG])[0].get("uuid")
             for bits in product((0, 1), repeat=5):
                 root, owner, *children = bits
                 support = {RULES: rules(owner, [(m, n, n) for m, n in zip(children, (3, 5, 12))], root)}
@@ -307,17 +393,57 @@ class MergeSelection(unittest.TestCase):
                         review = self.compare(left | support, right | support)
                         ids = available(review)
                         self.assertEqual(review.apply(ids), len({review.rows[i]["file"] for i in ids}))
-                        result = {p.relative_to(self.root).as_posix(): p.read_bytes()
-                                  for p in self.root.rglob("*") if p.is_file()
-                                  and not p.relative_to(self.root).parts[0].startswith(".") and p != self.root / RULES}
+                        result = self.files()
                         self.assertFalse(damage(result) - existing)
                         if not ids:
                             self.assertEqual(result, left)
-                        if all(bits) and not existing:
+                        if all(bits) and same_root and not existing and not damage(right):
                             self.assertEqual(result.keys(), right.keys())
                             self.assertEqual(content(result), content(right))
                     finally:
                         self.doCleanups()
+
+
+def switch(kind, prop):
+    def side(name, n):
+        if kind == "Form":
+            key = f"Catalogs/Items/Forms/{name}.xml"
+            files = form(form_name=name) | catalog(f"<Form>{name}</Form>", DEFAULT.replace("Main", name))
+        else:
+            key = f"{kind}s/{name}.xml"
+            files = {CONFIG: obj("Configuration", "Sample", 1, f"<{kind}>{name}</{kind}>",
+                                 f"<{prop}>{kind}.{name}</{prop}>")}
+        return files | {key: obj(kind, name, n)}, key
+
+    left, first = side("Main", 12)
+    right, second = side("New", 13)
+    return left, right, first, second
+
+
+def incomplete():
+    template = catalog("<Template>Print</Template>")
+    yield template | {"Catalogs/Items/Templates/Print.xml": obj("Template", "Print", 23),
+                      "Catalogs/Items/Templates/Print/Ext/Template.bin": b"data"}, template
+    full = form() | catalog("<Form>Main</Form>", DEFAULT)
+    yield full, {CONFIG: full[CONFIG]}
+    yield full, {k: v for k, v in full.items() if "/Forms/" not in k}
+    yield full, {k: v for k, v in full.items() if "/Ext/" not in k}
+    yield catalog(), {CONFIG: obj("Configuration", "Sample", 1, "<Catalog>Items</Catalog><Catalog>New</Catalog>"),
+                      OWNER: catalog()[OWNER]}
+    yield catalog(), catalog() | {CONFIG: obj("Configuration", "Sample", 1)}
+    unknown = {CONFIG: obj("Configuration", "Sample", 1, "<Future>Next</Future>")}
+    empty = {CONFIG: obj("Configuration", "Sample", 1)}
+    yield empty, unknown
+    yield unknown, empty
+
+
+def reordered():
+    def side(names, n):
+        return {CONFIG: obj("Configuration", "Sample", n, "".join(f"<Catalog>{k}</Catalog>" for k in names)),
+                **{f"Catalogs/{k}.xml": obj("Catalog", k, i) for i, k in enumerate(("X", "Y", "Old", "New"), 20)
+                   if k in names}}
+    for n in (1, 10):
+        yield side(["X", "Y", "Old"], 1), side(["Y", "New", "X"], n)
 
 
 def transfers():
@@ -348,6 +474,11 @@ def transfers():
             continue
         yield tuple(intact(*side) for side in zip(owner, command, form_name))
 
+    yield from incomplete()
+    yield from reordered()
+    for kind, prop in (("Form", "DefaultObjectForm"), ("CommonForm", "DefaultReportForm"), ("Language", "DefaultLanguage")):
+        yield switch(kind, prop)[:2]
+
     def damaged(command, module, entry, descriptor, assigned):
         return sample("Items", "Run" * command, "Main" * entry, module="Run" * module,
                       descriptor="Main" * descriptor, assigned="Main" * assigned)
@@ -369,19 +500,22 @@ def damage(files):
         obj = ET.fromstring(raw)[0]
         ids.update(node.get("uuid") for node in obj.iter() if node.get("uuid"))
         base = rel[:-4]
+        if obj.tag == "Template":
+            expected.add(base + "/Ext/Template.bin")
         if obj.tag == "Form":
             expected.add(base + "/Ext/Form.xml")
         for item in obj.findall("ChildObjects/*"):
-            if item.tag == "Catalog":
-                expected.add(f"Catalogs/{item.text}.xml")
-            elif item.tag == "Form":
-                expected.add(f"{base}/Forms/{item.text}.xml")
+            if item.tag in ("Catalog", "Future", "Language", "CommonForm"):
+                expected.add(f"{item.tag}s/{item.text}.xml")
+            elif item.tag in ("Form", "Template"):
+                expected.add(f"{base}/{item.tag}s/{item.text}.xml")
             elif item.tag == "Command":
                 name = item.findtext("Properties/Name")
                 expected.add(f"{base}/Commands/{name}/Ext/CommandModule.bsl")
         for prop in obj.findall("Properties/*"):
             if prop.tag.startswith("Default") and prop.text:
-                assigned.add(f"{base}/Forms/{prop.text.split('.')[-1]}.xml")
+                target = prop.text.split(".")
+                assigned.add(f"{target[0]}s/{target[-1]}.xml" if rel == CONFIG else f"{base}/Forms/{target[-1]}.xml")
     return ({("missing", k) for k in expected - files.keys()} |
             {("orphan", k) for k in files.keys() - expected} |
             {("assignment", k) for k in assigned if k not in files or k not in expected} |

@@ -195,7 +195,9 @@ def references(element):
     inline = 0
     for item in element:
         name = (item.text or "").strip()
-        if len(item) or not name:
+        if item.tag.rpartition("}")[2] == "Command" and item.findtext("{*}Properties/{*}Name"):
+            keys.append(object_path("Command", item.findtext("{*}Properties/{*}Name")))
+        elif len(item) or not name:
             keys.append(f"#{inline}")
             inline += 1
         else:
@@ -203,34 +205,38 @@ def references(element):
     return keys
 
 
-def separate_references(x, y):
+def separate_references(x, y, key):
     if x.tag != y.tag or x.attrib != y.attrib:
         return False
     old, new = references(x), references(y)
-    removed, added = set(old) - set(new), set(new) - set(old)
-    if not added or len(set(new)) != len(new) or len(set(old)) != len(old):
+    if len(set(new)) != len(new) or len(set(old)) != len(old):
         return False
-    folders = ("Forms/", "Templates/") if removed else ("Forms/",)
-    if any(not rel.startswith(folders) for rel in added | removed):
-        return False
-    return [normalized(c) for c, rel in zip(x, old) if rel not in removed] == [
-        normalized(c) for c, rel in zip(y, new) if rel not in added
-    ]
+    changed = set(old) ^ set(new)
+    # Keep fine-grained command edits (including a pure rename) and single inline edits.
+    if changed and all(k.startswith("Commands/") for k in changed):
+        if len(changed) == 1 or [key(c, True) for c in x] == list(map(key, y)):
+            return False
+    common = set(old) & set(new)
+    previous = dict(zip(old, x))
+    return not any(k.startswith("#") for k in changed) and all(
+        normalized(previous[k]) == normalized(c) for k, c in zip(new, y) if k in common
+    )
 
 
-def reference_changes(x, y, pos, config, locked):
+def reference_changes(x, y, pos, config, locked, inline_lock=False):
     old, new = references(x), references(y)
-    removed, added = set(old) - set(new), set(new) - set(old)
-    if (removed or added) and [k for k in old if k not in removed] == [k for k in new if k not in added]:
-        for rel in sorted(removed | added):
-            value = Path(rel).stem
-            yield (
-                tree_path(rel) + [tr("В составе конфигурации") if config else tr("В составе объекта")],
-                (pos, rel),
-                value if rel in removed else "—",
-                value if rel in added else "—",
-                locked,
-            )
+    before, after = set(old), set(new)
+    for rel in sorted(before ^ after):
+        value = Path(rel).stem
+        yield (
+            tree_path(rel) + [tr("В составе конфигурации") if config else tr("В составе объекта")],
+            (pos, rel),
+            value if rel in before else "—",
+            value if rel in after else "—",
+            locked or (inline_lock and rel.startswith("Commands/")),
+        )
+    if [k for k in old if k in after] != [k for k in new if k in before]:
+        yield [tr("Порядок")], (pos, ""), summary(x), summary(y), locked
 
 
 def composition_position(obj):
@@ -238,13 +244,13 @@ def composition_position(obj):
     return f"0.0.{positions[0]}" if len(positions) == 1 else None
 
 
-def replacement_rows(a, b, rel):
+def replacement_rows(a, b, rel, foreign_root=False):
     if len(a) != 1 or len(b) != 1 or a.tag != b.tag or a.tag.rpartition("}")[2] != "MetaDataObject":
         return
     x, y = a[0], b[0]
     ids = [item.get("uuid", "").lower() for item in (x, y)]
     name, kind = x.findtext("{*}Properties/{*}Name"), x.tag.rpartition("}")[2]
-    if (x.tag != y.tag or not name or name != y.findtext("{*}Properties/{*}Name")
+    if (x.tag != y.tag or not name or (not foreign_root and name != y.findtext("{*}Properties/{*}Name"))
             or ids[0] == ids[1] or not all(UUID.fullmatch(uid) for uid in ids)):
         return
     # UUID 与平台导出的描述一起替换。扩展的成员表仍然按用户选择合并。
@@ -255,12 +261,12 @@ def replacement_rows(a, b, rel):
         old, new = (item[int(pos.rsplit(".", 1)[1])] for item in (x, y))
         if any(len(c) or c.attrib or not (c.text or "").strip() for c in (*old, *new)):
             return
-        yield [tr("Описание")], DESCRIPTION, ids[0], ids[1], False
-        members = list(reference_changes(old, new, pos, True, False))
+        yield [tr("Описание")], DESCRIPTION, ids[0], ids[1], foreign_root
+        members = list(reference_changes(old, new, pos, True, foreign_root))
         if members:
             yield from members
         elif normalized(old) != normalized(new):
-            yield [tr("Состав и порядок")], pos, summary(old), summary(new), False
+            yield [tr("Состав и порядок")], pos, summary(old), summary(new), foreign_root
     elif Path(rel).parts[-2:] == Path(object_path(kind, name)).parts:
         yield [tr("Описание")], None, ids[0], ids[1], False
 
@@ -268,8 +274,8 @@ def replacement_rows(a, b, rel):
 def fragments(left, right, rules, supplier, replacement=None):
     """Descend matching objects by UUID. Replace whole properties (including types) without reserializing XML."""
     a, b = ET.fromstring(left), ET.fromstring(right)
-    if replacement:
-        rows = list(replacement_rows(a, b, replacement))
+    if replacement or (len(a) and a[0].tag.rpartition("}")[2] == "Configuration" and not supplier):
+        rows = list(replacement_rows(a, b, replacement or CONFIG, not replacement))
         if rows:
             yield from rows
             return
@@ -295,9 +301,10 @@ def fragments(left, right, rules, supplier, replacement=None):
         config = tag(a[0]) == "Configuration"
         if name == "ChildObjects" and pos.count(".") == 2 and (
             (config and all(not len(c) and c.text and c.text.strip() for c in (*x, *y)))
-            or (not config and separate_references(x, y))
+            or (not config and separate_references(x, y, key))
         ):
-            rows = list(reference_changes(x, y, pos, config, locked))
+            protected = not config and (has_lock(x, rules) or has_lock(y, rules))
+            rows = list(reference_changes(x, y, pos, config, locked, protected))
             if rows:
                 yield from rows
                 return
@@ -426,7 +433,8 @@ def structure_parts(path, obj, positions, extension):
             for prop, child in indexed(item, pos, "Properties"):
                 if prop.tag == "Name" and prop.text:
                     module = command_module(path, prop.text)
-                    records[module.as_posix()] = item.get("uuid", "").lower(), child
+                    entry = (pos.rpartition(".")[0], object_path("Command", prop.text))
+                    records[module.as_posix()] = item.get("uuid", "").lower(), entry if entry in positions else child
         elif not len(item) and (item.text or "").strip():
             rel = object_path(item.tag, item.text.strip())
             entry = (pos.rpartition(".")[0], rel)
@@ -434,33 +442,105 @@ def structure_parts(path, obj, positions, extension):
     return records, defaults
 
 
-def group_structure(rel, left, right, positions, groups, moved, extension):
-    """Join both ends of each changed relation, including a switch between two defaults."""
-    def bind(target, pos):
-        # The row can cover a name, a whole composition, or the entire database description.
-        while pos and pos not in positions:
-            pos = pos.rpartition(".")[0]
-        index = positions.get(pos or None, positions.get(DESCRIPTION))
-        if index is not None:
-            groups[target].add(index)
+class Structure:
+    """Index file moves before reading differences. An unchanged owner has no row of its own."""
 
-    old, before = structure_parts(Path(rel), left, positions, extension)
-    new, after = structure_parts(Path(rel), right, positions, extension)
-    changed = old.keys() ^ new.keys()
-    # Two commands can trade names without changing the set of module paths.
-    changed.update(k for k in old.keys() & new.keys() if old[k][0] != new[k][0])
-    for target in changed:
-        for records in (old, new):
-            if target in records:
-                bind(target, records[target][1])
-    for prop in before.keys() | after.keys():
-        if prop in before and prop in after and before[prop][0] == after[prop][0]:
-            continue
-        for defaults in (before, after):
-            if prop in defaults:
-                target, pos = defaults[prop]
-                if target in moved or target in changed:
-                    bind(target, pos)
+    def __init__(self, dump, local, incoming, only, extension):
+        self.dump, self.incoming, self.only = dump, incoming, only
+        self.extension = extension
+        self.groups = defaultdict(set)
+        self.blocked = {}
+        self.requires = []
+        self.moves = defaultdict(set)
+        self.moved = local.keys() ^ incoming.keys()
+        self.payloads = {descriptor_path(k) for k in incoming if "/Ext/" in k}
+        for target in self.moved:
+            parts = target.split("/")
+            if "Ext" not in parts and target.endswith(".xml") and len(parts) >= 2:
+                parent = CONFIG if len(parts) == 2 else "/".join(parts[:-2]) + ".xml"
+                self.moves[parent].add(target)
+            elif "/Commands/" in target and target.endswith("/Ext/CommandModule.bsl"):
+                self.moves[descriptor_path(target)].add(target)
+
+    def present(self, target):
+        # A delta inherits paths outside its scope from the project.
+        if self.only is not None and target not in self.only:
+            return self.dump.has(target)
+        return target in self.incoming
+
+    def inspect(self, rel, left, right, positions):
+        def row(pos):
+            while pos and pos not in positions:
+                pos = pos.rpartition(".")[0]
+            return positions.get(pos or None, positions.get(DESCRIPTION))
+
+        old, before = structure_parts(Path(rel), left, positions, self.extension)
+        new, after = structure_parts(Path(rel), right, positions, self.extension)
+        changed = old.keys() ^ new.keys()
+        # Two commands can trade names without changing the set of module paths.
+        changed.update(k for k in old.keys() & new.keys() if old[k][0] != new[k][0])
+        moved = self.moves.pop(rel, set())
+        command_ids = {}
+        touched = changed | moved
+        for target in touched:
+            if target in changed:
+                for records in (old, new):
+                    if target in records:
+                        index = row(records[target][1])
+                        if index is not None:
+                            self.groups[target].add(index)
+                            uid = records[target][0]
+                            if uid:
+                                self.groups[target].add(command_ids.setdefault(uid, index))
+            unknown = target.split("/")[-2].lower() not in METADATA_DIRS
+            first_missing = target in new and (target not in old or target in moved) and not self.present(target)
+            if unknown or first_missing:
+                self.blocked[target] = missing_files(target)
+            elif target not in new and self.present(target):
+                self.blocked[target] = tr('В источнике нет записи об объекте "{name}".', {"name": target})
+
+        for prop in before.keys() | after.keys():
+            previous, current = before.get(prop), after.get(prop)
+            if previous and current and previous[0] == current[0]:
+                target = current[0]
+                if target in touched and (target not in new or target in moved and not self.present(target)):
+                    self.blocked[target] = missing_files(target)
+                continue
+            index = row((current or previous)[1])
+            if index is None:
+                continue
+            if previous and previous[0] in touched:
+                # Removing A needs the switch. The switch never requires removing A.
+                self.requires.append((previous[0], index))
+            if current:
+                target = current[0]
+                if target not in new or not self.present(target):
+                    self.blocked[index] = missing_files(target)
+                elif target in touched:
+                    self.requires.append((index, target))
+
+    def finish(self, changes, rows):
+        for parent in list(self.moves):
+            raw = read(self.dump.root, parent)
+            obj = xml(raw)[0] if raw else None
+            self.inspect(parent, obj, obj, {})
+
+        def index(key):
+            return key if isinstance(key, int) else next(iter(self.groups[key]), None)
+
+        for key, reason in self.blocked.items():
+            i = index(key)
+            if i is not None and not changes[i].locked:
+                changes[i].locked = rows[i]["locked"] = True
+                rows[i]["reason"] = reason
+        for child, parent in self.requires:
+            a, b = index(child), index(parent)
+            if a is not None and b is not None and a != b:
+                yield a, b
+
+
+def missing_files(target):
+    return tr("В источнике нет файлов объекта · {name}", {"name": target})
 
 
 def support_reason(rules, *sources):
@@ -531,6 +611,7 @@ class Comparison:
         self.targets = {}
         self.changes = []
         self.rows = []
+        self.groups = []
         self.outgoing = []
         self.alerts = []
         self.warnings = []
@@ -560,6 +641,7 @@ class Comparison:
             moduleMerge=True,
             title=self.caption or self.title,
             rows=self.rows,
+            groups=self.groups,
             outgoing=self.outgoing,
             database=self.can_resume,
             updateProjects=[p["id"] for p in self.update.projects.values()] if self.update else None,
@@ -650,8 +732,8 @@ class Comparison:
         if len({os.path.normcase(n) for n in names}) != len(names):
             raise ValueError(tr("Различается регистр имён файлов. Согласуйте имена перед объединением."))
         owners = added_object_files(names, local, incoming)
-        groups = defaultdict(set)
-        moved = local.keys() ^ incoming.keys()
+        structure = Structure(dump, local, incoming, only, ext)
+        groups, moved = structure.groups, structure.moved
         renamed = defaultdict(dict)
         for rel, left, right in different_files(root, other, sorted(names), local, incoming, progress):
             if foreign(rel):
@@ -738,26 +820,44 @@ class Comparison:
                     return "—" if raw is None else tr("{size} Б", {"size": f"{len(raw):,}".replace(",", " ")})
 
                 items = [([], None, value(left), value(right), False)]
+            if not reason and kind != "edit":
+                owner = descriptor_path(rel)
+                if descriptor and kind == "add" and "/Forms/" in rel and not any(
+                        structure.present(rel[:-4] + "/Ext/Form." + suffix) for suffix in ("xml", "bin")):
+                    reason = missing_files(rel)
+                if "/Ext/" in rel and "/Commands/" not in rel:
+                    if kind == "add" and not structure.present(owner):
+                        reason = missing_files(owner)
+                    elif kind == "remove" and structure.present(owner) and (
+                            rel.endswith(("/Ext/Form.xml", "/Ext/Form.bin")) or
+                            owner not in structure.payloads and not (database and only is not None and owner in incoming)):
+                        reason = missing_files(owner)
             if descriptor and kind == "remove" and not reason:
                 # Hidden or unexported local files have no selectable row.
                 for child in (root / rel[:-4]).rglob("*"):
                     item = child.relative_to(root).as_posix()
-                    if (item not in local or foreign(item)) and child.is_file():
+                    if (item not in local or item in incoming or foreign(item)) and child.is_file():
                         reason = tr("Остались файлы объекта · {name} · {as_posix}", {"name": Path(rel).name, "as_posix": item})
                         break
             positions = {}
+            protected_reason = None
+            different_id = (replaced and descriptor and kind == "edit"
+                            and xml(left)[0].get("uuid") != xml(right)[0].get("uuid"))
             for trail, pos, a, b, protected in items:
                 if not trail and "Ext" not in rel.split("/") and rel != CONFIG:
                     trail = [tr("Описание")]
                 closed = reason
                 if protected and not reason:
                     closed = (tr("Это описание из другой конфигурации.")
-                              if replaced and xml(left)[0].get("uuid") != xml(right)[0].get("uuid") else
+                              if different_id else
                               tr("Изменение закрыто правилами поддержки или описание принадлежит другому объекту."))
-                    if descriptor and isinstance(pos, str) and pos == composition_position(xml(left)[0]):
-                        closed = support_reason(rules, left, right) or closed
+                    if descriptor and (isinstance(pos, str) and pos == composition_position(xml(left)[0])
+                                       or isinstance(pos, tuple) and pos[1].startswith("Commands/")):
+                        if protected_reason is None:
+                            protected_reason = support_reason(rules, left, right)
+                        closed = protected_reason or closed
                 change = Change(key, rel, pos, *hashes, bool(closed), exact=exact)
-                full = [project["label"], *trail] if rel == CONFIG and isinstance(pos, tuple) else path + trail
+                full = [project["label"], *trail] if rel == CONFIG and isinstance(pos, tuple) and pos[1] else path + trail
                 index = len(self.changes)
                 if descriptor and kind != "edit" and len(parts) >= 2:
                     uid = dump.owner_id(rel, left or right)
@@ -801,15 +901,16 @@ class Comparison:
             if positions and descriptor:
                 old, new = (xml(raw)[0] if raw and (b"ChildObjects" in raw or b"Default" in raw) else None
                             for raw in (left, right))
-                group_structure(rel, old, new, positions, groups, moved, ext)
+                structure.inspect(rel, old, new, positions)
                 if kind == "edit" and old is not None:
                     pos = composition_position(old)
                     if pos and pos in positions:
                         self.rows[positions[pos]]["composition"] = True
 
         pairs = [list(pair.values()) for pair in renamed.values() if len(pair) == 2]
+        needs = list(structure.finish(self.changes, self.rows))
         link_choices(self.changes, self.rows, [*pairs, *(list(g) for g in groups.values()),
-                                              *(support.groups.values() if support else [])])
+                                              *(support.groups.values() if support else [])], self.groups, needs)
 
     def pair(self, change):
         dump, other, rules, _ = self.targets[change.project]
@@ -831,7 +932,9 @@ class Comparison:
                 return ""
             if not change.rel.lower().endswith((".xml", ".bsl")):
                 return tr("{len} Б · SHA-256 {hexdigest}", {'len': format(len(raw)), 'hexdigest': format(sha256(raw).hexdigest())})
-            if isinstance(change.position, tuple):
+            if isinstance(change.position, tuple) and not change.position[1]:
+                raw = raw[slice(*composition_span(raw))]
+            elif isinstance(change.position, tuple):
                 pos, rel = change.position
                 names = references(xml(raw)[0].find("ChildObjects"))
                 if rel not in names:
@@ -870,6 +973,9 @@ class Comparison:
             texts[i] = text
         return {(self.changes[i].project, self.changes[i].rel): text for i, text in texts.items()}
 
+    def members(self, row):
+        return self.groups[row["group"]]["members"] if "group" in row else [row["id"]]
+
     def selection(self, ids, module_results=None):
         if not isinstance(ids, list) or any(
             type(i) is not int or not 0 <= i < len(self.changes) for i in ids
@@ -883,9 +989,11 @@ class Comparison:
             c = self.changes[i]
             if c.locked:
                 raise ValueError(tr("Изменение недоступно · {rel} · {value}", {'rel': format(c.rel), 'value': format(self.rows[i]['reason'])}))
-            linked = self.rows[i].get("linked")
-            if linked and linked[0] not in seen:
-                seen.add(linked[0])
+            key = self.rows[i].get("group")
+            if key is not None and key not in seen:
+                seen.add(key)
+                group = self.groups[key]
+                linked = group["members"] + [self.groups[k]["members"][0] for k in group["requires"]]
                 missing = next((self.rows[j] for j in linked if j not in selected), None)
                 if missing:
                     message = tr("Выберите все связанные изменения · {rel}", {"rel": c.rel})
@@ -1036,7 +1144,12 @@ def composition_span(raw):
 def merge_references(a, b, pos, span, chosen, newline):
     old, new = [references(xml(raw)[0].find("ChildObjects")) for raw in (a, b)]
     before, after = set(old), set(new)
-    items = [s for s in old if s not in chosen or s in after]
+    # Weave new entries around the retained entries. Only the order row can move
+    # two existing entries past each other. Keep local-only entries on either path.
+    items = [k for k in old if k not in chosen or k in after]
+    if "" in chosen:
+        shared = iter(k for k in new if k in before)
+        items = [next(shared) if k in after else k for k in items]
     index = 0
     result = []
     for item in new:

@@ -263,6 +263,8 @@
   "В индексе Git уже есть файлы по этому пути.": "Git index already contains files at this path.",
   "В индексе есть файл вне проекта · {path}": "Index contains a file outside the project · {path}",
   "В индексе есть файлы вне проекта": "Index contains files outside the project",
+  "В источнике нет записи об объекте \"{name}\".": "The source has no entry for the object \"{name}\".",
+  "В источнике нет файлов объекта · {name}": "Object files are missing from the source · {name}",
   "В каталоге объекта есть ссылка: {rel}": "Object directory contains a link: {rel}",
   "В каталоге объекта находится другой проект рабочей области": "Object directory contains another workspace project",
   "В каталоге объекта находится другой репозиторий или проект: {name}": "Object directory contains another repository or project: {name}",

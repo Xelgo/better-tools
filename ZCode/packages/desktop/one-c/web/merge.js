@@ -251,10 +251,22 @@ window.createMerge = ({ post, modal, field, select, note, val, progress, refresh
     if (within) (list.querySelector(".picked button") || search).focus();
   }
 
-  function selectChange(id, checked) {
-    for (const member of current.rows[id].linked || [id]) {
-      if (checked) selected.add(member);
-      else selected.delete(member);
+  function selectChanges(ids, checked) {
+    const pending = new Set();
+    function mark(id) {
+      if (checked) selected.add(id);
+      else selected.delete(id);
+    }
+    for (const id of ids) {
+      const group = current.rows[id].group;
+      if (group == null) mark(id);
+      else pending.add(group);
+    }
+    // A Set visits newly added groups once, even across pages or a cycle of dependencies.
+    for (const key of pending) {
+      const group = current.groups[key];
+      group.members.forEach(mark);
+      for (const next of checked ? group.requires : group.dependents) pending.add(next);
     }
   }
 
@@ -279,7 +291,7 @@ window.createMerge = ({ post, modal, field, select, note, val, progress, refresh
         mode: selected.has(row.id) ? draft?.mode || "right" : "skip",
         draft,
         accept(result) {
-          selectChange(row.id, result.mode !== "skip");
+          selectChanges([row.id], result.mode !== "skip");
           if (result.text === undefined) moduleDrafts.delete(row.id);
           else moduleDrafts.set(row.id, result);
           paint(false);
@@ -393,12 +405,12 @@ window.createMerge = ({ post, modal, field, select, note, val, progress, refresh
       box.indeterminate = count > 0 && count < ids.length;
       box.setAttribute("aria-label", tr("Принять · {name}", { name: (name) + "" }));
       if (row?.reason) box.title = row.reason;
-      else if (row?.linked)
-        box.title = row.linked.some((i) => current.rows[i].rule)
+      else if (row?.group != null)
+        box.title = current.groups[row.group].rule
           ? tr("Правило поддержки и изменения объекта переносятся вместе")
           : tr("Файлы и записи в составе выбираются вместе. При переименовании отмечаются оба имени.");
       box.onchange = () => {
-        for (const id of ids) selectChange(id, box.checked);
+        selectChanges(ids, box.checked);
         paint(false);
       };
       const button = el.querySelector("button");
@@ -422,7 +434,7 @@ window.createMerge = ({ post, modal, field, select, note, val, progress, refresh
           });
         }
         if (row.reason) el.children[3].title = row.reason;
-        if (row.locked && row.linked && row.reason) {
+        if (row.locked && row.reason) {
           const reason = document.createElement("small");
           reason.style.gridColumn = "1 / -1";
           reason.style.paddingLeft = (depth * 15 + 18) + "px";
@@ -472,6 +484,14 @@ window.createMerge = ({ post, modal, field, select, note, val, progress, refresh
       right: row.kind === "remove" ? tr("Нет файла") : tr("Без изменений"),
     }));
     current = { ...value, rows: [...value.rows, ...outgoing] };
+    const groups = current.groups || [];
+    for (const group of groups) {
+      group.dependents = [];
+      group.rule = group.members.some((i) => current.rows[i].rule);
+    }
+    groups.forEach((group, key) => {
+      for (const parent of group.requires) groups[parent].dependents.push(key);
+    });
     const localFiles = new Set();
     for (const row of current.rows) {
       // 平台有时会附带未变更的模块。保留可用的差异预览，按来源统一标记发送方向。
@@ -536,7 +556,7 @@ window.createMerge = ({ post, modal, field, select, note, val, progress, refresh
       const deleted = current.rows.filter((r) => selected.has(r.id) && r.kind === "remove").length;
       const rules = current.rows.filter((r) => selected.has(r.id) && r.rule).length;
       const whole = current.rows
-        .filter((r) => selected.has(r.id) && r.linked && (r.composition || (r.exact && r.kind === "edit")))
+        .filter((r) => selected.has(r.id) && r.group != null && (r.composition || (r.exact && r.kind === "edit")))
         .map((r) => r.path.join(" → "));
       const summary =
         tr(

@@ -376,6 +376,17 @@ def exercise(base):
             open_dialog()
             page.fill("#wsCompareFolder", str(other))
             page.click("#wsApply")
+            expect(row.locator("input")).to_be_disabled()
+            expect(row).to_contain_text("В источнике нет файлов объекта")
+            page.click("#mergeCancel")
+            source = other / "Configuration.xml"
+            description = other / "CommonModules/Обмен.xml"
+            saved = source.read_bytes()
+            source.write_bytes(saved.replace("<CommonModule>Обмен</CommonModule>".encode(), b""))
+            description.rename(base / "module.xml")
+            open_dialog()
+            page.fill("#wsCompareFolder", str(other))
+            page.click("#wsApply")
             gear.click()
             page.select_option("#moduleMode", "right")
             expect(page.locator("#moduleHint")).to_contain_text("удалён")
@@ -385,6 +396,8 @@ def exercise(base):
             page.click("#mergeCancel")
             page.click("dialog.question .yes")
             assert (root / module).read_bytes() == full.encode()
+            source.write_bytes(saved)
+            (base / "module.xml").rename(description)
             (other / module).write_bytes(incoming.encode())
             rules.write_bytes(closed_delivery())
             open_dialog()
@@ -452,18 +465,50 @@ def exercise(base):
                     assert (root / code).read_bytes() == b"// print"
                     assert command_xml in (root / "Documents/Заказ.xml").read_text("utf-8")
                     page.wait_for_selector(".projectRow")
-            missing = "<DefaultObjectForm>Document.Заказ.Form.НетФормы</DefaultObjectForm>"
-            owner.write_text(owner.read_text("utf-8").replace("</Properties>", missing + "</Properties>", 1), "utf-8")
+            # B and its assignment can be taken without removing A. Toggling off the required
+            # target also unchecks the dependent assignment across search results.
+            before = "Document.Заказ.Form.Дополнение"
+            after = "Document.Заказ.Form.Вторая"
+            for path, value in ((root / "Documents/Заказ.xml", before), (owner, after)):
+                assignment = f"<DefaultObjectForm>{value}</DefaultObjectForm>"
+                path.write_text(path.read_text("utf-8").replace("</Properties>", assignment + "</Properties>", 1), "utf-8")
+            owner.write_text(owner.read_text("utf-8").replace("<Form>Дополнение", "<Form>Вторая"), "utf-8")
+            old = Path("Documents/Заказ/Forms/Дополнение")
+            new = old.with_name("Вторая")
+            (other / old).rename(other / new)
+            (other / new.with_suffix(".xml")).write_text(
+                (other / old.with_suffix(".xml")).read_text().replace("Дополнение", "Вторая").replace("6666", "8888"))
+            (other / old.with_suffix(".xml")).rename(base / "old.xml")
             open_dialog()
             page.fill("#wsCompareFolder", str(other))
             page.click("#wsApply")
-            page.locator(".mergeRow.leaf").filter(has_text="НетФормы").locator("input").check()
+            page.fill("#mergeSearch", after)
+            assignment = page.locator(".mergeRow.leaf input")
+            assignment.check()
+            expect(page.locator("#mergeSelected")).to_have_text("Выбрано · 5")
+            page.fill("#mergeSearch", "Вторая/Ext/Form.xml")
+            page.locator(".mergeRow.leaf input").uncheck()
+            expect(page.locator("#mergeSelected")).to_have_text("Выбрано · 0")
+            page.fill("#mergeSearch", after)
+            assignment.check()
             page.click("#mergeApply")
+            expect(page.locator("#questionText")).to_contain_text("файлов к удалению 0")
             page.click("dialog.question .yes")
-            expect(page.locator("#questionTitle")).to_contain_text("Объединено файлов")
-            expect(page.locator("#questionText")).to_contain_text('Нет формы "НетФормы"')
-            page.click("dialog.question .yes")
-            assert missing in (root / "Documents/Заказ.xml").read_text("utf-8")
+            page.wait_for_selector("#mergeDialog", state="hidden")
+            assert (root / old / "Ext/Form.xml").is_file() and (root / new / "Ext/Form.xml").is_file()
+            assert after in (root / "Documents/Заказ.xml").read_text("utf-8")
+
+            # A partial dump still lists B. Its absence is visible before any write.
+            (other / new).rename(base / "partial")
+            (other / new.with_suffix(".xml")).rename(base / "partial.xml")
+            page.wait_for_selector(".projectRow")
+            open_dialog()
+            page.fill("#wsCompareFolder", str(other))
+            page.click("#wsApply")
+            page.fill("#mergeSearch", "Вторая/Ext/Form.xml")
+            expect(page.locator(".mergeRow.leaf input")).to_be_disabled()
+            expect(page.locator(".mergeRow.leaf")).to_contain_text("В источнике нет файлов объекта")
+            page.click("#mergeCancel")
             assert not errors, errors
             browser.close()
         finally:
