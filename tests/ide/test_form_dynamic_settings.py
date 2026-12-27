@@ -1,7 +1,7 @@
 """Structured edits of dynamic lists via the same form reader in both clients."""
 
 import os
-from unittest.mock import patch
+from unittest import mock
 
 from test_mcp_modules import McpArea
 from test_mcp_form_rename import files
@@ -191,7 +191,7 @@ class ListEditor(McpArea):
     def test_create_query_from_ui_in_english(self):
         self.fixture("<ListSettings/>")
         self.list_name = name()
-        with patch.dict(os.environ, ONEC_SYSTEM_LANGUAGE="en"):
+        with mock.patch.dict(os.environ, ONEC_SYSTEM_LANGUAGE="en"):
             url = self.enterContext(reader(self.root))
         browser = self.enterContext(sync_playwright()).chromium.launch()
         self.addCleanup(browser.close)
