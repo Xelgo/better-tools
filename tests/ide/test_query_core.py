@@ -269,6 +269,37 @@ class QueryCore(Browser):
         self.assertIn("Ожидается выражение", notice)
         self.assertCountEqual(comments(text), comments(QUERIES["comments"]))
 
+    def test_module_comments_between_query_lines(self):
+        comments = '\t// | "пропуск\n    // ещё ""'
+        query = f'ВЫБРАТЬ\n{comments}\n\t|""a//b"" КАК Имя\n\t|// пояснение'
+        write(self.root, COMMON, f'Текст = "{query}";\nДругой = "ВЫБРАТЬ 2";\n')
+        with self.session() as page:
+            open_module(page, COMMON)
+            before = page.evaluate("editor.getValue()").replace("\r\n", "\n")
+            text = page.locator("#queryText")
+
+            def open_at(line):
+                page.evaluate("lineNumber => { editor.setPosition({lineNumber, column: 12}); editor.focus(); }", line)
+                page.keyboard.press("ControlOrMeta+Alt+q")
+                expect(page.locator("#queryDialog")).to_be_visible()
+                expect(page.locator("#queryApply")).to_be_enabled()
+
+            open_at(4)
+            expected = 'ВЫБРАТЬ\n"a//b" КАК Имя\n// пояснение'
+            expect(text).to_have_value(expected)
+            page.click("#queryPreview")
+            text.fill(expected.replace("Имя", "Код"))
+            page.click("#queryApply")
+            self.assertEqual(page.evaluate("editor.getValue()").replace("\r\n", "\n"), before.replace("Имя", "Код"))
+            open_at(6)
+            expect(text).to_have_value("ВЫБРАТЬ 2")
+            page.click("#queryCancel")
+            open_at(1)
+            page.click("#queryPreview")
+            text.fill("ВЫБРАТЬ 3")
+            page.click("#queryApply")
+            self.assertIn(f'\n{comments}\n\t"ВЫБРАТЬ 3";', page.evaluate("editor.getValue()").replace("\r\n", "\n"))
+
     def test_dialog(self):
         query = f"ВЫБРАТЬ\n\t|\tТ.Ссылка КАК Ссылка // ссылка\n\t|ИЗ\n\t|\tСправочник.{CATALOG} КАК Т\n\t|ГДЕ\n\t|\tТ.Ссылка В (&А)"
         write(self.root, COMMON, f'Процедура Проверка()\n\tТекст = "{query}";\nКонецПроцедуры\n')

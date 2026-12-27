@@ -861,6 +861,12 @@ On a disposable copy exercise editing and reopening BSL, nested object propertie
 
 ## Spreadsheet templates
 
+При вставке прямо на лист и при записи значения в XML считать CRLF, LF и CR одним переносом строки. Сохранять последний перенос. Проверить событие вставки в Chromium, запись в макет с CRLF и повторное чтение.
+
+При выборе области колонок перейти в первую строку её сетки. Пустой идентификатор обозначает основную сетку. Проверить ввод и сохранение, если первая строка листа относится к другой сетке, а следующая отсутствует в XML.
+
+Для новой ячейки определять тип заполнения по форматам листа, колонки и строки в том же порядке, что при чтении. Явный выбор в ячейке имеет приоритет. Проверить сохранение и повторное чтение имени параметра, в том числе за краем листа. Если введённое имя стёрли, не создавать пустую ячейку.
+
 The sheet tab keeps one undoable draft per border or name command. Header clicks select whole rows or grid columns, Shift extends the selection. Apply all, perimeter, internal, individual outer edges or no borders to the selected cells, treating a merge as one cell. Exclude unused spare space on the unselected axis. Preserve other edges, colors and shared formats. Check the six line presets, inherited borders, partial merges and untouched neighbours after save and reopen.
 
 Keep the selection between border commands. Ignore column settings beyond the declared width when outlining rows. Reject the entire command with a reason if it touches a whole-column merge (r=-1) on that grid. Clearing borders masks only inherited lines. Applying and clearing borders on blank cells in one draft leaves the XML intact. Expand indexTo groups for display and split them around edited rows on save. Show the reason in the lock tooltip for unsupported XML.
@@ -1190,6 +1196,8 @@ For a variable assigned directly from a metadata manager selection, local comple
                  → confirm same revision → single undoable edit → normal explicit save
 
 Keep the query and format builders off the BSL toolbar. Open the query builder from the BSL context menu or with Ctrl+Alt+Q. Browse metadata sources and fields, build joins, conditions, groups, aggregates and sorting with a live preview. Reopen a supported query at the caret. Preserve complex unsupported text in text mode. Cancel leaves the module untouched. Verify this on the currencies catalog and a document with a tabular section, including embedded quotes, a multiline literal, two-source joins, unsaved changes, undo and server-unavailable behavior. Check actual common module exports, object attributes and a typed query variable in the editor.
+
+Строки с `//` между продолжениями литерала BSL не входят в текст запроса. Кавычки в них не закрывают литерал. После правки сохранить эти строки перед соответствующим продолжением, при сокращении запроса — перед последним доступным. Если осталась одна строка, перенести комментарии перед открывающей кавычкой. Проверить также следующий запрос модуля и `//` после `|`.
 
 ## Синтакс-помощник
 
