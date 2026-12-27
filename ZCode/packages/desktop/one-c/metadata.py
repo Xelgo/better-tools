@@ -337,9 +337,9 @@ def external_object(file):
     return root[0]
 
 
-def localized(el, field):
+def localized(el, field, language='ru'):
     items=el.findall(field+'/item')
-    best=next((i for i in items if i.findtext('lang')=='ru'),items[0] if items else None)
+    best=next((i for i in items if i.findtext('lang')==language),items[0] if items else None)
     return best.findtext('content','') if best is not None else el.findtext(field,'') or ''
 
 def node(label, kind, **keys):
@@ -762,6 +762,12 @@ class Dump:
         parent=(data.mode(uid),uid)
         base=rel[:-4]
         result=self.modules(base,obj.tag)
+        if obj.tag == "Document":
+            records = [item.text.strip().partition(".")[2] for item in
+                       obj.findall("Properties/RegisterRecords/Item") if item.text]
+            for module in result:
+                if module["path"].endswith("/ObjectModule.bsl"):
+                    module["registerRecords"] = records
         if obj.tag in ('Form','CommonForm'):
             result=self.form_nodes(base)
             self.mark_tree(result,data,parent)

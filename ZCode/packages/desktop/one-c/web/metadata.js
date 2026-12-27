@@ -213,7 +213,7 @@ window.metadataTools = (() => {
     return result;
   }
   function canCreate(n) {
-    if (["ExternalDataProcessor", "ExternalReport"].includes(configuration?.kind)) return false;
+    if (["ExternalDataProcessor", "ExternalReport"].includes(configuration?.kind)) return n === configuration;
     return (
       n.top ||
       (n.kind === "group" &&
@@ -233,6 +233,7 @@ window.metadataTools = (() => {
           if (active?.n === root && active.ready) open(active, kind);
         });
       }
+      if (root === configuration) return;
       const table = n.kind === "TabularSection";
       const nested = {URLTemplate: "Method", HTTPService: "URLTemplate", WebService: "Operation", Operation: "Parameter"}[n.kind];
       action(table ? tr("Добавить колонку…") : nested ? tr("Добавить · {value}…", { value: (title(nested)) + "" }) : tr("Добавить в состав…"), "list-plus", async () => {

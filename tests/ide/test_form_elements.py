@@ -188,6 +188,7 @@ class AttributeSelection(unittest.TestCase):
             extra = "".join(f"<Attribute><Properties><Name>Поле{i}</Name></Properties></Attribute>" for i in range(count))
             owner.write_bytes(owner.read_bytes().replace(b"<Form>", extra.encode() + b"<Form>"))
         self.file = root / data["path"] / "Ext/Form.xml"
+        self.owner = root / f'Documents/{data["doc"]}.xml'
         self.main = data["main"]
         self.table = data["table"]
         self.columns = data["columns"]
@@ -277,6 +278,60 @@ class AttributeSelection(unittest.TestCase):
         self.row(page, self.table + "." + self.columns[1]).click(modifiers=["ControlOrMeta"])
         page.click("#addFormElement")
         expect(self.picked).to_have_text([name + "1" for name in self.columns[:2]])
+
+    def test_additional_column(self):
+        page = self.open_form()
+        owner = self.owner.read_bytes()
+        table = self.row(page, self.table)
+        table.drag_to(self.root)
+        expect(self.picked).to_have_text(self.table)
+        table.click(button="right")
+        add = page.locator("#context button").filter(has_text="Добавить колонку реквизита")
+        expect(add).to_be_enabled()
+        add.click()
+        page.fill("#metadataName", self.columns[0].lower())
+        page.click("#metadataDone")
+        expect(page.locator("#metadataDialog")).to_contain_text("уже занято")
+        page.fill("#metadataName", "Уточнение")
+        page.click("#metadataDone")
+        column = self.row(page, self.table + ".Уточнение")
+        column.click()
+        page.click("#addFormElement")
+        path = self.main + "." + self.table
+        expect(page.locator("#newDataPath")).to_have_value(path + ".Уточнение")
+        page.click("#wsApply")
+        expect(self.picked).to_have_text("Уточнение")
+        header = page.locator("#preview th").last
+        expect(header).to_have_text("Уточнение")
+        column.click()
+        page.click('#palette [data-key="Name"] button')
+        page.fill("#formAttributeName", "Подсказка")
+        page.click("#wsApply")
+        renamed = self.row(page, self.table + ".Подсказка")
+        expect(renamed).to_be_visible()
+        expect(page.locator("#subject")).to_have_text("Колонка · Подсказка")
+        header.scroll_into_view_if_needed()
+        expect(header).to_be_in_viewport()
+        page.evaluate("saveActive()")
+        form = xml(self.file)
+        group = form.find("Attributes/Attribute/Columns/AdditionalColumns")
+        self.assertEqual(group.get("table"), path)
+        self.assertEqual(group.find("Column").attrib, {"name": "Подсказка", "id": "1"})
+        self.assertEqual(group.findtext("Column/Type/Type"), "xs:string")
+        self.assertIn(path + ".Подсказка", [f.text for f in form.iter("DataPath")])
+        renamed.click(button="right")
+        expect(page.locator("#context button").filter(has_text="Удалить")).to_be_disabled()
+        page.keyboard.press("Escape")
+        control = page.locator("#outline .part").get_by_text("Уточнение", exact=True)
+        control.click()
+        page.click("#removeFormElement")
+        expect(control).to_have_count(0)
+        renamed.click(button="right")
+        page.locator("#context").get_by_text("Удалить", exact=True).click()
+        expect(renamed).to_have_count(0)
+        page.evaluate("saveActive()")
+        self.assertIsNone(xml(self.file).find("Attributes/Attribute/Columns"))
+        self.assertEqual(self.owner.read_bytes(), owner)
 
     def test_large_drag_renders_once(self):
         page = self.open_form(300)

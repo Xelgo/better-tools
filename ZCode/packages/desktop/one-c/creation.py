@@ -5,6 +5,7 @@ from collections import Counter
 from copy import deepcopy
 import hashlib
 import templates
+import spreadsheet
 import tree_edits
 import member_clipboard
 import managed_forms
@@ -81,7 +82,7 @@ EMBEDDED = {
     "Recalculation": ["Dimension"],
 }
 SEPARATE = {
-    **{kind: ["Form"] for kind in EXTERNAL_FORMATS},
+    **{kind: ["Form", "Template"] for kind in EXTERNAL_FORMATS},
     "Subsystem": ["Subsystem"],
     "ExternalDataSource": ["Table", "Cube"],
     "CalculationRegister": ["Recalculation"],
@@ -225,7 +226,7 @@ def descriptor(raw, spec, ancestors=(), owner_kind=None):
     cfg = root[0]
     header = re.match(rb".*?<MetaDataObject\b[^>]*>", raw, re.DOTALL)
     external_form = cfg.tag in EXTERNAL_FORMATS and owner_kind == cfg.tag and spec["kind"] == "Form"
-    external_template = cfg.tag == owner_kind == "ExternalReport" and spec["kind"] == "Template"
+    external_template = cfg.tag in EXTERNAL_FORMATS and owner_kind == cfg.tag and spec["kind"] == "Template"
     if not header or (cfg.tag != "Configuration" and not (external_form or external_template)):
         raise ValueError(tr("Нужна выгрузка XML Конфигуратора"))
     content = formatted(fragment(spec, cfg, ancestors=ancestors, owner_kind=owner_kind,
@@ -313,7 +314,7 @@ def catalog(dump):
         kinds=creatable_kinds(version),
         xmlVersion=version,
         conversionTargets=[v for v in VERSIONS if v != version] if convertible else [],
-        templateTypes={k: tr(v) for k, v in templates.TYPES.items()},
+        templateTypes={k: tr(v) for k, v in templates.TYPES.items() if not dump.external or k == "SpreadsheetDocument"},
         templateFiles=templates.FILES,
         subsystemKinds=[dict(kind=k, label=tr(LABELS[k]), general=k in GENERAL) for k in SUBSYSTEM_KINDS],
         folders={plural(kind): kind for kind in KINDS},
@@ -417,7 +418,8 @@ def companion(spec, version, owner, ancestors=(), *, dump=None):
                 version,
             )
         return "Template.xml", ext_xml(
-            "document", "http://v8.1c.ru/8.2/data/spreadsheet", "pal style v8 v8ui xs xsi",
+            "document", spreadsheet.NS, "pal style v8 v8ui xs xsi",
+            spreadsheet.language_settings(dump).toxml() +
             "<columns><size>10</size></columns><rowsItem><index>0</index><row><empty>true</empty></row></rowsItem>"
             "<templateMode>true</templateMode><height>10</height><vgRows>10</vgRows>", version,
         )
@@ -513,8 +515,10 @@ def create(dump, body, conflict, release=None, *, external_main_dcs=False):
     owner = body.get("path", "Configuration.xml")
     top = not dump.external and owner == "Configuration.xml"
     kind = body.get("kind")
-    if dump.external and not external_main_dcs and (owner != dump.external or kind != "Form"):
-        raise ValueError(tr("Для внешнего объекта доступно создание управляемой формы"))
+    if dump.external and not external_main_dcs:
+        sheet = kind == "Template" and body.get("templateType", "SpreadsheetDocument") == "SpreadsheetDocument"
+        if owner != dump.external or not (kind == "Form" or sheet):
+            raise ValueError(tr("Для внешней обработки или отчёта можно создать управляемую форму или табличный макет"))
     cfgfile = dump.path(owner)
     raw = cfgfile.read_bytes()
     data = dump.support

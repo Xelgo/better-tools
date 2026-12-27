@@ -264,8 +264,9 @@ function attributeActions(t, node, member) {
   const column = node?.kind === "Column";
   const root = column ? t.byId.get(node.parent) : node;
   const table = root?.props.some(p => p.canAddColumn);
-  const local = !member && root?.kind === "Attribute" && root.parent === "0";
-  const writable = local && node.support && root.support && t.support && t.doc.formPaths && !t.previewing;
+  const section = member?.kind === "TabularSection" && t.doc.formPaths?.[member.path]?.kind === "Table";
+  const local = !member && (root?.kind === "AdditionalColumns" || root?.kind === "Attribute" && root.parent === "0");
+  const writable = (local || section) && node.support && root.support && t.support && t.doc.formPaths && !t.previewing;
   const path = column ? root.name + "." + node.name : node?.name;
   const bound = local && t.doc.nodes.find(n => n.orderGroup && !t.removed.includes(n.id) && formProp(t,n,"DataPath") === path);
   const target = member?.field?.listField ? null : member?.field || (local && !column && formAttributeSource(t, root));
@@ -295,11 +296,11 @@ function attributeActions(t, node, member) {
     .catch(err => status(err.message, true));
   return [
     [tr("Добавить реквизит"), "plus", $("addFormAttribute").disabled, () => metadataTools.add(t, "Attribute")],
-    [tr("Добавить колонку реквизита"), "plus", !writable || !table, () => metadataTools.addFormColumn(t, root)],
+    [tr("Добавить колонку реквизита"), "plus", !writable || !(table || section), () => metadataTools.addFormColumn(t, section ? {name: member.path} : root)],
     local && formList.settings(t, node)
       ? [tr("Настройки списка…"), "pencil", !writable, () => formList.open(t, node), "F2"]
       : [tr("Изменить"), "pencil", !local || !metadataTools.editableType(t, node), () => metadataTools.changeType(t, node), "F2"],
-    [tr("Удалить"), "trash-2", !writable || (column && !table) || !!bound || formProp(t,node,"MainAttribute") === "true", remove, "Alt+Shift+Del"],
+    [tr("Удалить"), "trash-2", !local || !writable || (column && !table) || !!bound || formProp(t,node,"MainAttribute") === "true", remove, "Alt+Shift+Del"],
     [tr("Перейти к реквизиту"), "arrow-up-right", !node, go, "F12"],
     [tr("Свойства"), "sliders-horizontal", !node, properties, "Alt+Enter"],
   ];
@@ -360,7 +361,13 @@ function formDataRows(t, groups, focus) {
     const primary = !fromOwner && main(n);
     const inherited = n.extensionOrigin === "source";
     const standard = owner => root.objectSource ? [] : formStandardFields(t, path, owner);
-    const subs = fromOwner ? [...(n.kind === "TabularSection" ? standard(n.owner) : []), ...formObjectFields(n, true)] : [...(groups.get(n.id)?.get("Колонки")||[])];
+    const columns = id => groups.get(id)?.get("Колонки") || [];
+    const subs = fromOwner ? [...formObjectFields(n, true)] : columns(n.id).filter(c => c.kind !== "AdditionalColumns");
+    if (fromOwner && n.kind === "TabularSection") {
+      subs.unshift(...standard(n.owner));
+      const extra = columns(root.id).find(c => c.kind === "AdditionalColumns" && c.name === path);
+      if (extra) subs.push(...columns(extra.id));
+    }
     if (fromOwner) {
       const props = [["Name", tr("Имя"), name], ["Title", tr("Заголовок"), title], ["Type", tr("Тип"), type]]
         .map(([key,label,value]) => ({ id: id+"@"+key, key, label, value, kind:"readonly", group:tr.mark("Основные") }));
@@ -388,7 +395,7 @@ function formDataRows(t, groups, focus) {
       (_, separator, kind) => separator + tr(kind));
     const text = english ? translateType(short) : short;
     const tooltip = english ? translateType(type).replaceAll(" (неограниченная)", " (" + tr("неограниченная") + ")") : type;
-    const drag = attr && t.support && ((fromOwner && !borrowedForm(t)) || Object.hasOwn(t.doc.formPaths || {},path))
+    const drag = attr && t.support && ((fromOwner && !borrowedForm(t)) || Object.hasOwn(t.doc.formPaths || {},path) || Object.hasOwn(t.doc.mainPaths || {},path))
       ? ' draggable="true" data-form-path="'+esc(path)+'"' : attr ? ' data-unavailable="'+esc(path)+'"' : '';
     const hint = [title || name, formOrigin(n)].filter(Boolean).join(" · ");
     return '<div'+drag+' class="dataRow '+(inherited ? "inheritedField " : "")+(selected.has(id)?"picked ":"")+(primary?"mainAttribute":"")+'" style="--level:'+depth+'">'+

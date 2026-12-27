@@ -92,7 +92,7 @@ window.workspaceActions = ({
   const borrowable = new Set(["Attribute", "TabularSection", "Dimension", "Resource", "AddressingAttribute",
     "AccountingFlag", "ExtDimensionAccountingFlag", "Column", "EnumValue"]);
   function borrowTargets(n) {
-    if (!n || !isConfiguration(n) || n.exists === false || n.kind === "Language") return [];
+    if (!n || !isConfiguration(n) || n.exists === false) return [];
     if (!(n.owner ? n.ref && borrowable.has(n.kind) : n.path && (isForm(n) || n.top || n.kind === "bsl"))) return [];
     return nodes.filter(p => !p.error && linkedExtension(p.project, n.workspaceId));
   }
@@ -137,7 +137,7 @@ window.workspaceActions = ({
       return t.path === target.cfg.path || destination.startsWith(t.path.slice(0, -4) + "/");
     }))
       throw Error(tr("Сначала сохраните изменения объекта и расширения."));
-    const follow = !request.ref && !request.formAttribute && !request.typeOnly;
+    const follow = !request.ref && !request.formAttribute && !request.typeOnly && request.kind !== "Language";
     const serial = treeRequest;
     borrowing.add(id);
     try {
@@ -152,12 +152,24 @@ window.workspaceActions = ({
         else focus();
       }
       const title = request.formAttribute || request.name;
+      const warning = result.languageWarning;
       status((result.created ? tr("Добавлено в расширение") : tr("Уже в расширении")) +
-        " «" + target.project.label + "» · " + title + (draft?.dirty ? tr(" · {value} для сохранения", { value: (ideSettings.saveHint()) + "" }) : ""));
+        " «" + target.project.label + "» · " + title + (draft?.dirty ? tr(" · {value} для сохранения", { value: (ideSettings.saveHint()) + "" }) : "") +
+        (warning ? ". " + warning.message : ""), !!warning);
       return result;
     } finally {
       borrowing.delete(id);
     }
+  }
+  /** Only a click on a finding of the check opens this window. A save or an adoption never does. */
+  function offerLanguage(target, warning) {
+    if (!target || $("wsDialog").open) return;
+    const source = byId.get(target.project.owner);
+    const language = source && objects("Language", source).find(n => n.label === warning.name);
+    if (!language) return status(warning.message, true);
+    const request = {op:"borrow", revision:currentRevision(), path:language.path, kind:"Language", name:language.label};
+    modal(tr("Добавить язык в расширение"), note(warning.message), tr("Добавить язык"),
+      () => submitBorrow(request, target.workspaceId));
   }
   function borrowType(node, id) {
     return submitBorrow({op:"borrow", revision:currentRevision(), path:node.path, kind:node.kind,
@@ -343,5 +355,5 @@ window.workspaceActions = ({
     else if (kind !== "configuration" && owners.length) $("wsParent").focus();
   }
   return {detail, menuAt, contextSettings, contextGroup, contextProjects, metadataLabel, metadataTitle, metadataIcon, adopted, projectSettings,
-    originalAction, borrowTargets, borrow, borrowType, borrowFormAttribute, borrowMenu, borrowShortcut};
+    originalAction, offerLanguage, borrowTargets, borrow, borrowType, borrowFormAttribute, borrowMenu, borrowShortcut};
 };

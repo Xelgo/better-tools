@@ -324,17 +324,22 @@ class Workspace:
                 if str(root) != project["path"]:
                     raise ValueError(tr("Изменился путь проекта"))
                 self.dumps[key] = Dump(root.parent, external=root.name) if external else Dump(root)
-            if project["kind"] == "extension":
+            if project["kind"] in ("extension", "external"):
                 dump = self.dumps[key]
                 owner = next((p for p in self.state["projects"] if p["id"] == project["owner"]
                               and p["kind"] == "configuration"), None)
-                dump.project_prefix = scope
-                dump.base_prefix = prefix(owner["id"]) if owner else ""
-                dump.base_configuration = owner["path"] if owner else None
+                base_prefix = prefix(owner["id"]) if owner else ""
                 try:
-                    dump.base_dump = self.resolve(dump.base_prefix + "Configuration.xml")[0] if owner else None
+                    base = self.resolve(base_prefix + "Configuration.xml")[0] if owner else None
                 except (ValueError, OSError, ET.ParseError):
-                    dump.base_dump = None
+                    base = None
+                if dump.external:
+                    dump.sheet_configuration = base
+                else:
+                    dump.project_prefix = scope
+                    dump.base_prefix = base_prefix
+                    dump.base_configuration = owner["path"] if owner else None
+                    dump.base_dump = base
             return self.dumps[key], address, scope
 
     def nested(self, dump):
@@ -976,7 +981,8 @@ class Workspace:
                     attach_new(source)
                     self.save(state, on_commit=commit)
 
-                new_project(self.platform, body, target, compatibility=compatibility, register=register)
+                new_project(self.platform, body, target, compatibility=compatibility, register=register,
+                            base=Dump(parent["path"]) if owner else None)
             else:
                 attach_new(new_project(self.platform, body, target))
             return
@@ -1072,7 +1078,7 @@ class Workspace:
 
         def on_result(result):
             if result["state"] == "cancelled":
-                result = dict(result, message="Импорт ИБ остановлен. Проект и приложение не зарегистрированы.")
+                result = dict(result, message=tr("Импорт ИБ остановлен. Проект и приложение не зарегистрированы."))
             import_ticket["outcome"] = result
 
         count = len(paths)
@@ -1116,7 +1122,7 @@ class Workspace:
                         with suppress(OSError):
                             file.unlink(missing_ok=True)
                     raise
-                self.events.add("warning", "Проекты", "Проект импортирован. Не удалось обновить наблюдателей.", str(exc))
+                self.events.add("warning", tr("Проекты"), tr("Проект импортирован. Не удалось обновить наблюдателей."), str(exc))
             return state["revision"]
 
     def export_attachment(self, state, app, body):

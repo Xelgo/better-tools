@@ -66,7 +66,9 @@ window.formBindings = (() => {
       t.dataQuery = t.outlineQuery = "";
       $("filterOutline").value = "";
       if (active === t) paintDocument(t, true);
-      status(options.handler ? tr("Привязка сохранена · {handler}", { handler: (options.handler) + "" }) : tr("Привязка снята"));
+      const warning = result.languageWarning;
+      status((options.handler ? tr("Привязка сохранена · {handler}", { handler: (options.handler) + "" }) : tr("Привязка снята")) +
+        (warning ? ". " + warning.message : ""), !!warning);
     } finally {
       t.saving = false;
       refreshActions();
@@ -162,6 +164,9 @@ window.formBindings = (() => {
       if (options.createHandler) options.generation = client() ? selectedOption("generation") :
         row.context === contexts.serverNoContext ? "serverNoContext" : "server";
       options.handler = helper ? generated(options.generation, options.callType) : val("bindMethod");
+      if (!options.handler) throw Error(current()
+        ? tr('Введите имя обработчика или нажмите "Снять привязку". Процедура останется в модуле.')
+        : tr("Введите имя обработчика."));
       return save(t, doc, options);
     }
     if (helper && !borrowed && !client()) return apply();
@@ -169,12 +174,25 @@ window.formBindings = (() => {
     const title = helper ? eventLabel(row) : target ? tr("События · {name}", { name: (target.name) + "" }) : tr("События формы");
     projects.modal(title, (eventName ? "" : eventSelect) + (helper ? "" : handlerFields()) +
       '<div id="bindOptions"></div>', helper ? tr("ОК") : tr("Сохранить"), apply);
+    // 浏览器的必填提示取决于系统语言，事件窗口自行解释如何解除绑定。
+    if (!helper) $("bindMethod").required = false;
     function changeCall() {
       if (helper) return;
+      $("wsError").textContent = "";
       const handler = current();
+      if (!eventName && borrowed)
+        $("bindEvent").selectedOptions[0].text = eventLabel(row) + (handler ? " → " + handler : "");
       const defaultName = generated(selectedOption("generation"), selectedOption("callType"));
       action(info, named || handler || defaultName, row);
-      $("bindNotice").textContent = handler ? tr("Назначен обработчик {handler}", { handler: (handler) + "" }) : tr("Обработчик ещё не назначен");
+      const notice = $("bindNotice");
+      notice.textContent = handler ? tr("Назначен обработчик {handler}", { handler: (handler) + "" }) : tr("Обработчик ещё не назначен");
+      if (handler) {
+        const unlink = document.createElement("button");
+        unlink.type = "button";
+        unlink.textContent = tr("Снять привязку");
+        unlink.onclick = () => openEvent(t, doc, elementRef, row.event, "remove", selectedOption("callType"));
+        notice.append(" ", unlink);
+      }
     }
     function changeEvent() {
       $("bindOptions").innerHTML = (client() ? generationFields() : "") + (borrowed ? callFields({server: !client()}) : "");
