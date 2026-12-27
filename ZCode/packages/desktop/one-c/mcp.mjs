@@ -268,7 +268,7 @@ const numberTypeGuide = 'Для неотрицательного числа пе
 const referenceHintGuide = " Если тип ссылается на объект, доступный для заимствования из связанной конфигурации, ошибка покажет её имя и вызов borrow_metadata. Выполните его и повторите операцию.";
 tool(
   "create_metadata",
-  "Создать по FQN, например Catalog.Товары.Form.Карточка. Во внешнем отчёте или обработке доступны Form и Attribute внутри выбранного объекта. Для основной формы задайте formType=OBJECT и setAsDefault=true. properties — пары name/value, например type=String(50), Number(15,2), Boolean или DateTime. В конфигурациях также доступны ссылки, например CatalogRef.Имя. " + numberTypeGuide + " Дубликаты запрещены. В расширении итоговое имя с префиксом возвращается в fqn." + referenceHintGuide,
+  "Создать по FQN, например Catalog.Товары.Form.Карточка. Во внешнем отчёте или обработке доступны Form, Attribute и TabularSection. Для колонки сначала создайте табличную часть, затем укажите, например, ExternalReport.Итоги.TabularSection.Строки.Attribute.Сумма. Для основной формы задайте formType=OBJECT и setAsDefault=true. Для табличного макета укажите Template с TemplateType=SpreadsheetDocument, для основной СКД отчёта вызовите create_external_report_dcs. properties — пары name/value, например type=String(50), Number(15,2), Boolean или DateTime. В конфигурациях также доступны ссылки, например CatalogRef.Имя. " + numberTypeGuide + " Дубликаты запрещены. В расширении итоговое имя с префиксом возвращается в fqn." + referenceHintGuide,
   { ...edit, ...formOptions },
   (args, project) => change(args, true, project),
   changedObjectProject,

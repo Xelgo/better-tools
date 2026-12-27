@@ -110,10 +110,15 @@ class ExternalMetadata(ExternalObjects):
         self.ok("read_dcs", self.report, fqn=fqn)
         for member, path in self.paths.items():
             sheet = path.partition(".Form.")[0] + ".Template." + name()
-            message = self.ask("create_metadata", member, fqn=sheet,
-                               properties=[dict(name="TemplateType", value="SpreadsheetDocument")])["error"]
-            self.assertIn("IDE", message)
-            self.assertNotIn("create_external_report_dcs", message)
+            for template in ("TextDocument", "HTMLDocument"):
+                reason = self.ask("create_metadata", member, fqn=sheet,
+                                  properties=[dict(name="TemplateType", value=template)])["error"]
+                self.assertIn("SpreadsheetDocument", reason)
+            self.ok("create_metadata", member, fqn=sheet,
+                    properties=[dict(name="TemplateType", value="SpreadsheetDocument")])
+            doc, = self.ok("get_metadata_details", member, objectFqns=[sheet])["objects"]
+            self.assertEqual(doc["properties"]["TemplateType"], "SpreadsheetDocument")
+            self.assertIn("IDE", self.ask("read_sheet_template", member, fqn=sheet)["error"])
 
     def test_project_guidance(self):
         for project in (self.shared.name, self.report, self.processor):

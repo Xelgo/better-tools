@@ -159,10 +159,15 @@ async function change(
       if (current) throw Error(`Основная СКД уже назначена. Прочитайте ${current} через read_dcs.`);
       throw Error("Если в отчёте ещё нет СКД, создайте первую через create_external_report_dcs. Укажите свободное имя макета.");
     }
-    throw Error("Через create_metadata можно добавить форму или реквизит. Создайте макет внешнего объекта в IDE.");
+    if (type !== "SpreadsheetDocument")
+      throw Error("Для табличного макета укажите TemplateType=SpreadsheetDocument.");
   }
-  if (project.external && create && (parts.length !== 4 || !["Form", "Attribute"].includes(kind)))
-    throw Error("Создайте форму или реквизит внутри выбранного внешнего объекта.");
+  if (project.external && create) {
+    const member = parts.length === 4 && ["Form", "Attribute", "TabularSection", "Template"].includes(kind);
+    const column = parts.length === 6 && parts[2] === "TabularSection" && kind === "Attribute";
+    if (!member && !column)
+      throw Error("Укажите форму, макет, реквизит или табличную часть внешнего объекта. Для колонки используйте TabularSection.Имя.Attribute.Имя.");
+  }
   const owner = await resolve(schema, create ? ownerFqn : address, project);
   const borrowed = origin(project, owner.node)?.origin === "borrowed";
   if (create && borrowed) {
@@ -195,6 +200,7 @@ async function change(
     if (project.external && !(
       k === "synonym" || k === "comment" ||
       (kind === "Attribute" && k === "type") ||
+      (create && kind === "Template" && k === "templatetype" && v === "SpreadsheetDocument") ||
       (!create && parts.length === 2 && k === "defaultform")
     )) throw Error("Свойство недоступно для изменения во внешнем объекте: " + field.name);
     if (project.external && k === "defaultform") {
