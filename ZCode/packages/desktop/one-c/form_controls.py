@@ -72,10 +72,13 @@ def reserved_names(kind, candidate):
             yield from reserved_names("FormItemAddition", candidate + suffix)
 
 
-def check_placement(working, parent, available, path, kind):
+def check_placement(working, parent, available, path, kind, *, borrowed):
     info = available.get(path) if path else None
     if path and not info:
-        raise ValueError(tr("Путь к данным не найден. Проверьте имя и сохраните новые реквизиты объекта."))
+        message = tr("Путь к данным не найден. Проверьте имя и сохраните новые реквизиты объекта.")
+        if borrowed:
+            message += " " + tr("Чтобы добавить используемые поля, повторите borrow_metadata с mainAttribute=Form.")
+        raise ValueError(message)
     if info:
         allowed = {"Table"} if info["kind"] == "Table" else {"InputField", "LabelField"}
         if info["kind"] == "CheckBoxField":
@@ -107,8 +110,9 @@ def template(root, spec, available, source_names=()):
             raise ValueError(tr("Проверьте пути к данным"))
     path = spec.get("dataPath", "").strip()
     kind = spec.get("kind") or available.get(path, {}).get("kind")
+    base = root.find("BaseForm")
     if not paths:
-        check_placement(working, parent, available, path, kind)
+        check_placement(working, parent, available, path, kind, borrowed=base is not None)
     source = spec.get("source", "")
     addition = spec.get("additionType") or "SearchStringRepresentation"
     if kind == "FormItemAddition":
@@ -125,7 +129,6 @@ def template(root, spec, available, source_names=()):
                         if c.get("name", "").casefold() == command.casefold()), command)
 
     # Deleted inherited elements may still occupy names and IDs in the base snapshot.
-    base = root.find("BaseForm")
     all_items = working + (controls(base) if base is not None else [])
     taken = {n.get("name").casefold() for n in all_items}
     taken.update(source_names)
@@ -210,7 +213,7 @@ def template(root, spec, available, source_names=()):
             if field.get("table") in tables:
                 continue
             try:
-                check_placement(working, parent, available, key, field.get("kind"))
+                check_placement(working, parent, available, key, field.get("kind"), borrowed=base is not None)
                 fragment, name = build(field["kind"], key)
             except ValueError as error:
                 skipped.append(f"{key} — {error}")

@@ -642,11 +642,20 @@ class BorrowPlan:
                     raise ValueError(tr(STALE))
                 self.field(owner, [match])
             elif obj.tag in FORMS:
-                # 配置器根据 BaseForm 中的控件判断是否需要更新，借用模块时也要保存同一份布局。
-                self.form(owner, mode, "")
+                from extension_forms import empty_snapshot
+
+                existing = self.current(owner[:-4] + "/Ext/Form.xml")
+                if mode or existing is None:
+                    self.form(owner, mode, "")
+                elif empty_snapshot(xml(existing).find("BaseForm")):
+                    # 旧版空布局可以自动补全，合并冲突时仍允许编辑模块。
+                    try:
+                        self.form(owner, mode, "")
+                    except ValueError as error:
+                        return tr('Разметка не обновлена. Устраните причину и нажмите "Обновить форму". {reason}',
+                                  {"reason": str(error)})
         if not form_module and self.current(rel) is None:
             self.files[rel] = b"\xef\xbb\xbf"
-        return xml(self.current(CONFIG))[0].findtext("Properties/NamePrefix", "")
 
     def publish(self, *, preview=False, held=False):
         # 先验证整个变更集，再从子文件到 Configuration.xml 提交，复用合并的版本检查和回滚。
@@ -705,7 +714,12 @@ def borrow(source, extension, rel, body, *, preview=False):
     mode = body.get("mainAttribute", "")
     if rel.endswith(".bsl") and body.get("kind") == "bsl":
         plan = BorrowPlan(source, extension)
-        prefix = plan.module(rel, mode)
+        prefix = xml(plan.current(CONFIG))[0].findtext("Properties/NamePrefix", "")
+        warning = plan.module(rel, mode)
+        if warning:
+            # 不发布未完成的表单及其依赖。
+            return dict(path=rel, prefix=prefix, created=False, paths=[], objects=[], formWarning=warning,
+                        **missing_language(extension))
         changed = plan.publish(preview=preview)
         return dict(path=rel, prefix=prefix, created=bool(changed), paths=changed, objects=plan.objects, **plan.list_warning(),
                     **(missing_language(extension) if rel.endswith("/Ext/Form/Module.bsl") else {}))

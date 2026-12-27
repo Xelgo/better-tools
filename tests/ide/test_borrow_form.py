@@ -475,6 +475,63 @@ class BorrowForm(McpArea):
             self.assertIsNone(part.find("Attributes/Attribute"))
             self.assertIsNone(part.find(".//DataPath"))
 
+    def repeat_module(self):
+        before = files(self.ext)
+        reply = self.ask("borrow_metadata", modulePath=MODULE)
+        self.assertEqual(reply.get("files"), [], reply)
+        self.assertEqual(reply["objects"], [])
+        self.assertEqual(files(self.ext), before)
+        return reply
+
+    def test_repeat_removed_style(self):
+        config = self.text(self.src, "Configuration.xml")
+        write(self.src, "Configuration.xml", config.replace("</ChildObjects>", "<StyleItem>Краска</StyleItem></ChildObjects>"))
+        style = "StyleItems/Краска.xml"
+        describe(self.src, style, descriptor("StyleItem", "Краска", "<Type>Color</Type>"))
+        original = listing(["Close"])
+        write(self.src, BODY, original.replace("<UserVisible>", "<BackColor>style:Краска</BackColor><UserVisible>", 1))
+        root = self.add(modulePath=MODULE)
+        self.assertEqual(root.findtext("BaseForm//BackColor"), "style:Краска")
+        self.assertTrue((self.ext / style).is_file())
+        write(self.src, "Configuration.xml", config)
+        write(self.src, BODY, original)
+        (self.src / style).rename(self.folder / "Краска.xml")
+        self.repeat_module()
+
+    def test_repeat_additional_list(self):
+        self.register_form(("Остатки", "AccumulationRegister.Запасы.Balance", "ВесОстаток", ""),
+                           ("Цены", "InformationRegister.Цены", "Виден", ""))
+        self.add(fqn=FQN, mainAttribute="Layout")
+        # The saved form already has both lists, without adopting the fields of their tables.
+        (self.ext / BODY).write_bytes(borrowed_form_xml(self.src / BODY, "Form"))
+        self.assertEqual(len(xml(self.ext / BODY).findall("BaseForm/Attributes/Attribute/Settings/MainTable")), 2)
+        self.assertFalse((self.ext / "InformationRegisters/Цены.xml").exists())
+        self.repeat_module()
+
+    def test_repeat_legacy_conflict(self):
+        self.legacy_form()
+        for folder, width in ((self.src, 80), (self.ext, 60)):
+            write(folder, BODY, self.text(folder, BODY).replace("<AutoCommandBar", f"<Width>{width}</Width><AutoCommandBar", 1))
+        reply = self.repeat_module()
+        self.assertIn("Обновить форму", reply.get("hint", ""))
+        self.assertIn("refresh_form", reply["hint"])
+        rev = self.ask("read_module_source", modulePath=MODULE)["revision"]
+        code = '&После("ПриОткрытии")\nПроцедура ПослеОткрытия(Отказ)\nКонецПроцедуры'
+        saved = self.ask("edit_module_method", modulePath=MODULE, revision=rev, action="add",
+                         name="ПослеОткрытия", source=code)
+        self.assertNotIn("error", saved)
+        self.assertIn(code, self.text(self.ext, MODULE))
+        self.assertEqual(xml(self.ext / BODY).findtext("Width"), "60")
+        self.assertIn("error", self.ask("borrow_metadata", modulePath=MODULE, mainAttribute="Form"))
+
+    def test_borrow_field_hint(self):
+        reply = self.ask("borrow_metadata", fqn=FQN)
+        self.assertIn("mainAttribute=Form", reply.get("hint", ""))
+        state = self.ask("get_form_layout_snapshot", formPath=FQN)
+        result = self.ask("add_form_element", formPath=FQN, revision=state["revision"], dataPath="Список.Description")
+        self.assertIn("Путь к данным не найден", result.get("error", ""))
+        self.assertIn("mainAttribute=Form", result["error"])
+
     def test_basic_fqn(self):
         reply = self.ask("borrow_metadata", fqn=FQN)
         self.assertEqual(reply.get("objects"), ["Catalog.Краски", FQN], reply)
