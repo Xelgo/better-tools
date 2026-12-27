@@ -14,6 +14,10 @@ const choiceList = z.array(z.strictObject({
 }));
 const visibility = z.strictObject({ common: z.boolean(), roles: z.record(z.string(), z.boolean()) });
 const commandSet = z.array(z.string().min(1)).describe("Исключённые команды из choices без повторов. [] возвращает все команды.");
+const titleChanges = z.array(z.union([
+  z.strictObject({ name: z.literal("TitleFormatted"), value: z.boolean() }),
+  z.strictObject({ name: z.literal("Title"), value: z.string(), language: z.string().optional() }),
+])).max(128);
 const structuredProperties = z.array(z.union([
   z.strictObject({ name: z.literal("ChoiceList"), value: choiceList }),
   z.strictObject({ name: z.literal("UserVisible"), value: visibility }),
@@ -72,7 +76,7 @@ function palette(doc, selected, common, byId) {
   const layout = globalThis.stringFieldLayout(single, doc.formPaths);
   const properties = single?.elementType && !layout ? globalThis.formControlProperties(single.props) : single?.props ?? common;
   const events = doc.bindingInfo?.eventTypes?.[target?.type] ?? [];
-  const writable = new Set(common.filter((p) => p.kind !== "readonly" && !p.language).map((p) => p.id));
+  const writable = new Set(common.filter((p) => p.kind !== "readonly" && (!p.language || p.titleTranslation)).map((p) => p.id));
   const choices = (p) => single && p.kind === "dataPath"
     ? Object.fromEntries(globalThis.formFieldPaths(doc.formPaths, byId, single).map(([key, entry]) => [key, entry.title || key]))
     : p.choices;
@@ -275,12 +279,12 @@ export function registerFormTools(register, { fqn, properties, fieldNames, resol
   );
   tool(
     "form_element_properties",
-    "Передайте refs и revision из снимка формы. Для одного элемента доступны тип, вид, свойства и события, для нескольких — общие свойства. Без changes только читает. Для записи передайте пары name/value для свойств с readOnly=false. По одному для одного элемента меняйте ElementKind (ключ choices), DataPath (путь), ChoiceList (массив {type, value, title}, тип из valueTypes), UserVisible ({common, roles} с именами из visibilityRoles), CommandSet (массив исключённых команд из choices). Затем обновите снимок. Элементы с origin=source доступны только для чтения.",
+    "Передайте refs и revision из снимка формы. Для одного элемента доступны тип, вид, свойства и события, для нескольких — общие свойства. Без changes только читает. Для записи передайте пары name/value для свойств с readOnly=false. По одному для одного элемента меняйте ElementKind (ключ choices), DataPath (путь), ChoiceList (массив {type, value, title}, тип из valueTypes), UserVisible ({common, roles} с именами из visibilityRoles), CommandSet (массив исключённых команд из choices). У одной декорации TitleFormatted включает разметку сразу для всех языков. Пример changes — [{name:\"TitleFormatted\",value:true},{name:\"Title\",language:\"ru\",value:\"<b>Текст</>\"},{name:\"Title\",language:\"en\",value:\"<b>Text</>\"}]. Коды языков берите из строк Title, по умолчанию ru. Затем обновите снимок. Элементы с origin=source доступны только для чтения.",
     {
       formPath: fqn,
       refs: z.array(z.string()).min(1).max(1000),
       revision: z.string(),
-      changes: z.union([properties, structuredProperties]).optional(),
+      changes: z.union([properties, structuredProperties, titleChanges]).optional(),
     },
     async ({ formPath, refs, revision, changes }, project) => {
       const { api } = project;
@@ -289,18 +293,22 @@ export function registerFormTools(register, { fqn, properties, fieldNames, resol
       if (doc.revision !== revision) throw Error("Версия формы изменилась");
       if (changes?.length) checkFormSource(doc, { refs });
       const byId = new Map(doc.nodes.map((n) => [n.id, n]));
-      const selected = [...new Set(refs)].map((id) => {
-        const node = globalThis.formPaletteNode(byId.get(id), doc.formPaths);
-        // Keep the MCP contract limited to actual translations, without editor-only helpers.
-        if (!node?.props.some((p) => p.key === "TitleFormatted")) return node;
-        return { ...node, props: node.props.filter((p) => p.key !== "TitleFormatted" && !p.newTranslation) };
-      });
+      const selected = [...new Set(refs)].map((id) => globalThis.formPaletteNode(byId.get(id), doc.formPaths));
       const source = selected.some(n => n?.extensionOrigin === "source");
       if (selected.some(n => !n?.orderGroup && n?.extensionOrigin !== "source")) throw Error("Нужны элементы формы");
       const common = source ? sourceProperties(selected) : globalThis.commonFormProperties(selected);
       const single = selected.length === 1 && selected[0];
       if (single && !source && single.support !== 0) {
         common.push(...single.props.filter((p) => ["dataPath", "choiceList", "userVisible", "commandSet"].includes(p.kind) && !p.disabled));
+      }
+      if (single && !source && single.support && single.props.some(p => p.key === "TitleFormatted")) {
+        // Для одной декорации используем те же адреса переводов, что и у помощника заголовка.
+        for (const p of single.props) {
+          if (p.disabled || !["TitleFormatted", "Title"].includes(p.key) || !["bool", "multiline"].includes(p.kind)) continue;
+          const item = common.find(entry => entry.id === p.id);
+          if (item) item.titleTranslation = true;
+          else common.push({ ...p, ids: [p.id], titleTranslation: true });
+        }
       }
       if (!changes?.length) return palette(doc, selected, common, byId);
       const step = structuralChange(selected, common, changes);
@@ -311,8 +319,11 @@ export function registerFormTools(register, { fqn, properties, fieldNames, resol
         return { revision: saved.revision, updated: 1, ...languageHint(project.name, saved) };
       }
       const patch = {};
-      for (const { name, value } of changes) {
-        const prop = common.find((p) => p.key === name && p.language === undefined);
+      for (const { name, value, language = "ru" } of changes) {
+        const prop = common.find((p) => p.key === name && (p.language ?? "ru") === language &&
+          (language === "ru" || p.titleTranslation));
+        if (!prop && language !== "ru") throw Error("Недоступен перевод заголовка для языка " + language);
+        if (prop && Object.hasOwn(patch, prop.id)) throw Error("Свойство указано дважды · " + name);
         if (!prop && common.some((p) => p.key === name))
           throw Error("У свойства " + name + " нет русского перевода, общего для всех элементов.");
         if (!prop || Array.isArray(value)) throw Error("Недоступное общее свойство " + name);
@@ -445,7 +456,7 @@ export function registerFormTools(register, { fqn, properties, fieldNames, resol
   );
   tool(
     "get_form_layout_snapshot",
-    "Дерево управляемой формы, пути данных с типами и видами (dataPaths), команды и версии файлов. Для свойств передайте ref и revision в form_element_properties. Для внешнего отчёта или обработки передайте FQN формы и имя объекта или общей папки в projectName. В расширении extensionForm.outdated показывает, изменилась ли основная форма. В старых формах с extensionForm.minimal элементы с origin=source доступны только для чтения. Чтобы добавить разметку, вызовите refresh_form или повторите borrow_metadata.",
+    "Дерево управляемой формы, основной реквизит с именем и типами (mainAttribute), пути данных с типами и видами (dataPaths), команды и версии файлов. Для свойств передайте ref и revision в form_element_properties. Для внешнего отчёта или обработки передайте FQN формы и имя объекта или общей папки в projectName. В расширении extensionForm.outdated показывает, изменилась ли основная форма. В старых формах с extensionForm.minimal элементы с origin=source доступны только для чтения. Чтобы добавить разметку, вызовите refresh_form или повторите borrow_metadata.",
     { formPath: fqn },
     async ({ formPath }, project) => {
       const file = await formFile(project, formPath.replace(".Forms.", ".Form."));

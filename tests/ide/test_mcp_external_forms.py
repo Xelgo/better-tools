@@ -34,6 +34,15 @@ class ExternalForms(McpArea):
     def snapshot(self, member, project=None):
         return self.ok("get_form_layout_snapshot", project or member, formPath=self.paths[member])
 
+    def test_main_attribute_without_bindable_paths(self):
+        for member, form in self.paths.items():
+            with self.subTest(member=member):
+                state = self.snapshot(member)
+                self.assertEqual(state["mainAttribute"], {
+                    "name": "Объект", "types": [f"cfg:{form.split('.')[0]}Object.{member}"],
+                })
+                self.assertNotIn("Объект", state["dataPaths"])
+
     def test_events(self):
         for member in self.paths:
             with self.subTest(member=member):
