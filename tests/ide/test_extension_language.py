@@ -104,9 +104,19 @@ class ExtensionLanguage(McpArea):
         self.assertEqual(files(self.ext), before)
         self.assertNotIn(LANG, str(self.ask("check_object", fqn="CommonForm.Карточка")["findings"]))
 
+    def check_language_resolved(self, page):
+        status = page.locator("#status")
+        self.assertNotIn("В расширении нет языка", status.inner_text())
+        expect(status).not_to_have_class("error")
+        self.assertNotIn(LANG, page.evaluate("() => { mark(active); return $('status').textContent; }"))
+
     def test_language_in_tree(self):
         self.existing()
         with self.page() as page:
+            page.evaluate("async () => projects.borrow(await resolveFileNode('CommonForms/Карточка.xml'))")
+            self.assertIn(LANG, page.locator("#status").inner_text())
+            page.evaluate("async () => { window.warnedForm = active; await show(active.n, 'object'); }")
+            self.assertTrue(page.evaluate("active !== warnedForm"))
             page.evaluate("async path => showInTree(await resolveFileNode(path))", FILE)
             row = page.locator("#tree .row").filter(has_text=LANG).first
             row.click(button="right")
@@ -116,6 +126,8 @@ class ExtensionLanguage(McpArea):
             page.keyboard.press("Alt+Shift+F2")
             page.wait_for_function("() => projects.objects('Language', projects.nodes[1]).length === 1")
             self.verify_language(self.ext)
+            page.evaluate("async () => { await activate(warnedForm); }")
+            self.check_language_resolved(page)
 
     def test_offer(self):
         self.existing()
@@ -147,10 +159,22 @@ class ExtensionLanguage(McpArea):
                 .items.find(row => row.code === 'language'))""")
             page.get_by_role("button", name="Добавить язык", exact=True).click()
             page.wait_for_selector("#wsDialog", state="hidden")
+            self.check_language_resolved(page)
             self.verify_language(self.ext)
-            page.evaluate("async () => projects.borrow(await resolveFileNode('CommonForms/Карточка.xml'))")
-            page.evaluate("async () => { await activate(active); }")
-            self.assertNotIn(LANG, page.locator("#status").inner_text())
+
+    def test_language_on_disk(self):
+        module = "CommonForms/Карточка/Ext/Form/Module.bsl"
+        write(self.main, module, "// Форма")
+        self.existing()
+        with self.page() as page:
+            self.open_module(page, module)
+            page.evaluate("() => projects.borrow(active.n)")
+            self.assertIn(LANG, page.locator("#status").inner_text())
+            describe(self.ext, FILE, descriptor("Language", LANG, "<LanguageCode>ru</LanguageCode>"))
+            write(self.ext, CFG, self.text(self.ext, CFG).replace(
+                "</ChildObjects>", f"<Language>{LANG}</Language></ChildObjects>"))
+            page.wait_for_function("() => projects.objects('Language', projects.nodes[1]).length === 1")
+            self.check_language_resolved(page)
 
     def test_language_warning_on_module_reload(self):
         module = "CommonForms/Карточка/Ext/Form/Module.bsl"

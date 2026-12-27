@@ -7,6 +7,16 @@ window.linkProjectTree = (project, treeData) => {
       else c.top = true;
     }
   project.cfg.stamp = treeData.stamp;
+  if (project.project.kind !== "extension") return;
+  const languages = projects.objects("Language", project);
+  for (const t of tabs) {
+    const name = t.borrowWarning?.languageWarning?.name;
+    if (!name || t.n.workspaceId !== project.workspaceId) continue;
+    if (!languages.some(n => n.label === name && n.extensionOrigin !== "unknown")) continue;
+    delete t.borrowWarning.languageWarning;
+    if (!t.borrowWarning.listWarning) delete t.borrowWarning;
+    if (t === active) mark(t);
+  }
 };
 
 window.refreshProjectTitle = (project, doc) => {
@@ -397,6 +407,7 @@ window.watchMetadata = () => {
           rel.includes("/Ext/Form/Items/") || /^(CommonPictures|StyleItems|Styles)\//.test(rel))
         forms.add(project);
       if (rel.startsWith("Ext/") && project.project.kind === "configuration") affected.add(project.cfg.path);
+      if (rel.startsWith("Languages/") && project.project.kind === "extension") affected.add(project.cfg.path);
       if (rel.endsWith("/Ext/Form.xml") || rel.endsWith("/Ext/Form/Module.bsl")) continue;
       // The parent descriptor may be untouched when a module or a nested form is added.
       for (let i = path.indexOf("/"); i >= 0; i = path.indexOf("/", i + 1))

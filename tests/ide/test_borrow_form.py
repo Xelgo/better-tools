@@ -233,20 +233,54 @@ class BorrowForm(McpArea):
         self.assertEqual(register.findtext("Properties/ChartOfAccounts"), "ChartOfAccounts.План")
         self.assertNotEqual(register.findtext("Properties/Correspondence"), "true")
 
+    def open_list(self, page):
+        page.evaluate("path => window.openReference(path)", f"@{self.target}/{FORM}.xml")
+        page.evaluate("""() => {
+            window.listWarnings = [];
+            const report = eventLog.report;
+            eventLog.report = (level, message, ...args) => {
+                if (message.includes("ЛишняяКолонка")) listWarnings.push(level);
+                report(level, message, ...args);
+            };
+        }""")
+
+    def check_list_warning_after_language(self, *, mcp):
+        config = "Configuration.xml"
+        write(self.src, config, self.text(self.src, config).replace(
+            "</Properties>", "<DefaultLanguage>Language.Русский</DefaultLanguage></Properties>", 1).replace(
+            "</ChildObjects>", "<Language>Русский</Language></ChildObjects>", 1))
+        describe(self.src, "Languages/Русский.xml", descriptor("Language", "Русский", "<LanguageCode>ru</LanguageCode>"))
+        self.accounting_form("", ("Записи", "AccountingRegister.Счета", "ЛишняяКолонка", ""), main=True, layout=True)
+        with self.page() as page:
+            self.open_list(page)
+            page.wait_for_function("active?.mode === 'form' && active.ready")
+            page.evaluate("() => projects.borrowFormAttribute(active, '', 'All')")
+            status = page.locator("#status")
+            self.assertIn("ЛишняяКолонка", status.inner_text())
+            self.assertIn("Русский", status.inner_text())
+            if mcp:
+                self.assertTrue(self.ask("borrow_metadata", fqn="Language.Русский")["created"])
+            else:
+                page.evaluate("async () => projects.borrow(await resolveFileNode('Languages/Русский.xml'))")
+            page.wait_for_function("() => projects.objects('Language', projects.nodes[1]).length === 1")
+            self.assertNotIn("Русский", status.inner_text())
+            page.evaluate("paintPalette(active)")
+            self.assertIn("ЛишняяКолонка", status.inner_text())
+            expect(status).to_have_class("error")
+            self.assertEqual(page.evaluate("listWarnings"), ["warning"])
+
+    def test_language_added_by_mcp_keeps_list_warning(self):
+        self.check_list_warning_after_language(mcp=True)
+
+    def test_language_added_in_editor_keeps_list_warning(self):
+        self.check_list_warning_after_language(mcp=False)
+
     def test_accounting_warning_in_editor(self):
         self.accounting_form(descriptor("Attribute", "Текст"),
             ("Записи", "AccountingRegister.Счета", "ЛишняяКолонка",
              "<Field><field>Текст</field></Field><Field><field>Активность</field></Field>"), layout=True)
         with self.page() as page:
-            page.evaluate("path => window.openReference(path)", f"@{self.target}/{FORM}.xml")
-            page.evaluate("""() => {
-                window.listWarnings = [];
-                const report = eventLog.report;
-                eventLog.report = (level, message, ...args) => {
-                    if (message.includes("ЛишняяКолонка")) listWarnings.push(level);
-                    report(level, message, ...args);
-                };
-            }""")
+            self.open_list(page)
             page.locator("#formData [data-field]").get_by_text("Записи", exact=True).click(button="right")
             page.locator("#context").get_by_text("Заимствовать", exact=True).click()
             page.wait_for_function("listWarnings.length > 0")
@@ -262,6 +296,7 @@ class BorrowForm(McpArea):
             page.evaluate("async () => { await show(active.n, 'object'); }")
             self.assertNotIn("ЛишняяКолонка", status.inner_text())
             page.evaluate("async () => { await show(active.n, 'form'); }")
+            page.evaluate("paintPalette(active)")
             self.assertIn("ЛишняяКолонка", status.inner_text())
             self.assertEqual(page.evaluate("listWarnings"), ["warning"])
             if os.environ.get("LANGUAGE_SHOTS"):
