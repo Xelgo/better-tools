@@ -347,6 +347,7 @@ class Appearance(unittest.TestCase):
 
     def test_new_rule_groups_history_save(self):
         page = self.page()
+        page.evaluate("knownPictures.alpha = knownPictures.Print")
         page.click('[data-op="add"]')
         frame = page.frame_locator("#appearance iframe")
         tools = frame.locator(".dcs-settings-list .dcs-tool")
@@ -369,7 +370,10 @@ class Appearance(unittest.TestCase):
         frame.locator('input[aria-label="Полужирный"]').check()
         frame.locator('select[aria-label="Видимость"]').select_option("false")
         frame.locator('select[aria-label="Доступность"]').select_option("false")
-        frame.locator('select[aria-label="Картинка"]').select_option("StdPicture.Print")
+        pictures = frame.locator('select[aria-label="Картинка"]')
+        self.assertTrue(pictures.evaluate("""picker => Array.from(picker.options, o => o.value)
+            .filter(v => v.startsWith("StdPicture.")).every((v, i, all) => !i || all[i - 1].localeCompare(v, "en") <= 0)"""))
+        pictures.select_option("StdPicture.Print")
         frame.locator('select[aria-label="Размер картинки"]').select_option("Stretch")
         frame.locator('input[aria-label="Режим подсветки"]').check()
         frame.locator(".dcs-form-grid input").fill("Пометка")
