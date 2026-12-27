@@ -1,13 +1,13 @@
 // Saving of tabs: the command, the automatic save of modules and the save of drafts before an update.
 // The tabs and the editor belong to ide.js.
-function borrowWarningText({listWarning, languageWarning}) {
-  return [listWarning, languageWarning?.message].filter(Boolean).join(" ");
+function borrowWarningText({formWarning, listWarning, languageWarning}) {
+  return [formWarning, listWarning, languageWarning?.message].filter(Boolean).join(" ");
 }
 
-function borrowStatus(t, {listWarning, languageWarning}, message, error = false) {
-  const warning = borrowWarningText({listWarning, languageWarning});
+function borrowStatus(t, {formWarning, listWarning, languageWarning}, message, error = false) {
+  const warning = borrowWarningText({formWarning, listWarning, languageWarning});
   if (t) {
-    if (warning) t.borrowWarning = {listWarning, languageWarning};
+    if (warning) t.borrowWarning = {formWarning, listWarning, languageWarning};
     else delete t.borrowWarning;
   }
   if (warning) message = message ? message + ". " + warning : tr("Форма сохранена. {message}", { message: warning });
