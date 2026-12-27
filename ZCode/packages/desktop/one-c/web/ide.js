@@ -503,7 +503,7 @@ function mark(t) {
   else delete t.autosaveError;
   if (active === t) {
     // 文件监视器重读标签页时只恢复提示，不再写入事件日志。
-    if (t.borrowWarning) status(t.borrowWarning, true, false);
+    if (t.borrowWarning) status(borrowWarningText(t.borrowWarning), true, false);
     else status(
       t.dirty
         ? t.outside || t.autosaveError?.reason || t.mcpNotice || tr("Есть изменения · {key}", { key: ideSettings.saveHint() })
