@@ -253,13 +253,44 @@ class TabSigns(Browser):
                 expect(tab.locator(".tabSigns")).to_have_css("width", "16px")
             expect(page.locator("#gitDiffTab .supportIcon, #gitDiffTab .tabExtension")).to_have_count(0)
 
+    def test_tab_width_follows_available_space(self):
+        with self.session(width=1280) as page:
+            open_module(page)
+            self.open_form(page)
+            tabs = page.locator("#tabs .tab")
+            labels = tabs.locator("span")
+
+            def full_names():
+                return labels.evaluate_all("els => els.every(e => e.scrollWidth === e.clientWidth)")
+
+            self.assertTrue(full_names())
+            widths = tabs.evaluate_all("els => els.map(e => e.clientWidth)")
+            open_module(page, COMMON)
+            expect(tabs).to_have_count(3)
+            smaller = tabs.evaluate_all("els => els.map(e => e.clientWidth)")
+            self.assertLess(smaller[0], widths[0])
+            self.assertLess(smaller[1], widths[1])
+            self.assertAlmostEqual(smaller[0] / widths[0], smaller[1] / widths[1], delta=0.06)
+            lane = page.locator("#looseTabs")
+            self.assertEqual(lane.evaluate("e => e.scrollWidth - e.clientWidth"), 0)
+            page.set_viewport_size({"width": 850, "height": 900})
+            self.assertGreater(lane.evaluate("e => e.scrollWidth - e.clientWidth"), 0)
+            page.set_viewport_size({"width": 1050, "height": 900})
+            page.click("#tabs .tab.active .tabClose")
+            expect(tabs).to_have_count(2)
+            self.assertTrue(full_names())
+            page.click("#tabs .tab.active .tabPin")
+            expect(page.locator("#pinnedTabs .tab")).to_have_count(1)
+            self.assertTrue(full_names())
+
     def test_long_name(self):
         with self.session() as page:
             open_module(page)
             expect(page.locator("#tabs .Document + .rule2")).to_be_visible()
             self.open_form(page)
             tab = page.locator("#tabs .tab.active")
-            for width in (1280, 850):
+            bar = page.locator("#tabBar")
+            for width in (1280, 800):
                 page.set_viewport_size({"width": width, "height": 900})
                 for theme in ("light", "dark"):
                     for density in ("compact", "medium", "large"):
@@ -267,11 +298,21 @@ class TabSigns(Browser):
                             ideTheme.set(theme);
                             document.body.dataset.density = density;
                         }""", [theme, density])
+                        self.assertEqual(bar.bounding_box()["height"], 30)
+                        self.assertTrue(bar.evaluate("""bar => {
+                            const {top, bottom} = bar.getBoundingClientRect();
+                            return [...bar.querySelectorAll(".tab, .tab > span, .tabSigns, button")].every(el => {
+                                const r = el.getBoundingClientRect();
+                                return !r.height || (r.top >= top && r.bottom <= bottom);
+                            });
+                        }"""), (width, theme, density))
+                        self.assertEqual(tab.locator("span").evaluate("e => e.scrollWidth > e.clientWidth"),
+                                         width == 800, (width, theme, density))
                         self.assertTrue(tab.evaluate("""el => {
                             const label = el.querySelector("span");
                             const icons = el.querySelectorAll(".tabSigns svg");
                             const box = el.getBoundingClientRect();
-                            return label.scrollWidth > label.clientWidth && label.clientWidth > 0 &&
+                            return label.clientWidth > 0 &&
                                 getComputedStyle(label).textOverflow === "ellipsis" && icons.length === 2 &&
                                 [...icons].every(icon => {
                                     const r = icon.getBoundingClientRect();

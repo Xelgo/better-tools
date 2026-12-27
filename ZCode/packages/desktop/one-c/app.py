@@ -238,27 +238,47 @@ def write_session(workspace, body):
     return {"saved": True}
 
 
+def layout_panels(nodes, version, depth=0):
+    if not isinstance(nodes, list) or len(nodes) > 128 or depth > 32:
+        raise ValueError(tr('Неверное расположение панелей'))
+    for node in nodes:
+        if version == 1:
+            yield node
+        elif (not isinstance(node, dict) or type(node.get('weight')) is not int
+              or not 1 <= node['weight'] <= 1000000):
+            raise ValueError(tr('Неверная группа панелей'))
+        elif version == 3 and set(node) == {'axis', 'children', 'weight'}:
+            if node['axis'] not in ('x', 'y') or not isinstance(node['children'], list) or len(node['children']) < 2:
+                raise ValueError(tr('Неверная группа панелей'))
+            yield from layout_panels(node['children'], version, depth + 1)
+        elif (set(node) == {'tabs', 'active', 'weight'} and isinstance(node['tabs'], list)
+              and 1 <= len(node['tabs']) <= 128 and node['active'] in node['tabs']):
+            yield from node['tabs']
+        else:
+            raise ValueError(tr('Неверная группа панелей'))
+
+
 def validate_layout(data, nested=False):
     edges = {'top', 'bottom', 'left', 'right'}
     splits = {'form', 'preview', 'fields', 'common', 'role'}
     optional = {'visible', 'inspector'} if nested else {'visible', 'inspector', 'perspectives', 'changedOnly'}
+    if isinstance(data, dict) and data.get('version') == 3:
+        optional.add('autoHide')
+        if not nested:
+            optional.add('named')
     if (not isinstance(data, dict) or set(data) - optional != {'version', 'docks', 'sizes', 'flipped'}
-            or type(data['version']) is not int or data['version'] not in (1, 2)):
+            or type(data['version']) is not int or data['version'] not in (1, 2, 3)):
         raise ValueError(tr('Неизвестный формат расположения панелей'))
     docks, sizes, flipped = data['docks'], data['sizes'], data['flipped']
     if (not isinstance(docks, dict) or set(docks) != edges
             or any(not isinstance(ids, list) for ids in docks.values())):
         raise ValueError(tr('Неверное расположение панелей'))
-    panels = [key for ids in docks.values() for key in ids]
-    if data['version'] == 2:
-        areas = panels
-        panels = []
-        for area in areas:
-            if (not isinstance(area, dict) or set(area) != {'tabs', 'active', 'weight'}
-                    or not isinstance(area['tabs'], list) or area['active'] not in area['tabs']
-                    or type(area['weight']) is not int or not 1 <= area['weight'] <= 1000000):
-                raise ValueError(tr('Неверная группа панелей'))
-            panels.extend(area['tabs'])
+    panels = []
+    for nodes in docks.values():
+        for key in layout_panels(nodes, data['version']):
+            if len(panels) >= 128:
+                raise ValueError(tr('Неверный состав панелей'))
+            panels.append(key)
     if (not 1 <= len(panels) <= 128
             or any(not isinstance(key, str) or not re.fullmatch(r'[A-Za-z][A-Za-z0-9_-]{0,63}', key)
                    for key in panels)
@@ -270,6 +290,10 @@ def validate_layout(data, nested=False):
         raise ValueError(tr('Неверная видимость панелей'))
     if type(data.get('inspector', True)) is not bool:
         raise ValueError(tr('Неверная видимость структуры модуля'))
+    auto = data.get('autoHide', [])
+    if (not isinstance(auto, list) or len(auto) > len(panels) or any(key not in panels for key in auto)
+            or len(set(auto)) != len(auto)):
+        raise ValueError(tr('Неверная видимость панелей'))
     if not nested:
         if type(data.get('changedOnly', False)) is not bool:
             raise ValueError(tr('Неверный отбор изменений Git'))
@@ -278,6 +302,20 @@ def validate_layout(data, nested=False):
             raise ValueError(tr('Неизвестная перспектива'))
         for layout in perspectives.values():
             validate_layout(layout, nested=True)
+        named = data.get('named', [])
+        if not isinstance(named, list) or len(named) > 30:
+            raise ValueError(tr('Неверное расположение панелей'))
+        seen = set()
+        for entry in named:
+            if not isinstance(entry, dict) or set(entry) != {'name', 'perspective', 'layout'}:
+                raise ValueError(tr('Неверное расположение панелей'))
+            name, perspective = entry['name'], entry['perspective']
+            if (perspective not in ('development', 'debug', 'git') or not isinstance(name, str)
+                    or not 1 <= len(name) <= 64 or name != name.strip() or not name.isprintable()
+                    or (perspective, name) in seen):
+                raise ValueError(tr('Неверное расположение панелей'))
+            seen.add((perspective, name))
+            validate_layout(entry['layout'], nested=True)
     if (not isinstance(sizes, dict) or not sizes.keys() <= edges | splits
             or any(type(v) is not int or not (22 <= v <= 78 if k in splits else 1 <= v <= 32768)
                    for k, v in sizes.items())):
@@ -1387,11 +1425,11 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if path.startswith('/api/'):
                 if path == '/api/module-events':
-                    if not self.server.mcp_enabled:
-                        self.reply(b"", 204)
-                        return
                     self.start_stream("text/event-stream")
-                    self.server.modules.listen(self.connection)
+                    address = workspace_mcp.server_url(self.server.server_port) if self.server.mcp_enabled else ""
+                    self.wfile.write(f"event: mcp\ndata: {address}\n\n".encode())
+                    if address:
+                        self.server.modules.listen(self.connection)
                     return
                 if path == '/api/source-changes':
                     guard = self.server.workspace.sources
@@ -1571,7 +1609,7 @@ def run(root,port=None,stdio_parent=False,electron_bsl=False):
                     finally:
                         server.shutdown()
             threading.Thread(target=watch_parent, daemon=True).start()
-        print(f'http://127.0.0.1:{server.server_port}/',flush=True)
+        print(workspace_mcp.server_url(server.server_port) + "/", flush=True)
         try:
             server.serve_forever()
         finally:

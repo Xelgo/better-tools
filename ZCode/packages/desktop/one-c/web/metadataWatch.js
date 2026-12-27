@@ -142,8 +142,40 @@ function keepView(t, previous) {
       t.pages[part] = Object.fromEntries(Object.entries(t.pages[part]).map(([ref, value]) => [move(ref), move(value)]));
 }
 
+function bindMcpStatus(events) {
+  const badge = $("mcpStatus");
+  let reset;
+  function show(state, label, url = "") {
+    clearTimeout(reset);
+    badge.dataset.state = state;
+    badge.textContent = label;
+    badge.disabled = !url;
+    badge.title = url ? tr("Скопировать URL сервера MCP · {url}", { url }) : label;
+    badge.onclick = url ? async function copy() {
+      let message;
+      try {
+        await navigator.clipboard.writeText(url);
+        message = tr("URL скопирован");
+      } catch {
+        message = tr("Не удалось скопировать");
+      }
+      if (badge.onclick !== copy) return;
+      badge.textContent = message;
+      clearTimeout(reset);
+      reset = setTimeout(() => { badge.textContent = label; }, 1800);
+    } : null;
+  }
+  events.addEventListener("mcp", ({ data }) => {
+    if (data) return show("ready", tr("MCP работает"), data);
+    events.close();
+    show("disabled", tr("MCP отключён"));
+  });
+  events.onerror = () => show("offline", tr("MCP недоступен"));
+}
+
 window.watchMetadata = () => {
   const events = new EventSource("/api/module-events");
+  bindMcpStatus(events);
   window.addEventListener("pagehide", () => events.close());
   events.onmessage = async ({ data }) => {
     const { path, revision, check, digest } = JSON.parse(data);

@@ -3,6 +3,7 @@
 import json
 import os
 import shutil
+import socket
 import subprocess
 import sys
 import threading
@@ -68,6 +69,7 @@ class LiveRefresh(unittest.TestCase):
             if time.monotonic() >= deadline:
                 self.fail("The source watcher is not ready")
             time.sleep(0.02)
+        return server
 
     def mcp(self, route, path="Configuration.xml", body=None):
         result = subprocess.run(
@@ -96,12 +98,15 @@ class LiveRefresh(unittest.TestCase):
         with sync_playwright() as pw:
             browser = pw.chromium.launch()
             try:
-                page = browser.new_page(viewport={"width": 1570, "height": 940})
+                page = browser.new_page(locale="ru-RU", viewport={"width": 1570, "height": 940})
                 errors = []
                 page.on("pageerror", lambda exc: errors.append(str(exc)))
                 page.set_default_timeout(20000)
                 page.goto(self.origin)
                 page.wait_for_selector("#tree .row")
+                badge = page.locator("footer #mcpStatus")
+                expect(badge).to_be_enabled()
+                self.assertIn(self.origin, badge.get_attribute("title"))
                 check_forms.open_document(page, self.data)
                 self.navigator(page)
                 self.clean_form(page)
@@ -110,6 +115,42 @@ class LiveRefresh(unittest.TestCase):
                 self.assertEqual(errors, [])
             finally:
                 browser.close()
+
+    def test_mcp_status_and_clipboard(self):
+        server = self.serve(self.outside(), False)
+        with sync_playwright() as pw, pw.chromium.launch() as browser:
+            page = browser.new_page(locale="ru-RU", viewport={"width": 850, "height": 650},
+                                    permissions=["clipboard-read", "clipboard-write"])
+            page.goto(self.origin)
+            badge = page.locator("footer #mcpStatus")
+            expect(badge).to_have_text("MCP работает")
+            expect(badge).to_be_in_viewport(ratio=1)
+            config = page.request.get(self.origin + "/api/mcp").json()
+            url = config["mcpServers"]["better-tools"]["args"][1]
+            self.assertIn(url, badge.get_attribute("title"))
+            badge.click()
+            expect(badge).to_have_text("URL скопирован")
+            self.assertEqual(page.evaluate("navigator.clipboard.readText()"), url)
+
+            # Drop the actual event stream while the workspace remains open.
+            with server.modules.lock:
+                for connection in server.modules.windows:
+                    connection.shutdown(socket.SHUT_RDWR)
+            expect(badge).to_have_text("MCP недоступен")
+            expect(badge).to_be_disabled()
+            self.assertNotIn(url, badge.get_attribute("title"))
+            expect(badge).to_have_text("MCP работает")
+            page.evaluate("() => { navigator.clipboard.writeText = async () => { throw Error('denied'); }; }")
+            badge.press("Enter")
+            expect(badge).to_have_text("Не удалось скопировать")
+            expect(badge).to_have_text("MCP работает")
+
+            server.mcp_enabled = False
+            page.reload()
+            expect(badge).to_have_text("MCP отключён")
+            expect(badge).to_be_disabled()
+            self.assertNotIn(url, badge.get_attribute("title"))
+            self.assertFalse((self.root / ".metadata").exists())
 
     def navigator(self, page):
         # The second write replaces a file that has already been replaced once.
