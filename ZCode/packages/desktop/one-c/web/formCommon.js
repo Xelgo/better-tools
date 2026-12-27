@@ -18,11 +18,92 @@ globalThis.formFieldPaths = (paths, byId, node) => {
     (entry.table || "") === table && Object.hasOwn(entry.kinds || {}, node.kind));
 };
 
+// The six string presentations share sections but have different rows and event order.
+// Keep the full schema in the document so switching views never deletes hidden values.
+globalThis.stringFieldLayout = (() => {
+  const events = {
+    InputField: "OnChange StartChoice StartListChoice Clearing Tuning Opening Creating ChoiceProcessing EditTextChange AutoComplete TextEditEnd CommandGenerateProcessing MultipleValuesAdd MultipleValuesDelete MultipleValueOpening MultipleValueURLProcessing",
+    LabelField: "OnChange Click URLProcessing",
+    RadioButtonField: "OnChange",
+    PictureField: "OnChange Click DragStart DragCheck DragEnd Drag",
+    HTMLDocumentField: "OnChange DocumentComplete OnClick BeforeWrite AfterWrite BeforePrint",
+    TextDocumentField: "OnChange BeforeWrite AfterWrite BeforePrint",
+  };
+  const basic = {
+    InputField: "Mask PasswordMode MultiLine ExtendedEdit",
+    LabelField: "PasswordMode Hiperlink",
+    RadioButtonField: "RadioButtonType",
+    PictureField: "ValuesPicture Hyperlink",
+  };
+  const usage = {
+    InputField: "DropListButton ChoiceButton ClearButton SpinButton OpenButton CreateButton ChoiceButtonRepresentation " +
+      "ListChoiceMode ChooseType ChoiceList IncompleteChoiceMode TextEdit EditTextUpdate Wrap AutoMarkIncomplete " +
+      "AutoChoiceIncomplete ChoiceFoldersAndItems QuickChoice ChoiceHistoryOnInput TypeLink AutoShowClearButtonMode " +
+      "AutoShowOpenButtonMode AutoCorrectionOnTextInput SpellCheckingOnTextInput AutoCapitalizationOnTextInput " +
+      "SpecialTextInputMode AutofillHint OnScreenKeyboardReturnKeyText",
+    RadioButtonField: "ChoiceList",
+    PictureField: "Zoomable NonselectedPictureText EnableStartDrag EnableDrag FileDragMode",
+    HTMLDocumentField: "Output",
+    TextDocumentField: "Output",
+  };
+  const style = {
+    InputField: "ChoiceButtonPicture BackColor TextColor BorderColor Font",
+    LabelField: "BackColor TextColor BorderColor Border Font",
+    PictureField: "PictureSize TextColor Font BorderColor Border",
+    HTMLDocumentField: "BorderColor",
+    TextDocumentField: "BackColor TextColor BorderColor Font",
+  };
+  return (node, paths, changes = {}) => {
+    const kind = node?.kind;
+    if (!paths || !Object.hasOwn(events, kind)) return;
+    const values = new Map(node.props.map(p => [p.key, changes[p.id] ?? p.value]));
+    const path = paths[values.get("DataPath")];
+    if (!path || path.table || !(path.types?.length === 1 && path.types[0] === "xs:string" || path.dataType === "Строка")) return;
+    const input = kind === "InputField", radio = kind === "RadioButtonField";
+    const tumbler = radio && values.get("RadioButtonType") === "Tumbler";
+    const align = input ? "HorizontalAlign" : kind === "LabelField" ? "HorizontalAlign VerticalAlign" : "";
+    const sizes = [
+      align, "Width Height AutoMaxWidth AutoMaxHeight",
+      values.get("AutoMaxWidth") === "false" ? "MaxWidth" : "",
+      values.get("AutoMaxHeight") === "false" ? "MaxHeight" : "",
+      input ? "HeightControlVariant ChoiceListHeight DropListWidth" : "",
+      "HorizontalStretch VerticalStretch TitleHeight",
+    ];
+    const sections = [
+      ["Name Title ElementKind DataPath TitleLocation Visible UserVisible Enabled",
+        kind === "HTMLDocumentField" ? "" : "ReadOnly",
+        "SkipOnInput DefaultItem DisplayImportance OnMainServerUnavalableBehavior", basic[kind]],
+      ["WarningOnEditRepresentation WarningOnEdit Shortcut CommandSet", usage[kind],
+        "ToolTip ToolTipRepresentation", input ? "InputHint" : ""],
+      ["TitleTextColor TitleFont", radio ? (tumbler ? "TextColor BorderColor BackColor Font" : "TextColor BorderColor Font") : style[kind]],
+      ["GroupHorizontalAlign GroupVerticalAlign", ...(radio
+        ? ["VerticalAlign ColumnsCount TitleHeight", tumbler ? "ItemHeight EqualColumnsWidth" : "ItemTitleHeight"]
+        : sizes)],
+    ];
+    const order = new Map();
+    sections.forEach((keys, section) => {
+      for (const key of keys.join(" ").trim().split(/ +/)) order.set(key, {section, index: order.size});
+    });
+    const handlers = events[kind].split(" ");
+    return {
+      order,
+      disabled: key => key === "FileDragMode" && values.get("EnableDrag") !== "true",
+      events: list => list.slice().sort((a, b) => handlers.indexOf(a.event) - handlers.indexOf(b.event)),
+    };
+  };
+})();
+
 globalThis.formControlProperties = (() => {
   const tr = globalThis.tr?.mark ? globalThis.tr : {mark: text => text};
   const sections = [tr.mark("Основные"), tr.mark("Использование"), tr.mark("Оформление"), tr.mark("Расположение")];
   const basic = "Name Title ElementKind Type DataPath CommandName TitleLocation Visible UserVisible Enabled ReadOnly SkipOnInput DefaultItem DefaultButton DisplayImportance OnMainServerUnavalableBehavior RadioButtonType CheckBoxType Hyperlink Representation Group".split(" ");
-  return function controlProperties(props) {
+  return function controlProperties(props, layout) {
+    if (layout) {
+      return props.filter(p => layout.order.has(p.key))
+        .sort((a, b) => layout.order.get(a.key).index - layout.order.get(b.key).index)
+        .map(p => ({...p, group: sections[layout.order.get(p.key).section],
+          disabled: p.disabled || layout.disabled(p.key)}));
+    }
     const main = [], usage = [], style = [], placement = [], internal = [];
     for (const prop of props) {
       const {key} = prop;
@@ -39,6 +120,11 @@ globalThis.formControlProperties = (() => {
   };
 })();
 
+globalThis.formPaletteNode = (node, paths, changes) => {
+  const layout = globalThis.stringFieldLayout(node, paths, changes);
+  return layout ? {...node, props: globalThis.formControlProperties(node.props, layout)} : node;
+};
+
 globalThis.commonFormProperties = (nodes, changes = {}) => {
   if (!nodes.length || nodes.some((n) => !n?.orderGroup || n.support === 0)) return [];
   const value = (p) => changes[p.id] ?? p.value;
@@ -47,7 +133,7 @@ globalThis.commonFormProperties = (nodes, changes = {}) => {
   const result = [];
   for (const first of nodes[0].props) {
     if (
-      !["bool", "number", "text", "multiline", "choice", "picture"].includes(first.kind) ||
+      first.disabled || !["bool", "number", "text", "multiline", "choice", "picture"].includes(first.kind) ||
       (first.key === "ElementKind" && nodes.length > 1) ||
       ["Name", "DataPath", "CommandName", "Action", "ID", "UUID", "Handler", "Event"].includes(
         first.key,
@@ -55,7 +141,7 @@ globalThis.commonFormProperties = (nodes, changes = {}) => {
     )
       continue;
     const group = indexes.map((index) => index.get(groupKey(first)));
-    if (group.some((p) => !p || p.kind !== first.kind)) continue;
+    if (group.some((p) => !p || p.disabled || p.kind !== first.kind)) continue;
     const prop = {
       ...first,
       ids: group.map((p) => p.id),

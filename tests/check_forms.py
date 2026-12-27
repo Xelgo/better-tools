@@ -126,7 +126,7 @@ def inspect(page, url, data):
     page.locator("#preview .field").first.click()
     if not page.locator("#palette").is_visible():
         page.dispatch_event("#panelToggle", "click")
-    page.locator('#palette [data-key="DataPath"] button').click()
+    page.locator('#palette [data-key="DataPath"]').get_by_role("button", name="Перейти к реквизиту").click()
     expect(page.locator("#subject")).to_contain_text(data["attr"])
     assert not errors, errors
     print("Generated document, tabs, fields and owner navigation OK")

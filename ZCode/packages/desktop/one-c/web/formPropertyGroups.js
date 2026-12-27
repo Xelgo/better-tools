@@ -28,6 +28,73 @@ window.formPropertyGroups = (() => {
     CommandBarLocation: tr("Положение командной панели"),
   };
   const links = new Set(["CommandSet", "MobileDeviceCommandBarContent", "ConditionalAppearance"]);
+  function designerLabel(p) {
+    if (document.documentElement.lang === "en" || p.language || ["UserVisible", "CommandSet"].includes(p.key)) return p.label;
+    return p.label.replace(/([Аа]вто)(перенос|отметка|выбор|заполнения)/g, (_, prefix, word) => prefix + " " + word)
+      .replace(/ +([а-яё])/g, (_, c) => c.toUpperCase());
+  }
+  function designerRow(t, node, row, p, caption) {
+    if (p.kind === "formEvent" || p.kind === "handler") return;
+    const label = row.querySelector("label");
+    label.replaceChildren();
+    for (const word of caption.split(/(?<=[а-яёa-z])(?=[А-ЯЁA-Z])/)) {
+      if (label.childNodes.length) label.append(document.createElement("wbr"));
+      label.append(word);
+    }
+    if (["Title", "ToolTip", "NonselectedPictureText"].includes(p.key)) {
+      const field = row.querySelector("textarea");
+      if (field) field.rows = 2;
+    }
+    if (p.key === "Name" && node.orderGroup && node.support && t.support && !node.extensionOrigin?.match(/^(borrowed|source)$/)) {
+      const rename = row.querySelector("button");
+      if (!rename || rename.disabled) return;
+      const field = document.createElement("input");
+      field.id = label.htmlFor = "fieldName-" + node.id;
+      field.value = node.name;
+      field.maxLength = 80;
+      field.title = rename.title;
+      field.onkeydown = async event => {
+        if (event.isComposing || !["Escape", "Enter"].includes(event.key)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.key === "Escape") {
+          field.value = node.name;
+          return;
+        }
+        const next = field.value.trim();
+        if (next === node.name || t.saving || active !== t || t.ref !== node.id) return;
+        field.value = node.name;
+        field.disabled = true;
+        try {
+          await formElementsDraft.submitName(t, node.name, next);
+        } catch (error) {
+          status(error.message, true);
+          field.value = next;
+        } finally {
+          field.disabled = false;
+        }
+      };
+      field.onblur = () => { field.value = node.name; };
+      rename.setAttribute("aria-label", rename.title);
+      rename.innerHTML = icon("pencil");
+      const box = document.createElement("div");
+      box.className = "formatProperty";
+      rename.replaceWith(box);
+      box.append(field, rename);
+    }
+    if (p.key === "UserVisible" && p.kind === "userVisible") {
+      const button = row.querySelector("button");
+      button.title = button.textContent;
+      button.textContent = tr("Открыть");
+    }
+    if (p.key === "CommandSet" && p.kind === "readonly" && p.implicit) {
+      const button = document.createElement("button");
+      button.textContent = tr("Открыть");
+      button.onclick = () => projects.modal(tr("Состав команд"),
+        "<p>" + esc(tr("Для этого поля нет доступных стандартных команд.")) + "</p>", tr("Закрыть"), () => {});
+      row.lastElementChild.replaceWith(button);
+    }
+  }
   function description(node) {
     const family = node.elementType;
     if (!family) return "";
@@ -177,6 +244,53 @@ window.formPropertyGroups = (() => {
       }
     };
     box.append(select);
+    if (path && $("palette").classList.contains("stringField")) {
+      const pick = document.createElement("button");
+      pick.className = "chooseFieldPath";
+      pick.setAttribute("aria-label", tr("Выбрать путь к данным"));
+      pick.title = tr("Выбрать путь к данным");
+      pick.innerHTML = icon("ellipsis");
+      pick.disabled = !node.support || !t.support || p.disabled;
+      pick.onclick = () => {
+        if (t.saving || active !== t) return;
+        projects.modal(tr("Выбрать путь к данным"),
+          '<input id="fieldPathSearch" type="search" autocomplete="off">' +
+          '<select id="fieldPathOptions" size="10" required></select>', tr("ОК"), async () => {
+            if (!select.isConnected || t.saving || active !== t || t.ref !== node.id)
+              throw Error(tr("Форма изменилась. Повторите действие."));
+            if (list.value && list.value !== p.value)
+              await formElementsDraft.changeDataPath(t, {name: node.name, dataPath: list.value});
+          });
+        const query = $("fieldPathSearch");
+        const list = $("fieldPathOptions");
+        query.placeholder = tr("Поиск");
+        query.setAttribute("aria-label", query.placeholder);
+        list.setAttribute("aria-label", p.label);
+        const options = [...select.options].filter(o => !o.disabled);
+        function filter() {
+          const text = normalized(query.value);
+          list.replaceChildren(...options.filter(o => normalized(o.text + " " + o.title).includes(text))
+            .map(o => o.cloneNode(true)));
+          list.value = p.value;
+          if (list.selectedIndex < 0 && list.length) list.selectedIndex = 0;
+          $("wsApply").disabled = !list.length;
+        }
+        query.oninput = filter;
+        query.onkeydown = e => {
+          if (e.key === "Escape") {
+            e.preventDefault();
+            $("wsCancel").click();
+          } else if (e.key === "ArrowDown" && list.length) {
+            e.preventDefault();
+            list.focus();
+          }
+        };
+        list.ondblclick = () => $("wsApply").click();
+        filter();
+        query.focus();
+      };
+      box.append(pick);
+    }
     if (link) {
       const go = document.createElement("button");
       go.title = tr("Перейти к реквизиту");
@@ -259,7 +373,9 @@ window.formPropertyGroups = (() => {
     button.className = "formShortcutChoice";
     button.id = label.htmlFor = "shortcut-" + field.id;
     button.disabled = field.disabled;
-    const draw = () => button.textContent = field.value || field.placeholder || tr("Назначить");
+    const compact = $("palette").classList.contains("stringField");
+    const draw = () => button.textContent = field.value || field.placeholder || (compact ? "" : tr("Назначить"));
+    button.setAttribute("aria-label", title);
     field.hidden = true;
     field.addEventListener("input", draw);
     draw();
@@ -350,11 +466,12 @@ window.formPropertyGroups = (() => {
       .replace(/([а-яёa-z])([А-ЯЁA-Z])/g, "$1 $2")
       .replace(/ ([А-ЯЁ])(?=[а-яё])/g, (_, l) => " " + l.toLowerCase());
   }
-  function properties(t, node) {
+  function properties(t, node, layout) {
     if (!t.formMember && node.extensionOrigin === "source") $("propHelp").textContent = formOrigin(node);
     const info = t.doc.bindingInfo;
     const root = node.kind === "Form";
-    const rows = events(info, node.id);
+    const handlers = events(info, node.id);
+    const rows = layout ? layout.events(handlers) : handlers;
     const known = new Set(rows.map((e) => e.event));
     const props = node.props.filter((p) => p.key !== "BaseForm" && !known.has(p.event));
     const result = [];
@@ -416,7 +533,7 @@ window.formPropertyGroups = (() => {
       }
     } else {
       const fields = props.filter((p) => p.kind !== "handler");
-      result.push(...(node.elementType ? formControlProperties(fields) : fields));
+      result.push(...(node.elementType ? formControlProperties(fields, layout) : fields));
     }
     for (const e of rows) {
       result.push({
@@ -580,5 +697,5 @@ window.formPropertyGroups = (() => {
     }
     return {changed, decorate, only: !!t.changedPropsOnly};
   }
-  return { events, eventLabel, parameters, properties, row, comparison, description, controlSelect, shortcut, visibility, commandSet, font };
+  return { events, eventLabel, parameters, properties, row, comparison, designerLabel, designerRow, description, controlSelect, shortcut, visibility, commandSet, font };
 })();

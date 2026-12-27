@@ -284,23 +284,78 @@ window.formPreviewFields = function formPreviewFields({
     if (modern && x.TitleLocation !== "Left") return label.replace(/:$/, "");
     return ["Right", "Bottom"].includes(x.TitleLocation) ? label : label.replace(/:$/, "") + ":";
   }
-  function inputField(x, label) {
-    const attribute = attributes.get(x.data);
-    const multiline = x.MultiLine === "true" || (x.MultiLine !== "false" && attribute?.multiline);
-    // 独立字符串属性的多行输入框在自动布局时将标题放在上方，显式标题位置优先。
+  function paintFont(el, font) {
+    if (!font) return;
+    if (font.style) el.dataset.font = font.style;
+    if (font.faceName) el.style.fontFamily = font.faceName;
+    if (Number(font.height) > 0) el.style.fontSize = Number(font.height) + "pt";
+    if (font.bold === "true") el.style.fontWeight = "bold";
+    if (font.italic === "true") el.style.fontStyle = "italic";
+    if (font.underline === "true") el.style.textDecorationLine = "underline";
+    if (font.strikeout === "true") el.style.textDecorationLine += " line-through";
+  }
+  function titledField(x, label, above) {
     const stacked = ["Top", "Bottom"].includes(x.TitleLocation) ||
-      (multiline && Number(x.Height) !== 1 && (x.TitleLocation || "Auto") === "Auto" &&
-        (x.MultiLine !== "true" || attribute?.dataType?.startsWith("Строка")));
+      (above && (x.TitleLocation || "Auto") === "Auto");
     const el = make("field" + (stacked ? " stacked" : ""));
     if (["Right", "Bottom"].includes(x.TitleLocation)) el.classList.add("trailingLabel");
     if (x.TitleLocation !== "None" && x.ShowTitle !== "false") {
       const caption = make("fieldLabel", titleText(x, label));
       if (!modern) paintTitle(caption, x);
+      paintFont(caption, x.titleFont);
       const tall = Number(x.TitleHeight) > 1;
       if (tall) caption.dataset.lines = x.TitleHeight;
       if (tall || /[\n\r]/.test(label)) el.classList.add("tallCaption");
       el.append(caption);
     }
+    return el;
+  }
+  function areaField(x, label) {
+    const image = x.kind === "PictureField";
+    const el = titledField(x, label, true);
+    el.classList.add("areaField", "multiLineField");
+    // Use inert surfaces for document fields, including any HTML in the source data.
+    const area = make("fieldArea" + (image ? " picture" : ""));
+    if (image) {
+      if (x.ValuesPicture || x.picture) {
+        area.append(picture({picture: x.ValuesPicture || x.picture}, "image"));
+        area.dataset.size = x.PictureSize || "RealSize";
+      } else area.textContent = x.NonselectedPictureText || "";
+      area.dataset.border = x.Border || "Single";
+    } else if (x.kind === "TextDocumentField") {
+      area.append(make("textMargin"));
+    }
+    paintColors(area, x);
+    paintFont(area, x.font);
+    const max = x.AutoMaxWidth === "false" && Number(x.MaxWidth) > 0 ? x.MaxWidth * sizes.unit : Infinity;
+    const width = Math.min(max, Number(x.Width) > 0 ? x.Width * sizes.unit : image ? 12 * sizes.unit + 2 : 50 * sizes.unit);
+    const row = modern ? sizes.field : 26;
+    const limit = x.AutoMaxHeight === "false" && Number(x.MaxHeight) > 0 ? x.MaxHeight * row : Infinity;
+    const height = Math.min(limit, (Number(x.Height) || (image ? 5 : 10)) * row);
+    area.style.height = height + "px";
+    const single = !modern && root.children.length === 1 && root.children[0] === x;
+    if (x.VerticalStretch !== "false" && (!single || Number(root.Height)))
+      formSizing.stretchHeight(area, height, limit);
+    if (x.HorizontalStretch === "false" || (single && !Number(root.Width))) {
+      el.fieldWidth = {fixed: width};
+      area.style.width = width + "px";
+      el.classList.add("fixed-size");
+    } else {
+      el.fieldWidth = {natural: width, least: Math.min(width, sizes.leastField), limit: max};
+      el.classList.add("growAcross");
+      if (Number.isFinite(max)) area.style.maxWidth = max + "px";
+    }
+    el.append(area);
+    return el;
+  }
+  function inputField(x, label) {
+    const attribute = attributes.get(x.data);
+    const multiline = x.MultiLine === "true" || (x.MultiLine !== "false" && attribute?.multiline);
+    // 独立字符串属性的多行输入框在自动布局时将标题放在上方，显式标题位置优先。
+    const above = multiline && Number(x.Height) !== 1 &&
+      (x.MultiLine !== "true" || attribute?.dataType?.startsWith("Строка"));
+    const el = titledField(x, label, above);
+    const stacked = el.classList.contains("stacked");
     const type = attribute?.dataType || "";
     const components = type === "Время" ? "T" : type === "Дата и время" ? "DT" :
       type.startsWith("Дата") ? "D" : !type && documentForm && x.data === main.name + ".Date" ? "DT" : "";
@@ -326,8 +381,15 @@ window.formPreviewFields = function formPreviewFields({
       x.ChoiceButtonRepresentation === "ShowInDropListAndInInputField";
     const buttons = [];
     if (choices && !date) buttons.push(make("chooser", "▾"));
-    if (choice && (date || numeric || !choices || separateChoice))
-      buttons.push(date ? make("chooser calendarButton", "▦") : make("chooser" + (numeric ? " calculator" : ""), numeric ? "▦" : "…"));
+    if (choice && (date || numeric || !choices || separateChoice)) {
+      const button = make("chooser");
+      if (x.ChoiceButtonPicture) button.append(picture({picture: x.ChoiceButtonPicture}, "image"));
+      else {
+        if (date || numeric) button.classList.add(date ? "calendarButton" : "calculator");
+        button.textContent = date || numeric ? "▦" : "…";
+      }
+      buttons.push(button);
+    }
     if (x.ClearButton === "true") buttons.push(make("chooser", "×"));
     if (open && !modern) buttons.push(make("chooser openRef", "⧉"));
     if (x.CreateButton === "true") buttons.push(make("chooser", "+"));
@@ -342,7 +404,7 @@ window.formPreviewFields = function formPreviewFields({
     const autoNumber = documentForm && x.data === main.name + ".Number" && root.autoNumber;
     if (autoNumber) input.classList.add("autoNumber");
     const large = !modern && x.font?.style === "LargeTextFont";
-    if (large) input.dataset.font = x.font.style;
+    if (!modern) paintFont(input, x.font);
     const unit = large ? 15 : sizes.unit;
     const fieldLimit = large ? 40 * unit + 11 : sizes.fieldLimit;
     const length = Number(numeric ? attribute?.digits : attribute?.length);
@@ -429,25 +491,26 @@ window.formPreviewFields = function formPreviewFields({
       [1, 2, 3].map(number => "<" + tr("Значение {number}", { number }) + ">");
     const tumbler = x.RadioButtonType === "Tumbler";
     const el = optionField(x, label, choices, tumbler);
-    paintColors(el.querySelector(".options") || el, tumbler ? x : { ...x, BackColor: "" });
+    const list = el.querySelector(".options") || el;
+    paintColors(list, tumbler ? x : { ...x, BackColor: "" });
+    paintFont(list, x.font);
     return el;
   }
   function options(x, choices, tumbler) {
     const el = make("options" + (tumbler ? " tumbler" : ""));
     for (const choice of choices) el.append(make("radio", choice));
-    if (!modern && Number(x.ColumnsCount) > 1)
-      el.style.gridTemplateColumns = "repeat(" + Number(x.ColumnsCount) + ",max-content)";
+    if (!modern && !tumbler) {
+      const columns = Math.min(Number(x.ColumnsCount) || choices.length, choices.length);
+      el.style.gridTemplateColumns = "repeat(" + columns + ",max-content)";
+    }
     return el;
   }
   function optionField(x, label, choices, tumbler) {
     const place = x.TitleLocation || "Auto";
     if (place === "None") return options(x, choices, tumbler);
-    const stacked = place === "Top" || place === "Bottom" || (place === "Auto" && Number(x.ColumnsCount) === 1);
-    const el = make("field optionField" + (stacked ? " stacked" : ""));
-    if (place === "Right" || place === "Bottom") el.classList.add("trailingLabel");
-    const caption = make("fieldLabel", titleText(x, label));
-    paintTitle(caption, x);
-    el.append(caption, options(x, choices, tumbler));
+    const el = titledField(x, label, Number(x.ColumnsCount) === 1);
+    el.classList.add("optionField");
+    el.append(options(x, choices, tumbler));
     return el;
   }
   function calendar(x) {
@@ -490,5 +553,5 @@ window.formPreviewFields = function formPreviewFields({
     );
     return el;
   }
-  return { table, inputField, checkBox, radioButtons, calendar, renderFormattedTitle };
+  return { table, inputField, areaField, titleText, paintFont, checkBox, radioButtons, calendar, renderFormattedTitle };
 };

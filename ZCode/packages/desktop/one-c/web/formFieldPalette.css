@@ -1,0 +1,124 @@
+/* Compact field inspector. Let each section size its own label column. */
+#inspector:has(#palette.stringField) #subject {
+  padding: 5px 10px;
+  font-size: var(--control);
+}
+#inspector:has(#palette.stringField) .search {
+  margin: 0 6px 5px;
+  padding-block: 1px;
+}
+#palette.stringField {
+  padding: 0 4px 5px;
+  --editor-line: max(20px, 1.48rem);
+}
+#palette.stringField details[open]::details-content {
+  display: grid;
+  grid-template-columns: fit-content(min(51%, 25em)) minmax(0, 1fr);
+}
+#palette.stringField summary {
+  grid-column: 1 / -1;
+  padding: 2px 4px;
+  background: var(--sidebg);
+  font-size: var(--caption);
+}
+#palette.stringField .property {
+  grid-column: 1 / -1;
+  grid-template-columns: 43% minmax(0, 1fr);
+  align-items: center;
+  min-height: var(--editor-line);
+  border-bottom: none;
+  line-height: 1.16;
+  min-width: 0;
+}
+@supports selector(details::details-content) {
+  #palette.stringField details[open] > .property {grid-template-columns: subgrid}
+}
+#palette.stringField .property label {
+  display: block;
+  min-width: 0;
+  align-self: center;
+  color: var(--fg);
+  padding: 2px 6px 2px 9px;
+  border: none;
+  line-height: 1.18;
+}
+#palette.stringField .property:focus-within label {
+  color: var(--accent);
+  background: var(--active);
+}
+#palette.stringField .property .formPropertyLabel {border: none}
+#palette.stringField .property > :last-child {min-width: 0}
+#palette.stringField .property .resetProperty {padding: 1px 2px}
+#palette.stringField .property :is(input, select, textarea, button) {
+  min-width: 0;
+  font-size: var(--caption);
+  border-radius: 2px;
+  margin: 0;
+  padding: 1px 4px;
+  line-height: 1.2;
+}
+#palette.stringField .property :is(input:not([type=checkbox]), select, textarea) {
+  width: 100%;
+  min-height: calc(var(--editor-line) - 1px);
+  border: 1px solid var(--line);
+}
+#palette.stringField .property input[type=checkbox] {width: 14px; height: 14px}
+#palette.stringField .property textarea[rows="2"] {min-height: calc(2 * var(--editor-line) - 2px)}
+#palette.stringField .property :is(.formFontChoice, .formShortcutChoice, .formColorChoice) {
+  color: var(--fg);
+  min-height: calc(var(--editor-line) - 1px);
+  border: 1px solid var(--line);
+  flex: 1;
+  gap: 3px;
+}
+#palette.stringField .property :is(.formFontChoice, .formColorChoice)::after {
+  content: "…";
+  margin-left: auto;
+  border-left: 1px solid var(--line);
+  padding-left: 4px;
+  color: var(--accent);
+}
+#palette.stringField :is([data-key="UserVisible"],[data-key="CommandSet"]) > button {
+  justify-self: start;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  padding-left: 0;
+}
+#palette.stringField .eventBindings {padding: 0}
+#palette.stringField .clearEvent:disabled {display: none}
+#palette.stringField .property:is([data-key="ToolTip"], [data-key="Width"], [data-key="HorizontalStretch"], [data-key="TitleHeight"]) {
+  border-top: 1px solid var(--line);
+  padding-top: 4px;
+  margin-top: 4px;
+}
+#palette.stringField .dimensionPair {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  border-block: 1px solid var(--line);
+  margin-block: 4px;
+  padding-block: 5px;
+}
+#palette.stringField .dimensionPair .property {
+  grid-column: auto;
+  grid-template-columns: auto minmax(50px, 5.5em);
+  justify-content: start;
+  border: none;
+  margin: 0;
+  padding: 0;
+}
+#palette.stringField .property:has(:disabled:not(button)) label {color: var(--muted)}
+@container (max-width: 335px) {
+  #palette.stringField .dimensionPair {grid-template-columns: 1fr}
+  #palette.stringField .boundEvent, #palette.stringField .property:has(.eventBinding + .eventBinding) {
+    grid-template-columns: minmax(0,1fr);
+  }
+}
+
+#wsFields #fieldPathOptions {min-height: 210px; padding: 3px}
+#fieldPathOptions option {padding: 4px}
+#palette.stringField .formChoiceField {margin: 0}
+#palette.stringField .formShortcutChoice {width: 100%}
+#palette.stringField .chooseFieldPath {flex: none}
+#palette.stringField [data-key=DataPath] select {appearance: none}
+#palette.stringField [data-key=DataPath] select:focus {appearance: auto}

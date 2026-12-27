@@ -169,7 +169,7 @@ def exercise(pw, root, url):
     page.evaluate("p=>window.openReference(p)", (catalog_forms/(form_name+".xml")).as_posix())
     page.wait_for_selector('#preview .field')
     page.locator('#preview .field').first.click()
-    page.locator('#palette [data-key="DataPath"] button').first.click()
+    page.locator('#palette [data-key="DataPath"]').get_by_role("button", name="Перейти к реквизиту").click()
     expect(page.locator('#subject')).to_contain_text('Реквизит · НаименованиеПолное')
     expect(page.locator('#palette [data-key="Length"] button')).to_contain_text("57")
     page.locator('.tab').filter(has_text=form_name).first.click()
