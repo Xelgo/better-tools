@@ -139,6 +139,8 @@ class MergeSelection(unittest.TestCase):
             before = {CONFIG: obj("Configuration", "Sample", 1, props=f"<{key}/>")}
             after = {CONFIG: obj("Configuration", "Sample", 1, f"<{kind}>Main</{kind}>",
                                  f"<{key}>{kind}.Main</{key}>"), f"{kind}s/Main.xml": obj(kind, "Main", 2)}
+            if kind == "CommonForm":
+                after["CommonForms/Main/Ext/Form.xml"] = b"<Form/>"
             self.check_default(before, after, label)
 
     def test_owner_default(self):
@@ -204,8 +206,7 @@ class MergeSelection(unittest.TestCase):
              catalog() | {base + "Help.xml": b"<Help/>"}),
             (form() | {layout + ".xml": b"<Form><Button/></Form>", layout + "/Items/Go/Picture.png": b"img"}, form()),
             (form() | {layout + "/Module.bsl": b"// code"}, form()),
-            (catalog(), {k: v for k, v in form().items() if k != layout + ".xml"}),
-            ({k: v for k, v in form().items() if k != layout + ".xml"} | {layout + ".bin": b"form"}, form()),
+            (catalog(), form()),
             (print_form | {template + "/Ext/Template.xml": b"<Template/>"},
              print_form | {template + "/Ext/Template.bin": b"data"}),
         ]
@@ -213,6 +214,50 @@ class MergeSelection(unittest.TestCase):
             for options in ({}, dict(supplier=True), dict(database=True)):
                 with self.subTest(options=options, removed=left.keys() - right.keys()):
                     self.assert_transfer(left, right, **options)
+
+    def test_missing_form_body(self):
+        base = "Catalogs/Items/Forms/Main"
+        body = base + "/Ext/Form.xml"
+        module = base + "/Ext/Form/Module.bsl"
+        broken = catalog("<Form>Main</Form>") | {
+            base + ".xml": obj("Form", "Main", 12, props="<FormType>Managed</FormType>")}
+        full = broken | {body: b"<Form/>", module: b"// code"}
+        for left in (catalog(), full, {CONFIG: obj("Configuration", "Sample", 1)}):
+            for options in ({}, dict(supplier=True), dict(database=True),
+                            dict(database=True, only=left.keys() | broken.keys(), baseline={})):
+                with self.subTest(files=list(left), options=options):
+                    review = self.compare(left, broken, **options)
+                    self.assertTrue(review.rows)
+                    self.assertFalse(available(review))
+                    for row in review.rows:
+                        self.assertIn("В источнике нет содержимого формы", row["reason"])
+                    self.assertEqual(review.apply([]), 0)
+                    self.assertEqual(self.files(), left)
+        self.assert_transfer(full, full | {module: b"// edit"}, database=True, only={module}, baseline={})
+        self.assert_transfer(full, catalog())
+        before, after, _, new = switch("CommonForm", "DefaultReportForm")
+        del after[new[:-4] + "/Ext/Form.xml"]
+        review = self.compare(before, after)
+        self.assertFalse(available(review))
+
+    def test_form_formats(self):
+        base = "Catalogs/Items/Forms/Main"
+        ordinary = catalog("<Form>Main</Form>") | {
+            base + ".xml": obj("Form", "Main", 12, props="<FormType>Ordinary</FormType>"),
+            base + "/Ext/Form.bin": b"\x00\xff"}
+        for left, right in ((catalog(), ordinary), (ordinary, form()), (form(), ordinary)):
+            self.assert_transfer(left, right)
+        # The index can include the descriptor alone. Keep the unchanged binary body.
+        edited = ordinary | {base + ".xml": obj("Form", "Main", 12, props="<Comment>new</Comment>")}
+        self.assert_transfer(ordinary, edited, database=True, only={base + ".xml"}, baseline={})
+        purpose = "<ConfigurationExtensionPurpose>Patch</ConfigurationExtensionPurpose>"
+        ext = catalog() | {CONFIG: obj("Configuration", "Sample", 1, "<Catalog>Items</Catalog>", purpose)}
+        minimal = catalog("<Form>Main</Form>") | {
+            CONFIG: ext[CONFIG],
+            base + ".xml": obj("Form", "Main", 12, props="<ObjectBelonging>Adopted</ObjectBelonging>"
+                                                         "<FormType>Managed</FormType>"),
+            base + "/Ext/Form.xml": b'<Form><AutoCommandBar id="-1"/><Attributes/><BaseForm/></Form>'}
+        self.assert_transfer(ext, minimal, kind="extension")
 
     def test_rule_origin(self):
         for mode, label in ((0, "Обе стороны"), (1, "База"), (2, "Проект")):
@@ -486,6 +531,8 @@ def switch(kind, prop):
             key = f"{kind}s/{name}.xml"
             files = {CONFIG: obj("Configuration", "Sample", 1, f"<{kind}>{name}</{kind}>",
                                  f"<{prop}>{kind}.{name}</{prop}>")}
+            if kind == "CommonForm":
+                files[f"CommonForms/{name}/Ext/Form.xml"] = b"<Form/>"
         return files | {key: obj(kind, name, n)}, key
 
     left, first = side("Main", 12)
@@ -575,6 +622,9 @@ def damage(files):
         obj = ET.fromstring(raw)[0]
         ids.update(node.get("uuid") for node in obj.iter() if node.get("uuid"))
         base = rel[:-4]
+        if obj.tag in ("Form", "CommonForm") and obj.findtext("Properties/FormType", "Managed") == "Managed":
+            if base + "/Ext/Form.bin" not in files:
+                expected.add(base + "/Ext/Form.xml")
         for item in obj.findall("ChildObjects/*"):
             if item.tag in ("Catalog", "Future", "Language", "CommonForm"):
                 expected.add(f"{item.tag}s/{item.text}.xml")

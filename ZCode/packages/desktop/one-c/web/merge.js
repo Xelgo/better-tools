@@ -567,8 +567,8 @@ window.createMerge = ({ post, modal, field, select, note, val, progress, refresh
           }
         ) +
         (renamed.length
-          ? "\n" + tr("Проверьте ссылки на прежние имена. Изменения типов реквизитов и кода отметьте отдельно.") +
-            "\n" + limitedList(renamed)
+          ? "\n" + tr('До переноса выберите объект в навигаторе и вызовите "Найти использования" (Shift+F12). Изменения типов реквизитов и кода отметьте отдельно.') +
+            "\n" + tr("Прежние описания") + "\n" + limitedList(renamed)
           : "") +
         (whole.length
           ? "\n" + tr("IDE заменит эти строки целиком.") + "\n" + limitedList(whole)

@@ -265,6 +265,7 @@
   "В индексе есть файлы вне проекта": "Index contains files outside the project",
   "В источнике нет записи об объекте \"{name}\".": "The source has no entry for the object \"{name}\".",
   "В источнике нет описания объекта · {name}": "The object descriptor is missing from the source · {name}",
+  "В источнике нет содержимого формы · {name}": "The form body is missing from the source · {name}",
   "В каталоге объекта есть ссылка: {rel}": "Object directory contains a link: {rel}",
   "В каталоге объекта находится другой проект рабочей области": "Object directory contains another workspace project",
   "В каталоге объекта находится другой репозиторий или проект: {name}": "Object directory contains another repository or project: {name}",

@@ -459,8 +459,10 @@ def structure_parts(path, obj, positions, extension):
 class Structure:
     """Index file moves before reading differences. An unchanged owner has no row of its own."""
 
-    def __init__(self, dump, local, incoming, only, extension):
+    def __init__(self, dump, source, local, incoming, only, extension):
         self.dump, self.incoming, self.only = dump, incoming, only
+        self.source = source
+        self.form_issues = {}
         self.extension = extension
         self.groups = defaultdict(set)
         self.blocked = {}
@@ -478,8 +480,25 @@ class Structure:
     def present(self, target):
         # A delta inherits paths outside its scope from the project.
         if self.only is not None and target not in self.only:
+            # Dump.path only opens text forms. The binary body participates in the inventory too.
+            if target.endswith("/Ext/Form.bin"):
+                return valid_form(target[:-3] + "xml") and checked(self.dump.root / target).is_file()
             return self.dump.has(target)
         return target in self.incoming
+
+    def form_issue(self, target):
+        if not target.endswith(".xml") or not (target.startswith("CommonForms/") or "/Forms/" in target):
+            return ""
+        if target not in self.form_issues:
+            issue = ""
+            body = target[:-4] + "/Ext/Form"
+            if self.present(target) and not self.present(body + ".xml") and not self.present(body + ".bin"):
+                root = self.source if target in self.incoming else self.dump.root
+                obj = xml(read(root, target))[0]
+                if obj.findtext("Properties/FormType", "Managed") == "Managed":
+                    issue = tr("В источнике нет содержимого формы · {name}", {"name": body + ".xml"})
+            self.form_issues[target] = issue
+        return self.form_issues[target]
 
     def inspect(self, rel, left, right, positions):
         def row(pos):
@@ -517,6 +536,8 @@ class Structure:
                 self.blocked[target] = missing_target(target)
             elif target in new and target.endswith(".xml") and not self.present(target):
                 self.blocked[target] = missing_descriptor(target)
+            elif target in new and (issue := self.form_issue(target)):
+                self.blocked[target] = issue
 
         for prop in before.keys() | after.keys():
             previous, current = before.get(prop), after.get(prop)
@@ -751,7 +772,7 @@ class Comparison:
         if len({os.path.normcase(n) for n in names}) != len(names):
             raise ValueError(tr("Различается регистр имён файлов. Согласуйте имена перед объединением."))
         owners = added_object_files(names, local, incoming)
-        structure = Structure(dump, local, incoming, only, ext)
+        structure = Structure(dump, other, local, incoming, only, ext)
         groups, moved = structure.groups, structure.moved
         renamed = defaultdict(dict)
         for rel, left, right in different_files(root, other, sorted(names), local, incoming, progress):
@@ -839,8 +860,10 @@ class Comparison:
                     return "—" if raw is None else tr("{size} Б", {"size": f"{len(raw):,}".replace(",", " ")})
 
                 items = [([], None, value(left), value(right), False)]
+            owner = descriptor_path(rel)
+            if not reason:
+                reason = structure.form_issue(owner)
             if not reason and kind == "add" and "/Ext/" in rel and "/Commands/" not in rel:
-                owner = descriptor_path(rel)
                 if not structure.present(owner):
                     reason = missing_descriptor(owner)
             if descriptor and kind == "remove" and not reason:
@@ -871,7 +894,6 @@ class Comparison:
                 full = [project["label"], *trail] if rel == CONFIG and isinstance(pos, tuple) and pos[1] else path + trail
                 index = len(self.changes)
                 # Every descendant moves with a new or removed owner, including nested forms.
-                owner = descriptor_path(rel)
                 if owner in moved:
                     groups[owner].add(index)
                 if len(parts) > 2 and parts[0] != "Ext":
