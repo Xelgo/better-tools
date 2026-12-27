@@ -510,7 +510,7 @@ function registerDynamicList(tool, fqn, formFile) {
     table: z.string().describe("Полное имя основной таблицы, например Catalog.Товары. Пустая строка для запроса без таблицы."),
     manual: z.boolean(), read: z.boolean(), query: z.string(),
     keyType: z.enum(["Auto", "RowNumber", "FieldValue", "RowKey"]), keys: z.array(field),
-    autoFill: z.boolean(), autoSave: z.boolean(), getInvisible: z.boolean(),
+    autoFill: z.boolean().describe("Оставьте включённым для привязки колонок и полей ключа"), autoSave: z.boolean(), getInvisible: z.boolean(),
   }).partial();
   tool("form_dynamic_list",
     "Прочитать динамический список по имени реквизита name. Для записи передайте revision и изменения settings или sections. " +
@@ -543,6 +543,7 @@ function registerDynamicList(tool, fqn, formFile) {
       if (settings) {
         const next = { ...(source?.settings ?? { manual: false, read: true, query: "", table: "", keyType: "", keys: [] }),
           ...settings };
+        if (settings.manual === false && settings.autoFill === undefined) next.autoFill = true;
         if (next.keyType === "Auto") next.keyType = "";
         if (!next.manual && settings.query) throw Error("Для текста запроса укажите manual=true");
         if (next.table && !settings.keyType && !settings.keys) Object.assign(next, { keyType: "", keys: [] });

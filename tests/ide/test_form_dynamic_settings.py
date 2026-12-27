@@ -119,7 +119,7 @@ class ListEditor(McpArea):
         rule = dict(group="OrGroup", items=[condition, dict(condition, comparison="Filled", type="", value="")])
         params = dict(name="Порог", type="xs:decimal", value="1")
         settings = dict(manual=True, query="ВЫБРАТЬ &Порог КАК Ключ", keyType="FieldValue", keys=["Ключ"],
-                        autoFill=False, getInvisible=False)
+                        autoFill=True, getInvisible=False)
         sections = dict(fields=[dict(path="Ключ", field="Ключ")],
                         calculated=[dict(name="Итог", expression="Ключ + 1")],
                         parameters=[params], dataParameters=[dict(params, value="2")],
@@ -133,6 +133,10 @@ class ListEditor(McpArea):
         self.assertFalse(info["settings"]["read"])
         self.assertEqual(info["settings"]["keys"], ["Ключ"])
         raw = self.file.read_bytes()
+        failed = self.ask(TOOL, self.root.name, formPath=self.form, name=self.list_name,
+                          revision=state["revision"], settings=dict(autoFill=False))
+        self.assertIn("error", failed)
+        self.assertEqual(raw, self.file.read_bytes())
         for patch in (dict(parameters=[dict(params, value="строка")]), dict(filter=[dict(rule, items=[])]),
                       dict(dataParameters=[dict(params, type="xs:dateTime", value="2026-02-29T00:00:00")]),
                       dict(always=["Чужая.Ключ"]), dict(fields=[*sections["fields"], *sections["fields"]])):
@@ -140,6 +144,25 @@ class ListEditor(McpArea):
                               revision=state["revision"], sections=patch)
             self.assertTrue("error" in failed or "refused" in failed)
             self.assertEqual(raw, self.file.read_bytes())
+
+    def test_explicit_query_fields_are_not_column_paths(self):
+        self.attach("configuration", self.root)
+        state = self.request(SNAPSHOT)
+        settings = dict(manual=True, query="ВЫБРАТЬ 1 КАК Код", keyType="RowNumber", autoFill=False)
+        fields = [dict(path="Код", field="Код")]
+        state = self.request(TOOL, name=self.list_name, create=True, revision=state["revision"],
+                             settings=settings, sections=dict(fields=fields))
+        info = self.request(TOOL, name=self.list_name)
+        self.assertEqual(info["sections"]["fields"], fields)
+        self.assertNotIn(self.list_name + ".Код", self.request(SNAPSHOT)["dataPaths"])
+        state = self.request(TOOL, name=self.list_name, revision=state["revision"], settings=dict(autoFill=True))
+        self.assertIn(self.list_name + ".Код", self.request(SNAPSHOT)["dataPaths"])
+        state = self.request("add_form_element", revision=state["revision"], name=name(), dataPath=self.list_name)
+        original = self.file.read_bytes()
+        invalid = self.ask(TOOL, self.root.name, formPath=self.form, name=self.list_name,
+                           revision=state["revision"], settings=dict(autoFill=False))
+        self.assertIn("error", invalid)
+        self.assertEqual(original, self.file.read_bytes())
 
     def test_user_settings_group(self):
         self.fixture("<ListSettings/>")

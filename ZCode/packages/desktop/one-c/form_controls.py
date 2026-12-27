@@ -334,7 +334,6 @@ def template(root, spec, available, source_names=()):
                          f"<EnableStartDrag>true</EnableStartDrag><DataPath>{escape(key)}</DataPath>")
             if field["mainTable"]:
                 parts.append(f"<RowPictureDataPath>{escape(key)}.DefaultPicture</RowPictureDataPath>")
-            parts.append(list_table_defaults())
         elif key:
             parts.append(f"<DataPath>{escape(key)}</DataPath>")
         if field.get("defaultItem"):
@@ -359,6 +358,8 @@ def template(root, spec, available, source_names=()):
             parts.append("<Representation>None</Representation><ShowTitle>false</ShowTitle>")
         if field.get("enum") and kind == "InputField":
             parts.append("<DropListButton>true</DropListButton><QuickChoice>true</QuickChoice>")
+        if field.get("dynamicList") and not main_list and not field.get("choice"):
+            parts.append(list_table_defaults())
         parts.append(auxiliary(kind, candidate, main_list))
         if kind == "Table":
             for mode, (child, suffix) in ADDITIONS.items():

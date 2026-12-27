@@ -416,6 +416,7 @@
   "Включать расширения конфигурации": "Include configuration extensions",
   "Включать справку в содержание": "Include help in contents",
   "Включение изменений выполняется отдельно от настройки правил поставки": "Enabling changes is separate from setting distribution rules",
+  "Включите автозаполнение доступных полей для колонок списка и полей ключа": "Enable automatic field filling to bind list columns or key fields",
   "Включить": "Enable",
   "Включить все точки останова": "Enable all breakpoints",
   "Включить изменения можно только для закрытой поставки формата 6": "Changes can be enabled only for a locked format 6 distribution",

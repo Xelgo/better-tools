@@ -298,7 +298,7 @@ window.formList = (() => {
           query: manual.checked ? query.value : s.manual ? "" : s.query, table: table.value,
           keyType: customKey ? key.value : "",
           keys: customKey && key.value !== "RowNumber" ? keys.value.split(/[,\s]+/).filter(Boolean) : [],
-          autoFill: $("listAutoFill").checked, autoSave: $("listAutoSave").checked,
+          autoFill: !manual.checked || $("listAutoFill").checked, autoSave: $("listAutoSave").checked,
           getInvisible: $("listGetInvisible").checked,
         };
         const sections = changes();

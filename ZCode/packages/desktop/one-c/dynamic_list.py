@@ -87,7 +87,15 @@ def update(raw, root, node, spec, dump):
         raise ValueError(tr("Выберите реквизит типа ДинамическийСписок"))
     if spec is None and box is not None:
         return raw
-    parts = values(spec, settings(attr), dump)
+    old = settings(attr)
+    parts = values(spec, old, dump)
+    if not spec.get("autoFill", old["autoFill"]):
+        prefix = attr.get("name", "").casefold() + "."
+        paths = (e.text or "" for e in root.findall("ChildItems//DataPath"))
+        if spec["keys"] or old["autoFill"] and (attr.findall("UseAlways/Field") or
+                                                any(p.casefold().startswith(prefix) for p in paths)):
+            raise ValueError(tr("Включите автозаполнение доступных полей для колонок списка и полей ключа"))
+
     if box is None:
         body = "".join(f"<{tag}>{escape(v)}</{tag}>" for tag in ORDER for v in parts.get(tag, ()))
         content = ('<Settings xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:type="DynamicList">'
@@ -278,23 +286,12 @@ def selection(attr, obj, dump, implicit):
     return result, complete and bool(result)
 
 
-def explicit_fields(attr, selected):
-    result = {}
-    for field in attr.findall("Settings/Field"):
-        key, source_name = field.findtext("dataPath", ""), field.findtext("field", "")
-        if not NAME.fullmatch(key):
-            continue
-        info = next((data for name, data in selected.items() if source_name in (name, data[0])), None)
-        result[key] = (key, localized(field, "title") or (info[1] if info else key), info[2] if info else "")
-    return result
-
-
 def columns(attr, obj, dump):
     implicit = {"defaultpicture", "settingscomposer", "filter", "order"}
     result, complete = selection(attr, obj, dump, implicit)
     if attr.findtext("Settings/AutoFillAvailableFields") == "false":
-        result = explicit_fields(attr, result)
-        complete = bool(result)
+        # 8.5.1 保留显式的 Field 设置，但关闭自动填充后不会生成相应的列路径。
+        result, complete = {}, True
     for field in attr.findall("Settings/CalculatedField"):
         name = field.findtext("dataPath", "")
         if NAME.fullmatch(name):
