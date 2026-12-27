@@ -143,6 +143,7 @@ window.formPropertyGroups = (() => {
     return result;
   }
   async function details(t, p) {
+    if (p.key === "ConditionalAppearance") return formAppearance.open(t);
     const raw = await api("text", t.path);
     if (active !== t) return;
     const root = new DOMParser().parseFromString(raw, "application/xml").documentElement;
