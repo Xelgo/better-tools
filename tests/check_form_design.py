@@ -33,7 +33,7 @@ def model(root):
         reject(dict(attribute=invalid))
     first = dict(attribute=dict(name=attr, type="decimal", digits=10, fraction=3))
     reject(first, first)
-    reject(first, dict(element=dict(kind="CheckBoxField", dataPath=attr)))
+    reject(first, dict(element=dict(kind="CalendarField", dataPath=attr)))
     reject(dict(element=dict(kind="UsualGroup", name=attr, dataPath=data["main"])))
     reject(dict(element=dict(kind="UsualGroup", name=attr)), dict(element=dict(kind="UsualGroup", name=attr.lower())))
     reject(dict(first, previewRevision="stale"))

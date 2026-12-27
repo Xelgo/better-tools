@@ -294,7 +294,7 @@ def read_layout(workspace):
         return None
 
 
-def document(dump, rel, raw, *, renames=(), copied=None):
+def document(dump, rel, raw, *, renames=(), copied=None, form_paths=None):
     data=dump.support
     mode,uid=dump.permission(rel,raw,data)
     doc = dict(revision=revision(raw),support=mode,supportId=uid)
@@ -327,7 +327,7 @@ def document(dump, rel, raw, *, renames=(), copied=None):
             doc['stamp'] = metadata_stamp(dump, rel)
             doc['canRemoveFormItems'] = True
             doc['canCopyFormGroup'] = True
-            doc['formPaths'] = form_elements.paths(dump, rel, raw)
+            doc['formPaths'] = form_elements.paths(dump, rel, raw) if form_paths is None else form_paths
             doc['formElementKinds'] = form_controls.KINDS
             if not dump.external and re.fullmatch(r"Documents/[^/]+/Forms/[^/]+/Ext/Form\.xml", rel):
                 doc['documentPurpose'] = managed_forms.document_purpose(raw, rel.split("/")[1])
@@ -339,6 +339,8 @@ def document(dump, rel, raw, *, renames=(), copied=None):
                 doc["pictureStamps"] = form_resources.picture_stamps(dump.root, rel, raw)
             extension_fields.annotate(dump, source, raw, doc)
             form_elements.main_paths(dump, source, doc)
+            form_controls.describe(doc)
+            form_elements.describe_control_settings(dump, raw, doc)
             doc['bindingInfo'] = form_commands.describe(dump, rel, raw, revision, source)
         elif 'CHOICE' in managed_forms.purposes_for(doc['nodes'][0]['kind']):
             owner = creation.xml(raw)[0]
@@ -668,14 +670,13 @@ def save(dump, body, preview=False):
             if adoption:
                 # A missing dependency must be named before the user gets the draft.
                 adoption.publish(preview=True)
-            result = document(dump, rel, projected, renames=renames, copied=copied)
+            result = document(dump, rel, projected, renames=renames, copied=copied, form_paths=available)
             element = body["structure"]["formSteps"][-1].get("element", {})
             if "clearedHandlers" in element:
                 result["clearedHandlers"] = element["clearedHandlers"]
             if renames and isinstance(module, dict):
                 result["renameReview"] = module
-            result.update(revision=revision(raw), previewRevision=result["revision"],
-                          formPaths=available, addedElement=added_name)
+            result.update(revision=revision(raw), previewRevision=result["revision"], addedElement=added_name)
             return result
     elif 'formFields' in body:
         parts = Path(rel).parts

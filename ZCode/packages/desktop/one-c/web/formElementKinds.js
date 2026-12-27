@@ -16,10 +16,11 @@ window.chooseFormElementKind = (() => {
     Popup: [tr("Группа - Подменю"), tr("Открывает вложенный список команд.")],
   };
 
-  return (allowed, create, byPath, selected, tables, commands) => {
+  return (allowed, create, byPath, selected, tables, commands, fieldKinds) => {
     projects.modal(
       tr("Тип элемента"),
       `<select id="formElementKinds" aria-label="${esc(tr("Тип элемента"))}" size="10" required></select>` +
+      `<label id="formFieldOptions" class="wsField" hidden><span>${esc(tr("Вид элемента"))}</span><select id="formFieldKind"></select></label>` +
       '<div id="formAdditionOptions" hidden>' +
         `<label class="wsField"><span>${esc(tr("Вид дополнения"))}</span><select id="formAdditionType">` +
           `<option value="SearchStringRepresentation">${esc(tr("Строка поиска"))}</option>` +
@@ -36,12 +37,14 @@ window.chooseFormElementKind = (() => {
       '</div><p id="formKindInfo" role="status" hidden></p>',
       tr("ОК"), () => {
         const kind = list.value;
+        if (kind === "InputField" && fieldKinds) return create({kind: $("formFieldKind").value});
         if (kind === "Button") return create({kind, command: $("formButtonCommand").value.trim()});
         if (kind !== "FormItemAddition") return create({kind});
         return create({kind, source: $("formAdditionSource").value, additionType: $("formAdditionType").value});
       },
     );
     const list = $("formElementKinds");
+    for (const [key, label] of Object.entries(fieldKinds || {})) $("formFieldKind").add(new Option(label, key));
     for (const name of tables) $("formAdditionSource").add(new Option(name, name));
     $("formButtonCommands").append(...commands.map(name => new Option(name, name)));
     const taken = new Set(commands.map(name => name.toLowerCase()));
@@ -56,6 +59,7 @@ window.chooseFormElementKind = (() => {
     list.value = allowed.includes(selected) ? selected : allowed[0];
     list.onchange = () => {
       $("wsError").textContent = "";
+      $("formFieldOptions").hidden = list.value !== "InputField" || !fieldKinds;
       $("formAdditionOptions").hidden = list.value !== "FormItemAddition";
       $("formButtonOptions").hidden = list.value !== "Button";
       info.textContent = types[list.value][1];
@@ -78,3 +82,97 @@ window.chooseFormElementKind = (() => {
     list.focus();
   };
 })();
+
+window.formChoiceListButton = (t, node, prop, label) => {
+  const open = document.createElement("button");
+  open.id = label.htmlFor = "prop-" + prop.id;
+  open.type = "button";
+  open.textContent = prop.value || tr("Открыть");
+  open.insertAdjacentHTML("beforeend", icon("ellipsis"));
+  open.disabled = !t.support || !node.support || prop.disabled;
+  open.onclick = () => {
+    const original = t.doc;
+    const labels = {
+      "xs:string": tr("Строка"), "xs:decimal": tr("Число"), "xs:boolean": tr("Булево"), "xs:dateTime": tr("Дата"),
+    };
+    const headers = [tr("Тип значения"), tr("Значение"), tr("Представление")];
+    projects.modal(prop.label,
+      '<div class="formChoiceHead">' + headers.map(title => "<span>" + esc(title) + "</span>").join("") + '</div>' +
+      '<div id="formChoiceRows"></div><button id="addChoiceItem" type="button">' + icon("plus") + esc(tr("Добавить")) + '</button>',
+      tr("ОК"), () => {
+        if (active !== t || t.doc !== original || t.ref !== node.id || t.saving)
+          throw Error(tr("Форма изменилась. Повторите действие."));
+        const items = [...rows.children].map(row => {
+          const [type, value, title] = row.children;
+          const read = field => field.value === field.defaultValue ? field.originalText : field.value;
+          return { type: type.value, value: read(value), title: read(title) };
+        });
+        if (JSON.stringify(items) !== JSON.stringify(prop.choiceItems))
+          return formElementsDraft.changeChoices(t, {name: node.name, items});
+      });
+    const rows = $("formChoiceRows");
+    function updateActions() {
+      for (const row of rows.children) {
+        row.children[3].disabled = !row.previousElementSibling;
+        row.children[4].disabled = !row.nextElementSibling;
+      }
+    }
+    function add(entry) {
+      const row = document.createElement("div");
+      row.className = "formChoiceRow";
+      const type = document.createElement("select");
+      for (const key of prop.valueTypes) type.add(new Option(labels[key], key));
+      type.value = entry?.type || prop.valueTypes[0];
+      type.setAttribute("aria-label", headers[0]);
+      function text(value, index) {
+        const box = document.createElement(/[\r\n]/.test(value) ? "textarea" : "input");
+        box.originalText = value;
+        box.value = value;
+        box.defaultValue = box.value;
+        box.setAttribute("aria-label", headers[index]);
+        return box;
+      }
+      const title = text(entry?.title || "", 2);
+      row.append(type, title);
+      function showValue(initial) {
+        const boolean = type.value === "xs:boolean";
+        const value = boolean ? document.createElement("select") : text(initial, 1);
+        if (boolean) {
+          value.add(new Option(tr("Да"), "true"));
+          value.add(new Option(tr("Нет"), "false"));
+          value.value = initial === "false" ? "false" : "true";
+          value.setAttribute("aria-label", headers[1]);
+        } else if (type.value === "xs:dateTime") value.placeholder = "2026-12-31T23:59:59";
+        else if (type.value === "xs:decimal") value.placeholder = "0.00";
+        title.before(value);
+      }
+      showValue(entry?.value || "");
+      type.onchange = () => {
+        const previous = row.children[1];
+        previous.remove();
+        showValue(previous.value);
+      };
+      function action(caption, glyph, run) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.setAttribute("aria-label", caption);
+        button.title = caption;
+        button.innerHTML = icon(glyph);
+        button.onclick = () => { run(); updateActions(); };
+        row.append(button);
+      }
+      action(tr("Переместить вверх"), "arrow-up", () => row.previousElementSibling.before(row));
+      action(tr("Переместить вниз"), "arrow-down", () => row.nextElementSibling.after(row));
+      action(tr("Удалить"), "trash-2", () => row.remove());
+      rows.append(row);
+    }
+    for (const entry of prop.choiceItems) add(entry);
+    updateActions();
+    $("addChoiceItem").onclick = () => {
+      add();
+      updateActions();
+      rows.lastElementChild.children[1].focus();
+    };
+  };
+  return open;
+};

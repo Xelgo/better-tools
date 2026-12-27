@@ -180,75 +180,6 @@ function applyValue(t, p, value) {
   if (p.value === value) delete t.changes[p.id];
   else t.changes[p.id] = value;
 }
-function paintForm(t, focus = false) {
-  if (!t.doc.layout) return;
-  const layout = structuredClone(t.doc.layout);
-  const look = previewLook(layout);
-  const commands = new Map(t.doc.nodes.filter(n => n.kind === "Command").map(n => [n.name, n]));
-  function patch(x) {
-    const node = t.byId.get(x.ref);
-    if (node) {
-      const title = node.props.find((p) => p.key === "Title");
-      if (title && (title.value || title.id in t.changes)) x.title = valueOfProp(t, title);
-      const command = x.CommandName?.startsWith("Form.Command.") && commands.get(x.cmd);
-      if (command) {
-        const commandTitle = command.props.find(p=>p.key==="Title");
-        if (commandTitle && !(title && valueOfProp(t, title))) x.title = valueOfProp(t,commandTitle);
-        x.commandRepresentation = formProp(t, command, "Representation") || x.commandRepresentation;
-      }
-      const own = node.props.find(p => p.kind === "picture");
-      const inherited = command && command.props.find(p => p.kind === "picture");
-      if (own) {
-        const commandPicture = inherited ? t.changes[inherited.id] ?? x.commandPicture : x.commandPicture;
-        x.picture = (t.changes[own.id] ?? x.ownPicture) || commandPicture;
-      }
-      for (const p of node.props) {
-        // В 8.5 группа без Representation выше группы с явным WeakSeparation.
-        const implicitGroup = look !== "taxi" && x.kind === "UsualGroup" && p.key === "Representation";
-        if ((layout.previewAttributes || implicitGroup) && p.implicit && !(p.id in t.changes)) continue;
-        if (!["bool", "number", "choice"].includes(p.kind) &&
-            !["InputHint","NonselectedPictureText","EditFormat","Format","ToolTip","FooterText"].includes(p.key)) continue;
-        x[p.key] = valueOfProp(t, p);
-      }
-    }
-    const bar = t.byId.get(x.barRef);
-    if (bar) x.autofill = formProp(t, bar, "Autofill") !== "false";
-    if (x.kind === "Table") for (const key of ["SearchStringAddition", "SearchControlAddition", "ViewStatusAddition"]) {
-      const addition = t.byId.get(x[key]?.ref);
-      if (addition) x[key].Visible = formProp(t, addition, "Visible") || x[key].Visible;
-    }
-    for (const k of ["children", "bar"]) {
-      x[k] = ordered(t, x[k], "ref").filter(n => !t.removed.includes(n.ref));
-      x[k].forEach(patch);
-    }
-  }
-  patch(layout);
-  for (const column of t.doc.nodes) {
-    if (column.kind !== "Column") continue;
-    const parent = t.byId.get(column.parent);
-    const title = column.props.find(p=>p.key==="Title");
-    if (parent?.kind==="Attribute" && title && title.id in t.changes)
-      layout.columnTitles[parent.name+"."+column.name] = valueOfProp(t,title);
-  }
-  const pane = window.renderForm(layout, t.n, t.pages, window.formPreviewAttributes(t), look);
-  $("preview").replaceChildren(pane);
-  // Marked before the sizes are read, otherwise the styles are calculated once more.
-  for (const el of chosenControls(pane, new Set([t.ref, ...t.multi || []]))) el.classList.add("controlSelected");
-  pane.fitPages();
-  highlightControl(t, focus);
-}
-const chosenControls = (pane, ids) =>
-  ids ? [...pane.querySelectorAll("[data-control]")].filter((el) => ids.has(el.dataset.control)) : [];
-function highlightControl(t, focus) {
-  const pane = $("preview").firstElementChild;
-  if (!pane) return;
-  const marked = new Set(chosenControls(pane, t.multi));
-  const el = pane.revealControl?.(t.ref, focus) || pane.querySelector('[data-control="' + t.ref + '"]');
-  marked.add(el);
-  pane.querySelectorAll(".controlSelected").forEach((old) => marked.has(old) || old.classList.remove("controlSelected"));
-  for (const item of marked) item?.classList.add("controlSelected");
-  if (el && focus) el.scrollIntoView({ block: "nearest", inline: "nearest" });
-}
 function selectItem(t, ref, focus = true, inspect = true, event, member = null, fieldSelection = null) {
   if (active !== t || !t.byId.has(ref)) return;
   if (t.mode === "form") ref = formSelection.pick(t,ref,event);
@@ -534,8 +465,10 @@ function paintPalette(t) {
   $("foldMethods").hidden = true;
   $("foldMethods").onclick = null;
   const node = t.formMember || t.byId.get(t.ref);
-  subject.textContent =
-    (t.mode === "form" && node.kind === "Column" ? tr("Колонка") : node.kind === "UsualGroup" ? tr("Группа", {}, "form") : tr(kindNames[node.kind]) || node.kind) + " · " + (node.parent ? node.name : t.n.label);
+  const description = t.mode === "form" && formPropertyGroups.description(node);
+  const family = description || (t.mode === "form" && node.kind === "Column" ? tr("Колонка") :
+    node.kind === "UsualGroup" ? tr("Группа", {}, "form") : tr(kindNames[node.kind]) || node.kind);
+  subject.textContent = family + " · " + (node.parent ? node.name : t.n.label);
   subject.title = subject.textContent;
   area.onclick = null;
   const scroll = area.dataset.at === t.path + "#" + node.id ? area.scrollTop : 0;
@@ -549,6 +482,10 @@ function paintPalette(t) {
       : tr("Основная конфигурация · Только чтение");
   const groups = new Map();
   const props = t.multi ? formSelection.props(t,subject,help) : t.mode==="form" ? formPropertyGroups.properties(t,node) : node.props.slice();
+  const hiddenBackColor = t.mode === "form" && [...(t.multi || [node.id])].some(id => {
+    const control = t.byId.get(id);
+    return control?.kind === "RadioButtonField" && formProp(t, control, "RadioButtonType") !== "Tumbler";
+  });
   if (!compare?.only && !t.multi && !t.formMember && node.extensionOrigin !== "source" && t.mode === "form" && t.doc.bindingInfo && ["Button", "Command"].includes(node.kind)) {
     const action = document.createElement("button");
     action.textContent = tr("Привязать команду…");
@@ -557,6 +494,7 @@ function paintPalette(t) {
   }
   if (t.mode === "object" && !node.parent) addModuleProperties(t, props);
   for (const p of arranged(props)) {
+    if (hiddenBackColor && p.key === "BackColor") continue;
     if (compare?.only && !compare.changed(p)) continue;
     const value = valueOfProp(t, p);
     if (!match(p.label + " " + p.key + " " + value + " " + (p.choices?.[value] || p.display || ""))) continue;
@@ -617,12 +555,21 @@ function propertyRow(t, node, p, central) {
             ? tr(" · Да / нет")
             : p.kind === "number"
               ? tr(" · Целое число")
-              : ["choice", "picture"].includes(p.kind) ? tr(" · Выбор из списка") : tr(" · Текст"));
+          : ["choice", "picture", "dataPath", "userVisible", "choiceList", "commandSet"].includes(p.kind) ? tr(" · Выбор из списка") : tr(" · Текст"));
   };
   row.onfocusin = describe;
   row.onpointerenter = describe;
   const qualifier = p.group === tr.mark("Тип данных");
-  if (p.kind === "schedule") {
+  const editor = t.mode === "form" ? formPropertyEditor(p) : p.kind;
+  if (editor === "commandSet") {
+    row.append(formPropertyGroups.commandSet(t, node, p, label));
+  } else if (editor === "userVisible") {
+    row.append(formPropertyGroups.visibility(t, node, p, label));
+  } else if (["elementKind", "dataPath"].includes(editor)) {
+    row.append(formPropertyGroups.controlSelect(t, node, p, label, bindingAction(t, p)));
+  } else if (editor === "choiceList") {
+    row.append(formChoiceListButton(t, node, p, label));
+  } else if (p.kind === "schedule") {
     scheduledJobs.scheduleField(t, row, label, central);
   } else if (subscription && p.key === "Source" && p.kind === "multiline") {
     row.append(subscriptions.sourceField(t, node, p, label, central));
@@ -673,14 +620,7 @@ function propertyRow(t, node, p, central) {
       p.display || (value === "true" ? tr("Да") : value === "false" ? tr("Нет") : value || "—");
     out.title = value;
     if (p.key.endsWith("Color") || (p.key === "Value" && ["StyleItem", "PaletteColor"].includes(node.kind))) {
-      const color = window.oneCColors.resolve(value, t.doc.layout?.styleColors);
-      if (color) {
-        const swatch = document.createElement("i");
-        swatch.className = "colorSwatch";
-        swatch.style.backgroundColor = color.hex;
-        swatch.title = color.label ? color.label + " · " + color.hex : color.hex;
-        out.prepend(swatch);
-      }
+      window.oneCColors.swatch(out, value, t.doc.layout?.styleColors);
     }
     if (link) {
       out.onclick = link;
@@ -719,6 +659,11 @@ function propertyRow(t, node, p, central) {
       if (p.xdtoType && t.doc.webService) serviceTypeList(t, row, field);
     }
     if (p.ids) formSelection.initField(t,p,field,row);
+    function refreshDependentProperties() {
+      if (p.key !== "RadioButtonType") return;
+      paintPalette(t);
+      $(field.id)?.focus({ preventScroll: true });
+    }
     let session = {};
     const reset = hasDefault && !field.disabled
       ? window.formResetButton(row, label, defaultText, !p.mixed && value === p.default, () => {
@@ -742,7 +687,9 @@ function propertyRow(t, node, p, central) {
       if (p.xdtoType) field.title = after;
       if (p.ids) {
         if (reset) reset.hidden = after === p.default;
-        return formSelection.apply(t,p,field,row,session,after);
+        formSelection.apply(t,p,field,row,session,after);
+        refreshDependentProperties();
+        return;
       }
       const last = t.history.at(-1);
       if (!bool && !["choice", "picture"].includes(p.kind) && last?.session === session && !t.redo.length) {
@@ -751,6 +698,7 @@ function propertyRow(t, node, p, central) {
       } else t.history.push({ ref: node.id, page: t.objectPage, session, id: p.id, before, after });
       t.redo = [];
       applyValue(t, p, after);
+      refreshDependentProperties();
       if (reset) reset.hidden = after === p.default;
       mark(t);
       row.classList.toggle("modified", p.id in t.changes);
@@ -778,8 +726,17 @@ function propertyRow(t, node, p, central) {
       else t.frame = requestAnimationFrame(redraw);
     };
     if (p.kind === "picture") {
-      row.append(pictureEditor.reference(t, p, field));
-    } else if (p.key === "Format" || p.key === "EditFormat") {
+      // 分组只生成展示投影，图片编辑器通过原始属性对象识别过期文档。
+      row.append(pictureEditor.reference(t, p.ids ? p : t.props.get(p.id), field));
+    } else if (["color", "shortcut", "font"].includes(editor)) {
+      const custom = editor === "color" ? oneCColors.editor : formPropertyGroups[editor];
+      row.append(custom(t, field, label, p.label, value => {
+        session = {};
+        field.value = value;
+        field.dispatchEvent(new Event("input"));
+        session = {};
+      }));
+    } else if (editor === "format" || (t.mode !== "form" && ["Format", "EditFormat"].includes(p.key))) {
       const box = document.createElement("div");
       box.className = "formatProperty";
       const button = document.createElement("button");

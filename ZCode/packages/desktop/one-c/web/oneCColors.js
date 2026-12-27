@@ -224,5 +224,88 @@ window.oneCColors = (() => {
     const variable = modern && previewColors.get(color);
     return variable ? "var(--" + variable + ")" : color?.hex || "";
   }
-  return { resolve, css };
+  function swatch(parent, value, custom) {
+    const color = resolve(value, custom);
+    if (!color) return;
+    const sample = document.createElement("i");
+    sample.className = "colorSwatch";
+    sample.style.backgroundColor = color.hex;
+    sample.title = color.label ? color.label + " · " + color.hex : color.hex;
+    parent.prepend(sample);
+  }
+
+  function editor(t, field, label, title, apply) {
+    const button = document.createElement("button");
+    button.className = "formColorChoice";
+    button.id = label.htmlFor = "color-" + field.id;
+    button.disabled = field.disabled;
+    const custom = t.doc.layout?.styleColors;
+    function draw() {
+      button.textContent = field.value === "auto" ? tr("Авто") : field.value || field.placeholder || "—";
+      button.title = title + " · " + button.textContent;
+      swatch(button, field.value, custom);
+    }
+    field.hidden = true;
+    field.addEventListener("input", draw);
+    draw();
+    button.onclick = () => {
+      if (t.saving) return;
+      const initial = field.value;
+      projects.modal(title,
+        `<label class="wsField"><span>${esc(tr("Цвет"))}</span><select id="formColorList"></select></label>` +
+        `<div class="wsField"><label for="formColorCode">RGB</label><div class="wsInput">` +
+        `<input type="color" id="formColorPicker" aria-label="${esc(tr("Выбрать цвет"))}">` +
+        '<input id="formColorCode" placeholder="#RRGGBB" maxlength="7" pattern="#[a-fA-F0-9]{6}" required></div></div>',
+        tr("ОК"), () => {
+          if (!button.isConnected || active !== t || t.saving || field.value !== initial)
+            throw Error(tr("Форма изменилась. Повторите действие."));
+          const value = list.value || code.value.toUpperCase();
+          if (value !== initial) apply(value);
+        });
+      const list = $("formColorList"), picker = $("formColorPicker"), code = $("formColorCode");
+      list.add(new Option(tr("Авто"), "auto"));
+      list.add(new Option(tr("Другой цвет…"), ""));
+      const entries = new Set(["auto", ""]);
+      function addGroup(title, refs) {
+        const group = document.createElement("optgroup");
+        group.label = title;
+        for (const ref of refs) {
+          if (entries.has(ref)) continue;
+          const color = resolve(ref, custom);
+          const option = new Option(color?.label ? color.label + " · " + ref : ref, ref);
+          group.append(option);
+          entries.add(ref);
+        }
+        if (group.childElementCount) list.append(group);
+      }
+      addGroup(tr("Стиль"), [...Object.keys(custom || {}), ...styles.map(([key]) => "style:" + key)]);
+      addGroup("Web", web.map(([key]) => "web:" + key));
+      if (initial && !entries.has(initial) && !initial.startsWith("#")) list.add(new Option(initial, initial));
+      list.value = initial.startsWith("#") && !entries.has(initial) ? "" : initial;
+      function update() {
+        const value = list.value;
+        code.disabled = !!value;
+        const selected = resolve(value || code.value, custom);
+        if (selected) picker.value = selected.hex;
+        code.value = selected?.hex || (value ? "" : picker.value.toUpperCase());
+      }
+      code.value = initial.startsWith("#") ? initial : "";
+      list.onchange = update;
+      picker.oninput = () => {
+        list.value = "";
+        code.disabled = false;
+        code.value = picker.value.toUpperCase();
+      };
+      code.oninput = () => {
+        if (code.validity.valid) picker.value = code.value;
+      };
+      update();
+      list.focus();
+    };
+    const box = document.createElement("div");
+    box.className = "formatProperty";
+    box.append(field, button);
+    return box;
+  }
+  return { resolve, css, swatch, editor };
 })();

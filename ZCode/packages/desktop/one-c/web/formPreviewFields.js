@@ -425,9 +425,12 @@ window.formPreviewFields = function formPreviewFields({
     return el;
   }
   function radioButtons(x, label) {
-    const choices = x.choices?.filter(Boolean);
+    const choices = x.choices?.length ? x.choices :
+      [1, 2, 3].map(number => "<" + tr("Значение {number}", { number }) + ">");
     const tumbler = x.RadioButtonType === "Tumbler";
-    return choices?.length ? optionField(x, label, choices, tumbler) : options(x, [label], tumbler);
+    const el = optionField(x, label, choices, tumbler);
+    paintColors(el.querySelector(".options") || el, tumbler ? x : { ...x, BackColor: "" });
+    return el;
   }
   function options(x, choices, tumbler) {
     const el = make("options" + (tumbler ? " tumbler" : ""));

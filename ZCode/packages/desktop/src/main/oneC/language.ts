@@ -9,7 +9,7 @@ export function translator(folder: string, language: string) {
     if (language === "en") {
       words ??= JSON.parse(readFileSync(join(folder, "locale", "en.json"), "utf8"));
       const key = meaning ? text + "\u0004" + meaning : text;
-      if (words && Object.hasOwn(words, key)) text = words[key];
+      if (words && Object.hasOwn(words, key)) text = words[key] ?? text;
     }
     return values ? text.replace(/\{(\w+)\}/g, (_, name) => String(values[name])) : text;
   };
