@@ -116,7 +116,7 @@ class Plan:
         mode, _ = dump.permission(self.rel, raw, self.support)
         self.support.annotate(nodes, mode)
         if not parent["support"]:
-            raise ValueError("Переименование запрещено правилами поддержки")
+            raise ValueError(tr("Переименование запрещено правилами поддержки. Выберите реквизит, который можно изменять."))
 
         root = xml(raw)
         by_ref = {slot: element for element, slot, _ in elements(root)}
@@ -221,12 +221,14 @@ class Plan:
         if not mode or any(self.expected[self.dump.root / name] is not None
                            and not self.dump.permission(name, support=self.support)[0]
                            for name in owners - {writes.RULES}):
-            raise ValueError("Изменение файла запрещено правилами поддержки: " + rel)
+            raise ValueError(tr("Изменение файла запрещено правилами поддержки: {path}. "
+                                "Выберите реквизит, который можно переименовать без правки этого файла.", {"path": rel}))
         if self.support.rules and descriptor == rel:
             nodes = inspect_xml(raw)["nodes"]
             self.support.annotate(nodes, mode)
             if any(not n["support"] and any(ref.startswith(n["id"] + ".") for ref in refs) for n in nodes):
-                raise ValueError("Изменение вложенного объекта запрещено правилами поддержки: " + rel)
+                raise ValueError(tr("Изменение вложенного объекта запрещено правилами поддержки: {path}. "
+                                    "Выберите реквизит, который можно переименовать без правки этого файла.", {"path": rel}))
 
     def stage(self, rel, raw, text, candidates):
         self.writable(rel, raw, candidates)
@@ -303,7 +305,8 @@ def run(workspace, body, *, apply=False):
         with REPORT_LOCK:
             cached = REPORTS.get(token)
         if not cached or cached[0] != key:
-            raise ValueError("Обзор переименования недоступен. Выполните новый обзор.")
+            raise ValueError(tr("Обзор переименования недоступен. Вызовите review_attribute_rename заново "
+                                "и передайте полученные reviewToken и revision."))
         _, expected, report = cached
     elif apply:
         raise ValueError("Сначала выполните обзор переименования")

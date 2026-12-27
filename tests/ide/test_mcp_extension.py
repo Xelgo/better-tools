@@ -401,7 +401,7 @@ class McpExtension(McpArea):
         root = self.folder / "Обработки"
         write(root, "Обмен.xml", descriptor("ExternalDataProcessor", "Обмен"))
         self.attach("external", root / "Обмен.xml", owner="main")
-        self.refused("форму или реквизит", "create_metadata", "Обмен", fqn="ExternalDataProcessor.Обмен.Template.Данные")
+        self.refused("TemplateType=SpreadsheetDocument", "create_metadata", "Обмен", fqn="ExternalDataProcessor.Обмен.Template.Данные")
         self.refused("не расширение", "borrow_metadata", "Обмен", fqn="Catalog.Товары")
         alone = self.folder / "Отдельное"
         configuration(alone, "Отдельное", PURPOSE)
@@ -500,6 +500,18 @@ class McpExtension(McpArea):
         self.refused("находится другой проект", "remove_metadata_object", **fqn, revision=report["revision"],
                      reviewToken=report["reviewToken"], confirmed=True)
 
+    def test_next_step_for_locked_object(self):
+        support(self.main, CATALOG, 0)
+        before = snapshot(self.main)
+        fqn = "Catalog.Товары.Attribute.Артикул"
+        operation = created("Catalog.Товары.Attribute.Длина", "Number(5)")
+        self.refused("Выберите", "apply_metadata_changes", "Учёт", operations=[operation])
+        self.refused("Выберите", "modify_metadata", "Учёт", fqn=fqn, properties=[dict(name="Comment", value="1")])
+        self.refused("Выберите", "review_attribute_rename", "Учёт", fqn=fqn, newName="КодТовара")
+        self.refused("review_attribute_rename", "rename_object_attribute", "Учёт", fqn=fqn, newName="КодТовара",
+                     reviewToken="old", revision="old", confirmed=True)
+        self.assertEqual(snapshot(self.main), before)
+
     def test_support_rules_of_new_files(self):
         self.borrow(fqn="CommonModule.Расчёты")
         owner = "CommonModules/Расчёты.xml"
@@ -557,8 +569,15 @@ class McpExtension(McpArea):
         self.ok("create_metadata", fqn="Catalog.Склады")
         self.borrow(fqn="Catalog.Товары")
         self.assertNotIn("error", self.ask("create_metadata", "Учёт", fqn="Catalog.Товары.Template.Ценник"))
+        before = snapshot(self.extension)
         for member in ("Form.Карточка", "Template.Ценник", "Command.Печать"):
-            self.refused("есть в основной конфигурации", "create_metadata", fqn="Catalog.Товары." + member)
+            address = "Catalog.Товары." + member
+            message = self.ask("create_metadata", fqn=address)["error"]
+            self.assertIn("есть в основной конфигурации", message)
+            missing = self.ask("get_metadata_details", objectFqns=[address])["error"]
+            for text in (message, missing):
+                self.assertEqual("borrow_metadata" in text, member.startswith("Form."))
+            self.assertEqual(snapshot(self.extension), before)
         other = self.folder / "Другая"
         configuration(other, "Другая")
         owner = self.attach("configuration", other)
@@ -572,6 +591,13 @@ class McpExtension(McpArea):
                 self.ok("create_metadata", fqn="Catalog.Расш_Склады.Attribute.Вес" + str(len(binding)), **weight)
         self.bind("main")
         self.ok("create_metadata", fqn="Catalog.Товары.Attribute.Расш_Вес", **weight)
+
+    def test_missing_and_locked_attribute(self):
+        field = "Catalog.Товары.Attribute.Артикул"
+        self.bind("")
+        self.assertNotIn("borrow_metadata", self.ask("get_metadata_details", objectFqns=[field])["error"])
+        support(self.main, CATALOG, 0)
+        self.assertIn("поддержки", self.ask("review_attribute_removal", "Учёт", fqn=field)["error"])
 
     def test_references_without_the_prefix(self):
         done = self.ok("apply_metadata_changes", operations=[

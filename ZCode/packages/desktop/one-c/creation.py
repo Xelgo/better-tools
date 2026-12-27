@@ -15,6 +15,7 @@ import external_report_dcs
 from data_types import ENUM_NAMES, FORM_GROUPS, FORM_NAMES, GROUPS, PRIMITIVES, REFS, adopted_description, description as typed
 from designer_xml import ext_xml, formatted, namespaces
 from metadata import NAME as NAME, TYPE_NAMES, existing_name, indexed, validate_name
+from metadata_defaults import EXTERNAL_OWNERS
 from module_slots import SLOTS
 from object_kinds import KINDS as KINDS, creatable_kinds
 from xml_profiles import VERSIONS
@@ -58,7 +59,7 @@ GENERATED = {
     "ExternalDataSource": "Manager TablesManager CubesManager",
 }
 CHILDREN = {
-    **dict.fromkeys(SECTIONS, ("Attribute", "TabularSection")),
+    **dict.fromkeys(SECTIONS | EXTERNAL_FORMATS.keys(), ("Attribute", "TabularSection")),
     **dict.fromkeys(REGISTERS, ("Dimension", "Resource", "Attribute")),
     "TabularSection": ["Attribute"],
     "Enum": ["EnumValue"],
@@ -69,7 +70,6 @@ CHILDREN = {
 }
 EMBEDDED = {
     **CHILDREN,
-    **dict.fromkeys(EXTERNAL_FORMATS, ("Attribute",)),
     "HTTPService": ["URLTemplate"],
     "URLTemplate": ["Method"],
     "WebService": ["Operation"],
@@ -192,7 +192,8 @@ def fragment(spec, cfg, owner=None, uid=None, ancestors=(), *, version="2.20", o
     elif owner is None:
         info = internal(kind, name)
     elif kind == "TabularSection":
-        info = internal(owner.tag, owner.findtext("Properties/Name") + "." + name, True)
+        # В выгрузке 1С типы строк внешнего отчёта и обработки имеют те же имена, что и у встроенных.
+        info = internal(EXTERNAL_OWNERS.get(owner.tag, owner.tag), owner.findtext("Properties/Name") + "." + name, True)
     tag = owner.tag if owner is not None else owner_kind
     type_xml = ""
     if tag == "Cube" and kind == "Dimension":
@@ -543,7 +544,7 @@ def create(dump, body, conflict, release=None, *, external_main_dcs=False):
         or cfgfile.stat().st_nlink != 1
         or not dump.permission(owner, raw, data)[0]
     ):
-        raise ValueError(tr("Изменение конфигурации запрещено"))
+        raise ValueError(tr("Изменение конфигурации запрещено. Выберите проект или объект, доступный для изменения."))
     root = xml(raw)
     cfg = root[0]
     if external_main_dcs:
@@ -810,7 +811,7 @@ def attribute_order(raw, draft, original):
     if not (draft.get("add") or draft.get("attributeSteps")):
         return raw
     owner = xml(raw)[0]
-    if owner.tag not in SECTIONS | REGISTERS | {"Enum"}:
+    if owner.tag not in SECTIONS | REGISTERS | EXTERNAL_FORMATS.keys() | {"Enum"}:
         return raw
     existing = {child.get("uuid") for child in xml(original)[0].findall("ChildObjects/*")}
     children = list(indexed(owner, "0.0", "ChildObjects"))
@@ -857,7 +858,7 @@ def project_fields(dump, raw, draft, data, mode, rel, cleared=None):
     cfg = type_owner(dump)
     # 早期导出未声明类型值所需的命名空间，补齐后再写入字段。
     if external and (additions or types):
-        raw = external_namespaces(raw, "cfg v8 xs xsi", root.get("version"))
+        raw = external_namespaces(raw, "cfg v8 xr xs xsi", root.get("version"))
     data.annotate(nodes, mode)
     writable = {n["id"] for n in nodes if n["support"]}
     criterion = owner.tag == "FilterCriterion"

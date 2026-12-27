@@ -36,10 +36,10 @@ export async function formProject(api, { projectName, formPath }, change) {
 }
 
 async function metadataScope(api, project, allowExternal) {
-  if (project.kind === "external") {
-    if (!allowExternal) throw Error("Инструмент недоступен для внешнего отчёта или обработки.");
-    return { ...scope(api, project), external: true };
-  }
+  if (!allowExternal && ["external", "externalFolder"].includes(project.kind))
+    throw Error("В projectName укажите конфигурацию или расширение из list_projects.");
+  if (project.kind === "external") return { ...scope(api, project), external: true };
+  if (project.kind === "externalFolder") return { ...scope(api, project), externalFolder: true };
   if (project.kind !== "extension") return scope(api, project);
   const { projects, revision } = await api("workspace");
   const source = projects.find((p) => p.id === project.owner);
@@ -54,8 +54,6 @@ async function metadataScope(api, project, allowExternal) {
       const ref = node.parent ? node.id : "";
       return api("workspace", project.prefix + path, { op: "original", revision, kind, name: node.name, ref, members: true });
     },
-    missing: (address) =>
-      `В расширении "${project.label}" нет ${address}. Если это объект основной конфигурации, сначала добавьте его через borrow_metadata. Имена объектов расширения покажет get_metadata_objects.`,
   };
 }
 
@@ -89,9 +87,9 @@ async function borrowObject(source, resolve, fqn, mainAttribute) {
   };
 }
 
-export async function borrowReferenceHint(resolve, project, fqn) {
+export async function canBorrow(resolve, project, fqn) {
   const { source } = project;
-  if (!source || !fqn) return;
+  if (!source || !fqn) return false;
   const { path, item } = await borrowObject(source, resolve, fqn);
   // 只验证借用计划，原始写入失败后不自动修改扩展。
   const result = await source.api("workspace", path, {
@@ -100,9 +98,13 @@ export async function borrowReferenceHint(resolve, project, fqn) {
     id: project.id,
     ...item,
   });
-  if (result.created) {
+  return result.created;
+}
+
+export async function borrowReferenceHint(resolve, project, fqn) {
+  if (await canBorrow(resolve, project, fqn)) {
     const args = JSON.stringify({ projectName: project.name, fqn });
-    return `${fqn} доступен для заимствования из связанной конфигурации ${JSON.stringify(source.name)}. Вызовите borrow_metadata(${args}) и повторите исходную операцию.`;
+    return `${fqn} доступен для заимствования из связанной конфигурации ${JSON.stringify(project.source.name)}. Вызовите borrow_metadata(${args}) и повторите исходную операцию.`;
   }
 }
 
