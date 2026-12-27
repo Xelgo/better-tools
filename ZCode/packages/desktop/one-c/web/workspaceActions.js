@@ -133,7 +133,8 @@ window.workspaceActions = ({
       if (!module)
         return t.n.workspaceId === id || t.path === request.path || t.path?.startsWith(request.path.slice(0, -4) + "/");
       if (t.n.workspaceId !== id) return false;
-      if (t.mode === "bsl") return t.path === destination && (t.saving || t.revision?.startsWith("missing:"));
+      if (t.mode === "bsl") return t.path === destination &&
+        (t.saving || (t.revision?.startsWith("missing:") && !destination.endsWith("/Ext/Form/Module.bsl")));
       return t.path === target.cfg.path || destination.startsWith(t.path.slice(0, -4) + "/");
     }))
       throw Error(tr("Сначала сохраните изменения объекта и расширения."));

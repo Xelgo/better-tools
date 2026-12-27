@@ -586,12 +586,12 @@ class BorrowPlan:
         for kind, name, virtual, attr, paths in list_field_paths(base):
             self.form_fields(self.dependency(kind, name), paths, False, virtual=virtual, list_attr=attr)
 
-    def form(self, rel, mode, attribute, updating=False, *, minimal=False):
+    def form(self, rel, mode, attribute, updating=False):
         from extension_forms import borrowed_form_xml, form_attribute_paths, refresh
 
         body = rel[:-4] + "/Ext/Form.xml"
         source = self.source.path(body)
-        data = xml(self.input(body))
+        raw = self.input(body)
         existing = self.current(body)
         if self.original[rel] is None and existing is not None:
             raise ValueError(tr("Каталог формы уже существует"))
@@ -600,11 +600,11 @@ class BorrowPlan:
             mode = "Form" if any(a.findtext("MainAttribute") == "true" for a in
                                  xml(projected).findall("BaseForm/Attributes/Attribute")) else ""
         else:
-            projected = borrowed_form_xml(source, mode, existing, attribute, minimal=minimal)
+            projected = borrowed_form_xml(source, mode, existing, attribute)
         self.files[body] = projected
         self.form_links(body, projected)
         if mode:
-            main = next((a for a in data.findall("Attributes/Attribute")
+            main = next((a for a in xml(raw).findall("Attributes/Attribute")
                          if a.findtext("MainAttribute") == "true"), None)
             if main is not None:
                 paths = form_attribute_paths(source)
@@ -620,13 +620,10 @@ class BorrowPlan:
                     if pair:
                         fields = {tuple(p.split(".")) for p in paths}
                         self.form_fields(self.dependency(*pair), fields, mode == "All", list_attr=main if table else None)
-        if existing is None:
-            module = body[:-4] + "/Module.bsl"
-            if self.current(module) is None:
-                self.files[module] = b"\xef\xbb\xbf"
 
     def module(self, rel, mode):
-        if mode and not rel.endswith("/Ext/Form/Module.bsl"):
+        form_module = rel.endswith("/Ext/Form/Module.bsl")
+        if mode and not form_module:
             raise ValueError(tr("Выберите модуль формы"))
         if rel.startswith("Ext/"):
             if rel not in module_slots.ROOT_MODULES:
@@ -644,9 +641,10 @@ class BorrowPlan:
                 if not match:
                     raise ValueError(tr(STALE))
                 self.field(owner, [match])
-            elif obj.tag in FORMS and (mode or self.current(owner[:-4] + "/Ext/Form.xml") is None):
-                self.form(owner, mode, "", minimal=not mode)
-        if self.current(rel) is None:
+            elif obj.tag in FORMS:
+                # 配置器根据 BaseForm 中的控件判断是否需要更新，借用模块时也要保存同一份布局。
+                self.form(owner, mode, "")
+        if not form_module and self.current(rel) is None:
             self.files[rel] = b"\xef\xbb\xbf"
         return xml(self.current(CONFIG))[0].findtext("Properties/NamePrefix", "")
 
@@ -733,7 +731,8 @@ def borrow(source, extension, rel, body, *, preview=False):
         raise ValueError(tr("Выберите форму"))
     if attribute:
         creation.validate_name(attribute)
-    plan.ensure(rel, shell=body.get("typeOnly") is True and not ref and len(parts) == 2)
+    shell = (chosen.tag in FORMS and not mode) or (body.get("typeOnly") is True and not ref and len(parts) == 2)
+    plan.ensure(rel, shell=shell)
     result_ref = plan.field(rel, chain) if chain else ""
     if chosen.tag in FORMS:
         plan.form(rel, mode, attribute)

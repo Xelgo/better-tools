@@ -129,7 +129,6 @@ function updateFormActions(t) {
   const removed = (state?.removed || []).map(item => item.name).filter(Boolean);
   badge.textContent = message + (removed.length ? tr(" · Удалено объектов {length}", { length: (removed.length) + "" }) : "");
   badge.title = [message, ...removed].join("\n");
-  reload.hidden = !!state.minimal;
   if (state.minimal) {
     const note = document.createElement("div");
     note.textContent = tr("Разметка из основной конфигурации · Только чтение");

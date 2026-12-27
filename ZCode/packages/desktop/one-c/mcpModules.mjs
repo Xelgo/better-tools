@@ -71,7 +71,7 @@ async function borrowObject(source, resolve, fqn, mainAttribute) {
       name: node.name,
       ref: node.parent ? node.id : "",
       sourceRevision: revision,
-      mainAttribute: mainAttribute ?? (form ? "Form" : ""),
+      mainAttribute: mainAttribute ?? "",
     },
   };
 }

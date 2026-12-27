@@ -84,7 +84,7 @@ def extension_forms(call):
     call("add_form_fields", formPath=OWN_FORM, revision=own["revision"], fields=["Артикул"])
     assert check_form(call, OWN_FORM)["children"][0]["origin"] == "own"
 
-    assert call("borrow_metadata", fqn=DOCUMENT_FORM)["created"]
+    assert call("borrow_metadata", fqn=DOCUMENT_FORM, mainAttribute="Form")["created"]
     state = check_form(call, DOCUMENT_FORM)
     assert state["origin"] == "borrowed" and not state["extensionForm"]["outdated"]
     assert "Объект.Примечание" in state["dataPaths"]

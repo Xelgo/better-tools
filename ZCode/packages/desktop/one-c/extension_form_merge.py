@@ -193,11 +193,11 @@ def describe_changes(raw, source, nodes):
         info["changedCount"] = sum(node["extensionChanged"] for node in nodes) + len(info["removed"])
         if not source:
             info["reason"] = tr("Исходная форма недоступна или изменился её идентификатор")
-        elif empty_snapshot(base):
-            info.update(available=True, minimal=True)
         else:
             fresh = _snapshot(source, base)
             info.update(available=True, outdated=_signature(base) != _signature(fresh))
+            if empty_snapshot(base) and not empty_snapshot(fresh):
+                info["minimal"] = True
     except ValueError as error:
         info["reason"] = str(error)
     return info

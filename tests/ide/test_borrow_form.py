@@ -71,6 +71,14 @@ class BorrowForm(McpArea):
         self.assertTrue(result.get("created"), result)
         return xml(self.ext / BODY)
 
+    def legacy_form(self):
+        # Saved by IDE 1.0.23–1.0.25. Keep the old file independent of the current projection.
+        self.add(fqn=FQN, mainAttribute="Layout")
+        empty = '<AutoCommandBar name="Панель" id="-1"/><Attributes/>'
+        write(self.ext, BODY, f'<Form xmlns:v8="v8" xmlns:xr="xr" version="2.21">{empty}'
+              f'<BaseForm version="2.21">{empty}</BaseForm></Form>')
+        write(self.ext, MODULE, "")
+
     def register_form(self, *lists, main=False):
         config = "Configuration.xml"
         write(self.src, config, self.text(self.src, config).replace(
@@ -118,7 +126,7 @@ class BorrowForm(McpArea):
             self.assertTrue(self.ask("borrow_metadata", fqn="AccountingRegister.Счета." + existing)["created"])
         if layout:
             return self.add(fqn=FQN, mainAttribute="Layout")
-        self.reply = self.ask("borrow_metadata", fqn=FQN)
+        self.reply = self.ask("borrow_metadata", fqn=FQN, mainAttribute="Form")
         self.assertTrue(self.reply.get("created"), self.reply)
         return xml(self.ext / path)[0]
 
@@ -212,7 +220,7 @@ class BorrowForm(McpArea):
         self.assertEqual(register.findtext("ChildObjects/Resource/Properties/Name"), "Вес")
         state = self.ask("get_form_layout_snapshot", formPath=FQN)
         refreshed = self.ask("refresh_form", formPath=FQN, revision=state["revision"], stamp=state["stamp"])
-        for answer in (self.reply, self.ask("borrow_metadata", fqn=FQN), refreshed):
+        for answer in (self.reply, self.ask("borrow_metadata", fqn=FQN, mainAttribute="Form"), refreshed):
             hint = answer.get("hint", "")
             self.assertNotIn("Долг", hint)
             for unknown in ("НеизвестноеПоле", "МойПоказатель", "ExtDimension0"):
@@ -227,7 +235,7 @@ class BorrowForm(McpArea):
             "<Field><field>ВидДвижения</field></Field><Field><field>PointInTime</field></Field>"), main=True, layout=True)
         rel = "AccountingRegisters/Счета.xml"
         write(self.src, rel, self.text(self.src, rel).replace("<Correspondence>true", "<Correspondence>false"))
-        result = self.ask("borrow_metadata", fqn=FQN)
+        result = self.ask("borrow_metadata", fqn=FQN, mainAttribute="Form")
         self.assertNotIn("hint", result)
         register = xml(self.ext / rel)[0]
         self.assertEqual(register.findtext("Properties/ChartOfAccounts"), "ChartOfAccounts.План")
@@ -367,7 +375,7 @@ class BorrowForm(McpArea):
             ("Обороты", "AccumulationRegister.Запасы.Turnovers", "ЦенаОборот", ""),
             ("Цены", "InformationRegister.Цены", "Виден", ""))
         before = files(self.src)
-        self.add(modulePath=MODULE)
+        self.legacy_form()
         self.assertFalse((self.ext / "AccumulationRegisters").exists())
         with self.page() as page:
             page.evaluate("path => window.openReference(path)", f"@{self.target}/{FORM}.xml")
@@ -410,39 +418,101 @@ class BorrowForm(McpArea):
         for name, guide in zip(names, guides, strict=True):
             check(guide["schema"])
 
-    def test_minimal_module(self):
+    def test_basic_list(self):
         picture = BODY[:-4] + "/Items/Проба/Picture.png"
         button = '<Button name="Проба" id="3">'
-        write(self.src, BODY, listing(["Create", "Close"]).replace(
-            button, button + "<Picture><xr:Abs>Picture.png</xr:Abs></Picture>"))
+        source = listing(["Create", "Refresh", "Close"]).replace(
+            button, button + "<CommandName>Form.Command.Проба</CommandName><Picture><xr:Abs>Picture.png</xr:Abs></Picture>")
+        write(self.src, BODY, source.replace("</Attributes>", "<ConditionalAppearance><item/></ConditionalAppearance></Attributes>"))
         write(self.src, picture, "Картинка")
         before = files(self.src)
         reply = self.ask("borrow_metadata", modulePath=MODULE)
-        self.assertCountEqual(reply["files"], ["Configuration.xml", "Catalogs/Краски.xml", FORM + ".xml", BODY, MODULE])
+        self.assertCountEqual(reply["files"], ["Configuration.xml", "Catalogs/Краски.xml", FORM + ".xml", BODY, picture])
         self.assertEqual(reply["fileCount"], 5)
         self.assertEqual(reply["objects"], ["Catalog.Краски", FQN])
         form = xml(self.ext / BODY)
         for part in (form, form.find("BaseForm")):
-            self.assertIsNone(part.find("CommandSet"))
-            self.assertIsNone(part.find("Attributes/Attribute"))
-            self.assertIsNone(part.find("ChildItems"))
+            self.assertEqual([n.tag for n in part if n.tag != "BaseForm"],
+                             ["CommandSet", "AutoCommandBar", "ChildItems", "Attributes"])
+            self.assertEqual([n.text for n in part.find("CommandSet")], ["Close"])
+            self.assertEqual([n.tag for n in part.find("Attributes")], ["ConditionalAppearance"])
+            self.assertEqual([n.get("name") for n in part.find("ChildItems")], ["Таблица", "Проба"])
+            self.assertEqual(part.findtext("ChildItems/Button/CommandName"), "0")
+            self.assertIsNone(part.find(".//DataPath"))
+            self.assertIsNone(part.find(".//Value"))
             self.assertEqual(part.find("AutoCommandBar").get("id"), "-1")
         self.assertFalse((self.ext / "FunctionalOptions").exists())
         state = self.ask("get_form_layout_snapshot", formPath=FQN)
         self.assertEqual(state["origin"], "borrowed")
         self.assertFalse(state["extensionForm"]["outdated"])
-        self.assertIs(state.get("layoutBorrowed"), False)
-        self.assertIn("mainAttribute=Form", state["hint"])
-        self.assertEqual([n["origin"] for n in state["children"]], ["source", "source"])
-        self.assertEqual(state["children"][0]["children"][0]["data"], "Список.Description")
+        self.assertNotIn("minimal", state["extensionForm"])
+        self.assertEqual([n["origin"] for n in state["children"]], ["borrowed", "borrowed"])
         self.assertEqual(state["attributes"][0]["origin"], "source")
         self.assertEqual(state["commands"][0]["origin"], "source")
-        self.add(fqn=FQN)
+        self.add(fqn=FQN, mainAttribute="Form")
         self.assertEqual((self.ext / BODY).read_bytes(), borrowed_form_xml(self.src / BODY, "Form"))
         self.assertEqual(self.text(self.ext, picture), "Картинка")
         self.assertEqual(files(self.src), before)
 
-    def test_minimal_same_files(self):
+    def test_basic_form_by_name(self):
+        owner = "Catalogs/Краски.xml"
+        describe(self.src, owner, descriptor("Catalog", "Краски", "<CodeLength>9</CodeLength>"
+                 "<Owners><xr:Item>Catalog.Лишний</xr:Item></Owners>", "<Form>Палитра</Form>"))
+        body = listing(["Write"]).replace("cfg:DynamicList", "cfg:CatalogObject.Краски")
+        write(self.src, BODY, body.replace("Список.Description", "Список.Пробы.Вес"))
+        with self.page() as page:
+            result = page.evaluate("async path => projects.borrow(await resolveFileNode(path))", FORM + ".xml")
+        self.assertEqual(result["objects"], ["Catalog.Краски", FQN])
+        self.assertIsNone(xml(self.ext / owner)[0].find("Properties/CodeLength"))
+        self.assertEqual(set(files(self.ext)), {Path(p) for p in ("Configuration.xml", owner, FORM + ".xml", BODY)})
+        form = xml(self.ext / BODY)
+        for part in (form, form.find("BaseForm")):
+            self.assertEqual(part.findtext("CommandSet/ExcludedCommand"), "Write")
+            self.assertIsNotNone(part.find("ChildItems/Table/ChildItems/LabelField"))
+            self.assertIsNone(part.find("Attributes/Attribute"))
+            self.assertIsNone(part.find(".//DataPath"))
+
+    def test_basic_fqn(self):
+        reply = self.ask("borrow_metadata", fqn=FQN)
+        self.assertEqual(reply.get("objects"), ["Catalog.Краски", FQN], reply)
+        self.assertCountEqual(reply["files"], ["Configuration.xml", "Catalogs/Краски.xml", FORM + ".xml", BODY])
+        self.assertEqual((self.ext / BODY).read_bytes(), borrowed_form_xml(self.src / BODY))
+        for args in ({"mainAttribute": "Layout", "fqn": FQN}, {"modulePath": MODULE, "mainAttribute": ""}):
+            self.assertEqual(self.ask("borrow_metadata", **args)["files"], [])
+        rev = self.ask("read_module_source", modulePath=MODULE)["revision"]
+        code = '&После("ПриОткрытии")\nПроцедура ПослеОткрытия(Отказ)\nКонецПроцедуры'
+        result = self.ask("edit_module_method", modulePath=MODULE, revision=rev, action="add",
+                          name="ПослеОткрытия", source=code)
+        self.assertNotIn("error", result)
+        self.assertIn(code, self.text(self.ext, MODULE))
+
+    def test_basic_common_and_report(self):
+        cfg = "Configuration.xml"
+        write(self.src, cfg, self.text(self.src, cfg).replace("</ChildObjects>",
+              "<CommonForm>Окно</CommonForm><Report>Оттенки</Report></ChildObjects>"))
+        describe(self.src, "Reports/Оттенки.xml", descriptor("Report", "Оттенки", children="<Form>Сводка</Form>"))
+        for path, kind, props in (("CommonForms/Окно", "CommonForm", ""),
+                                  ("Reports/Оттенки/Forms/Сводка", "Form",
+                                   "<ReportResult>Итог</ReportResult><ReportFormType>Main</ReportFormType>")):
+            describe(self.src, path + ".xml", descriptor(kind, path.split("/")[-1]))
+            body, module = path + "/Ext/Form.xml", path + "/Ext/Form/Module.bsl"
+            write(self.src, body, f'<Form version="2.21">{props}<AutoCommandBar name="Панель" id="-1"/>'
+                  '<ChildItems><LabelDecoration name="Заголовок" id="1"/></ChildItems>'
+                  '<Attributes><Attribute name="Итог" id="1"/></Attributes></Form>')
+            write(self.src, module, "")
+            result = self.ask("borrow_metadata", modulePath=module)
+            expected = ["Configuration.xml", path + ".xml", body]
+            if props:
+                expected.append("Reports/Оттенки.xml")
+            self.assertCountEqual(result["files"], expected)
+            root = xml(self.ext / body)
+            for part in (root, root.find("BaseForm")):
+                self.assertEqual(part.find("ChildItems/LabelDecoration").get("name"), "Заголовок")
+                self.assertIsNone(part.find("ReportResult"))
+                self.assertEqual(part.findtext("ReportFormType"), "Main" if props else None)
+                self.assertIsNone(part.find("Attributes/Attribute"))
+
+    def test_basic_same_files(self):
         other = self.folder / "Второе"
         other.mkdir()
         config = "Configuration.xml"
@@ -456,7 +526,7 @@ class BorrowForm(McpArea):
         self.assertCountEqual([p.removeprefix(f"@{self.target}/") for p in result["paths"]], reply["files"])
         self.assertEqual(result["objects"], reply["objects"])
         self.assertEqual(reply["objects"], ["Catalog.Краски", FQN])
-        self.assertEqual(reply["fileCount"], 5)
+        self.assertEqual(reply["fileCount"], 4)
 
         def contents(folder):
             # Only the new extension objects and their generated types get fresh UUIDs.
@@ -480,7 +550,7 @@ class BorrowForm(McpArea):
                '<CommandName>Form.Command.Проба</CommandName></Button></ChildItems></AutoCommandBar>')
         source = listing(["Create"]).replace('<AutoCommandBar name="Панель" id="-1"/>', "<Width>60</Width>" + bar)
         write(self.src, BODY, source.replace('<Command name="Проба" id="1">', '<Command name="Проба" id="1"><Action>Тест</Action>'))
-        self.add(modulePath=MODULE)
+        self.legacy_form()
         own = '<ChildItems><InputField name="Свой" id="1"><Width>9</Width></InputField></ChildItems>'
         write(self.ext, BODY, self.text(self.ext, BODY).replace("<Attributes/>", own + "<Attributes/>", 1))
         before = files(self.src), files(self.ext)
@@ -533,7 +603,7 @@ class BorrowForm(McpArea):
         items = "".join(f'<InputField name="Поле{i}" id="{i}"><Width>12</Width></InputField>' for i in range(1, 1501))
         write(self.src, BODY, '<Form version="2.21"><AutoCommandBar name="Панель" id="-1"/>'
               f'<ChildItems>{items}</ChildItems><Attributes/></Form>')
-        self.add(modulePath=MODULE)
+        self.legacy_form()
         dump = app.Dump(self.ext)
         dump.base_configuration, dump.base_dump = str(self.src), app.Dump(self.src)
         raw = (self.ext / BODY).read_bytes()
@@ -545,7 +615,7 @@ class BorrowForm(McpArea):
 
     def test_minimal_direct(self):
         write(self.src, BODY, listing([]).replace('id="-1"/>', 'id="-1"><Autofill>false</Autofill></AutoCommandBar>'))
-        self.add(modulePath=MODULE)
+        self.legacy_form()
         dump = app.Dump(self.ext)
         dump.base_configuration, dump.base_dump = str(self.src), app.Dump(self.src)
         raw = (self.ext / BODY).read_bytes()
@@ -574,7 +644,7 @@ class BorrowForm(McpArea):
         bar = ('<AutoCommandBar name="Панель" id="-1"><ChildItems><Button name="Исходная" id="4"/>'
                '</ChildItems></AutoCommandBar>')
         write(self.src, BODY, listing([]).replace('<AutoCommandBar name="Панель" id="-1"/>', bar))
-        self.add(modulePath=MODULE)
+        self.legacy_form()
         state = self.ask("get_form_layout_snapshot", formPath=FQN)
         for kind, name, parent in (("Table", "Своя", ""), ("Button", "Первая", "Панель"),
                                    ("Button", "Вторая", "СвояКоманднаяПанель")):
@@ -586,7 +656,7 @@ class BorrowForm(McpArea):
         self.assertIsNone(xml(self.ext / BODY).find("BaseForm/AutoCommandBar/ChildItems"))
 
     def test_minimal_editor_bars(self):
-        self.add(modulePath=MODULE)
+        self.legacy_form()
         state = self.ask("get_form_layout_snapshot", formPath=FQN)
         self.ask("add_form_element", formPath=FQN, revision=state["revision"], kind="Table", name="Своя")
         state = self.ask("get_form_layout_snapshot", formPath=FQN)
@@ -610,7 +680,7 @@ class BorrowForm(McpArea):
 
     def test_minimal_auto_name(self):
         write(self.src, BODY, listing([]).replace('<Button name="Проба"', '<Button name="кнопка1"'))
-        self.add(modulePath=MODULE)
+        self.legacy_form()
         state = self.ask("get_form_layout_snapshot", formPath=FQN)
         own = self.ask("add_form_element", formPath=FQN, revision=state["revision"], kind="Button")
         self.assertEqual(own.get("name"), "Кнопка2", own)
@@ -773,12 +843,12 @@ class BorrowForm(McpArea):
                              "<CommandParameterType><Type>cfg:CatalogRef.Краски</Type></CommandParameterType>")
         path = "Catalogs/Краски.xml"
         write(self.src, path, self.text(self.src, path).replace("<Form>Палитра</Form>", command + "<Form>Палитра</Form>"))
-        self.add(modulePath=MODULE)
+        self.legacy_form()
         state = self.ask("get_form_layout_snapshot", formPath=FQN)
         commands = state["listSources"]["Список"].get("globalCommands", [])
         self.assertEqual([c["CommandName"] for c in commands], ["Catalog.Краски.Command.Печать"])
 
-    def test_minimal_editor_interception(self):
+    def test_basic_editor_interception(self):
         write(self.src, MODULE, "&НаКлиенте\nПроцедура ПриОткрытии(Отказ)\nКонецПроцедуры\n")
         with self.page() as page:
             self.open_module(page, MODULE)
@@ -793,7 +863,16 @@ class BorrowForm(McpArea):
                           f"@{self.target}/{FORM}.xml")
             page.wait_for_function("active?.mode === 'form' && active.ready")
             self.assertFalse(page.evaluate("active.doc.extensionForm.outdated"))
-            self.assertIsNone(xml(self.ext / BODY).find("BaseForm/ChildItems"))
+            self.assertIsNotNone(xml(self.ext / BODY).find("BaseForm/ChildItems/Table"))
+            self.assertIn("Основа актуальна", page.inner_text("#extensionFormStatus"))
+            self.assertIn("Таблица", page.inner_text("#outline"))
+            self.assertNotIn("Добавить разметку", page.inner_text("#extensionFormStatus"))
+
+    def test_legacy_editor(self):
+        self.legacy_form()
+        with self.page() as page:
+            page.evaluate("path => window.openReference(path)", f"@{self.target}/{FORM}.xml")
+            page.wait_for_function("active?.mode === 'form' && active.ready")
             self.assertIn("Заимствован только модуль", page.inner_text("#extensionFormStatus"))
             before = files(self.src), files(self.ext)
             self.assertIn("из основной конфигурации", page.inner_text("#extensionFormStatus"))
@@ -829,9 +908,7 @@ class BorrowForm(McpArea):
         from test_language import shot
 
         with patch.dict(os.environ, BETTER_TOOLS_LANGUAGE="1", ONEC_SYSTEM_LANGUAGE="en"):
-            self.add(modulePath=MODULE)
-            reply = self.ask("borrow_metadata", modulePath=MODULE)
-            self.assertIn("Чтобы исправить ранее заимствованную форму", reply["hint"])
+            self.legacy_form()
             with self.page() as page:
                 page.evaluate("async path => { await show(await resolveFileNode(path), 'form'); }",
                               f"@{self.target}/{FORM}.xml")
@@ -864,7 +941,7 @@ class BorrowForm(McpArea):
                 with self.subTest(alias=alias):
                     text = intercept(call)
                     self.assertIn(f'&{word}("ReadData")', text)
-                    self.assertIsNone(xml(self.ext / BODY).find("BaseForm/ChildItems"))
+                    self.assertIsNotNone(xml(self.ext / BODY).find("BaseForm/ChildItems/Table"))
                     translated = text.replace("&" + word, "&" + alias)
                     page.evaluate("text => editor.setValue(text)", translated)
                     self.assertEqual(intercept(call), translated)
@@ -875,7 +952,7 @@ class BorrowForm(McpArea):
             return raw.replace("<AutoCommandBar", value + "<AutoCommandBar", 1)
 
         write(self.src, BODY, titled(listing(["Create"]), "Основа"))
-        self.add(modulePath=MODULE, mainAttribute="")
+        self.legacy_form()
         write(self.ext, BODY, titled(self.text(self.ext, BODY), "Свой"))
         form = self.add(fqn=FQN)
         self.assertEqual(form.findtext("Title/item/content"), "Свой")
@@ -897,7 +974,7 @@ class BorrowForm(McpArea):
         self.assertNotIn("ExcludedCommand", self.text(self.ext, BODY))
 
     def test_minimal_upgrade_keeps_edits(self):
-        self.add(modulePath=MODULE)
+        self.legacy_form()
         write(self.ext, MODULE, "// Правка")
         local = '<ChildItems><LabelDecoration name="Своё" id="1"/></ChildItems>'
         write(self.ext, BODY, self.text(self.ext, BODY).replace("<Attributes/>", local + "<Attributes/>", 1))
@@ -909,6 +986,10 @@ class BorrowForm(McpArea):
             self.assertEqual(files(self.ext), before)
             self.assertEqual((again.get("fileCount"), again.get("objects")), (0, []))
 
+        form = self.add(modulePath=MODULE)
+        self.assertIsNotNone(form.find("BaseForm/ChildItems/Table"))
+        self.assertIsNone(form.find("BaseForm/Attributes/Attribute"))
+        self.assertIsNotNone(form.find("ChildItems/LabelDecoration"))
         unchanged()
         form = self.add(modulePath=MODULE, mainAttribute="Form")
         self.assertIsNotNone(form.find("ChildItems/LabelDecoration"))
@@ -916,6 +997,46 @@ class BorrowForm(McpArea):
         self.assertEqual(form.findtext("ChildItems/Table/DataPath"), "Список")
         self.assertEqual(self.text(self.ext, MODULE), "// Правка")
         unchanged()
+
+    def test_legacy_refresh(self):
+        self.legacy_form()
+        state = self.ask("get_form_layout_snapshot", formPath=FQN)
+        self.assertTrue(state["extensionForm"]["minimal"])
+        self.assertFalse(state["layoutBorrowed"])
+        result = self.ask("bind_form_event", formPath=FQN, event="OnOpen", handler="ПослеОткрытия",
+                          createHandler=True, callType="after", revision=state["revision"],
+                          moduleRevision=state["moduleRevision"])
+        self.assertNotIn("error", result)
+        code = (self.ext / MODULE).read_bytes()
+        state = self.ask("get_form_layout_snapshot", formPath=FQN)
+        self.assertTrue(state["extensionForm"]["outdated"])
+        self.assertIn("refresh_form", state["hint"])
+        result = self.ask("refresh_form", formPath=FQN, revision=state["revision"], stamp=state["stamp"])
+        self.assertTrue(result.get("updated"), result)
+        root = xml(self.ext / BODY)
+        self.assertEqual(root.findtext("Events/Event"), "ПослеОткрытия")
+        self.assertIsNotNone(root.find("BaseForm/ChildItems/Table"))
+        self.assertEqual((self.ext / MODULE).read_bytes(), code)
+
+    def test_legacy_refresh_button(self):
+        self.legacy_form()
+        with self.page() as page:
+            page.evaluate("path => window.openReference(path)", f"@{self.target}/{FORM}.xml")
+            page.wait_for_function("active?.mode === 'form' && active.ready")
+            refresh_button = page.locator("#refreshExtensionForm")
+            self.assertTrue(refresh_button.is_visible() and refresh_button.is_enabled())
+            refresh_button.click()
+            page.click("#wsApply")
+            expect(page.locator("#extensionFormStatus")).to_contain_text("Основа актуальна")
+        self.assertIsNotNone(xml(self.ext / BODY).find("BaseForm/ChildItems/Table"))
+        self.assertIsNone(xml(self.ext / BODY).find("BaseForm/Attributes/Attribute"))
+
+    def test_empty_original_is_current(self):
+        write(self.src, BODY, '<Form version="2.21"><AutoCommandBar name="Панель" id="-1"/><Attributes/></Form>')
+        self.add(modulePath=MODULE)
+        state = self.ask("get_form_layout_snapshot", formPath=FQN)
+        self.assertFalse(state["extensionForm"].get("minimal"))
+        self.assertFalse(state["extensionForm"]["outdated"])
 
     def test_minimal_owner_and_explicit_modes(self):
         owner = "Catalogs/Краски.xml"
@@ -936,14 +1057,12 @@ class BorrowForm(McpArea):
         self.assertEqual(reply["objects"], ["Catalog.Краски.Attribute.Запас"])
         self.assertEqual(reply["files"], [owner])
 
-    def test_minimal_ignores_missing_links_until_requested(self):
+    def test_basic_missing_resources(self):
         source = listing(["Create"]).replace("<UserVisible>",
                  "<BackColor>style:Краска</BackColor><Picture><xr:Ref>CommonPicture.Образец</xr:Ref></Picture><UserVisible>")
         write(self.src, BODY, source.replace("</Button>", "<Picture><xr:Abs>Picture.png</xr:Abs></Picture></Button>"))
-        result = self.ask("borrow_metadata", modulePath=MODULE)
-        self.assertTrue(result.get("created"), result)
         before = files(self.ext)
-        result = self.ask("borrow_metadata", modulePath=MODULE, mainAttribute="All")
+        result = self.ask("borrow_metadata", modulePath=MODULE)
         for name in ("StyleItem.Краска", "CommonPicture.Образец", "Проба/Picture.png"):
             self.assertIn(name, result.get("error", ""))
         self.assertEqual(files(self.ext), before)
@@ -1000,7 +1119,7 @@ class BorrowForm(McpArea):
         source = source.replace("</Attributes>", table + "</Attributes>").replace(
             "</Button>", '</Button><Table name="Пробы" id="4"><DataPath>Пробники</DataPath></Table>')
         write(self.src, BODY, source.replace("</Command>", setting("Use", "false", "true") + "</Command>"))
-        form = self.add(fqn=FQN)
+        form = self.add(fqn=FQN, mainAttribute="Form")
         self.assertNotIn("Role.", self.text(self.ext, BODY))
         for part in (form, form.find("BaseForm")):
             self.assertIsNone(part.find("Commands"))
@@ -1013,7 +1132,7 @@ class BorrowForm(McpArea):
 
     def test_options_and_storage(self):
         before = files(self.src)
-        form = self.add(fqn=FQN)
+        form = self.add(fqn=FQN, mainAttribute="Form")
         for name, location in OPTIONS.items():
             path = self.ext / f"FunctionalOptions/{name}.xml"
             self.assertTrue(path.is_file(), name)
@@ -1027,7 +1146,7 @@ class BorrowForm(McpArea):
         for part in (form, form.find("BaseForm")):
             self.assertEqual([e.text for e in part.findall("Attributes/Attribute/FunctionalOptions/Item")],
                              ["FunctionalOption." + name for name in OPTIONS])
-        self.assertEqual(self.ask("borrow_metadata", fqn=FQN)["files"], [])
+        self.assertEqual(self.ask("borrow_metadata", fqn=FQN, mainAttribute="Form")["files"], [])
         self.assertEqual(files(self.src), before)
 
     def test_add_list_later(self):
@@ -1039,7 +1158,7 @@ class BorrowForm(McpArea):
         for part in (form, form.find("BaseForm")):
             self.assertEqual([c.text for c in part.find("CommandSet")], ["Close", "CustomizeForm", "Help"])
         write(self.ext, MODULE, "// Правка")
-        self.add(fqn=FQN)
+        self.add(fqn=FQN, mainAttribute="Form")
         source = self.src / BODY
         merged = (self.ext / BODY).read_bytes()
         self.assertEqual(merged, borrowed_form_xml(source, "Form"))
@@ -1049,6 +1168,6 @@ class BorrowForm(McpArea):
     def test_missing_storage_does_not_publish(self):
         describe(self.src, "InformationRegisters/Цены.xml", descriptor("InformationRegister", "Цены"))
         before = files(self.ext)
-        result = self.ask("borrow_metadata", fqn=FQN)
+        result = self.ask("borrow_metadata", fqn=FQN, mainAttribute="Form")
         self.assertIn(OPTIONS["Видимость"], result.get("error", ""))
         self.assertEqual(files(self.ext), before)
