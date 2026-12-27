@@ -1,0 +1,275 @@
+"""Edit independent dynamic-list sections without serializing the form or the DCS settings."""
+
+from datetime import datetime
+import re
+from xml.sax.saxutils import escape
+
+import creation
+from designer_xml import formatted, namespaces
+from dynamic_list import ORDER
+from form_appearance import COMPARISONS, PRIMITIVES, TYPE
+from language import tr
+from metadata import NAME, xml
+from properties import _spans
+
+
+# Path to the container, repeating element and its place among siblings.
+LAYOUT = {
+    "always": (("UseAlways",), "Field", ()),
+    "fields": (("Settings",), "Field", ORDER),
+    "calculated": (("Settings",), "CalculatedField", ORDER),
+    "parameters": (("Settings",), "Parameter", ORDER),
+    "filter": (("Settings", "ListSettings", "filter"), "item", ("item", "viewMode", "userSettingID")),
+    "order": (("Settings", "ListSettings", "order"), "item", ("item", "viewMode", "userSettingID")),
+    "appearance": (("Settings", "ListSettings", "conditionalAppearance"), "item", ("item", "viewMode", "userSettingID")),
+    "groups": (("Settings", "ListSettings"), "item", ("item", "itemsViewMode", "itemsUserSettingID")),
+}
+LIST_ORDER = ("dataParameters", "filter", "order", "conditionalAppearance", "item", "itemsViewMode", "itemsUserSettingID")
+NS = namespaces("dcsset dcscor dcssch v8 v8ui xsi xs", "2.20")
+ZERO = "0001-01-01T00:00:00"
+BAD_TEXT = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+COLORS = {"ЦветФона", "ЦветТекста"}
+
+
+def require(condition):
+    if not condition:
+        raise ValueError(tr("Проверьте поля и значения настроек списка"))
+
+
+def text(value):
+    require(isinstance(value, str) and not BAD_TEXT.search(value))
+    return escape(value)
+
+
+def field(value):
+    require(isinstance(value, str) and all(NAME.fullmatch(key) for key in value.split(".")))
+    return value
+
+
+def literal(kind, value):
+    require(kind in PRIMITIVES and isinstance(value, str))
+    if kind == "xs:dateTime":
+        try:
+            datetime.strptime(value, "%Y-%m-%dT%H:%M:%S")
+        except ValueError:
+            raise ValueError(tr("Проверьте дату в настройках списка")) from None
+    if kind == "xs:decimal":
+        require(re.fullmatch(r"[+-]?[0-9]+(?:\.[0-9]+)?", value))
+    if kind == "xs:boolean":
+        require(value in ("true", "false"))
+    return text(value)
+
+
+def parameter(row):
+    require(row.keys() == {"name", "type", "value"} and isinstance(row["name"], str) and NAME.fullmatch(row["name"]))
+    name, kind = row["name"], row["type"]
+    value = literal(kind, row["value"])
+    qualifiers = {
+        "xs:string": "<v8:StringQualifiers><v8:Length>0</v8:Length><v8:AllowedLength>Variable</v8:AllowedLength></v8:StringQualifiers>",
+        "xs:decimal": "<v8:NumberQualifiers><v8:Digits>0</v8:Digits><v8:FractionDigits>0</v8:FractionDigits>"
+                      "<v8:AllowedSign>Any</v8:AllowedSign></v8:NumberQualifiers>",
+        "xs:dateTime": "<v8:DateQualifiers><v8:DateFractions>DateTime</v8:DateFractions></v8:DateQualifiers>",
+    }
+    return (f'<Parameter><dcssch:name>{name}</dcssch:name><dcssch:title xsi:type="v8:LocalStringType">'
+            f'<v8:item><v8:lang>ru</v8:lang><v8:content>{name}</v8:content></v8:item></dcssch:title>'
+            f'<dcssch:valueType><v8:Type>{kind}</v8:Type>{qualifiers.get(kind, "")}</dcssch:valueType>'
+            f'<dcssch:value xsi:type="{kind}">{value}</dcssch:value>'
+            '<dcssch:useRestriction>true</dcssch:useRestriction></Parameter>')
+
+
+def comparison(row):
+    require(isinstance(row, dict) and row.keys() == {"field", "comparison", "type", "value"})
+    op, kind = row["comparison"], row["type"]
+    require(isinstance(op, str) and op in COMPARISONS)
+    right = ""
+    if op not in ("Filled", "NotFilled"):
+        value = field(row["value"]) if kind == "dcscor:Field" else literal(kind, row["value"])
+        right = f'<dcsset:right xsi:type="{kind}">{value}</dcsset:right>'
+    else:
+        require(not row["value"] and not kind)
+    return ('<dcsset:item xsi:type="dcsset:FilterItemComparison">'
+            f'<dcsset:left xsi:type="dcscor:Field">{field(row["field"])}</dcsset:left>'
+            f'<dcsset:comparisonType>{op}</dcsset:comparisonType>{right}</dcsset:item>')
+
+
+def appearance(row):
+    require(row.keys() == {"field", "parameter", "value", "filter"} and isinstance(row["filter"], list))
+    prop, value = row["parameter"], row["value"]
+    require(isinstance(prop, str) and prop in COLORS and isinstance(value, str) and re.fullmatch("#[0-9A-Fa-f]{6}", value))
+    selection = ""
+    if row["field"]:
+        selection = f'<dcsset:item><dcsset:field>{field(row["field"])}</dcsset:field></dcsset:item>'
+    conditions = "".join(comparison(c) for c in row["filter"])
+    return (f'<dcsset:item><dcsset:selection>{selection}</dcsset:selection><dcsset:filter>{conditions}</dcsset:filter>'
+            '<dcsset:appearance><dcscor:item xsi:type="dcsset:SettingsParameterValue">'
+            f'<dcscor:parameter>{prop}</dcscor:parameter><dcscor:value xsi:type="v8ui:Color">{value}</dcscor:value>'
+            '</dcscor:item></dcsset:appearance></dcsset:item>')
+
+
+def render(key, row):
+    if key == "always":
+        return f"<Field>{field(row)}</Field>"
+    require(isinstance(row, dict))
+    if key == "parameters":
+        return parameter(row)
+    if key == "filter":
+        return comparison(row)
+    if key == "appearance":
+        return appearance(row)
+    if key == "calculated":
+        require(row.keys() == {"name", "expression"} and isinstance(row["name"], str)
+                and NAME.fullmatch(row["name"]) and row["expression"])
+        return (f'<CalculatedField><dcssch:dataPath>{row["name"]}</dcssch:dataPath>'
+                f'<dcssch:expression>{text(row["expression"])}</dcssch:expression></CalculatedField>')
+    path = field(row.get("field"))
+    if key == "fields":
+        require(row.keys() == {"path", "field"})
+        return ('<Field xsi:type="dcssch:DataSetFieldField">'
+                f'<dcssch:dataPath>{field(row["path"])}</dcssch:dataPath><dcssch:field>{path}</dcssch:field></Field>')
+    if key == "order":
+        require(row.keys() == {"field", "direction"} and row["direction"] in ("Asc", "Desc"))
+        return (f'<dcsset:item xsi:type="dcsset:OrderItemField"><dcsset:field>{path}</dcsset:field>'
+                f'<dcsset:orderType>{row["direction"]}</dcsset:orderType></dcsset:item>')
+    require(key == "groups" and row.keys() == {"field"})
+    return ('<dcsset:item xsi:type="dcsset:StructureItemGroup"><dcsset:groupItems>'
+            f'<dcsset:item xsi:type="dcsset:GroupItemField"><dcsset:field>{path}</dcsset:field>'
+            '<dcsset:groupType>Items</dcsset:groupType><dcsset:periodAdditionType>None</dcsset:periodAdditionType>'
+            f'<dcsset:periodAdditionBegin xsi:type="xs:dateTime">{ZERO}</dcsset:periodAdditionBegin>'
+            f'<dcsset:periodAdditionEnd xsi:type="xs:dateTime">{ZERO}</dcsset:periodAdditionEnd>'
+            '</dcsset:item></dcsset:groupItems></dcsset:item>')
+
+
+def read(key, item):
+    def value(path):
+        return item.findtext(path, "")
+
+    if key == "always":
+        return item.text or ""
+    if key == "fields":
+        return dict(path=value("dataPath"), field=value("field"))
+    if key == "calculated":
+        return dict(name=value("dataPath"), expression=value("expression"))
+    if key == "parameters":
+        return dict(name=value("name"), type=value("valueType/Type"), value=value("value"))
+    if key == "filter":
+        right = item.find("right")
+        return dict(field=value("left"), comparison=value("comparisonType"),
+                    type=right.get(TYPE, "") if right is not None else "", value=value("right"))
+    if key == "appearance":
+        return dict(field=value("selection/item/field"), parameter=value("appearance/item/parameter"),
+                    value=value("appearance/item/value"), filter=[read("filter", c) for c in item.findall("filter/item")])
+    if key == "order":
+        return dict(field=value("field"), direction=value("orderType"))
+    return dict(field=value("groupItems/item/field"))
+
+
+def shape(node):
+    return (node.tag, node.attrib, node.text if not len(node) else (node.text or "").strip(),
+            [(shape(child), (child.tail or "").strip()) for child in node])
+
+
+def rows(attr, key):
+    """A section is writable only if all its rows can be represented without losing data."""
+    path, tag, _ = LAYOUT[key]
+    parent = attr
+    for name in path:
+        matches = parent.findall(name)
+        if not matches:
+            return []
+        if len(matches) > 1:
+            return None
+        parent = matches[0]
+    result = []
+    for item in parent.findall(tag):
+        row = read(key, item)
+        try:
+            sample = xml(f"<Sample{NS}>{render(key, row)}</Sample>".encode())[0]
+        except ValueError:
+            return None
+        if shape(item) != shape(sample):
+            return None
+        result.append(row)
+    return result
+
+
+def describe(attr):
+    return {key: rows(attr, key) for key in LAYOUT}
+
+
+def rank(parent, tag, order):
+    later = order[order.index(tag) + 1:] if tag in order else ()
+    return next((i for i, item in enumerate(parent) if item.tag in later), None)
+
+
+def locate(root, ref):
+    item = root
+    for index in ref.split(".")[1:]:
+        item = item[int(index)]
+    return item
+
+
+def qualify(content):
+    tag, rest = content.split(">", 1)
+    return tag + NS + ">" + rest
+
+
+def replace(raw, ref, key, values):
+    attr = locate(xml(raw), ref)
+    path, tag, order = LAYOUT[key]
+    old = rows(attr, key)
+    if old is None:
+        raise ValueError(tr("Сложное свойство списка доступно только для чтения"))
+    require(isinstance(values, list) and len(values) <= 1000)
+    if values == old:
+        return raw
+    parts = [render(key, row) for row in values]
+    if key not in ("filter", "appearance"):
+        names = [v if isinstance(v, str) else v.get("name") or v.get("path") or v["field"] for v in values]
+        require(len(names) == len({name.casefold() for name in names}))
+    parent = attr
+    for i, name in enumerate(path):
+        child = parent.find(name)
+        if child is None:
+            content = "".join(parts)
+            for wrapper in reversed(path[i:]):
+                tag_name = "dcsset:" + wrapper if wrapper in LIST_ORDER else wrapper
+                content = f"<{tag_name}>{content}</{tag_name}>"
+            sequence = ("UseAlways", "Save", "Settings") if i == 0 else ORDER if i == 1 else LIST_ORDER
+            before = rank(parent, name, sequence)
+            return creation.insert(raw, ref, formatted(qualify(content), ref.count(".") + 1), before, container=parent.tag)
+        ref += "." + str(list(parent).index(child))
+        parent = child
+
+    indices = [i for i, child in enumerate(parent) if child.tag == tag]
+    addresses = [f"{ref}.{i}" for i in indices]
+    spans = _spans(raw, {*addresses, ref}, whole=True)
+    level = ref.count(".") + 1
+    line = b"\r\n" if b"\r\n" in raw else b"\n"
+    if key == "always" and not parts:
+        start, end = spans[ref]
+        require(not parent.attrib and len(parent) == len(indices) and not (parent.text or "").strip()
+                and b"<!" not in raw[start:end] and b"<?" not in raw[start:end])
+        return raw[:start] + raw[end:]
+    if len(parts) > len(indices):
+        extra = "".join(qualify(part) for part in parts[len(indices):])
+        before = rank(parent, tag, order)
+        # Only a self-closing element needs the original namespace prefix for the closing tag.
+        start, end = spans[ref]
+        opening = re.match(rb"<([^\s/>]+)", raw[start:end])
+        raw = creation.insert(raw, ref, formatted(extra, level), before, container=opening[1].decode())
+    for i in reversed(range(len(indices))):
+        if i < len(values) and old[i] == values[i]:
+            continue
+        start, end = spans[addresses[i]]
+        if b"<!" in raw[start:end] or b"<?" in raw[start:end]:
+            raise ValueError(tr("Сложное свойство списка доступно только для чтения"))
+        content = formatted(qualify(parts[i]), level).encode().replace(b"\r\n", line) if i < len(parts) else b""
+        raw = raw[:start] + content + raw[end:]
+    return raw
+
+
+def update(raw, ref, sections):
+    require(isinstance(sections, dict) and sections.keys() <= LAYOUT.keys())
+    for key, values in sections.items():
+        raw = replace(raw, ref, key, values)
+    return raw

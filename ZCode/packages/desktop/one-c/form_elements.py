@@ -16,6 +16,7 @@ import form_clipboard
 import form_controls
 import form_events
 import form_rename
+import list_sections
 import managed_forms
 from attribute_removal import checked_patch
 from data_types import attribute_source, description, form_object, read_types
@@ -931,7 +932,9 @@ def project(dump, rel, raw, structure, draft, support, mode, renames=None, pictu
             name = None
         elif "dynamicList" in step:
             spec = step["dynamicList"]
-            if not isinstance(spec, dict) or spec.keys() not in ({"name", "settings"}, {"name", "removeAlways"}) or not mode:
+            if (not isinstance(spec, dict) or spec.keys() not in ({"name", "settings"}, {"name", "removeAlways"},
+                                                                 {"name", "sections"}, {"name", "settings", "sections"})
+                    or not mode or ("settings" in spec and not isinstance(spec["settings"], dict))):
                 raise ValueError(tr("Настройки списка недоступны для изменения"))
             name = existing_name(spec["name"])
             node = form_field(inspect_xml(raw)["nodes"], "0", "Attribute", name, support, mode)
@@ -942,7 +945,14 @@ def project(dump, rel, raw, structure, draft, support, mode, renames=None, pictu
                     raise ValueError(tr("Состав полей изменился. Проверьте список заново."))
                 raw = drop_lost_fields(raw, None, name, available, lost_always=lost)
             else:
-                raw = dynamic_list.update(raw, xml(raw), node, spec["settings"], dump)
+                raw = dynamic_list.update(raw, xml(raw), node, spec.get("settings"), dump)
+                if "sections" in spec:
+                    raw = list_sections.update(raw, node["id"], spec["sections"])
+                    if "always" in spec["sections"]:
+                        current = paths(dump, rel, raw, draft)
+                        for path in spec["sections"]["always"]:
+                            if current.get(path, {}).get("table") != name:
+                                raise ValueError(tr("Колонка не принадлежит этой таблице"))
             available = paths(dump, rel, raw, draft)
         elif "removeAttribute" in step or "renameAttribute" in step:
             remove = "removeAttribute" in step

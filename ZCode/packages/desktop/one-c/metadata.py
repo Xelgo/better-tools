@@ -1268,7 +1268,8 @@ class Dump:
             import dynamic_list
             data = dynamic_list.settings(attr)
             kind, _, source = data["table"].partition('.')
-            list_sources[name] = dict(kind=kind, source=source, settings=data)
+            import list_sections
+            list_sources[name] = dict(kind=kind, source=source, settings=data, sections=list_sections.describe(attr))
             settings = attr.find('Settings')
             if settings is None:
                 return

@@ -11,7 +11,9 @@ from metadata import NAME, TYPE_NAMES, localized, type_summary
 from properties import _spans
 from standard_attributes import DEFAULTS
 
-ORDER = ("ManualQuery", "DynamicDataRead", "QueryText", "Field", "CalculatedField", "Parameter", "KeyType", "KeyField",
+FLAGS = {"autoFill": "AutoFillAvailableFields", "autoSave": "AutoSaveUserSettings",
+         "getInvisible": "GetInvisibleFieldPresentations"}
+ORDER = ("AutoFillAvailableFields", "ManualQuery", "DynamicDataRead", "QueryText", "Field", "CalculatedField", "Parameter", "KeyType", "KeyField",
          "MainTable", "AutoSaveUserSettings", "GetInvisibleFieldPresentations", "ListSettings")
 KEYS = {"", "RowNumber", "FieldValue", "RowKey"}
 TABLES = {kind.casefold(): kind for kind in DEFAULTS if kind != "TabularSection"}
@@ -26,7 +28,8 @@ def settings(attr):
     return dict(manual=attr.findtext("Settings/ManualQuery") == "true",
                 read=attr.findtext("Settings/DynamicDataRead") != "false",
                 query=attr.findtext("Settings/QueryText", ""), table=attr.findtext("Settings/MainTable", ""),
-                keyType=attr.findtext("Settings/KeyType", ""), keys=[e.text or "" for e in attr.findall("Settings/KeyField")])
+                keyType=attr.findtext("Settings/KeyType", ""), keys=[e.text or "" for e in attr.findall("Settings/KeyField")],
+                **{key: attr.findtext("Settings/" + tag) != "false" for key, tag in FLAGS.items()})
 
 
 def source(dump, table):
@@ -42,6 +45,8 @@ def source(dump, table):
 
 
 def values(spec, old, dump):
+    if isinstance(spec, dict):
+        spec = {key: old[key] for key in FLAGS} | spec
     if (not isinstance(spec, dict) or spec.keys() != old.keys()
             or not all(isinstance(spec[k], type(v)) for k, v in old.items())):
         raise ValueError(tr("Проверьте настройки динамического списка"))
@@ -65,9 +70,10 @@ def values(spec, old, dump):
         raise ValueError(tr("Для ключа по значению выберите одно поле"))
     if key == "RowKey" and not fields:
         raise ValueError(tr("Укажите поля ключа строки"))
-    return dict(ManualQuery=[str(spec["manual"]).lower()], DynamicDataRead=[str(spec["read"]).lower()],
+    flags = {tag: [] if spec[key] else ["false"] for key, tag in FLAGS.items() if spec[key] != old[key]}
+    return dict(ManualQuery=[str(spec["manual"]).lower()], DynamicDataRead=[str(bool(table) and spec["read"]).lower()],
                 QueryText=[query] if query else [], MainTable=[table] if table else [],
-                KeyType=[key] if key else [], KeyField=fields)
+                KeyType=[key] if key else [], KeyField=fields, **flags)
 
 
 def update(raw, root, node, spec, dump):
@@ -79,6 +85,8 @@ def update(raw, root, node, spec, dump):
     if (len(types) != 1 or (types[0] or "").split(":")[-1] != "DynamicList" or len(attr.findall("Settings")) > 1
             or box is not None and box.get("{http://www.w3.org/2001/XMLSchema-instance}type", "DynamicList").split(":")[-1] != "DynamicList"):
         raise ValueError(tr("Выберите реквизит типа ДинамическийСписок"))
+    if spec is None and box is not None:
+        return raw
     parts = values(spec, settings(attr), dump)
     if box is None:
         body = "".join(f"<{tag}>{escape(v)}</{tag}>" for tag in ORDER for v in parts.get(tag, ()))
@@ -106,6 +114,8 @@ def update(raw, root, node, spec, dump):
                 continue
             refs = {f"{ref}.{i}" for i, key in enumerate(tags) if key == tag}
             for start, end in sorted(_spans(raw, refs, whole=True).values(), reverse=True):
+                if b"<!" in raw[start:end] or b"<?" in raw[start:end]:
+                    raise ValueError(tr("Сложное свойство списка доступно только для чтения"))
                 raw = raw[:start].rstrip() + raw[end:]
             tags = [key for key in tags if key != tag]
         else:
@@ -268,9 +278,23 @@ def selection(attr, obj, dump, implicit):
     return result, complete and bool(result)
 
 
+def explicit_fields(attr, selected):
+    result = {}
+    for field in attr.findall("Settings/Field"):
+        key, source_name = field.findtext("dataPath", ""), field.findtext("field", "")
+        if not NAME.fullmatch(key):
+            continue
+        info = next((data for name, data in selected.items() if source_name in (name, data[0])), None)
+        result[key] = (key, localized(field, "title") or (info[1] if info else key), info[2] if info else "")
+    return result
+
+
 def columns(attr, obj, dump):
     implicit = {"defaultpicture", "settingscomposer", "filter", "order"}
     result, complete = selection(attr, obj, dump, implicit)
+    if attr.findtext("Settings/AutoFillAvailableFields") == "false":
+        result = explicit_fields(attr, result)
+        complete = bool(result)
     for field in attr.findall("Settings/CalculatedField"):
         name = field.findtext("dataPath", "")
         if NAME.fullmatch(name):
