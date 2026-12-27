@@ -108,10 +108,9 @@ window.formBindings = (() => {
       `<label class="bindingCheck"><input id="bindCreate" type="checkbox">${esc(tr("Создать процедуру, если её нет"))}</label>` +
       '<div id="bindNotice" class="bindingInfo"></div>';
   }
-  function action(info, name, context, args) {
-    const count = args ? args.split(",").length : 0;
-    const methods = info.methods.filter(m => m.context === context && m.count === count).map(m => m.name);
-    list("bindingMethods", methods);
+  function action(info, name, event) {
+    const methods = info.methods.filter(m => formPropertyGroups.parameters(event, m) !== undefined);
+    list("bindingMethods", methods.map(m => m.name));
     const input = $("bindMethod"), check = $("bindCreate");
     input.value = name;
     check.onchange = () => {
@@ -119,8 +118,13 @@ window.formBindings = (() => {
     };
     input.oninput = () => {
       const key = input.value.trim();
-      $("bindSignature").textContent = "&" + context + " · " + (key || tr("Обработчик")) + "(" + args + ")";
-      check.disabled = methods.some(method => method.toLowerCase() === key.toLowerCase());
+      const method = methods.find(m => m.name.toLowerCase() === key.toLowerCase());
+      const args = formPropertyGroups.parameters(event, method) ?? event.args;
+      const warning = method?.async && /Отказ|СтандартнаяОбработка/.test(args)
+        ? " " + tr("В 1С изменения параметров асинхронной процедуры не вернутся в форму.") : "";
+      $("bindSignature").textContent = "&" + event.context + " · " + (method?.async ? "Асинх " : "") +
+        (key || tr("Обработчик")) + "(" + args + ")" + warning;
+      check.disabled = !!method;
       check.checked = !check.disabled;
       check.onchange();
     };
@@ -169,7 +173,7 @@ window.formBindings = (() => {
       if (helper) return;
       const handler = current();
       const defaultName = generated(selectedOption("generation"), selectedOption("callType"));
-      action(info, named || handler || defaultName, row.context, row.args);
+      action(info, named || handler || defaultName, row);
       $("bindNotice").textContent = handler ? tr("Назначен обработчик {handler}", { handler: (handler) + "" }) : tr("Обработчик ещё не назначен");
     }
     function changeEvent() {
@@ -284,7 +288,7 @@ window.formBindings = (() => {
       $("bindTitle").disabled = !!existing;
       $("bindTitle").closest("label").hidden = !!existing;
       if (existing) $("bindTitle").value = "";
-      action(info, existing?.handler || name, "НаКлиенте", "Команда");
+      action(info, existing?.handler || name, {context: "НаКлиенте", args: "Команда", parameterless: existing?.handler});
       const used = info.buttons.filter((b) => b.command === "Form.Command." + name);
       $("bindNotice").textContent = used.length
         ? tr("Обработчик изменится для всех кнопок команды · {value}", { value: (used.map((b) => b.name).join(", ")) + "" })

@@ -157,7 +157,7 @@ window.subscriptions = (() => {
     projects.modal(tr("Выбор модуля"),
       `<label for="moduleEventList">${esc(tr("Серверный общий модуль"))}</label>` +
       '<select id="moduleEventList" size="9"></select>' +
-      `<label for="eventSearch">${esc(tr("Имя процедуры"))}</label><input id="eventSearch" autocomplete="off">` +
+      `<label for="subscriptionHandlerName">${esc(tr("Имя процедуры"))}</label><input id="subscriptionHandlerName" autocomplete="off">` +
       '<div id="eventSignature"></div>', tr("ОК"), async () => {
         const item = modules[list.selectedIndex];
         const name = input.value.trim();
@@ -192,7 +192,7 @@ window.subscriptions = (() => {
         updateMethods(tab);
         window.jumpLine(pos.line, pos.column);
       });
-    const list = $("moduleEventList"), input = $("eventSearch");
+    const list = $("moduleEventList"), input = $("subscriptionHandlerName");
     for (const m of modules) list.append(new Option(m.name, m.path));
     list.selectedIndex = modules.length ? 0 : -1;
     input.value = node.name;

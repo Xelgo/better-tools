@@ -511,7 +511,7 @@ def borrow(source, extension, rel, body, *, preview=False):
         raise ValueError(tr("Выберите форму"))
     if attribute:
         creation.validate_name(attribute)
-    plan.ensure(rel)
+    plan.ensure(rel, shell=body.get("typeOnly") is True and not ref and len(parts) == 2)
     result_ref = plan.field(rel, chain) if chain else ""
     if chosen.tag in FORMS:
         plan.form(rel, mode, attribute)

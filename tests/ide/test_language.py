@@ -370,6 +370,51 @@ class Workspace(browser.Browser):
             self.assertEqual(saved.value.json()["error"], f"Subsystem changed on disk. {path} Your edits remain in the tab.")
             expect(child).not_to_be_checked()
 
+    def test_document_links_accept_both_names_in_english(self):
+        self.root = self.folder / "links"
+        browser.write(self.root, "Configuration.xml", browser.descriptor("Configuration", "Склад",
+                      "<Document>Заказ</Document><Document>Счёт</Document><Catalog>Счёт</Catalog>"))
+        for kind, name in (("Document", "Заказ"), ("Document", "Счёт"), ("Catalog", "Счёт")):
+            browser.write(self.root, f"{kind}s/{name}.xml", browser.descriptor(
+                kind, name, properties="<BasedOn/>" if kind == "Document" else ""))
+        with self.window() as page:
+            page.evaluate("path => openReference(path)", "Documents/Заказ.xml")
+            page.locator("#objectTabs").get_by_text("Create based on", exact=True).click()
+            source = page.locator(".registerPicker input")
+            expect(source).to_have_accessible_name("Source object")
+            source.fill("Счёт")
+            page.click(".registerPicker button")
+            page.get_by_role("button", name="Document.Счёт", exact=True).click()
+            remove = page.get_by_role("button", name="Remove link to Document.Счёт")
+            expect(remove).to_be_visible()
+            source.fill("Документ.Счёт")
+            page.click(".registerPicker button")
+            expect(page.locator("#status")).to_contain_text("Link already exists")
+            remove.click()
+            expect(remove).to_have_count(0)
+            source.fill("Catalog.Счёт")
+            page.click(".registerPicker button")
+            expect(page.locator(".documentLink .objectLink")).to_have_text("Catalog.Счёт")
+            page.click("#save")
+            page.wait_for_function("!active.saving && !active.dirty")
+            raw = (self.root / "Documents/Заказ.xml").read_text("utf-8-sig")
+            self.assertIn("Catalog.Счёт", raw)
+            self.assertNotIn("Document.Счёт", raw)
+
+    def test_english_command_button_inserts_bsl(self):
+        self.root = self.folder / "commands"
+        browser.write(self.root, "Configuration.xml", browser.descriptor(
+            "Configuration", "Проект", "<CommonCommand>Просмотр</CommonCommand>"))
+        browser.write(self.root, "CommonCommands/Просмотр.xml", browser.descriptor("CommonCommand", "Просмотр"))
+        module = "CommonCommands/Просмотр/Ext/CommandModule.bsl"
+        browser.write(self.root, module, "")
+        with self.window() as page:
+            page.evaluate("path => openReference(path)", module)
+            button = page.get_by_role("button", name="Insert command handler")
+            expect(button).to_have_attribute("title", "Insert ОбработкаКоманды with the &НаКлиенте directive")
+            button.click()
+            self.assertIn("Процедура ОбработкаКоманды(", page.evaluate("active.model.getValue()"))
+
     def test_ambiguous_module_in_english(self):
         with self.window() as page:
             page.evaluate("path => window.openReference(path)", browser.COMMON)

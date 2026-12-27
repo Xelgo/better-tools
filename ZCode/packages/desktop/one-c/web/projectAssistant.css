@@ -110,6 +110,7 @@
 }
 .wsBasePicker {
   position: relative;
+  flex: 1;
 }
 #wsOwnerDialog .wsBar strong {
   white-space: normal;

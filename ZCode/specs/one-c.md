@@ -215,7 +215,11 @@ IDE восстанавливает каждый черновик один раз
 
 Конфигуратор не выгружает узел `StandardAttributes`, если у всех стандартных реквизитов объекта значения по умолчанию. Тогда их состав для данных объекта и формы даёт `standard_attributes.py` по виду и свойствам объекта. Такие реквизиты доступны только для чтения, в дерево метаданных, сравнение и поиск не попадают. В `DataPath` формы записывается английское имя: `Объект.Number`.
 
-При записи состава движений документа ссылки следуют порядку UUID регистров в выгрузке. Для новой формы и макета читатель формирует XML с пространствами имён своей версии. Пустой модуль формы доступен как виртуальный узел до первой записи кода. Первая запись пустого модуля BSL использует CRLF, у непустых файлов сохраняется исходный формат строк.
+Вкладки документа "Движения" и "Ввод на основании" принимают имя объекта и полное имя на русском или английском языке. При совпадении имён пользователь выбирает вид объекта. В расширении список ограничен объектами расширения. Для новых ссылок редактор использует английское имя вида и проверяет состав конфигурации. Добавить дубль нельзя.
+
+Кнопка "Убрать связь" и клавиша Delete убирают одну ссылку. Переход по остальным ссылкам, отмена и повтор правок остаются доступны. Проверить сохранение и повторное добавление без дублей, в том числе у заимствованного документа с собственными регистрами расширения.
+
+При записи документа редактор сохраняет исходные байты и порядок оставшихся элементов RegisterRecords и BasedOn, включая дубли, UUID и ссылки на объекты без файла или вне состава конфигурации. Новые регистры добавляет в конец списка в порядке UUID. Для новой формы и макета читатель формирует XML с пространствами имён своей версии. Пустой модуль формы доступен как виртуальный узел до первой записи кода. Первая запись пустого модуля BSL использует CRLF, у непустых файлов сохраняется исходный формат строк.
 
 Если «Ввод по строке» содержит только стандартные реквизиты текущего объекта, в карточке можно выбрать их состав и порядок. MCP принимает эти ссылки массивом. Отключение стандартного поля нулевой длиной исключает его из такого списка. Произвольный состав, дополнительные атрибуты и неизвестные ссылки остаются без изменений.
 
@@ -278,6 +282,8 @@ MCP `set_common_picture` загружает одно изображение в �
 Проверить на временной выгрузке выбор трёх уровней, открытие модуля, добавление, отмену и повтор, сохранение списка URI и типов, повторное открытие и импорт в отдельную базу.
 
 ## Подписки на события
+
+Поле "Имя процедуры" задаёт имя в подписи, в модуле и в ссылке подписки. По умолчанию подставляется имя подписки. Поиск в журнале событий сохраняет своё значение.
 
 В карточке и панели свойств «Источник» можно изменить быстрым выбором или через общий редактор типов. В диалоге доступны поиск по типу и имени, раскрытие типов до объектов текущего проекта и независимые флажки. Уже выбранные объекты видны при открытии. Поиск сохраняет выбор за пределами видимого списка. Можно подтвердить пустой набор. Сохранённые ссылки, отсутствующие в списке доступных источников, показаны под исходными именами и удаляются только при явном снятии выбора или замене набора быстрым выбором. Подтверждение исходного набора, «Отмена» и Escape оставляют черновик без изменений.
 
@@ -998,6 +1004,8 @@ F12 and Ctrl+click (Cmd+click on macOS) on metadata names open the object card a
 
 Shift+F12 and "Найти использования" in the editor and navigator use /api/usages. Methods, objects, attributes, tabular sections and forms share the same cancellable scan of saved files in the selected configuration and linked projects. Include local calls and XML handlers of external modules. The panel and MCP find_usages share group totals and reasons for possible uses, including names in dynamic code, short form names, fields in composition settings and handlers assigned by other modules. Group repeated uncertain calls and field names by file and reason, count mentions and collapse "Возможно" after the certain results. Exclude references to a different owner. A query field with an unresolved source is a possible use.
 
+For attribute searches, keep unresolved references through another field in code and form data paths as possible uses. Exclude direct columns of another object's tabular section, including those of linked external processors and reports. Skip query parameters and aliases declared with КАК or AS across line breaks. A keyword inside a comment does not declare an alias.
+
 Show progress and pages of 1000 matches. Distinguish platform events and missing declarations from empty results. Keep the next page available after cancellation or failure. Scan the descriptor of an external project even without a module folder. Report unread projects and files and explain the limits of an empty search (drafts, protected modules without text, Form.bin and assembled names). Mark results stale after source changes or checkout. Click or Enter opens the source without closing the list. Repeat starts a fresh search. Both function keys are configurable.
 
 Keep separate results and selections for "Поиск" and "Использования". Within each usage group, show the same project, object and file hierarchy as in module search. Up and Down move focus. F8 and Shift+F8 follow matches in the active panel, skipping "Показать ещё". Select the original match only if the text at its saved position still agrees. Both panels warn about drafts and stale results within their own scope.
@@ -1379,6 +1387,8 @@ Exercise the desktop page on a disposable dump. Cancel, create a document, add a
 
 Свойства реквизита объединяют имя, заголовок, тип и признак основного реквизита. При наличии основного реквизита остальные нельзя одновременно назначить основными. Переименование обновляет пути к данным, поля «Использовать всегда» и «Сохранение» в XML формы. Смена типа убирает из этих списков вложенные поля, которых нет у нового типа, и отметку самого реквизита, если новый тип не сохраняется. Отмена возвращает и тип, и списки. Текст модуля остаётся без изменений. Проверить сохранение нового имени вместе с привязкой элемента.
 
+При смене имени реквизита или колонки обновлять все свойства типа LFEDataPath из form_schema.json, включая ReportResult, DetailsData и VariantAppearance. Сохранять индексы, "~" и XML-сущности вне имени. Обновлять AdditionalColumns/@table и значения left, right и value типа Field в условном оформлении. Для CurrentData и ТекущиеДанные учитывать источник таблицы. Строковые значения, выбор элементов оформления и BaseForm оставлять без изменений. При удалении указывать имя ближайшего владельца оставшейся ссылки, свойство и путь. Ограничивать 80 знаками только новое имя реквизита, колонки или элемента.
+
     выбор → вкладка формы → свойства строки
     изменение состава или типа → formSteps → проверка XML → черновик вкладки → дерево, пути и предпросмотр
     Ctrl+S → повторная проверка и запись формы
@@ -1706,6 +1716,8 @@ Update → локальный индекс → сравнение с подтв�
         → мастер закрывается, открывается вкладка «Процессы»
         → выгрузка только отмеченных проектов, проверка файлов
         → Workspace публикует проекты одной ревизией → навигатор перечитывает состав
+
+Мастер импорта ищет базы по части названия или адреса. В полном пути к папке или файлу 1Cv8.1CD он пропускает внешние пробелы, переносы строк и парные двойные кавычки. При сравнении путей не учитывает конечный разделитель, в путях Windows и UNC также регистр. При совпадении Enter выбирает базу из списка с её версией и сохранённым входом. Иначе рядом с совпадениями мастер предлагает проверить введённую папку через fileBase. Выбор стрелками или мышью имеет приоритет.
 
 При импорте из информационной базы до запуска показывать ошибки ввода в мастере. Выгрузка и расчёт контрольных сумм идут без общей блокировки рабочей области. После запуска показывать этапы, коды и ошибки во вкладке «Процессы». При ошибке не менять состав проектов. После успеха обновлять дерево без перезагрузки окна и без переключения активной вкладки пользователя.
 
@@ -2250,7 +2262,8 @@ reference in a standalone project and in an extension outside the active workspa
 ### Managed form command bindings
 
 Expose Привязать команду in the form toolbar and from the selected button or command.
-Select or create a button, a form command and a one-parameter client procedure. Show the current
+Select or create a button, a form command and a one-parameter client procedure.
+Keep an existing parameterless client action when placing its command button. Show the current
 binding, warn about shared commands, and offer explicit creation of a missing handler. Rebinding
 does not remove old procedures. Double-click the command to navigate to its procedure.
 
@@ -2279,7 +2292,9 @@ Test creation, rebind, stale writes, module navigation, import, apply and export
 
 Support commands before placement, dragging a command to the form to create its button,
 and assigning a form event to a compatible procedure or generating its stub. Use the
-form event signatures from cc-1c-skills for 8.3.27, filtered by main attribute.
+form event signatures from cc-1c-skills filtered by main attribute. Both event pickers and the
+reader accept existing client async procedures and all signature variants available for the form
+version. Reject async server handlers. Generate only the current variant. Keep the module intact when reusing a handler.
 Expose both revisions to MCP. No automatic handler creation without explicit intent.
 Dragging between sibling items in the tree or preview edits the current order draft.
 Drop one or more sibling controls onto the center of a group, page or form root
@@ -2322,6 +2337,8 @@ control. Use the versioned cc-1c-skills catalog, distinguish dynamic lists and t
 sections, and show only compatible module procedures. Jump to existing handlers or create,
 change and remove the XML binding without deleting code. Scope element bindings by ref
 and form revision. Do not attach table control events to the metadata descriptor.
+
+В пустом модуле общей команды и команды объекта кнопка "Вставить обработчик команды" добавляет в черновик процедуру `ОбработкаКоманды(ПараметрКоманды, ПараметрыВыполненияКоманды)` с директивой `&НаКлиенте`. Вставка отменяется одним действием. При открытии код не меняется. В непустом модуле, при запрете редактирования и у заимствованных команд (`extensionOrigin` родителя модуля равен `borrowed`) кнопка скрыта.
 
 Provide Добавить обработчик события from the Monaco context menu and Ctrl+Alt+E on
 supported object and manager modules. Choose signatures by owner and module type. Jump
