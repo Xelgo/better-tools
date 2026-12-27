@@ -369,6 +369,13 @@ for w in CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as! 
     try:
         after(new)
     finally:
+        for count in range(80):
+            running = [pid for pid, cmd in processes() if cmd.startswith((str(old), str(new)))]
+            if not running:
+                break
+            time.sleep(.25)
+        print("Ожидание закрытия, с", count * .25, "осталось процессов", len(running))
+        time.sleep(1)
         saved = state()
         assert len(saved) == 4
         assert list(cli("remove", "1.0.28")["ide"]) == ["1.0.27"]

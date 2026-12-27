@@ -12,6 +12,7 @@ jobs:
       matrix:
         include:
           - {os: ubuntu-22.04, target: linux-x64}
+          - {os: macos-26, target: mac-arm64}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 12
     defaults:
@@ -29,7 +30,33 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: "3.14"
+      - name: Наличие пакета macOS
+        if: runner.os == 'macOS'
+        id: package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          available=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/52156764462/artifacts" --jq 'any(.artifacts[]; .name == "packages-mac-arm64")')
+          echo "available=$available" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        if: steps.package.outputs.available == 'false'
+        with:
+          node-version: "24.14.0"
+      - name: Предварительная проверка из исходников, пока нет пакета
+        if: steps.package.outputs.available == 'false'
+        run: |
+          cd ZCode
+          npm install --global --ignore-scripts pnpm@10.33.2
+          pnpm install --frozen-lockfile --ignore-scripts --config.node-linker=isolated --shamefully-hoist --filter zcode --filter "@zcode/desktop..."
+          cd packages/desktop/one-c
+          python vendor.py --download-grammar
+          cd "$GITHUB_WORKSPACE"
+          rustup target add wasm32-unknown-unknown
+          mkdir -p "$RUNNER_TEMP/packages"
+          python -B packaging/build.py starter 1.1.18 "$RUNNER_TEMP/packages"
+          python -B packaging/build.py ide 1.0.28 "$RUNNER_TEMP/packages"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        if: steps.package.outputs.available != 'false'
         with:
           name: packages-${{ matrix.target }}
           path: ${{ runner.temp }}/packages
