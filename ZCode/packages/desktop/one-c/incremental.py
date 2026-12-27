@@ -863,7 +863,6 @@ def zip_steps(root, name, label, plan, hashes, autonomous, path, activity, *, ag
         args = (["files", *opts, "--partial", "--archive=" + str(path), *files]
                 if partial else [*opts, path])
         load = ["config", "import", *args]
-        apply = ["config", "apply", *opts, "--force"]
     else:
         opts = ["-Extension", name] if name else []
         # 1С 将 -Archive 解释为目录名，必须在其前面传入目录参数。
@@ -875,5 +874,13 @@ def zip_steps(root, name, label, plan, hashes, autonomous, path, activity, *, ag
             listing = path.with_suffix(".txt")
             listing.write_text("\n".join(files), encoding="utf-8-sig")
             load.extend(["-listFile", listing, "-Format", "Hierarchical", "-partial"])
-        apply = ["/UpdateDBCfg", *opts]
-    return [(title, load), (tr("{label} · Применение к базе", {'label': label}), apply)]
+    return [(title, load), apply_step(name, label, autonomous)]
+
+
+def apply_step(name, label, autonomous):
+    if autonomous:
+        opts = ["--extension=" + name] if name else []
+        flags = ["config", "apply", *opts, "--force"]
+    else:
+        flags = ["/UpdateDBCfg", "-Extension", name] if name else ["/UpdateDBCfg"]
+    return tr("{label} · Применение к базе", {'label': label}), flags

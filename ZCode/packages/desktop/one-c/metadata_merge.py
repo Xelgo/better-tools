@@ -503,7 +503,7 @@ class Comparison:
             self.outgoing.append(dict(path=[project["label"], *tree_path(rel)], file=rel, kind=kind))
 
     def compare(self, project, other, supplier=False, baseline=None, progress=None, only=None, *,
-                database=False, stop=None):
+                database=False, stop=None, skip_local=False):
         root = Path(project["path"])
         if root.resolve() != root or other == root:
             raise ValueError(tr("Выберите другую папку исходников"))
@@ -576,6 +576,9 @@ class Comparison:
                     self.form_pictures[key, rel] = str(error)
             path = [project["label"], *tree_path(rel)]
             hashes = digest(left), digest(right)
+            if skip_local and baseline.get(rel) == (hashes[1].hex() if right is not None else None):
+                # В базе остался именно загруженный файл. Новая правка проекта пойдёт в следующий пакет.
+                continue
             if support and rel == RULES:
                 for uid, trail, a, b in support.descriptions():
                     index = len(self.changes)

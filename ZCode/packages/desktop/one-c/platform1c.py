@@ -767,7 +767,10 @@ class Platform:
                 elif self.before_update:
                     self.before_update(base, activity)
             with publish(folder, base, activity) if publish else nullcontext() as attach:
-                for title, flags in plan:
+                for number, (title, flags) in enumerate(plan):
+                    target = update.apply_steps.get(number) if update else None
+                    if target is not None:
+                        update.loaded(target)
                     report = self._plan_step(folder, base, common, title, flags, update, activity)
                     if report is None:
                         self.drain_builds({
@@ -775,6 +778,8 @@ class Platform:
                             "message": tr("{value} · Обновление отменено. Ранее выполненные шаги сохранены.", {'value': base["name"]}),
                         })
                         return
+                    if target is not None:
+                        update.pending_file(target).unlink(missing_ok=True)
                     completed.extend(report)
                     activity.done += 1
             if update and plan:

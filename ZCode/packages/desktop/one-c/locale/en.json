@@ -788,6 +788,8 @@
   "Заголовок кнопки выбора": "Choice button title",
   "Заголовок свернутого отображения": "Collapsed view title",
   "Заголовок формы": "Form title",
+  "Загруженных изменений больше нет в базе.": "The imported changes are no longer in the infobase.",
+  "Загружено, но не применено к базе": "Imported but not applied to the infobase",
   "Задача": "Task",
   "Задачи": "Tasks",
   "Заимствованный объект нельзя скопировать. Выберите оригинал в основной конфигурации.": "Cannot copy an adopted object. Select the original in the main configuration.",
