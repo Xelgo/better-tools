@@ -151,6 +151,7 @@ window.workspaceActions = ({
         if ($("wsDialog").open) $("wsDialog").addEventListener("close", focus, {once:true});
         else focus();
       }
+      if (request.kind === "Language" && active?.n.workspaceId === id && active.borrowWarning) return result;
       const title = request.formAttribute || request.name;
       const tab = draft || tabs.find(t => t.mode === (module ? "bsl" : "form") && t.n.path === destination);
       borrowStatus(tab, result, (result.created ? tr("Добавлено в расширение") : tr("Уже в расширении")) +

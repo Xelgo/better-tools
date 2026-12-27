@@ -12,7 +12,7 @@ from contextlib import suppress
 
 from storage import checked, exclusive_lock
 
-OWNED = re.compile(r"(import|[a-f0-9]{32})-(main|[a-f0-9]{32})-[a-f0-9]{16}\.json")
+OWNED = re.compile(r"(import|[a-f0-9]{32})-(main|[a-f0-9]{32})-[a-f0-9]{16}\.(?:json|apply)")
 WINDOWS = 8
 
 

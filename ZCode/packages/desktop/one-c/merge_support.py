@@ -177,7 +177,7 @@ class DatabaseRules:
         )
 
 
-def link_choices(changes, rows, groups):
+def link_choices(changes, rows, groups, table, needs):
     """A form and a support transition can share a file. Link their union once."""
     neighbors = defaultdict(set)
     for ids in groups:
@@ -185,18 +185,46 @@ def link_choices(changes, rows, groups):
             neighbors[ids[0]].update(ids[1:])
             for i in ids[1:]:
                 neighbors[i].add(ids[0])
-    while neighbors:
-        pending = {next(iter(neighbors))}
+    for dependent, required in needs:
+        neighbors.setdefault(dependent, set())
+        neighbors.setdefault(required, set())
+    start = len(table)
+    for first in list(neighbors):
+        if first not in neighbors:
+            continue
+        pending = {first}
         members = set()
         while pending:
             i = pending.pop()
             members.add(i)
             pending.update(neighbors.pop(i) - members)
-        linked = sorted(members)
-        cause = next((rows[i] for i in linked if changes[i].locked), None)
-        locked = cause is not None
-        for i in linked:
-            if locked and not changes[i].locked:
-                rows[i]["reason"] = tr("Переносится только вместе с закрытым файлом {value}. {value2}", {'value': format(cause['file']), 'value2': format(cause['reason'])})
-            changes[i].locked = locked
-            rows[i].update(locked=locked, linked=linked)
+        for i in members:
+            rows[i]["group"] = len(table)
+        table.append(dict(members=sorted(members), requires=[]))
+
+    # A blocked prerequisite closes its dependents, never the other way around.
+    dependents = defaultdict(set)
+    for child, parent in needs:
+        a, b = rows[child]["group"], rows[parent]["group"]
+        if a != b and a not in dependents[b]:
+            table[a]["requires"].append(b)
+            dependents[b].add(a)
+    causes = {}
+    for key in range(start, len(table)):
+        for i in table[key]["members"]:
+            if changes[i].locked:
+                causes[key] = rows[i]
+                break
+    pending = list(causes)
+    while pending:
+        key = pending.pop()
+        cause = causes[key]
+        for child in dependents.get(key, ()):
+            if child not in causes:
+                causes[child] = cause
+                pending.append(child)
+        for i in table[key]["members"]:
+            if not changes[i].locked:
+                rows[i]["reason"] = tr("Переносится только вместе с закрытым файлом {value}. {value2}",
+                                       {"value": cause["file"] + " · " + cause["path"][-1], "value2": cause["reason"]})
+                changes[i].locked = rows[i]["locked"] = True

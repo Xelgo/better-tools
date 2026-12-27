@@ -182,7 +182,7 @@ def merge_pictures(local, incoming, body, image, png):
         with closing(Comparison("", "edit")) as comparison:
             comparison.compare(project, incoming, database=True, only={body} if partial else None)
             row = next(r for r in comparison.rows if r["file"] == body)
-            return comparison.apply(row.get("linked") or [row["id"]])
+            return comparison.apply(comparison.members(row))
 
     def edit():
         (local / body).write_bytes(original.replace(b'id="5"', b'id="7"'))

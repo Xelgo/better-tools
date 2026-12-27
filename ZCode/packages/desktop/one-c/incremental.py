@@ -15,9 +15,10 @@ from xml.etree import ElementTree as ET
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from form_resources import picture_paths, safe_file, valid_form
-from incoming import EMPTY_MODULES, SINGLE_XML
+from incoming import EMPTY_MODULES, SINGLE_XML, picture_owner
 from merge_support import RULES, changed_outside, edited_delivery
 from metadata import xml
+from metadata_merge import changed_files, foreign
 from module_slots import ROOT_MODULES, SLOTS
 from object_kinds import LABELS, object_path, plural
 from reader_core import core
@@ -224,12 +225,10 @@ def template_groups(paths, current):
 
 def module_plan(previous, current):
     """A confirmed generation and unchanged owner files suffice for standalone BSL."""
-    if previous.keys() - current.keys():
-        return None
-    files = sorted(rel for rel, digest in current.items() if previous.get(rel) != digest)
+    files = sorted(changed_files(previous, current))
     for rel in files:
         owner = "Configuration.xml" if rel in ROOT_MODULES else module_descriptor(rel)
-        if not owner or owner not in previous or previous[owner] != current[owner]:
+        if rel not in current or not owner or owner not in previous or previous[owner] != current.get(owner):
             return None
     # Индекса базы ещё нет, поэтому после загрузки в нём должны найтись все эти модули.
     return PartialPlan(files, set(), {}, {rel for rel in files if current[rel] not in EMPTY_MODULES})
@@ -625,41 +624,48 @@ class VersionIndex:
         result = self.plan(root, previous, current)
         return result if isinstance(result, PartialPlan) else None
 
-    def moved_pictures(self, root, previous, current, added, changed, removed):
-        """Match unchanged pictures moved between controls of the same changed form."""
-        def keys(paths, hashes):
-            for path in paths.copy():
-                form, sep, item = path.partition("/Ext/Form/Items/")
-                if not sep or form not in self.forms or form + "/Ext/Form.xml" not in changed:
-                    continue
-                try:
-                    safe_file(root, path)
-                except ValueError:
-                    continue
-                yield path, (form, item.rpartition("/")[2], hashes[path])
-
-        if removed:
-            destinations = {}
-            for path, key in keys(added, current):
-                destinations.setdefault(key, []).append(path)
-            for path, key in keys(removed, previous):
-                # 1С получает оставшиеся картинки формы и при замене без переноса.
-                removed.remove(path)
-                if destinations.get(key):
-                    added.remove(destinations[key].pop())
+    def select_pictures(self, root, current, added, changed, removed):
+        """A picture has no version of its own. Load the form even if only the picture changed."""
+        dependencies = set()
+        for path in added | changed | removed:
+            form = picture_owner(path)
+            if not form:
+                continue
+            layout = form + "/Ext/Form.xml"
+            if layout not in current or (form not in self.forms and layout not in added):
+                continue
+            try:
+                safe_file(root, path)
+            except ValueError:
+                continue  # A full load has its own check of such a file.
+            if layout not in added:
+                changed.add(layout)
+            if path in current:
+                dependencies.add(path)
+            added.discard(path)
+            changed.discard(path)
+            removed.discard(path)
+        return dependencies
 
     def plan(self, root, previous, current) -> PartialPlan | FullPlan:
-        removed = previous.keys() - current.keys()
-        added = current.keys() - previous.keys()
-        changed = {k for k in previous.keys() - removed if current[k] != previous[k]}
+        added, changed, removed = set(), set(), set()
+        for rel in changed_files(previous, current):
+            if rel not in current:
+                removed.add(rel)
+            elif rel not in previous:
+                added.add(rel)
+            else:
+                changed.add(rel)
+        if not (added or changed or removed):
+            return PartialPlan([], set(), {})
         if changed_outside(root, previous, added, changed, removed):
             return FullPlan(tr('изменены настройки поддержки не в окне "Поддержка"'))
-        self.moved_pictures(root, previous, current, added, changed, removed)
+        pictures = self.select_pictures(root, current, added, changed, removed)
         by_name = {name: uid for uid, (name, _) in self.rows.items()}
         deleted = self.deleted(root, current, removed, changed, by_name) if removed else set()
         if deleted is None:
             return FullPlan(tr("удалён файл {min}", {'min': (min(removed))}))
-        plan = PartialPlan([], set(), {}, deleted=deleted)
+        plan = PartialPlan([], set(), {}, dependencies=pictures, deleted=deleted)
         if not added and not changed:
             return plan
         forms = self.expand_forms(root, added, changed, current, plan, by_name)
@@ -669,11 +675,8 @@ class VersionIndex:
         if forms:
             for item in current:
                 prefix, sep, _ = item.partition("/Ext/Form/Items/")
-                if sep and prefix + "/Ext/Form.xml" in forms:
+                if sep and prefix + "/Ext/Form.xml" in forms and not foreign(item):
                     plan.dependencies.add(item)
-            # New local pictures travel with the form, without a version of their own.
-            for layout in {p.partition("/Ext/Form/Items/")[0] + "/Ext/Form.xml" for p in added & plan.dependencies}:
-                added.difference_update(picture_paths(safe_file(root, layout).read_bytes(), layout))
         selected = added | changed | forms
         if RULES in changed:
             # 1С 按旧锁检查单独的对象。把根和规则放在同一份清单中，供应商 CF 只作为依赖。
@@ -863,7 +866,6 @@ def zip_steps(root, name, label, plan, hashes, autonomous, path, activity, *, ag
         args = (["files", *opts, "--partial", "--archive=" + str(path), *files]
                 if partial else [*opts, path])
         load = ["config", "import", *args]
-        apply = ["config", "apply", *opts, "--force"]
     else:
         opts = ["-Extension", name] if name else []
         # 1С 将 -Archive 解释为目录名，必须在其前面传入目录参数。
@@ -875,5 +877,13 @@ def zip_steps(root, name, label, plan, hashes, autonomous, path, activity, *, ag
             listing = path.with_suffix(".txt")
             listing.write_text("\n".join(files), encoding="utf-8-sig")
             load.extend(["-listFile", listing, "-Format", "Hierarchical", "-partial"])
-        apply = ["/UpdateDBCfg", *opts]
-    return [(title, load), (tr("{label} · Применение к базе", {'label': label}), apply)]
+    return [(title, load), apply_step(name, label, autonomous)]
+
+
+def apply_step(name, label, autonomous):
+    if autonomous:
+        opts = ["--extension=" + name] if name else []
+        flags = ["config", "apply", *opts, "--force"]
+    else:
+        flags = ["/UpdateDBCfg", "-Extension", name] if name else ["/UpdateDBCfg"]
+    return tr("{label} · Применение к базе", {'label': label}), flags

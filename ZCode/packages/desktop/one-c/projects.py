@@ -1221,7 +1221,7 @@ class Workspace:
         count = view.apply(b["selected"], b.get("moduleResults", []))
         self.platform.discard_review()
         merged = sorted({view.changes[i].project for i in b["selected"]})
-        return dict(count=count, progress=self.platform.progress, mergedProjects=merged)
+        return dict(count=count, warnings=view.warnings, progress=self.platform.progress, mergedProjects=merged)
 
     def update_source_identities(self, identities):
         with self.guard:

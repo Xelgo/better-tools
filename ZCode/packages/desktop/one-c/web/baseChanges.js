@@ -259,7 +259,7 @@ window.createBaseChanges = ({ kinds: words, refresh, retry, done }) => {
     const { item, title, hint, type } = section.group;
     const root = section.firstChild, header = root.firstChild;
     const changed = item.state === "changed";
-    header.innerHTML = name(type, title, title + "\n" + hint) + (changed ? counts(item.counts) :
+    header.innerHTML = name(type, title, title + "\n" + hint) + (changed ? counts(item.counts) : item.pendingApply ? "" :
       item.state === "unknown" ? forecast(false, hint) : `<span class="wsClean" title="${esc(tr("Нет изменений"))}">` + icon("check") + '</span>');
     if (!changed) root.open = false;
     else if (!root.classList.contains("hasChanges")) root.open = true;
