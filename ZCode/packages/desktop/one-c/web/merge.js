@@ -740,7 +740,9 @@ window.createMerge = ({ post, modal, field, select, note, val, progress, refresh
     } catch {
       /* Pinned documents still reopen. */
     }
-    location.reload();
+    // Electron блокирует переходы со страницы. Перезагрузку запрашиваем так же, как при смене языка.
+    if (window.oneCReload) window.oneCReload();
+    else location.reload();
   }
   return { choose, openReview, reopen, refreshMerged, refreshing: (id) => refreshing.has(id) };
 };
