@@ -4,9 +4,10 @@ from codecs import BOM_UTF8
 from dataclasses import dataclass
 from hashlib import sha256
 
+from form_resources import picture_paths, safe_file
 from object_kinds import plural
 from merge_support import RULES
-from metadata_merge import accepted, descriptor_path
+from metadata_merge import accepted, descriptor_path, foreign
 from sources import inventory
 from storage import checked
 from sync_hashes import file_digest
@@ -71,16 +72,16 @@ def selection(previous, current):
 
 def selected_files(output, previous, current, *, designer=False, stop=None):
     if scope := selection(previous, current):
-        if files := matching_files(output, scope):
+        if files := matching_files(output, scope, stop):
             return files
     # 设计器返回的复合资源不一定有独立版本。仅在未删除或重命名对象时使用实际增量文件。
     if (designer and previous.configuration and previous.configuration == current.configuration
             and not previous.removed_from(current)
             and all(current.rows[uid][0] == row[0] for uid, row in previous.rows.items())):
-        return set(inventory(output, stop=stop)) or None
+        return {rel for rel in inventory(output, stop=stop) if not foreign(rel)} or None
 
 
-def matching_files(output, scope):
+def matching_files(output, scope, stop=None):
     files = set()
     for path in scope.files:
         # 表单布局和模块共用版本号，--update 可以只返回其中之一。缺少另一份文件不代表删除。
@@ -89,6 +90,11 @@ def matching_files(output, scope):
         if not received:
             return None
         files.update(received)
+        if path.endswith("/Ext/Form.xml"):
+            prefix = path[:-4] + "/Items/"
+            folder = checked(output / prefix)
+            if folder.is_dir():
+                files.update(rel for rel in inventory(folder, prefix=prefix, stop=stop) if not foreign(rel))
     return files
 
 
@@ -113,14 +119,15 @@ def emptied_modules(output, paths, baseline, stop=None):
 
 def missing_files(output, paths, baseline, stop=None):
     """Pictures and pages beside Ext/X.xml that this export proves to be absent from the base."""
-    # У Ext/X.xml и файлов папки Ext/X тоже одна запись версии, поэтому доказательство такое же, как у модуля формы.
+    # Расширение может вернуть разметку со всеми картинками без описания формы.
+    layouts = {path for path in paths if path.endswith("/Ext/Form.xml")}
     folders = set()
     for path in paths:
         name = ("/" + path).rpartition("/Ext/")[2]
         if (name.endswith(".xml") and "/" not in name and name != "Form.xml" and name[:-4] not in SINGLE_XML
                 and unchanged(output, descriptor_path(path), baseline, stop)):
             folders.add(path[:-4])
-    if not folders:
+    if not folders and not layouts:
         return set()
 
     def companion(rel):
@@ -128,4 +135,17 @@ def missing_files(output, paths, baseline, stop=None):
         name, nested, _ = tail.partition("/")
         return nested and (head + inside + name)[1:] in folders
 
-    return {rel for rel in baseline if companion(rel) and accepted(rel) and not checked(output / rel).is_file()}
+    missing = set()
+    required = {}
+    for rel in baseline:
+        if layouts and "/Ext/Form/Items/" in rel:
+            layout = rel.partition("/Ext/Form/Items/")[0] + "/Ext/Form.xml"
+            if layout not in layouts or rel in paths or not accepted(rel):
+                continue
+            if layout not in required:
+                required[layout] = picture_paths(safe_file(output, layout).read_bytes(), layout)
+            if rel not in required[layout] and not safe_file(output, rel).is_file():
+                missing.add(rel)
+        elif folders and companion(rel) and accepted(rel) and not checked(output / rel).is_file():
+            missing.add(rel)
+    return missing

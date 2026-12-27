@@ -11,7 +11,7 @@ from xml.etree import ElementTree as ET
 from incremental import FullPlan, PartialPlan, VersionIndex, command_line_plan, module_plan
 from incoming import emptied_modules, missing_files, selected_files, selection
 from merge_support import RULES, matches_snapshot
-from metadata_merge import Comparison, read
+from metadata_merge import Comparison, changed_files, read
 from platform1c import command_connection, extension_name, update_targets
 from process_log import PlatformFailure
 from platform_execution import current_execution
@@ -397,7 +397,7 @@ class Update:
                 archive = FullPlan(tr("расширение отсутствует в базе"))
             elif current is None:
                 # 兼容旧快照。8.3 的扩展部分导入需要原索引，否则生成新索引时可能报告结构损坏。
-                if previous["files"] == files:
+                if not any(changed_files(previous["files"], files)):
                     activity.step(tr("{label} · Нет изменений", {'label': label}))
                     continue
                 archive = module_plan(previous["files"], files) if ibsrv and not name else None
@@ -580,7 +580,7 @@ class Update:
             saved = self.baselines[name]
             if not confirmed(saved):
                 reason = tr("Нет подтверждённой синхронизации с базой.")
-            elif self.file_hashes(name, activity) != saved["files"]:
+            elif any(changed_files(saved["files"], self.file_hashes(name, activity))):
                 reason = tr("Исходники изменились после обновления базы.")
             else:
                 continue
