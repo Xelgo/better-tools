@@ -1,7 +1,7 @@
 // Tools of managed forms for MCP. They are registered in the order of mcp.mjs.
 import { z } from "zod";
 import { api } from "./mcpReader.mjs";
-import { changedObjectProject, changedProject, languageHint, objectProject } from "./mcpModules.mjs";
+import { formProject, languageHint } from "./mcpModules.mjs";
 import { registerFormRenameTool } from "./mcpFormRename.mjs";
 import "./web/formCommon.js";
 
@@ -65,7 +65,13 @@ function commandTooltip(doc, command) {
   };
 }
 
-export function registerFormTools(tool, { fqn, properties, fieldNames, resolve, dataType }) {
+export function registerFormTools(register, { fqn, properties, fieldNames, resolve, dataType }) {
+  // 表单和事件共用项目解析，避免单个编辑工具漏掉外部对象。
+  function tool(name, description, schema, run, change = true) {
+    register(name, description, { projectName: z.string(), ...schema },
+      async (args) => run(args, await formProject(api, args, change)), false);
+  }
+
   async function formFile(project, formPath, schema) {
     const { path, kind } = await resolve(schema ?? await project.api("metadata"), formPath, project);
     if (!["Form", "CommonForm"].includes(kind)) throw Error("Нужна форма");
@@ -78,6 +84,8 @@ export function registerFormTools(tool, { fqn, properties, fieldNames, resolve, 
     { formPath: fqn, fields: fieldNames, revision: z.string().optional() },
     async ({ formPath, fields, revision }, project) => {
       const { api } = project;
+      if (project.external)
+        throw Error("add_form_fields работает только с формой элемента справочника. Для внешней формы используйте add_form_element с dataPath из get_form_layout_snapshot.");
       const schema = await api("metadata");
       if (!schema.catalogFormFields)
         throw Error("Обновите службу Better Tools для добавления полей.");
@@ -92,7 +100,6 @@ export function registerFormTools(tool, { fqn, properties, fieldNames, resolve, 
       const res = await api("save", file, { revision: current, changes: {}, formFields: fields });
       return { formPath, revision: res.revision, fields };
     },
-    changedProject,
   );
   tool(
     "bind_form_command",
@@ -115,11 +122,10 @@ export function registerFormTools(tool, { fqn, properties, fieldNames, resolve, 
       moduleRevision: z.string(),
     },
     saveBinding,
-    changedObjectProject,
   );
   tool(
     "bind_form_event",
-    "Событие формы или элемента из events и eventTargets снимка. Для заимствованных укажите callType. При createHandler имя можно пропустить. Создание процедуры обновит открытый модуль и может заменить черновик. Пустой handler снимает привязку.",
+    "Событие формы или элемента из events и eventTargets снимка. Для внешнего отчёта или обработки укажите в projectName имя объекта или общей папки. Для заимствованных укажите callType. При createHandler имя можно пропустить. Создание процедуры обновит открытый модуль и может заменить черновик. Пустой handler снимает привязку.",
     {
       formPath: fqn,
       event: z.string().min(1),
@@ -132,7 +138,6 @@ export function registerFormTools(tool, { fqn, properties, fieldNames, resolve, 
       moduleRevision: z.string(),
     },
     saveBinding,
-    changedProject,
   );
   async function saveBinding({ projectName: _projectName, formPath, revision, ...bindCommand }, project) {
     const { api } = project;
@@ -171,7 +176,6 @@ export function registerFormTools(tool, { fqn, properties, fieldNames, resolve, 
       }
       return { formPath, command, revision, toolTip: russian.value, translations };
     },
-    changedProject,
   );
   tool(
     "form_element_properties",
@@ -220,7 +224,6 @@ export function registerFormTools(tool, { fqn, properties, fieldNames, resolve, 
       const saved = await api("save", file, { revision, changes: patch, pictureStamps: doc.pictureStamps });
       return { revision: saved.revision, updated: selected.length, ...languageHint(project.name, saved) };
     },
-    changedProject,
   );
   tool(
     "add_form_element",
@@ -266,7 +269,6 @@ export function registerFormTools(tool, { fqn, properties, fieldNames, resolve, 
       });
       return { revision: saved.revision, name: saved.addedElement, dataPath: element.dataPath, ...languageHint(project.name, saved) };
     },
-    changedObjectProject,
   );
   tool(
     "remove_form_elements",
@@ -284,7 +286,6 @@ export function registerFormTools(tool, { fqn, properties, fieldNames, resolve, 
       });
       return { revision: saved.revision, removed: refs.length };
     },
-    changedProject,
   );
   tool(
     "move_form_element",
@@ -314,7 +315,6 @@ export function registerFormTools(tool, { fqn, properties, fieldNames, resolve, 
       const saved = await api("save", file, { revision, changes: {}, orders, moveFormItem: source.id });
       return { revision: saved.revision, order: list.map((n) => n.name) };
     },
-    changedProject,
   );
   tool(
     "copy_form_group",
@@ -338,35 +338,38 @@ export function registerFormTools(tool, { fqn, properties, fieldNames, resolve, 
       const ref = saved.nodes.find((node) => node.orderGroup && node.name === name).id;
       return { revision: saved.revision, name, ref, cleared };
     },
-    changedProject,
   );
   tool(
     "get_form_layout_snapshot",
-    "Дерево управляемой формы, её пути данных, команды и версии файлов. Для внешнего отчёта или обработки передайте FQN формы и projectName. В расширении extensionForm.outdated показывает, изменилась ли основная форма. В старых формах с extensionForm.minimal элементы с origin=source доступны только для чтения. Чтобы добавить разметку, вызовите refresh_form или повторите borrow_metadata.",
+    "Дерево управляемой формы, её пути данных, команды и версии файлов. Для внешнего отчёта или обработки передайте FQN формы и имя объекта или общей папки в projectName. В расширении extensionForm.outdated показывает, изменилась ли основная форма. В старых формах с extensionForm.minimal элементы с origin=source доступны только для чтения. Чтобы добавить разметку, вызовите refresh_form или повторите borrow_metadata.",
     { formPath: fqn },
     async ({ formPath }, project) => {
       const file = await formFile(project, formPath.replace(".Forms.", ".Form."));
       const doc = await project.api("document", file);
-      const hint = doc.extensionForm?.minimal && {
+      const hint = project.external ? {
+        hint: 'Условное оформление формы через MCP недоступно. Откройте "Условное оформление" в свойствах формы в IDE.',
+      } : doc.extensionForm?.minimal && {
         layoutBorrowed: false,
         hint: globalThis.formSourceHint,
       };
       return { ...layout(doc, project), ...hint, dataPaths: doc.formPaths, formElementKinds: doc.formElementKinds,
         revision: doc.revision, ...bindings(doc, project) };
     },
-    objectProject,
+    false,
   );
   tool(
     "refresh_form",
     "Обновить заимствованную форму по revision и stamp из снимка. Для старой формы с пустым BaseForm добавить разметку с сохранением своих элементов и модуля. При конфликте файлы не меняются.",
-    { formPath: fqn, revision: z.string().min(1), stamp: z.string().min(1) },
+    { formPath: fqn, revision: z.string().min(1), stamp: z.string().min(1).optional() },
     async ({ formPath, revision: formRevision, stamp }, project) => {
+      if (project.external)
+        throw Error("refresh_form обновляет только заимствованные формы расширения. Для чтения внешней формы вызовите get_form_layout_snapshot.");
+      if (!stamp) throw Error("Передайте stamp из get_form_layout_snapshot для заимствованной формы.");
       const file = await formFile(project, formPath);
       const { revision } = await api("workspace");
       const result = await project.api("workspace", file, { op: "refreshForm", revision, formRevision, stamp });
       return { formPath, updated: result.updated, files: result.paths.map(project.local),
         ...(result.listWarning && { hint: result.listWarning }) };
     },
-    changedProject,
   );
 }

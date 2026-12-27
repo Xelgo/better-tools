@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { changedProject } from "./mcpModules.mjs";
 
 export function registerFormRenameTool(tool, { fqn, formFile }) {
   tool(
@@ -42,6 +41,5 @@ export function registerFormRenameTool(tool, { fqn, formFile }) {
         moduleRevision: result.bindingInfo.moduleRevision,
       };
     },
-    changedProject,
   );
 }

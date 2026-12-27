@@ -84,7 +84,7 @@ function slice(list, { limit, offset }) {
 const edit = { fqn, revision: z.string().optional(), properties: properties.optional() };
 tool(
   "list_projects",
-  "Проекты рабочей области: конфигурации, расширения и внешние объекты, configuration - их конфигурация. У externalFolder доступны путь и явно выбранное приложение buildApplication. Получить новый проект из файловой ИБ можно через import_infobase. update_database принимает только kind=configuration, её расширения перечислены в applications[].updates. Модули правятся в любом проекте, объекты и формы - в конфигурациях и расширениях.",
+  "Проекты рабочей области: конфигурации, расширения и внешние объекты, configuration - их конфигурация. У externalFolder доступны путь и явно выбранное приложение buildApplication. Получить новый проект из файловой ИБ можно через import_infobase. update_database принимает только kind=configuration, её расширения перечислены в applications[].updates. Формы доступны также во внешних отчётах и обработках. Для formPath укажите в projectName имя объекта или общей папки.",
   {},
   () => listProjects(api),
   false,
