@@ -65,6 +65,24 @@ class ExtensionLanguage(McpArea):
     def test_creation(self):
         self.verify_language(self.create())
 
+    def long_language(self):
+        name = LANG * 6
+        write(self.main, CFG, self.text(self.main, CFG).replace(LANG, name))
+        describe(self.main, f"Languages/{name}.xml", descriptor("Language", name, "<LanguageCode>ru</LanguageCode>"))
+        return name
+
+    def test_creation_with_long_language(self):
+        name = self.long_language()
+        target = self.create()
+        self.assertEqual(xml(target / CFG)[0].findtext("Properties/DefaultLanguage"), "Language." + name)
+        self.assertTrue((target / "Languages" / (name + ".xml")).is_file())
+
+    def test_missing_long_language(self):
+        name = self.long_language()
+        self.existing()
+        result = self.ask("borrow_metadata", fqn="CommonForm.Карточка")
+        self.assertIn("Language." + name, result.get("hint", ""), result)
+
     def test_creation_without_the_language_file(self):
         (self.main / FILE).unlink()
         target = self.create()
@@ -86,9 +104,19 @@ class ExtensionLanguage(McpArea):
         self.assertEqual(files(self.ext), before)
         self.assertNotIn(LANG, str(self.ask("check_object", fqn="CommonForm.Карточка")["findings"]))
 
+    def check_language_resolved(self, page):
+        status = page.locator("#status")
+        self.assertNotIn("В расширении нет языка", status.inner_text())
+        expect(status).not_to_have_class("error")
+        self.assertNotIn(LANG, page.evaluate("() => { mark(active); return $('status').textContent; }"))
+
     def test_language_in_tree(self):
         self.existing()
         with self.page() as page:
+            page.evaluate("async () => projects.borrow(await resolveFileNode('CommonForms/Карточка.xml'))")
+            self.assertIn(LANG, page.locator("#status").inner_text())
+            page.evaluate("async () => { window.warnedForm = active; await show(active.n, 'object'); }")
+            self.assertTrue(page.evaluate("active !== warnedForm"))
             page.evaluate("async path => showInTree(await resolveFileNode(path))", FILE)
             row = page.locator("#tree .row").filter(has_text=LANG).first
             row.click(button="right")
@@ -98,6 +126,8 @@ class ExtensionLanguage(McpArea):
             page.keyboard.press("Alt+Shift+F2")
             page.wait_for_function("() => projects.objects('Language', projects.nodes[1]).length === 1")
             self.verify_language(self.ext)
+            page.evaluate("async () => { await activate(warnedForm); }")
+            self.check_language_resolved(page)
 
     def test_report_survives_a_change_of_the_configuration(self):
         self.existing()
@@ -113,24 +143,66 @@ class ExtensionLanguage(McpArea):
     def test_offer(self):
         self.existing()
         with self.page() as page:
+            def reload_warning():
+                page.evaluate("async () => { active.ready = false; await activate(active); }")
+                self.assertIn(LANG, page.locator("#status").inner_text())
+                expect(page.locator("#status")).to_have_class("error")
+
             page.evaluate("() => objectCheck.run(projects.nodes[1].cfg)")
             expect(page.locator("#objectProgress")).to_contain_text("Проверено 1 из 1")
             self.assertIn(LANG, page.evaluate("""() => objectCheck.results.get(projects.nodes[1].cfg.path)
                               .items.find(row => row.code === 'language').message"""))
             page.evaluate("async () => projects.borrow(await resolveFileNode('CommonForms/Карточка.xml'))")
-            expect(page.locator("#status")).to_contain_text(LANG)
+            reload_warning()
             expect(page.locator("#wsDialog")).not_to_be_visible()
             self.add_label(page)
+            self.assertNotIn(LANG, page.locator("#status").inner_text())
             page.evaluate("saveActive()")
+            reload_warning()
             expect(page.locator("#status")).to_contain_text("Конфигуратор покажет имена")
             expect(page.locator("#wsDialog")).not_to_be_visible()
             self.assertFalse((self.ext / FILE).exists())
             page.evaluate("() => objectCheck.run(projects.nodes[1].cfg)")
+            page.evaluate("() => objectCheck.changed(new Set([projects.nodes[1].cfg.path]))")
+            self.assertTrue(page.evaluate("""() => objectCheck.results.get(projects.nodes[1].cfg.path)
+                ?.items.some(row => row.code === 'stale')"""))
             page.evaluate("""() => objectCheck.navigate(objectCheck.results.get(projects.nodes[1].cfg.path)
                 .items.find(row => row.code === 'language'))""")
             page.get_by_role("button", name="Добавить язык", exact=True).click()
             page.wait_for_selector("#wsDialog", state="hidden")
+            self.check_language_resolved(page)
             self.verify_language(self.ext)
+
+    def test_language_on_disk(self):
+        module = "CommonForms/Карточка/Ext/Form/Module.bsl"
+        write(self.main, module, "// Форма")
+        self.existing()
+        with self.page() as page:
+            self.open_module(page, module)
+            page.evaluate("() => projects.borrow(active.n)")
+            self.assertIn(LANG, page.locator("#status").inner_text())
+            describe(self.ext, FILE, descriptor("Language", LANG, "<LanguageCode>ru</LanguageCode>"))
+            write(self.ext, CFG, self.text(self.ext, CFG).replace(
+                "</ChildObjects>", f"<Language>{LANG}</Language></ChildObjects>"))
+            page.wait_for_function("() => projects.objects('Language', projects.nodes[1]).length === 1")
+            self.check_language_resolved(page)
+
+    def test_language_warning_on_module_reload(self):
+        module = "CommonForms/Карточка/Ext/Form/Module.bsl"
+        write(self.main, module, "// Форма")
+        self.existing()
+        with self.page() as page:
+            self.open_module(page, module)
+            page.evaluate("() => projects.borrow(active.n)")
+            write(self.ext, module, "// Изменение на диске")
+            page.wait_for_function("!active.dirty && editor.getValue().includes('Изменение на диске')")
+            page.evaluate("mark(active)")
+            self.assertIn(LANG, page.locator("#status").inner_text())
+            page.evaluate("editor.setValue('// Правка')")
+            self.assertNotIn(LANG, page.locator("#status").inner_text())
+            page.evaluate("saveActive()")
+            page.evaluate("mark(active)")
+            self.assertNotIn(LANG, page.locator("#status").inner_text())
 
     def add_label(self, page):
         page.click("#addFormElement")

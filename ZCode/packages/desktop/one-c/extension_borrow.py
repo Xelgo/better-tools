@@ -47,7 +47,14 @@ def field_chain(obj, wanted, parent="0.0", *, members_only=True):
 
 
 def object_name(obj):
-    return creation.validate_name(obj.findtext("Properties/Name"))
+    return existing_name(obj.findtext("Properties/Name"))
+
+
+def object_parts(rel, error):
+    parts = rel.removesuffix(".xml").split("/")
+    if not rel.endswith(".xml") or len(parts) < 2 or len(parts) % 2:
+        raise ValueError(error)
+    return [existing_name(part) for part in parts]
 
 
 def adoption_id(obj):
@@ -74,7 +81,7 @@ def reference(text):
     if sep and "." not in name:
         kind = ALL_GROUPS.get(kind, kind)
         if kind in KINDS:
-            return kind, creation.validate_name(name)
+            return kind, existing_name(name)
 
 
 def references(obj):
@@ -83,6 +90,113 @@ def references(obj):
             pair = reference(element.text)
             if pair:
                 yield pair
+
+
+# 1С 8.5.1, справка по таблицам регистра бухгалтерии с корреспонденцией и без неё.
+RECORDS = {"", "RecordsWithExtDimensions"}
+TURNOVER_TABLES = {"Turnovers", "BalanceAndTurnovers", "DrCrTurnovers"}
+PERIOD_COLUMNS = {
+    "secondperiod", "minuteperiod", "hourperiod", "dayperiod", "weekperiod", "tendaysperiod",
+    "monthperiod", "quarterperiod", "halfyearperiod", "yearperiod",
+    "периодсекунда", "периодминута", "периодчас", "периоддень", "периоднеделя", "периоддекада",
+    "периодмесяц", "периодквартал", "периодполугодие", "периодгод",
+}
+SIDES = ("dr", "cr", "дт", "кт")
+BALANCED = ("balanced", "кор")
+BALANCED_TURNOVERS = ("balancedturnover", "balancedturnoverdr", "balancedturnovercr",
+                      "короборот", "короборотдт", "коробороткт")
+BALANCES = (
+    "balance", "balancedr", "balancecr", "splittedbalancedr", "splittedbalancecr",
+    "остаток", "остатокдт", "остатоккт", "развернутыйостатокдт", "развернутыйостатоккт",
+    "развёрнутыйостатокдт", "развёрнутыйостатоккт",
+)
+TURNOVERS = ("turnover", "turnoverdr", "turnovercr", "оборот", "оборотдт", "обороткт")
+RESOURCE_SUFFIXES = {
+    "Balance": BALANCES,
+    "Turnovers": TURNOVERS,
+    "DrCrTurnovers": TURNOVERS,
+    "BalanceAndTurnovers": TURNOVERS + tuple(
+        prefix + suffix for suffix in BALANCES
+        for prefix in (("opening", "closing") if suffix.isascii() else ("начальный", "конечный"))
+    ),
+}
+
+
+def accounting_columns(table):
+    """Standard fields by table. # stands for a positive ExtDimension number."""
+    chart = ("ChartOfAccounts",)
+    extra = (*chart, "ExtDimensionTypes")
+    columns = {}
+
+    def add(names, *properties):
+        columns.update(dict.fromkeys(names, properties))
+
+    if table != "Balance":
+        add(("period", "период", "recorder", "регистратор", "linenumber", "номерстроки"))
+        add(("periodadjustment", "уточнениепериода"), "PeriodAdjustmentLength")
+    if table in RECORDS:
+        add(("active", "активность", "pointintime", "моментвремени"))
+    if table in TURNOVER_TABLES:
+        add(PERIOD_COLUMNS)
+    if not table:
+        add(("recordtype", "виддвижения"))
+    if table != "DrCrTurnovers":
+        add(("account", "счет"), *chart)
+        if table:
+            add(("extdimension#", "субконто#"), *extra)
+    if table in RECORDS or table == "DrCrTurnovers":
+        add(("accountdr", "accountcr", "счетдт", "счеткт"), *chart, "Correspondence")
+    if table in ("RecordsWithExtDimensions", "DrCrTurnovers"):
+        add(("extdimensiondr#", "extdimensioncr#", "субконтодт#", "субконтокт#"), *extra, "Correspondence")
+    if table == "RecordsWithExtDimensions":
+        add(("extdimensiontype#", "видсубконто#"), *extra)
+        add(("extdimensiontypedr#", "extdimensiontypecr#", "видсубконтодт#", "видсубконтокт#"), *extra, "Correspondence")
+    if table == "Turnovers":
+        add(("balancedaccount", "корсчет"), *chart, "Correspondence")
+        add(("balancedextdimension#", "корсубконто#"), *extra, "Correspondence")
+    return columns
+
+
+def register_suffixes(accounting, table, kind):
+    if kind not in ("Resource", "Dimension"):
+        return ()
+    suffixes = RESOURCE_SUFFIXES.get(table, ()) if kind == "Resource" else ()
+    if not accounting:
+        if table in TURNOVER_TABLES and kind == "Resource":
+            suffixes += ("receipt", "expense", "приход", "расход")
+    elif table == "Turnovers":
+        suffixes += BALANCED_TURNOVERS if kind == "Resource" else BALANCED
+    elif table in RECORDS or table == "DrCrTurnovers":
+        suffixes += SIDES
+    return suffixes
+
+
+def register_paths(obj, paths, virtual):
+    """Match whole generated names. A literal field wins, then the longest suffix."""
+    fields = {object_name(c).casefold(): c.tag for c in obj.findall("ChildObjects/*") if c.tag in FIELDS}
+    columns = {}
+    accounting = obj.tag == "AccountingRegister"
+    required = {"Correspondence"} if virtual == "DrCrTurnovers" else set()
+    names = {p[0].casefold() for p in paths if p} - fields.keys()
+    for name in sorted(fields, key=len):
+        for suffix in register_suffixes(accounting, virtual, fields[name]):
+            column = name + suffix
+            if column not in names:
+                continue
+            names.remove(column)
+            columns[column] = name
+            if suffix in SIDES + BALANCED + BALANCED_TURNOVERS:
+                required.add("Correspondence")
+    unknown = set()
+    if accounting:
+        standard = accounting_columns(virtual)
+        for name in names:
+            key = re.sub(r"(?<!\d)[1-9][0-9]*$", "#", name.replace("ё", "е"))
+            if key in standard:
+                required.update(standard[key])
+            else:
+                unknown.add(name)
+    return {(columns.get(p[0].casefold(), p[0]), *p[1:]) for p in paths if p}, required, unknown
 
 
 class Descriptor:
@@ -168,7 +282,7 @@ def missing_language(dump):
         default = xml(base.path(CONFIG)).findtext("Configuration/Properties/DefaultLanguage", "")
         if not default.startswith("Language."):
             return {}
-        name = creation.validate_name(default.removeprefix("Language."))
+        name = existing_name(default.removeprefix("Language."))
         cfg = xml(dump.path(CONFIG))[0]
         if (any(item.text == name for item in cfg.findall("ChildObjects/Language"))
                 and dump.path(object_path("Language", name)).is_file()):
@@ -190,6 +304,7 @@ class BorrowPlan:
         self.descriptors = {}
         self.adopted = {}
         self.objects = []
+        self.unknown_columns = set()
         base = xml(self.input(CONFIG))[0]
         cfg = self.current(CONFIG)
         root = xml(cfg)
@@ -339,12 +454,12 @@ class BorrowPlan:
                 self.dependency(*pair)
         return ref
 
-    def form_owner(self, rel, doc):
+    def form_owner(self, rel, doc, required):
         # Справочник мог уже попасть в расширение как тип ссылки без свойств владельца.
         # Связанные поля формы требуют свойств, определяющих стандартные реквизиты.
         raw = self.current(rel)
         parent = xml(raw)[0]
-        required = doc.owner_properties()
+        required.update(doc.owner_properties())
         if parent.tag in ("Document", "Task", "BusinessProcess"):
             required.update({"NumberType", "NumberLength", "NumberAllowedLength"})
         props = parent.find("Properties")
@@ -354,7 +469,7 @@ class BorrowPlan:
         parts = "".join(doc.properties(doc.obj, "0.0", missing))
         if not parts:
             return
-        anchor = next((i for i, child in enumerate(props) if child.tag == "RegisterRecords"), None)
+        anchor = next((i for i, child in enumerate(props) if child.tag in ("RegisterRecords", "Correspondence")), None)
         key = "0.0." + str(list(parent).index(props))
         self.files[rel] = creation.insert(raw, key, formatted(parts, 3), anchor)
         if "Owners" in missing:
@@ -363,9 +478,44 @@ class BorrowPlan:
                 if pair:
                     self.dependency(*pair)
 
-    def form_fields(self, rel, paths, all_members):
+    def accounting_links(self, obj, required, unknown, paths, list_attr):
+        if unknown and list_attr is not None:
+            from dynamic_list import unknown_accounting_fields
+
+            common = {name.casefold(): name for kind, name in self.names if kind == "CommonAttribute"}
+            for key in sorted(unknown & common.keys()):
+                self.dependency("CommonAttribute", common[key])
+            unknown = unknown_accounting_fields(list_attr, unknown - common.keys())
+            self.unknown_columns.update(p[0] for p in paths if p and p[0].casefold() in unknown)
+        if "ChartOfAccounts" not in required:
+            return
+        pair = reference(obj.findtext("Properties/ChartOfAccounts", ""))
+        if not pair:
+            raise ValueError(tr(STALE))
+        chart = self.dependency(*pair)
+        if "ExtDimensionTypes" in required:
+            required.remove("ExtDimensionTypes")
+            doc = self.descriptor(chart)
+            self.form_owner(chart, doc, {"ExtDimensionTypes", "MaxExtDimensionCount"})
+            types = reference(doc.obj.findtext("Properties/ExtDimensionTypes", ""))
+            if types:
+                self.dependency(*types)
+
+    def list_warning(self):
+        if not self.unknown_columns:
+            return {}
+        return dict(listWarning=tr("Проверьте поля списка регистра бухгалтерии. IDE не распознала {fields}.",
+                                   {"fields": ", ".join(sorted(self.unknown_columns))}))
+
+    def form_fields(self, rel, paths, all_members, *, virtual="", list_attr=None):
         doc = self.descriptor(rel)
-        self.form_owner(rel, doc)
+        required = set()
+        if doc.obj.tag == "AccountingRegister" or (virtual and doc.obj.tag == "AccumulationRegister"):
+            paths, required, unknown = register_paths(doc.obj, paths, virtual)
+            if doc.obj.tag == "AccountingRegister":
+                self.accounting_links(doc.obj, required, unknown, paths, list_attr)
+        self.form_owner(rel, doc, required)
+        paths = {tuple(part.casefold() for part in path) for path in paths}
         for obj, ref in indexed(doc.obj, "0.0", "ChildObjects"):
             if obj.tag not in FIELDS or obj.tag == "EnumValue":
                 continue
@@ -374,7 +524,13 @@ class BorrowPlan:
             if not all_members and not remaining:
                 continue
             chain = [(obj, ref)]
-            self.field(rel, chain)
+            target_ref = self.field(rel, chain)
+            if doc.obj.tag == "AccountingRegister" and obj.findtext("Properties/Balance") == "false":
+                raw = self.current(rel)
+                target = next(c for c, key in indexed(xml(raw)[0], "0.0", "ChildObjects") if key == target_ref)
+                if target.find("Properties/Balance") is None:
+                    key = target_ref + "." + str(list(target).index(target.find("Properties")))
+                    self.files[rel] = creation.insert(raw, key, "<Balance>false</Balance>")
             if obj.tag == "TabularSection":
                 # cfe-borrow §5.3：表单关联整张表，单列命令则只走 field()。
                 for column, key in indexed(obj, ref, "ChildObjects"):
@@ -384,10 +540,10 @@ class BorrowPlan:
                 for kind, dependency in references(obj):
                     self.form_fields(self.dependency(kind, dependency), remaining, False)
 
-    def enum_values(self, projected):
+    def enum_values(self, base):
         # 设计期引用精确到枚举值，仅加入实际使用的值，保留源顺序。
         values = {}
-        for node in xml(projected).find("BaseForm").iter("Value"):
+        for node in base.iter("Value"):
             if node.get("{http://www.w3.org/2001/XMLSchema-instance}type") != "xr:DesignTimeRef":
                 continue
             match = re.fullmatch(r"Enum\.(\w+)\.EnumValue\.(\w+)", node.text or "")
@@ -403,12 +559,13 @@ class BorrowPlan:
                 raise ValueError(tr("Не найдены значения перечисления {name}: {join}", {'name': name, 'join': (", ".join(sorted(pending)))}))
 
     def form_links(self, body, projected):
-        from extension_forms import form_dependencies
+        from extension_forms import form_dependencies, list_field_paths
         from form_resources import picture_paths, safe_file
 
         missing = []
+        base = xml(projected).find("BaseForm")
         try:
-            self.enum_values(projected)
+            self.enum_values(base)
         except ValueError as error:
             missing.append(str(error))
         for kind, name in sorted(form_dependencies(projected, self.names)):
@@ -426,6 +583,8 @@ class BorrowPlan:
                 self.files[item] = self.input(item)
         if missing:
             raise ValueError(tr("Не удалось добавить в расширение\n{details}", {"details": "\n".join(missing)}))
+        for kind, name, virtual, attr, paths in list_field_paths(base):
+            self.form_fields(self.dependency(kind, name), paths, False, virtual=virtual, list_attr=attr)
 
     def form(self, rel, mode, attribute, updating=False, *, minimal=False):
         from extension_forms import borrowed_form_xml, form_attribute_paths, refresh
@@ -448,16 +607,19 @@ class BorrowPlan:
             main = next((a for a in data.findall("Attributes/Attribute")
                          if a.findtext("MainAttribute") == "true"), None)
             if main is not None:
-                paths = {tuple(p.casefold().split(".")) for p in form_attribute_paths(source)}
+                paths = form_attribute_paths(source)
                 value = main.findtext("Type/Type", "")
                 if value == "cfg:ConstantsSet":
+                    names = {p.casefold() for p in paths}
                     for kind, name in sorted(self.names):
-                        if kind == "Constant" and (mode == "All" or (name.casefold(),) in paths):
+                        if kind == "Constant" and (mode == "All" or name.casefold() in names):
                             self.dependency(kind, name)
                 else:
-                    pair = reference(main.findtext("Settings/MainTable", "") or value)
+                    table = main.findtext("Settings/MainTable", "")
+                    pair = reference(table or value)
                     if pair:
-                        self.form_fields(self.dependency(*pair), paths, mode == "All")
+                        fields = {tuple(p.split(".")) for p in paths}
+                        self.form_fields(self.dependency(*pair), fields, mode == "All", list_attr=main if table else None)
         if existing is None:
             module = body[:-4] + "/Module.bsl"
             if self.current(module) is None:
@@ -522,7 +684,7 @@ def initialize_language(source, extension):
     if kind != "Language":
         return
     try:
-        plan.dependency(kind, creation.validate_name(name))
+        plan.dependency(kind, existing_name(name))
         changed = plan.publish(preview=True)
     except (OSError, ValueError, ET.ParseError):
         # Повреждённое описание языка не мешает создать расширение. О языке напомнит проверка объекта.
@@ -547,12 +709,9 @@ def borrow(source, extension, rel, body, *, preview=False):
         plan = BorrowPlan(source, extension)
         prefix = plan.module(rel, mode)
         changed = plan.publish(preview=preview)
-        return dict(path=rel, prefix=prefix, created=bool(changed), paths=changed, objects=plan.objects,
+        return dict(path=rel, prefix=prefix, created=bool(changed), paths=changed, objects=plan.objects, **plan.list_warning(),
                     **(missing_language(extension) if rel.endswith("/Ext/Form/Module.bsl") else {}))
-    parts = rel.removesuffix(".xml").split("/")
-    if (not rel.endswith(".xml") or len(parts) < 2 or len(parts) % 2
-            or not all(creation.NAME.fullmatch(p) for p in parts)):
-        raise ValueError(tr("Ожидается путь к объекту основной конфигурации"))
+    parts = object_parts(rel, tr("Ожидается путь к объекту основной конфигурации"))
     plan = BorrowPlan(source, extension)
     doc = plan.descriptor(rel)
     if "sourceRevision" in body and body["sourceRevision"] != sha256(doc.raw).hexdigest():
@@ -579,7 +738,7 @@ def borrow(source, extension, rel, body, *, preview=False):
     if chosen.tag in FORMS:
         plan.form(rel, mode, attribute)
     changed = plan.publish(preview=preview)
-    return dict(path=rel, ref=result_ref, created=bool(changed), paths=changed, objects=plan.objects,
+    return dict(path=rel, ref=result_ref, created=bool(changed), paths=changed, objects=plan.objects, **plan.list_warning(),
                 **(missing_language(extension) if chosen.tag in FORMS and not attribute else {}))
 
 
@@ -629,16 +788,13 @@ def refresh_form(source, extension, body, request):
     if form_stamp(extension, body) != stamp:
         raise ValueError(tr(STALE))
     changed = plan.publish()
-    return dict(path=body, paths=changed, updated=bool(changed))
+    return dict(path=body, paths=changed, updated=bool(changed), **plan.list_warning())
 
 
 def original_location(extension, rel, request):
     """Follow adopted metadata by UUID through each owner, resolving fresh XML refs."""
     source = extension.base_dump
-    parts = rel.removesuffix(".xml").split("/")
-    if (not rel.endswith(".xml") or len(parts) < 2 or len(parts) % 2
-            or not all(creation.NAME.fullmatch(p) for p in parts)):
-        raise ValueError(tr("Выберите заимствованный объект расширения"))
+    parts = object_parts(rel, tr("Выберите заимствованный объект расширения"))
     ext = xml(extension.path(CONFIG))[0]
     origin = xml(source.path(CONFIG))[0]
     if (ext.find("Properties/ConfigurationExtensionPurpose") is None
@@ -646,7 +802,7 @@ def original_location(extension, rel, request):
         raise ValueError(tr("Неверная привязка расширения к основной конфигурации"))
     for index in range(0, len(parts), 2):
         path = "/".join(parts[:index + 2]) + ".xml"
-        name = creation.validate_name(parts[index + 1])
+        name = parts[index + 1]
         for dump, owner in ((extension, ext), (source, origin)):
             if not any(item.text == name and object_path(item.tag, name) == "/".join(parts[index:index+2]) + ".xml"
                        for item in owner.findall("ChildObjects/*")):

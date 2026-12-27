@@ -167,6 +167,36 @@ class McpExtension(McpArea):
         for fqn in ("Catalog.Группы", "Catalog.Товары.Attribute.Вид"):
             self.refused('Переименуйте "Виды" в "Группы"', "borrow_metadata", fqn=fqn)
 
+    def test_borrow_long_subscription(self):
+        name = "Событие" + "А" * 85
+        config = "Configuration.xml"
+        path = f"EventSubscriptions/{name}.xml"
+        write(self.main, config, self.text(self.main, config).replace(
+            "</ChildObjects>", f"<EventSubscription>{name}</EventSubscription></ChildObjects>"))
+        write(self.main, path, descriptor("EventSubscription", name))
+        self.borrow(fqn="EventSubscription." + name)
+        self.original(path)
+        result = self.ws.change(dict(op="original", revision=self.ws.state["revision"],
+                                     path=f"@{self.target}/{path}", kind="EventSubscription", name=name))
+        self.assertEqual(result["uuid"], xml(self.main / path)[0].get("uuid"))
+        self.refused("80", "create_metadata", "Учёт", fqn="Catalog." + name)
+
+    def test_borrow_long_reference(self):
+        name = "Вид" + "А" * 80
+        for path in ("Configuration.xml", CATALOG, "Catalogs/Виды.xml"):
+            write(self.main, path, self.text(self.main, path).replace("Виды", name))
+        path = f"Catalogs/{name}.xml"
+        (self.main / "Catalogs/Виды.xml").rename(self.main / path)
+        self.borrow(fqn="Catalog.Товары.Attribute.Вид")
+        self.original(path)
+        self.borrow(modulePath=f"Catalogs/{name}/Ext/ObjectModule.bsl")
+
+    def test_borrow_long_command(self):
+        name = "Печать" + "А" * 80
+        write(self.main, CATALOG, self.text(self.main, CATALOG).replace("Печать", name))
+        self.borrow(modulePath=COMMAND.replace("Печать", name))
+        self.original(CATALOG, "ChildObjects/Command")
+
     def test_borrow_form(self):
         self.borrow(fqn="Catalog.Товары.Form.Карточка")
         self.original("Catalogs/Товары/Forms/Карточка.xml")

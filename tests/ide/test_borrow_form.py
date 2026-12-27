@@ -71,6 +71,328 @@ class BorrowForm(McpArea):
         self.assertTrue(result.get("created"), result)
         return xml(self.ext / BODY)
 
+    def register_form(self, *lists, main=False):
+        config = "Configuration.xml"
+        write(self.src, config, self.text(self.src, config).replace(
+            "</ChildObjects>", "<AccumulationRegister>Запасы</AccumulationRegister></ChildObjects>"))
+        fields = descriptor("Dimension", "Место", "<Type><v8:Type>cfg:CatalogRef.Краски</v8:Type></Type>")
+        fields += "".join(descriptor("Resource", name, BOOLEAN) for name in ("Вес", "Цена", "ЦенаОборот", "Запас"))
+        describe(self.src, "AccumulationRegisters/Запасы.xml", descriptor("AccumulationRegister", "Запасы", children=fields))
+        primary = "<MainAttribute>true</MainAttribute>"
+        attrs = "" if main else ('<Attribute name="Объект" id="1"><Type><v8:Type>cfg:CatalogObject.Краски</v8:Type>'
+                                 f'</Type>{primary}</Attribute>')
+        items = ""
+        for i, (name, table, field, settings) in enumerate(lists, 2):
+            items += (f'<Table name="Строки{i}" id="{i}"><DataPath>{name}</DataPath><ChildItems>'
+                      f'<LabelField name="Поле{i}" id="{100+i}"><DataPath>{name}.{field}</DataPath>'
+                      '</LabelField></ChildItems></Table>')
+            attrs += (f'<Attribute name="{name}" id="{i}"><Type><v8:Type>cfg:DynamicList</v8:Type></Type>'
+                      f'{primary if main else ""}<Settings>{settings}<MainTable>{table}</MainTable></Settings></Attribute>')
+        write(self.src, BODY, f'<Form xmlns:v8="v8" version="2.21"><AutoCommandBar name="Панель" id="-1"/>'
+              f'<ChildItems>{items}</ChildItems><Attributes>{attrs}</Attributes></Form>')
+
+    def test_virtual_main_table(self):
+        query = "<QueryText>ВЫБРАТЬ А.ВесОборот ИЗ РегистрНакопления.Запасы.Обороты() КАК А</QueryText>"
+        self.register_form(("Список", "AccumulationRegister.Запасы.Turnovers", "Место", query), main=True)
+        self.add(fqn=FQN, mainAttribute="All")
+        register = xml(self.ext / "AccumulationRegisters/Запасы.xml")[0]
+        self.assertEqual([p.text for p in register.findall("ChildObjects/*/Properties/Name")], ["Вес", "Место"])
+        self.assertEqual(self.ask("borrow_metadata", fqn=FQN)["files"], [])
+
+    def accounting_form(self, fields, *lists, main=False, existing="", layout=False):
+        self.register_form(*lists, main=main)
+        config = "Configuration.xml"
+        members = ("<ChartOfAccounts>План</ChartOfAccounts><AccountingRegister>Счета</AccountingRegister>"
+                   "<ChartOfCharacteristicTypes>Виды</ChartOfCharacteristicTypes><CommonAttribute>Область</CommonAttribute>")
+        write(self.src, config, self.text(self.src, config).replace("</ChildObjects>", members + "</ChildObjects>"))
+        describe(self.src, "CommonAttributes/Область.xml", descriptor("CommonAttribute", "Область", BOOLEAN))
+        describe(self.src, "ChartsOfCharacteristicTypes/Виды.xml", descriptor("ChartOfCharacteristicTypes", "Виды", BOOLEAN))
+        describe(self.src, "ChartsOfAccounts/План.xml", descriptor("ChartOfAccounts", "План",
+                 "<ExtDimensionTypes>ChartOfCharacteristicTypes.Виды</ExtDimensionTypes>"
+                 "<MaxExtDimensionCount>3</MaxExtDimensionCount>"))
+        path = "AccountingRegisters/Счета.xml"
+        props = "<ChartOfAccounts>ChartOfAccounts.План</ChartOfAccounts><Correspondence>true</Correspondence>"
+        props += "<PeriodAdjustmentLength>2</PeriodAdjustmentLength>"
+        describe(self.src, path, descriptor("AccountingRegister", "Счета", props, fields))
+        if existing:
+            self.assertTrue(self.ask("borrow_metadata", fqn="AccountingRegister.Счета." + existing)["created"])
+        if layout:
+            return self.add(fqn=FQN, mainAttribute="Layout")
+        self.reply = self.ask("borrow_metadata", fqn=FQN)
+        self.assertTrue(self.reply.get("created"), self.reply)
+        return xml(self.ext / path)[0]
+
+    def test_accounting_account(self):
+        register = self.accounting_form("", ("Остатки", "AccountingRegister.Счета.Balance", "Account", ""), main=True)
+        self.assertEqual(register.findtext("Properties/ChartOfAccounts"), "ChartOfAccounts.План")
+        self.assertIsNone(register.find("Properties/Correspondence"))
+        self.assertIsNone(xml(self.ext / "ChartsOfAccounts/План.xml")[0].find("Properties/ExtDimensionTypes"))
+        self.assertFalse((self.ext / "ChartsOfCharacteristicTypes/Виды.xml").exists())
+
+    def test_accounting_balanced_account(self):
+        register = self.accounting_form("", ("Итоги", "AccountingRegister.Счета.Turnovers", "BalancedAccount", ""))
+        self.assertEqual(register.findtext("Properties/ChartOfAccounts"), "ChartOfAccounts.План")
+        self.assertEqual(register.findtext("Properties/Correspondence"), "true")
+
+    def test_accounting_balanced_turnovers(self):
+        columns = ("ОбъёмКорОборот", "ВесКорОборотДт", "СуммаКорОборотКт",
+                   "ДлинаBalancedTurnover", "ЦенаBalancedTurnoverDr", "РостBalancedTurnoverCr")
+        resources = ["Объём", "Вес", "Сумма", "Длина", "Цена", "Рост"]
+        fields = "".join(descriptor("Resource", key, "<Balance>false</Balance>") for key in resources)
+        fields += "".join(descriptor("Dimension", key, "<Balance>false</Balance>") for key in ("Валюта", "Склад"))
+        query = "<QueryText>ВЫБРАТЬ А.СкладBalanced ИЗ РегистрБухгалтерии.Счета.Обороты() КАК А</QueryText>"
+        settings = "".join(f"<Field><field>{name}</field></Field>" for name in columns)
+        register = self.accounting_form(fields, ("Итоги", "AccountingRegister.Счета.Turnovers", "ВалютаКор", query + settings))
+        self.assertCountEqual([p.text for p in register.findall("ChildObjects/*/Properties/Name")],
+                              [*resources, "Валюта", "Склад"])
+        self.assertEqual(register.findtext("Properties/Correspondence"), "true")
+        self.assertIsNone(register.find("Properties/ChartOfAccounts"))
+        self.assertNotIn("hint", self.reply)
+
+    def test_accounting_ext_dimension(self):
+        register = self.accounting_form("", ("Остатки", "AccountingRegister.Счета.Balance", "ExtDimension1", ""))
+        self.assertIsNone(register.find("Properties/Correspondence"))
+        self.assertEqual(register.findtext("Properties/ChartOfAccounts"), "ChartOfAccounts.План")
+        chart = xml(self.ext / "ChartsOfAccounts/План.xml")[0]
+        self.assertEqual(chart.findtext("Properties/ExtDimensionTypes"), "ChartOfCharacteristicTypes.Виды")
+        self.assertEqual(chart.findtext("Properties/MaxExtDimensionCount"), "3")
+        self.assertTrue((self.ext / "ChartsOfCharacteristicTypes/Виды.xml").is_file())
+        self.assertEqual(self.ask("borrow_metadata", fqn=FQN)["files"], [])
+
+    def test_accounting_ext_dimension_sides(self):
+        register = self.accounting_form("",
+            ("Остатки", "AccountingRegister.Счета.Balance", "Счет", ""),
+            ("Записи", "AccountingRegister.Счета.RecordsWithExtDimensions", "ExtDimensionDr1",
+             "<Field><field>ВидСубконтоКт2</field></Field><Field><field>ExtDimensionTypeDr1</field></Field>"),
+            ("Итоги", "AccountingRegister.Счета.Turnovers", "КорСубконто1",
+             "<Field><field>BalancedExtDimension2</field></Field>"),
+            ("Проводки", "AccountingRegister.Счета.DrCrTurnovers", "СубконтоДт3", ""))
+        self.assertEqual(register.findtext("Properties/Correspondence"), "true")
+        self.assertTrue((self.ext / "ChartsOfCharacteristicTypes/Виды.xml").is_file())
+        self.assertNotIn("hint", self.reply)
+
+    def test_accounting_list_columns_without_hint(self):
+        table = "AccountingRegister.Счета.Balance"
+        calculated = "<CalculatedField><dataPath>Расчёт</dataPath><expression>1</expression></CalculatedField>"
+
+        def manual(query):
+            return f"<ManualQuery>true</ManualQuery><QueryText>{query}</QueryText>"
+
+        lists = [
+            ("Картинки", table, "DefaultPicture", ""),
+            ("Настройки", table, "SettingsComposer.Settings", ""),
+            ("Отбор", table, "Filter", ""),
+            ("Порядок", table, "Order", ""),
+            ("Вычисления", table, "Расчёт", calculated),
+            ("Итоги", table, "Долг", manual(
+                "ВЫБРАТЬ А.СуммаОстаток КАК Долг ИЗ РегистрБухгалтерии.Счета.Остатки() КАК А")),
+            ("Соединение", table, "Description", manual(
+                "SELECT B.Description FROM AccountingRegister.Счета.Balance() AS A "
+                "LEFT JOIN Catalog.Краски AS B ON B.Ref = A.ExtDimension1")),
+            ("Подзапрос", table, "Название", manual(
+                "SELECT A.Название FROM (SELECT B.Description AS Название FROM Catalog.Краски AS B) AS A "
+                "UNION ALL SELECT A.Account FROM AccountingRegister.Счета.Balance() AS A")),
+            ("БезИсточника", table, "Показатель", manual("SELECT * FROM ВременныеДанные")),
+        ]
+        register = self.accounting_form(descriptor("Resource", "Сумма"), *lists)
+        self.assertNotIn("hint", self.reply)
+        self.assertEqual(register.findtext("ChildObjects/Resource/Properties/Name"), "Сумма")
+        self.assertEqual(register.findtext("Properties/ChartOfAccounts"), "ChartOfAccounts.План")
+
+    def test_accounting_unknown_columns(self):
+        columns = ("Period", "Регистратор", "LineNumber", "УточнениеПериода", "Область", "HourPeriod", "ПериодДекада",
+                   "Субконто1", "Счет", "НеизвестноеПоле", "ExtDimension0")
+        settings = "".join(f"<Field><field>{name}</field></Field>" for name in columns)
+        query = ("<ManualQuery>true</ManualQuery><QueryText>SELECT A.МойПоказатель AS Долг, "
+                 "A.НеизвестноеПоле, A.ExtDimension0 FROM AccountingRegister.Счета.BalanceAndTurnovers"
+                 "(,,,,,, Место IN (&amp;Список)) AS A</QueryText>")
+        register = self.accounting_form(descriptor("Resource", "Вес"),
+            ("Данные", "AccountingRegister.Счета.BalanceAndTurnovers", "ВесОборот",
+             settings + "<Field><field>Долг</field></Field>" + query), main=True)
+        self.assertEqual(register.findtext("ChildObjects/Resource/Properties/Name"), "Вес")
+        state = self.ask("get_form_layout_snapshot", formPath=FQN)
+        refreshed = self.ask("refresh_form", formPath=FQN, revision=state["revision"], stamp=state["stamp"])
+        for answer in (self.reply, self.ask("borrow_metadata", fqn=FQN), refreshed):
+            hint = answer.get("hint", "")
+            self.assertNotIn("Долг", hint)
+            for unknown in ("НеизвестноеПоле", "МойПоказатель", "ExtDimension0"):
+                self.assertIn(unknown, hint, answer)
+            for known in columns[:-2]:
+                self.assertNotIn(known, hint)
+        self.assertEqual(register.findtext("Properties/PeriodAdjustmentLength"), "2")
+        self.assertTrue((self.ext / "CommonAttributes/Область.xml").is_file())
+
+    def test_accounting_without_correspondence(self):
+        self.accounting_form("", ("Строки", "AccountingRegister.Счета", "Счет",
+            "<Field><field>ВидДвижения</field></Field><Field><field>PointInTime</field></Field>"), main=True, layout=True)
+        rel = "AccountingRegisters/Счета.xml"
+        write(self.src, rel, self.text(self.src, rel).replace("<Correspondence>true", "<Correspondence>false"))
+        result = self.ask("borrow_metadata", fqn=FQN)
+        self.assertNotIn("hint", result)
+        register = xml(self.ext / rel)[0]
+        self.assertEqual(register.findtext("Properties/ChartOfAccounts"), "ChartOfAccounts.План")
+        self.assertNotEqual(register.findtext("Properties/Correspondence"), "true")
+
+    def open_list(self, page):
+        page.evaluate("path => window.openReference(path)", f"@{self.target}/{FORM}.xml")
+        page.evaluate("""() => {
+            window.listWarnings = [];
+            const report = eventLog.report;
+            eventLog.report = (level, message, ...args) => {
+                if (message.includes("ЛишняяКолонка")) listWarnings.push(level);
+                report(level, message, ...args);
+            };
+        }""")
+
+    def check_list_warning_after_language(self, *, mcp):
+        config = "Configuration.xml"
+        write(self.src, config, self.text(self.src, config).replace(
+            "</Properties>", "<DefaultLanguage>Language.Русский</DefaultLanguage></Properties>", 1).replace(
+            "</ChildObjects>", "<Language>Русский</Language></ChildObjects>", 1))
+        describe(self.src, "Languages/Русский.xml", descriptor("Language", "Русский", "<LanguageCode>ru</LanguageCode>"))
+        self.accounting_form("", ("Записи", "AccountingRegister.Счета", "ЛишняяКолонка", ""), main=True, layout=True)
+        with self.page() as page:
+            self.open_list(page)
+            page.wait_for_function("active?.mode === 'form' && active.ready")
+            page.evaluate("() => projects.borrowFormAttribute(active, '', 'All')")
+            status = page.locator("#status")
+            self.assertIn("ЛишняяКолонка", status.inner_text())
+            self.assertIn("Русский", status.inner_text())
+            if mcp:
+                self.assertTrue(self.ask("borrow_metadata", fqn="Language.Русский")["created"])
+            else:
+                page.evaluate("async () => projects.borrow(await resolveFileNode('Languages/Русский.xml'))")
+            page.wait_for_function("() => projects.objects('Language', projects.nodes[1]).length === 1")
+            self.assertNotIn("Русский", status.inner_text())
+            page.evaluate("paintPalette(active)")
+            self.assertIn("ЛишняяКолонка", status.inner_text())
+            expect(status).to_have_class("error")
+            self.assertEqual(page.evaluate("listWarnings"), ["warning"])
+
+    def test_language_added_by_mcp_keeps_list_warning(self):
+        self.check_list_warning_after_language(mcp=True)
+
+    def test_language_added_in_editor_keeps_list_warning(self):
+        self.check_list_warning_after_language(mcp=False)
+
+    def test_accounting_warning_in_editor(self):
+        self.accounting_form(descriptor("Attribute", "Текст"),
+            ("Записи", "AccountingRegister.Счета", "ЛишняяКолонка",
+             "<Field><field>Текст</field></Field><Field><field>Активность</field></Field>"), layout=True)
+        with self.page() as page:
+            self.open_list(page)
+            page.locator("#formData [data-field]").get_by_text("Записи", exact=True).click(button="right")
+            page.locator("#context").get_by_text("Заимствовать", exact=True).click()
+            page.wait_for_function("listWarnings.length > 0")
+            page.evaluate("""async () => {
+                const t = active;
+                await refreshBorrowedMetadata(projects.forPath(t.path), [t.path]);
+                await activate(t);
+            }""")
+            status = page.locator("#status")
+            self.assertIn("ЛишняяКолонка", status.inner_text())
+            self.assertNotIn("Активность", status.inner_text())
+            expect(status).to_have_class("error")
+            page.evaluate("async () => { await show(active.n, 'object'); }")
+            self.assertNotIn("ЛишняяКолонка", status.inner_text())
+            page.evaluate("async () => { await show(active.n, 'form'); }")
+            page.evaluate("paintPalette(active)")
+            self.assertIn("ЛишняяКолонка", status.inner_text())
+            self.assertEqual(page.evaluate("listWarnings"), ["warning"])
+            if os.environ.get("LANGUAGE_SHOTS"):
+                from test_language import shot
+                for theme in ("light", "dark"):
+                    page.emulate_media(color_scheme=theme)
+                    shot(page, "borrow-warning-" + theme)
+        register = xml(self.ext / "AccountingRegisters/Счета.xml")[0]
+        self.assertEqual(register.findtext("ChildObjects/Attribute/Properties/Name"), "Текст")
+
+    def test_accounting_list_and_unknown_table(self):
+        register = self.accounting_form(
+            descriptor("Resource", "Сумма") + descriptor("Resource", "Итог"),
+            ("Итоги", "AccountingRegister.Счета.BalanceAndTurnovers", "СуммаOpeningBalanceDr", ""),
+            ("Проводки", "AccountingRegister.Счета.DrCrTurnovers", "ИтогОборот", ""),
+            ("Прочее", "AccountingRegister.Прочее.Unknown", "Итог", ""))
+        self.assertEqual(register.findtext("Properties/Correspondence"), "true")
+        self.assertEqual([p.text for p in register.findall("ChildObjects/Resource/Properties/Name")], ["Сумма", "Итог"])
+        self.assertFalse((self.ext / "AccountingRegisters/Прочее.xml").exists())
+
+    def test_accounting_splitted_balances(self):
+        resources = ("Сумма", "Вес", "Итог", "Размер", "Цена", "ЦенаОборот", "СуммаSplitted")
+        register = self.accounting_form(
+            "".join(descriptor("Resource", name) for name in resources),
+            ("Дебет", "AccountingRegister.Счета.Balance", "СуммаSplittedBalanceDr", ""),
+            ("Кредит", "AccountingRegister.Счета.Balance", "ВесРазвернутыйОстатокКт", ""),
+            ("Начало", "AccountingRegister.Счета.BalanceAndTurnovers", "ИтогOpeningSplittedBalanceCr", ""),
+            ("Конец", "AccountingRegister.Счета.BalanceAndTurnovers", "РазмерКонечныйРазвернутыйОстатокДт", ""),
+            ("Обороты", "AccountingRegister.Счета.Turnovers", "ЦенаОборот", ""))
+        self.assertCountEqual([p.text for p in register.findall("ChildObjects/Resource/Properties/Name")],
+                              ["Сумма", "Вес", "Итог", "Размер", "ЦенаОборот"])
+        self.assertFalse((self.ext / "ChartsOfAccounts/План.xml").exists())
+
+    def check_accounting_columns(self, table, quantity, currency, *, main=False):
+        columns = f"<Field><field>{quantity}</field></Field><Field><field>{currency}</field></Field>"
+        register = self.accounting_form(
+            descriptor("Resource", "Количество", "<Balance>false</Balance>") +
+            descriptor("Dimension", "Валюта", "<Balance>false</Balance>") + descriptor("Resource", "Итог"),
+            ("Список", "AccountingRegister.Счета" + table, "AccountDr", columns), main=main)
+        self.assertEqual(register.findtext("Properties/Correspondence"), "true")
+        self.assertEqual(register.findtext("Properties/ChartOfAccounts"), "ChartOfAccounts.План")
+        self.assertTrue((self.ext / "ChartsOfAccounts/План.xml").exists())
+        self.assertEqual([p.text for p in register.findall("ChildObjects/*/Properties/Balance")], ["false", "false"])
+        self.assertCountEqual([p.text for p in register.findall("ChildObjects/*/Properties/Name")],
+                              ["Количество", "Валюта"])
+        self.assertEqual(self.ask("borrow_metadata", fqn=FQN)["files"], [])
+
+    def test_accounting_register_columns(self):
+        self.check_accounting_columns("", "КоличествоDr", "ВалютаCr", main=True)
+
+    def test_accounting_records_columns(self):
+        self.check_accounting_columns(".RecordsWithExtDimensions", "КоличествоКт", "ВалютаДт")
+
+    def test_accounting_dr_cr_turnovers_columns(self):
+        self.check_accounting_columns(".DrCrTurnovers", "КоличествоDr", "ВалютаCr")
+
+    def test_accounting_existing_dimension(self):
+        register = self.accounting_form(
+            descriptor("Dimension", "Валюта", "<Balance>false</Balance>"),
+            ("Движения", "AccountingRegister.Счета", "ВалютаCr", ""), existing="Dimension.Валюта")
+        self.assertEqual(register.findtext("Properties/Correspondence"), "true")
+        self.assertEqual(register.findtext("ChildObjects/Dimension/Properties/Balance"), "false")
+        self.assertFalse((self.ext / "ChartsOfAccounts/План.xml").exists())
+
+    def test_additional_lists_in_layout(self):
+        self.register_form(
+            ("Остатки", "AccumulationRegister.Запасы.Balance", "Место", "<Field><field>ВесBalance</field></Field>"),
+            ("Обороты", "AccumulationRegister.Запасы.Turnovers", "ЦенаОборот", ""),
+            ("Цены", "InformationRegister.Цены", "Виден", ""))
+        before = files(self.src)
+        self.add(modulePath=MODULE)
+        self.assertFalse((self.ext / "AccumulationRegisters").exists())
+        with self.page() as page:
+            page.evaluate("path => window.openReference(path)", f"@{self.target}/{FORM}.xml")
+            page.get_by_role("button", name="Добавить разметку").click()
+            page.wait_for_function("active?.doc?.extensionForm && !active.doc.extensionForm.minimal")
+        register = xml(self.ext / "AccumulationRegisters/Запасы.xml")[0]
+        self.assertCountEqual([p.text for p in register.findall("ChildObjects/*/Properties/Name")],
+                              ["Место", "Вес", "ЦенаОборот"])
+        info = xml(self.ext / "InformationRegisters/Цены.xml")[0]
+        self.assertEqual([p.text for p in info.findall("ChildObjects/Resource/Properties/Name")], ["Виден"])
+        self.assertEqual(files(self.src), before)
+
+    def test_select_one_additional_list(self):
+        self.register_form(("Срез", "InformationRegister.Цены.SliceLast", "Виден", ""),
+                           ("Остатки", "AccumulationRegister.Запасы.Balance", "ВесОстаток", ""))
+        self.add(fqn=FQN, mainAttribute="Layout")
+        with self.page() as page:
+            page.evaluate("path => window.openReference(path)", f"@{self.target}/{FORM}.xml")
+            page.locator("#formData [data-field]").get_by_text("Срез", exact=True).click(button="right")
+            page.locator("#context").get_by_text("Заимствовать", exact=True).click()
+            page.locator("#formData .inheritedField").filter(has_text="Срез").wait_for(state="detached")
+        self.assertFalse((self.ext / "AccumulationRegisters").exists())
+        info = xml(self.ext / "InformationRegisters/Цены.xml")[0]
+        self.assertEqual([p.text for p in info.findall("ChildObjects/Resource/Properties/Name")], ["Виден"])
+
     def test_tool_enums(self):
         names = self.call(("get_server_status", {}))[0]["tools"]
         self.assertIn("borrow_metadata", names)

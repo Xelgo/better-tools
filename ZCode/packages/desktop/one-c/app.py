@@ -774,7 +774,7 @@ def save(dump, body, preview=False):
                 except project_writes.Changed as error:
                     raise Conflict(conflict) from error
                 # The fields of the object are in the extension only now.
-                result.update(document(dump, rel, updated), paths=paths)
+                result.update(document(dump, rel, updated), paths=paths, **adoption.list_warning())
             elif renames:
                 form_commands.commit_pair(dump, rel, raw, updated, module, data, commit, conflict)
                 if "bindingInfo" in result and module[3] is not None:

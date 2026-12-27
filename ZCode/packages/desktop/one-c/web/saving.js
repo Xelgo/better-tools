@@ -1,5 +1,22 @@
 // Saving of tabs: the command, the automatic save of modules and the save of drafts before an update.
 // The tabs and the editor belong to ide.js.
+function borrowWarningText({listWarning, languageWarning}) {
+  return [listWarning, languageWarning?.message].filter(Boolean).join(" ");
+}
+
+function borrowStatus(t, {listWarning, languageWarning}, message, error = false) {
+  const warning = borrowWarningText({listWarning, languageWarning});
+  if (t) {
+    if (warning) t.borrowWarning = {listWarning, languageWarning};
+    else delete t.borrowWarning;
+  }
+  if (warning) message = message ? message + ". " + warning : tr("Форма сохранена. {message}", { message: warning });
+  if (!message) return false;
+  if (warning && t && t !== active) window.eventLog?.report("warning", message);
+  else status(message, error || !!warning);
+  return true;
+}
+
 async function saveActive() {
   const t = active;
   if (t?.previewing) {
@@ -113,11 +130,11 @@ async function saveTab(t, quiet = false) {
     delete t.autosaveError;
     mark(t);
     if (data.build) projects.progress(data.build);
-    if (data.skippedReferences?.length)
-      status(tr("Форма сохранена. Проверьте пропущенные замены в модуле · {value}", { value: (data.skippedReferences.join(", ")) + "" }), true);
     // Окно здесь остановило бы обновление базы и запуск отладки, которые идут сразу после сохранения.
-    else if (data.languageWarning) status(tr("Форма сохранена. {message}", { message: data.languageWarning.message }), true);
-    else if (!quiet && !data.build) status(tr("Сохранено · {title}{value}", { title: tabCaption(t), value: (moduleEvents.serviceSaveNote(t)) + "" }));
+    const skipped = data.skippedReferences?.length
+      ? tr("Форма сохранена. Проверьте пропущенные замены в модуле · {value}", { value: (data.skippedReferences.join(", ")) + "" }) : "";
+    if (!borrowStatus(t, data, skipped, !!skipped) && !quiet && !data.build)
+      status(tr("Сохранено · {title}{value}", { title: tabCaption(t), value: (moduleEvents.serviceSaveNote(t)) + "" }));
   } catch (e) {
     if (!quiet) status(e.message, true);
     return e.message;

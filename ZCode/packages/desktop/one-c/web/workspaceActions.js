@@ -151,11 +151,11 @@ window.workspaceActions = ({
         if ($("wsDialog").open) $("wsDialog").addEventListener("close", focus, {once:true});
         else focus();
       }
+      if (request.kind === "Language" && active?.n.workspaceId === id && active.borrowWarning) return result;
       const title = request.formAttribute || request.name;
-      const warning = result.languageWarning;
-      status((result.created ? tr("Добавлено в расширение") : tr("Уже в расширении")) +
-        " «" + target.project.label + "» · " + title + (draft?.dirty ? tr(" · {value} для сохранения", { value: (ideSettings.saveHint()) + "" }) : "") +
-        (warning ? ". " + warning.message : ""), !!warning);
+      const tab = draft || tabs.find(t => t.mode === (module ? "bsl" : "form") && t.n.path === destination);
+      borrowStatus(tab, result, (result.created ? tr("Добавлено в расширение") : tr("Уже в расширении")) +
+        " «" + target.project.label + "» · " + title + (draft?.dirty ? tr(" · {value} для сохранения", { value: (ideSettings.saveHint()) + "" }) : ""));
       return result;
     } finally {
       borrowing.delete(id);
