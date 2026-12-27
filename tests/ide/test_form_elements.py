@@ -209,6 +209,32 @@ class AttributeSelection(unittest.TestCase):
     def row(self, page, field):
         return page.locator(f'#formData [data-form-path="{self.main}.{field}"]')
 
+    def test_attribute_arrows_reuse_visible_rows(self):
+        page = self.open_form()
+        number, date, mark = (self.row(page, key) for key in ("Number", "Date", "DeletionMark"))
+        page.wait_for_function("() => !!$('preview').firstElementChild?.drawn && !active.loadingAttributeSources")
+        number.locator("[data-field]").click()
+        page.evaluate("""() => {
+            window.beforeSelection = [$("outline").firstChild, $("formData").firstChild,
+                $("preview").firstElementChild.root.firstChild, document.activeElement];
+        }""")
+        page.keyboard.press("ArrowDown")
+        expect(date.locator("[data-field]")).to_be_focused()
+        expect(page.locator("#subject")).to_contain_text("Дата")
+        page.keyboard.press("Shift+ArrowDown")
+        expect(mark.locator("[data-field]")).to_be_focused()
+        expect(page.locator("#formData .picked")).to_have_count(2)
+        page.keyboard.press("ArrowUp")
+        expect(page.locator("#formData .picked")).to_have_count(1)
+        expect(date.locator("[data-field]")).to_be_focused()
+        self.assertTrue(page.evaluate("beforeSelection.every(el => el.isConnected) && !active.dirty"))
+        self.root.click()
+        expect(page.locator("#formData .picked")).to_have_count(0)
+        expect(self.picked).to_have_count(1)
+        number.locator("[data-field]").click()
+        expect(self.picked).to_have_count(0)
+        expect(page.locator("#formData .picked")).to_have_count(1)
+
     def test_visible_selection_and_focus(self):
         page = self.open_form()
         picked = page.locator("#formData .picked")
