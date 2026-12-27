@@ -27,7 +27,7 @@ const project = join(base, "Проект");
 const PATH = win ? `${process.env.SystemRoot}\\System32`
   : mac ? "/usr/bin:/bin:/usr/sbin:/sbin" : "/usr/local/bin:/usr/bin:/bin";
 const env = { ...process.env, PATH, ZCODE_DATA_BASE_DIR: profile };
-for (const name of ["ZCODE_1C_ROOT", "ONEC_PYTHON", "ONEC_NODE", "CI"]) delete env[name];
+for (const name of ["ZCODE_1C_ROOT", "ONEC_PYTHON", "ONEC_NODE", "BT_TEST_PYTHON_DIRS", "CI"]) delete env[name];
 if (mac) for (const name of ["LANG", "LC_ALL"]) delete env[name];
 let python;
 const own = new Set();
@@ -159,7 +159,7 @@ async function page(port) {
 
 // The starter works with packages itself, there is no Python in this PATH.
 const manage = (...args) =>
-  JSON.parse(run(starter, ["--cli", ...args], { env: { ...env, PATH: join(base, "empty") } }));
+  JSON.parse(run(starter, ["--cli", ...args], { env: { ...env, PATH: join(base, "empty"), BT_TEST_PYTHON_DIRS: "" } }));
 const starter = join(starterFolder, mac ? "Better Tools Starter.app/Contents/MacOS/Better Tools Starter"
   : win ? "Better Tools Starter.exe" : "better-tools-starter");
 function signature(path) {
@@ -229,7 +229,8 @@ async function main() {
   const bin = join(base, "bin");
   mkdirSync(bin);
   if (!win) symlinkSync("/usr/bin/curl", join(bin, "curl"));
-  const clean = { ...env, PATH: bin };
+  // Keep the same isolation through the offer, installation and second lookup.
+  const clean = { ...env, PATH: bin, BT_TEST_PYTHON_DIRS: "" };
   const setup = (...args) => JSON.parse(run(starter, ["--cli", ...args, base], { env: clean }));
   const offer = setup("python");
   assert.equal(offer.state, "error");
@@ -245,6 +246,20 @@ async function main() {
   if (mac) {
     run("codesign", ["--verify", "--strict", realpathSync(python)]);
     assert.doesNotMatch(run("xattr", [realpathSync(python)]), /com.apple.quarantine/);
+    // The IDE extends its argument's PATH. Give the CLI an untouched, curl-only PATH.
+    const short = { ...env, PATH: bin };
+    let expected = findPython({ ...short });
+    if (expected === python) {
+      // No Homebrew or python.org here. Model an extra folder using the real interpreter.
+      short.BT_TEST_PYTHON_DIRS = join(base, "Homebrew", "bin");
+      mkdirSync(short.BT_TEST_PYTHON_DIRS, { recursive: true });
+      expected = join(short.BT_TEST_PYTHON_DIRS, "python3");
+      symlinkSync(python, expected);
+    }
+    const found = JSON.parse(run(starter, ["--cli", "python", base], { env: short }));
+    assert.equal(found.state, "installed");
+    assert.equal(found.note, expected);
+    console.log("CLI found Python outside the short PATH", found.note);
     // Finder also finds Homebrew outside PATH. Exercise the downloaded interpreter in the real IDE.
     env.ONEC_PYTHON = python;
   } else {
