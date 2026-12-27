@@ -1501,6 +1501,15 @@ save and create operations. New forms default to OBJECT and `setAsDefault` write
 `DefaultForm`. Modify the object's synonym with `modify_metadata`. Inspect
 form data paths and command bindings via `get_form_layout_snapshot`, add fields
 via `add_form_element`, and bind a command and handler via `bind_form_command`.
+For managed form tools, accept either the external project name or its shared
+folder name. Resolve the object named in the form FQN only among that folder's
+members, then check the descriptor kind and name. Refuse missing or ambiguous
+members. Route `bind_form_event` through the same save as the IDE events dialog.
+Verify creation, removal and reuse of a procedure for form and field events
+by reading a fresh snapshot. Removing a binding keeps the procedure.
+Allow command tooltips, element properties, moving and removing elements, and
+copying and renaming groups. For catalog fields and borrowed form refresh,
+explain the restriction and point to the appropriate form tool.
 Retain revision checks and the same external build scheduling as IDE saves.
 Template and DCS creation use their own operation. Verify independently created
 reports and processors in a shared folder, including reopening, stale revisions,

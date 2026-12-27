@@ -22,7 +22,20 @@ export async function mainProject(api, projectName) {
 
 /** A configuration or an extension for the metadata tools. Its requests and answers use paths without a prefix. */
 export async function metadataProject(api, projectName, change = false, allowExternal = false) {
-  const project = await findProject(api, projectName, change);
+  return metadataScope(api, await findProject(api, projectName, change), allowExternal);
+}
+
+export async function formProject(api, { projectName, formPath }, change) {
+  const { projects } = await api("workspace");
+  const project = findProjectByName(projects, projectName, change);
+  if (project.kind !== "externalFolder") return metadataScope(api, project, true);
+  // 文件夹本身没有表单。只在它的子项目中查找，随后由 resolve 核对描述文件中的类型和名称。
+  const owner = formPath.split(".")[1];
+  const members = projects.filter((p) => p.kind === "external" && p.externalFolder === project.id);
+  return metadataScope(api, findProjectByName(members, owner, true), true);
+}
+
+async function metadataScope(api, project, allowExternal) {
   if (project.kind === "external") {
     if (!allowExternal) throw Error("Инструмент недоступен для внешнего отчёта или обработки.");
     return { ...scope(api, project), external: true };
@@ -42,7 +55,7 @@ export async function metadataProject(api, projectName, change = false, allowExt
       return api("workspace", project.prefix + path, { op: "original", revision, kind, name: node.name, ref, members: true });
     },
     missing: (address) =>
-      `В расширении "${projectName}" нет ${address}. Если это объект основной конфигурации, сначала добавьте его через borrow_metadata. Имена объектов расширения покажет get_metadata_objects.`,
+      `В расширении "${project.label}" нет ${address}. Если это объект основной конфигурации, сначала добавьте его через borrow_metadata. Имена объектов расширения покажет get_metadata_objects.`,
   };
 }
 
