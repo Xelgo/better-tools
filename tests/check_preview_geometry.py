@@ -16,23 +16,34 @@ from check_preview_speed import APP, LOOKS, editor, fixture, server, sync_playwr
 SNAPSHOT = """async () => {
   const {root, tick} = measureForm;
   const view = root().ownerDocument.defaultView;
-  await view.document.fonts.ready;
+  await Promise.all([document.fonts.ready, view.document.fonts.ready]);
   await Promise.all([...root().querySelectorAll("img")].map(img => img.decode().catch(() => {})));
-  await tick();
-  await tick();
+  // После resize движок в следующих кадрах подгоняет таблицу и расставляет подписи.
+  let quiet = 0;
+  const observer = new MutationObserver(() => { quiet = 0; });
+  observer.observe(root(), {attributes: true, childList: true, subtree: true});
+  try {
+    for (let i = 0; i < 120 && quiet < 4; i++) {
+      await tick();
+      quiet++;
+    }
+    if (quiet < 4) throw Error("Разметка продолжает меняться");
+  } finally {
+    observer.disconnect();
+  }
   const rows = [];
-  for (const el of root().querySelectorAll("*")) {
+  for (const el of [root(), ...root().querySelectorAll("*")]) {
     const rect = el.getBoundingClientRect();
     const style = view.getComputedStyle(el);
     const text = [...el.childNodes].filter(n => n.nodeType === 3).map(n => n.data);
     const picture = [el.currentSrc || el.getAttribute("src"), el.getAttribute("href"),
       el.getAttribute("xlink:href"), style.backgroundImage, style.maskImage, el.naturalWidth, el.naturalHeight,
-      el.localName === "canvas" ? el.toDataURL() : null];
+      el.localName === "canvas" ? el.toDataURL() : null, el.getAttribute("d"), el.getAttribute("points")];
     rows.push([el.localName, el.dataset?.id, el.dataset?.control, el.dataset?.name, el.childElementCount,
       Math.round(rect.x), Math.round(rect.y), Math.round(rect.width), Math.round(rect.height),
       style.display, style.visibility, style.opacity, el.hidden, text, el.value, el.checked, el.placeholder, picture]);
   }
-  if (!rows.length || !root().closest("#form-preview")) throw Error("Нет элементов движка");
+  if (rows.length < 2 || !root().closest("#form-preview")) throw Error("Нет элементов движка");
   return rows;
 }"""
 
