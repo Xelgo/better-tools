@@ -79,17 +79,6 @@ class StarterInstall(contract.Native):
         self.assertEqual(list(self.parent.iterdir()), [self.target])
 
     @contextmanager
-    def starter_is_open(self):
-        with (self.home / "starter.lock").open("a+b") as file:
-            if os.name == "nt":
-                import msvcrt
-                msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
-            else:
-                import fcntl
-                fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            yield
-
-    @contextmanager
     def state_is_read_only(self):
         if os.name == "nt":  # Python opens files without the permission to replace them.
             with self.file.open("rb"):
@@ -114,6 +103,11 @@ class StarterInstall(contract.Native):
         }.items():
             (self.feed / file).touch()
             (self.feed / file).with_suffix(".zip.sha256").write_text(text, "ascii")
+        for file in ("better-tools-ide-2.0.1-other-x64.zip", name % "ide-3.0.5"):
+            (self.feed / file).touch()
+            (self.feed / file).with_suffix(".zip.sha256").write_text(good, "utf-16")
+        checksum = self.feed / (name % "starter-0.10.999999999")
+        checksum.with_suffix(".zip.sha256").write_text(good, "utf-8-sig")
         (self.feed / (name % "ide-4.0.0")).touch()
         folder = self.feed / (name % "ide-4.0.1")
         folder.mkdir()
@@ -153,6 +147,11 @@ class StarterInstall(contract.Native):
         state = self.install(other, kind="starter")
         self.assertEqual((list(state["ide"]), state["update"]), (["1.2.3"], "1.2.3"))
         self.assertTrue(Path(state["starterPath"]).is_file())
+        root = self.home / "better-tools-starter-1.2.3"
+        (root / MARKER).rename(self.root / MARKER)
+        self.assertIn("Установка повреждена", self.install(other, code=1, kind="starter"))
+        root.rename(self.root / "Стартер")
+        self.assertEqual(self.install(other, kind="starter")["update"], "1.2.3")
 
     def test_starter_requires_legacy_entry(self):
         app = packages.resources("starter")
@@ -175,6 +174,24 @@ class StarterInstall(contract.Native):
         file = next(self.feed.glob("*.zip"))
         file.write_bytes(file.read_bytes() + b"\0")
         self.assert_refused("Контрольная сумма", digest)
+
+    def test_damaged_target(self):
+        digest = self.pack()
+        self.install(digest)
+        self.assert_refused("Путь занят", digest)
+        (self.target / EXE).rename(self.root / "program")
+        (self.target / "Данные").write_bytes(b"keep")
+        error = self.install(digest, code=1)
+        self.assertIn("Установка повреждена. Переместите папку целиком", error)
+        self.assertIn(str(self.target), error)
+        (self.home / "starter-language.json").write_text('{"language":"en"}', "utf8")
+        error = self.install(digest, code=1)
+        self.assertIn("The installation is damaged. Move the entire folder", error)
+        self.assertIn(str(self.target), error)
+        backup = self.root / "Резерв"
+        self.target.rename(backup)
+        self.assertIn("1.2.3", self.install(digest)["ide"])
+        self.assertEqual((backup / "Данные").read_bytes(), b"keep")
 
     def test_busy_target(self):
         digest, text = self.pack(), "Путь занят или изменился"

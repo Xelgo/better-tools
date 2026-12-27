@@ -771,6 +771,15 @@ class NativeProxies(Proxies):
                 self.assertFalse(events[-1]["cancel"])
                 self.starter("remove", "1.2.3")
 
+    def test_cancel_update_check(self):
+        self.save(self.form(self.proxy()))
+        url = f"/{RELEASES}?per_page=100&page=1"
+        GitHub.answers[url] = (200, {"X-Slow": 1}, b"[" + b" " * 4000 + b"]")
+        events, code, error, seconds = self.watch("catalog", "", cancel=lambda event: True)
+        self.assertEqual(events, [dict(step="Соединяемся с GitHub…", done=0, total=0)])
+        self.assertEqual((code, error.strip()), (1, "Проверка обновлений отменена."))
+        self.assertLess(seconds, 5)
+
     def test_cancel(self):
         data, digest = self.publish()
         list_url = f"/{RELEASES}?per_page=100&page=1"
