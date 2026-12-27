@@ -15,13 +15,15 @@ from types import SimpleNamespace
 from zipfile import ZipFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ZCode/packages/desktop/one-c"))
+import project_writes
+from base_status import changed_objects
 from event_log import EventLog
 from incremental import FullPlan, PartialPlan, VersionIndex, command_line_plan, module_plan, zip_steps
 from incoming import selected_files, selection
 from infobase_sync import Update
 from metadata_merge import Comparison
 from merge_support import RULES
-from metadata import Support
+from metadata import Dump, Support
 from storage import project_data, runtime, workspace_scope
 from platform1c import Platform, batch
 from platform_execution import DesignerAgent, DesignerBatch, IbcmdBatch, IbsrvAgent, current_execution
@@ -46,6 +48,8 @@ DESCRIPTOR = "Catalogs/Тест.xml"
 FORM_DESCRIPTOR = "Catalogs/Тест/Forms/Выбор.xml"
 FORM_LAYOUT = "Catalogs/Тест/Forms/Выбор/Ext/Form.xml"
 FORM_MODULE = "Catalogs/Тест/Forms/Выбор/Ext/Form/Module.bsl"
+FORM_PICTURE = FORM_LAYOUT[:-4] + "/Items/Знак/Picture.png"
+FORM_HEADER = FORM_LAYOUT[:-4] + "/Items/Поле/HeaderPicture.png"
 FORM_FILES = {
     FORM_DESCRIPTOR: '<MetaDataObject><Form uuid="form"><Properties><Name>Выбор</Name></Properties></Form></MetaDataObject>'.encode(),
     FORM_LAYOUT: b"<Form/>",
@@ -799,6 +803,22 @@ class Incremental(unittest.TestCase):
         (self.root / module).write_bytes(b"// incoming")
         self.assertEqual(selected_files(self.root, self.index, current), {module})
 
+    def test_file_manager_caches_do_not_trigger_a_load(self):
+        update = self.sync_fixture()
+        folder = (self.root / MODULE).parent
+        for filename in ("THUMBS.DB", "Desktop.ini", ".DS_Store"):
+            (folder / filename).write_bytes(b"ignore")
+        before = update.saved("")["files"]
+        after = update.file_hashes("", self.activity)
+        edited = after | dict.fromkeys(after.keys() - before.keys(), "edited")
+        for old, new in ((before, after), (after, before), (after, edited)):
+            self.assertEqual(changed_objects(old, new), {})
+            self.assertEqual(self.index.plan(self.root, old, new).files, [])
+            self.assertEqual(module_plan(old, new).files, [])
+        self.assertEqual(self.prepare("auto", "ibcmd")[1], [])
+        with patch.object(update, "inspect", return_value={"": self.index.version}):
+            self.assertEqual(update.debug_status(self.folder, update.base, self.activity), "")
+
     def test_designer_uses_returned_resource_without_another_export(self):
         update = self.sync_fixture()
         entry = '<Metadata name="Catalog.Тест.Help" id="help" configVersion="a"/>'
@@ -834,8 +854,8 @@ class Incremental(unittest.TestCase):
         descriptor = self.root / "Catalogs/Тест/Forms/Выбор.xml"
         descriptor.parent.mkdir(parents=True)
         descriptor.write_bytes(b"<MetaDataObject><Form/></MetaDataObject>")
-        original = {xml: b"<Form/>", module: b"\xef\xbb\xbf"}
-        changed = {xml: b'<Form id="2"/>', module: b"// incoming"}
+        original = {xml: b"<Form/>", module: b"\xef\xbb\xbf", FORM_PICTURE: b"before"}
+        changed = {xml: b'<Form id="2"/>', module: b"// incoming", FORM_PICTURE: b"after"}
         agent = SimpleNamespace(autonomous=False, label="Designer")
 
         def delta(folder, base, output, name, baseline, callback):
@@ -848,7 +868,7 @@ class Incremental(unittest.TestCase):
         for direct in (True, False):
             workspace = self.root if direct else self.folder / "workspace"
             self.workspace.runtime = runtime(workspace)
-            for returned in ({xml}, {module}, {xml, module}):
+            for returned in ({xml}, {module}, {xml, module}, {xml, FORM_PICTURE}):
                 with self.subTest(direct=direct, returned=returned), workspace_scope(self.workspace):
                     for rel, data in original.items():
                         (self.root / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -864,9 +884,13 @@ class Incremental(unittest.TestCase):
                             closing(update.before(self.folder, update.base, self.activity)) as review:
                         request.assert_called_once()
                         self.assertTrue(review.folder.is_relative_to(self.workspace.runtime))
-                        self.assertEqual({r["file"] for r in review.rows}, returned)
-                        self.assertEqual(review.apply([r["id"] for r in review.rows]), len(returned))
-                        for rel in original:
+                        gone = {FORM_PICTURE} - returned if xml in returned else set()
+                        self.assertEqual({r["file"] for r in review.rows}, returned | gone)
+                        self.assertEqual(review.apply([r["id"] for r in review.rows]), len(returned | gone))
+                        for rel in gone:
+                            self.assertFalse((self.root / rel).exists())
+                            self.assertNotIn(rel, update.review_files["Демо"])
+                        for rel in original.keys() - gone:
                             expected = changed[rel] if rel in returned else original[rel]
                             self.assertEqual((self.root / rel).read_bytes(), expected)
                             self.assertEqual(update.review_files["Демо"][rel], sha256(expected).hexdigest())
@@ -925,6 +949,99 @@ class Incremental(unittest.TestCase):
                     self.assertFalse((self.root / FORM_MODULE).exists())
                     self.assertEqual((self.root / FORM_LAYOUT).read_bytes(), returned[FORM_LAYOUT])
                     self.assertEqual(update.prepare([("", self.root)], self.folder, self.activity), [])
+
+    def test_form_picture_conflict_uses_the_chosen_bytes(self):
+        for take in (False, True):
+            with self.subTest(take=take):
+                update, review = self.partial_review(
+                    "ibcmd", None, {"Catalog.Тест.Form.Выбор": "form", "Catalog.Тест.Form.Выбор.Form": "form.0"},
+                    {**FORM_FILES, FORM_PICTURE: b"old"}, {**FORM_FILES, FORM_PICTURE: b"base"},
+                    lambda: (self.root / FORM_PICTURE).write_bytes(b"local"))
+                self.assertIsNotNone(review)
+                with closing(review):
+                    row, = review.rows
+                    self.assertEqual((row["file"], row["kind"], row["origin"]), (FORM_PICTURE, "edit", "Обе стороны"))
+                    self.assertEqual((self.root / FORM_PICTURE).read_bytes(), b"local")
+                    review.apply([row["id"]] if take else [])
+                    update.accept_review()
+                steps = update.prepare([("", self.root)], self.folder, self.activity)
+                self.assertEqual(bool(steps), not take)
+                self.assertEqual((self.root / FORM_PICTURE).read_bytes(), b"base" if take else b"local")
+                if not take:
+                    plan = update.partial[""]
+                    self.assertEqual(set(plan.files), FORM_FILES.keys())
+                    self.assertEqual(plan.dependencies, {FORM_PICTURE})
+                    with ZipFile(self.folder / "project-0.zip") as archive:
+                        self.assertEqual(archive.read(FORM_PICTURE), b"local")
+
+    def test_form_pictures_follow_the_layout_without_a_descriptor(self):
+        layout = b'<Form><InputField name="Field"><HeaderPicture><Abs>HeaderPicture.png</Abs></HeaderPicture></InputField></Form>'
+        header = FORM_HEADER.replace("Поле", "Field")
+        returned = {FORM_LAYOUT: layout, header: b"header", FORM_LAYOUT[:-4] + "/Items/Picture.png": b"command"}
+        other = "CommonForms/Other/Ext/Form/Items/Picture.png"
+        update, review = self.partial_review(
+            "designer", None, {"Catalog.Тест.Form.Выбор.Form": "form.0"},
+            {**FORM_FILES, FORM_PICTURE: b"gone", other: b"local"}, {**returned, other: b"outside"})
+        with closing(review):
+            rows = {row["file"]: row for row in review.rows}
+            self.assertEqual(rows.keys(), returned.keys() | {FORM_PICTURE})
+            self.assertEqual(rows[FORM_PICTURE]["kind"], "remove")
+            self.assertEqual(rows[header]["kind"], "add")
+            with self.assertRaises(ValueError):
+                review.apply([rows[FORM_LAYOUT]["id"]])
+            review.apply([row["id"] for row in review.rows])
+            update.accept_review()
+        self.assertFalse((self.root / FORM_PICTURE).exists())
+        self.assertEqual((self.root / other).read_bytes(), b"local")
+        self.assertEqual({rel: (self.root / rel).read_bytes() for rel in returned}, returned)
+        self.assertEqual(update.prepare([("", self.root)], self.folder, self.activity), [])
+
+    def test_missing_picture_still_named_by_the_form_is_kept(self):
+        layout = b'<Form><Command><Picture><Abs>Picture.png</Abs></Picture></Command></Form>'
+        command = FORM_LAYOUT[:-4] + "/Items/Picture.png"
+        update, review = self.partial_review(
+            "ibcmd", None, {"Catalog.Тест.Form.Выбор.Form": "form.0"},
+            {**FORM_FILES, FORM_PICTURE: b"gone", command: b"keep", command + ".bak": b"backup"}, {FORM_LAYOUT: layout})
+        with closing(review):
+            self.assertEqual({row["file"] for row in review.rows}, {FORM_LAYOUT, FORM_PICTURE})
+            self.assertIn(command, update.review_files[""])
+            self.assertIn(command + ".bak", update.review_files[""])
+
+    def test_unfamiliar_picture_link_does_not_stop_the_comparison(self):
+        layout = b'<Form><Command><Picture><Abs>Picture.future</Abs></Picture></Command></Form>'
+        _, review = self.partial_review(
+            "ibcmd", None, {"Catalog.Тест.Form.Выбор.Form": "form.0"},
+            {**FORM_FILES, FORM_PICTURE: b"kept"}, {FORM_LAYOUT: layout})
+        with closing(review):
+            self.assertEqual({row["file"] for row in review.rows}, {FORM_LAYOUT})
+
+    def test_interrupted_picture_transfer_is_recoverable(self):
+        self.configure_source()
+        self.enterContext(patch.dict(os.environ, ZCODE_DATA_BASE_DIR=str(self.folder / "profile")))
+        workspace = Workspace(Dump(self.root))
+        self.addCleanup(workspace.close)
+        with workspace_scope(workspace):
+            old = {FORM_PICTURE: b"first", FORM_HEADER: b"second"}
+            _, review = self.partial_review(
+                "ibcmd", None, {"Catalog.Тест.Form.Выбор.Form": "form.0"},
+                {**FORM_FILES, **old}, {FORM_LAYOUT: b"<Form/>", FORM_PICTURE: b"updated"})
+            self.assertIsNotNone(review)
+            put = project_writes.put
+            written = []
+
+            def interrupt(path, *args, **options):
+                if written:
+                    raise KeyboardInterrupt
+                put(path, *args, **options)
+                written.append(path)
+
+            with closing(review), patch.object(project_writes, "put", interrupt), self.assertRaises(KeyboardInterrupt):
+                review.apply([row["id"] for row in review.rows])
+            entry, = project_writes.unfinished(workspace)
+            self.assertEqual((entry["done"], entry["total"]), (1, 2))
+            project_writes.finish(workspace, entry)
+            self.assertEqual({rel: (self.root / rel).read_bytes() for rel in old}, old)
+            self.assertFalse(project_writes.unfinished(workspace))
 
     def test_missing_form_module_without_proof_is_kept(self):
         changed = {FORM_LAYOUT: b'<Form id="2"/>'}
@@ -2053,6 +2170,10 @@ class Incremental(unittest.TestCase):
         self.assertEqual(set(plan.files), {DESCRIPTOR, path + ".xml", layout})
         self.assertFalse(plan.dependencies)
         self.assertEqual(plan.added, {"extra": "Catalog.Тест.Form.Карточка"})
+        picture = path + "/Ext/Form/Items/Picture.png"
+        with_picture = self.index.plan(self.root, previous, {**current, picture: "new"})
+        self.assertEqual(with_picture.files, plan.files)
+        self.assertEqual(with_picture.dependencies, {picture})
         delta = """<Metadata name="Catalog.Тест.Form.Карточка" id="extra" configVersion="01"/>
         <Metadata name="Catalog.Тест.Form.Карточка.Form" id="extra.0" configVersion="02"/>"""
         after = VersionIndex(INDEX.replace("</ConfigVersions>", delta + "</ConfigVersions>"))
@@ -2061,6 +2182,27 @@ class Incremental(unittest.TestCase):
         edited = after.partial(self.root, current, {**current, module: "new"})
         self.assertEqual(set(edited.files), {path + ".xml", layout, module})
         after.verify_partial(edited, VersionIndex(after.text.replace('configVersion="02"', 'configVersion="03"')))
+
+    def test_picture_alone_loads_its_form(self):
+        for name, prefix, kind in (("CommonForm.F", "CommonForms/F", "CommonForm"),
+                                   ("Catalog.Тест.Form.F", "Catalogs/Тест/Forms/F", "Form")):
+            entries = (f'<Metadata name="{name}" id="form" configVersion="v1"/>'
+                       f'<Metadata name="{name}.Form" id="layout" configVersion="v1"/>')
+            index = VersionIndex(INDEX.replace("</ConfigVersions>", entries + "</ConfigVersions>"))
+            descriptor = prefix + ".xml"
+            layout = prefix + "/Ext/Form.xml"
+            (self.root / descriptor).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / descriptor).write_text(
+                f'<Object><{kind} uuid="form"><Properties><Name>F</Name></Properties></{kind}></Object>', "utf8")
+            folder = layout[:-4] + "/Items/"
+            command, header = folder + "Picture.png", folder + "Код/HeaderPicture.png"
+            common = dict.fromkeys([descriptor, layout, header, folder + "Thumbs.db"], "same")
+            for old, new in (({}, {command: "new"}), ({command: "old"}, {}), ({command: "old"}, {command: "new"})):
+                with self.subTest(name=name, old=old, new=new):
+                    plan = index.plan(self.root, common | old, common | new)
+                    self.assertEqual(set(plan.files), {descriptor, layout})
+                    self.assertEqual(plan.dependencies, {header} | new.keys())
+                    self.assertEqual(plan.existing, {"form", "layout"})
 
     def test_read_only_scope_and_confirmation(self):
         self.app["updates"] = []
