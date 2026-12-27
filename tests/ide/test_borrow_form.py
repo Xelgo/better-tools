@@ -456,6 +456,9 @@ class BorrowForm(McpArea):
 
     def test_basic_form_by_name(self):
         owner = "Catalogs/Краски.xml"
+        config = "Configuration.xml"
+        write(self.src, config, self.text(self.src, config).replace("<ChildObjects>", "<ChildObjects><Catalog>Лишний</Catalog>"))
+        describe(self.src, "Catalogs/Лишний.xml", descriptor("Catalog", "Лишний"))
         describe(self.src, owner, descriptor("Catalog", "Краски", "<CodeLength>9</CodeLength>"
                  "<Owners><xr:Item>Catalog.Лишний</xr:Item></Owners>", "<Form>Палитра</Form>"))
         body = listing(["Write"]).replace("cfg:DynamicList", "cfg:CatalogObject.Краски")
@@ -1017,6 +1020,20 @@ class BorrowForm(McpArea):
         self.assertEqual(root.findtext("Events/Event"), "ПослеОткрытия")
         self.assertIsNotNone(root.find("BaseForm/ChildItems/Table"))
         self.assertEqual((self.ext / MODULE).read_bytes(), code)
+
+    def test_legacy_button_after_refresh(self):
+        self.legacy_form()
+        uri = "http://v8.1c.ru/8.1/data/core"
+        for folder in (self.src, self.ext):
+            write(folder, BODY, self.text(folder, BODY).replace('xmlns:v8="v8"', f'xmlns:v8="{uri}"'))
+        state = self.ask("get_form_layout_snapshot", formPath=FQN)
+        added = self.ask("add_form_element", formPath=FQN, revision=state["revision"],
+                         kind="Button", name="СвояКнопка", title="Своя кнопка", command="СвояКоманда")
+        self.assertEqual(added.get("name"), "СвояКнопка", added)
+        root = self.add(fqn=FQN)
+        self.assertEqual(root.findtext("ChildItems/Button[@name='СвояКнопка']/Title/item/content"), "Своя кнопка")
+        self.assertEqual(root.findtext("Commands/Command/Title/item/content"), "Своя кнопка")
+        self.assertEqual(self.text(self.ext, BODY).count("xmlns:v8="), 1)
 
     def test_legacy_refresh_button(self):
         self.legacy_form()
