@@ -146,6 +146,9 @@ class ListEditor(McpArea):
         self.assertFalse(info["settings"]["read"])
         self.assertEqual(info["settings"]["keys"], ["Ключ"])
         raw = self.file.read_bytes()
+        settings_node = xml(raw).find(f".//Attribute[@name='{self.list_name}']/Settings/ListSettings")
+        self.assertEqual([child.tag for child in settings_node],
+                         ["filter", "dataParameters", "order", "conditionalAppearance", "item"])
         failed = self.ask(TOOL, self.root.name, formPath=self.form, name=self.list_name,
                           revision=state["revision"], settings=dict(autoFill=False))
         self.assertIn("error", failed)

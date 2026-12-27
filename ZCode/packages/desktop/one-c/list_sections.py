@@ -27,7 +27,8 @@ LAYOUT = {
     "appearance": (("Settings", "ListSettings", "conditionalAppearance"), "item", ("item", "viewMode", "userSettingID")),
     "groups": (("Settings", "ListSettings"), "item", ("item", "itemsViewMode", "itemsUserSettingID")),
 }
-LIST_ORDER = ("dataParameters", "filter", "order", "conditionalAppearance", "item", "itemsViewMode", "itemsUserSettingID")
+# 1С 回写时将参数值放在筛选之后、排序之前，修改任一分区时都要遵守此顺序。
+LIST_ORDER = ("filter", "dataParameters", "order", "conditionalAppearance", "item", "itemsViewMode", "itemsUserSettingID")
 NS = namespaces("dcsset dcscor dcssch v8 v8ui xsi xs", "2.20")
 ZERO = "0001-01-01T00:00:00"
 BAD_TEXT = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
