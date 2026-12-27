@@ -125,6 +125,8 @@ def describe(doc):
                 paths[0]["kind"] = "dataPath"
             path = paths[0]["value"] if paths else ""
             column = nodes.get(node["parent"], {}).get("kind") in ("Table", "ColumnGroup")
+            if column:
+                node["formColumn"] = True
             if path:
                 choices = {k: label for k, label in doc["formPaths"].get(path, {}).get("kinds", {}).items()
                            if k in FIELDS}

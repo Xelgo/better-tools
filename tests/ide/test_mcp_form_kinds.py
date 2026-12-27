@@ -362,6 +362,70 @@ class McpFormKinds(McpArea):
         self.assertIn("error", error)
         self.assertEqual(files(self.root), before)
 
+    def test_palette_scope_and_hidden_xml(self):
+        self.fixture('<CheckBoxField name="Flag" id="1"><ShowInFooter>false</ShowInFooter><!--keep-->'
+                     '<Unknown>old</Unknown></CheckBoxField>'
+                     '<ProgressBarField name="Progress" id="2"/>'
+                     '<Table name="Rows" id="3"><ChildItems><ColumnGroup name="Group" id="4"><ChildItems>'
+                     '<CheckBoxField name="Cell" id="5"/></ChildItems></ColumnGroup></ChildItems></Table>')
+        self.attach("configuration", self.root)
+        state = self.request(SNAPSHOT)
+        flag, progress, table = state["children"]
+        cell = table["children"][0]["children"][0]
+        args = dict(revision=state["revision"], refs=[flag["ref"]])
+
+        def props(*nodes):
+            res = self.request(PROPS, revision=state["revision"], refs=[node["ref"] for node in nodes])
+            return {p["key"]: p for p in res["properties"]}
+
+        fields = props(flag)
+        self.assertEqual(list(fields)[:4], ["Name", "Title", "ElementKind", "DataPath"])
+        self.assertEqual(fields["CheckBoxType"]["editor"], "choice")
+        self.assertEqual(fields["CheckBoxType"]["default"], "Auto")
+        self.assertNotIn("ShowInFooter", fields)
+        self.assertNotIn("Unknown", fields)
+        self.assertNotIn("BackColor", fields)
+        self.assertNotIn("CheckBoxType", props(cell))
+        self.assertIn("ShowInFooter", props(cell))
+        self.assertNotIn("ShowInFooter", props(flag, cell))
+        bar = props(progress)
+        self.assertEqual(bar["MaxValue"]["default"], "100")
+        self.assertEqual(bar["MinValue"]["group"], "Данные")
+        self.assertNotIn("MaxWidth", bar)
+        self.assertNotIn("FooterText", bar)
+        source = self.root / (self.data["path"] + "/Ext/Form.xml")
+        before = source.read_bytes()
+        for key in ("BackColor", "ShowInFooter", "Orientation"):
+            error = self.ask(PROPS, self.root.name, formPath=self.form, **args,
+                             changes=[dict(name=key, value="false")])
+            self.assertIn("CheckBoxField", error["error"])
+            self.assertIn(key, error["error"])
+            self.assertEqual(source.read_bytes(), before)
+        self.request(PROPS, **args, changes=[dict(name="Visible", value=False)])
+        self.assertIn(b"<ShowInFooter>false</ShowInFooter><!--keep--><Unknown>old</Unknown>", source.read_bytes())
+
+    def test_numeric_input_and_switch_palette(self):
+        self.fixture('<InputField name="Count" id="1"><DataPath>Number</DataPath></InputField>'
+                     '<RadioButtonField name="Radio" id="2"><DataPath>Number</DataPath></RadioButtonField>')
+        source = self.root / (self.data["path"] + "/Ext/Form.xml")
+        source.write_bytes(source.read_bytes().replace(
+            b"</Attributes>", b'<Attribute name="Number" id="2"><Type><Type>xs:decimal</Type></Type></Attribute></Attributes>'))
+        self.attach("configuration", self.root)
+        state = self.request(SNAPSHOT)
+        number, radio = state["children"]
+        fields = self.request(PROPS, refs=[number["ref"]], revision=state["revision"])
+        keys = [p["key"] for p in fields["properties"]]
+        self.assertIn("MinValue", keys)
+        self.assertIn("MarkNegatives", keys)
+        self.assertNotIn("PasswordMode", keys)
+        self.assertNotIn("Mask", keys)
+        args = dict(refs=[radio["ref"]], revision=state["revision"])
+        self.assertNotIn("BackColor", {p["key"] for p in self.request(PROPS, **args)["properties"]})
+        self.request(PROPS, **args, changes=[dict(name="RadioButtonType", value="Tumbler")])
+        state = self.request(SNAPSHOT)
+        fresh = self.request(PROPS, revision=state["revision"], refs=[state["children"][1]["ref"]])
+        self.assertEqual(next(p["editor"] for p in fresh["properties"] if p["key"] == "BackColor"), "color")
+
     def test_rejected_edits_do_not_write(self):
         self.attach("configuration", self.root)
         state = self.request(SNAPSHOT)

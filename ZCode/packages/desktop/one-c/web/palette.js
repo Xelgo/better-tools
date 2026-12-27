@@ -460,7 +460,7 @@ function paintPalette(t) {
   const match = (s) => normalized(s).includes(q);
   const code = t.mode === "bsl";
   const layout = !t.multi && !t.formMember && t.mode === "form" &&
-    stringFieldLayout(t.byId.get(t.ref), t.doc.formPaths, t.changes);
+    formControlLayout(t.byId.get(t.ref), t.doc.formPaths, t.changes);
   area.classList.toggle("stringField", !!layout);
   area.classList.toggle("numeratorCard", t.mode === "object" && t.n.kind === "DocumentNumerator");
   $("panelTitle").textContent = code ? tr("Структура модуля") : tr("Свойства");
@@ -501,10 +501,6 @@ function paintPalette(t) {
       : tr("Основная конфигурация · Только чтение");
   const groups = new Map();
   const props = t.multi ? formSelection.props(t,subject,help) : t.mode==="form" ? formPropertyGroups.properties(t,node,layout) : node.props.slice();
-  const hiddenBackColor = t.mode === "form" && [...(t.multi || [node.id])].some(id => {
-    const control = t.byId.get(id);
-    return control?.kind === "RadioButtonField" && formProp(t, control, "RadioButtonType") !== "Tumbler";
-  });
   if (!compare?.only && !t.multi && !t.formMember && node.extensionOrigin !== "source" && t.mode === "form" && t.doc.bindingInfo && ["Button", "Command"].includes(node.kind)) {
     const action = document.createElement("button");
     action.textContent = tr("Привязать команду…");
@@ -513,7 +509,6 @@ function paintPalette(t) {
   }
   if (t.mode === "object" && !node.parent) addModuleProperties(t, props);
   for (const p of arranged(props)) {
-    if (hiddenBackColor && p.key === "BackColor") continue;
     if (compare?.only && !compare.changed(p)) continue;
     const value = valueOfProp(t, p);
     const caption = layout && formPropertyGroups.designerLabel(p);
@@ -698,7 +693,7 @@ function propertyRow(t, node, p, central) {
     }
     if (p.ids) formSelection.initField(t,p,field,row);
     function refreshDependentProperties() {
-      if (!["RadioButtonType", "AutoMaxWidth", "AutoMaxHeight", "EnableDrag"].includes(p.key)) return;
+      if (!["RadioButtonType", "CheckBoxType", "AutoMaxWidth", "AutoMaxHeight", "AutoMaxRowsCount", "EnableDrag"].includes(p.key)) return;
       paintPalette(t);
       $(field.id)?.focus({ preventScroll: true });
     }

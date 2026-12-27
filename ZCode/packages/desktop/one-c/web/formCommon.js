@@ -18,9 +18,9 @@ globalThis.formFieldPaths = (paths, byId, node) => {
     (entry.table || "") === table && Object.hasOwn(entry.kinds || {}, node.kind));
 };
 
-// The six string presentations share sections but have different rows and event order.
-// Keep the full schema in the document so switching views never deletes hidden values.
-globalThis.stringFieldLayout = (() => {
+// Палитра и MCP используют один порядок строк. Полная схема остаётся у документа
+// для сохранения исходного XML, в том числе свойств, скрытых в текущем режиме.
+globalThis.formControlLayout = (() => {
   const events = {
     InputField: "OnChange StartChoice StartListChoice Clearing Tuning Opening Creating ChoiceProcessing EditTextChange AutoComplete TextEditEnd CommandGenerateProcessing MultipleValuesAdd MultipleValuesDelete MultipleValueOpening MultipleValueURLProcessing",
     LabelField: "OnChange Click URLProcessing",
@@ -29,73 +29,193 @@ globalThis.stringFieldLayout = (() => {
     HTMLDocumentField: "OnChange DocumentComplete OnClick BeforeWrite AfterWrite BeforePrint",
     TextDocumentField: "OnChange BeforeWrite AfterWrite BeforePrint",
   };
-  const basic = {
-    InputField: "Mask PasswordMode MultiLine ExtendedEdit",
-    LabelField: "PasswordMode Hiperlink",
-    RadioButtonField: "RadioButtonType",
-    PictureField: "ValuesPicture Hyperlink",
+  const groupAlign = "GroupHorizontalAlign GroupVerticalAlign";
+  const stretch = "HorizontalStretch VerticalStretch";
+  const groupSize = `Width Height ${groupAlign} ${stretch}`;
+  const tooltip = "ToolTip ToolTipRepresentation";
+  const titleStyle = "TitleTextColor TitleFont";
+  const spacing = "HorizontalSpacing VerticalSpacing BackColor";
+  const childAlign = "HorizontalAlign VerticalAlign ChildItemsTitleLocation";
+  const drag = "EnableStartDrag EnableDrag FileDragMode";
+  const server = "OnMainServerUnavalableBehavior";
+  const colors = "BackColor TextColor BorderColor Font";
+  const group = "Visible UserVisible Enabled ReadOnly EnableContentChange DisplayImportance";
+  const groups = {
+    UsualGroup: [`${group} Behavior Representation Hyperlink Group United ThroughAlign TitleDataPath CurrentRowUse AssociatedTableElementId`,
+      `Shortcut ${tooltip} ChildrenAlign ShowTitle`, `${titleStyle} ${spacing}`,
+      `Width Height ${groupAlign} ${childAlign} ${stretch} ScrollOnCompress`],
+    Pages: [`${group} CurrentRowUse AssociatedTableElementId`, `Shortcut ${tooltip} PagesRepresentation`, titleStyle, groupSize],
+    Page: [`${group} Group TitleDataPath`, `Shortcut ${tooltip} ShowTitle Picture ChildrenAlign`,
+      `${titleStyle} ${spacing}`, `Width Height ${stretch} ${childAlign} ScrollOnCompress`],
+    ColumnGroup: [`${group} Group`, `${tooltip} ShowInHeader FixingInTable`, titleStyle, `Width Height ${stretch}`],
+    CommandBar: [`CommandSource ${group} AppearanceMode`, `${tooltip} HorizontalLocation`, titleStyle, groupSize],
+    Popup: [`CommandSource ${group} Representation`, `${tooltip} Picture`, "Shape BackColor BorderColor", groupSize],
+    ButtonGroup: [`CommandSource ${group}`, tooltip, titleStyle, groupSize],
   };
   const usage = {
-    InputField: "DropListButton ChoiceButton ClearButton SpinButton OpenButton CreateButton ChoiceButtonRepresentation " +
-      "ListChoiceMode ChooseType ChoiceList IncompleteChoiceMode TextEdit EditTextUpdate Wrap AutoMarkIncomplete " +
-      "AutoChoiceIncomplete ChoiceFoldersAndItems QuickChoice ChoiceHistoryOnInput TypeLink AutoShowClearButtonMode " +
-      "AutoShowOpenButtonMode AutoCorrectionOnTextInput SpellCheckingOnTextInput AutoCapitalizationOnTextInput " +
-      "SpecialTextInputMode AutofillHint OnScreenKeyboardReturnKeyText",
+    CalendarField: "SelectionMode ShowCurrentDate ShowMonthsPanel CalendarNavigation BeginOfRepresentationPeriod EndOfRepresentationPeriod EnableStartDrag EnableDrag",
     RadioButtonField: "ChoiceList",
-    PictureField: "Zoomable NonselectedPictureText EnableStartDrag EnableDrag FileDragMode",
+    PictureField: `Zoomable NonselectedPictureText ${drag}`,
     HTMLDocumentField: "Output",
     TextDocumentField: "Output",
+    FormattedDocumentField: "Output",
+    PDFDocumentField: "Output",
+    GraphicalSchemaField: "Output Edit",
+    GeographicalSchemaField: "Output",
+    GanttChartField: "ValuesSelectionMode IntervalsSelectionMode",
+    ProgressBarField: "Orientation Representation ShowPercent",
+    TrackBarField: "Orientation MarkingAppearance MarkingStep",
+    PlannerField: "EnableStartDrag EnableDrag",
+    SpreadSheetDocumentField: "Protection ShowGrid ShowHeaders BlackAndWhiteView SelectionShowMode DrawingSelectionShowMode " +
+      "Output Edit ShowGroups EnableStartDrag EnableDrag ViewScalingMode ShowCellNames ShowRowAndColumnNames PointerType",
+    ChartField: "", DendrogramField: "", PeriodField: "", CheckBoxField: "", InputField: "", LabelField: "",
   };
-  const style = {
-    InputField: "ChoiceButtonPicture BackColor TextColor BorderColor Font",
+  const styles = {
+    InputField: `Picture ChoiceButtonPicture ${colors}`,
     LabelField: "BackColor TextColor BorderColor Border Font",
     PictureField: "PictureSize TextColor Font BorderColor Border",
     HTMLDocumentField: "BorderColor",
-    TextDocumentField: "BackColor TextColor BorderColor Font",
+    TextDocumentField: colors,
+    FormattedDocumentField: colors,
+    PDFDocumentField: "BorderColor",
+    SpreadSheetDocumentField: "BorderColor",
+    CalendarField: "BorderColor Border Font",
+    PeriodField: "BorderColor Border Font",
+    GanttChartField: "ShowHorizontalLinesFlag ShowVerticalLinesFlag",
+    GraphicalSchemaField: "BorderColor",
+    GeographicalSchemaField: "BorderColor",
+    ProgressBarField: "BorderColor",
   };
+  const limit = (v, dim) => ["AutoMax" + dim, v.get("AutoMax" + dim) === "false" ? "Max" + dim : ""].join(" ");
+  const limits = v => `${limit(v, "Width")} ${limit(v, "Height")}`;
+
+  function field(kind, node, path, v) {
+    const column = node.formColumn || path?.table;
+    const types = path?.types?.map(t => t.split(":").pop()) ?? [];
+    const includes = (type, label) => types.includes(type) || path?.dataType === label;
+    const list = types.includes("ValueListType");
+    const any = list || (!types.length && !path?.dataType);
+    const string = any || includes("string", "Строка");
+    const number = any || includes("decimal", "Число");
+    const reference = types.some(t => /Ref(?:\.|$)/.test(t));
+    const input = kind === "InputField", label = kind === "LabelField";
+    const radio = kind === "RadioButtonField", check = kind === "CheckBoxField";
+    const tumbler = (radio && v.get("RadioButtonType") === "Tumbler") || (check && v.get("CheckBoxType") === "Tumbler");
+    const basic = ["Name Title ElementKind DataPath TitleLocation Visible UserVisible Enabled",
+      kind === "HTMLDocumentField" ? "" : "ReadOnly", "SkipOnInput DefaultItem DisplayImportance", server];
+    const use = ["WarningOnEditRepresentation WarningOnEdit", column ? "EditMode AutoCellHeight FixingInTable" : "", "Shortcut CommandSet"];
+    const style = [column ? "HeaderPicture FooterPicture TitleBackColor" : "", titleStyle,
+      column ? "FooterBackColor FooterTextColor FooterFont" : ""];
+    const size = [column ? "HorizontalAlign HeaderHorizontalAlign FooterHorizontalAlign" : groupAlign,
+      !column && (input || label) ? "HorizontalAlign" : "", label || radio || check ? "VerticalAlign" : "", "AutoWidthInTable"];
+    if (input) {
+      basic.push(string ? "Mask PasswordMode" : "", "MultiLine", string ? "ExtendedEdit" : "",
+        list ? "ExtendedEditMultipleValues" : "", any ? "Format" : "", !string || types.length > 1 || any ? "EditFormat" : "",
+        number ? "MinValue MaxValue" : "");
+      use.push("DropListButton ChoiceButton ClearButton SpinButton OpenButton CreateButton ChoiceButtonRepresentation",
+        "ListChoiceMode ChooseType ChoiceList IncompleteChoiceMode TextEdit EditTextUpdate",
+        string ? "Wrap" : "", number ? "MarkNegatives" : "", "AutoMarkIncomplete AutoChoiceIncomplete ChoiceFoldersAndItems",
+        reference || list ? "ChoiceParameterLinks ChoiceParameters" : "", reference ? "ChoiceForm" : "",
+        "QuickChoice ChoiceHistoryOnInput TypeLink AutoShowClearButtonMode AutoShowOpenButtonMode",
+        "AutoCorrectionOnTextInput SpellCheckingOnTextInput AutoCapitalizationOnTextInput SpecialTextInputMode AutofillHint OnScreenKeyboardReturnKeyText");
+    }
+    if (label) {
+      basic.push(string ? "PasswordMode" : "", !string || any || types.length > 1 ? "Format" : "", "Hiperlink");
+      use.push(number ? "MarkNegatives" : "", "UseCopy");
+    }
+    if (check && !column) basic.push("CheckBoxType", number ? "ThreeState" : "");
+    if (radio) basic.push("RadioButtonType");
+    if (kind === "PictureField") basic.push("ValuesPicture Hyperlink");
+    if (column) basic.push("FooterText FooterDataPath");
+    use.push(usage[kind], column ? "ShowInHeader ShowInFooter" : "", tooltip);
+    if (input && (string || includes("boolean", "Булево"))) use.push("InputHint");
+    if (kind === "SpreadSheetDocumentField") use.push("VerticalScrollBar HorizontalScrollBar");
+    if (kind === "PDFDocumentField") use.push("ViewStatusLocation");
+    if (radio || tumbler) style.push("TextColor BorderColor", tumbler ? "BackColor" : "", "Font");
+    if (check && column) style.push("BackColor");
+    style.push(styles[kind]);
+    if (list && input) style.push("MultipleValuesBackColor MultipleValuesTextColor MultipleValuesFont MultipleValuePictureSize MultipleValuePictureShape");
+    style.push("CellMark", column ? (v.has("CellHyperlinkRepresentation") ? "CellHyperlinkRepresentation" : "CellHyperlink") : "");
+    if (radio || check) {
+      if (radio) size.push("ColumnsCount");
+      size.push("TitleHeight", radio || tumbler ? "ItemTitleHeight" : "", tumbler ? "ItemHeight EqualColumnsWidth EqualItemsWidth" : "");
+    } else {
+      size.push("Width Height", kind === "CalendarField" ? "WidthInMonths HeightInMonths" : "");
+      if (kind === "PlannerField") size.push(stretch, "TimeScaleItemHyperlink DimensionItemHyperlink WrappedTimeScaleHeaderHyperlink");
+      size.push(limits(v), kind === "PlannerField" ? "" : stretch, kind === "GanttChartField" ? "TableLocation" : "",
+        input ? "HeightControlVariant" : "", "TitleHeight", input ? "DropListWidth ChoiceListHeight" : "");
+    }
+    const data = {ProgressBarField: "MinValue MaxValue", TrackBarField: "MinValue MaxValue Step LargeStep"};
+    return [basic, use, style, size, [data[kind]]];
+  }
+
+  function table(v) {
+    return [
+      ["Name Title DataPath TitleLocation Visible UserVisible Enabled ReadOnly Autofill SkipOnInput DefaultItem ChoiceMode MultipleChoice ViewMode", server],
+      ["CommandBarLocation ChangeRowSet ChangeRowOrder CommandSet Representation RowInputMode SelectionMode RowSelectionMode RowActionsShowType",
+        "Header Footer Output AutoInsertNewRow AutoAddIncomplete AutoMarkIncomplete SearchOnInput Shortcut", drag, tooltip,
+        "RowPictureDataPath RowsPicture HorizontalScrollBar VerticalScrollBar InitialListView InitialTreeView InitialRowActivation",
+        "SearchStringLocation ViewStatusLocation SearchControlLocation HierarchyPanelLocation RefreshRequest CurrentRowUse BehaviorOnHorizontalCompression"],
+      [v.has("HorizontalLinesBWA") ? "HorizontalLinesBWA VerticalLinesBWA UseAlternationRowColorBWA" : "HorizontalLines VerticalLines UseAlternationRowColor",
+        colors, titleStyle, "SaveColors IconSaveColorsKey ShapeSaveColorsKey"],
+      ["Width", limit(v, "Width"), "HeightControlVariant Height", limit(v, "Height"), "HeightInTableRows", limit(v, "RowsCount"),
+        groupAlign, stretch, "HeaderHeight FooterHeight TitleHeight"],
+    ];
+  }
+
+  function sections(node, path, v) {
+    const kind = node.kind;
+    if (Object.hasOwn(usage, kind)) return field(kind, node, path, v);
+    if (Object.hasOwn(groups, kind)) {
+      const [basic, use, style, size] = groups[kind];
+      return [["Name Title ElementKind", basic], [use], [style], [size]];
+    }
+    if (kind === "Table" && !path?.types?.some(t => t.endsWith(":DynamicList")) && !path?.mainList) return table(v);
+    if (kind === "Button") return [
+      ["Name Title Type CommandName Visible UserVisible Enabled Representation Picture DefaultButton SkipOnInput DefaultItem",
+        "Check RepresentationInContextMenu DisplayImportance LocationInCommandBar CommandUniqueness", server],
+      ["ToolTipRepresentation"], [colors, "Shape ShapeRepresentation PictureLocation"],
+      ["Width Height", limits(v), "TitleHeight", groupAlign, stretch],
+    ];
+    if (kind === "LabelDecoration" || kind === "PictureDecoration") {
+      const picture = kind === "PictureDecoration";
+      return [
+        ["Name Title TitleFormatted ElementKind Visible UserVisible Enabled SkipOnInput DisplayImportance", server, picture ? "Picture" : "", "Hyperlink"],
+        ["Shortcut", picture ? `Zoomable NonselectedPictureText ${drag}` : "", tooltip],
+        [picture ? "PictureSize" : "", "TextColor Font BackColor BorderColor Border"],
+        ["Width Height", limits(v), groupAlign, "HorizontalAlign VerticalAlign", stretch, "TitleHeight"],
+      ];
+    }
+    if (["SearchStringAddition", "SearchControlAddition", "ViewStatusAddition"].includes(kind)) return [
+      [node.orderGroup ? "Name Title ElementKind AdditionSource Visible Enabled" : "Title Enabled DisplayImportance"],
+      [tooltip], ["BackColor TextColor Font TitleFont BorderColor Border"],
+      ["Width", limit(v, "Width"), "HorizontalStretch"],
+    ];
+  }
+
   return (node, paths, changes = {}) => {
-    const kind = node?.kind;
-    if (!paths || !Object.hasOwn(events, kind)) return;
+    if (!node?.elementType) return;
     const values = new Map(node.props.map(p => [p.key, changes[p.id] ?? p.value]));
-    const path = paths[values.get("DataPath")];
-    if (!path || path.table || !(path.types?.length === 1 && path.types[0] === "xs:string" || path.dataType === "Строка")) return;
-    const input = kind === "InputField", radio = kind === "RadioButtonField";
-    const tumbler = radio && values.get("RadioButtonType") === "Tumbler";
-    const align = input ? "HorizontalAlign" : kind === "LabelField" ? "HorizontalAlign VerticalAlign" : "";
-    const sizes = [
-      align, "Width Height AutoMaxWidth AutoMaxHeight",
-      values.get("AutoMaxWidth") === "false" ? "MaxWidth" : "",
-      values.get("AutoMaxHeight") === "false" ? "MaxHeight" : "",
-      input ? "HeightControlVariant ChoiceListHeight DropListWidth" : "",
-      "HorizontalStretch VerticalStretch TitleHeight",
-    ];
-    const sections = [
-      ["Name Title ElementKind DataPath TitleLocation Visible UserVisible Enabled",
-        kind === "HTMLDocumentField" ? "" : "ReadOnly",
-        "SkipOnInput DefaultItem DisplayImportance OnMainServerUnavalableBehavior", basic[kind]],
-      ["WarningOnEditRepresentation WarningOnEdit Shortcut CommandSet", usage[kind],
-        "ToolTip ToolTipRepresentation", input ? "InputHint" : ""],
-      ["TitleTextColor TitleFont", radio ? (tumbler ? "TextColor BorderColor BackColor Font" : "TextColor BorderColor Font") : style[kind]],
-      ["GroupHorizontalAlign GroupVerticalAlign", ...(radio
-        ? ["VerticalAlign ColumnsCount TitleHeight", tumbler ? "ItemHeight EqualColumnsWidth" : "ItemTitleHeight"]
-        : sizes)],
-    ];
+    const layout = sections(node, paths?.[values.get("DataPath")], values);
+    if (!layout) return;
     const order = new Map();
-    sections.forEach((keys, section) => {
-      for (const key of keys.join(" ").trim().split(/ +/)) order.set(key, {section, index: order.size});
-    });
-    const handlers = events[kind].split(" ");
+    for (const section of [0, 4, 1, 2, 3]) {
+      for (const key of (layout[section] ?? []).join(" ").split(/ +/)) {
+        if (key) order.set(key, {section, index: order.size});
+      }
+    }
+    const handlers = events[node.kind]?.split(" ");
     return {
       order,
       disabled: key => key === "FileDragMode" && values.get("EnableDrag") !== "true",
-      events: list => list.slice().sort((a, b) => handlers.indexOf(a.event) - handlers.indexOf(b.event)),
+      events: list => handlers ? list.slice().sort((a, b) => handlers.indexOf(a.event) - handlers.indexOf(b.event)) : list,
     };
   };
 })();
 
 globalThis.formControlProperties = (() => {
   const tr = globalThis.tr?.mark ? globalThis.tr : {mark: text => text};
-  const sections = [tr.mark("Основные"), tr.mark("Использование"), tr.mark("Оформление"), tr.mark("Расположение")];
+  const sections = [tr.mark("Основные"), tr.mark("Использование"), tr.mark("Оформление"), tr.mark("Расположение"), tr.mark("Данные")];
   const basic = "Name Title ElementKind Type DataPath CommandName TitleLocation Visible UserVisible Enabled ReadOnly SkipOnInput DefaultItem DefaultButton DisplayImportance OnMainServerUnavalableBehavior RadioButtonType CheckBoxType Hyperlink Representation Group".split(" ");
   return function controlProperties(props, layout) {
     if (layout) {
@@ -121,7 +241,7 @@ globalThis.formControlProperties = (() => {
 })();
 
 globalThis.formPaletteNode = (node, paths, changes) => {
-  const layout = globalThis.stringFieldLayout(node, paths, changes);
+  const layout = globalThis.formControlLayout(node, paths, changes);
   return layout ? {...node, props: globalThis.formControlProperties(node.props, layout)} : node;
 };
 

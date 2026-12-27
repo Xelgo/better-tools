@@ -73,7 +73,7 @@ function propertyValue(p) {
 function palette(doc, selected, common, byId) {
   const single = selected.length === 1 ? selected[0] : null;
   const target = single && doc.bindingInfo?.eventTargets?.[single.id];
-  const layout = globalThis.stringFieldLayout(single, doc.formPaths);
+  const layout = globalThis.formControlLayout(single, doc.formPaths);
   const properties = single?.elementType && !layout ? globalThis.formControlProperties(single.props) : single?.props ?? common;
   const events = doc.bindingInfo?.eventTypes?.[target?.type] ?? [];
   const writable = new Set(common.filter((p) => p.kind !== "readonly" && (!p.language || p.titleTranslation)).map((p) => p.id));
@@ -311,6 +311,11 @@ export function registerFormTools(register, { fqn, properties, fieldNames, resol
         }
       }
       if (!changes?.length) return palette(doc, selected, common, byId);
+      for (const {name} of changes) {
+        const missing = selected.find(node => !node.props.some(p => p.key === name));
+        if (missing) throw Error("Недоступное общее свойство " + name + " · " + missing.kind +
+          " (" + missing.name + "). Проверьте вид, тип данных и настройки элемента.");
+      }
       const step = structuralChange(selected, common, changes);
       if (step) {
         const saved = await api("save", file, {
