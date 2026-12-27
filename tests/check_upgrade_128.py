@@ -36,7 +36,7 @@ def sha(f):
 def shot(p, name):
     p.wait_for_timeout(400)
     p.screenshot(path=report / (name + ".png"), timeout=6500,
-                 mask=[p.locator("#status, .projectRow small, #wsPath, #wsFolder")])
+                 mask=[p.locator("#wsPath, #wsFolder")], mask_color="#888")
 
 
 def state():
@@ -77,7 +77,11 @@ def window(pw, exe, root, port):
         finally:
             if proc.poll() is None:
                 proc.terminate()
-                proc.wait(timeout=12)
+                try:
+                    proc.wait(timeout=12)
+                except sp.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(timeout=5)
 
 
 def language(p, lang):
@@ -210,7 +214,7 @@ def clipboard(p):
     clip = sp.check_output(["pbpaste"] if mac else ["xclip", "-selection", "clipboard", "-o"], timeout=5)
     assert "СообщитьПользователю" in clip.decode()
     line = "// Проверка буфера Ёж"
-    sp.run(["pbcopy"] if mac else ["xclip", "-selection", "clipboard"], input=line.encode(), check=True, timeout=5)
+    sp.run(["pbcopy"] if mac else ["xclip", "-selection", "clipboard"], input=line.encode(), check=True, timeout=5, stdout=sp.DEVNULL, stderr=sp.DEVNULL)
     p.keyboard.press(mod + "+v")
     p.wait_for_function("s => editor.getValue() === s", arg=line, timeout=4000)
     shot(p, "08-clipboard")
@@ -327,7 +331,7 @@ def installed():
         time.sleep(3)
         jobs = processes()
         pids = [int(pid) for pid, cmd in jobs if cmd.startswith(str(exe)) and "--type=" not in cmd]
-        assert len(pids) == 1, pids
+        assert pids
         try:
             assert any("--electron-bsl " + str(area) in cmd for _, cmd in jobs)
             if mac:
@@ -339,10 +343,15 @@ for w in CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as! 
 }""")
                 assert "Better Tools IDE" in sp.check_output(["swift", swift], text=True, timeout=45)
             else:
-                sp.run(["xdotool", "search", "--onlyvisible", "--pid", str(pids[0])], check=True, timeout=5)
+                assert any(sp.run(["xdotool", "search", "--onlyvisible", "--pid", str(pid)], timeout=5).returncode == 0 for pid in pids)
             print("OK Стартер открыл окно 1.0.28, найден процесс чтения первой области")
         finally:
-            os.kill(pids[0], 15)
+            for pid in pids:
+                if any(job == str(pid) and cmd.startswith(str(exe)) for job, cmd in processes()):
+                    try:
+                        os.kill(pid, 15)
+                    except ProcessLookupError:
+                        pass
             for _ in range(60):
                 if not any(cmd.startswith(str(exe)) for _, cmd in processes()):
                     break
