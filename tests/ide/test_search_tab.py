@@ -446,7 +446,16 @@ class ModuleSearch(Browser):
             expect(page.locator("#searchProgress")).to_contain_text("Показаны первые 1000 совпадений")
 
     def test_saved_keys_and_disk_change(self):
-        with self.session() as page:
+        held = []
+        hold = False
+
+        def read(route):
+            if hold:
+                held.append(route)
+            else:
+                route.continue_()
+
+        with self.session(route=("**/api/document?*", read)) as page:
             page.click("#ideSettings")
             for command, key in (("searchModules", "Shift+F6"), ("searchNext", "Shift+F7"),
                                  ("searchPrevious", "Shift+F10")):
@@ -465,8 +474,7 @@ class ModuleSearch(Browser):
             page.wait_for_function("p => active?.ready && active.path === p && editor.hasTextFocus()", arg=MANAGER)
             expect(page.locator("#searchStale")).to_be_hidden()
             # Start the second search after the notification, before the open editor reloads the file.
-            held = []
-            page.route("**/api/document?*", held.append, times=1)
+            hold = True
             with page.expect_request("**/api/document?*"):
                 write(self.root, MANAGER, "// Правка на диске\n")
             expect(page.locator("#searchStale")).to_be_visible(timeout=20000)
@@ -474,6 +482,7 @@ class ModuleSearch(Browser):
             page.click("#searchStart")
             expect(page.locator("#searchProgress")).to_contain_text("Совпадений — 0")
             expect(page.locator("#searchStale")).to_be_hidden()
+            hold = False
             held.pop().continue_()
             page.wait_for_function("active.savedText.includes('Правка на диске')")
             expect(page.locator("#searchStale")).to_be_hidden()
