@@ -85,6 +85,7 @@
           </svg>
         </button>
       </div>
+      <button id="layoutButton" title="Раскладки панелей" aria-label="Раскладки панелей" aria-controls="layoutMenu" data-icon="panels-top-left"></button>
       <button id="ideSettings" title="Настройки IDE" aria-label="Настройки IDE" data-icon="settings"></button>
       <button id="theme"></button>
     </header>
@@ -763,6 +764,18 @@
     <div id="toolMark" hidden></div>
     <div id="toolGhost" popover="manual"></div>
     <div id="panelMenu" class="panelMenu" popover></div>
+    <div id="layoutMenu" class="panelMenu" popover>
+      <strong id="layoutHeading"></strong>
+      <div id="layoutList"></div>
+      <form id="layoutForm">
+        <input id="layoutName" aria-label="Имя раскладки" placeholder="Имя раскладки" maxlength="64" required autocomplete="off" />
+        <button id="layoutStore" type="submit" disabled>Сохранить</button>
+      </form>
+      <div id="layoutHint" hidden></div>
+      <button id="layoutReset"><span data-icon="rotate-ccw"></span>Вернуть стандартную раскладку</button>
+    </div>
+    <div id="dockFlyout" class="dock" hidden></div>
+    <div id="dockCompass" aria-hidden="true" hidden></div>
     <div id="panelPreview" hidden></div>
     <div id="panelChoice" class="panelMenu" popover></div>
     <dialog id="panelDialog" aria-labelledby="panelHeading">
@@ -900,7 +913,9 @@
       <span id="status" role="status">Локальная выгрузка</span>
       <span id="blameStatus" hidden></span>
       <div class="fill"></div>
-      <button id="bslStatus" aria-haspopup="dialog" hidden></button><span id="position"></span><span id="language"></span><span>UTF-8</span>
+      <button id="bslStatus" aria-haspopup="dialog" hidden></button>
+      <button id="mcpStatus" type="button" aria-live="polite" disabled>MCP…</button>
+      <span id="position"></span><span id="language"></span><span>UTF-8</span>
     </footer>
     <dialog id="languageDrafts" aria-labelledby="draftTitle">
       <div class="wsBar"><strong id="draftTitle">Не удалось восстановить правки</strong></div>
@@ -1500,6 +1515,7 @@
     <script src="moduleMerge.js" defer></script>
     <script src="showPanel.js"></script>
     <script src="panelWindows.js"></script>
+    <script src="panelLayout.js"></script>
     <script src="panels.js"></script>
     <script src="eventLog.js"></script>
     <script src="thumbnails.js"></script>

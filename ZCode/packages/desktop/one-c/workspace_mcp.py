@@ -80,9 +80,13 @@ def reader_lock(root):
                           "Рабочая область уже открыта. Перезапустите её для применения настроек MCP.")
 
 
+def server_url(port):
+    return f"http://127.0.0.1:{port}"
+
+
 def client_config(root, port):
     return {"mcpServers": {"better-tools": {"command": "node", "args": [
-        str(Path(__file__).with_name("mcp.mjs").resolve()), f"http://127.0.0.1:{port}", root_key(root)
+        str(Path(__file__).with_name("mcp.mjs").resolve()), server_url(port), root_key(root)
     ]}}}
 
 

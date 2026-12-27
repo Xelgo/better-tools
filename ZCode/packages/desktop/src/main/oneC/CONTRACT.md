@@ -19,6 +19,9 @@ saved port before opening the workspace. Explicit test ports remain transient. G
 stdio client configs pin requests to the workspace key, including after a port is reassigned.
 No project is needed to obtain the config or list projects. A process lock on the workspace
 key prevents launching a second managed reader if settings change while the first is running.
+On each connection to /api/module-events the reader sends a named mcp event with the
+stdio adapter's local URL, or an empty value when disabled. The footer drops the URL
+on stream failure. Only an enabled reader registers the window for module events.
 
 The reader owns at most one persistent 1C connection, scoped to the primary configuration's
 default application and used by its update flow. The Designer and standalone server agents
@@ -34,8 +37,11 @@ The reader starts both transport and platform processes in its lifetime job. A g
 belongs to the current session and can replace another read only while a configuration lock
 is established. Closing, replacing or losing the session discards its generation cache.
 
-panelDock owns three workspace layouts, including visibility. Development reads
-legacy layout.json. Only debug session transitions switch perspectives automatically.
+panelDock owns the working layout and named snapshots for each perspective.
+The four edges hold trees of splits and tab groups. Auto-hidden panels keep their
+slot, while a temporary flyout belongs only to the renderer. The reader validates
+each tree and persists the complete layout.json through the existing writer.
+Development reads legacy layout.json. Only debug session transitions switch perspectives automatically.
 Only the 1C worker opts into larger status and numstat responses for large XML dumps. Keep the initial untracked scan bounded.
 The pushInfo read returns the current HEAD, branch and available push destinations without credentials.
 The HEAD dialog uses pushBranch with explicit confirmation, a checked destination and the expected

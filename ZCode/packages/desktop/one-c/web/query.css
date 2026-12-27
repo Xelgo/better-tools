@@ -14,7 +14,7 @@
 #bslDialog .metadataFoot {
   flex-wrap: wrap;
 }
-#bslStatus:enabled, #bslDetails, #bslRelease, .bslAction {
+#bslStatus:enabled, #mcpStatus:enabled, #bslDetails, #bslRelease, .bslAction {
   color: var(--accent);
 }
 #bslStatus {
@@ -32,7 +32,14 @@
 #bslStatus:enabled {
   cursor: pointer;
 }
-#bslStatus:before {
+#mcpStatus {
+  height: 100%;
+  padding-block: 0;
+  flex: none;
+  gap: 0;
+  opacity: 1;
+}
+#bslStatus:before, #mcpStatus:before {
   content: "";
   display: inline-block;
   width: 7px;
@@ -42,8 +49,13 @@
   vertical-align: middle;
   background: var(--dirty);
 }
-#bslStatus[data-state="ready"]:before {
+#bslStatus[data-state="ready"]:before, #mcpStatus[data-state="ready"]:before {
   background: var(--green);
+}
+#mcpStatus:disabled:not([data-state="offline"]):before {
+  background: transparent;
+  border: 1px solid currentColor;
+  box-sizing: border-box;
 }
 #queryDialog {
   width: min(1270px, 96vw);
