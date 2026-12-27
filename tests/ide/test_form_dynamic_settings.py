@@ -21,7 +21,7 @@ class ListEditor(McpArea):
         self.rel = data["path"] + "/Ext/Form.xml"
         self.file = self.root / self.rel
         self.table = "Document." + data["doc"]
-        self.key = name()
+        self.list_name = name()
 
     def request(self, tool, **params):
         result = self.ask(tool, self.root.name, formPath=self.form, **params)
@@ -31,13 +31,13 @@ class ListEditor(McpArea):
 
     def fixture(self, content):
         body = list_settings(self.table).replace("<ListSettings/>", content)
-        attr = f'<Attribute name="{self.key}" id="2"><Type><Type>cfg:DynamicList</Type></Type>{body}</Attribute>'
+        attr = f'<Attribute xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" name="{self.list_name}" id="2"><Type><Type>cfg:DynamicList</Type></Type>{body}</Attribute>'
         raw = self.file.read_bytes().replace(b"</Attributes>", attr.encode() + b"</Attributes>")
         self.file.write_bytes(raw)
         return raw
 
     def edit(self, raw, **options):
-        step = dict(dynamicList=dict(name=self.key, **options))
+        step = dict(dynamicList=dict(name=self.list_name, **options))
         return project_form(Dump(self.root), self.rel, raw, dict(formSteps=[step]), None, Support(), 2)[0]
 
     def test_unknown_xml_and_independent_sections(self):
@@ -63,8 +63,8 @@ class ListEditor(McpArea):
     def test_list_tool_and_table_palette(self):
         self.attach("configuration", self.root)
         state = self.request(SNAPSHOT)
-        args = dict(name=self.key, revision=state["revision"])
-        nested = self.key + ".Ref.Number"
+        args = dict(name=self.list_name, revision=state["revision"])
+        nested = self.list_name + ".Ref.Number"
         result = self.request(TOOL, **args, create=True, settings=dict(table=self.table, autoSave=False),
                               sections=dict(order=[dict(field="Date", direction="Desc")], always=[nested]))
         before = files(self.root)
@@ -72,13 +72,13 @@ class ListEditor(McpArea):
         self.assertEqual(before, files(self.root))
         state = self.request(SNAPSHOT)
         self.assertEqual(state["revision"], result["revision"])
-        self.assertEqual(state["dataPaths"][nested]["table"], self.key)
-        info = self.request(TOOL, name=self.key)
+        self.assertEqual(state["dataPaths"][nested]["table"], self.list_name)
+        info = self.request(TOOL, name=self.list_name)
         self.assertFalse(info["settings"]["autoSave"])
         self.assertEqual(info["sections"]["always"], [nested])
         self.assertEqual(info["sections"]["order"][0]["direction"], "Desc")
         table = name()
-        self.request("add_form_element", revision=state["revision"], dataPath=self.key, name=table)
+        self.request("add_form_element", revision=state["revision"], dataPath=self.list_name, name=table)
         state = self.request(SNAPSHOT)
         item = next(i for i in state["children"] if i["name"] == table)
         self.assertNotIn(nested, [i.get("data") for i in item["children"]])
@@ -93,7 +93,7 @@ class ListEditor(McpArea):
         element = xml(self.file).find(f".//Table[@name='{table}']")
         self.assertEqual(element.findtext("CommandSet/ExcludedCommand"), "Refresh")
         self.assertIn(nested, [p.text for p in element.iter("DataPath")])
-        self.assertEqual(element.findtext("RowPictureDataPath"), self.key + ".DefaultPicture")
+        self.assertEqual(element.findtext("RowPictureDataPath"), self.list_name + ".DefaultPicture")
         self.assertFalse((self.root / ".metadata").exists())
 
     def test_dialog_and_nested_path(self):
@@ -105,7 +105,7 @@ class ListEditor(McpArea):
         page.goto(url)
         page.wait_for_selector("#tree .row")
         page.evaluate("path => window.openReference(path)", self.data["path"] + ".xml")
-        row = page.locator(f'#formData [data-form-path="{self.key}"] [data-field]')
+        row = page.locator(f'#formData [data-form-path="{self.list_name}"] [data-field]')
         row.dblclick()
         page.locator("#listAutoSave").uncheck(timeout=3500)
         page.click('[data-list-tab="order"]')
@@ -113,8 +113,8 @@ class ListEditor(McpArea):
         page.fill("#listRows input", "Date")
         page.click("#wsApply")
         expect(page.locator("#wsDialog")).not_to_be_visible()
-        page.locator(f'[data-expand="{self.key}.Ref"]').click()
-        expect(page.locator(f'[data-form-path="{self.key}.Ref.Number"]')).to_be_visible()
+        page.locator(f'[data-expand="{self.list_name}.Ref"]').click()
+        expect(page.locator(f'[data-form-path="{self.list_name}.Ref.Number"]')).to_be_visible()
         self.assertEqual(original, self.file.read_bytes())
         page.click("#undoDraft")
         row.dblclick()
