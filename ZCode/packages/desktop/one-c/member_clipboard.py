@@ -154,7 +154,7 @@ def free_name(name, children, reserved):
     return result
 
 
-def field_type(source, kind, cfg, owner):
+def field_type(source, kind, cfg, owner, dump):
     for entry in source["types"]:
         ref = entry.get("reference")
         if ref and not any(e.text == ref for e in cfg.findall("ChildObjects/" + GROUPS[entry["type"]])):
@@ -164,15 +164,15 @@ def field_type(source, kind, cfg, owner):
                 raise ValueError(tr("Строка неограниченной длины не может быть измерением"))
             if entry["type"] == "ValueStorage":
                 raise ValueError(tr("Хранилище значения не может быть измерением"))
-    return description(source, cfg, kind == "Resource" and owner.tag != "InformationRegister")
+    return description(source, cfg, kind == "Resource" and owner.tag != "InformationRegister", dump=dump)
 
 
-def render(source, kind, name, uid, owner, cfg, version, in_section, internal, errors, prefix=""):
+def render(source, kind, name, uid, owner, cfg, dump, version, in_section, internal, errors, prefix=""):
     values = source["values"]
     info = kids = type_xml = ""
     if kind in _FIELDS:
         try:
-            type_xml = field_type(source, kind, cfg, owner)
+            type_xml = field_type(source, kind, cfg, owner, dump)
         except ValueError as exc:
             errors.append(f"{prefix}{name} — {exc}")
     if kind == "TabularSection":
@@ -182,7 +182,7 @@ def render(source, kind, name, uid, owner, cfg, version, in_section, internal, e
         for column in source["columns"]:
             key = free_name(column["name"], (), used)
             used.add(key.casefold())
-            columns.append(render(column, "Attribute", key, uuid5(uid, key), owner, cfg, version, True,
+            columns.append(render(column, "Attribute", key, uuid5(uid, key), owner, cfg, dump, version, True,
                                   internal, errors, name + "."))
         kids = "<ChildObjects>" + "".join(columns) + "</ChildObjects>"
     props = f"<Name>{name}</Name>" + values.get("Synonym", "<Synonym/>") + values.get("Comment", "<Comment/>")

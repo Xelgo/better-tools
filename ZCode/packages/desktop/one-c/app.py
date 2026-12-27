@@ -1428,7 +1428,11 @@ class Handler(BaseHTTPRequestHandler):
                     self.reply(content, 200 if image else 204, mime, headers)
                     return
                 # Windows 读取描述文件时禁止替换。读写同一份元数据须在同一个锁内完成。
-                if path in ('/api/subsystem-synonyms', '/api/picture-synonyms'):
+                if path == '/api/relations/Role':
+                    with self.server.writer:
+                        dump, rel, scope = self.server.workspace.resolve(rel or 'Configuration.xml')
+                    payload = qualify(dump.relations(rel, 'Role', self.server.writer), scope)
+                elif path in ('/api/subsystem-synonyms', '/api/picture-synonyms'):
                     with self.server.writer:
                         dump, _, _ = self.server.workspace.resolve(rel or 'Configuration.xml')
                     payload = (dump.subsystem_synonyms(self.server.writer, ('CommonPicture',))
