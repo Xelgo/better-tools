@@ -297,6 +297,16 @@ class ReaderWindows(browser.Browser):
     window = ui.Workspace.window
     ready = ui.Workspace.ready
 
+    def test_missing_form(self):
+        with self.session() as page:
+            path = f"Documents/{browser.DOCUMENT}/Forms/НетТакойФормы/Ext/Form.xml"
+            for lang, message in (("ru", "Файл не найден."), ("en", "File not found.")):
+                with self.subTest(lang=lang):
+                    reply = page.request.get(page.url + "api/document", params={"path": path},
+                                             headers={"X-Better-Tools-Language": lang})
+                    self.assertEqual(reply.status, 404)
+                    self.assertEqual(reply.json(), {"error": message})
+
     def test_definition_and_clipboard_messages(self):
         with self.window() as page:
             page.evaluate("path => window.openReference(path)", browser.COMMON)
