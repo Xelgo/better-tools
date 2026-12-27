@@ -640,10 +640,11 @@ class Platform:
         question.ready.wait()
         return question.answer
 
-    def _plan_step(self, folder, base, common, title, flags, update, activity):
+    def _plan_step(self, folder, base, common, title, flags, update, activity, target=None):
         from base_sessions import (
             SessionQuestion,
             apply_flags,
+            autonomous_apply_sessions,
             autonomous_http_sessions,
             autonomous_session_command,
             diagnose,
@@ -655,6 +656,7 @@ class Platform:
         apply = apply_flags(flags, execution.ibcmd) if update else None
         action = title
         expected = None
+        retried = False
         while True:
             http_sessions = {}
             command = command_name(flags, execution.ibcmd)
@@ -662,18 +664,22 @@ class Platform:
             try:
                 return execution.run(folder, base, common, title, flags, activity, self._event)
             except PlatformFailure as exc:
-                if not apply:
+                if not apply or retried:
                     raise
                 if execution.ibsrv and exc.reason in {"canceled", "cancel"}:
                     # 旧版本遇到 HTTP 会话时会直接取消应用，需从同一 ibsrv 读取会话。
                     activity.close_step("question")
                     message = str(exc)
+                    pending = update.pending_file(target) if target is not None else None
                     try:
-                        http_sessions = autonomous_http_sessions(session, activity)
+                        http_sessions, retried = autonomous_apply_sessions(session, activity, pending)
                         activity.close_step("done")
                     except ValueError as error:
                         activity.close_step("error")
                         message += tr("\nСписок сеансов недоступен. {str}", {'str': (str(error))})
+                    if retried:
+                        action = tr("{title} · Повторное применение", {'title': title})
+                        continue
                     rows = list(http_sessions.values()) or None
                 else:
                     message, rows = diagnose(folder, base, exc, activity, for_apply=True)
@@ -691,6 +697,7 @@ class Platform:
             if expected is not None and update.checkpoint(folder, base, activity) != expected:
                 raise ValueError(tr("За время ожидания база или проект изменились. Запустите обновление заново."))
             # 授权仅用于本次应用。后续重试及下一项目均不继承强制结束会话参数。
+            target = None
             flags = apply
             action = tr("{title} · Повторное применение", {'title': title})
             if decision == "terminate":
@@ -786,7 +793,7 @@ class Platform:
                     target = update.apply_steps.get(number) if update else None
                     if target is not None:
                         update.loaded(target)
-                    report = self._plan_step(folder, base, common, title, flags, update, activity)
+                    report = self._plan_step(folder, base, common, title, flags, update, activity, target)
                     if report is None:
                         self.drain_builds({
                             "state": "cancelled", "process": activity.finish("cancelled"),
