@@ -335,6 +335,8 @@ def wizard_fields(owner, dump):
         result["OBJECT"] = [*standard, "Дата", *children("Attribute"), *children("TabularSection")]
     if owner.tag == "Catalog":
         result.update(OBJECT=catalog_fields(owner), LIST=columns)
+    elif owner.tag == "ChartOfAccounts":
+        result["LIST"] = columns
     if "FOLDER_CHOICE" in purposes_for(owner.tag) and available(owner, "IsFolder"):
         result["FOLDER_CHOICE"] = columns
     return result

@@ -2210,7 +2210,7 @@
   "Поля": "Fields",
   "Поля блокировки данных": "Data lock fields",
   "Поля доступны для формы элемента справочника": "Fields are available for a catalog item form",
-  "Поля доступны при создании формы выбора, формы элемента или списка справочника и формы документа": "You can select fields when creating a choice form, catalog item or list form, or document form",
+  "Поля можно выбрать для формы выбора, элемента или списка справочника, документа и списка счетов": "You can select fields for a choice form, catalog item or list form, document form, or account list form",
   "Пометка": "Check mark",
   "Пометка удаления": "Deletion mark",
   "Порт MCP {port} занят или недоступен. Проверьте настройки рабочей области (F2).": "MCP port {port} is busy or unavailable. Check workspace settings (F2).",
