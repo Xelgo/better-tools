@@ -189,8 +189,8 @@ class Breakpoints(test_module_panel.Browser):
                 open_module(page, connect(page, folder, kind, name) + path)
                 self.point(page, 2)
                 if kind == "external":
-                    expect(page.locator("#status")).to_have_text(
-                        "Отладчик пока не останавливается во внешних обработках и отчётах")
+                    self.wait(page, lambda: self.glyphs(page), [2])
+                    self.wait(page, lambda: self.stored(page), [[2, "", True], [2, "", True]])
                 open_module(page, COMMON)
                 page.evaluate("panelDock.show('dbgPoints')")
                 page.locator("#dbgPoints [data-condition]").last.click()

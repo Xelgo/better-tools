@@ -369,7 +369,7 @@ class McpCheck(unittest.TestCase):
         self.assertFalse({"min_platform_version", "diagnostics"} & set(settings))
 
     def test_settings_of_an_external_object(self):
-        """Without visible extensions the analyzer does not see the configuration, so names are not checked."""
+        """An external object sees its main configuration even without any visible extensions."""
         self.serve()
         reports = self.folder / "Отчёты"
         module, form = "Продажи 1.2/Ext/ObjectModule.bsl", "Продажи 1.2/Forms/Форма/Ext/Form/Module.bsl"
@@ -379,19 +379,20 @@ class McpCheck(unittest.TestCase):
         self.attach("external", reports / "Продажи 1.2.xml", owner=self.ws.state["projects"][0]["id"])
         root, settings = self.start("8.3.17", 1, module)
         self.assertEqual(settings["min_platform_version"], "8.3.17")
-        self.assertNotIn("diagnostics", settings)
+        self.assertTrue(settings["diagnostics"]["parameters"]["UnresolvedName"])
         self.assertEqual(settings["source"], dict(
-            extensions=[], externals=[dict(name="external", path=(root / "external").as_posix())]))
+            root=self.root.as_posix(), extensions=[], externals=[dict(name="external", path=(root / "external").as_posix())]))
         self.assertEqual((root / "external" / form).read_text("utf-8-sig"), "ОШИБКА")
         # A saved change of another module reaches the copy too.
         check_forms.write(reports, form, "Чисто")
         self.check(projectName="Продажи 1.2", modulePath=module)
         self.assertEqual((root / "external" / form).read_text("utf-8-sig"), "Чисто")
-        (reports / "Продажи 1.2/bsl-analyzer.toml").write_text("")
-        self.ws.release_indexer(self.ws.resolve(prefix(self.ws.state["projects"][1]["id"]) + module)[0])
-        self.check(projectName="Продажи 1.2", modulePath=module)
-        uri = [row["root"] for row in self.log() if row["method"] == "initialize"][-1]
-        self.assertEqual(Path(url2pathname(urlsplit(uri).path)), reports / "Продажи 1.2")
+        own = reports / "Продажи 1.2/bsl-analyzer.toml"
+        own.write_text("")
+        root, settings = self.start("8.3.17", 1, module)
+        self.assertEqual(settings["extends"], own.as_posix())
+        self.assertEqual(settings["source"]["root"], self.root.as_posix())
+        self.assertFalse({"min_platform_version", "diagnostics"} & set(settings))
 
     def test_sources_on_another_volume(self):
         """Settings in the workspace cannot exclude the folders that the analyzer skips in its own root."""

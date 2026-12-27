@@ -419,7 +419,7 @@ def check_styles(page, name):
         assert css(".caption", "color") == "rgb(51, 51, 51)"
     elif name == "Флажки":
         assert css(".check", "color", "::before") == "rgb(0, 150, 70)"
-        assert "✓" in css(".check", "content", "::before")
+        assert css(".check", "content", "::before") == '""'
         assert css(".switcher", "width", "::before") == "34px"
         assert css(".switcher", "height", "::before") == "20px"
     elif name == "Переключатели":
@@ -434,8 +434,8 @@ def check_styles(page, name):
         assert css(".usualButton", "paddingLeft") == "13.5px"
     elif name == "ПоведениеГрупп":
         assert css(".sectionToggle", "fontSize") == "16px"
-        assert css(".sectionToggle", "textDecorationLine") == "underline"
-        assert css(".sectionToggle", "content", "::before") == "none"
+        assert css(".sectionToggle", "textDecorationLine") == "none"
+        assert css(".sectionToggle", "transform", "::before") != "none"
     elif name == "СтраницыСверху":
         assert css(".sheet", "borderColor") == "rgb(179, 179, 179)"
     elif name == "ГруппыКолонок":
@@ -1051,11 +1051,11 @@ class Taxi(unittest.TestCase):
                     inside()
 
             flexible = dict(way="HorizontalIfPossible")
-            with self.subTest("An 810 px row stays horizontal in a narrow preview"):
+            with self.subTest("An 810 px flexible row stacks in a narrow preview"):
                 show(page, "Группы", [across("Ряд", fixed("А"), fixed("Б"), **flexible)], room=600)
                 first, second = boxes(".horizontal>.vertical")
-                self.assertEqual(first["y"], second["y"])
-                self.assertGreater(second["x"], first["x"])
+                self.assertGreater(second["y"], first["y"])
+                self.assertEqual(second["x"], first["x"])
                 inside()
                 resize(1000)
                 first, second = boxes(".horizontal>.vertical")
@@ -1068,9 +1068,9 @@ class Taxi(unittest.TestCase):
                 self.assertEqual(first["y"], last["y"])
                 self.assertEqual(last["width"], 411)
                 inside()
-            with self.subTest("Fields shrink in a row below the screen threshold"):
+            with self.subTest("A mandatory horizontal row shrinks its fields"):
                 show(page, "Поля", [across("Ряд", group("А", field("Имя", TitleLocation="None")),
-                                           group("Б", field("Адрес", TitleLocation="None")), **flexible)], room=633)
+                                           group("Б", field("Адрес", TitleLocation="None")))], room=633)
                 first, second = boxes(".input")
                 self.assertEqual(first["y"], second["y"])
                 self.assertLessEqual(abs(first["width"] - 311.5), 1)
@@ -1125,7 +1125,8 @@ class Taxi(unittest.TestCase):
                 wide = tabs()
                 resize(700)
                 narrow = tabs()
-                self.assertEqual(narrow, wide)
+                self.assertEqual(narrow[0], narrow[1])
+                self.assertGreater(narrow[0], wide[0])
                 resize(1700)
                 self.assertEqual(tabs(), wide)
 
