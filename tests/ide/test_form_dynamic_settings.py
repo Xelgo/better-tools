@@ -1,5 +1,8 @@
 """Structured edits of dynamic lists via the same form reader in both clients."""
 
+import os
+from unittest.mock import patch
+
 from test_mcp_modules import McpArea
 from test_mcp_form_rename import files
 from check_forms import expect, name, project, reader, sync_playwright
@@ -155,6 +158,59 @@ class ListEditor(McpArea):
         self.assertEqual(before, self.file.read_bytes())
         self.request(PROPERTIES, **args, changes=[dict(name="UserSettingsGroup", value=group)])
         self.assertEqual(xml(self.file).findtext(f".//Table[@name='{table}']/UserSettingsGroup"), group)
+
+    def test_create_query_from_ui_in_english(self):
+        with patch.dict(os.environ, ONEC_SYSTEM_LANGUAGE="en"):
+            url = self.enterContext(reader(self.root))
+        browser = self.enterContext(sync_playwright()).chromium.launch()
+        self.addCleanup(browser.close)
+        page = browser.new_page(locale="en", color_scheme="dark", viewport={"width": 1380, "height": 850})
+        errors = []
+        self.addCleanup(self.assertEqual, errors, [])
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        page.goto(url)
+        page.wait_for_selector("#tree .row")
+        page.evaluate("ideTheme.set('dark')")
+        page.evaluate("path => window.openReference(path)", self.data["path"] + ".xml")
+        page.click("#addFormAttribute")
+        page.fill("#metadataName", self.list_name)
+        page.check('#metadataTypes input[value="DynamicList"]')
+        page.click("#metadataDone")
+        row = page.locator(f'#formData [data-form-path="{self.list_name}"] [data-field]')
+        row.dblclick()
+        expect(page.locator("#listTabs")).to_contain_text("Filter")
+        page.check("#listManual")
+        expect(page.locator("#listRead")).to_be_disabled()
+        page.select_option("#listKeyType", "FieldValue")
+        page.fill("#listKeys", "Item")
+        page.fill("#listQuery", "SELECT &LimitValue AS Item")
+        page.click('[data-list-tab="parameters"]')
+        page.click("#listAddRow")
+        page.locator("#listRows input").first.fill("LimitValue")
+        page.locator("#listRows input").last.fill("a & b")
+        page.click('[data-list-tab="appearance"]')
+        page.click("#listAddRow")
+        page.locator("#listRows input").first.fill("Item")
+        page.locator("#listRows input").last.fill("#FFCC00")
+        page.locator("#listRows button").first.click()
+        page.locator("#listRows .nested input").first.fill("Item")
+        page.locator("#listRows .nested input").last.fill("x")
+        page.click("#wsApply")
+        expect(page.locator("#wsDialog")).to_be_hidden()
+        flag = page.locator(f'[data-always="{self.list_name}.Item"]')
+        if not flag.count():
+            page.locator(f'[data-expand="{self.list_name}"]').click()
+        flag.click()
+        page.wait_for_function("path => !active.previewing && active.doc.layout.always.includes(path)",
+                               arg=self.list_name + ".Item")
+        page.evaluate("saveActive()")
+        page.wait_for_function("!active.saving && !active.dirty")
+        attr = xml(self.file).find(f"./Attributes/Attribute[@name='{self.list_name}']")
+        self.assertEqual(attr.findtext("UseAlways/Field"), self.list_name + ".Item")
+        self.assertEqual(attr.findtext("Settings/KeyType"), "FieldValue")
+        self.assertEqual(attr.findtext("Settings/Parameter/value"), "a & b")
+        self.assertEqual(attr.findtext("Settings/ListSettings/conditionalAppearance/item/filter/item/right"), "x")
+        self.assertEqual(attr.findtext("Settings/ListSettings/conditionalAppearance/item/appearance/item/value"), "#FFCC00")
 
     def test_dialog_and_nested_path(self):
         original = self.fixture("<ListSettings/>")
