@@ -34,8 +34,18 @@ PROPERTY_LABELS = {**_LABELS, "DefaultLanguage": "Основной язык", **
 
 
 def foreign(rel):
-    """Files of the file manager. Inventories already skip names with a leading dot."""
-    return rel.rpartition("/")[2].lower() in {"thumbs.db", "desktop.ini"}
+    """File manager caches, including names from older snapshots."""
+    return rel.rpartition("/")[2].lower() in {"thumbs.db", "desktop.ini", ".ds_store"}
+
+
+def changed_files(previous, current):
+    """Filter only the differences, including files that disappeared since the snapshot."""
+    for rel, value in current.items():
+        if previous.get(rel) != value and not foreign(rel):
+            yield rel
+    for rel in previous.keys() - current.keys():
+        if not foreign(rel):
+            yield rel
 
 
 def accepted(rel):
@@ -702,9 +712,7 @@ class Comparison:
     def show_outgoing(self, project, baseline, files, incoming):
         # 增量导出只包含数据库变更。未导出的本地改动没有可合并的右侧文本，
         # 因此单独展示，不分配可写的选择 ID，也不把它们当成库中已删除的文件。
-        changed = baseline.keys() ^ files.keys()
-        changed.update(rel for rel, value in files.items() if baseline.get(rel) != value)
-        for rel in sorted(changed - incoming):
+        for rel in sorted(set(changed_files(baseline, files)) - incoming):
             if not accepted(rel):
                 continue
             # 与比较树一致，add 表示仅在右侧，remove 表示仅在项目中。

@@ -12,6 +12,7 @@ from xml.etree import ElementTree as ET
 
 from base_changes import ChangeList
 from infobase_sync import Update, confirmed, database_address
+from metadata_merge import changed_files
 from restructure import Forecast, StructureCache, described, outline
 from storage import MAX_DIFF_BYTES, atomic_write, checked, in_workspace, open_shared, source_version
 
@@ -43,8 +44,7 @@ def descriptor(path):
 def changed_objects(saved, current):
     """Changed files by the description of their top-level object."""
     objects = {}
-    for path in [*(path for path, digest in current.items() if saved.get(path) != digest),
-                 *(saved.keys() - current.keys())]:
+    for path in changed_files(saved, current):
         objects.setdefault(descriptor(path), []).append(path)
     return objects
 
