@@ -190,8 +190,7 @@ function applyValue(t, p, value) {
 }
 function selectItem(t, ref, focus = true, inspect = true, event, member = null, fieldSelection = null) {
   if (active !== t || !t.byId.has(ref)) return;
-  const previous = t.mode === "form" && !t.formMember && !t.fieldSelection &&
-    t.leftPane === "elements" && !t.outlineQuery && t.ref;
+  const previous = t.mode === "form" && t.leftPane === "elements" && !t.outlineQuery && (t.formMember?.id || t.ref);
   if (t.mode === "form") ref = formSelection.pick(t,ref,event);
   t.ref = ref;
   if (t.mode === "form") {
@@ -246,7 +245,7 @@ function paintOutline(t, focus = false, previous = null) {
   const q = normalized(t.outlineQuery),
     root = t.doc.nodes[0],
     current = t.byId.get(t.ref);
-  $("outlineTitle").textContent = t.mode === "form" ? tr("Состав формы") : tr(t.objectPage) || tr("Состав объекта");
+  if (t.mode !== "form") $("outlineTitle").textContent = tr(t.objectPage) || tr("Состав объекта");
   const groups = new Map();
   for (const n of ordered(t, t.doc.nodes, "id")) {
     if (!n.parent || t.removed.includes(n.id)) continue;
@@ -259,11 +258,8 @@ function paintOutline(t, focus = false, previous = null) {
   const lineage = new Set();
   for (let n = current; n; n = t.byId.get(n.parent)) lineage.add(n.id);
   const siblings = current?.orderGroup
-    ? ordered(
-        t,
-        t.doc.nodes.filter((n) => n.orderGroup === current.orderGroup),
-        "id",
-      ).filter(n => !t.removed.includes(n.id))
+    ? ordered(t, t.doc.nodes.filter((n) => n.orderGroup === current.orderGroup), "id")
+      .filter(n => !t.removed.includes(n.id))
     : [];
   formRemoval.toolbar(t);
   const idx = siblings.indexOf(current);

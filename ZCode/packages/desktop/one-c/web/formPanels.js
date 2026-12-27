@@ -330,8 +330,8 @@ function formDataRows(t, groups, focus) {
   entries.sort((a,b)=>Number(main(b))-Number(main(a)) || a.name.localeCompare(b.name,"ru"));
   const members = new Map();
   if (!attr) t.fieldSelection = null;
-  const current = t.formMember?.id || t.ref;
-  const selected = t.fieldSelection?.ids || new Set([current]);
+  let current = t.formMember?.id || t.ref;
+  let selected = t.fieldSelection?.ids || new Set([current]);
   const loading = new Set();
   function savedCell(n, depth, path, root, type) {
     const prop = root.props.find(p => p.key === "Save");
@@ -427,12 +427,35 @@ function formDataRows(t, groups, focus) {
   formBindings.commands(t,host);
   host.scrollTop=top;
   const fields = new Map(Array.from(host.querySelectorAll("[data-field]"), el => [el.dataset.field, el]));
-  if (t.fieldSelection) {
+  const visible = [...fields.keys()];
+  function syncSelection() {
+    if (!t.fieldSelection) return;
     for (const id of selected) if (!fields.has(id)) selected.delete(id);
     if (host.querySelector(".picked[data-form-path]")) {
       for (const row of host.querySelectorAll(".picked[data-unavailable]")) row.draggable = true;
     }
   }
+  syncSelection();
+  // Обработчики клавиатуры и мыши читают тот же диапазон, что показан в списке.
+  const head = host.firstChild;
+  dataSelections.set(t.doc, (previous, line, focusData) => {
+    if (!attr || t.dataPane !== tab || q !== normalized(t.dataQuery) || previous !== current ||
+        host.firstChild !== head) return false;
+    const next = t.formMember?.id || t.ref;
+    if (!line && !fields.has(next)) return false;
+    for (const id of selected) {
+      const row = fields.get(id)?.closest(".dataRow");
+      row?.classList.remove("picked");
+      if (row?.hasAttribute("data-unavailable")) row.removeAttribute("draggable");
+    }
+    current = next;
+    selected = t.fieldSelection?.ids || new Set([current]);
+    for (const id of selected) fields.get(id)?.closest(".dataRow").classList.add("picked");
+    syncSelection();
+    $("editFormAttribute").disabled = !!t.formMember || !metadataTools.editableType(t, t.byId.get(t.ref));
+    if (!line && focusData) fields.get(current)?.scrollIntoView({block:"nearest"});
+    return true;
+  });
   if (focus) fields.get(current)?.scrollIntoView({block:"nearest"});
   const rowId = e => e.target.closest(".dataRow")?.querySelector("[data-field]")?.dataset.field;
   function pick(e, id, inspect, all = false) {
@@ -440,9 +463,8 @@ function formDataRows(t, groups, focus) {
     let selection = null;
     if (attr && inspect) {
       const anchor = t.fieldSelection?.anchor || current;
-      const visible = [...fields.keys()];
       const ids = all ? new Set(visible) : formSelection.extend(
-        new Set(visible.filter(key => selected.has(key))), id, anchor, visible, e);
+        new Set([...selected].filter(key => fields.has(key))), id, anchor, visible, e);
       selection = { ids, anchor: e.shiftKey && fields.has(anchor) ? anchor : id };
     }
     selectItem(t, member?.parent || id, false, inspect, e, member, selection);
@@ -466,9 +488,8 @@ function formDataRows(t, groups, focus) {
       e.preventDefault();
       return pick(e, id, true, true);
     }
-    if (e.shiftKey && !e.altKey && ["ArrowUp", "ArrowDown"].includes(e.key)) {
+    if (!e.altKey && (e.shiftKey || !(e.ctrlKey || e.metaKey)) && ["ArrowUp", "ArrowDown"].includes(e.key)) {
       e.preventDefault();
-      const visible = [...fields.keys()];
       const next = visible[visible.indexOf(id) + (e.key === "ArrowUp" ? -1 : 1)];
       if (next) pick(e, next, true);
       return;
@@ -520,6 +541,7 @@ function formDataRows(t, groups, focus) {
 // Selecting another visible control changes neither the tree rows nor the data panel.
 // A filtered or collapsed branch still needs the normal rebuild to reveal its target.
 const renderedForms = new WeakMap();
+const dataSelections = new WeakMap();
 function scheduleFormEdit(t, node, prop) {
   window.formCoreBridge.invalidate(t);
   const sizeEdit = prop.kind === "number" && ["Width", "Height"].includes(prop.key);
@@ -544,15 +566,17 @@ function updateFormSizeMarker(t, node) {
   updateFormActions(t);
   return true;
 }
-function moveFormSelection(t, previous) {
+function moveFormSelection(t, previous, focus) {
   if (!previous || renderedForms.get(t.doc) !== $("outline").firstElementChild || t.leftPane !== "elements" ||
-      t.formMember || t.fieldSelection || t.changedFormOnly || t.outlineQuery) return false;
+      t.pendingOutline || t.changedFormOnly || t.outlineQuery) return false;
   const outline = $("outline");
   const selected = outline.querySelectorAll(".picked");
-  if (![...selected].some(el => el.dataset.ref === previous)) return false;
-  const current = outline.querySelector('[data-ref="' + CSS.escape(t.ref) + '"]');
-  if (!current) return false;
+  const current = !t.formMember && outline.querySelector('[data-ref="' + CSS.escape(t.ref) + '"]');
+  if (t.dataPane === "Реквизиты") {
+    if (!dataSelections.get(t.doc)?.(previous, current, focus)) return false;
+  } else if (!current || ![...selected].some(el => el.dataset.ref === previous)) return false;
   for (const el of selected) el.classList.remove("picked");
+  if (!current) return true;
   current.classList.add("picked");
   if (t.multi) {
     for (const el of outline.querySelectorAll("[data-ref]"))
@@ -566,7 +590,7 @@ window.paintFormPanels = (t,groups,lineage,focus,previous) => {
   t.openFields ??= new Set();
   t.leftPane ??= "elements";
   t.dataPane ??= "Реквизиты";
-  if (moveFormSelection(t, previous)) return;
+  if (moveFormSelection(t, previous, focus)) return;
   formElements(t,groups,lineage,focus);
   formDataRows(t,groups,focus);
   formDrag.prepare(t);
