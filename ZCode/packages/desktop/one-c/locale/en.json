@@ -2318,7 +2318,6 @@
   "Проверьте состав роли": "Check role content",
   "Проверьте сочетания клавиш и повторы": "Check keyboard shortcuts for duplicates",
   "Проверьте список команд": "Check command list",
-  "Проверьте ссылки на прежние имена. Изменения типов реквизитов и кода отметьте отдельно.": "Check references to the old names. Select changes to attribute types and code separately.",
   "Проверьте ссылки объекта: {links}": "Check the object references: {links}",
   "Проверьте текст ограничения доступа": "Check access restriction text",
   "Проверьте текст справки": "Check help text",

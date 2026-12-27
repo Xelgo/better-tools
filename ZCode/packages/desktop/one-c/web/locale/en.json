@@ -2489,6 +2489,7 @@
   "Проверьте псевдоним": "Check alias",
   "Проверьте пути к исходникам": "Check source paths",
   "Проверьте результат и добавьте файл в индекс.": "Check the result and stage the file.",
+  "Проверьте ссылки на прежние имена. Изменения типов реквизитов и кода отметьте отдельно.": "Check references to the old names. Select changes to attribute types and code separately.",
   "Проверьте условия после удаления таблицы": "Check conditions after removing the table",
   "Проверьте формат настроек редактора.": "Check editor settings format.",
   "Проверьте цвета редактора.": "Check editor colors.",
