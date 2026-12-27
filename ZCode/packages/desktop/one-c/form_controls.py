@@ -100,6 +100,29 @@ def choice_types(path, available):
     return tuple(t for t in values if t in types)
 
 
+_LIST_ONLY = frozenset("""
+    AutoRefresh AutoRefreshPeriod Period ChoiceFoldersAndItems RestoreCurrentRow TopLevelParent
+    ShowRoot AllowRootChoice AllowGettingCurrentRowURL UpdateOnDataChange UserSettingsGroup
+""".split())
+_OTHER_TABLES = frozenset("""
+    ViewMode ComplexSettingsViewMode SettingsNamedItemDetailedRepresentation RowFilter TreeSpecialSearch
+""".split())
+
+
+def table_properties(node, paths):
+    path = next((p["value"] for p in node["props"] if p["key"] == "DataPath"), "")
+    info = paths.get(path)
+    if not info:
+        return
+    if info.get("dynamicList"):
+        hidden = _OTHER_TABLES
+    elif info.get("types") in (["v8:ValueTable"], ["v8:ValueTree"], ["v8:ValueListType"]) or info.get("member"):
+        hidden = _LIST_ONLY
+    else:
+        return
+    node["props"] = [p for p in node["props"] if p["key"] not in hidden]
+
+
 def describe(doc):
     """Attach structural properties to the outgoing snapshot, never to the generic XML patcher."""
     doc["formFieldKinds"] = {key: tr(label) for key, label in FIELDS.items()}
@@ -112,6 +135,8 @@ def describe(doc):
             continue
         family = ELEMENT_TYPES[kind]
         node["elementType"] = tr(family, meaning="form" if family == "Группа" else None)
+        if kind == "Table":
+            table_properties(node, doc["formPaths"])
         if kind not in FIELDS and kind not in DECORATIONS:
             continue
         editable = stored == kind and node["support"] and node.get("extensionOrigin") not in ("source", "borrowed")
@@ -284,6 +309,11 @@ def template(root, spec, available, source_names=()):
             parts.append(choice_forms.binding(key, field["choice"]))
         elif main_list:
             parts.append(main_list_binding(key))
+        elif field.get("dynamicList"):
+            parts.append("<UseAlternationRowColorBWA>true</UseAlternationRowColorBWA>"
+                         f"<EnableStartDrag>true</EnableStartDrag><DataPath>{escape(key)}</DataPath>")
+            if field["mainTable"]:
+                parts.append(f"<RowPictureDataPath>{escape(key)}.DefaultPicture</RowPictureDataPath>")
         elif key:
             parts.append(f"<DataPath>{escape(key)}</DataPath>")
         if field.get("defaultItem"):
@@ -316,7 +346,8 @@ def template(root, spec, available, source_names=()):
                               auxiliary("FormItemAddition", control), f"</{child}>"])
             if key:
                 columns = [build(meta["kind"], col)[0] for col, meta in available.items()
-                           if meta["table"] == key and not meta.get("standard") and meta.get("kinds", True)]
+                           if meta["table"] == key and not meta.get("standard") and not meta.get("nested")
+                           and meta.get("kinds", True)]
                 if columns:
                     parts.extend(["<ChildItems>", *columns, "</ChildItems>"])
         parts.append(f"</{tag}>")

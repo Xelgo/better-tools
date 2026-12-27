@@ -322,3 +322,46 @@ def bindings(root, attr, fields, complete, implicit, dump):
     return dict(unchecked=not complete, implicitFields=sorted(implicit),
                 lostAlways=list(filter(missing, always)) if complete else [],
                 calculated=[e.text for e in attr.findall("Settings/CalculatedField/dataPath")])
+
+
+def commands(table):
+    # Каталог команд для таблицы справочника проверен по ExcludedCommand.
+    common = ("FindByCurrentValue", "Find", "SearchHistory", "CancelSearch", "ListSettings",
+              "LoadDynamicListSettings", "SaveDynamicListSettings", "DynamicListStandardSettings",
+              "OutputList", "Refresh", "ShowMultipleSelection")
+    changes = ("Create", "Copy", "Change", "SetDeletionMark", "Delete", "ChangeHistory", "GetURL")
+    return common + (changes if table.startswith(("Catalog.", "Document.")) else ()) + (
+        "CopyToClipboard", "SelectAll", "DeselectAll", "SearchEverywhere")
+
+
+def add_paths(result, prefix, fields, obj, dump):
+    """Expand a single reference level. Keep reference cycles out of the default column set."""
+    targets = {}
+    if obj is not None:
+        targets[(obj.tag, obj.findtext("Properties/Name"))] = obj
+
+    def add(key, info, parent="", alias=""):
+        label, title, datatype = info
+        result[prefix + "." + parent + key] = dict(
+            kind="CheckBoxField" if datatype == "Булево" else "LabelField",
+            table=prefix, member=False, enum=False, title=title, dataType=datatype,
+            listField=label, alias=prefix + "." + alias + label, nested=bool(parent),
+            controlName=(prefix + (alias + label).replace(".", "").replace("-", ""))[:80])
+
+    expanded = {}
+    for key, info in fields.items():
+        add(key, info)
+        label, _, datatype = info
+        ref, _, name = datatype.partition(".")
+        if not ref.endswith("Ссылка") or not NAME.fullmatch(name):
+            continue
+        kind = TABLES.get(ref.removesuffix("Ссылка").replace("ё", "е").casefold())
+        if not kind:
+            continue
+        pair = kind, name
+        if pair not in expanded:
+            target = targets[pair] if pair in targets else source(dump, kind + "." + name)
+            expanded[pair] = table_fields(target)
+        for child, data in expanded[pair].items():
+            if child != "Ref":
+                add(child, data, key + ".", label + ".")

@@ -7,9 +7,19 @@ window.formList = (() => {
     return [queryModel.types[kind] || kind, ...path].join(".");
   };
   function fields(t, node) {
-    return Object.entries(t.doc.formPaths || {}).filter(([, f]) => f.listField && f.table === node.name)
-      .map(([path, f]) => ({ kind: "Column", label: f.listField, dataName: path.split(".")[1],
-        owner: t.path, listField: true, synonym: f.title, dataType: f.dataType || "Произвольный" }));
+    const rows = [], byPath = new Map();
+    for (const [path, f] of Object.entries(t.doc.formPaths || {})) {
+      if (!f.listField || f.table !== node.name) continue;
+      const row = { kind: "Column", label: f.listField, dataName: path.split(".").at(-1),
+        owner: t.path, listField: true, synonym: f.title, dataType: f.dataType || "Произвольный" };
+      byPath.set(path, row);
+      const parent = f.nested && byPath.get(path.slice(0, path.lastIndexOf(".")));
+      if (parent) {
+        parent.children ??= [{ type: "Attribute", children: [] }];
+        parent.children[0].children.push(row);
+      } else rows.push(row);
+    }
+    return rows;
   }
   function warning(t, name) {
     const info = t.doc.formPaths?.[name];

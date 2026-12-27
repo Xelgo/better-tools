@@ -699,6 +699,7 @@
   "День": "Day",
   "Дерево": "Tree",
   "Диапазоны строк макета пересекаются": "Template row ranges overlap",
+  "Динамический список можно создать только как отдельный реквизит формы": "A dynamic list must be a separate form attribute",
   "Диск проекта не позволяет безопасно создать файл. Перенесите проект на другой диск.": "Cannot safely create a file on the project drive. Move the project to another drive.",
   "Длина вне указанного диапазона": "Length outside specified range",
   "Длина кода": "Code length",

@@ -133,11 +133,8 @@ def data_paths(root, owner, dump=None, *, only=None):
                 obj = dynamic_list.source(dump, table)
             fields, complete, implicit = dynamic_list.columns(attr, obj, dump)
             result[prefix].update(dynamic_list.bindings(root, attr, fields, complete, implicit, dump))
-            for key, (label, title, datatype) in fields.items():
-                path = prefix + "." + key
-                result[path] = dict(kind="CheckBoxField" if datatype == "Булево" else "LabelField",
-                                    table=prefix, member=False, enum=False, title=title, dataType=datatype,
-                                    listField=label, alias=prefix + "." + label, controlName=(prefix + label.replace("-", ""))[:80])
+            result[prefix].update(dynamicList=True, mainTable=table)
+            dynamic_list.add_paths(result, prefix, fields, obj, dump)
         for col in columns:
             add(prefix + "." + col.get("name", ""), col, table=prefix)
     for info in result.values():
@@ -491,6 +488,9 @@ def attribute_step(raw, spec, cfg, editing, support, mode, available=None):
     name = existing_name(spec.get("name")) if editing else creation.validate_name(spec.get("name"))
     datatype = description(spec, cfg, form=True)
     table = spec.get("table")
+    declared = [t.text for t in xml(datatype.encode()) if t.tag in ("Type", "TypeSet", "TypeId")]
+    if "cfg:DynamicList" in declared and (table or len(declared) != 1):
+        raise ValueError(tr("Динамический список можно создать только как отдельный реквизит формы"))
     root = xml(raw)
     parent, section, kind, parent_id = root, "Attributes", "Attribute", "0"
     if table or editing:
@@ -667,8 +667,12 @@ _COMMANDS = {
 
 
 def command_options(kind, path, available):
-    if kind == "Table" and available.get(path, {}).get("types") != ["v8:ValueTable"]:
-        return ()
+    if kind == "Table":
+        info = available.get(path, {})
+        if info.get("dynamicList"):
+            return dynamic_list.commands(info.get("mainTable", ""))
+        if info.get("types") != ["v8:ValueTable"]:
+            return ()
     return _COMMANDS.get(kind, ())
 
 
