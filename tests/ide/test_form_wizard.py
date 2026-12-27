@@ -76,6 +76,24 @@ class FormWizard(Browser):
                              ["Список.Артикул", "Список.Code"])
             self.same_as_mcp(page, GOODS, "LIST", ["Артикул", "Код"], "Список")
 
+    def test_account_flags_are_optional_for_list_and_choice(self):
+        path = "ChartsOfAccounts/Счета.xml"
+        flags = "".join(f"<{tag}><Properties><Name>{name}</Name></Properties></{tag}>" for tag, name in (
+            ("AccountingFlag", "Валютный"), ("ExtDimensionAccountingFlag", "Суммовой")))
+        write(self.root, "Configuration.xml", descriptor(
+            "Configuration", "Склад", "<ChartOfAccounts>Счета</ChartOfAccounts>"))
+        write(self.root, path, descriptor("ChartOfAccounts", "Счета", flags))
+        with self.session() as page:
+            box = self.wizard(page, path, "LIST")
+            for purpose in ("LIST", "CHOICE"):
+                page.check(f'#metadataPurpose input[value="{purpose}"]')
+                expect(box).to_be_visible()
+                expect(box.locator("input:checked")).to_have_count(2)
+                expect(box.get_by_label("Код", exact=True)).to_be_checked()
+                expect(box.get_by_label("Наименование", exact=True)).to_be_checked()
+                expect(box.get_by_label("Валютный", exact=True)).to_be_visible()
+                expect(box.get_by_label("Суммовой", exact=True)).to_have_count(0)
+
     def test_choice_columns(self):
         with self.session() as page:
             box = self.wizard(page, GOODS, "CHOICE")

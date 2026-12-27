@@ -31,7 +31,7 @@ def fields(owner, source):
     standard = STANDARD.get(owner.tag, ("Code", "Description"))
     result = [available[k][0] for k in standard if k in available]
     for child in owner.findall("ChildObjects/*"):
-        if child.tag in ("Attribute", "AddressingAttribute", "Field", "AccountingFlag"):
+        if child.tag in ("Attribute", "AddressingAttribute", "Field"):
             props = child.find("Properties")
             if props is not None and not any(t.text == "v8:ValueStorage" for t in props.findall("Type/Type")):
                 name = props.findtext("Name")
@@ -55,7 +55,11 @@ def optional_fields(owner):
         "ExchangePlan": ("Ref", "DeletionMark", "ThisNode", "SentNo", "ReceivedNo", "ExchangeDate"),
         "Table": ("Ref",),
     }
-    return [available[k][0] for k in optional.get(owner.tag, ("Ref", "DeletionMark")) if k in available]
+    keys = optional.get(owner.tag, ("Ref", "DeletionMark"))
+    if owner.tag == "ChartOfAccounts":
+        # Designer offers account flags unchecked. Extra dimension flags belong to a different table.
+        keys += tuple(p.text for p in owner.findall("ChildObjects/AccountingFlag/Properties/Name"))
+    return [available[k][0] for k in keys if k in available]
 
 
 def list_settings(folder):

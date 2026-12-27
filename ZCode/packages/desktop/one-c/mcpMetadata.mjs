@@ -152,10 +152,11 @@ async function change(
   if (formFields) {
     const supported =
       (["CHOICE", "FOLDER_CHOICE"].includes(formType) && schema.choiceFormFields) ||
+      (owner.kind === "ChartOfAccounts" && formType === "LIST" && schema.accountListFormFields) ||
       (owner.kind === "Catalog" && schema.catalogFormFields) ||
       (owner.kind === "Document" && schema.documentFormFields);
     if (!create || kind !== "Form" || !supported)
-      throw Error("Поля доступны при создании формы выбора, формы элемента или списка справочника и формы документа. Проверьте версию службы Better Tools.");
+      throw Error("Поля можно выбрать для формы выбора, элемента или списка справочника, документа и списка счетов. Проверьте версию службы Better Tools.");
   }
   const spec = { kind, name, formType, formFields, setAsDefault, createRights: kind === "Role" };
   if (create && kind === "Form" && !formType && owner.kind === "Catalog") spec.formType = "OBJECT";

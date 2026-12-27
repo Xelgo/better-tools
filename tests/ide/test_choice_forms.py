@@ -69,10 +69,17 @@ class ChoiceForms(unittest.TestCase):
         flags = "".join(f"<{tag}><Properties><Name>{name}</Name></Properties></{tag}>" for tag, name in (
             ("AccountingFlag", "Валютный"), ("ExtDimensionAccountingFlag", "Суммовой")))
         obj = owner("ChartOfAccounts", "", flags)
-        columns = wizard_fields(obj, None)["CHOICE"]
-        self.assertIn("Валютный", columns)
-        # Flags of extra dimensions belong to the tabular section, not to the account.
-        self.assertNotIn("Суммовой", columns)
+        for purpose in ("LIST", "CHOICE"):
+            columns = wizard_fields(obj, None)[purpose]
+            self.assertEqual(columns, ["Код", "Наименование"])
+            form = choice(obj, [*columns, "Валютный"], purpose)
+            table = form.find("ChildItems/Table")
+            self.assertEqual(table.findtext("ChoiceMode") == "true", purpose == "CHOICE")
+            self.assertEqual([c.findtext("DataPath") for c in table.find("ChildItems")],
+                             ["Список.Code", "Список.Description", "Список.Валютный"])
+        self.assertEqual(choice_forms.optional_fields(obj), [
+            "Ссылка", "Предопределенный", "ИмяПредопределенныхДанных", "Родитель",
+            "ПометкаУдаления", "Вид", "Забалансовый", "Валютный"])
         self.assertNotIn("Суммовой", table_fields(obj))
 
     def test_external_table(self):
@@ -105,6 +112,16 @@ class ChoiceAdapter(McpArea):
         description = guide["schema"]["properties"]["formFields"]["description"]
         for phrase in ("CHOICE", "FOLDER_CHOICE", "Без formFields"):
             self.assertIn(phrase, description)
+
+    def test_account_list_with_flag(self):
+        for fqn in ("ChartOfAccounts.Счета", "ChartOfAccounts.Счета.AccountingFlag.Валютный"):
+            self.assertNotIn("error", self.ask("create_metadata", "Склад", fqn=fqn))
+        result = self.ask("create_metadata", "Склад", fqn="ChartOfAccounts.Счета.Form.Список",
+                          formType="LIST", formFields=["Код", "Валютный"])
+        self.assertNotIn("error", result)
+        table = xml(self.root / "ChartsOfAccounts/Счета/Forms/Список/Ext/Form.xml").find("ChildItems/Table")
+        self.assertEqual([c.findtext("DataPath") for c in table.find("ChildItems")],
+                         ["Список.Code", "Список.Валютный"])
 
     def test_enum_and_folder(self):
         for fqn, purpose, column, path, slot in (
