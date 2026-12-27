@@ -905,6 +905,19 @@ class Incremental(unittest.TestCase):
             self.enterContext(patch(target, **value))
         return update, update.before(self.folder, update.base, self.activity)
 
+    def test_only_layout_changed_and_export_proves_module_removal(self):
+        records = {"Catalog.Тест.Form.Выбор.Form": "form.0"}
+        for descriptor in (FORM_FILES[FORM_DESCRIPTOR], FORM_FILES[FORM_DESCRIPTOR] + b" "):
+            returned = {FORM_DESCRIPTOR: descriptor, FORM_LAYOUT: b'<Form id="2"/>'}
+            update, review = self.partial_review("ibcmd", None, records, FORM_FILES | {FORM_MODULE: b"// code"}, returned)
+            with closing(review):
+                proven = descriptor == FORM_FILES[FORM_DESCRIPTOR]
+                self.assertEqual({r["file"] for r in review.rows}, {FORM_LAYOUT, FORM_MODULE} if proven else {FORM_LAYOUT})
+                self.assertFalse(any(r["locked"] for r in review.rows))
+                review.apply([r["id"] for r in review.rows])
+                self.assertEqual((self.root / FORM_MODULE).exists(), not proven)
+                self.assertEqual(FORM_MODULE in update.review_files[""], not proven)
+
     def test_emptied_form_module_is_removed_by_a_whole_form(self):
         layout = {**FORM_FILES, FORM_LAYOUT: b'<Form id="2"/>'}
         engines = [("ibcmd", None), ("designer", None), ("designer", SimpleNamespace(autonomous=False, label="Designer")),

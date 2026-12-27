@@ -453,8 +453,6 @@ class Structure:
         self.requires = []
         self.moves = defaultdict(set)
         self.moved = local.keys() ^ incoming.keys()
-        # Changing an exported picture's format replaces its old file.
-        self.replacements = {k.rpartition(".")[0] for k in self.moved if "/Ext/" in k and k in incoming}
         for target in self.moved:
             parts = target.split("/")
             if "Ext" not in parts and target.endswith(".xml") and len(parts) >= 2:
@@ -475,6 +473,11 @@ class Structure:
                 pos = pos.rpartition(".")[0]
             return positions.get(pos or None, positions.get(DESCRIPTION))
 
+        def missing_target(target):
+            if not self.present(target):
+                return missing_descriptor(target)
+            return tr('В источнике нет записи об объекте "{name}".', {"name": target})
+
         old, before = structure_parts(Path(rel), left, positions, self.extension)
         new, after = structure_parts(Path(rel), right, positions, self.extension)
         changed = old.keys() ^ new.keys()
@@ -493,19 +496,20 @@ class Structure:
                             uid = records[target][0]
                             if uid:
                                 self.groups[target].add(command_ids.setdefault(uid, index))
-            unknown = target.split("/")[-2].lower() not in METADATA_DIRS
-            first_missing = target in new and (target not in old or target in moved) and not self.present(target)
-            if unknown or first_missing:
-                self.blocked[target] = missing_files(target)
+            # A command's module is optional. Only a descriptor must accompany a record.
+            if target.endswith(".xml") and target.split("/")[-2].lower() not in METADATA_DIRS:
+                self.blocked[target] = tr("Неизвестный вид метаданных {tag}", {"tag": target})
             elif target not in new and self.present(target):
-                self.blocked[target] = tr('В источнике нет записи об объекте "{name}".', {"name": target})
+                self.blocked[target] = missing_target(target)
+            elif target in new and target.endswith(".xml") and not self.present(target):
+                self.blocked[target] = missing_descriptor(target)
 
         for prop in before.keys() | after.keys():
             previous, current = before.get(prop), after.get(prop)
             if previous and current and previous[0] == current[0]:
                 target = current[0]
                 if target in touched and (target not in new or target in moved and not self.present(target)):
-                    self.blocked[target] = missing_files(target)
+                    self.blocked[target] = missing_target(target)
                 continue
             index = row((current or previous)[1])
             if index is None:
@@ -516,7 +520,7 @@ class Structure:
             if current:
                 target = current[0]
                 if target not in new or not self.present(target):
-                    self.blocked[index] = missing_files(target)
+                    self.blocked[index] = missing_target(target)
                 elif target in touched:
                     self.requires.append((index, target))
 
@@ -540,8 +544,8 @@ class Structure:
                 yield a, b
 
 
-def missing_files(target):
-    return tr("В источнике нет файлов объекта · {name}", {"name": target})
+def missing_descriptor(target):
+    return tr("В источнике нет описания объекта · {name}", {"name": target})
 
 
 def support_reason(rules, *sources):
@@ -821,21 +825,10 @@ class Comparison:
                     return "—" if raw is None else tr("{size} Б", {"size": f"{len(raw):,}".replace(",", " ")})
 
                 items = [([], None, value(left), value(right), False)]
-            if not reason and kind != "edit":
+            if not reason and kind == "add" and "/Ext/" in rel and "/Commands/" not in rel:
                 owner = descriptor_path(rel)
-                if descriptor and kind == "add" and "/Forms/" in rel and not any(
-                        structure.present(rel[:-4] + "/Ext/Form." + suffix) for suffix in ("xml", "bin")):
-                    reason = missing_files(rel)
-                if "/Ext/" in rel and "/Commands/" not in rel:
-                    if kind == "add" and not structure.present(owner):
-                        reason = missing_files(owner)
-                    elif kind == "remove" and structure.present(owner):
-                        # A scoped database export has already checked for a complete owner in the snapshot.
-                        complete = (database and only is not None and owner in incoming
-                                    and baseline is not None and rel in baseline)
-                        replacement = resource and rel.rpartition(".")[0] in structure.replacements
-                        if rel.endswith(("/Ext/Form.xml", "/Ext/Form.bin")) or not (complete or replacement):
-                            reason = missing_files(owner)
+                if not structure.present(owner):
+                    reason = missing_descriptor(owner)
             if descriptor and kind == "remove" and not reason:
                 # Hidden or unexported local files have no selectable row.
                 for child in (root / rel[:-4]).rglob("*"):
@@ -1234,12 +1227,8 @@ def validate_structure(root, writes, *, extension=None, warnings=None, command_f
                 message = tr('Нет формы "{name}" в конфигурации.', {"name": target.stem})
             warnings[message] = None
 
-    def check_command(path, name, names):
-        if name not in names:
-            message = tr('Нет команды "{name}" у объекта "{owner}".', {"name": name, "owner": path.stem})
-        else:
-            message = tr('Нет модуля команды "{name}" у объекта "{owner}".', {"name": name, "owner": path.stem})
-        warnings[message] = None
+    def orphan_module(path, name):
+        warnings[tr('Нет команды "{name}" у объекта "{owner}".', {"name": name, "owner": path.stem})] = None
 
     def mismatch(path):
         if exists(path):
@@ -1265,23 +1254,21 @@ def validate_structure(root, writes, *, extension=None, warnings=None, command_f
                 if warnings is None:
                     raise ValueError(tr("Выберите также описание объекта · {str}", {"str": str(parent)}))
                 mismatch(parent)
-            elif warnings is not None and command and path.name == "CommandModule.bsl":
-                names = commands(owner(parent)[0])
-                if (command in names) != (new is not None):
-                    check_command(parent, command, names)
+            elif warnings is not None and new is not None and command and path.name == "CommandModule.bsl":
+                if command not in commands(owner(parent)[0]):
+                    orphan_module(parent, command)
             continue
         if path.suffix.lower() != ".xml":
             raise ValueError(tr("Неизвестный файл {name}", {"name": path.name}))
-        before, a = refs(path, old)
+        _, a = refs(path, old)
         after, b = owners[path] = refs(path, new)
         defaults.add(path)
         if warnings is not None and new is not None:
             current = commands(after)
-            modules = {command_module(path, name) for name in commands(before) | current}
-            for module in modules.union(command_files.get(path, ())):
+            for module in command_files.get(path, ()):
                 name = module.parents[1].name
-                if (name in current) != exists(module):
-                    check_command(path, name, current)
+                if name not in current and exists(module):
+                    orphan_module(path, name)
         for child in a ^ b:
             if exists(child) != (child in b):
                 if warnings is None:

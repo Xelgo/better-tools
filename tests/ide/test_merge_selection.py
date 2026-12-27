@@ -142,10 +142,57 @@ class MergeSelection(unittest.TestCase):
                     review.apply([r["id"] for r in review.rows if r["file"] == (MODULE if MODULE in right else OWNER)])
                 commit.assert_not_called()
             self.assertEqual(review.apply([0, 1]), 2)
-        for left, right in ((catalog(), command), (full, command)):
-            review = self.compare(left, right)
-            self.assertEqual(review.apply(available(review)), 0)
-            self.assertIn("В источнике нет файлов объекта", review.rows[0]["reason"])
+
+    def assert_transfer(self, left, right, **options):
+        review = self.compare(left, right, **options)
+        self.assertTrue(review.rows)
+        self.assertEqual(available(review), list(range(len(review.rows))))
+        review.apply(available(review))
+        self.assertFalse(review.warnings)
+        result = self.files()
+        self.assertEqual(content(result), content(right))
+        for path, raw in right.items():
+            if "/Ext/" in path:
+                self.assertEqual(result[path], raw)
+
+    def test_command_without_module(self):
+        def extension(files):
+            purpose = b"<ConfigurationExtensionPurpose>Patch</ConfigurationExtensionPurpose>"
+            return files | {CONFIG: files[CONFIG].replace(b"</Properties>", purpose + b"</Properties>")}
+
+        command = member("Command", "Run", 5)
+        empty = {CONFIG: obj("Configuration", "Sample", 1)}
+        bare = catalog(command)
+        for left, right in ((catalog(), bare), (empty, bare), (bare | {MODULE: b"// run"}, bare),
+                            (catalog(), catalog(member("Attribute", "Code", 3) + command)),
+                            (bare, catalog(member("Command", "Go", 5)))):
+            with self.subTest(files=list(left), new=right[OWNER]):
+                self.assert_transfer(left, right)
+                self.assert_transfer(extension(left), extension(right), kind="extension")
+
+    def test_complete_sources(self):
+        base = "Catalogs/Items/Ext/"
+        layout = "Catalogs/Items/Forms/Main/Ext/Form"
+        template = "Catalogs/Items/Templates/Print"
+        print_form = catalog("<Template>Print</Template>") | {template + ".xml": obj("Template", "Print", 23)}
+        module = {CONFIG: obj("Configuration", "Sample", 1, "<CommonModule>Code</CommonModule>"),
+                  "CommonModules/Code.xml": obj("CommonModule", "Code", 9)}
+        cases = [
+            (module | {"CommonModules/Code/Ext/Module.bsl": b"// code"}, module),
+            (catalog() | {base + "ManagerModule.bsl": b"// code", base + "Predefined.xml": b"<Data/>"}, catalog()),
+            (catalog() | {base + "Help.xml": b"<Help><Page/></Help>", base + "Help/ru.html": b"page"},
+             catalog() | {base + "Help.xml": b"<Help/>"}),
+            (form() | {layout + ".xml": b"<Form><Button/></Form>", layout + "/Items/Go/Picture.png": b"img"}, form()),
+            (form() | {layout + "/Module.bsl": b"// code"}, form()),
+            (catalog(), {k: v for k, v in form().items() if k != layout + ".xml"}),
+            ({k: v for k, v in form().items() if k != layout + ".xml"} | {layout + ".bin": b"form"}, form()),
+            (print_form | {template + "/Ext/Template.xml": b"<Template/>"},
+             print_form | {template + "/Ext/Template.bin": b"data"}),
+        ]
+        for left, right in cases:
+            for options in ({}, dict(supplier=True), dict(database=True)):
+                with self.subTest(options=options, removed=left.keys() - right.keys()):
+                    self.assert_transfer(left, right, **options)
 
     def test_rule_origin(self):
         for mode, label in ((0, "Обе стороны"), (1, "База"), (2, "Проект")):
@@ -259,7 +306,10 @@ class MergeSelection(unittest.TestCase):
                     self.assertTrue(review.rows)
                     for row in review.rows:
                         self.assertTrue(row["locked"], row)
-                        self.assertIn("В источнике нет", row["reason"])
+                        if b"<Future>" in left[CONFIG] + right[CONFIG]:
+                            self.assertIn("Неизвестный вид метаданных", row["reason"])
+                        else:
+                            self.assertRegex(row["reason"], "В источнике нет (описания объекта|записи об объекте)")
                     self.assertEqual(review.apply(available(review)), 0)
                     self.assertEqual(self.files(), left)
                     with self.assertRaises(ValueError):
@@ -313,6 +363,10 @@ class MergeSelection(unittest.TestCase):
             review = self.compare(left, right)
             self.assertEqual(review.apply(available(review)), 0)
             self.assertTrue(all(r["locked"] and r["reason"] for r in review.rows))
+        unlisted = form() | catalog(props=EMPTY)
+        review = self.compare(unlisted, unlisted | catalog(props=DEFAULT))
+        self.assertTrue(review.rows[0]["locked"])
+        self.assertIn("нет записи об объекте", review.rows[0]["reason"])
         for right in (orphan | {MODULE: b"// edit"}, catalog(props="<Comment>new</Comment>") | {MODULE: b"// run"}):
             review = self.compare(orphan, right)
             self.assertEqual(review.apply(available(review)), 1)
@@ -397,13 +451,8 @@ class MergeSelection(unittest.TestCase):
                         self.assertFalse(damage(result) - existing)
                         if not ids:
                             self.assertEqual(result, left)
-                        # A form can have no code, but a partial export must never erase existing code.
-                        retained = {k: v for k, v in left.items() if k.endswith("/Ext/Form/Module.bsl")
-                                    and k not in right and k.removesuffix("/Ext/Form/Module.bsl") + ".xml" in right}
-                        for k, v in retained.items():
-                            self.assertEqual(result[k], v)
                         if all(bits) and same_root and not existing and not damage(right):
-                            self.assertEqual(content(result), content(right | retained))
+                            self.assertEqual(content(result), content(right))
                     finally:
                         self.doCleanups()
 
@@ -429,10 +478,8 @@ def incomplete():
     yield template | {"Catalogs/Items/Templates/Print.xml": obj("Template", "Print", 23),
                       "Catalogs/Items/Templates/Print/Ext/Template.bin": b"data"}, template
     full = form() | catalog("<Form>Main</Form>", DEFAULT)
-    yield full | {"Catalogs/Items/Forms/Main/Ext/Form/Module.bsl": b"// code"}, full
     yield full, {CONFIG: full[CONFIG]}
     yield full, {k: v for k, v in full.items() if "/Forms/" not in k}
-    yield full, {k: v for k, v in full.items() if "/Ext/" not in k}
     yield catalog(), {CONFIG: obj("Configuration", "Sample", 1, "<Catalog>Items</Catalog><Catalog>New</Catalog>"),
                       OWNER: catalog()[OWNER]}
     yield catalog(), catalog() | {CONFIG: obj("Configuration", "Sample", 1)}
@@ -480,6 +527,9 @@ def transfers():
         yield tuple(intact(*side) for side in zip(owner, command, form_name))
 
     yield from incomplete()
+    full = form() | catalog("<Form>Main</Form>", DEFAULT)
+    yield full | {"Catalogs/Items/Forms/Main/Ext/Form/Module.bsl": b"// code"}, full
+    yield full, {k: v for k, v in full.items() if "/Ext/" not in k}
     yield from reordered()
     for kind, prop in (("Form", "DefaultObjectForm"), ("CommonForm", "DefaultReportForm"), ("Language", "DefaultLanguage")):
         yield switch(kind, prop)[:2]
@@ -505,13 +555,6 @@ def damage(files):
         obj = ET.fromstring(raw)[0]
         ids.update(node.get("uuid") for node in obj.iter() if node.get("uuid"))
         base = rel[:-4]
-        if obj.tag == "Template":
-            expected.add(base + "/Ext/Template.bin")
-        if obj.tag == "Form":
-            expected.add(base + "/Ext/Form.xml")
-            module = base + "/Ext/Form/Module.bsl"
-            if module in files:
-                expected.add(module)
         for item in obj.findall("ChildObjects/*"):
             if item.tag in ("Catalog", "Future", "Language", "CommonForm"):
                 expected.add(f"{item.tag}s/{item.text}.xml")
@@ -519,11 +562,17 @@ def damage(files):
                 expected.add(f"{base}/{item.tag}s/{item.text}.xml")
             elif item.tag == "Command":
                 name = item.findtext("Properties/Name")
-                expected.add(f"{base}/Commands/{name}/Ext/CommandModule.bsl")
+                module = f"{base}/Commands/{name}/Ext/CommandModule.bsl"
+                if module in files:
+                    expected.add(module)
         for prop in obj.findall("Properties/*"):
             if prop.tag.startswith("Default") and prop.text:
                 target = prop.text.split(".")
                 assigned.add(f"{target[0]}s/{target[-1]}.xml" if rel == CONFIG else f"{base}/Forms/{target[-1]}.xml")
+    for rel in files:
+        folder, inside, _ = rel.partition("/Ext/")
+        if inside and "/Commands/" not in folder and folder + ".xml" in files:
+            expected.add(rel)
     return ({("missing", k) for k in expected - files.keys()} |
             {("orphan", k) for k in files.keys() - expected} |
             {("assignment", k) for k in assigned if k not in files or k not in expected} |
