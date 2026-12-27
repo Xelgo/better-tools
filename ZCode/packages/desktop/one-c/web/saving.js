@@ -1,5 +1,15 @@
 // Saving of tabs: the command, the automatic save of modules and the save of drafts before an update.
 // The tabs and the editor belong to ide.js.
+function borrowStatus(t, result, message, error = false) {
+  const warning = [result.listWarning, result.languageWarning?.message].filter(Boolean).join(" ");
+  if (t) t.borrowWarning = warning;
+  if (warning) message = message ? message + ". " + warning : tr("Форма сохранена. {message}", { message: warning });
+  if (!message) return false;
+  if (warning && t && t !== active) window.eventLog?.report("warning", message);
+  else status(message, error || !!warning);
+  return true;
+}
+
 async function saveActive() {
   const t = active;
   if (t?.previewing) {
@@ -113,13 +123,11 @@ async function saveTab(t, quiet = false) {
     delete t.autosaveError;
     mark(t);
     if (data.build) projects.progress(data.build);
-    const warning = [data.listWarning, data.languageWarning?.message].filter(Boolean).join(" ");
-    if (data.skippedReferences?.length)
-      status(tr("Форма сохранена. Проверьте пропущенные замены в модуле · {value}", { value: (data.skippedReferences.join(", ")) + "" }) +
-        (warning ? ". " + warning : ""), true);
     // Окно здесь остановило бы обновление базы и запуск отладки, которые идут сразу после сохранения.
-    else if (warning) status(tr("Форма сохранена. {message}", { message: warning }), true);
-    else if (!quiet && !data.build) status(tr("Сохранено · {title}{value}", { title: tabCaption(t), value: (moduleEvents.serviceSaveNote(t)) + "" }));
+    const skipped = data.skippedReferences?.length
+      ? tr("Форма сохранена. Проверьте пропущенные замены в модуле · {value}", { value: (data.skippedReferences.join(", ")) + "" }) : "";
+    if (!borrowStatus(t, data, skipped, !!skipped) && !quiet && !data.build)
+      status(tr("Сохранено · {title}{value}", { title: tabCaption(t), value: (moduleEvents.serviceSaveNote(t)) + "" }));
   } catch (e) {
     if (!quiet) status(e.message, true);
     return e.message;

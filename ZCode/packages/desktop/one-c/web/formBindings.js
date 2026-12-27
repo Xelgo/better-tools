@@ -66,9 +66,7 @@ window.formBindings = (() => {
       t.dataQuery = t.outlineQuery = "";
       $("filterOutline").value = "";
       if (active === t) paintDocument(t, true);
-      const warning = result.languageWarning;
-      status((options.handler ? tr("Привязка сохранена · {handler}", { handler: (options.handler) + "" }) : tr("Привязка снята")) +
-        (warning ? ". " + warning.message : ""), !!warning);
+      borrowStatus(t, result, options.handler ? tr("Привязка сохранена · {handler}", { handler: (options.handler) + "" }) : tr("Привязка снята"));
     } finally {
       t.saving = false;
       refreshActions();

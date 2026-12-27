@@ -239,10 +239,36 @@ class BorrowForm(McpArea):
              "<Field><field>Текст</field></Field><Field><field>Активность</field></Field>"), layout=True)
         with self.page() as page:
             page.evaluate("path => window.openReference(path)", f"@{self.target}/{FORM}.xml")
+            page.evaluate("""() => {
+                window.listWarnings = [];
+                const report = eventLog.report;
+                eventLog.report = (level, message, ...args) => {
+                    if (message.includes("ЛишняяКолонка")) listWarnings.push(level);
+                    report(level, message, ...args);
+                };
+            }""")
             page.locator("#formData [data-field]").get_by_text("Записи", exact=True).click(button="right")
             page.locator("#context").get_by_text("Заимствовать", exact=True).click()
-            expect(page.locator("#status")).to_contain_text("ЛишняяКолонка")
-            self.assertNotIn("Активность", page.locator("#status").inner_text())
+            page.wait_for_function("listWarnings.length > 0")
+            page.evaluate("""async () => {
+                const t = active;
+                await refreshBorrowedMetadata(projects.forPath(t.path), [t.path]);
+                await activate(t);
+            }""")
+            status = page.locator("#status")
+            self.assertIn("ЛишняяКолонка", status.inner_text())
+            self.assertNotIn("Активность", status.inner_text())
+            expect(status).to_have_class("error")
+            page.evaluate("async () => { await show(active.n, 'object'); }")
+            self.assertNotIn("ЛишняяКолонка", status.inner_text())
+            page.evaluate("async () => { await show(active.n, 'form'); }")
+            self.assertIn("ЛишняяКолонка", status.inner_text())
+            self.assertEqual(page.evaluate("listWarnings"), ["warning"])
+            if os.environ.get("LANGUAGE_SHOTS"):
+                from test_language import shot
+                for theme in ("light", "dark"):
+                    page.emulate_media(color_scheme=theme)
+                    shot(page, "borrow-warning-" + theme)
         register = xml(self.ext / "AccountingRegisters/Счета.xml")[0]
         self.assertEqual(register.findtext("ChildObjects/Attribute/Properties/Name"), "Текст")
 

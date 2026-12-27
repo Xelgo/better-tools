@@ -120,24 +120,54 @@ class ExtensionLanguage(McpArea):
     def test_offer(self):
         self.existing()
         with self.page() as page:
+            def reload_warning():
+                page.evaluate("async () => { active.ready = false; await activate(active); }")
+                self.assertIn(LANG, page.locator("#status").inner_text())
+                expect(page.locator("#status")).to_have_class("error")
+
             page.evaluate("() => objectCheck.run(projects.nodes[1].cfg)")
             expect(page.locator("#objectProgress")).to_contain_text("Проверено 1 из 1")
             self.assertIn(LANG, page.evaluate("""() => objectCheck.results.get(projects.nodes[1].cfg.path)
                               .items.find(row => row.code === 'language').message"""))
             page.evaluate("async () => projects.borrow(await resolveFileNode('CommonForms/Карточка.xml'))")
-            expect(page.locator("#status")).to_contain_text(LANG)
+            reload_warning()
             expect(page.locator("#wsDialog")).not_to_be_visible()
             self.add_label(page)
+            self.assertNotIn(LANG, page.locator("#status").inner_text())
             page.evaluate("saveActive()")
+            reload_warning()
             expect(page.locator("#status")).to_contain_text("Конфигуратор покажет имена")
             expect(page.locator("#wsDialog")).not_to_be_visible()
             self.assertFalse((self.ext / FILE).exists())
             page.evaluate("() => objectCheck.run(projects.nodes[1].cfg)")
+            page.evaluate("() => objectCheck.changed(new Set([projects.nodes[1].cfg.path]))")
+            self.assertTrue(page.evaluate("""() => objectCheck.results.get(projects.nodes[1].cfg.path)
+                ?.items.some(row => row.code === 'stale')"""))
             page.evaluate("""() => objectCheck.navigate(objectCheck.results.get(projects.nodes[1].cfg.path)
                 .items.find(row => row.code === 'language'))""")
             page.get_by_role("button", name="Добавить язык", exact=True).click()
             page.wait_for_selector("#wsDialog", state="hidden")
             self.verify_language(self.ext)
+            page.evaluate("async () => projects.borrow(await resolveFileNode('CommonForms/Карточка.xml'))")
+            page.evaluate("async () => { await activate(active); }")
+            self.assertNotIn(LANG, page.locator("#status").inner_text())
+
+    def test_language_warning_on_module_reload(self):
+        module = "CommonForms/Карточка/Ext/Form/Module.bsl"
+        write(self.main, module, "// Форма")
+        self.existing()
+        with self.page() as page:
+            self.open_module(page, module)
+            page.evaluate("() => projects.borrow(active.n)")
+            write(self.ext, module, "// Изменение на диске")
+            page.wait_for_function("!active.dirty && editor.getValue().includes('Изменение на диске')")
+            page.evaluate("mark(active)")
+            self.assertIn(LANG, page.locator("#status").inner_text())
+            page.evaluate("editor.setValue('// Правка')")
+            self.assertNotIn(LANG, page.locator("#status").inner_text())
+            page.evaluate("saveActive()")
+            page.evaluate("mark(active)")
+            self.assertNotIn(LANG, page.locator("#status").inner_text())
 
     def add_label(self, page):
         page.click("#addFormElement")

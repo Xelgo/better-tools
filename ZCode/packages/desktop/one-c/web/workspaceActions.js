@@ -152,10 +152,9 @@ window.workspaceActions = ({
         else focus();
       }
       const title = request.formAttribute || request.name;
-      const warning = [result.listWarning, result.languageWarning?.message].filter(Boolean).join(" ");
-      status((result.created ? tr("Добавлено в расширение") : tr("Уже в расширении")) +
-        " «" + target.project.label + "» · " + title + (draft?.dirty ? tr(" · {value} для сохранения", { value: (ideSettings.saveHint()) + "" }) : "") +
-        (warning ? ". " + warning : ""), !!warning);
+      const tab = draft || tabs.find(t => t.mode === (module ? "bsl" : "form") && t.n.path === destination);
+      borrowStatus(tab, result, (result.created ? tr("Добавлено в расширение") : tr("Уже в расширении")) +
+        " «" + target.project.label + "» · " + title + (draft?.dirty ? tr(" · {value} для сохранения", { value: (ideSettings.saveHint()) + "" }) : ""));
       return result;
     } finally {
       borrowing.delete(id);
