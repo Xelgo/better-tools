@@ -27,6 +27,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: "3.14"
@@ -36,7 +37,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          available=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/52156764462/artifacts" --jq 'any(.artifacts[]; .name == "packages-mac-arm64")')
+          available=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/52162082376/artifacts" --jq 'any(.artifacts[]; .name == "packages-mac-arm64")')
           echo "available=$available" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         if: steps.package.outputs.available == 'false'
@@ -45,6 +46,7 @@ jobs:
       - name: Предварительная проверка из исходников, пока нет пакета
         if: steps.package.outputs.available == 'false'
         run: |
+          git checkout 0c3db117e6a32e09a165ecb0d40e354969ff0e91 -- ZCode packaging starter ide-core scripts branding ci licenses
           cd ZCode
           npm install --global --ignore-scripts pnpm@10.33.2
           pnpm install --frozen-lockfile --ignore-scripts --config.node-linker=isolated --shamefully-hoist --filter zcode --filter "@zcode/desktop..."
@@ -61,7 +63,7 @@ jobs:
           name: packages-${{ matrix.target }}
           path: ${{ runner.temp }}/packages
           github-token: ${{ github.token }}
-          run-id: 52156764462
+          run-id: 52162082376
       - name: Пакеты и суммы
         run: |
           python -m pip install -r ci/requirements.txt

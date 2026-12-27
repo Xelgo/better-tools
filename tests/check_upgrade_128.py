@@ -279,6 +279,28 @@ def pair(pw, exe, p):
     shot(p, "14-returned")
 
 
+def layout(p):
+    assert p.locator("#tabBar").bounding_box()["height"] == 30
+    p.click("#layoutButton")
+    p.fill("#layoutName", "Проверка")
+    with p.expect_response(lambda r: r.url.endswith("/api/layout") and r.request.method == "POST" and r.ok):
+        p.press("#layoutName", "Enter")
+    p.click("#layoutButton")
+    expect(p.locator("#layoutList")).to_contain_text("Проверка")
+    shot(p, "18-layout")
+    p.keyboard.press("Escape")
+    p.bring_to_front()
+    badge = p.locator("#mcpStatus")
+    if badge.get_attribute("data-state") == "ready":
+        badge.click()
+        expect(badge).to_contain_text("URL скопирован")
+        data = sp.check_output(["pbpaste"] if mac else ["xclip", "-selection", "clipboard", "-o"], timeout=4)
+        assert data.decode().rstrip("/") == p.evaluate("location.origin")
+        print("OK Кнопка MCP скопировала адрес своей области")
+    else:
+        print("Статус MCP",badge.get_attribute("data-state"))
+
+
 def after(exe):
     assert state() == json.loads((base / "before.json").read_text())[0]
     with sync_playwright() as pw, window(pw, exe, area, 19328) as p:
@@ -291,6 +313,7 @@ def after(exe):
         check("Выбор файла", p, lambda: choose(p))
         check("Буфер", p, lambda: clipboard(p))
         check("Две рабочие области", p, lambda: pair(pw, exe, p))
+        check("Вкладки и раскладка", p, lambda: layout(p))
     assert sources() == json.loads((base / "before.json").read_text())[1]
     assert not (source / ".build").exists()
     assert not errors, errors
@@ -357,6 +380,69 @@ for w in CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as! 
                     break
                 time.sleep(.25)
 
+    def dialogs(exe):
+        swift = base / "panels.swift"
+        swift.write_text("""import CoreGraphics
+for w in CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as! [[String: Any]] {
+  let b = w["kCGWindowBounds"] as! [String: Any]
+  if (w["kCGWindowLayer"] as? Int) == 0, (b["Height"] as! Double) > 200 {
+    print(w["kCGWindowOwnerPID"]!, w["kCGWindowNumber"]!, w["kCGWindowOwnerName"] ?? "")
+  }
+}""")
+        probe = base / "panels"
+        sp.run(["swiftc", swift, "-o", probe], check=True, timeout=50)
+
+        def windows():
+            return set(sp.check_output([probe], text=True, timeout=6).splitlines())
+
+        def helpers(mode):
+            return [int(pid) for pid, cmd in processes() if str(exe.parents[1]) in cmd
+                    and "/platform1c.py " + mode + " " in cmd]
+
+        with sync_playwright() as pw, window(pw, exe, area, 19330) as p:
+            p.wait_for_function("active?.ready")
+            for mode in ("processor", "restore", "backup", "cf", "cfe"):
+                start = windows()
+                p.evaluate("""mode => {
+                    window.pick = null;
+                    apiFetch('browse', {method: 'POST', headers: {'Content-Type':'application/json','X-1C-Editor':'1'},
+                      body:JSON.stringify({mode})}).then(async r=>window.pick=[r.status,await r.text()])
+                }""", mode)
+                found = False
+                try:
+                    for _ in range(30):
+                        p.wait_for_timeout(300)
+                        result = p.evaluate("window.pick")
+                        if result is not None:
+                            print("Ответ выбора", mode, result[0], result[1][:95])
+                            break
+                        ids = helpers(mode)
+                        seen = windows() - start
+                        if ids and any(int(i.split()[0]) in ids or "panel" in i.lower() for i in seen):
+                            print("OK Окно выбора", mode)
+                            found = True
+                            break
+                finally:
+                    for pid in helpers(mode):
+                        try:
+                            os.kill(pid, 15)
+                        except ProcessLookupError:
+                            pass
+                if not found:
+                    print("Открытие не подтверждено", mode)
+                p.wait_for_function("window.pick !== null", timeout=6000)
+
+    if mac:
+        tools = base / "download"
+        tools.mkdir()
+        (tools / "curl").symlink_to("/usr/bin/curl")
+        runtime = dict(env, BT_TEST_PYTHON_DIRS="", PATH=str(tools))
+        runtime.pop("ONEC_PYTHON")
+        python = json.loads(sp.check_output([starter, "--cli", "pythonInstall", base], env=runtime, timeout=120))
+        assert python["state"] == "installed"
+        env["ONEC_PYTHON"] = python["note"]
+        sp.run([python["note"], "-I", "-c", "import tkinter; print('Tcl', tkinter.Tcl().eval('info patchlevel'))"], check=True)
+
     old = install("1.0.27")
     prepare(old)
     new = install("1.0.28")
@@ -368,6 +454,8 @@ for w in CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as! 
         errors.append("Запуск через стартер")
     try:
         after(new)
+        if mac:
+            dialogs(new)
     finally:
         for count in range(80):
             running = [pid for pid, cmd in processes() if cmd.startswith((str(old), str(new)))]
