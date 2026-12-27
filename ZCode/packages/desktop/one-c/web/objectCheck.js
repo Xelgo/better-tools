@@ -76,7 +76,8 @@ window.createObjectCheck = function createObjectCheck(showProblems, refresh) {
     // 一批文件变化只重绘一次。配置树重建后，已删除对象的旧结果不能再用于跳转。
     for (const project of projects.nodes) {
       if (!project.cfg || !(reset(project) || paths.has(project.cfg.path))) continue;
-      const owners = new Set();
+      // 扩展的语言检查属于配置根节点，遍历子节点时找不到它。
+      const owners = new Set([project.cfg.path]);
       walkTree(project.children, n => { if (n.top) owners.add(n.path); });
       if (job?.project === project) {
         job.owners = owners;
