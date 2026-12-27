@@ -1,0 +1,122 @@
+"""Structured edits of dynamic lists via the same form reader in both clients."""
+
+from test_mcp_modules import McpArea
+from test_mcp_form_rename import files
+from check_forms import expect, name, project, reader, sync_playwright
+from metadata import Dump, Support, xml
+from form_elements import project as project_form
+from managed_forms import list_settings
+
+TOOL = "form_dynamic_list"
+SNAPSHOT = "get_form_layout_snapshot"
+PROPERTIES = "form_element_properties"
+
+
+class ListEditor(McpArea):
+    def setUp(self):
+        super().setUp()
+        self.root = self.folder / name()
+        self.data = data = project(self.root)
+        self.form = f"Document.{data['doc']}.Form.{data['form']}"
+        self.rel = data["path"] + "/Ext/Form.xml"
+        self.file = self.root / self.rel
+        self.table = "Document." + data["doc"]
+        self.key = name()
+
+    def request(self, tool, **params):
+        result = self.ask(tool, self.root.name, formPath=self.form, **params)
+        self.assertNotIn("error", result)
+        self.assertNotIn("refused", result)
+        return result
+
+    def fixture(self, content):
+        body = list_settings(self.table).replace("<ListSettings/>", content)
+        attr = f'<Attribute name="{self.key}" id="2"><Type><Type>cfg:DynamicList</Type></Type>{body}</Attribute>'
+        raw = self.file.read_bytes().replace(b"</Attributes>", attr.encode() + b"</Attributes>")
+        self.file.write_bytes(raw)
+        return raw
+
+    def edit(self, raw, **options):
+        step = dict(dynamicList=dict(name=self.key, **options))
+        return project_form(Dump(self.root), self.rel, raw, dict(formSteps=[step]), None, Support(), 2)[0]
+
+    def test_unknown_xml_and_independent_sections(self):
+        keep = '<filter custom="1"><!-- x --><item a="&amp;"/></filter>\n<extra x="y" />'
+        marker = '<userSettingID>42</userSettingID>'
+        raw = self.fixture(f'<ListSettings>{keep}<order>{marker}</order></ListSettings>')
+        for line in (b"\n", b"\r\n"):
+            original = raw.replace(b"\r\n", b"\n").replace(b"\n", line)
+            patch = dict(order=[dict(field="Date", direction="Desc")])
+            saved = self.edit(original, sections=patch)
+            self.assertIn(keep.encode().replace(b"\n", line), saved)
+            self.assertIn(marker.encode(), saved)
+            order = xml(saved).find(".//ListSettings/order")
+            self.assertEqual(order.findtext("item/field"), "Date")
+            self.assertEqual(order.findtext("item/orderType"), "Desc")
+            self.assertEqual(saved, self.edit(saved, sections=patch))
+            with self.assertRaises(ValueError):
+                self.edit(saved, sections=dict(filter=[]))
+            with self.assertRaises(ValueError):
+                self.edit(saved, sections=dict(order=[dict(field="Date", direction="wrong")]))
+            self.assertEqual(self.edit(saved, sections=dict(order=[])).count(marker.encode()), 1)
+
+    def test_list_tool_and_table_palette(self):
+        self.attach("configuration", self.root)
+        state = self.request(SNAPSHOT)
+        args = dict(name=self.key, revision=state["revision"])
+        nested = self.key + ".Ref.Number"
+        result = self.request(TOOL, **args, create=True, settings=dict(table=self.table, autoSave=False),
+                              sections=dict(order=[dict(field="Date", direction="Desc")], always=[nested]))
+        before = files(self.root)
+        self.assertIn("error", self.ask(TOOL, self.root.name, formPath=self.form, **args, settings=dict(read=False)))
+        self.assertEqual(before, files(self.root))
+        state = self.request(SNAPSHOT)
+        self.assertEqual(state["revision"], result["revision"])
+        self.assertEqual(state["dataPaths"][nested]["table"], self.key)
+        info = self.request(TOOL, name=self.key)
+        self.assertFalse(info["settings"]["autoSave"])
+        self.assertEqual(info["sections"]["always"], [nested])
+        self.assertEqual(info["sections"]["order"][0]["direction"], "Desc")
+        table = name()
+        self.request("add_form_element", revision=state["revision"], dataPath=self.key, name=table)
+        state = self.request(SNAPSHOT)
+        item = next(i for i in state["children"] if i["name"] == table)
+        self.assertNotIn(nested, [i.get("data") for i in item["children"]])
+        args = dict(refs=[item["ref"]], revision=state["revision"])
+        palette = self.request(PROPERTIES, **args)
+        props = {p["key"]: p for p in palette["properties"]}
+        self.assertIn("ListSettings", props["CommandSet"]["choices"])
+        self.assertFalse(props["AutoRefresh"]["readOnly"])
+        self.assertNotIn("ViewMode", props)
+        result = self.request(PROPERTIES, **args, changes=[dict(name="CommandSet", value=["Refresh"])])
+        self.request("add_form_element", revision=result["revision"], parent=table, dataPath=nested)
+        element = xml(self.file).find(f".//Table[@name='{table}']")
+        self.assertEqual(element.findtext("CommandSet/ExcludedCommand"), "Refresh")
+        self.assertIn(nested, [p.text for p in element.iter("DataPath")])
+        self.assertEqual(element.findtext("RowPictureDataPath"), self.key + ".DefaultPicture")
+        self.assertFalse((self.root / ".metadata").exists())
+
+    def test_dialog_and_nested_path(self):
+        original = self.fixture("<ListSettings/>")
+        url = self.enterContext(reader(self.root))
+        browser = self.enterContext(sync_playwright()).chromium.launch()
+        self.addCleanup(browser.close)
+        page = browser.new_page(viewport={"width": 1510, "height": 960})
+        page.goto(url)
+        page.wait_for_selector("#tree .row")
+        page.evaluate("path => window.openReference(path)", self.data["path"] + ".xml")
+        row = page.locator(f'#formData [data-form-path="{self.key}"] [data-field]')
+        row.dblclick()
+        page.locator("#listAutoSave").uncheck(timeout=3500)
+        page.click('[data-list-tab="order"]')
+        page.click("#listAddRow")
+        page.fill("#listRows input", "Date")
+        page.click("#wsApply")
+        expect(page.locator("#wsDialog")).not_to_be_visible()
+        page.locator(f'[data-expand="{self.key}.Ref"]').click()
+        expect(page.locator(f'[data-form-path="{self.key}.Ref.Number"]')).to_be_visible()
+        self.assertEqual(original, self.file.read_bytes())
+        page.click("#undoDraft")
+        row.dblclick()
+        expect(page.locator("#listAutoSave")).to_be_checked()
+        page.click("#wsCancel")
