@@ -606,10 +606,10 @@
     "TopLevelParent": ["",null],
     "ShowRoot": ["boolean",null],
     "AllowRootChoice": ["boolean",null],
-    "AllowGettingCurrentRowURL": ["boolean",null],
     "RowFilter": ["",null],
     "UpdateOnDataChange": ["UpdateOnDataChange",null],
     "UserSettingsGroup": ["string",null],
+    "AllowGettingCurrentRowURL": ["boolean",null],
     "TreeSpecialSearch": ["boolean",null],
     "OnMainServerUnavalableBehavior": ["OnMainServerUnavalableBehavior","Auto"]
   }],
@@ -1714,10 +1714,10 @@
     "TopLevelParent": ["",null],
     "ShowRoot": ["boolean",null],
     "AllowRootChoice": ["boolean",null],
-    "AllowGettingCurrentRowURL": ["boolean",null],
     "RowFilter": ["",null],
     "UpdateOnDataChange": ["UpdateOnDataChange",null],
     "UserSettingsGroup": ["string",null],
+    "AllowGettingCurrentRowURL": ["boolean",null],
     "TreeSpecialSearch": ["boolean",null],
     "OnMainServerUnavalableBehavior": ["OnMainServerUnavalableBehavior","Auto"]
   }],

@@ -183,7 +183,10 @@ class ListEditor(McpArea):
         self.assertTrue("error" in invalid or "refused" in invalid)
         self.assertEqual(before, self.file.read_bytes())
         self.request(PROPERTIES, **args, changes=[dict(name="UserSettingsGroup", value=group)])
-        self.assertEqual(xml(self.file).findtext(f".//Table[@name='{table}']/UserSettingsGroup"), group)
+        saved = xml(self.file).find(f".//Table[@name='{table}']")
+        self.assertEqual(saved.findtext("UserSettingsGroup"), group)
+        tags = [child.tag for child in saved]
+        self.assertLess(tags.index("UserSettingsGroup"), tags.index("AllowGettingCurrentRowURL"))
 
     def test_create_query_from_ui_in_english(self):
         self.fixture("<ListSettings/>")
