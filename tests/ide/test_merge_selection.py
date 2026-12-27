@@ -255,7 +255,7 @@ class MergeSelection(unittest.TestCase):
                 if not scope and scope is not None:
                     continue
                 with self.subTest(files=list(right), scope=scope):
-                    review = self.compare(left, right, only=scope)
+                    review = self.compare(left, right, only=scope, database=scope is not None, baseline={})
                     self.assertTrue(review.rows)
                     for row in review.rows:
                         self.assertTrue(row["locked"], row)
@@ -397,9 +397,13 @@ class MergeSelection(unittest.TestCase):
                         self.assertFalse(damage(result) - existing)
                         if not ids:
                             self.assertEqual(result, left)
+                        # A form can have no code, but a partial export must never erase existing code.
+                        retained = {k: v for k, v in left.items() if k.endswith("/Ext/Form/Module.bsl")
+                                    and k not in right and k.removesuffix("/Ext/Form/Module.bsl") + ".xml" in right}
+                        for k, v in retained.items():
+                            self.assertEqual(result[k], v)
                         if all(bits) and same_root and not existing and not damage(right):
-                            self.assertEqual(result.keys(), right.keys())
-                            self.assertEqual(content(result), content(right))
+                            self.assertEqual(content(result), content(right | retained))
                     finally:
                         self.doCleanups()
 
@@ -425,6 +429,7 @@ def incomplete():
     yield template | {"Catalogs/Items/Templates/Print.xml": obj("Template", "Print", 23),
                       "Catalogs/Items/Templates/Print/Ext/Template.bin": b"data"}, template
     full = form() | catalog("<Form>Main</Form>", DEFAULT)
+    yield full | {"Catalogs/Items/Forms/Main/Ext/Form/Module.bsl": b"// code"}, full
     yield full, {CONFIG: full[CONFIG]}
     yield full, {k: v for k, v in full.items() if "/Forms/" not in k}
     yield full, {k: v for k, v in full.items() if "/Ext/" not in k}
@@ -504,6 +509,9 @@ def damage(files):
             expected.add(base + "/Ext/Template.bin")
         if obj.tag == "Form":
             expected.add(base + "/Ext/Form.xml")
+            module = base + "/Ext/Form/Module.bsl"
+            if module in files:
+                expected.add(module)
         for item in obj.findall("ChildObjects/*"):
             if item.tag in ("Catalog", "Future", "Language", "CommonForm"):
                 expected.add(f"{item.tag}s/{item.text}.xml")

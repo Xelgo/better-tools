@@ -453,7 +453,8 @@ class Structure:
         self.requires = []
         self.moves = defaultdict(set)
         self.moved = local.keys() ^ incoming.keys()
-        self.payloads = {descriptor_path(k) for k in incoming if "/Ext/" in k}
+        # Changing an exported picture's format replaces its old file.
+        self.replacements = {k.rpartition(".")[0] for k in self.moved if "/Ext/" in k and k in incoming}
         for target in self.moved:
             parts = target.split("/")
             if "Ext" not in parts and target.endswith(".xml") and len(parts) >= 2:
@@ -828,10 +829,13 @@ class Comparison:
                 if "/Ext/" in rel and "/Commands/" not in rel:
                     if kind == "add" and not structure.present(owner):
                         reason = missing_files(owner)
-                    elif kind == "remove" and structure.present(owner) and (
-                            rel.endswith(("/Ext/Form.xml", "/Ext/Form.bin")) or
-                            owner not in structure.payloads and not (database and only is not None and owner in incoming)):
-                        reason = missing_files(owner)
+                    elif kind == "remove" and structure.present(owner):
+                        # A scoped database export has already checked for a complete owner in the snapshot.
+                        complete = (database and only is not None and owner in incoming
+                                    and baseline is not None and rel in baseline)
+                        replacement = resource and rel.rpartition(".")[0] in structure.replacements
+                        if rel.endswith(("/Ext/Form.xml", "/Ext/Form.bin")) or not (complete or replacement):
+                            reason = missing_files(owner)
             if descriptor and kind == "remove" and not reason:
                 # Hidden or unexported local files have no selectable row.
                 for child in (root / rel[:-4]).rglob("*"):
@@ -859,10 +863,6 @@ class Comparison:
                 change = Change(key, rel, pos, *hashes, bool(closed), exact=exact)
                 full = [project["label"], *trail] if rel == CONFIG and isinstance(pos, tuple) and pos[1] else path + trail
                 index = len(self.changes)
-                if descriptor and kind != "edit" and len(parts) >= 2:
-                    uid = dump.owner_id(rel, left or right)
-                    if UUID.fullmatch(uid):
-                        renamed[parts[-2], uid][kind] = index
                 # Every descendant moves with a new or removed owner, including nested forms.
                 owner = descriptor_path(rel)
                 if owner in moved:
@@ -899,8 +899,19 @@ class Comparison:
                 self.changes.append(change)
                 positions[pos] = index
             if positions and descriptor:
-                old, new = (xml(raw)[0] if raw and (b"ChildObjects" in raw or b"Default" in raw) else None
-                            for raw in (left, right))
+                if kind != "edit":
+                    # The descriptor already in memory gives both the rename UUID and its children's records.
+                    try:
+                        obj = xml(left or right)[0]
+                    except (ET.ParseError, IndexError):
+                        obj = None
+                    uid = obj.get("uuid", "").lower() if obj is not None else ""
+                    if len(parts) >= 2 and UUID.fullmatch(uid):
+                        renamed[parts[-2], uid][kind] = positions[None]
+                    old, new = (obj, None) if right is None else (None, obj)
+                else:
+                    old, new = (xml(raw)[0] if b"ChildObjects" in raw or b"Default" in raw else None
+                                for raw in (left, right))
                 structure.inspect(rel, old, new, positions)
                 if kind == "edit" and old is not None:
                     pos = composition_position(old)
