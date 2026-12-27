@@ -392,19 +392,23 @@ def move_verified(source, target, *, on_verified=None):
         raise
 
 
-def atomic_write(path, content):
+def atomic_write(path, content, *, durable=False):
     checked(path).parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=publication_dir(path), delete=False) as file:
         tmp = Path(file.name)
     try:
-        tmp.write_bytes(content)
+        with tmp.open("wb") as out:
+            out.write(content)
+            if durable:
+                out.flush()
+                os.fsync(out.fileno())
         os.replace(tmp, path)
     finally:
         tmp.unlink(missing_ok=True)
 
 
-def write_json(path, data):
-    atomic_write(path, json.dumps(data, ensure_ascii=False, indent=2).encode("utf8"))
+def write_json(path, data, *, durable=False):
+    atomic_write(path, json.dumps(data, ensure_ascii=False, indent=2).encode("utf8"), durable=durable)
 
 
 def prepare_private_dir(folder):

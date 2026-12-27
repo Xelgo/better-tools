@@ -17,7 +17,7 @@ import app
 from base_status import BaseStatus, changed_objects, count_changes, descriptor
 from check_forms import descriptor as metadata, expect, sync_playwright, write
 from infobase_sync import Update, database_address
-from storage import root_key, write_json
+from storage import root_key
 from sync_hashes import project_hashes
 
 
@@ -102,6 +102,13 @@ class BaseStatusTest(unittest.TestCase):
         self.check(ws, key)
         self.wait(ws, key, "none")
         return ws, key
+
+    def test_empty_mark_does_not_count_the_whole_project(self):
+        ws, key = self.pair()
+        self.synchronize(ws, key).pending_file("").write_bytes(b"")
+        ws.bases_changed()
+        row = self.wait(ws, key, "pending", counts=dict(added=0, changed=0, deleted=0, restructure=0))
+        self.assertTrue(row["groups"][0]["pendingApply"])
 
     def test_every_way_of_updating(self):
         for area in (None, self.outside):
@@ -400,7 +407,9 @@ class BaseStatusTest(unittest.TestCase):
 
     def pending_apply(self, page, ws, key):
         update = self.synchronize(ws, key)
-        write_json(update.state_file("").with_suffix(".apply"), dict(files=update.saved("")["files"]))
+        update.baselines[""] = update.saved("")
+        update.inputs[""] = update.baselines[""]["files"]
+        update.loaded("")
         ws.bases_changed()
         text = "Загружено, но не применено к базе"
         button = self.icon(page, "Batch", text)

@@ -390,7 +390,7 @@ class BaseStatus:
                 group["pendingApply"] = True
             if saved.files is None:
                 return dict(group, problem="invalid" if saved.stamp else "missing")
-            objects = changed_objects(saved.files, hashes)
+            objects = {} if saved.pending_apply and not saved.files else changed_objects(saved.files, hashes)
             extension = project["kind"] == "extension"
             forecast = Forecast(self.structure, saved, hashes, Path(project["path"]), extension,
                                 lambda: self.stopped or app["id"] in self.dirty)

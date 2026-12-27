@@ -150,6 +150,19 @@ def digest(raw):
     return sha256(raw).digest() if raw is not None else None
 
 
+def matches_loaded(rel, raw, checksum, expected):
+    """1C may export the same XML or BSL with other line endings or a BOM."""
+    if raw is None or expected is None:
+        return raw is None and expected is None
+    if checksum.hex() == expected:
+        return True
+    if not rel.lower().endswith((".xml", ".bsl")):
+        return False
+    lf = raw.removeprefix(BOM_UTF8).replace(b"\r\n", b"\n")
+    return any(sha256(prefix + text).hexdigest() == expected
+               for text in (lf, lf.replace(b"\n", b"\r\n")) for prefix in (b"", BOM_UTF8))
+
+
 def line_endings(fragment, target):
     """The text in the prevailing line ending of the project file."""
     fragment = fragment.replace(b"\r\n", b"\n")
@@ -576,7 +589,7 @@ class Comparison:
                     self.form_pictures[key, rel] = str(error)
             path = [project["label"], *tree_path(rel)]
             hashes = digest(left), digest(right)
-            if skip_local and baseline.get(rel) == (hashes[1].hex() if right is not None else None):
+            if skip_local and matches_loaded(rel, right, hashes[1], baseline.get(rel)):
                 # В базе остался именно загруженный файл. Новая правка проекта пойдёт в следующий пакет.
                 continue
             if support and rel == RULES:

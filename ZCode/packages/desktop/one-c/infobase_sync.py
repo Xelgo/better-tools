@@ -16,7 +16,7 @@ from platform1c import command_connection, extension_name, update_targets
 from process_log import PlatformFailure
 from platform_execution import current_execution
 from project_setup import configuration_changes, export, export_delta, export_objects, generation_id
-from storage import checked, write_json
+from storage import checked, open_shared, write_json
 from sync_hashes import file_digest, project_hashes
 from workspace_mcp import DEFAULT_HASH_THREADS
 
@@ -77,6 +77,7 @@ class Update:
         self.hash_threads = getattr(workspace, "hash_threads", DEFAULT_HASH_THREADS)
         self.projects = {}
         self.baselines = {}
+        self.snapshot_revisions = {}
         self.indexes = {}
         self.load_indexes = {}
         self.generations = {}
@@ -157,20 +158,36 @@ class Update:
         saved = self.read_snapshot(name, path)
         pending = self.pending_file(name)
         if pending.is_file():
-            # Поколение и индекс последнего успешного обновления относятся к состоянию до загрузки.
-            loaded = json.loads(pending.read_bytes())
-            files = loaded["files"]
-            if "removed" in loaded and saved.get("version") == loaded["version"]:
-                files = saved["files"] | files
-                for rel in loaded["removed"]:
-                    files.pop(rel, None)
-            return dict(pendingApply=True, files=files, previous=saved)
+            files = self.loaded_files(name, pending, saved)
+            # Чужой снимок не доказывает откат, даже если его версия совпала с базой.
+            return dict(pendingApply=True, files=files, previous=saved if files else {})
         if saved and path != self.state_file(name):
             saved["legacy"] = True
         return saved
 
     def pending_file(self, name):
         return checked(self.state_file(name).with_suffix(".apply"))
+
+    def loaded_files(self, name, path, saved):
+        """An unreadable mark still requires comparison and application."""
+        try:
+            with open_shared(path) as stream:
+                loaded = json.load(stream)
+            files = loaded["files"]
+            if loaded["revision"] != self.snapshot_revisions.get(name) or not isinstance(files, dict):
+                return {}
+            if not all(isinstance(value, str) and len(value) == 64 for value in files.values()):
+                return {}
+            if "removed" in loaded:
+                removed = loaded["removed"]
+                if not isinstance(removed, list) or saved["version"] != loaded["version"]:
+                    return {}
+                files = saved["files"] | files
+                for rel in removed:
+                    files.pop(rel)
+            return files if "Configuration.xml" in files else {}
+        except (OSError, ValueError, TypeError, KeyError, RecursionError):
+            return {}
 
     def loaded(self, name):
         """The last import succeeded. A stop at the very first apply step must already be recoverable."""
@@ -184,11 +201,14 @@ class Update:
             data = dict(files=changes, removed=sorted(previous.keys() - files.keys()), version=saved["version"])
         else:
             data = dict(files=files)
-        write_json(self.pending_file(name), data)
+        data["revision"] = self.snapshot_revisions.get(name)
+        write_json(self.pending_file(name), data, durable=True)
 
     def read_snapshot(self, name, path):
+        self.snapshot_revisions.pop(name, None)
         try:
-            saved = json.loads(checked(path).read_text("utf8"))
+            raw = checked(path).read_bytes()
+            saved = json.loads(raw)
             if not isinstance(saved, dict) or not isinstance(saved.get("files"), dict):
                 return {}
             text = saved.get("dump")
@@ -207,6 +227,7 @@ class Update:
                 saved["index"] = index
             elif saved.get("sourceUuid") and saved.get("generationId"):
                 saved["version"] = generation_version(saved["generationId"])
+            self.snapshot_revisions[name] = sha256(raw).hexdigest()
             return saved
         except (FileNotFoundError, ValueError, TypeError, ET.ParseError):
             return {}
@@ -245,12 +266,12 @@ class Update:
         export(folder, base, full, extension=name, on_return=callback)
         return VersionIndex.read(full)
 
-    def read_index(self, folder, base, out, number, name, label, activity):
+    def read_index(self, folder, base, out, number, name, label, activity, *, recover=False):
         execution = current_execution(base)
         session = execution.session
         autonomous = execution.ibcmd
         # ibsrv 的 SSH 接口即使指定仅导出索引也会写出所有文件，保留同一份导出用于比较。
-        full = execution.ibsrv or bool(name and not autonomous) or bool(self.baselines.get(name, {}).get("pendingApply"))
+        full = execution.ibsrv or bool(name and not autonomous) or recover
         target = out / f"full-{number}" if full else out / f"index-{number}"
         if activity:
             if session:
@@ -263,7 +284,11 @@ class Update:
                 command = "1cv8 DESIGNER /DumpConfigToFiles" + ("" if full else " -ConfigDumpInfoOnly")
             if name:
                 command += " --extension" if autonomous or session else " -Extension"
-            activity.step(label + (tr(" · Выгрузка для чтения версий") if full else ""), command)
+            if recover:
+                label += tr(" · Прошлое обновление не завершено. Сверяем с полной выгрузкой из базы")
+            elif full:
+                label += tr(" · Выгрузка для чтения версий")
+            activity.step(label, command)
         export(folder, base, target, index=not full, extension=name, on_return=activity.returned if activity else None)
         return VersionIndex.read(target)
 
@@ -339,7 +364,8 @@ class Update:
                     else:
                         index = self.read_delta(folder, base, out, number, name, label, previous, activity)
                 elif not previous or execution.ibsrv:
-                    index = self.read_index(folder, base, out, number, name, label, activity)
+                    recover = indexes is self.indexes and bool(saved.get("pendingApply"))
+                    index = self.read_index(folder, base, out, number, name, label, activity, recover=recover)
                 elif (generation and previous.version != "empty"
                       and self.mode == "auto" and saved.get("generationId")
                       and (not after or (name and not autonomous and name in self.partial))):
@@ -518,7 +544,7 @@ class Update:
             self.export_for_review(folder, base, name, source, activity)
             activity.done += 1
             activity.step(tr("Сравнение файлов · {value}", {'value': project["label"]}))
-            review.compare(project, source, baseline=self.saved(name).get("files"), progress=activity.files,
+            review.compare(project, source, baseline=self.saved(name).get("files") or None, progress=activity.files,
                            database=True, stop=activity.control.stopped)
             if review.other and versions(source) == "empty":
                 # 1С выдаёт пустой конфигурации новый UUID при каждой выгрузке.
@@ -647,12 +673,16 @@ class Update:
                 prior = saved.get("version")
                 pending = bool(saved.get("pendingApply"))
                 previous = saved.get("previous", {})
-                if pending and (state[name] in ("empty", "missing") or (
-                        previous.get("version") == state[name] and previous["files"] != saved["files"])):
-                    # Вернулась прежняя конфигурация или база очищена. Сначала показать различия.
-                    self.pending_file(name).unlink()
-                    pending = False
+                if pending and state[name] in ("empty", "missing"):
+                    self.pending_file(name).unlink(missing_ok=True)
                     alerts.append(project["label"] + " · " + tr("Загруженных изменений больше нет в базе."))
+                    continue
+                if pending and previous.get("version") == state[name] and previous["files"] != saved["files"]:
+                    # Восстановили снимок до загрузки. Отличия проекта снова исходящие.
+                    self.pending_file(name).unlink(missing_ok=True)
+                    self.baselines[name] = previous
+                    activity.step(project["label"] + " · " + tr("В базе прежняя версия. Сверяем проект с прошлым снимком"))
+                    continue
                 if prior == state[name] and (prior not in ("empty", "missing")
                         or (prior == "empty" and self.indexes[name] is saved.get("index"))):
                     continue
@@ -673,16 +703,19 @@ class Update:
                     self.review_files[name] = {rel: value for rel, value in saved["files"].items() if rel not in paths} | {
                         rel: file_digest(source / rel, activity.control.stopped) for rel in paths if (source / rel).is_file()
                     }
-                elif not pending and self.mode == "auto" and self.generations.get(name):
+                elif (pending and not saved["files"]) or (not pending and self.mode == "auto" and self.generations.get(name)):
                     # Если полное сравнение не найдёт отличий, проект с этими суммами равен базе.
                     compared[name] = self.file_hashes(name, activity)
                 activity.step(tr("Сравнение файлов · {value}", {'value': project["label"]}))
                 count = len(review.rows)
-                review.compare(project, source, baseline=saved.get("files") if prior or pending else None,
+                known_load = pending and bool(saved["files"])
+                review.compare(project, source, baseline=saved.get("files") if prior or known_load else None,
                                progress=activity.files, only=paths, database=True, stop=activity.control.stopped,
-                               skip_local=pending)
+                               skip_local=known_load)
                 if pending and len(review.rows) == count:
                     # Загрузка подтверждена выгрузкой. Считаем только новые правки проекта.
+                    if not known_load:
+                        saved["files"] = compared[name]
                     saved.update(version=state[name], index=self.indexes[name])
             if not review.rows and not alerts:
                 self.match_unchanged(folder, base, scopes, compared, activity)

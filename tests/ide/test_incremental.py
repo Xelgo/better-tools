@@ -22,7 +22,7 @@ from infobase_sync import Update
 from metadata_merge import Comparison
 from merge_support import RULES
 from metadata import Support
-from storage import project_data, runtime, workspace_scope, write_json
+from storage import project_data, runtime, workspace_scope
 from platform1c import Platform, batch
 from platform_execution import DesignerAgent, DesignerBatch, IbcmdBatch, IbsrvAgent, current_execution
 from platform_session import PlatformSession, WorkspaceConnection, session_scope
@@ -233,7 +233,7 @@ class Incremental(unittest.TestCase):
 
     def test_debug_before_pending_apply(self):
         update = self.sync_fixture()
-        write_json(update.state_file("").with_suffix(".apply"), dict(files=update.saved("")["files"]))
+        update.pending_file("").write_bytes(b"")
         with patch("infobase_sync.generation_id", return_value="a" * 40) as generation:
             reason = update.debug_status(self.folder, update.base, self.activity)
             self.assertIn("Загружено, но не применено к базе", reason)

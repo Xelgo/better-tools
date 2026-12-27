@@ -321,17 +321,92 @@ class SnapshotOwner(unittest.TestCase):
         self.assertEqual(self.update(ws, key), ("done", []))
         self.assertEqual(self.db.applies, [["/UpdateDBCfg", "-Extension", ADDON]])
 
-    def test_restore_before_apply_requires_review(self):
+    def stop_apply(self, ws, key):
+        self.db.on_apply = lambda flags, activity: activity.control.stop() or activity.control.check()
+        self.assertEqual(self.update(ws, key), ("cancelled", [("", [MODULE])]))
+        self.db.on_apply = None
+        return self.job(ws, key).pending_file("")
+
+    def test_durable_apply_mark(self):
+        ws = self.workspace(self.outside)
+        key, = self.synchronized(ws)
+        job = self.job(ws, key)
+        job.baselines[""] = job.saved("")
+        job.inputs[""] = job.baselines[""]["files"]
+        path = job.pending_file("")
+        sizes = []
+
+        def flush(fd):
+            self.assertFalse(path.exists())
+            sizes.append(os.fstat(fd).st_size)
+
+        with patch("storage.os.fsync", flush):
+            job.loaded("")
+        self.assertEqual(sizes, [path.stat().st_size])
+
+    def test_unknown_apply_mark(self):
+        ws = self.workspace()
+        key, = self.synchronized(ws)
+        write(self.root, MODULE, LOCAL)
+        path = self.stop_apply(ws, key)
+        for raw in (b"", b"\x00" * 16, b"[]", b'{"files": null}'):
+            with self.subTest(raw=raw):
+                path.write_bytes(raw)
+                saved = self.job(ws, key).saved("")
+                self.assertTrue(saved["pendingApply"])
+                self.assertEqual(saved["files"], {})
+        write(self.db.trees[""], OTHER, REMOTE)
+        with patch("infobase_sync.open_shared", side_effect=PermissionError):
+            self.assertEqual(self.update(ws, key), ("review", []))
+        self.assertEqual([r["file"] for r in ws.platform.review.rows], [OTHER])
+        self.assertTrue(path.exists())
+        self.change(ws, op="cancelMerge", token=ws.platform.review.token)
+        write(self.db.trees[""], OTHER, "// 1")
+        path.write_bytes(b"")
+        self.assertEqual(self.update(ws, key), ("done", []))
+        self.assertEqual((self.db.exports, len(self.db.applies)), ([""], 2))
+        self.assertFalse(path.exists())
+
+    def test_retry_after_lf_module_correction(self):
+        ws = self.workspace(self.outside)
+        key, = self.synchronized(ws)
+        (self.root / MODULE).write_bytes(b"// 1\n// 2\n")
+        self.stop_apply(ws, key)
+        (self.db.trees[""] / MODULE).write_bytes(b"\xef\xbb\xbf// 1\r\n// 2\r\n")
+        (self.root / MODULE).write_bytes(b"// 1\n// 3\n")
+        self.assertEqual(self.update(ws, key), ("done", [("", [MODULE])]))
+        self.assertEqual(self.database(), "// 1\n// 3\n")
+        self.assertEqual(self.db.exports, [""])
+        steps = ws.platform.progress["process"]["steps"]
+        self.assertTrue(any("Сверяем с полной выгрузкой" in step["title"] for step in steps))
+        self.assertEqual(self.update(ws, key), ("done", []))
+
+    def test_restore_before_apply_uses_previous_snapshot(self):
         ws = self.workspace(self.outside)
         key, = self.synchronized(ws)
         write(self.root, MODULE, LOCAL)
-        self.db.on_apply = lambda flags, activity: activity.control.stop() or activity.control.check()
-        self.assertEqual(self.update(ws, key)[0], "cancelled")
+        path = self.stop_apply(ws, key)
         write(self.db.trees[""], MODULE, "// 1")
-        self.assertEqual(self.update(ws, key), ("review", []))
-        self.assertTrue(ws.platform.review.alerts)
-        self.assertFalse(self.job(ws, key).saved("").get("pendingApply"))
-        self.assertEqual(len(self.db.applies), 1)
+        self.assertEqual(self.update(ws, key), ("done", [("", [MODULE])]))
+        self.assertEqual((self.database(), len(self.db.applies)), (LOCAL, 2))
+        self.assertFalse(path.exists())
+        self.assertEqual(self.update(ws, key), ("done", []))
+
+    def test_newer_snapshot_is_not_a_rollback(self):
+        ws = self.workspace(self.outside)
+        key, = self.synchronized(ws)
+        write(self.root, MODULE, LOCAL)
+        job = self.job(ws, key)
+        revision = sha256(job.state_file("").read_bytes()).hexdigest()
+        path = self.stop_apply(ws, key)
+        # Прежняя IDE увидела уже загруженные файлы и записала снимок без применения.
+        job.record("", VersionIndex(self.db.index("")))
+        self.assertEqual(self.job(ws, key).saved("")["files"], {})
+        self.assertEqual(json.loads(path.read_bytes())["revision"], revision)
+        self.assertEqual(self.update(ws, key), ("done", []))
+        self.assertEqual((self.db.exports, len(self.db.applies)), ([""], 2))
+        self.assertFalse(path.exists())
+        self.assertEqual(self.update(ws, key), ("done", []))
 
     def two_applications(self):
         """The first application updated the base. Then a colleague changed it and somebody imported that version."""
