@@ -251,10 +251,22 @@ window.createMerge = ({ post, modal, field, select, note, val, progress, refresh
     if (within) (list.querySelector(".picked button") || search).focus();
   }
 
-  function selectChange(id, checked) {
-    for (const member of current.rows[id].linked || [id]) {
-      if (checked) selected.add(member);
-      else selected.delete(member);
+  function selectChanges(ids, checked) {
+    const pending = new Set();
+    function mark(id) {
+      if (checked) selected.add(id);
+      else selected.delete(id);
+    }
+    for (const id of ids) {
+      const group = current.rows[id].group;
+      if (group == null) mark(id);
+      else pending.add(group);
+    }
+    // A Set visits newly added groups once, even across pages or a cycle of dependencies.
+    for (const key of pending) {
+      const group = current.groups[key];
+      group.members.forEach(mark);
+      for (const next of checked ? group.requires : group.dependents) pending.add(next);
     }
   }
 
@@ -279,7 +291,7 @@ window.createMerge = ({ post, modal, field, select, note, val, progress, refresh
         mode: selected.has(row.id) ? draft?.mode || "right" : "skip",
         draft,
         accept(result) {
-          selectChange(row.id, result.mode !== "skip");
+          selectChanges([row.id], result.mode !== "skip");
           if (result.text === undefined) moduleDrafts.delete(row.id);
           else moduleDrafts.set(row.id, result);
           paint(false);
@@ -392,12 +404,13 @@ window.createMerge = ({ post, modal, field, select, note, val, progress, refresh
       el.classList.toggle("accepted", box.checked);
       box.indeterminate = count > 0 && count < ids.length;
       box.setAttribute("aria-label", tr("Принять · {name}", { name: (name) + "" }));
-      if (row?.linked)
-        box.title = row.linked.some((i) => current.rows[i].rule)
+      if (row?.reason) box.title = row.reason;
+      else if (row?.group != null)
+        box.title = current.groups[row.group].rule
           ? tr("Правило поддержки и изменения объекта переносятся вместе")
-          : tr("Описание, содержимое и ссылка на объект выбираются вместе");
+          : tr("Файлы и записи в составе выбираются вместе. При переименовании отмечаются оба имени.");
       box.onchange = () => {
-        for (const id of ids) selectChange(id, box.checked);
+        selectChanges(ids, box.checked);
         paint(false);
       };
       const button = el.querySelector("button");
@@ -421,6 +434,14 @@ window.createMerge = ({ post, modal, field, select, note, val, progress, refresh
           });
         }
         if (row.reason) el.children[3].title = row.reason;
+        if (row.locked && row.reason) {
+          const reason = document.createElement("small");
+          reason.style.gridColumn = "1 / -1";
+          reason.style.paddingLeft = (depth * 15 + 18) + "px";
+          reason.style.overflowWrap = "anywhere";
+          reason.textContent = row.reason;
+          el.append(reason);
+        }
         if (!row.outgoing && /\.bsl$/i.test(row.file)) {
           const gear = document.createElement("button");
           gear.className = "moduleGear";
@@ -463,6 +484,14 @@ window.createMerge = ({ post, modal, field, select, note, val, progress, refresh
       right: row.kind === "remove" ? tr("Нет файла") : tr("Без изменений"),
     }));
     current = { ...value, rows: [...value.rows, ...outgoing] };
+    const groups = current.groups || [];
+    for (const group of groups) {
+      group.dependents = [];
+      group.rule = group.members.some((i) => current.rows[i].rule);
+    }
+    groups.forEach((group, key) => {
+      for (const parent of group.requires) groups[parent].dependents.push(key);
+    });
     const localFiles = new Set();
     for (const row of current.rows) {
       // 平台有时会附带未变更的模块。保留可用的差异预览，按来源统一标记发送方向。
@@ -477,7 +506,7 @@ window.createMerge = ({ post, modal, field, select, note, val, progress, refresh
         " " +
         row.right +
         " " +
-        row.origin +
+        tr(row.origin) +
         " " +
         (row.modes || []).join(" ")
       ).toLowerCase();
@@ -508,6 +537,13 @@ window.createMerge = ({ post, modal, field, select, note, val, progress, refresh
     search.focus();
   }
 
+  function limitedList(lines) {
+    const rest = lines.length - 10;
+    const shown = lines.slice(0, 10);
+    if (rest > 0) shown.push(tr("И ещё {count}", { count: rest }));
+    return shown.join("\n");
+  }
+
   async function finish(action) {
     if (pending) return;
     const resume = action === "resume",
@@ -519,13 +555,24 @@ window.createMerge = ({ post, modal, field, select, note, val, progress, refresh
         );
       const deleted = current.rows.filter((r) => selected.has(r.id) && r.kind === "remove").length;
       const rules = current.rows.filter((r) => selected.has(r.id) && r.rule).length;
+      const renamed = current.rows.filter((r) => r.renamed && selected.has(r.id)).map((r) => r.file);
+      const whole = current.rows
+        .filter((r) => selected.has(r.id) && r.group != null && (r.composition || (r.exact && r.kind === "edit")))
+        .map((r) => r.path.join(" → "));
       const summary =
         tr(
           "Применить изменения к проекту? Выбрано {size}, файлов к удалению {deleted}.{value}",
           {
             size: (selected.size) + "", deleted: (deleted) + "", value: (rules ? tr("\nПравил поддержки к изменению · {rules}", { rules: (rules) + "" }) : "") + ""
           }
-        );
+        ) +
+        (renamed.length
+          ? "\n" + tr('До переноса выберите объект в навигаторе и вызовите "Найти использования" (Shift+F12). Изменения типов реквизитов и кода отметьте отдельно.') +
+            "\n" + tr("Прежние описания") + "\n" + limitedList(renamed)
+          : "") +
+        (whole.length
+          ? "\n" + tr("IDE заменит эти строки целиком.") + "\n" + limitedList(whole)
+          : "");
       const review = current;
       const accepted = await ask(
         (selected.size ? summary + "\n" : "") +
@@ -569,7 +616,12 @@ window.createMerge = ({ post, modal, field, select, note, val, progress, refresh
       list.replaceChildren();
       // Electron 会拦截页面重载，合并写入文件后也必须立即接收后续任务的状态。
       if (fromProcess) progress(data.progress || { state: "idle", message: "" }, !cancel);
-      else if (data.count) reopen(tr("Объединено файлов · {count}", { count: (data.count) + "" }));
+      else if (data.count) {
+        const result = tr("Объединено файлов · {count}", { count: data.count });
+        if (data.warnings?.length)
+          await ask(limitedList(data.warnings), { title: result, yes: tr("Закрыть"), no: "" });
+        reopen(result);
+      }
     } catch (e) {
       if (dialog.open) message(e.message);
       else status(e.message, true);

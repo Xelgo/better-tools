@@ -52,6 +52,9 @@ def page(view, body):
     total = count + len(view.outgoing)
     end = min(total, offset + limit)
     rows = [dict(row) for row in view.rows[offset:end]]
+    # Each group travels once, on the page containing its first row.
+    groups = {row["group"]: view.groups[row["group"]] for row in rows
+              if "group" in row and view.members(row)[0] == row["id"]}
     # BSL summaries normally contain only byte counts. Include bounded previews on the first read.
     budget = 12000
     for row in rows:
@@ -70,6 +73,7 @@ def page(view, body):
         "reviewToken": view.token,
         "alerts": [view.other["text"] + OTHER, *view.alerts] if view.other else view.alerts,
         "diffs": rows,
+        "groups": groups,
         "diffCount": count,
         "outgoing": view.outgoing[max(0, offset - count) : max(0, end - count)],
         "outgoingCount": len(view.outgoing),
