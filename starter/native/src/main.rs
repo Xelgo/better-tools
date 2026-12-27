@@ -30,7 +30,7 @@ use std::{
         mpsc,
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tao::{
     dpi::LogicalSize,
@@ -229,7 +229,7 @@ fn cli(mut args: Vec<OsString>) -> Result<Value> {
         ["page"] => Ok(json!(language::page(&home, theme::page(theme::load(&home))))),
         ["list"] => apps::list(&home),
         ["directory", folder] => apps::directory(&home, Path::new(folder)),
-        ["catalog", folder] => apps::catalog(&apps::Source::new(&home, folder, session)?),
+        ["catalog", folder] => apps::catalog(apps::Source::new(&home, folder, session)?, &report),
         ["install", folder, kind, version, digest] => {
             let source = apps::Source::new(&home, folder, session)?;
             apps::install(&home, &source, &[kind, version, digest], &report)
@@ -323,29 +323,101 @@ fn theme_controls(web: &WebView, choice: Option<Theme>) {
     });
 }
 
+// Windows may deny access briefly while another program scans the file.
+fn request_io<T>(mut action: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    let start = Instant::now();
+    loop {
+        match action() {
+            // 32 is ERROR_SHARING_VIOLATION: std has no kind for it.
+            Err(e)
+                if (e.kind() == io::ErrorKind::PermissionDenied
+                    || cfg!(windows) && e.raw_os_error() == Some(32))
+                    && start.elapsed() < Duration::from_secs(60) =>
+            {
+                thread::sleep(Duration::from_millis(100));
+            }
+            result => return result,
+        }
+    }
+}
+
+fn send_request(home: &Path, inbox: &Path, root: &Option<PathBuf>) -> Result<Option<fs::File>> {
+    let mut req = tempfile::Builder::new()
+        .prefix("starter-request-")
+        .tempfile_in(home)?;
+    serde_json::to_writer(&mut req, root)?;
+    // Keep the slot until acceptance, even when two shortcuts ask for the same path.
+    let sender = open_lock(home, "starter-request.lock")?;
+    sender.lock()?;
+    loop {
+        match req.persist_noclobber(inbox) {
+            Ok(_) => break,
+            Err(e) if e.error.kind() == io::ErrorKind::AlreadyExists => req = e.file,
+            Err(e) => return Err(e.into()),
+        }
+        // A request from 1.1.14 may have no sender left to reclaim it.
+        if let Some(lock) = try_lock(home, WINDOW)? {
+            return Ok(Some(lock));
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    while request_io(|| inbox.try_exists())? {
+        if let Some(lock) = try_lock(home, WINDOW)? {
+            // The window may have taken the request just before releasing the lock.
+            match request_io(|| fs::read(inbox)) {
+                Ok(bytes) => {
+                    if bytes == serde_json::to_vec(root)? {
+                        request_io(|| fs::remove_file(inbox))?;
+                    }
+                    return Ok(Some(lock));
+                }
+                Err(e) if e.kind() == io::ErrorKind::NotFound => break,
+                Err(e) => return Err(e.into()),
+            }
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    Ok(None)
+}
+
+fn take_request(inbox: &Path) -> Option<Option<PathBuf>> {
+    let bytes = request_io(|| fs::read(inbox)).ok()?;
+    request_io(|| fs::remove_file(inbox)).ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
+// A shortcut can still run 1.1.14, which exits as soon as it writes the request.
+fn finish_launch(app: &mut app::App, inbox: &Path, mut result: Result<Value>) -> Result<Value> {
+    while app.exit {
+        let Some(request) = take_request(inbox) else {
+            break;
+        };
+        app.exit = false;
+        result = match request {
+            Some(path) => app.open(&path),
+            None => app.run("list", &Value::Null, &|_| ()),
+        };
+    }
+    result
+}
+
 fn run() -> Result<()> {
     let profile = profile()?;
     env::set_var("ZCODE_DATA_BASE_DIR", &profile);
     let home = profile.join("one-c");
     language::init(Some(&home));
     let arg = env::args_os().nth(1);
-    let restarting = arg.as_deref() == Some("--after-update".as_ref());
     let root = env::var_os("ZCODE_1C_ROOT")
         .filter(|p| !p.is_empty())
         .or_else(|| arg.filter(|p| !p.to_string_lossy().starts_with('-')))
         .map(|p| std::path::absolute(p))
         .transpose()?;
     let inbox = home.join("starter-request.json");
-    let lock = if restarting {
-        let lock = open_lock(&home, WINDOW)?;
-        lock.lock()?;
+    let lock = if let Some(lock) = lock_window(&home)? {
         lock
-    } else if let Some(lock) = lock_window(&home)? {
+    } else if let Some(lock) = send_request(&home, &inbox, &root)? {
         lock
     } else {
-        let mut req = tempfile::NamedTempFile::new_in(&home)?;
-        serde_json::to_writer(&mut req, &root)?;
-        req.persist(&inbox)?;
         return Ok(());
     };
     let mut app = app::App::new(home.clone())?;
@@ -358,7 +430,8 @@ fn run() -> Result<()> {
         return Ok(());
     }
     if let Some(root) = root {
-        app.first = app.open(&root)?;
+        let result = app.open(&root);
+        app.first = finish_launch(&mut app, &inbox, result)?;
         if app.exit {
             return Ok(());
         }
@@ -449,29 +522,27 @@ fn run() -> Result<()> {
             let (id, result) = match recv.recv_timeout(Duration::from_millis(500)) {
                 Ok(request) => {
                     let action = request["action"].as_str().unwrap_or("");
-                    (
-                        request["id"].as_u64().unwrap_or(0),
-                        app.run(action, &request["data"], &|progress| {
-                            let _ = proxy.send_event(Ui::Reply(0, progress));
-                        }),
-                    )
+                    let result = app.run(action, &request["data"], &|progress| {
+                        let _ = proxy.send_event(Ui::Reply(0, progress));
+                    });
+                    let result = if action == "launch" {
+                        finish_launch(&mut app, &inbox, result)
+                    } else {
+                        result
+                    };
+                    (request["id"].as_u64().unwrap_or(0), result)
                 }
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 Err(mpsc::RecvTimeoutError::Timeout) => {
-                    if !inbox.is_file() {
-                        continue;
-                    }
-                    let Ok(bytes) = fs::read(&inbox) else {
+                    let Some(request) = take_request(&inbox) else {
                         continue;
                     };
-                    if fs::remove_file(&inbox).is_err() {
-                        continue;
-                    }
                     let _ = proxy.send_event(Ui::Focus);
-                    let Ok(path) = serde_json::from_slice::<PathBuf>(&bytes) else {
+                    let Some(path) = request else {
                         continue;
                     };
-                    (0, app.open(&path))
+                    let result = app.open(&path);
+                    (0, finish_launch(&mut app, &inbox, result))
                 }
             };
             if app.exit {
@@ -576,6 +647,43 @@ fn run() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retry_a_busy_request() {
+        let mut busy = true;
+        request_io(|| {
+            if std::mem::take(&mut busy) {
+                return Err(io::ErrorKind::PermissionDenied.into());
+            }
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn retry_a_request_opened_by_a_scanner() {
+        let mut busy = true;
+        request_io(|| {
+            if std::mem::take(&mut busy) {
+                return Err(io::Error::from_raw_os_error(32));
+            }
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn shortcut_without_a_folder_keeps_the_picker_open() {
+        let home = tempfile::tempdir().unwrap();
+        let mut app = app::App::new(home.path().into()).unwrap();
+        let inbox = home.path().join("starter-request.json");
+        fs::write(&inbox, "null").unwrap();
+        app.exit = true;
+        let reply = finish_launch(&mut app, &inbox, Ok(json!({}))).unwrap();
+        assert!(!app.exit && !inbox.exists());
+        assert!(reply["entries"].is_array());
+    }
 
     #[test]
     fn cancel_belongs_to_one_command() {

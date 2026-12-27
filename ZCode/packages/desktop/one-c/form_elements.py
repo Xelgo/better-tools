@@ -8,6 +8,7 @@ from xml.sax.saxutils import escape
 import creation
 import dynamic_list
 import extension_forms
+import form_appearance
 import form_clipboard
 import form_controls
 import form_rename
@@ -60,7 +61,7 @@ def data_paths(root, owner, dump=None, *, only=None):
         title = (localized(props, "Synonym") or localized(props, "Title")) if props is not None else ""
         kind = "Table" if collection else "CheckBoxField" if types == ["xs:boolean"] else "InputField"
         result[path] = dict(kind=kind, title=title or path.split(".")[-1], table=table, member=member,
-                            enum=len(types) == 1 and types[0].startswith("cfg:EnumRef."))
+                            types=types, enum=len(types) == 1 and types[0].startswith("cfg:EnumRef."))
 
     def add_standard(prefix, obj, table=""):
         # 1С хранит в DataPath английские имена стандартных реквизитов.
@@ -120,6 +121,15 @@ def data_paths(root, owner, dump=None, *, only=None):
         for col in columns:
             add(prefix + "." + col.get("name", ""), col, table=prefix)
     return result
+
+
+def appearance_fields(dump, rel, raw, draft, source):
+    fields = form_appearance.fields(dump, paths(dump, rel, raw, draft))
+    if source:
+        base, original = source
+        inherited = form_appearance.fields(base, paths(base, rel, original))
+        fields = inherited | fields
+    return fields
 
 
 def main_paths(dump, source, doc):
@@ -558,7 +568,7 @@ def project(dump, rel, raw, structure, draft, support, mode, renames=None, pictu
                                              any(p["id"] in changes for p in n["props"])):
                         raise ValueError(tr("Изменение запрещено правилами поддержки"))
             raw = patch_xml(raw, changes, orders, removed)
-        if len(step.keys() & {"move", "purpose", "attribute", "attributeType", "removeAttribute", "renameAttribute", "dynamicList", "renameItem", "element"}) != 1:
+        if len(step.keys() & {"move", "purpose", "attribute", "attributeType", "removeAttribute", "renameAttribute", "dynamicList", "appearance", "renameItem", "element"}) != 1:
             raise ValueError(tr("За один шаг можно выполнить только одну операцию формы"))
         if b"<BaseForm" in raw:
             if "purpose" in step:
@@ -579,6 +589,13 @@ def project(dump, rel, raw, structure, draft, support, mode, renames=None, pictu
                 # The IDE does not know all fields of a type: with the same type they all stay.
                 if value_types(before, table, name) != value_types(raw, table, name):
                     raw = drop_lost_fields(raw, table, name, available)
+        elif "appearance" in step:
+            source = extension_forms.original(dump, rel) if b"<BaseForm" in raw else None
+            spec = step["appearance"]
+            parts = spec.get("parts") if isinstance(spec, dict) else None
+            fields = appearance_fields(dump, rel, raw, draft, source) if isinstance(parts, dict) and "filter" in parts else None
+            raw = form_appearance.update(raw, spec, support, mode, source, fields)
+            name = None
         elif "dynamicList" in step:
             spec = step["dynamicList"]
             if not isinstance(spec, dict) or spec.keys() not in ({"name", "settings"}, {"name", "removeAlways"}) or not mode:

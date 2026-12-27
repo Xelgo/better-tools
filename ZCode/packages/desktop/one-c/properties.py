@@ -579,6 +579,10 @@ def _project(raw, changes=(), *, explicit=False):
         if order_group is not None:
             nodes[-1]["orderGroup"] = order_group
 
+        def draft(tag):
+            ref = ids.get(prop_root.find(tag), ids[prop_root] + "@" + tag)
+            return changes[ref] if ref in changes else prop_root.findtext(tag)
+
         def add(element, key, value, kind="readonly", label=None, category=None, target=None,
                 suffix="", insert_locale=False, mapping=None, reset=None):
             ident = ids[element] + suffix
@@ -646,9 +650,16 @@ def _project(raw, changes=(), *, explicit=False):
                 }
             if kind == "number" and mapping and mapping.limit:
                 field["max"] = mapping.limit
+                if key in ("CodeLength", "NumberLength") and draft(key.removesuffix("Length") + "Type") == "Number":
+                    field["max"] = 38
+                if el.tag == "Catalog" and key == "DescriptionLength":
+                    # В ключ индекса входят родитель и владелец. У нескольких владельцев хранится и тип.
+                    limits = (628, 623, 621) if draft("Hierarchical") == "true" else (634, 628, 627)
+                    field["max"] = limits[min(len(prop_root.findall("Owners/Item")), 2)]
             fields.append(field)
             if ident in changes and kind in {"text", "multiline", "bool", "number", "choice", "picture"}:
-                editable[ident] = (ids[element], kind, value, insert_locale)
+                editor = "Comment" if key == "Comment" and not form else kind
+                editable[ident] = (ids[element], editor, value, insert_locale)
                 if mapping and mapping.default is not None and (element is el or reset is not None):
                     sparse[ident] = (key, mapping, schema, el, reset)
 
@@ -1158,11 +1169,15 @@ def _spans(raw, wanted, whole=False):
 def _validate_types(nodes, changes):
     # Compare the proposed values of both numeric qualifiers, regardless of
     # the order in which the user edited them or submitted a partial draft.
+    depends_on = {"CodeLength": "CodeType", "NumberLength": "NumberType"}
+    if nodes and nodes[0]["kind"] == "Catalog":
+        depends_on["DescriptionLength"] = "Hierarchical"
     for node in nodes:
+        changed = {p["key"] for p in node["props"] if p["id"] in changes}
         for prop in node["props"]:
-            if prop["id"] not in changes:
+            if prop["id"] not in changes and depends_on.get(prop["key"]) not in changed:
                 continue
-            value = changes[prop["id"]]
+            value = changes.get(prop["id"], prop["value"])
             if node["kind"] == "Configuration":
                 if prop["key"] in ("Name", "NamePrefix"):
                     validate_name(value)
@@ -1227,8 +1242,6 @@ def _apply_values(raw, editable, changes, sparse):
         if key not in editable or not isinstance(value, str):
             raise ValueError(tr("Свойство недоступно для изменения"))
         path, kind, before, insert_locale = editable[key]
-        if value == before:
-            continue
         if key in sparse:
             tag, spec, schema, element, reset = sparse[key]
             if value == spec.default:
@@ -1237,7 +1250,7 @@ def _apply_values(raw, editable, changes, sparse):
                 continue
         if kind == "bool" and value not in ("true", "false"):
             raise ValueError(tr("Ожидается логическое значение"))
-        if len(value) > 65535:
+        if kind != "Comment" and len(value) > 65535:
             raise ValueError(tr("Превышен размер текстового свойства"))
         text = escape(value.replace("\r\n", "\n").replace("\r", "\n"))
         if b"\r\n" in raw:
@@ -1515,6 +1528,7 @@ def patch_xml(raw: bytes, changes: dict[str, str], orders: dict[str, str] | None
                 gone.add(node["name"])
                 for prop in node["props"]:
                     changes.pop(prop["id"], None)
+    changes = {k: v for k, v in changes.items() if k not in editable or v != editable[k][2]}
     _validate_types(nodes, changes)
     if nodes and nodes[0]["kind"] in INPUT_ATTRIBUTES:
         changes = _input_lengths(nodes[0], changes)

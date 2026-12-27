@@ -322,6 +322,22 @@ class Look(starter.Window):
         expect(self.page.locator("#ideVersion")).to_have_value("1.0.9")
         self.assertEqual(self.page.evaluate("sent"), [])
 
+    def test_removed_draft_choice(self):
+        info = dict(INFO, versions=["1.0.10", "1.0.9", "1.0.8"], resolved={})
+        self.list([], info)
+        self.page.click("#create")
+        self.page.select_option("#ideVersion", "1.0.8")
+        self.page.click("#editVersions")
+        self.reply(self.request("manager"), info=info, manage=True)
+        self.reply(self.request("analyzer"), analyzer=starter.MISSING)
+        self.versions(info)
+        self.page.locator("#packages .uninstall").last.click()
+        self.page.click("#confirm")
+        self.reply(self.request("uninstall"), info=dict(info, versions=["1.0.10", "1.0.9"]))
+        chosen = self.page.locator("#packages .package").filter(has_text="Выбрана")
+        expect(chosen.locator("strong")).to_have_text("IDE 1.0.9")
+        expect(self.page.locator("#ideVersion")).to_have_value("1.0.8")
+
     def test_install_and_restart(self):
         self.list([])
         self.manager(starter.INFO)

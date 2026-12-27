@@ -28,6 +28,8 @@ window.createBaseStatus = ({ modal, projects }) => {
   }
 
   const total = (counts) => Object.keys(kinds).reduce((sum, key) => sum + counts[key], 0);
+  const loaded = tr("Загружено, но не применено к базе");
+  const needsApply = base => base.groups.some(group => group.pendingApply);
   function unknownText({ groups }) {
     const unknown = groups.filter((g) => g.state === "unknown");
     if (unknown[0]?.problem === "missing" && unknown.length < groups.length)
@@ -40,13 +42,16 @@ window.createBaseStatus = ({ modal, projects }) => {
     if (base.state === "none") return tr("Изменений к обновлению нет");
     if (base.state === "unknown") return unknownText(base);
     const unjudged = base.groups.reduce((sum, g) => sum + (g.unjudgedTotal || 0), 0);
-    return tr(
+    const prefix = needsApply(base) ? loaded : "";
+    if (prefix && !total(base.counts)) return prefix;
+    return (prefix ? prefix + ". " : "") + tr(
       "Ожидают изменения: {value}{value2}{value3}", { value: (total(base.counts).toLocaleString(document.documentElement.lang)) + "", value2: (base.state === "restructure" ? tr(". Ожидается реструктуризация базы") : "") + "", value3: (unjudged ? tr(". Реструктуризацию оценить не удалось: {value}", { value: (unjudged.toLocaleString(document.documentElement.lang)) + "" }) : "") + "" }
     );
   }
   function badge(base) {
     if (!base || base.calculating) return '<b class="wsBadge">…</b>';
     if (base.state === "restructure") return '<b class="wsBadge wsLock">' + icon("lock") + "</b>";
+    if (needsApply(base)) return '<b class="wsBadge">!</b>';
     return base.state === "unknown" ? '<b class="wsBadge">?</b>' : "";
   }
   function paint(button, app) {
@@ -74,18 +79,20 @@ window.createBaseStatus = ({ modal, projects }) => {
     const [status, groups] = host.children;
     const base = bases.get(app.id);
     const ready = diagram.ready(groups);
-    status.classList.toggle("wsTreeStatus", ready && !base?.calculating && ["pending", "restructure"].includes(base?.state));
+    const inTree = base && (base.groups.length > 1 || !needsApply(base));
+    status.classList.toggle("wsTreeStatus", ready && !base?.calculating && inTree && ["pending", "restructure"].includes(base.state));
     const text = base?.calculating || ready ? describe(base, app) : tr("Изменения пересчитаны, обновляем список…");
     if (status.textContent !== text) status.textContent = text;
   }
   function draw(host, app) {
     const base = bases.get(app.id);
     const [status, groups] = host.children;
-    const reason = base?.groups.some(g => g.state === "changed") && exclusive[base.mode];
+    const reason = base?.groups.some(g => g.state === "changed" || g.pendingApply) && exclusive[base.mode];
     status.title = reason ? tr("Обновление требует монопольного доступа. {reason}", { reason: (reason) + "" }) : "";
     diagram.update(groups, app, (base?.groups || []).map(item => {
       const group = projectGroup(item);
-      if (status.title && item.state === "changed") group.hint += "\n" + status.title;
+      if (item.pendingApply && base.groups.length > 1) group.title += " · " + loaded;
+      if (status.title && (item.state === "changed" || item.pendingApply)) group.hint += "\n" + status.title;
       return group;
     }));
     summary();

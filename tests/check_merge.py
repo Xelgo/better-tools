@@ -416,6 +416,102 @@ def exercise(base):
                          "Documents/Заказ/Forms/Дополнение/Ext/Form/Module.bsl"):
                 assert (root / path).read_bytes() == (other / path).read_bytes()
             assert "<Form>Дополнение</Form>" in (root / "Documents/Заказ.xml").read_text("utf-8")
+            page.wait_for_selector(".projectRow")
+            owner = other / "Documents/Заказ.xml"
+            command_xml = ('<Command uuid="77777777-7777-7777-7777-777777777777">'
+                           '<Properties><Name>Print</Name></Properties></Command>')
+            owner.write_text(owner.read_text("utf-8").replace("</ChildObjects>", command_xml + "</ChildObjects>"), "utf-8")
+            code = Path("Documents/Заказ/Commands/Print/Ext/CommandModule.bsl")
+            (other / code).parent.mkdir(parents=True)
+            (other / code).write_bytes(b"// print")
+            editable = rules.read_bytes()
+            rules.write_bytes(editable.replace(b"11111111-1111-1111-1111-111111111111",
+                                               b"55555555-5555-5555-5555-555555555555").replace(b'",1,1,0,', b'",1,0,0,'))
+            for locked in (True, False):
+                open_dialog()
+                page.fill("#wsCompareFolder", str(other))
+                page.click("#wsApply")
+                page.fill("#mergeSearch", "CommandModule.bsl")
+                row = page.locator(".mergeRow.leaf").filter(has_text="Модуль команды")
+                if locked:
+                    expect(row.locator("input")).to_be_disabled()
+                    expect(row).to_contain_text("Номер")
+                    assert "Номер" in row.locator("input").get_attribute("title")
+                    row.locator("button").first.click()
+                    expect(page.locator("#mergeMessage")).to_contain_text("Номер")
+                    page.click("#mergeCancel")
+                    rules.write_bytes(editable)
+                else:
+                    row.locator("input").check()
+                    expect(page.locator("#mergeSelected")).to_have_text("Выбрано · 2")
+                    page.click("#mergeApply")
+                    expect(page.locator("#questionText")).to_contain_text("Состав и порядок")
+                    expect(page.locator("#questionText")).to_contain_text("Заказ")
+                    page.click("dialog.question .yes")
+                    page.wait_for_selector("#mergeDialog", state="hidden")
+                    assert (root / code).read_bytes() == b"// print"
+                    assert command_xml in (root / "Documents/Заказ.xml").read_text("utf-8")
+                    page.wait_for_selector(".projectRow")
+            # B and its assignment can be taken without removing A. Toggling off the required
+            # target also unchecks the dependent assignment across search results.
+            before = "Document.Заказ.Form.Дополнение"
+            after = "Document.Заказ.Form.Вторая"
+            for path, value in ((root / "Documents/Заказ.xml", before), (owner, after)):
+                assignment = f"<DefaultObjectForm>{value}</DefaultObjectForm>"
+                path.write_text(path.read_text("utf-8").replace("</Properties>", assignment + "</Properties>", 1), "utf-8")
+            owner.write_text(owner.read_text("utf-8").replace("<Form>Дополнение", "<Form>Вторая"), "utf-8")
+            old = Path("Documents/Заказ/Forms/Дополнение")
+            new = old.with_name("Вторая")
+            (other / old).rename(other / new)
+            descriptor = other / new.with_suffix(".xml")
+            renamed = (other / old.with_suffix(".xml")).read_text("utf-8").replace("Дополнение", "Вторая")
+            descriptor.write_text(renamed, "utf-8")
+            (other / old.with_suffix(".xml")).rename(base / "old.xml")
+            open_dialog()
+            page.fill("#wsCompareFolder", str(other))
+            page.click("#wsApply")
+            page.fill("#mergeSearch", "Вторая/Ext/Form.xml")
+            page.locator(".mergeRow.leaf input").check()
+            page.click("#mergeApply")
+            expect(page.locator("#questionText")).to_contain_text('"Найти использования" (Shift+F12)')
+            expect(page.locator("#questionText")).to_contain_text("Прежние описания")
+            expect(page.locator("#questionText")).to_contain_text(old.with_suffix(".xml").as_posix())
+            page.locator("dialog.question").get_by_role("button", name="Отмена").click()
+            page.click("#mergeCancel")
+            page.click("dialog.question .yes")
+
+            descriptor.write_text(renamed.replace("6666", "8888"), "utf-8")
+            open_dialog()
+            page.fill("#wsCompareFolder", str(other))
+            page.click("#wsApply")
+            page.fill("#mergeSearch", after)
+            assignment = page.locator(".mergeRow.leaf input")
+            assignment.check()
+            expect(page.locator("#mergeSelected")).to_have_text("Выбрано · 5")
+            page.fill("#mergeSearch", "Вторая/Ext/Form.xml")
+            page.locator(".mergeRow.leaf input").uncheck()
+            expect(page.locator("#mergeSelected")).to_have_text("Выбрано · 0")
+            page.fill("#mergeSearch", after)
+            assignment.check()
+            page.click("#mergeApply")
+            expect(page.locator("#questionText")).to_contain_text("файлов к удалению 0")
+            expect(page.locator("#questionText")).not_to_contain_text("Shift+F12")
+            page.click("dialog.question .yes")
+            page.wait_for_selector("#mergeDialog", state="hidden")
+            assert (root / old / "Ext/Form.xml").is_file() and (root / new / "Ext/Form.xml").is_file()
+            assert after in (root / "Documents/Заказ.xml").read_text("utf-8")
+
+            # A partial dump still lists B. Its absence is visible before any write.
+            (other / new).rename(base / "partial")
+            (other / new.with_suffix(".xml")).rename(base / "partial.xml")
+            page.wait_for_selector(".projectRow")
+            open_dialog()
+            page.fill("#wsCompareFolder", str(other))
+            page.click("#wsApply")
+            page.fill("#mergeSearch", "Вторая/Ext/Form.xml")
+            expect(page.locator(".mergeRow.leaf input")).to_be_disabled()
+            expect(page.locator(".mergeRow.leaf")).to_contain_text("В источнике нет описания объекта")
+            page.click("#mergeCancel")
             assert not errors, errors
             browser.close()
         finally:

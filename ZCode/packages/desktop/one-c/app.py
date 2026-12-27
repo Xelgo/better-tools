@@ -39,6 +39,7 @@ from data_types import MissingTypeReference
 import member_clipboard
 import xml_conversion
 import managed_forms
+import form_appearance
 import form_clipboard
 import form_commands
 import form_controls
@@ -330,6 +331,7 @@ def document(dump, rel, raw, *, renames=(), copied=None):
             if not dump.external and re.fullmatch(r"Documents/[^/]+/Forms/[^/]+/Ext/Form\.xml", rel):
                 doc['documentPurpose'] = managed_forms.document_purpose(raw, rel.split("/")[1])
             source = extension_forms.describe(dump, rel, raw, doc)
+            doc['appearanceRules'] = form_appearance.describe(raw, source)
             doc['layout'] = dump.form(rel, raw, source=source, picture_sources=form_resources.picture_sources(renames),
                                       copied=copied, minimal=doc.get("extensionForm", {}).get("minimal", False))
             if b"Abs>" in raw and form_resources.valid_form(rel):
@@ -596,7 +598,7 @@ def save(dump, body, preview=False):
     mode,_=dump.permission(rel,raw,data)
     if body.get('revision') != revision(raw):
         raise Conflict(conflict)
-    if preview and "copyItems" in body:
+    if preview and ("copyItems" in body or body.get("appearanceDraft")):
         if not rel.endswith("/Ext/Form.xml"):
             raise Conflict(conflict)
         renames, copied = [], {}
@@ -606,6 +608,14 @@ def save(dump, body, preview=False):
         removed = body.get("removed", [])
         extension_forms.check_items(raw, removed, None)
         raw = attribute_removal.checked_patch(raw, body.get("changes", {}), body.get("orders", {}), data, mode, removed)
+        if body.get("appearanceDraft"):
+            source = extension_forms.original(dump, rel) if b"<BaseForm" in raw else None
+            fields = form_elements.appearance_fields(dump, rel, raw, body.get("ownerDraft"), source)
+            names = [n["name"] for n in inspect_xml(raw)["nodes"] if n.get("orderGroup")]
+            if source:
+                names.extend(n["name"] for n in inspect_xml(source[1])["nodes"] if n.get("orderGroup"))
+            return dict(appearanceRules=form_appearance.describe(raw, source, fields), paths=fields,
+                        names=list(dict.fromkeys(names)))
         return form_clipboard.copy_items(dump, rel, raw, body["copyItems"], renames, copied)
     if preview and "copyMembers" in body:
         creation.owner_chain(dump, rel)
@@ -1428,7 +1438,11 @@ class Handler(BaseHTTPRequestHandler):
                     self.reply(content, 200 if image else 204, mime, headers)
                     return
                 # Windows 读取描述文件时禁止替换。读写同一份元数据须在同一个锁内完成。
-                if path in ('/api/subsystem-synonyms', '/api/picture-synonyms'):
+                if path == '/api/relations/Role':
+                    with self.server.writer:
+                        dump, rel, scope = self.server.workspace.resolve(rel or 'Configuration.xml')
+                    payload = qualify(dump.relations(rel, 'Role', self.server.writer), scope)
+                elif path in ('/api/subsystem-synonyms', '/api/picture-synonyms'):
                     with self.server.writer:
                         dump, _, _ = self.server.workspace.resolve(rel or 'Configuration.xml')
                     payload = (dump.subsystem_synonyms(self.server.writer, ('CommonPicture',))
