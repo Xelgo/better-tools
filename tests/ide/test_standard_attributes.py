@@ -202,11 +202,11 @@ class StandardAttributes(unittest.TestCase):
 
     def double_click(self, page):
         panel = page.locator("#palette")
-        for selector, name in (("#outline [data-ref]", "Номер"), ("#preview [data-control]", "Дата")):
+        for element, name in ((page.locator('#outline [data-ref][title^="Номер"]'), "Номер"),
+                              (page.frame_locator("#preview iframe").locator('[data-control][data-name="Дата"]'), "Дата")):
             if panel.is_visible():
                 page.dispatch_event("#panelToggle", "click")
             expect(panel).to_be_hidden()
-            element = page.locator(f'{selector}[title^="{name}"]')
             for _ in range(2):
                 element.dblclick()
                 expect(panel).to_be_visible()

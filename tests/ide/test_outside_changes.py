@@ -236,26 +236,32 @@ class OutsideChanges(Browser):
             return (f'<UsualGroup name="{name}" id="{i}"><ChildItems><InputField name="Поле{name}" id="{i + 1}">'
                     '<DataPath>Объект.Комментарий</DataPath></InputField></ChildItems></UsualGroup>')
 
-        pages = "".join(f'<Page name="{name}" id="{i}"><ChildItems/></Page>' for name, i in (("Общие", 21), ("Прочее", 22)))
+        # The configurator hides tabs without any visible content.
+        pages = "".join(f'<Page name="{name}" id="{i}"><ChildItems><LabelDecoration name="Текст{name}" '
+                        f'id="{i + 20}"><Title>{name}</Title></LabelDecoration></ChildItems></Page>'
+                        for name, i in (("Общие", 21), ("Прочее", 22)))
         write(self.root, FORM_XML, self.source(FORM_XML).replace("<ChildItems>", "<ChildItems>" + group("Первая", 10)
               + group("Вторая", 12) + f'<Pages name="Страницы" id="20"><ChildItems>{pages}</ChildItems></Pages>', 1))
         state = """() => {
             const name = id => active.byId.get(id)?.name;
-            return [name(active.ref), [...active.collapsed].map(name), Object.entries(active.pages.pages).flat().map(name)];
+            return [name(active.ref), [...active.collapsed].map(name)];
         }"""
         with self.watched() as page:
             self.form(page)
             outline = page.locator("#outline")
-            page.locator("#preview .pagebar").get_by_text("Прочее", exact=True).click()
+            tab = page.frame_locator("#preview iframe").locator('[data-page-source-name="Прочее"]')
+            tab.click()
             outline.get_by_text("ПолеПервая", exact=True).click()
             page.evaluate("""() => $("outline").querySelector(
                 `[data-fold="${active.doc.nodes.find(n => n.name === "Вторая").id}"]`).click()""")
             before = page.evaluate(state)
-            self.assertEqual(before, ["ПолеПервая", ["Вторая"], ["Страницы", "Прочее"]])
+            self.assertEqual(before, ["ПолеПервая", ["Вторая"]])
+            expect(tab).to_have_attribute("aria-selected", "true")
             self.replace(FORM_XML, "<ChildItems>" + group("Первая", 10), "<ChildItems>" + group("Новая", 30) + group("Первая", 10))
             expect(outline).to_contain_text("ПолеНовая", timeout=8000)
             self.assertEqual(page.evaluate(state), before)
             expect(outline).not_to_contain_text("ПолеВторая")
+            expect(tab).to_have_attribute("aria-selected", "true")
 
     def test_preview_follows_the_object(self):
         """The title of a field comes from the attribute, the file of the form does not change."""
@@ -264,7 +270,7 @@ class OutsideChanges(Browser):
             self.form(page)
             self.replace(path, name, name + "<Synonym><v8:item><v8:lang>ru</v8:lang>"
                          "<v8:content>Особое примечание</v8:content></v8:item></Synonym>")
-            expect(page.locator("#preview")).to_contain_text("Особое примечание", timeout=8000)
+            expect(page.frame_locator("#preview iframe").locator("#form-preview")).to_contain_text("Особое примечание", timeout=8000)
 
     def test_change_during_the_first_reading(self):
         with self.watched() as page:
