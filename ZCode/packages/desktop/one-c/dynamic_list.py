@@ -156,7 +156,7 @@ def table_fields(obj):
             source_fields[item["dataName"]] = (item["label"], item["synonym"], item["dataType"])
         for child in obj.findall("ChildObjects/*"):
             if child.tag in ("Attribute", "Dimension", "Resource", "AddressingAttribute", "Column",
-                             "Field", "AccountingFlag", "ExtDimensionAccountingFlag"):
+                             "Field", "AccountingFlag"):
                 props = child.find("Properties")
                 if props is not None and (name := props.findtext("Name")):
                     source_fields[name] = (name, localized(props, "Synonym") or name, type_summary(props))

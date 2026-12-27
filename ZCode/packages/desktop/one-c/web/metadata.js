@@ -482,6 +482,8 @@ window.metadataTools = (() => {
       }
       if (property("Hierarchical")?.value !== "true") {
         purposes = purposes.filter(p => !p.startsWith("FOLDER"));
+      } else if (property("HierarchyType")?.value === "HierarchyOfItems") {
+        purposes = purposes.filter(p => p !== "FOLDER_CHOICE");
       }
       const form = k === "Form" && purposes.length > 0;
       const box = field("Purpose");

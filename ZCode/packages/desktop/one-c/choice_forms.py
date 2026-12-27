@@ -31,7 +31,7 @@ def fields(owner, source):
     standard = STANDARD.get(owner.tag, ("Code", "Description"))
     result = [available[k][0] for k in standard if k in available]
     for child in owner.findall("ChildObjects/*"):
-        if child.tag in ("Attribute", "AddressingAttribute", "Field", "AccountingFlag", "ExtDimensionAccountingFlag"):
+        if child.tag in ("Attribute", "AddressingAttribute", "Field", "AccountingFlag"):
             props = child.find("Properties")
             if props is not None and not any(t.text == "v8:ValueStorage" for t in props.findall("Type/Type")):
                 name = props.findtext("Name")
@@ -92,10 +92,11 @@ def mark_main(form, owner, reference, name, available):
     props = owner.find("Properties")
     if props is None:
         return
-    folder = props.findtext("DefaultFolderChoiceForm", "").casefold() == target
-    choice = props.findtext("DefaultChoiceForm", "").casefold() == target
-    if not (folder or choice) and props.findtext("DefaultListForm", "").casefold() == target:
+    # A form that also serves as the list must open the card on a double click.
+    if props.findtext("DefaultListForm", "").casefold() == target:
         return
+    choice = props.findtext("DefaultChoiceForm", "").casefold() == target
+    folder = not choice and props.findtext("DefaultFolderChoiceForm", "").casefold() == target
     for attr in form.findall("Attributes/Attribute"):
         key = attr.get("name")
         if (key not in available or attr.findtext("MainAttribute") != "true"

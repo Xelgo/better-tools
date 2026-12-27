@@ -735,6 +735,7 @@
   "Для создания пары укажите имя новой клиентской процедуры": "Enter a new client procedure name to create a pair",
   "Для схемы компоновки данных требуется UTF-8": "Data composition schema requires UTF-8",
   "Для типов конфигурации выберите базовую конфигурацию в настройках папки.": "To use configuration types, select a base configuration in the folder settings.",
+  "Для формы выбора группы включите у справочника иерархию групп и элементов": "For a group selection form, set the catalog hierarchy to groups and items",
   "Для чтения настроек нужен Git 2.26 или новее.": "Reading settings requires Git 2.26 or later.",
   "Для элемента": "For item",
   "Для элемента нет обработчиков": "Item has no handlers",

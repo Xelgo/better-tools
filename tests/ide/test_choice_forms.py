@@ -6,6 +6,7 @@ from test_mcp_modules import McpArea
 from check_forms import descriptor, write
 from form_elements import paths, place
 import choice_forms
+from dynamic_list import table_fields
 from managed_forms import build, wizard_fields
 from metadata import Dump, xml
 
@@ -57,6 +58,22 @@ class ChoiceForms(unittest.TestCase):
             self.assertEqual(table.findtext("CommandSet/ExcludedCommand"), "Create")
             self.assertEqual(form.findtext(".//ListSettings/filter/item/left"), "IsFolder")
             self.assertEqual(form.findtext(".//ListSettings/filter/item/right"), "true")
+
+    def test_group_choice_needs_groups(self):
+        obj = owner("Catalog", "<Hierarchical>true</Hierarchical><HierarchyType>HierarchyOfItems</HierarchyType>")
+        self.assertNotIn("FOLDER_CHOICE", wizard_fields(obj, None))
+        with self.assertRaises(ValueError):
+            choice(obj, ["Наименование"], "FOLDER_CHOICE")
+
+    def test_chart_of_accounts_flags(self):
+        flags = "".join(f"<{tag}><Properties><Name>{name}</Name></Properties></{tag}>" for tag, name in (
+            ("AccountingFlag", "Валютный"), ("ExtDimensionAccountingFlag", "Суммовой")))
+        obj = owner("ChartOfAccounts", "", flags)
+        columns = wizard_fields(obj, None)["CHOICE"]
+        self.assertIn("Валютный", columns)
+        # Flags of extra dimensions belong to the tabular section, not to the account.
+        self.assertNotIn("Суммовой", columns)
+        self.assertNotIn("Суммовой", table_fields(obj))
 
     def test_external_table(self):
         obj = owner("Table", "<TableDataType>ObjectData</TableDataType>",
@@ -112,12 +129,14 @@ class ChoiceAdapter(McpArea):
         self.assertIsNone(xml(empty).find("ChildItems"))
         legacy = build(dict(kind="Form", formType="LIST"), owner("Catalog", ""), "2.20")
         legacy = legacy.replace("Catalog.Проба".encode(), "Catalog.Товары".encode())
-        for raw, slot, expected in (
+        for raw, slots, expected in (
             (empty, "", "Items"), (legacy, "DefaultChoiceForm", "Items"),
             (legacy, "DefaultFolderChoiceForm", "Folders"), (legacy, "DefaultListForm", None),
+            (legacy, "DefaultListForm DefaultChoiceForm", None),
+            (legacy, "DefaultChoiceForm DefaultFolderChoiceForm", "Items"),
         ):
-            with self.subTest(slot=slot):
-                prop = f"<{slot}>Catalog.Товары.Form.Подбор</{slot}>" if slot else ""
+            with self.subTest(slots=slots):
+                prop = "".join(f"<{slot}>Catalog.Товары.Form.Подбор</{slot}>" for slot in slots.split())
                 write(self.root, "Catalogs/Товары.xml", descriptor("Catalog", "Товары", "<Form>Подбор</Form>", prop))
                 available = paths(dump, path, raw)
                 placed, _ = place(raw, dict(dataPath="Список"), available)

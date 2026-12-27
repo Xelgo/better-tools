@@ -138,6 +138,11 @@ def build(spec, owner, version, ancestors=(), *, dump=None):
             raise ValueError(tr("Назначение формы не соответствует типу данных таблицы"))
     if purpose in ("FOLDER", "FOLDER_CHOICE") and owner.findtext("Properties/Hierarchical") != "true":
         raise ValueError(tr("Форма группы требует иерархического справочника или плана характеристик"))
+    if purpose == "FOLDER_CHOICE":
+        from standard_attributes import available
+
+        if not available(owner, "IsFolder"):
+            raise ValueError(tr("Для формы выбора группы включите у справочника иерархию групп и элементов"))
     name = owner.findtext("Properties/Name")
     main = "<Attributes/>"
     settings = controls = ""
@@ -330,7 +335,7 @@ def wizard_fields(owner, dump):
         result["OBJECT"] = [*standard, "Дата", *children("Attribute"), *children("TabularSection")]
     if owner.tag == "Catalog":
         result.update(OBJECT=catalog_fields(owner), LIST=columns)
-    if "FOLDER_CHOICE" in purposes_for(owner.tag) and owner.findtext("Properties/Hierarchical") == "true":
+    if "FOLDER_CHOICE" in purposes_for(owner.tag) and available(owner, "IsFolder"):
         result["FOLDER_CHOICE"] = columns
     return result
 
