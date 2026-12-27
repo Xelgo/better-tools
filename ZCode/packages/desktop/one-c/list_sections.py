@@ -302,6 +302,16 @@ def replace(raw, ref, key, values):
     return raw
 
 
+def check_grouping(raw, ref, previous_key, sections):
+    # 行号键的分组在加载配置时通过，但瘦客户端刷新列表时找不到分组字段。
+    if previous_key == "RowNumber" and "groups" not in sections:
+        return
+    settings = locate(xml(raw), ref).find("Settings")
+    if (settings is not None and not settings.findtext("MainTable") and settings.findtext("KeyType") == "RowNumber"
+            and settings.find("ListSettings/item") is not None):
+        raise ValueError(tr("Для группировки выберите ключ по полю или уберите группировку списка"))
+
+
 def update(raw, ref, sections, dump):
     require(isinstance(sections, dict) and sections.keys() <= LAYOUT.keys())
     for key, values in sections.items():

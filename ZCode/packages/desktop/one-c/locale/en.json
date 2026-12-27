@@ -719,6 +719,7 @@
   "Для вставки выберите группу нужного вида или конфигурацию.": "To paste, select a group of the correct type or a configuration.",
   "Для вставки свойств {kind} отсутствует {anchor}": "Cannot insert {kind} properties: {anchor} is missing",
   "Для входа в 1С с паролем необходимы memfd и /proc/self/fd.": "Password sign-in to 1C requires memfd and /proc/self/fd.",
+  "Для группировки выберите ключ по полю или уберите группировку списка": "Select a field-based key or remove grouping from the list",
   "Для группы": "For folder",
   "Для группы и элемента": "For group and item",
   "Для запуска через автономный сервер оставьте адрес отладки пустым": "Leave debug address blank to start via standalone server",

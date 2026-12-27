@@ -947,7 +947,9 @@ def project(dump, rel, raw, structure, draft, support, mode, renames=None, pictu
                     raise ValueError(tr("Состав полей изменился. Проверьте список заново."))
                 raw = drop_lost_fields(raw, None, name, available, lost_always=lost)
             else:
-                raw = dynamic_list.update(raw, xml(raw), node, spec.get("settings"), dump)
+                root = xml(raw)
+                previous_key = list_sections.locate(root, node["id"]).findtext("Settings/KeyType")
+                raw = dynamic_list.update(raw, root, node, spec.get("settings"), dump)
                 if "sections" in spec:
                     raw = list_sections.update(raw, node["id"], spec["sections"], dump)
                     if "always" in spec["sections"]:
@@ -955,6 +957,8 @@ def project(dump, rel, raw, structure, draft, support, mode, renames=None, pictu
                         for path in spec["sections"]["always"]:
                             if current.get(path, {}).get("table") != name:
                                 raise ValueError(tr("Колонка не принадлежит этой таблице"))
+                if "groups" in spec.get("sections", {}) or "keyType" in spec.get("settings", {}):
+                    list_sections.check_grouping(raw, node["id"], previous_key, spec.get("sections", {}))
             available = paths(dump, rel, raw, draft)
         elif "removeAttribute" in step or "renameAttribute" in step:
             remove = "removeAttribute" in step

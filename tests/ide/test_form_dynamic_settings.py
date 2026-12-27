@@ -153,6 +153,10 @@ class ListEditor(McpArea):
                           revision=state["revision"], settings=dict(autoFill=False))
         self.assertIn("error", failed)
         self.assertEqual(raw, self.file.read_bytes())
+        failed = self.ask(TOOL, self.root.name, formPath=self.form, name=self.list_name,
+                          revision=state["revision"], settings=dict(keyType="RowNumber"))
+        self.assertIn("error", failed)
+        self.assertEqual(raw, self.file.read_bytes())
         for patch in (dict(parameters=[dict(params, value="строка")]), dict(filter=[dict(rule, items=[])]),
                       dict(dataParameters=[dict(params, type="xs:dateTime", value="2026-02-29T00:00:00")]),
                       dict(always=["Чужая.Ключ"]), dict(fields=[*sections["fields"], *sections["fields"]])):
@@ -170,6 +174,9 @@ class ListEditor(McpArea):
                              settings=settings, sections=dict(fields=fields))
         info = self.request(TOOL, name=self.list_name)
         self.assertEqual(info["sections"]["fields"], fields)
+        failed = self.ask(TOOL, self.root.name, formPath=self.form, name=self.list_name,
+                          revision=state["revision"], sections=dict(groups=[dict(field="Код")]))
+        self.assertIn("error", failed)
         self.assertNotIn(self.list_name + ".Код", self.request(SNAPSHOT)["dataPaths"])
         state = self.request(TOOL, name=self.list_name, revision=state["revision"], settings=dict(autoFill=True))
         self.assertIn(self.list_name + ".Код", self.request(SNAPSHOT)["dataPaths"])
