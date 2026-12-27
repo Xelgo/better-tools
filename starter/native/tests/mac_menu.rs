@@ -4,6 +4,10 @@
 #[path = "../src/words.rs"]
 mod words;
 #[cfg(target_os = "macos")]
+#[path = "../src/ui.rs"]
+#[allow(dead_code)]
+mod ui;
+#[cfg(target_os = "macos")]
 #[path = "../src/menu.rs"]
 mod menu;
 
@@ -16,8 +20,17 @@ fn main() {
     use objc2_app_kit::{NSApplication, NSEventModifierFlags as Keys};
     use std::sync::atomic::Ordering::Relaxed;
 
+    use std::time::{Duration, Instant};
+    use tao::{
+        event::Event,
+        event_loop::{ControlFlow, EventLoopBuilder},
+        platform::run_return::EventLoopExtRunReturn,
+        window::WindowBuilder,
+    };
+
+    let mut events = EventLoopBuilder::<ui::Ui>::with_user_event().build();
     let app = NSApplication::sharedApplication(MainThreadMarker::new().unwrap());
-    let menu = menu::install();
+    let menu = menu::install(events.create_proxy());
     for english in [false, true, false] {
         words::ENGLISH.store(english, Relaxed);
         menu.translate();
@@ -38,7 +51,7 @@ fn main() {
             (&application, "Скрыть Better Tools Starter", "Hide Better Tools Starter", "h", cmd, sel!(hide:)),
             (&application, "Скрыть остальные", "Hide Others", "h", cmd | Keys::Option, sel!(hideOtherApplications:)),
             (&application, "Показать все", "Show All", "", cmd, sel!(unhideAllApplications:)),
-            (&application, "Завершить Better Tools Starter", "Quit Better Tools Starter", "q", cmd, sel!(performClose:)),
+            (&application, "Завершить Better Tools Starter", "Quit Better Tools Starter", "q", cmd, sel!(quitStarter:)),
             (&edit, "Отменить", "Undo", "z", cmd, sel!(undo:)),
             (&edit, "Повторить", "Redo", "z", cmd | Keys::Shift, sel!(redo:)),
             (&edit, "Вырезать", "Cut", "x", cmd, sel!(cut:)),
@@ -60,4 +73,72 @@ fn main() {
             }
         }
     }
+
+    // Exercise AppKit validation and dispatch with a real tao window and its event loop.
+    let win = WindowBuilder::new().with_title("Starter").build(&events).unwrap();
+    let application = app.mainMenu().unwrap().itemAtIndex(0).unwrap().submenu().unwrap();
+    let quit = || {
+        application.update();
+        let index = (0..application.numberOfItems())
+            .find(|&i| application.itemAtIndex(i).unwrap().keyEquivalent().to_string() == "q")
+            .unwrap();
+        let item = application.itemAtIndex(index).unwrap();
+        assert!(item.isEnabled() && item.target().is_some());
+        application.performActionForItemAtIndex(index);
+    };
+
+    #[derive(Debug, PartialEq)]
+    enum Step { Start, Minimized, IdleQuit, BusyQuit, Restored, About, AboutQuit, Done }
+    let mut step = Step::Start;
+    let deadline = Instant::now() + Duration::from_secs(20);
+    events.run_return(|event, _, flow| {
+        *flow = ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(25));
+        match event {
+            Event::MainEventsCleared => {
+                assert!(Instant::now() < deadline, "Timed out at {step:?}");
+                match step {
+                    Step::Start if win.is_focused() => {
+                        win.set_minimized(true);
+                        step = Step::Minimized;
+                    }
+                    Step::Minimized if win.is_minimized() && app.keyWindow().is_none() => {
+                        quit();
+                        step = Step::IdleQuit;
+                    }
+                    Step::Restored if !win.is_minimized() && win.is_focused() => {
+                        app.orderFrontStandardAboutPanel(None);
+                        step = Step::About;
+                    }
+                    Step::About if !win.is_focused() && app.keyWindow().is_some() => {
+                        quit();
+                        step = Step::AboutQuit;
+                    }
+                    _ => {}
+                }
+            }
+            Event::UserEvent(ui::Ui::Quit) => match step {
+                Step::IdleQuit => {
+                    // Observe the idle decision without exiting yet. Try again while busy.
+                    assert_eq!(ui::request_close(&win, false), ControlFlow::Exit);
+                    assert!(win.is_minimized());
+                    quit();
+                    step = Step::BusyQuit;
+                }
+                Step::BusyQuit => {
+                    assert!(win.is_minimized());
+                    assert_eq!(ui::request_close(&win, true), ControlFlow::Wait);
+                    step = Step::Restored;
+                }
+                Step::AboutQuit => {
+                    assert!(!win.is_focused() && app.keyWindow().unwrap().isVisible());
+                    *flow = ui::request_close(&win, false);
+                    assert_eq!(*flow, ControlFlow::Exit);
+                    step = Step::Done;
+                }
+                _ => panic!("Unexpected Quit at {step:?}"),
+            },
+            _ => {}
+        }
+    });
+    assert_eq!(step, Step::Done);
 }

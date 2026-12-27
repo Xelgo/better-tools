@@ -1,12 +1,34 @@
 //! AppKit routes untargeted edit commands to the first responder in the web view.
-use objc2::{rc::Retained, runtime::Sel, sel, MainThreadMarker};
+use crate::ui::Ui;
+use objc2::{
+    define_class, msg_send, rc::Retained, runtime::{AnyObject, Sel}, sel, DefinedClass,
+    MainThreadMarker, MainThreadOnly,
+};
 use objc2_app_kit::{NSApplication, NSEventModifierFlags as Keys, NSMenu, NSMenuItem};
-use objc2_foundation::NSString;
+use objc2_foundation::{NSObject, NSString};
+use tao::event_loop::EventLoopProxy;
 
 const NAME: &str = "Better Tools Starter";
 type Label = fn() -> String;
 
+define_class!(
+    // SAFETY: NSObject has no subclassing requirements. AppKit sends actions on the main thread.
+    #[unsafe(super = NSObject)]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = EventLoopProxy<Ui>]
+    struct StarterQuitTarget;
+
+    impl StarterQuitTarget {
+        #[unsafe(method(quitStarter:))]
+        fn quit(&self, _sender: &AnyObject) {
+            let _ = self.ivars().send_event(Ui::Quit);
+        }
+    }
+);
+
 pub struct Menu {
+    // NSMenuItem holds a weak reference to its target.
+    quit_target: Retained<StarterQuitTarget>,
     labels: Vec<(Retained<NSMenuItem>, Label)>,
 }
 
@@ -33,7 +55,7 @@ impl Menu {
     }
 
     fn command(&mut self, menu: &NSMenu, label: Label, action: Sel, key: &str) -> Retained<NSMenuItem> {
-        // All selectors below are standard AppKit actions taking a single sender.
+        // All selectors below take a single sender and return void.
         let item = unsafe {
             menu.addItemWithTitle_action_keyEquivalent(
                 &NSString::from_str(&label()),
@@ -46,11 +68,14 @@ impl Menu {
     }
 }
 
-pub fn install() -> Menu {
+pub fn install(proxy: EventLoopProxy<Ui>) -> Menu {
     let mtm = MainThreadMarker::new().expect("AppKit requires the main thread");
     let app = NSApplication::sharedApplication(mtm);
     let bar = NSMenu::new(mtm);
-    let mut menu = Menu { labels: Vec::new() };
+    let target = StarterQuitTarget::alloc(mtm).set_ivars(proxy);
+    // SAFETY: Initialize the NSObject superclass after setting the Rust ivars.
+    let quit_target = unsafe { msg_send![super(target), init] };
+    let mut menu = Menu { quit_target, labels: Vec::new() };
     let application = menu.submenu(mtm, &bar, || NAME.into());
     menu.command(&application, || tr!("О программе {name}", { name: NAME }), sel!(orderFrontStandardAboutPanel:), "");
     application.addItem(&NSMenuItem::separatorItem(mtm));
@@ -61,9 +86,10 @@ pub fn install() -> Menu {
         .setKeyEquivalentModifierMask(Keys::Command | Keys::Option);
     menu.command(&application, || tr!("Показать все").into(), sel!(unhideAllApplications:), "");
     application.addItem(&NSMenuItem::separatorItem(mtm));
-    // Both shortcuts go through tao's CloseRequested and its busy check.
-    // Calling terminate: directly would interrupt an update.
-    menu.command(&application, || tr!("Завершить {name}", { name: NAME }), sel!(performClose:), "q");
+    // Quit must work even without a key window or when About is in front.
+    let quit = menu.command(&application, || tr!("Завершить {name}", { name: NAME }), sel!(quitStarter:), "q");
+    // SAFETY: The retained target implements quitStarter: with the AppKit action signature.
+    unsafe { quit.setTarget(Some(&menu.quit_target)) };
 
     let edit = menu.submenu(mtm, &bar, || tr!("Правка").into());
     menu.command(&edit, || tr!("Отменить", {}, "undo").into(), sel!(undo:), "z");
