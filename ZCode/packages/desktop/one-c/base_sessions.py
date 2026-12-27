@@ -141,10 +141,38 @@ def autonomous_session_command(agent, action, *options, activity):
     return output
 
 
-def autonomous_http_sessions(agent, activity):
+def autonomous_sessions(agent, activity):
     output = autonomous_session_command(agent, "list", activity=activity)
-    return {str(UUID(item["session"])): session_label(item) for item in records(output)
-            if item.get("session") and item.get("app-id", "").casefold() in {"1cv8c", "webclient"}}
+    entries = list(records(output))
+    clients = {str(UUID(item["session"])): session_label(item) for item in entries
+               if item.get("session") and item.get("app-id", "").casefold() in {"1cv8c", "webclient"}}
+    # Сам агент виден как Designer. Отсутствие HTTP-клиентов ещё не означает, что других сеансов нет.
+    alone = not output.strip() or (len(entries) == 1 and entries[0].get("app-id", "").casefold() == "designer")
+    return clients, alone
+
+
+def autonomous_http_sessions(agent, activity):
+    return autonomous_sessions(agent, activity)[0]
+
+
+def autonomous_apply_sessions(agent, activity, pending):
+    if pending is None or not pending.is_file():
+        return autonomous_http_sessions(agent, activity), False
+    try:
+        clients = autonomous_http_sessions(agent, activity)
+    except ibcmd_auth.LoginError:
+        # Сразу после отмены ibsrv иногда отказывает во входе и команде session list.
+        activity.close_step("error")
+    else:
+        if clients:
+            return clients, False
+
+    delay = 8
+    activity.step(tr("1С отменила применение. Повторная попытка через {delay} с", {"delay": delay}))
+    activity.control.stopped.wait(delay)
+    activity.control.check()
+    clients, alone = autonomous_sessions(agent, activity)
+    return clients, alone and pending.is_file()
 
 
 def designer_busy(message):

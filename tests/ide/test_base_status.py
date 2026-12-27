@@ -103,6 +103,13 @@ class BaseStatusTest(unittest.TestCase):
         self.wait(ws, key, "none")
         return ws, key
 
+    def test_empty_mark_does_not_count_the_whole_project(self):
+        ws, key = self.pair()
+        self.synchronize(ws, key).pending_file("").write_bytes(b"")
+        ws.bases_changed()
+        row = self.wait(ws, key, "pending", counts=dict(added=0, changed=0, deleted=0, restructure=0))
+        self.assertTrue(row["groups"][0]["pendingApply"])
+
     def test_every_way_of_updating(self):
         for area in (None, self.outside):
             with self.subTest(outside=bool(area)):
@@ -393,9 +400,30 @@ class BaseStatusTest(unittest.TestCase):
                 page.set_default_timeout(20000)
                 page.goto(f"http://127.0.0.1:{server.server_port}")
                 self.panel(page, release)
+                self.pending_apply(page, ws, keys["Batch"])
                 self.assertEqual(errors, [])
             finally:
                 browser.close()
+
+    def pending_apply(self, page, ws, key):
+        update = self.synchronize(ws, key)
+        update.baselines[""] = update.saved("")
+        update.inputs[""] = update.baselines[""]["files"]
+        update.loaded("")
+        ws.bases_changed()
+        text = "Загружено, но не применено к базе"
+        button = self.icon(page, "Batch", text)
+        expect(button).to_be_visible()
+        button.click()
+        dialog = page.locator("#wsDialog")
+        expect(dialog.locator(".wsSummary")).to_have_text(text)
+        expect(dialog.locator(".wsSummary")).to_be_visible()
+        expect(dialog.locator(".wsProject > summary")).not_to_contain_text(text)
+        expect(dialog.locator(".wsClean")).to_have_count(0)
+        self.screenshot(page, "loaded")
+        write(self.root, MODULE, "// 3")
+        expect(dialog.locator(".wsSummary")).to_have_text(text + ". Ожидают изменения: 1")
+        expect(dialog.locator(".wsChanges summary")).to_be_visible()
 
     def icon(self, page, name, text):
         return page.get_by_role("button", name=f'Файловая база "{name}" · {text}', exact=True)

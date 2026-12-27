@@ -73,15 +73,17 @@ class Snapshot:
         self.name, = update.projects
         self.uuid = source_uuid(root)
         self.stamp = self.files = None
+        self.pending_apply = False
         self.outlines = {}
 
     def current_stamp(self):
-        return file_stamp(self.update.snapshot_file(self.name))
+        return file_stamp(self.update.pending_file(self.name)) or file_stamp(self.update.snapshot_file(self.name))
 
     def load(self, stamp, current):
         self.files, self.outlines = None, {}
         data = self.update.saved(self.name) if stamp else {}
-        if confirmed(data):
+        self.pending_apply = bool(data.get("pendingApply"))
+        if confirmed(data) or self.pending_apply:
             # Совпавшие строки берём из индекса исходников: копии для каждой базы не нужны.
             saved = data["files"]
             files = {path: digest if saved[path] == digest else saved[path]
@@ -374,7 +376,7 @@ class BaseStatus:
         states = {g["state"] for g in groups}
         if any(g.get("reasonsTotal") for g in groups):
             return "restructure"
-        if "changed" in states:
+        if "changed" in states or any(g.get("pendingApply") for g in groups):
             return "pending"
         return "none" if states == {"none"} else "unknown"
 
@@ -384,9 +386,11 @@ class BaseStatus:
             return dict(group, problem="failed")
         try:
             saved = self.snapshot(app, project, guard, hashes, state)
+            if saved.pending_apply:
+                group["pendingApply"] = True
             if saved.files is None:
                 return dict(group, problem="invalid" if saved.stamp else "missing")
-            objects = changed_objects(saved.files, hashes)
+            objects = {} if saved.pending_apply and not saved.files else changed_objects(saved.files, hashes)
             extension = project["kind"] == "extension"
             forecast = Forecast(self.structure, saved, hashes, Path(project["path"]), extension,
                                 lambda: self.stopped or app["id"] in self.dirty)
@@ -397,7 +401,8 @@ class BaseStatus:
         except Exception as error:
             # Любая ошибка чтения оставляет состояние неизвестным. Поток нужен остальным базам.
             return dict(group, problem="failed", details=error_text(error))
-        return dict(group, state="changed" if objects else "none", files=sum(map(len, objects.values())),
+        state = "loaded" if saved.pending_apply else "none"
+        return dict(group, state="changed" if objects else state, files=sum(map(len, objects.values())),
                     counts=dict(count_changes(objects, saved.files, hashes), restructure=len(forecast.objects)),
                     baselineAt=saved.stamp[1] / 1e9, **result)
 
@@ -412,6 +417,7 @@ class BaseStatus:
             previous, saved = saved, Snapshot(source, update, Path(project["path"]))
             if previous and previous.uuid == saved.uuid:
                 saved.stamp, saved.files = previous.stamp, previous.files
+                saved.pending_apply = previous.pending_apply
             self.snapshots[key] = saved
         stamp = saved.current_stamp()
         if stamp != saved.stamp:
