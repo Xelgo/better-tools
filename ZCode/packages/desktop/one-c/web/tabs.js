@@ -30,17 +30,15 @@ window.createTabBar = function createTabBar(closeOwners) {
   const current = () => ownerTab(active);
   function tabNode(t, project) {
     const path = t.n.path;
-    const node = project?.byPath.get(path);
-    if (!node) {
-      // A restored module can have a loaded owner before its branch is requested.
-      const ext = path.lastIndexOf("/Ext/");
-      const owner = ext < 0 ? null : project?.byPath.get(path.slice(0, ext) + ".xml");
-      if (owner && (t.mode === "bsl" || owner.kind === t.n.kind)) return owner;
-      return t.n;
-    }
-    if (node.kind === "bsl") return node.parent.kind === "group" ? project.cfg : node.parent;
-    if (node.inline || ["Template", "CommonTemplate"].includes(node.parent.kind)) return node.parent;
-    return node;
+    const node = project?.byPath?.get(path);
+    // On restore the owner can already be available while its files are still deferred.
+    const ext = path.lastIndexOf("/Ext/");
+    const parent = node?.parent || (ext < 0 ? null : project?.byPath?.get(path.slice(0, ext) + ".xml"));
+    if (!parent) return node || t.n;
+    if (t.mode === "bsl") return parent.kind === "group" ? project.cfg : parent;
+    if (node?.inline || ["Template", "CommonTemplate"].includes(parent.kind)) return parent;
+    // A data editor has its own glyph but inherits its owner's support and origin.
+    return node || { ...parent, kind: t.n.kind };
   }
   function signs(el, project = projects.forPath(el.doc.n.path)) {
     const t = el.doc;

@@ -28,7 +28,9 @@ fn main() {
         assert_eq!(edit.title().to_string(), if english { "Edit" } else { "Правка" });
         assert_eq!(window.title().to_string(), if english { "Window" } else { "Окно" });
         assert_eq!(app.windowsMenu().unwrap(), window);
-        assert_eq!(application.itemAtIndex(2).unwrap().submenu(), app.servicesMenu());
+        let services = application.itemAtIndex(2).unwrap();
+        assert_eq!(services.title().to_string(), if english { "Services" } else { "Службы" });
+        assert_eq!(services.submenu().unwrap(), app.servicesMenu().unwrap());
         let cmd = Keys::Command;
         for (group, ru, en, key, modifiers, action) in [
             (&application, "О программе Better Tools Starter", "About Better Tools Starter", "", cmd, sel!(orderFrontStandardAboutPanel:)),

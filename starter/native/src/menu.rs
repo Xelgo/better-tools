@@ -34,7 +34,6 @@ pub fn install() {
     command(&application, &tr!("О программе {name}", { name: name }), sel!(orderFrontStandardAboutPanel:), "");
     application.addItem(&NSMenuItem::separatorItem(mtm));
     let services = submenu(mtm, &application, tr!("Службы"));
-    app.setServicesMenu(Some(&services));
     application.addItem(&NSMenuItem::separatorItem(mtm));
     command(&application, &tr!("Скрыть {name}", { name: name }), sel!(hide:), "h");
     command(&application, tr!("Скрыть остальные"), sel!(hideOtherApplications:), "h")
@@ -61,6 +60,10 @@ pub fn install() {
     command(&window, tr!("Закрыть окно"), sel!(performClose:), "w");
     window.addItem(&NSMenuItem::separatorItem(mtm));
     command(&window, tr!("Все окна на передний план"), sel!(arrangeInFront:), "");
-    app.setWindowsMenu(Some(&window));
+    // Detach the old dynamic menus before replacing the bar on a language change.
+    app.setServicesMenu(None);
+    app.setWindowsMenu(None);
     app.setMainMenu(Some(&bar));
+    app.setServicesMenu(Some(&services));
+    app.setWindowsMenu(Some(&window));
 }

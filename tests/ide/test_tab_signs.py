@@ -2,6 +2,7 @@
 
 from test_module_panel import Browser, CATALOG, COMMON, DOCUMENT, FORM, MANAGER, descriptor, expect, open_module, wait_for_ide, write
 from test_questions import supported
+from test_outside_changes import DOCUMENTS, documents
 from test_session_tabs import FORM_PATH, reads
 
 
@@ -145,6 +146,8 @@ class TabSigns(Browser):
             write(self.root, path, "<Template/>")
             entries.append((path, mode))
         write(self.root, base + ".xml", descriptor("Catalog", CATALOG, children))
+        documents(self.root)
+        entries.extend((path, mode) for mode, path, *_ in DOCUMENTS)
         with self.session() as page:
             page.evaluate("""async entries => {
                 for (const [path, mode] of entries) await show(await resolveFileNode(path), mode, true);
