@@ -506,7 +506,7 @@ function paintModuleStructure(t, arranged, query) {
 }
 
 function paintPalette(t) {
-  if (active === t && t.mode !== "bsl" && !t.dirty)
+  if (active === t && t.mode !== "bsl" && !t.dirty && !t.borrowWarning)
     status(supportEditor.label(t.byId?.get(t.ref)?.support ?? t.support));
   const area = $("palette"), help = $("propHelp"), subject = $("subject");
   const compare = formPropertyGroups.comparison(t);
