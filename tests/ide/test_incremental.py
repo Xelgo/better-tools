@@ -1007,6 +1007,14 @@ class Incremental(unittest.TestCase):
             self.assertIn(command, update.review_files[""])
             self.assertIn(command + ".bak", update.review_files[""])
 
+    def test_unfamiliar_picture_link_does_not_stop_the_comparison(self):
+        layout = b'<Form><Command><Picture><Abs>Picture.future</Abs></Picture></Command></Form>'
+        _, review = self.partial_review(
+            "ibcmd", None, {"Catalog.Тест.Form.Выбор.Form": "form.0"},
+            {**FORM_FILES, FORM_PICTURE: b"kept"}, {FORM_LAYOUT: layout})
+        with closing(review):
+            self.assertEqual({row["file"] for row in review.rows}, {FORM_LAYOUT})
+
     def test_interrupted_picture_transfer_is_recoverable(self):
         self.configure_source()
         self.enterContext(patch.dict(os.environ, ZCODE_DATA_BASE_DIR=str(self.folder / "profile")))

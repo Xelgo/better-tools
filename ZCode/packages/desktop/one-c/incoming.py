@@ -152,8 +152,12 @@ def missing_files(output, paths, baseline, stop=None):
             if layout not in layouts or rel in paths or not accepted(rel):
                 continue
             if layout not in required:
-                required[layout] = picture_paths(safe_file(output, layout).read_bytes(), layout)
-            if rel not in required[layout] and not safe_file(output, rel).is_file():
+                try:
+                    required[layout] = picture_paths(safe_file(output, layout).read_bytes(), layout)
+                except ValueError:
+                    # An unfamiliar link proves nothing about the other pictures. Keep them all.
+                    required[layout] = None
+            if required[layout] is not None and rel not in required[layout] and not safe_file(output, rel).is_file():
                 missing.add(rel)
         elif folders and companion(rel) and accepted(rel) and not checked(output / rel).is_file():
             missing.add(rel)

@@ -634,7 +634,10 @@ class VersionIndex:
             layout = form + "/Ext/Form.xml"
             if layout not in current or (form not in self.forms and layout not in added):
                 continue
-            safe_file(root, path)
+            try:
+                safe_file(root, path)
+            except ValueError:
+                continue  # A full load has its own check of such a file.
             if layout not in added:
                 changed.add(layout)
             if path in current:
