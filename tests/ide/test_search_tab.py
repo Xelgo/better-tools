@@ -460,15 +460,25 @@ class ModuleSearch(Browser):
             page.click("#searchStart")
             hit = page.locator("#wsHits button")
             expect(hit).to_have_count(1)
-            page.keyboard.press("Shift+F7")
+            with page.expect_response("**/api/source-changes?*"):
+                page.keyboard.press("Shift+F7")
             page.wait_for_function("p => active?.ready && active.path === p && editor.hasTextFocus()", arg=MANAGER)
             expect(page.locator("#searchStale")).to_be_hidden()
-            write(self.root, MANAGER, "// Правка на диске\n")
+            # Start the second search after the notification, before the open editor reloads the file.
+            held = []
+            page.route("**/api/document?*", held.append, times=1)
+            with page.expect_request("**/api/document?*"):
+                write(self.root, MANAGER, "// Правка на диске\n")
             expect(page.locator("#searchStale")).to_be_visible(timeout=20000)
             expect(hit).to_have_count(1)
             page.click("#searchStart")
             expect(page.locator("#searchProgress")).to_contain_text("Совпадений — 0")
             expect(page.locator("#searchStale")).to_be_hidden()
+            held.pop().continue_()
+            page.wait_for_function("active.savedText.includes('Правка на диске')")
+            expect(page.locator("#searchStale")).to_be_hidden()
+            write(self.root, MANAGER, "// ЭтоЦифра\n")
+            expect(page.locator("#searchStale")).to_be_visible(timeout=20000)
 
 
 if __name__ == "__main__":
