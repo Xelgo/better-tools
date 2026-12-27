@@ -14,12 +14,25 @@ from extension_borrow import borrow
 from form_controls import FIELDS
 from form_elements import command_options
 from metadata import xml
-from properties import literal_choices
+from properties import inspect_xml, literal_choices
 import storage
 
 
 def exercise(folder, exe):
     choices = [dict(type="xs:string", value="A & B", title="Выбор")]
+    settings = {
+        ("InputField", "TypeLink"): "LocalEntry",
+        ("InputField", "ChoiceButtonPicture"): "StdPicture.Print",
+        ("LabelField", "Border"): "Double",
+        ("PictureField", "ValuesPicture"): "StdPicture.Print",
+        ("PictureField", "Border"): "WithoutBorder",
+    }
+
+    def string_properties(raw):
+        return {(node["kind"], prop["key"]): prop for node in inspect_xml(raw)["nodes"]
+                if any(p["key"] == "DataPath" and p["value"] == "Datastring" for p in node["props"])
+                for prop in node["props"] if (node["kind"], prop["key"]) in settings}
+
     def run(*args):
         env = dict(os.environ, TEMP=str(folder), TMP=str(folder), TMPDIR=str(folder))
         result = subprocess.run([exe, *args, f"--db-path={folder / 'db'}", f"--data={folder / 'data'}"],
@@ -51,6 +64,8 @@ def exercise(folder, exe):
 
         assert exclusions(root) == exclusions(out), (exclusions(root), exclusions(out))
         if out.name == "main":
+            actual_settings = {k: p["value"] for k, p in string_properties((out / rel).read_bytes()).items()}
+            assert actual_settings == settings, actual_settings
             assert len(exclusions(out)) >= 5
             assert columns(out) == [
                 ("CheckBoxField", "DataValueListType.Check"), ("InputField", "DataValueListType.Value"),
@@ -101,6 +116,9 @@ def exercise(folder, exe):
         ]
 
     write(dump, steps + conversions("Local"))
+    raw = dump.path(rel).read_bytes()
+    props = string_properties(raw)
+    save(dump, dict(path=rel, revision=revision(raw), changes={props[k]["id"]: v for k, v in settings.items()}))
     run("config", "import", root)
     run("config", "apply", "--force")
     run("config", "export", src)

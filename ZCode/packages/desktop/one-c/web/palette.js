@@ -63,6 +63,14 @@ $("sortProps").onclick = () => {
   active.alphabetical = !active.alphabetical;
   paintPalette(active);
 };
+document.addEventListener("keydown", e => {
+  if (e.defaultPrevented || e.isComposing || !e.ctrlKey || !e.altKey || e.shiftKey || e.metaKey ||
+      e.code !== "KeyI" || active?.mode !== "form" || !$("palette").classList.contains("stringField") ||
+      !$("filterProps").getClientRects().length || document.querySelector("dialog[open]")) return;
+  e.preventDefault();
+  $("filterProps").focus();
+  $("filterProps").select();
+});
 $("filterProps").oninput = () => {
   active.propQuery = $("filterProps").value;
   paintPalette(active);
@@ -444,9 +452,13 @@ function paintPalette(t) {
   const q = normalized(t.propQuery);
   const match = (s) => normalized(s).includes(q);
   const code = t.mode === "bsl";
+  const layout = !t.multi && !t.formMember && t.mode === "form" &&
+    stringFieldLayout(t.byId.get(t.ref), t.doc.formPaths, t.changes);
+  area.classList.toggle("stringField", !!layout);
   area.classList.toggle("numeratorCard", t.mode === "object" && t.n.kind === "DocumentNumerator");
   $("panelTitle").textContent = code ? tr("Структура модуля") : tr("Свойства");
-  $("filterProps").placeholder = code ? tr("Найти область, метод, переменную") : tr("Найти свойство");
+  $("filterProps").placeholder = code ? tr("Найти область, метод, переменную") :
+    layout ? tr("Поиск") + " (Ctrl+Alt+I)" : tr("Найти свойство");
   $("sortProps").title = code ? tr("Сортировать внутри групп по алфавиту") : tr("По алфавиту или по группам");
   $("sortProps").classList.toggle("pressed", !!t.alphabetical);
   function arranged(list) {
@@ -481,7 +493,7 @@ function paintPalette(t) {
       ? tr("Основная конфигурация · Заимствовать — Alt+Shift+F2")
       : tr("Основная конфигурация · Только чтение");
   const groups = new Map();
-  const props = t.multi ? formSelection.props(t,subject,help) : t.mode==="form" ? formPropertyGroups.properties(t,node) : node.props.slice();
+  const props = t.multi ? formSelection.props(t,subject,help) : t.mode==="form" ? formPropertyGroups.properties(t,node,layout) : node.props.slice();
   const hiddenBackColor = t.mode === "form" && [...(t.multi || [node.id])].some(id => {
     const control = t.byId.get(id);
     return control?.kind === "RadioButtonField" && formProp(t, control, "RadioButtonType") !== "Tumbler";
@@ -497,7 +509,8 @@ function paintPalette(t) {
     if (hiddenBackColor && p.key === "BackColor") continue;
     if (compare?.only && !compare.changed(p)) continue;
     const value = valueOfProp(t, p);
-    if (!match(p.label + " " + p.key + " " + value + " " + (p.choices?.[value] || p.display || ""))) continue;
+    const caption = layout && formPropertyGroups.designerLabel(p);
+    if (!match(p.label + " " + (caption || "") + " " + p.key + " " + value + " " + (p.choices?.[value] || p.display || ""))) continue;
     const group = t.alphabetical ? tr.mark("Все свойства") : p.group;
     if (!groups.has(group)) {
       const g = document.createElement("details");
@@ -509,8 +522,19 @@ function paintPalette(t) {
       groups.set(group, g);
     }
     const row = ["formEvent","formDetail"].includes(p.kind) ? formPropertyGroups.row(t,node,p) : propertyRow(t, node, p, false);
+    if (layout) formPropertyGroups.designerRow(t, node, row, p, caption);
     compare?.decorate(row, p);
     groups.get(group).append(row);
+  }
+  if (layout && !t.alphabetical) {
+    const width = area.querySelector('[data-key="Width"]');
+    const height = width?.nextElementSibling;
+    if (height?.dataset.key === "Height") {
+      const pair = document.createElement("div");
+      pair.className = "dimensionPair";
+      width.before(pair);
+      pair.append(width, height);
+    }
   }
   if (!area.children.length) area.innerHTML = compare?.only && !q ? `<p>${esc(tr("Нет изменённых свойств"))}</p>` : `<p>${esc(tr("Свойства не найдены"))}</p>`;
   area.scrollTop = scroll;
@@ -660,7 +684,7 @@ function propertyRow(t, node, p, central) {
     }
     if (p.ids) formSelection.initField(t,p,field,row);
     function refreshDependentProperties() {
-      if (p.key !== "RadioButtonType") return;
+      if (!["RadioButtonType", "AutoMaxWidth", "AutoMaxHeight", "EnableDrag"].includes(p.key)) return;
       paintPalette(t);
       $(field.id)?.focus({ preventScroll: true });
     }

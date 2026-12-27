@@ -427,7 +427,11 @@ window.renderForm = function renderForm(root, n, state = {}, fields = [], look =
       control.append(" ▾");
       line.append(bind(control, searchControl));
     }
-    if (!line.children.length && !extra.length && !help) return null;
+    if (!line.children.length && !extra.length && !help) {
+      if (modern || host !== root || !auto || owner?.kind !== "ExternalDataProcessor") return null;
+      line.append(dropdown({ ref: host.ref && host.ref + "-more" }, [], true));
+      return line;
+    }
     if (extra.length || auto || source || help) line.append(dropdown({ ref: host.ref && host.ref + "-more" }, extra, true));
     if (help) line.append(help);
     else if (!modern && isForm && auto && !existing.has("Help")) {
@@ -546,7 +550,7 @@ window.renderForm = function renderForm(root, n, state = {}, fields = [], look =
 
   const measure = document.createElement("canvas").getContext("2d");
   measure.font = metrics.font;
-  const { table, inputField, checkBox, radioButtons, calendar, renderFormattedTitle } = window.formPreviewFields({
+  const { table, inputField, areaField, titleText, paintFont, checkBox, radioButtons, calendar, renderFormattedTitle } = window.formPreviewFields({
     root, main, attributes, documentForm, catalogForm, controls, sizes: metrics,
     make, bind, title, visible, paintColors, paintTitle, picture, toolbar, searchBox,
     measure,
@@ -686,6 +690,7 @@ window.renderForm = function renderForm(root, n, state = {}, fields = [], look =
       if (modern && x.BackColor) el.classList.add("filledCaption");
       if (modern && x.HorizontalAlign === "Center") el.style.justifyContent = "center";
       if (kind === "LabelField") {
+        if (x.Border) el.dataset.border = x.Border;
         const digits = Number(attributes.get(x.data)?.digits);
         if (digits && !Number(x.Width)) {
           el.style.setProperty("--value-width", digits * metrics.unit + (modern ? 11 : 2) + "px");
@@ -693,7 +698,7 @@ window.renderForm = function renderForm(root, n, state = {}, fields = [], look =
         }
         if (x.TitleLocation !== "None") {
           if (modern && x.TitleLocation === "Top") el.classList.add("valueAbove");
-          el.textContent = label.replace(/:$/, "") + (modern && x.TitleLocation === "Top" ? "" : ":");
+          el.textContent = titleText(x, label);
           if (["Auto", "Left"].includes(x.TitleLocation || "Auto")) el.classList.add("valueTitle");
         } else {
           el.classList.add("valueOnly");
@@ -716,6 +721,8 @@ window.renderForm = function renderForm(root, n, state = {}, fields = [], look =
         if (Number(x.Width) > 0 && x.HorizontalStretch !== "true")
           el.style.width = Number(x.Width) * metrics.unit + 4 + "px";
       } else el.textContent = label;
+    } else if (["PictureField", "TextDocumentField", "HTMLDocumentField"].includes(kind)) {
+      el = areaField(x, label);
     } else if (kind.includes("Picture")) {
       el = make("picture", x.NonselectedPictureText);
       paintColors(el, x);
@@ -739,16 +746,8 @@ window.renderForm = function renderForm(root, n, state = {}, fields = [], look =
       el = inputField(x, label);
     }
     if (!el) return;
-    if (x.font && ((!modern && kind === "Button") || kind === "LabelDecoration" || kind === "LabelField")) {
-      const font = x.font;
-      if (font.style) el.dataset.font = font.style;
-      if (font.faceName) el.style.fontFamily = font.faceName;
-      if (Number(font.height) > 0) el.style.fontSize = Number(font.height) + "pt";
-      if (font.bold === "true") el.style.fontWeight = "bold";
-      if (font.italic === "true") el.style.fontStyle = "italic";
-      if (font.underline === "true") el.style.textDecorationLine = "underline";
-      if (font.strikeout === "true") el.style.textDecorationLine += " line-through";
-    }
+    if ((!modern && kind === "Button") || kind === "LabelDecoration" || kind === "LabelField")
+      paintFont(el, kind === "LabelField" && x.TitleLocation !== "None" ? x.titleFont || x.font : x.font);
     if (kind === "Button" && x.Type === "UsualButton") el.classList.add("usualButton");
     if (hasTip(x) && !el.classList.contains("framed"))
       el.classList.add("withTip");
@@ -783,6 +782,8 @@ window.renderForm = function renderForm(root, n, state = {}, fields = [], look =
   if (Number(root.Height)>0) pane.style.minHeight=Number(root.Height) * (modern ? metrics.field : 26)+"px";
   if (Number(root.Width) > 0)
     pane.style.setProperty("--design-width", Math.max(240, Number(root.Width) * metrics.unit + (modern ? 50 : 35)) + "px");
+  else if (!modern && root.children.length === 1 && pane.querySelector(":scope > :is(.areaField,.optionField)"))
+    pane.style.setProperty("--design-width", "max-content");
   if (pane.children.length === 1) pane.append(make("caption", tr("В форме нет видимых элементов.")));
   pane.revealControl = (ref, fromOutline) => {
     // A lazy page can itself contain tabs. Activate its ancestors outside-in.

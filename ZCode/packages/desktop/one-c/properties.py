@@ -12,6 +12,7 @@ import xml.etree.ElementTree as ET
 from xml.parsers import expat
 from xml.sax.saxutils import escape, quoteattr
 import designer_xml
+import form_field_values
 import standard_attributes
 import web_service
 import configuration_fields as configuration
@@ -590,6 +591,9 @@ def _font_xml(tag, value, label):
     return f"<{tag}{ns}{attributes}/>".encode()
 
 
+_PICTURE_LINK = re.compile(r"(?:CommonPicture|StdPicture)\.[^\W\d]\w{0,79}")
+
+
 def _picture_ref(field, item=None):
     if field.attrib or (field.text or "").strip() or any(len(x) or (x.tail or "").strip() for x in field):
         return None
@@ -619,6 +623,7 @@ def _project(raw, changes=(), *, explicit=False):
         ids.update((child, f"{ids[el]}.{i}") for i, child in enumerate(el))
     nodes, editable, sparse = [], {}, {}
     form = root.tag == "Form"
+    link_targets = form_field_values.link_targets(root) if form else {}
     version = root.get("version", "2.20")
     service = root.tag == "MetaDataObject" and len(root) == 1 and root[0].tag == "WebService"
     service_types = web_service.type_names(raw, root) if service else {}
@@ -629,7 +634,8 @@ def _project(raw, changes=(), *, explicit=False):
         # ElementTree отбрасывает комментарии и инструкции. Проверяем исходную разметку.
         containers = {ids[x] for x in root.iter("Picture")}
         if form:
-            containers.update(ids[x] for x in root.iter() if x.tag.endswith(("Font", "Color")) or x.tag == "Shortcut")
+            containers.update(ids[x] for x in root.iter() if x.tag.endswith(("Font", "Color"))
+                              or x.tag == "Shortcut" or x.tag in form_field_values.NESTED)
             containers.update(ids[x] for x in root.iterfind(".//Attribute/Save"))
             containers.update(ids[x] for x in root.iter("ChoiceList"))
         if containers:
@@ -646,6 +652,8 @@ def _project(raw, changes=(), *, explicit=False):
         fields = []
         node_id = ids[el]
         schema = form_fields(version, el.tag) if form else {}
+        if schema:
+            schema = form_field_values.schema_for(el, schema, link_targets)
         root_fields = configuration.fields(el, version) if el.tag == "Configuration" and parent is None else {}
         standard = el.tag == "StandardAttribute"
         metadata_settings = root.tag == "MetaDataObject" and not standard and el.tag != "Configuration"
@@ -699,7 +707,7 @@ def _project(raw, changes=(), *, explicit=False):
                 field["group"] = "Основные"
             if form and mapping:
                 if not label:
-                    field["label"] = _LABELS.get(key, mapping.label)
+                    field["label"] = form_field_values.label(el.tag, key, mapping, _LABELS.get(key, mapping.label))
                 if mapping.default is not None:
                     field["default"] = mapping.default
                 if element is el:
@@ -842,6 +850,20 @@ def _project(raw, changes=(), *, explicit=False):
                     add(field, key, value, "text", mapping=mapping, reset=ids[field])
                 else:
                     add(field, key, value or (field.text or "").strip(), mapping=mapping)
+                continue
+            if form and mapping and key in form_field_values.NESTED and mapping.kind in ("picture", "choice"):
+                safe = ids[field] not in marked and len(el.findall(key)) == 1
+                if mapping.kind == "picture":
+                    value = _picture_ref(field) if safe else None
+                    if (len(field) > 2 or len(field) and (not value or not _PICTURE_LINK.fullmatch(value))
+                            or len(field) == 2 and field[1].text not in ("true", "false")):
+                        value = None
+                else:
+                    value = form_field_values.read(field) if safe else None
+                if value is None or mapping.editor(value) == "readonly":
+                    add(field, key, value or (field.text or "").strip(), mapping=mapping)
+                else:
+                    add(field, key, value, mapping.kind, mapping=mapping, reset=ids[field])
                 continue
             if (picture or form_picture) and key == "Picture" and ids[field] not in marked:
                 ref = _picture_ref(field, el if form_picture else None)
@@ -1163,6 +1185,10 @@ def translate_properties(nodes):
                 prop["label"] = lookup(label, label)
             # A large form has many thousands of simple fields. Only its enums need another lookup.
             if form and "display" not in prop:
+                if prop["key"] == "TypeLink" and "choices" in prop:
+                    # Attribute names stay verbatim even if they coincide with translated property names.
+                    prop["choices"] = {**prop["choices"], "": tr("Не задано")}
+                    continue
                 if "choices" in prop:
                     source = prop["choices"]
                     ident = id(source)
@@ -1358,8 +1384,11 @@ def _apply_values(raw, editable, changes, sparse):
         text = escape(value.replace("\r\n", "\n").replace("\r", "\n"))
         if b"\r\n" in raw:
             text = text.replace("\n", "\r\n")
-        if key in sparse and (spec.font or (spec.pattern and tag.endswith("Color") and ":" in value)):
-            if spec.font:
+        if key in sparse and (spec.font or tag in ("Border", "TypeLink") or
+                              (spec.pattern and tag.endswith("Color") and ":" in value)):
+            if tag in ("Border", "TypeLink"):
+                fragment = form_field_values.render(tag, value)
+            elif spec.font:
                 fragment = _font_xml(tag, value, spec.label)
             else:
                 # A binding on a sibling does not apply to this element.
@@ -1374,15 +1403,19 @@ def _apply_values(raw, editable, changes, sparse):
             if not value:
                 collections[path] = b"<Picture/>"
                 continue
-            if not re.fullmatch(r"(?:CommonPicture|StdPicture)\.[^\W\d]\w{0,79}", value):
+            if not _PICTURE_LINK.fullmatch(value):
                 raise ValueError(tr("Выберите общую или стандартную картинку"))
-            owner = path + ".0" if key in sparse else path
+            inserting = key in sparse and reset is None
+            owner = path + ".0" if inserting else path
             ns = "" if b"xmlns:xr=" in raw else ' xmlns:xr="http://v8.1c.ru/8.3/xcf/readable"'
             # Конфигуратор 8.5.1 при выборе картинки пишет true.
             content = _children_xml(raw, owner, [f"<xr:Ref>{value}</xr:Ref>",
                                                  "<xr:LoadTransparent>true</xr:LoadTransparent>"])
-            fragment = f"<Picture{ns}>{content}</Picture>".encode()
-            if key in sparse:
+            picture_tag = tag if key in sparse else "Picture"
+            if picture_tag in form_field_values.PICTURES:
+                ns = designer_xml.namespaces("xr", "2.20")
+            fragment = f"<{picture_tag}{ns}>{content}</{picture_tag}>".encode()
+            if inserting:
                 added.setdefault(path, (schema, element, {}))[2][tag] = fragment
             else:
                 collections[path] = fragment

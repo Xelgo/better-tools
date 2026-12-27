@@ -10,30 +10,113 @@
 #wsDialog:has(#formElementKinds) {
   width: min(94vw, 485px);
 }
-#wsDialog:has(#formChoiceRows) {
-  width: min(94vw, 750px);
-}
-.formChoiceHead, .formChoiceRow {
-  display: grid;
-  grid-template-columns: minmax(90px, 0.7fr) minmax(110px, 1.2fr) minmax(90px, 1fr) repeat(3, 30px);
-  align-items: center;
-  gap: 5px;
-  margin-bottom: 6px;
-}
-.formChoiceHead {
-  color: var(--muted);
-}
-.formChoiceRow textarea {
-  min-width: 0;
-  font: inherit;
-  background: var(--bg);
-  color: var(--fg);
+.formChoiceField {
+  display: flex;
+  margin: 2px 5px;
   border: 1px solid var(--line);
+  border-radius: 3px;
+  background: var(--bg);
+}
+.property .formChoiceField button {
+  display: flex;
+  padding: 3px 4px;
+  margin: 0;
+  color: var(--fg);
+  border-radius: 0;
+  align-items: center;
+}
+.property .formChoiceOpen {
+  flex: 1;
+  min-width: 0;
+}
+.property .formChoiceOpen span {
+  padding: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.formChoiceField .resetProperty {
+  border-left: 1px solid var(--line);
+}
+#wsDialog:has(#formChoiceRows) {
+  width: min(94vw, 552px);
+}
+#wsDialog:has(#formChoiceRows) :is(#wsFields, .wsBar, .wsFoot) {
+  padding: 7px 9px;
+}
+#formChoiceTools {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  margin-bottom: 4px;
+}
+#formChoiceTools button {
+  padding: 4px 5px;
+  color: var(--fg);
+}
+#formChoiceTools button:disabled, .formChoiceField button:disabled {
+  opacity: .45;
+}
+#formChoiceTools #addChoiceItem {
+  color: light-dark(#30823f, #72c887);
+}
+#formChoiceTools #deleteChoiceItem {
+  color: light-dark(#b73d43, #ed9393);
+}
+#formChoiceTools :is(#moveChoiceUp, #moveChoiceDown) {
+  color: var(--accent);
+}
+#formChoiceGrid {
+  height: min(48vh, 296px);
+  overflow: auto;
+  border: 1px solid var(--line);
+  scrollbar-width: thin;
+  scroll-padding-top: 32px;
+}
+#formChoiceGrid table {
+  width: 100%;
+  table-layout: fixed;
+  border-spacing: 0;
+}
+#formChoiceGrid :is(td, th) {
+  border-bottom: 1px solid var(--line);
+  padding: 0;
+}
+#formChoiceGrid :is(td, th) + :is(td, th) {
+  border-left: 1px solid var(--line);
+}
+#formChoiceGrid th {
+  position: sticky;
+  top: 0;
+  background: var(--sidebg);
+  font-weight: 500;
+  text-align: left;
+  padding: 4px 6px;
+  z-index: 1;
+}
+#formChoiceEmpty td {
+  height: 25px;
+}
+#formChoiceGrid tr[aria-selected], #formChoiceEmpty:focus {
+  background: var(--active);
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+#formChoiceRows .formChoiceRow :is(input, select, textarea) {
+  display: block;
+  width: 100%;
+  border-radius: 0;
+  padding: 4px 6px;
+  background: transparent;
+  color: var(--fg);
+  border: none;
+  font: inherit;
   resize: vertical;
 }
-#formChoiceRows .formChoiceRow button {
-  justify-content: center;
-  padding: 3px;
+#formChoiceRows .formChoiceRow :is(input, select, textarea):focus {
+  background: var(--bg);
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
 }
 #wsFields #formElementKinds {
   display: block;

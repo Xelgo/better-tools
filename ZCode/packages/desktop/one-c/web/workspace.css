@@ -1081,6 +1081,35 @@ html[lang="en"] .attributeList .dataRow>span:last-child {white-space:normal;over
 .paper .tumbler {display:flex;gap:0}
 .paper .tumbler .radio {border:1px solid var(--line);padding:3px 8px}
 .paper .tumbler .radio:before {display:none}
+.paper:not(.modern) .tumbler {border-radius:var(--radius);overflow:hidden;background:var(--button-fill)}
+.paper:not(.modern) .tumbler .radio {min-height:var(--field-height);padding:3px 10px;border-color:inherit}
+.paper:not(.modern) .tumbler .radio+.radio {border-left:0}
+.paper .options {border-color:var(--line)}
+.paper .fieldArea {
+  background:var(--bg,white);color:var(--fg);border:1px solid var(--line);
+  min-width:0;overflow:hidden;flex:none;
+}
+.paper .areaField:not(.stacked)>.fieldArea {flex:1 1 auto}
+.paper .areaField.fixed-size>.fieldArea {flex:none}
+.paper .textMargin {
+  height:100%;width:16px;
+  background:repeating-conic-gradient(transparent 0 25%,var(--line) 25% 50%) 0 0/2px 2px;
+  opacity:.26;
+}
+.paper .fieldArea.picture {white-space:pre-wrap;text-align:center;align-self:stretch}
+.paper .picture[data-size=Proportionally] :is(.glyph,svg,img),
+.paper .picture[data-size=Stretch] :is(.glyph,svg,img) {width:100%;height:100%;object-fit:contain}
+.paper .picture[data-size=Stretch] img {object-fit:fill}
+.paper .chooser img {max-width:100%;max-height:100%}
+.paper [data-border] {border:1px solid var(--line)}
+.paper [data-border=WithoutBorder] {border:none}
+.paper [data-border=Double] {border-style:double;border-width:3px}
+.paper [data-border=Embossed] {border-style:outset;border-width:2px}
+.paper [data-border=Indented] {border-style:inset;border-width:2px}
+.paper [data-border=Underline] {border-width:0 0 1px}
+.paper [data-border=DoubleUnderline] {border-style:double;border-width:0 0 3px}
+.paper [data-border=Rounded] {border-radius:var(--radius)}
+.paper [data-border=Overline] {border-width:1px 0 0}
 .paper .input {
   border-radius:var(--radius);
   height:var(--field-height);

@@ -1273,11 +1273,11 @@ class Dump:
 
         color_keys = ('BackColor', 'TextColor', 'TitleTextColor', 'TitleBackColor', 'BorderColor')
 
-        def item_picture(item):
+        def item_picture(item, key="Picture"):
             if item is None:
                 return ""
-            filename = item.findtext("Picture/Abs")
-            ref = item.findtext("Picture/Ref", "")
+            filename = item.findtext("Picture/Abs") if key == "Picture" else None
+            ref = item.findtext(key + "/Ref", "")
             if filename and item.get("name"):
                 folder = picture_folder(item)
                 ref = "Items." + folder if folder else "Commands." + filename
@@ -1361,6 +1361,11 @@ class Dump:
                 fields['commandRepresentation']=command.findtext('Representation','Auto')
             own = item_picture(x)
             inherited = item_picture(command)
+            if x.tag in ("PictureField", "InputField"):
+                key = "ValuesPicture" if x.tag == "PictureField" else "ChoiceButtonPicture"
+                reference = item_picture(x, key)
+                if reference:
+                    fields[key] = reference
             if own or inherited:
                 fields.update(picture=own or inherited, ownPicture=own, commandPicture=inherited)
             for key in ('InputHint','NonselectedPictureText','EditFormat','Format','ToolTip','FooterText'):

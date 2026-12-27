@@ -62,7 +62,7 @@ window.formElementsDraft = (() => {
     if (active !== t || !t.ready || t.saving || !t.support || t.previewing)
       throw Error(tr("Форма занята или недоступна для изменения"));
     const before = snapshot(t);
-    const editingControl = operation.changeKind || operation.changeDataPath || operation.changeVisibility || operation.changeChoices ||
+    const editingControl = operation.renameItem || operation.changeKind || operation.changeDataPath || operation.changeVisibility || operation.changeChoices ||
       operation.changeCommandSet;
     const rename = operation.renameItem;
     if (rename && (t.moduleTab?.dirty || t.moduleTab?.saving || t.moduleTab?.loading))
@@ -526,6 +526,7 @@ window.formElementsDraft = (() => {
     open(active);
   });
   return { open, restore, drop, move, paths, selectedPaths, changeAttribute, renameAttribute, renameItem,
+    submitName: (t, name, newName) => change(t, { renameItem: {name, newName} }),
     placement, paste: (t, element) => change(t, {element}),
     ownerDraft: t => tabs.find(tab => tab.mode === "object" && tab.n === owner(t))?.structure,
     removeAttribute: (t, removeAttribute) => change(t, { removeAttribute }),

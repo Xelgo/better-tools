@@ -34,7 +34,7 @@ window.formSelection = (() => {
     return ref;
   }
   function props(t, subject, help) {
-    const nodes = [...t.multi].map((id) => t.byId.get(id));
+    const nodes = [...t.multi].map((id) => formPaletteNode(t.byId.get(id), t.doc.formPaths, t.changes));
     subject.textContent = tr("Общие свойства · {length} элем.", { length: (nodes.length) + "" });
     subject.title = nodes.map((n) => n.name).join(", ");
     help.textContent = tr("Изменение применяется ко всем выделенным элементам");
@@ -120,7 +120,7 @@ function paintForm(t, focus = false) {
         if (commandTitle && !(title && valueOfProp(t, title))) x.title = valueOfProp(t,commandTitle);
         x.commandRepresentation = formProp(t, command, "Representation") || x.commandRepresentation;
       }
-      const own = node.props.find(p => p.kind === "picture");
+      const own = node.props.find(p => p.kind === "picture" && p.key === "Picture");
       const inherited = command && command.props.find(p => p.kind === "picture");
       if (own) {
         const commandPicture = inherited ? t.changes[inherited.id] ?? x.commandPicture : x.commandPicture;
@@ -130,12 +130,17 @@ function paintForm(t, focus = false) {
         // В 8.5 группа без Representation выше группы с явным WeakSeparation.
         const implicitGroup = look !== "taxi" && x.kind === "UsualGroup" && p.key === "Representation";
         if ((layout.previewAttributes || implicitGroup) && p.implicit && !(p.id in t.changes)) continue;
-        if (p.id in t.changes && p.key === "Font" && formPropertyEditor(p) === "font") {
+        if (p.kind === "picture" && ["ValuesPicture", "ChoiceButtonPicture"].includes(p.key)) {
+          x[p.key] = valueOfProp(t, p);
+          continue;
+        }
+        if ((p.key === "TitleFont" || (p.id in t.changes && p.key === "Font")) && formPropertyEditor(p) === "font") {
+          const key = p.key === "TitleFont" ? "titleFont" : "font";
           const value = valueOfProp(t, p);
           if (value) {
-            x.font = JSON.parse(value);
-            if (x.font.ref) x.font.style = x.font.ref.slice(6);
-          } else delete x.font;
+            x[key] = JSON.parse(value);
+            if (x[key].ref) x[key].style = x[key].ref.slice(6);
+          } else delete x[key];
           continue;
         }
         if (p.id in t.changes && formPropertyEditor(p) === "color") {

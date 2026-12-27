@@ -243,7 +243,9 @@ window.oneCColors = (() => {
     function draw() {
       button.textContent = field.value === "auto" ? tr("Авто") : field.value || field.placeholder || "—";
       button.title = title + " · " + button.textContent;
-      swatch(button, field.value, custom);
+      const key = label.closest(".property")?.dataset.key;
+      const auto = key === "BackColor" ? "web:White" : key === "BorderColor" ? "web:DarkGray" : "web:Black";
+      swatch(button, field.value === "auto" && t.mode === "form" && $("palette").classList.contains("stringField") ? auto : field.value, custom);
     }
     field.hidden = true;
     field.addEventListener("input", draw);

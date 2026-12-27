@@ -68,7 +68,9 @@ function propertyValue(p) {
 function palette(doc, selected, common, byId) {
   const single = selected.length === 1 ? selected[0] : null;
   const target = single && doc.bindingInfo?.eventTargets?.[single.id];
-  const properties = single?.elementType ? globalThis.formControlProperties(single.props) : single?.props ?? common;
+  const layout = globalThis.stringFieldLayout(single, doc.formPaths);
+  const properties = single?.elementType && !layout ? globalThis.formControlProperties(single.props) : single?.props ?? common;
+  const events = doc.bindingInfo?.eventTypes?.[target?.type] ?? [];
   const writable = new Set(common.filter((p) => p.kind !== "readonly" && !p.language).map((p) => p.id));
   const choices = (p) => single && p.kind === "dataPath"
     ? Object.fromEntries(globalThis.formFieldPaths(doc.formPaths, byId, single).map(([key, entry]) => [key, entry.title || key]))
@@ -80,12 +82,12 @@ function palette(doc, selected, common, byId) {
     properties: properties.map((p) => ({
       key: p.key, language: p.language, label: p.label, group: p.group,
       kind: p.kind, editor: globalThis.formPropertyEditor(p),
-      readOnly: !writable.has(p.id),
+      readOnly: !writable.has(p.id) || Boolean(p.disabled),
       value: propertyValue(p), mixed: Boolean(p.mixed), valueTypes: p.valueTypes,
       display: single ? p.display : undefined,
       choices: choices(p), max: p.max, default: p.default, implicit: single ? p.implicit : undefined,
     })),
-    events: single ? (doc.bindingInfo?.eventTypes?.[target?.type] ?? []).map((event) => ({
+    events: single ? (layout ? layout.events(events) : events).map((event) => ({
       ...event, bindings: target.bindings[event.event] ?? [],
     })) : undefined,
   };
@@ -286,7 +288,7 @@ export function registerFormTools(register, { fqn, properties, fieldNames, resol
       if (doc.revision !== revision) throw Error("Версия формы изменилась");
       if (changes?.length) checkFormSource(doc, { refs });
       const byId = new Map(doc.nodes.map((n) => [n.id, n]));
-      const selected = [...new Set(refs)].map((id) => byId.get(id));
+      const selected = [...new Set(refs)].map((id) => globalThis.formPaletteNode(byId.get(id), doc.formPaths));
       const source = selected.some(n => n?.extensionOrigin === "source");
       if (selected.some(n => !n?.orderGroup && n?.extensionOrigin !== "source")) throw Error("Нужны элементы формы");
       const common = source ? sourceProperties(selected) : globalThis.commonFormProperties(selected);
