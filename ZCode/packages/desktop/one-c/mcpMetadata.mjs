@@ -40,7 +40,7 @@ async function resolve(schema, address, project = { api }) {
     } else if (i === 0 ? Object.hasOwn(schema.kinds, key) : schema.descriptors[kind]?.includes(key)) {
       path = (path ? path.slice(0, -4) + "/" : "") + schema.fileFolders[key] + "/" + name + ".xml";
       doc = await read("document", path).catch(async (error) => {
-        throw (missing || project.extension) && error.status === 404 ? Error(await absent()) : error;
+        throw error.status === 404 ? Error(await absent()) : error;
       });
       node = doc.nodes[0];
     } else if (schema.children[kind]?.includes(key)) {

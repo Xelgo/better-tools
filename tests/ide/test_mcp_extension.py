@@ -149,6 +149,9 @@ class McpExtension(McpArea):
         standard = dict(kind="StandardAttribute", name="Номер строки")
         self.assertEqual(table["children"], [standard, dict(kind="Attribute", name="Цена", origin="borrowed")])
         table, = self.ask("get_metadata_details", "Учёт", objectFqns=["Catalog.Товары.TabularSection.Цены"])["objects"]
+        # One wrong name in a list must be named in the answer of a configuration too.
+        self.assertIn("Объект не найден: Catalog.Нет", self.ask(
+            "get_metadata_details", "Учёт", objectFqns=["Catalog.Товары", "Catalog.Нет"])["error"])
         self.assertEqual(table["children"], [standard, dict(kind="Attribute", name="Цена")])
         self.assertEqual({row["fqn"]: row["origin"] for row in self.ok("get_metadata_objects")["objects"]},
                          {"Catalog.Товары": "borrowed", "Catalog.Виды": "borrowed"})
