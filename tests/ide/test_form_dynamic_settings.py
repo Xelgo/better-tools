@@ -241,6 +241,17 @@ class ListEditor(McpArea):
         saved = xml(self.file).find(f".//ColumnGroup[@name='{group}']")
         self.assertEqual([p.text for p in saved.iter("DataPath")], columns)
 
+    def test_independent_group_choices(self):
+        from form_field_values import list_groups
+
+        first, second, group = name(), name(), name()
+        attrs = "".join(f'<Attribute name="{key}"><Type><Type>cfg:DynamicList</Type></Type></Attribute>'
+                        for key in (first, second))
+        root = xml(f'<Form><Attributes>{attrs}</Attributes><ChildItems><UsualGroup name="{group}"/></ChildItems></Form>'.encode())
+        choices = list_groups(root)
+        choices[first].pop(group)
+        self.assertEqual(choices[second][group], group)
+
     def test_user_settings_group(self):
         self.fixture("<ListSettings/>")
         self.attach("configuration", self.root)
