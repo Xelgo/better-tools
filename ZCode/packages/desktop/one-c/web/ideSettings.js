@@ -107,8 +107,7 @@ window.ideSettings = (() => {
   ];
   const densities = [["compact", tr("Компактный")], ["medium", tr("Средний")], ["large", tr("Крупный")]];
   let saved = { bindings: {}, profiles: [], selected: 0 };
-  let bindings = defaults;
-  let controls;
+  let bindings = defaults, controls;
 
   function keyName(e, navigator = false) {
     const key = navigator && (["Insert", "Delete"].includes(e.key) ||
@@ -117,8 +116,7 @@ window.ideSettings = (() => {
       (e.ctrlKey || e.altKey || e.metaKey) && /^(Key[A-Z]|Digit\d)$/.test(e.code) ? e.code.at(-1) :
       (e.ctrlKey || e.altKey || e.metaKey) && (e.code in signs || e.altKey && /^Arrow(Left|Right)$/.test(e.code)) ? e.code : "";
     if (!key) return "";
-    return [e.ctrlKey && "Ctrl", e.altKey && "Alt", e.shiftKey && "Shift", e.metaKey && "Meta", key]
-      .filter(Boolean).join("+");
+    return [e.ctrlKey && "Ctrl", e.altKey && "Alt", e.shiftKey && "Shift", e.metaKey && "Meta", key].filter(Boolean).join("+");
   }
 
   // The recorder and the import accept the same combinations.
@@ -289,8 +287,7 @@ window.ideSettings = (() => {
         ["light", tr("Светлая")], ["dark", tr("Тёмная")]], draft.theme) +
       controls.select(tr("Язык интерфейса"), "Language", [["system", tr("Как в системе")],
         ["ru", "Русский"], ["en", "English"]], draft.language) +
-      controls.select(tr("Размер интерфейса"), "Density",
-        densities, draft.density || "compact") +
+      controls.select(tr("Размер интерфейса"), "Density", densities, draft.density || "compact") +
       `<p>${tr("Меняет отступы в диалогах и высоту строк в таблицах отладчика. Размер текста кода сохраняется.")}</p>` +
       `<label class="wsCheck"><input type="checkbox" id="wsInitGit">${tr("Автоматически создавать Git-репозиторий для новых проектов")}</label>` +
       `<label class="wsCheck"><input type="checkbox" id="wsMinimap">${tr("Показывать карту кода")}</label>` +
