@@ -214,6 +214,7 @@ class ExternalFolderMcp(unittest.TestCase):
                 return subprocess.check_output(["git", *args], cwd=repo, encoding="utf8").strip()
 
             self.assertEqual(git("branch", "--show-current"), "main")
+            self.assertIn("* -text", (repo / ".gitattributes").read_text("ascii"))
             self.assertFalse((Path(folder["path"]) / ".git").exists())
             git("config", "user.name", "Test")
             git("config", "user.email", "test@example.invalid")

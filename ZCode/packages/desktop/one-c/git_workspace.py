@@ -21,7 +21,7 @@ from object_kinds import GENERAL, LABELS, plural
 from platform_paths import executable
 from source_git import repository_address
 from sources import encode_text, external_bin, git_excluded
-from storage import EXTERNAL_FOLDER_MARKER, add_ignore_rules, workspace_method
+from storage import EXTERNAL_FOLDER_MARKER, add_ignore_rules, temporary_directory, workspace_method
 
 WORKER = Path(__file__).resolve().parents[1] / "out/main/oneCGit.js"
 SERVICE = {"status", "fileDiff", "stage", "unstage", "commit", "push", "create", "switch"}
@@ -103,7 +103,10 @@ def initialize_project(project, initial_commit):
     root = repository(folder)
     created = root is None
     if created:
-        run(folder, ["init", "-q", "--template=", "-b", "main"])
+        run(folder, ["init", "-q", "--template="])
+        run(folder, ["symbolic-ref", "HEAD", "refs/heads/main"])
+        with (folder / ".gitattributes").open("xb") as attributes:
+            attributes.write(RULES[".gitattributes"])
         root = folder
         rules = RULES[".gitignore"].splitlines()
         if (folder / EXTERNAL_FOLDER_MARKER).is_file():
@@ -112,10 +115,15 @@ def initialize_project(project, initial_commit):
         add_ignore_rules(folder / ".gitignore", [*rules, b"*.[eE][pP][fF]", b"*.[eE][rR][fF]"])
     result = dict(root=str(root), created=created)
     if initial_commit:
-        # 共享库里可能已有用户暂存的更改，只提交刚创建的项目目录。
-        run(folder, ["add", "--", "."])
-        run(folder, ["commit", "--only", "-m", "Начальный шаблон " + project["label"], "--", "."])
+        # 用户索引只在提交成功后更新，避免作者信息缺失或钩子拒绝时留下暂存文件。
+        if run(folder, ["diff", "--cached", "--name-only", "--", "."]):
+            raise ValueError(tr("В индексе уже есть изменения этого проекта."))
+        with temporary_directory(prefix="git-template-") as temp:
+            index = Path(temp) / "index"
+            run(folder, ["add", "--", "."], index=index)
+            run(folder, ["commit", "--only", "-m", "Начальный шаблон " + project["label"], "--", "."], index=index)
         result["commit"] = run(folder, ["rev-parse", "HEAD"]).strip()
+        run(folder, ["reset", "-q", result["commit"], "--", "."])
     return result
 
 

@@ -1166,11 +1166,12 @@ class Workspace:
                             file.unlink(missing_ok=True)
                     raise
                 self.events.add("warning", tr("Проекты"), tr("Проект импортирован. Не удалось обновить наблюдателей."), str(exc))
-            if import_ticket is not None:
-                import_ticket["imported"].update(self.initialize_git(imported[0], import_ticket["options"]))
-                if self.notify_import:
-                    self.notify_import(state["revision"], projectId=imported[0]["id"])
-            return state["revision"]
+        # 大型导入的 Git 操作不能阻塞注册表读取。窗口可能已读取到尚无 Git 的同一版本。
+        if import_ticket is not None:
+            import_ticket["imported"].update(self.initialize_git(imported[0], import_ticket["options"]))
+            if self.notify_import:
+                self.notify_import(state["revision"], projectId=imported[0]["id"], refresh=True)
+        return state["revision"]
 
     def export_attachment(self, state, app, body):
         projects = state["projects"]

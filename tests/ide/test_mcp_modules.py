@@ -339,6 +339,30 @@ class McpModules(McpArea):
             self.assertEqual(result["windows"], 1)
             page.wait_for_function("active?.mode === 'object' && active.ready && active.path.endsWith('/Catalogs/Товары.xml')")
 
+    def test_detached_project_keeps_draft(self):
+        with self.page() as page:
+            errors = []
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            self.open_module(page, COMMON)
+            page.evaluate("editor.setValue('// Черновик')")
+            page.wait_for_function("active.dirty")
+            other = page.context.new_page()
+            other.goto(self.origin)
+            other.wait_for_selector("#tree .row")
+            other.evaluate("projects.detach(projects.nodes.find(n => n.workspaceId === 'main'))")
+            other.click("#wsApply")
+            expect(other.locator("#wsError")).to_contain_text("Сначала сохраните изменения")
+            other.close()
+            # Simulate a second client detaching the project without consulting this page.
+            self.ws.change(dict(op="detach", revision=self.ws.state["revision"], id="main"))
+            page.wait_for_function("!projects.nodes.some(n => n.workspaceId === 'main')")
+            self.assertEqual(page.evaluate("editor.getValue()"), "// Черновик")
+            self.assertTrue(page.evaluate("active.dirty"))
+            page.locator("#tabs [role=tab][aria-selected=true] .tabClose").click()
+            page.get_by_role("button", name="Отмена", exact=True).click()
+            self.assertEqual(page.evaluate("editor.getValue()"), "// Черновик")
+            self.assertFalse(errors)
+
     def test_list_projects(self):
         self.external()
         alone = self.folder / "Отдельное"
