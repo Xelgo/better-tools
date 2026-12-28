@@ -1,5 +1,6 @@
 import { app, BrowserWindow, Menu, dialog } from "electron";
 import { extname, resolve, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { realpath, stat } from "node:fs/promises";
 import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
@@ -27,6 +28,10 @@ function folderHint(target) {
 
 const lookupTimeout = 15000;
 
+function localPath(input) {
+  return /^file:/i.test(input) ? fileURLToPath(input) : resolve(input);
+}
+
 async function inspect(file) {
   const info = await stat(file).catch(() => undefined);
   if (info?.isDirectory()) return { root: await realpath(file) };
@@ -37,7 +42,7 @@ async function locate(input) {
   // Сетевой путь может не ответить ещё до запуска Python.
   let timer, file;
   try {
-    file = await Promise.race([inspect(resolve(input)), new Promise(done => { timer = setTimeout(done, lookupTimeout); })]);
+    file = await Promise.race([inspect(localPath(input)), new Promise(done => { timer = setTimeout(done, lookupTimeout); })]);
   } finally {
     clearTimeout(timer);
   }
@@ -71,7 +76,7 @@ async function openFile(file) {
   delete env.ZCODE_1C_ROOT;
   delete env.ZCODE_DESKTOP_USER_DATA_DIR;
   const args = app.isPackaged ? [] : [app.getAppPath()];
-  const child = spawn(process.execPath, [...args, resolve(file)], { env, detached: true, stdio: "ignore" });
+  const child = spawn(process.execPath, [...args, localPath(file)], { env, detached: true, stdio: "ignore" });
   child.once("error", folderHint);
   child.unref();
 }

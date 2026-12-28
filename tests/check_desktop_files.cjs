@@ -5,6 +5,7 @@ const { execFileSync } = require("node:child_process");
 const fs = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
+const { pathToFileURL } = require("node:url");
 
 async function dialogs(desktop, page, root) {
   // Подменяем только ответ системного окна. Вызовы проходят через страницу, preload и главный процесс.
@@ -292,7 +293,7 @@ async function check() {
     await page.waitForFunction(name => typeof active !== "undefined" && active?.ready &&
       active.n.kind === "ExternalReport" && active.mode === "object" && active.path.endsWith("/" + name + ".xml"), name);
     console.log("Проверено открытие XML внешнего отчёта");
-    const project = await open(path.join(root, module));
+    const project = await open(pathToFileURL(path.join(root, module)).href);
     try {
       const other = await project.firstWindow();
       const inTab = file => other.waitForFunction(file =>
@@ -300,7 +301,7 @@ async function check() {
       await inTab(module);
       await reports.evaluate(({ app }, file) => {
         app.emit("open-file", { preventDefault() {} }, file);
-      }, path.join(root, form));
+      }, pathToFileURL(path.join(root, form)).href);
       await inTab(form);
       assert.equal(await page.evaluate(() => active.n.kind), "ExternalReport");
       console.log("Событие открытия файла передано окну другой рабочей области");
