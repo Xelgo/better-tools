@@ -43,6 +43,47 @@ class FormTyping(unittest.TestCase):
                     self.assertEqual(result[1:], [True, True])
             browser.close()
 
+    def test_field_options_follow_selection(self):
+        from check_preview_speed import fixture
+
+        with TemporaryDirectory() as temp, sync_playwright() as tools:
+            root = Path(temp).resolve() / "Проект"
+            path = fixture(root, 150)
+            browser = launch(tools)
+            with reader(root) as url:
+                page = browser.new_page(viewport={"width": 1600, "height": 960})
+                page.goto(url)
+                page.wait_for_selector("#tree .row")
+                page.evaluate("path => window.openReference(path)", path)
+                tree = page.locator("#outline .part")
+                tree.get_by_text("Поле1", exact=True).click()
+                if not page.locator("#palette").is_visible():
+                    page.keyboard.press("F4")
+                data = page.locator('#palette [data-key="DataPath"] select')
+                link = page.locator('#palette [data-key="TypeLink"] select')
+                expect(data).to_have_value("Данные1")
+                expect(link.locator('[value="Данные1"]')).to_have_count(0)
+                page.evaluate("""() => {
+                    window.lastOptions = ["DataPath", "TypeLink"].map(
+                        key => $("palette").querySelector('[data-key="' + key + '"] select').lastElementChild);
+                }""")
+                tree.get_by_text("Поле2", exact=True).click()
+                expect(data).to_have_value("Данные2")
+                expect(link.locator('[value="Данные2"]')).to_have_count(0)
+                expect(link.locator('[value="Данные1"]')).to_have_count(1)
+                self.assertTrue(page.evaluate("lastOptions.every(option => option.isConnected)"))
+                link.select_option("Данные1")
+                tree.get_by_text("Поле1", exact=True).click()
+                expect(link).to_have_value("")
+                tree.get_by_text("Поле2", exact=True).click()
+                expect(link).to_have_value("Данные1")
+                tree.get_by_text("Ячейка1", exact=True).click()
+                expect(data).to_have_value("Строки.Колонка1")
+                expect(data.locator('[value="Данные2"]')).to_have_count(0)
+                data.select_option("Строки.Колонка2")
+                expect(data).to_have_value("Строки.Колонка2")
+            browser.close()
+
     def test_large_form_width_scroll_and_module(self):
         controls = "".join(
             f'<InputField name="Поле{i}" id="{i}"><DataPath>Данные{i}</DataPath>'
