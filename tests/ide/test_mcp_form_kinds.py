@@ -408,7 +408,7 @@ class McpFormKinds(McpArea):
         self.assertIn("error", error)
         self.assertEqual(files(self.root), before)
 
-    def test_palette_scope_and_hidden_xml(self):
+    def test_palette_scope_and_saved_xml(self):
         self.fixture('<CheckBoxField name="Flag" id="1"><ShowInFooter>false</ShowInFooter><!--keep-->'
                      '<Unknown>old</Unknown></CheckBoxField>'
                      '<ProgressBarField name="Progress" id="2"/>'
@@ -428,12 +428,16 @@ class McpFormKinds(McpArea):
         self.assertEqual(list(fields)[:4], ["Name", "Title", "ElementKind", "DataPath"])
         self.assertEqual(fields["CheckBoxType"]["editor"], "choice")
         self.assertEqual(fields["CheckBoxType"]["default"], "Auto")
-        self.assertNotIn("ShowInFooter", fields)
-        self.assertNotIn("Unknown", fields)
+        self.assertFalse(fields["ShowInFooter"]["readOnly"])
+        self.assertEqual(fields["ShowInFooter"]["value"], "false")
+        self.assertEqual(fields["Unknown"]["value"], "old")
+        self.assertGreater(list(fields).index("ShowInFooter"), list(fields).index("ToolTipRepresentation"))
+        self.assertEqual(fields["ShowInFooter"]["group"], "Использование")
+        self.assertLess(list(fields).index("ShowInFooter"), list(fields).index("TitleFont"))
         self.assertNotIn("BackColor", fields)
         self.assertNotIn("CheckBoxType", props(cell))
         self.assertIn("ShowInFooter", props(cell))
-        self.assertNotIn("ShowInFooter", props(flag, cell))
+        self.assertIn("ShowInFooter", props(flag, cell))
         bar = props(progress)
         self.assertEqual(bar["MaxValue"]["default"], "100")
         self.assertEqual(bar["MinValue"]["group"], "Данные")
@@ -441,14 +445,68 @@ class McpFormKinds(McpArea):
         self.assertNotIn("FooterText", bar)
         source = self.root / (self.data["path"] + "/Ext/Form.xml")
         before = source.read_bytes()
-        for key in ("BackColor", "ShowInFooter", "Orientation"):
+        for key in ("BackColor", "Orientation"):
             error = self.ask(PROPS, self.root.name, formPath=self.form, **args,
                              changes=[dict(name=key, value="false")])
             self.assertIn("CheckBoxField", error["error"])
             self.assertIn(key, error["error"])
             self.assertEqual(source.read_bytes(), before)
-        self.request(PROPS, **args, changes=[dict(name="Visible", value=False)])
+        saved = self.request(PROPS, **args, changes=[dict(name="Visible", value=False)])
         self.assertIn(b"<ShowInFooter>false</ShowInFooter><!--keep--><Unknown>old</Unknown>", source.read_bytes())
+        args["revision"] = saved["revision"]
+        self.request(PROPS, **args, changes=[dict(name="ShowInFooter", value=True), dict(name="Unknown", value="new")])
+        self.assertNotIn(b"ShowInFooter", source.read_bytes())
+        self.assertIn(b"<!--keep--><Unknown>new</Unknown>", source.read_bytes())
+
+    def test_properties_in_one_request(self):
+        self.fixture('<InputField name="Text" id="1"/><RadioButtonField name="Switch" id="2"/>'
+                     '<PictureField name="Image" id="3"/>')
+        self.attach("configuration", self.root)
+        for index, control, value, dependent, setting in (
+                (0, "AutoMaxWidth", False, "MaxWidth", 40),
+                (0, "AutoMaxHeight", False, "MaxHeight", 12),
+                (1, "RadioButtonType", "Tumbler", "ItemHeight", 7),
+                (2, "EnableDrag", True, "FileDragMode", "AsFile")):
+            with self.subTest(control=control):
+                state = self.request(SNAPSHOT)
+                args = dict(refs=[state["children"][index]["ref"]], revision=state["revision"])
+                change = dict(name=dependent, value=setting)
+                denied = self.ask(PROPS, self.root.name, formPath=self.form, **args, changes=[change])
+                self.assertIn(control, denied["error"])
+                changes = [dict(name=control, value=value), change]
+                if control in ("AutoMaxHeight", "RadioButtonType"):
+                    changes.reverse()
+                saved = self.request(PROPS, **args, changes=changes)
+                args["revision"] = saved["revision"]
+                props = {p["key"]: p for p in self.request(PROPS, **args)["properties"]}
+                self.assertEqual(props[dependent]["value"], str(setting))
+
+    def test_kind_refusal_names_clearable_properties(self):
+        self.fixture('<InputField name="Text" id="1"><DataPath>Code</DataPath>'
+                     '<MaxWidth>40</MaxWidth><MinWidth>0</MinWidth><ChoiceListButton>true</ChoiceListButton>'
+                     '<AvailableTypes><v8:Type>xs:string</v8:Type></AvailableTypes></InputField>')
+        source = self.root / self.data["path"] / "Ext/Form.xml"
+        source.write_bytes(source.read_bytes().replace(
+            b"</Attributes>", b'<Attribute name="Code" id="2"><Type><Type>xs:string</Type></Type></Attribute></Attributes>'))
+        self.attach("configuration", self.root)
+        state = self.request(SNAPSHOT)
+        args = dict(refs=[state["children"][0]["ref"]], revision=state["revision"])
+        change = [dict(name="ElementKind", value="RadioButtonField")]
+        denied = self.ask(PROPS, self.root.name, formPath=self.form, **args, changes=change)
+        props = {p["key"]: p for p in self.request(PROPS, **args)["properties"]}
+        reset = []
+        for key in ("MaxWidth", "MinWidth", "ChoiceListButton", "AvailableTypes"):
+            self.assertIn(key, denied["error"])
+            self.assertFalse(props[key]["readOnly"])
+            reset.append(dict(name=key, value=props[key]["default"]))
+        args["revision"] = self.request(PROPS, **args, changes=reset)["revision"]
+        self.request(PROPS, **args, changes=change)
+        self.assertEqual(xml(source).findtext("ChildItems/RadioButtonField/DataPath"), "Code")
+
+    def test_tool_describes_inverted_content_change(self):
+        guide, = self.call(("get_tool_guide", dict(toolName=PROPS)))
+        for part in ("EnableContentChange", "XML", "true", "false"):
+            self.assertIn(part, guide["description"])
 
     def test_designer_labels_and_empty_value_table(self):
         self.fixture('<Table name="Grid" id="1"><DataPath>Rows</DataPath></Table>'
