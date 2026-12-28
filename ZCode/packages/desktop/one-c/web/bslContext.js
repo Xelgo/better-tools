@@ -680,19 +680,29 @@ window.bslContext = (() => {
     return { type, members, fields: result?.values || [] };
   }
 
+  function wordExtended(model, {lineNumber, column}, original) {
+    if (lineNumber > model.getLineCount()) return false;
+    const current = model.getLineContent(lineNumber);
+    const extra = current.length - original.length;
+    const offset = column - 1;
+    return extra > 0 && current.startsWith(original.slice(0, offset)) &&
+      current.endsWith(original.slice(offset)) && /^[\p{L}\d_]+$/u.test(current.slice(offset, offset + extra));
+  }
+
   async function complete(model,position,context,token) {
     const scope = expressions.get(model)?.();
     const version=model.getVersionId();
     const {startColumn,word}=model.getWordUntilPosition(position);
-    const before=model.getLineContent(position.lineNumber).slice(0,startColumn-1);
+    const original=model.getLineContent(position.lineNumber);
+    const before=original.slice(0,startColumn-1);
     const dot=before.trimEnd().endsWith(".");
     if (!bslCodePrefix(before)) return {suggestions:[]};
     const t = scope ? await scope.tab : models.get(model);
     const server = t && serverFor(t.path);
-    const stale = () => model.isDisposed() || model.getVersionId() !== version || token.isCancellationRequested ||
+    const cancelled = () => model.isDisposed() || token.isCancellationRequested ||
       (t && server !== serverFor(t.path)) ||
       (scope && (!scope.valid() || t?.model?.isDisposed()));
-    if (stale() || (scope?.requireSource && !t)) return {suggestions:[]};
+    if (cancelled() || model.getVersionId() !== version || (scope?.requireSource && !t)) return {suggestions:[]};
     const local=bslCompletions(model,position,t?.n).suggestions;
     if (!t && !scope) return {suggestions:local};
     const source = t?.model || model;
@@ -721,7 +731,14 @@ window.bslContext = (() => {
     try {if (t) await members(t,before,add,source,line);} catch { /* Incomplete export: keep server results. */ }
     const inspected = await runtime;
     const result=await response;
-    if (stale()) return {suggestions:[]};
+    if (cancelled()) return {suggestions:[]};
+    if (model.getVersionId() !== version) {
+      // Monaco waits for this list while the word grows. A nonempty incomplete list
+      // asks it to fetch the current word without using the late analyzer reply.
+      if (!scope && !dot && word && wordExtended(model, position, original))
+        return {suggestions:local, incomplete:true};
+      return {suggestions:[]};
+    }
     if (inspected) {
       for (const item of inspected.members) {
         if (!suggestions.has(key(item.name)))
