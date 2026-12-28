@@ -135,10 +135,8 @@ window.formCoreBridge = (() => {
         // in the designer without persisting a binding in the form XML.
         if (item.tag.endsWith("Field") && !item.properties.DataPath && !item.childItems?.length)
           item.properties.DataPath = item.name;
-        // Show an explicitly chosen icon while editing, even when the runtime
-        // would leave an unsized decoration empty.
-        if (item.tag === "PictureDecoration" && item.properties.Picture?.startsWith("StdPicture.") &&
-            !item.properties.PictureSize && t.byId.get(ref)?.props.some(p => p.key === "Picture" && p.id in t.changes))
+        // The renderer skips unsized Taxi decorations, including on reopen.
+        if (item.tag === "PictureDecoration" && standardPictures.resolve(item.properties.Picture) && !item.properties.PictureSize)
           item.properties.PictureSize = "RealSize";
         if (item.tag === "Button" && !item.properties.Picture) {
           const command = commands.get(item.properties.CommandName);
@@ -235,6 +233,7 @@ window.formCoreBridge = (() => {
     doc.body.insertAdjacentHTML("afterbegin", view.formIcons);
     frame.root = doc.getElementById("form-preview");
     view.addEventListener("pagehide", () => release(frame), { once: true });
+    view.standardPictureUrl = standardPictures.url;
     frame.api = view.FormPreview;
     const observer = new MutationObserver(() => mark(frame));
     observer.observe(frame.root, { childList: true, subtree: true });

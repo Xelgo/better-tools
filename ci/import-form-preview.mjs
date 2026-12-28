@@ -31,9 +31,17 @@ function bundle(loader, code) {
   writeFileSync(new URL("core.min." + loader, output), notice + "\n" + result.code);
 }
 
-// Use the renderer's SVG fallbacks without proprietary bitmap libraries, fonts or a platform installation.
+// Resolve only bundled BetterTools drawings. Keep the upstream fallback for unknown references.
 const scripts = modules.map(browser).join("\n;\n")
-  .replace(/return 'std-pictures\/' \+ stdPictureFileBase\(ru\).*?;/, "return '';")
+  .replace(/function stdPictureUrl\(ref\) \{[^}]+\}/, "function stdPictureUrl(ref) { return root.standardPictureUrl?.(ref) || ''; }")
+  .replace("var stdUrl = resource || isInterface85Context(ctx) ?", "var stdUrl = resource ?")
+  .replace("&& !item._fpKeepTaskPicture", "&& !item._fpKeepTaskPicture && !stdPictureUrl(raw)")
+  .replace("std.src = stdUrl;", "std.dataset.stdPicture = ref; std.src = stdUrl;")
+  // The viewer emulates missing resources in older clients. Our editor has them in both layout realms.
+  .replace(/function taxi83UnresolvedStdPicture\(ref\) \{[^}]+\}/, "function taxi83UnresolvedStdPicture(ref) { return false; }")
+  .replace("picturePaint.paint === 'legacy-hidden'", "picturePaint.paint === 'legacy-hidden' && !stdPictureUrl(actualRef)")
+  .replace("item._fpUnpaintedPicture && !hyperlink", "item._fpUnpaintedPicture && !hyperlink && !stdPictureUrl(actualRef)")
+  .replace("ctx && commonPictureResource(pictureRef, ctx)", "ctx && (commonPictureResource(pictureRef, ctx) || stdPictureUrl(pictureRef))")
   .replace(/if \(fallbackName === 'data-history' && !isInterface85Context\(ctx\)\) \{[^}]+\}/, "")
   // A hidden editor tab has no viewport. Keep the last real measurements.
   .replace("var fittedHeight = body.clientHeight;", "var fittedHeight = body.clientHeight, suspended = false;")
@@ -101,6 +109,8 @@ const scripts = modules.map(browser).join("\n;\n")
         collapsedGroupByKey = state.groups;
     },`);
 if (scripts.includes("return 'std-pictures/'") || scripts.includes("platform-data-history.png") ||
+    !scripts.includes("!stdPictureUrl(raw)") || !scripts.includes("root.standardPictureUrl") || !scripts.includes("std.dataset.stdPicture") ||
+    scripts.includes("resource || isInterface85Context(ctx) ? '' : stdPictureUrl(ref)") ||
     !scripts.includes("bindViewState:") || !scripts.includes("{ pictureResource, pictureVariantsNow") ||
     !scripts.includes("referenceCache.set(") || !scripts.includes("options?.preserveScroll") || !scripts.includes("suspended = true") ||
     !scripts.includes("stop.update =") || !scripts.includes("keepStop.update(") ||

@@ -420,7 +420,7 @@ window.formAppearance = (() => {
         const current = value(setting, "Ref");
         const commonPictures = projects.objects("CommonPicture", projects.forPath(t.n.path));
         const names = new Set([...commonPictures.map(n => "CommonPicture." + n.label),
-          ...Object.keys(knownPictures).sort((a, b) => a.localeCompare(b, "en")).map(k => "StdPicture." + k)]);
+          ...standardPictures.names.map(k => "StdPicture." + k)]);
         if (current) names.add(current);
         field.append(new Option(tr("Без картинки"), ""));
         for (const ref of names) field.append(new Option(ref, ref));
