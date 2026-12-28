@@ -1,10 +1,13 @@
 """The window of an external file: the first main schema of a report and the types of the linked configuration."""
 
 import os
+from pathlib import Path
+import subprocess
 import unittest
 
 from test_mcp_modules import McpArea, PURPOSE
 from check_forms import descriptor, expect, write
+from git_workspace import execute
 from metadata import xml
 from project_setup import create_external_folder, external_xml
 from storage import workspace_scope
@@ -87,6 +90,104 @@ class ExternalWindow(McpArea):
             write(folder, f"{name}/{name}.xml", external_xml(kind, name))
         self.attach("externalFolder", folder, owner="main")
         return folder, extension
+
+    def test_folder_git(self):
+        folder, _ = self.external_folder()
+        repo = self.folder / "Репозиторий"
+        target = repo / folder.name
+        group, *members = self.ws.state["projects"][-3:]
+        write(folder, "bin/Обмен.epf", "build")
+        write(folder, ".BetterTools/private.json", "{}")
+        with self.page() as page:
+            row = page.locator(".projectRow").filter(has_text=folder.name)
+            menu = page.locator("#wsMenu")
+            page.click("#collapse")
+            row.click(button="right")
+            menu.get_by_text("Подключить к Git…").click()
+            page.click("#gitNewRepo")
+            page.fill("#wsNewGitRoot", str(repo))
+            page.click("#wsApply")
+            expect(page.locator("#gitMoveTo")).to_have_text(str(target))
+            page.check("#gitMoveConfirmed")
+            page.click("#wsApply")
+            expect(page.locator("#wsError")).to_be_empty()
+            expect(page.locator("#wsDialog")).to_be_hidden()
+            self.assertEqual(self.ws.view()["projects"][-3]["gitRoot"], str(repo))
+            expect(page.locator("#gitProject")).to_have_value(group["id"])
+            self.assertFalse(folder.exists())
+            for before, after in zip(members, self.ws.state["projects"][-2:], strict=True):
+                path = target / Path(before["path"]).relative_to(folder)
+                self.assertEqual(after, dict(before, path=str(path)))
+                self.assertTrue(path.is_file())
+            # CI can run the IDE without the bundled desktop status worker.
+            files = execute(self.ws, dict(op="files", project=group["id"]))["files"]
+            execute(self.ws, dict(op="stageProject", confirm=True, paths=files, project=group["id"]))
+            staged = subprocess.check_output(["git", "ls-files", "-z"], cwd=target).decode().split("\0")
+            self.assertIn(".BetterTools/external-folder.json", staged)
+            self.assertIn("Обмен/Обмен.xml", staged)
+            self.assertIn("Остатки/Остатки.xml", staged)
+            self.assertNotIn("bin/Обмен.epf", staged)
+            self.assertNotIn(".BetterTools/private.json", staged)
+            page.click("#perspective button[value=development]")
+            row.click(button="right")
+            expect(menu).to_contain_text("Открыть в Гит")
+            menu.get_by_text("Групповая разработка").click()
+            menu.get_by_text("Показать историю").click()
+            expect(page.locator("#gitProject")).to_have_value(group["id"])
+
+    def test_folder_git_with_other_project_problems(self):
+        from test_object_problems import analyzer
+
+        folder, _ = self.external_folder()
+        repo = self.folder / "existing"
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        path = "Catalogs/Сотрудники/Ext/ManagerModule.bsl"
+        write(self.main, path, "// Модуль основной конфигурации")
+        with self.page() as page:
+            page.route("**/api/bsl", analyzer)
+            page.reload()
+            page.wait_for_selector(".projectRow")
+            self.open_module(page, path)
+            page.click("#toggleProblems")
+            expect(page.locator("#problemList")).to_contain_text("ParseError")
+            page.click("#collapse")
+            page.locator(".projectRow").filter(has_text=folder.name).click(button="right")
+            page.locator("#wsMenu").get_by_text("Подключить к Git…").click()
+            page.select_option("#wsGitRepository", "other")
+            page.fill("#wsGitRoot", str(repo))
+            page.check("#gitMoveConfirmed")
+            page.click("#wsApply")
+            page.wait_for_selector("#wsDialog:not([open]), #wsError:not(:empty)", state="attached")
+            self.assertTrue((repo / folder.name / "Обмен/Обмен.xml").is_file())
+            self.assertFalse(folder.exists())
+            expect(page.locator("#wsError")).to_be_empty()
+            expect(page.locator("#gitBar")).to_be_visible()
+            page.click("#perspective button[value=development]")
+            page.click("#problemFilter")
+            page.check("#problemAll")
+            page.click("#problemApply")
+            expect(page.locator("#problemList")).to_contain_text("ParseError")
+
+    def test_git_move_refresh_failure(self):
+        folder, _ = self.external_folder()
+        repo = self.folder / "repo"
+        with self.page() as page:
+            page.click("#collapse")
+            page.locator(".projectRow").filter(has_text=folder.name).click(button="right")
+            page.locator("#wsMenu").get_by_text("Подключить к Git…").click()
+            page.click("#gitNewRepo")
+            page.fill("#wsNewGitRoot", str(repo))
+            page.click("#wsApply")
+            page.check("#gitMoveConfirmed")
+            page.evaluate("() => { gitTools.select = () => { throw Error('refresh failed'); }; }")
+            page.click("#wsApply")
+            question = page.locator("dialog.question")
+            expect(question).to_contain_text(str(repo / folder.name))
+            expect(question).to_contain_text("refresh failed")
+            page.click("dialog.question .yes")
+            expect(page.locator("#wsDialog")).to_be_hidden()
+            self.assertFalse(folder.exists())
+            self.assertEqual(self.ws.view()["projects"][-3]["path"], str(repo / folder.name))
 
     def test_folder_during_layout_restore(self):
         folder, _ = self.external_folder()

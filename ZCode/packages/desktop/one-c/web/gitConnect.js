@@ -3,15 +3,15 @@ window.createGitConnection = ({ modal, field, select, val, post, nodes, busy, co
   const external = p.kind === "external";
   const source = external ? p.path.replace(/[\\/][^\\/]+$/, "") : p.path;
   const sep = source.includes("\\") ? "\\" : "/";
-  const name = external ? p.entry.slice(0, -4) : node.data.name;
+  const basename = (path) => path.split(/[\\/]/).pop();
+  const name = external ? p.entry.slice(0, -4) : node.data?.name;
   const kind = external ? (node.data.kind === "ExternalReport" ? "erf" : "epf") : "cfe";
-  const folder = p.kind === "configuration" ? "cf" : kind + sep + name;
+  const folder = p.kind === "externalFolder" ? basename(source) : p.kind === "configuration" ? "cf" : kind + sep + name;
   const owner = nodes.find((n) => n.workspaceId === p.owner)?.project.gitRoot;
   const roots = [...new Set(nodes.map((n) => n.project.gitRoot).filter(Boolean))];
   const token = crypto.randomUUID();
   const request = (op, data) => post({ op, token, project: p.id, ...data }, "git");
   const join = (base, tail) => base.replace(/[\\/]+$/, "") + sep + tail.replace(/\//g, sep);
-  const basename = (path) => path.split(/[\\/]/).pop();
   let selection = owner || "", subfolder = folder, newRoot = "", otherRoot = "", origin = "";
   let copying = false;
   let stopping = false;
@@ -35,7 +35,9 @@ window.createGitConnection = ({ modal, field, select, val, post, nodes, busy, co
     }
   }
   async function submit() {
-    const changed = tabs.find(t => t.n.workspaceId === p.id && (t.dirty || t.saving));
+    const moved = new Set(nodes.filter(n => n.workspaceId === p.id || n.project.externalFolder === p.id)
+      .map(n => n.workspaceId));
+    const changed = tabs.find(t => moved.has(t.n.workspaceId) && (t.dirty || t.saving));
     if (changed) throw Error(tr("Сохраните изменения на вкладке \"{title}\".", { title: (ownerTab(changed).title) + "" }));
     if (busy()) throw Error(tr("Дождитесь завершения операций 1С."));
     const root = val("GitRoot"), sub = val("GitFolder");
@@ -55,9 +57,17 @@ window.createGitConnection = ({ modal, field, select, val, post, nodes, busy, co
       void poll();
       const next = await result;
       copying = false;
-      await connected(next, p.id);
-      if (next.moveWarning)
-        await ask(next.moveWarning, { title: tr("Репозиторий подключён"), yes: tr("Понятно"), no: "" });
+      // The server has already published the files and changed the workspace paths.
+      // A refresh error must not leave the transfer form ready for a second submission.
+      let warning = next.moveWarning;
+      try {
+        await connected(next, p.id);
+      } catch (error) {
+        warning = [warning, tr("Проект перенесён в «{path}». Не удалось обновить окно. Откройте рабочую область заново.",
+          { path: join(root, sub) }), error.message].filter(Boolean).join("\n");
+      }
+      if (warning)
+        await ask(warning, { title: tr("Репозиторий подключён"), yes: tr("Понятно"), no: "" });
     } finally {
       copying = false;
       $("gitTransfer").hidden = true;

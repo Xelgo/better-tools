@@ -77,18 +77,66 @@ def check(root, pw):
         page.click("#gitStage")
         page.wait_for_selector("#gitChanges [data-staged=true]")
         assert git("diff", "--cached", "--name-only", "-z").rstrip("\0") == file.name
+        expect(page.locator("#gitCommitAuthor")).to_have_value("Test <test@example.org>")
+        page.fill("#gitCommitAuthor", "Автор <author@example.org>")
+        page.fill("#gitCommitter", "Коммиттер <committer@example.org>")
         page.fill("#gitMessage", "second")
         page.locator("#gitChanges").screenshot(path=".tools/git-push-panel.png")
         page.click("#gitCommit")
         page.click("dialog.question .yes")
         expect(page.locator("#gitHistory")).to_contain_text("second", timeout=12000)
         assert git("log", "-1", "--format=%s") == "second"
+        assert git("log", "-1", "--format=%an %ae %cn %ce") == "Автор author@example.org Коммиттер committer@example.org"
+        expect(page.locator("#gitCommitAuthor")).to_have_value("Test <test@example.org>")
 
         def invoke(op, ok=True, **data):
             response = page.request.post(url + "api/git", data=dict(project="main", op=op, **data),
                                          headers={"Origin": url.rstrip("/"), "X-1C-Editor": "1"})
             assert response.ok == ok, response.text()
             return response.json()
+
+        menu = page.locator("#wsMenu")
+        restore = menu.get_by_text("Заменить на HEAD-ревизию")
+        original = doc.read_bytes()
+        doc.write_bytes(original + b"\n")
+        file.write_text("staged", encoding="utf8")
+        git("add", file.name)
+        file.write_text("working", encoding="utf8")
+        other = root / "new.bsl"
+        other.write_text("keep", encoding="utf8")
+        for paths in ([file.name, other.name], [file.name, "../outside"], [file.name, ".BetterTools/ui.json"]):
+            invoke("restoreHead", False, paths=paths, confirm=True)
+        assert file.read_text() == "working"
+        page.click("#gitRefresh")
+        changed = page.locator("#gitWorking [data-path]")
+        expect(changed).to_have_count(3)
+        changed.filter(has_text=other.name).click(button="right")
+        expect(restore).to_be_disabled()
+        page.keyboard.press("Escape")
+        page.fill("#gitFileFilter", ".TXT")
+        expect(changed).to_have_count(1)
+        changed.first.click(button="right")
+        menu.get_by_text("Добавить в индекс").click()
+        expect(changed).to_have_count(0)
+        page.locator("#gitStaged [data-path]").first.click(button="right")
+        menu.get_by_text("Убрать из индекса").click()
+        expect(changed).to_have_count(1)
+        page.fill("#gitFileFilter", "")
+        page.click("#gitTreeView")
+        changed.filter(has_text=file.name).click()
+        changed.filter(has_text=doc.name).click(modifiers=["ControlOrMeta"])
+        for confirm in ("button:not(.yes)", ".yes"):
+            changed.filter(has_text=file.name).click(button="right")
+            expect(page.locator('#gitWorking [aria-pressed=true]')).to_have_count(2)
+            restore.click()
+            expect(page.locator("dialog.question")).to_contain_text(doc.name)
+            assert file.read_text() == "working"
+            page.click("dialog.question " + confirm)
+        expect(changed).to_have_count(1)
+        assert file.read_text() == "second" and doc.read_bytes() == original
+        assert other.read_text() == "keep" and not git("diff", "--cached", "--name-only")
+        other.unlink()
+        page.click("#gitListView")
 
         nested = root / "Папка" / "Модуль"
         nested.mkdir(parents=True)

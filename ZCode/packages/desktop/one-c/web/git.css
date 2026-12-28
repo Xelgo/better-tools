@@ -310,8 +310,61 @@ body.dark #tree .gitChanged {
 #gitStatus.warning {
   color: var(--tree-rose);
 }
-#gitSummary {
-  flex: none;
+#gitChanges .gitBody {
+  container-type: size;
+}
+.gitChangesHeader, .gitChangesContent, .gitCommitForm, .gitCommitForm label {
+  display: flex;
+  gap: 6px;
+}
+.gitChangesHeader, .gitCommitForm label {
+  align-items: center;
+}
+#gitSummary, .gitCommitForm input {
+  flex: 1;
+  min-width: 0;
+}
+#gitFileFilter {
+  width: min(46%, 15em);
+}
+.gitCommitForm label span {
+  width: 6.5em;
+  color: var(--muted);
+}
+.gitChangesContent, .gitCommitForm {
+  flex-direction: column;
+}
+.gitChangesContent {
+  flex: 1;
+}
+@container (width < 650px) and (height < 440px) {
+  .gitChangesContent #gitFiles {
+    flex-basis: 123px;
+    grid-template-rows: repeat(2, minmax(58px, 1fr));
+  }
+  .gitCommitForm {
+    gap: 3px;
+  }
+  .gitChangesContent #gitMessage {
+    height: 38px;
+  }
+  .gitChangesContent .gitCommitForm input, .gitChangesHeader #gitFileFilter {
+    padding-block: 1px;
+  }
+}
+@container (min-width: 650px) {
+  .gitChangesContent {
+    flex-direction: row;
+    gap: 10px;
+  }
+  .gitChangesContent #gitFiles, .gitCommitForm {
+    min-width: 0;
+    flex: 1;
+  }
+  .gitCommitForm #gitMessage {
+    flex: 1;
+    resize: none;
+  }
 }
 .gitPatch {
   flex: 1 0 80px;

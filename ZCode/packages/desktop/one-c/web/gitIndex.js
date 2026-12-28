@@ -11,7 +11,8 @@ window.selectListRows = (selected, keys, additive, range) => {
 // The same file can have both a working copy and a staged version. Selection belongs to one side.
 window.createGitIndex = ({ change, inspect }) => {
   let tree = false, ready = false, currentProject, activeSide, anchor;
-  let selected = new Set();
+  let selected = new Set(), snapshot;
+  const fileFilter = $("gitFileFilter");
   const height = 25;
   const ctrl = (event) => event.ctrlKey || event.metaKey;
   const fileName = (path) => path.slice(path.lastIndexOf("/") + 1);
@@ -59,6 +60,10 @@ window.createGitIndex = ({ change, inspect }) => {
     side.list.ondblclick = (e) => {
       const folder = e.target.closest("[data-folder]");
       if (ready && folder && !e.target.closest(".gitTwisty")) toggle(side, Number(folder.dataset.row));
+    };
+    side.list.oncontextmenu = (e) => {
+      const button = e.target.closest("[data-row]");
+      if (button && ready) menu(side, Number(button.dataset.row), e);
     };
     side.list.onkeydown = (e) => keyboard(side, e);
     side.list.onscroll = () => {
@@ -187,7 +192,7 @@ window.createGitIndex = ({ change, inspect }) => {
     list.querySelector('[data-row="' + index + '"]')?.focus({ preventScroll: true });
   }
 
-  function choose(side, index, range, additive) {
+  function choose(side, index, range, additive, preview = true) {
     const row = side.rows[index];
     const first = range && side === activeSide ? side.rows.findIndex((item) => item.path === anchor) : -1;
     if (activeSide !== side) selected.clear();
@@ -200,14 +205,70 @@ window.createGitIndex = ({ change, inspect }) => {
     window.selectListRows(selected, paths, additive, range);
     focusRow(side, index);
     controls();
-    if (!row.children && !range && !additive) inspect(row.path, side.staged);
+    if (preview && !row.children && !range && !additive) inspect(row.path, side.staged);
+  }
+
+  function copyPaths() {
+    return navigator.clipboard.writeText([...selected].join("\n"))
+      .then(() => status(tr("Скопировано")), () => status(tr("Не удалось скопировать"), true));
+  }
+
+  // Git reports paths from the shared folder. The editor addresses each member by its own ID.
+  function editorPath(path) {
+    const node = projects.gitNodes.find(n => n.workspaceId === currentProject);
+    if (!node) return;
+    if (node.project.kind !== "externalFolder") return node.project.prefix + path;
+    const slash = path.indexOf("/");
+    if (slash < 1) return;
+    const member = node.children.find(n => n.project.entry.slice(0, -4) === path.slice(0, slash));
+    if (member) return member.project.prefix + path.slice(slash + 1);
+  }
+
+  function menu(side, index, event) {
+    const row = side.rows[index];
+    if (side !== activeSide || row.children || !selected.has(row.path)) choose(side, index, false, false, false);
+    const paths = [...selected], before = snapshot;
+    if (!paths.length) return;
+    const guard = fn => () => {
+      if (!ready || snapshot !== before || side !== activeSide ||
+          paths.length !== selected.size || paths.some(path => !selected.has(path))) throw Error(tr("Откройте меню заново."));
+      return fn();
+    };
+    const missing = paths.some(path => side.entries.get(path).isUntracked || side.entries.get(path).x === "A");
+    const file = paths.length === 1 && /\.(bsl|xml|bin|mxl)$/i.test(paths[0]) && editorPath(paths[0]);
+    const locate = async open => {
+      const node = await resolveFileNode(file);
+      if (!node) throw Error(tr("Объекта нет в навигаторе"));
+      await showInTree(node, open);
+    };
+    const reason = !snapshot.commits.length ? tr("Нет коммитов") : missing ? tr("Нет версии в HEAD") : "";
+    const restore = () => change("restoreHead", { paths }, {
+      text: tr("Заменить выбранные файлы версией HEAD? Изменения в рабочей копии и индексе будут потеряны. Файлов: {count}",
+        { count: String(paths.length) }) + "\n" + paths.slice(0, 5).join("\n") + (paths.length > 5 ? "\n…" : ""),
+      title: tr("Заменить на HEAD-ревизию"), yes: tr("Заменить"), danger: true,
+    });
+    projects.menuAt(event, [
+      [tr("Открыть рабочую копию"), "file-code-2", guard(() => locate(true)), !file],
+      [side.staged ? tr("Сравнить индекс с HEAD") : tr("Сравнить с индексом"), "git-compare",
+        guard(() => inspect(paths[0], side.staged)), paths.length !== 1],
+      [side.staged ? tr("Убрать из индекса") : tr("Добавить в индекс"), side.staged ? "minus" : "plus",
+        guard(() => submit(side, false))],
+      [tr("Заменить на HEAD-ревизию"), "undo-2", guard(restore), !!reason, reason],
+      null,
+      [tr("Показать в навигаторе"), "folder-open", guard(() => locate(false)), !file],
+      [tr("Показать историю"), "history", guard(() => gitTools.showHistory(currentProject, paths[0], true)),
+        paths.length !== 1 || missing],
+      [tr("Копировать пути"), "copy", guard(copyPaths), false, "Ctrl+C"],
+    ]);
   }
 
   function keyboard(side, e) {
     if (!ready || !side.rows.length || e.altKey) return;
     const index = Math.max(0, side.cursor);
     const row = side.rows[index];
-    if (ctrl(e) && e.code === "KeyA") {
+    if (ctrl(e) && e.code === "KeyC" && side === activeSide && selected.size) {
+      void copyPaths();
+    } else if (ctrl(e) && e.code === "KeyA") {
       activeSide = side;
       selected = new Set(side.entries.keys());
       anchor = row.path;
@@ -236,16 +297,29 @@ window.createGitIndex = ({ change, inspect }) => {
   $("gitListView").onclick = () => setTree(false);
   $("gitTreeView").onclick = () => setTree(true);
 
-  function render(snapshot, project) {
+  function render(next, project) {
+    snapshot = next;
     if (project !== currentProject) {
+      fileFilter.value = "";
       currentProject = project;
       selected.clear();
       anchor = activeSide = null;
       for (const side of sides) side.closed.clear();
     }
+    updateFiles();
+    controls(false);
+  }
+
+  function updateFiles() {
+    const query = fileFilter.value.trim().toLowerCase();
     for (const side of sides) {
       const changes = side.staged ? snapshot?.stagedChanges : snapshot?.unstagedChanges;
-      side.entries = new Map((changes || []).map((c) => [c.workspaceRelativePath, c]));
+      side.all = changes || [];
+      side.entries = new Map(side.all.filter(c => c.workspaceRelativePath.toLowerCase().includes(query))
+        .map(c => [c.workspaceRelativePath, c]));
+      $(side.command + "All").title = query
+        ? side.staged ? tr("Убрать найденные файлы из индекса") : tr("Добавить найденные файлы в индекс")
+        : $(side.command + "All").getAttribute("aria-label");
       side.root = null;
       side.folders.clear();
       side.list.parentElement.classList.toggle("gitEmpty", !side.entries.size);
@@ -254,14 +328,17 @@ window.createGitIndex = ({ change, inspect }) => {
     if (snapshot && activeSide) {
       for (const path of selected) if (!activeSide.entries.has(path)) selected.delete(path);
     }
-    controls(false);
   }
+  fileFilter.oninput = () => {
+    updateFiles();
+    controls();
+  };
 
   function submit(side, all, question) {
     if (!ready || (!all && side !== activeSide)) return;
     const paths = all ? [...side.entries.keys()] : [...selected];
     if (!paths.length) return;
-    const whole = all || (side.staged && selected.size === side.entries.size);
+    const whole = (all || side.staged) && paths.length === side.all.length;
     return change((side.staged ? "unstage" : "stage") + (whole ? "Project" : ""), { paths }, question, () => {
       activeSide = side.staged ? working : staged;
       selected = all ? new Set() : new Set(paths);
@@ -270,5 +347,11 @@ window.createGitIndex = ({ change, inspect }) => {
   }
 
   for (const side of sides) new ResizeObserver(() => draw(side)).observe(side.list);
-  return { render, controls, stageProject: (question) => submit(working, true, question) };
+  function stageProject(question) {
+    fileFilter.value = "";
+    updateFiles();
+    controls();
+    return submit(working, true, question);
+  }
+  return { render, controls, stageProject };
 };

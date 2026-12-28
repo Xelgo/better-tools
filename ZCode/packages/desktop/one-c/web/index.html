@@ -667,12 +667,21 @@
               <button class="gitClose" data-icon="x" title="Скрыть панель" aria-label="Скрыть панель"></button>
             </div>
             <div class="gitBody">
-              <div id="gitSummary"></div>
-              <div id="gitFiles"></div>
-              <textarea id="gitMessage" rows="3" placeholder="Сообщение коммита" aria-label="Сообщение коммита"></textarea>
-              <div class="gitRow gitCommitActions">
-                <button id="gitPushHead" title="Отправить текущую ветку (push HEAD)"><span data-icon="cloud-upload"></span>Отправить HEAD…</button>
-                <button id="gitCommit">Зафиксировать индекс</button>
+              <div class="gitChangesHeader">
+                <div id="gitSummary"></div>
+                <input id="gitFileFilter" type="search" placeholder="Фильтр файлов" aria-label="Фильтр файлов">
+              </div>
+              <div class="gitChangesContent">
+                <div id="gitFiles"></div>
+                <div class="gitCommitForm">
+                  <textarea id="gitMessage" rows="3" placeholder="Сообщение коммита" aria-label="Сообщение коммита"></textarea>
+                  <label><span>Автор</span><input id="gitCommitAuthor" placeholder="Имя &lt;email&gt;"></label>
+                  <label><span>Коммиттер</span><input id="gitCommitter" placeholder="Имя &lt;email&gt;"></label>
+                  <div class="gitRow gitCommitActions">
+                    <button id="gitPushHead" title="Отправить текущую ветку (push HEAD)"><span data-icon="cloud-upload"></span>Отправить HEAD…</button>
+                    <button id="gitCommit">Зафиксировать индекс</button>
+                  </div>
+                </div>
               </div>
             </div>
           </div>

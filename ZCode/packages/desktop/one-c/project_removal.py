@@ -10,7 +10,7 @@ from sources import METADATA_DIRS, external_descriptor, identify, linked
 from storage import load_registry
 
 
-def protected_paths(state, project, registry):
+def protected_paths(state, project, registry, *, moving=()):
     yield registry.parent
     for file in registry.parent.glob("*.json"):
         if file == registry:
@@ -23,7 +23,7 @@ def protected_paths(state, project, registry):
         if saved.get("workspacePath"):
             yield Path(saved["workspacePath"])
     for row in state["projects"]:
-        if row["id"] != project["id"]:
+        if row["id"] != project["id"] and row["id"] not in moving:
             yield Path(row["path"])
         if row.get("source"):
             yield Path(row["source"])
