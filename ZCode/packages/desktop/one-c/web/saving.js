@@ -65,13 +65,19 @@ window.saveFromPanel = function saveFromPanel(field) {
 
 async function saveActive() {
   const t = active;
-  if (t?.previewing) {
-    try { await t.previewing; } catch { return; }
-    if (active !== t) return;
+  const targets = saveTargets(t);
+  for (const tab of targets) {
+    if (tab.quiet) await tab.saving;
+    if (tab.previewing) {
+      try { await tab.previewing; } catch { return; }
+      if (active !== t) return;
+    }
+    if (tab.saving) return;
   }
-  // The command given during an automatic save waits for it.
-  if (t?.quiet) await t.saving;
-  if (t) await saveTab(t);
+  for (const tab of targets) {
+    if (!tabs.includes(tab)) return;
+    if (await saveTab(tab) || tab.dirty) return;
+  }
 }
 /** Save one tab and return the reason of a failure. A quiet save leaves the editor alone and reports nothing. */
 async function saveTab(t, quiet = false) {

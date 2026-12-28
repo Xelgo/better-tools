@@ -480,13 +480,21 @@ async function show(n, mode = n.kind === "bsl" ? "bsl" : "xml", background = fal
   }
   return t;
 }
+function saveTargets(t) {
+  // Переименование элементов формы обновляет ссылки в уже сохранённом модуле.
+  if (t?.formTab) return [t, t.formTab];
+  if (t?.moduleTab) return [t.moduleTab, t];
+  return t ? [t] : [];
+}
 function refreshActions() {
   const t = $("gitDiff").hidden ? active : null;
   $("formDesign").classList.toggle("changed", !!ownerTab(t)?.dirty);
   $("formModule").classList.toggle("changed", !!ownerTab(t)?.moduleTab?.dirty);
   // An automatic save does not switch the buttons off every few seconds.
   const saving = t?.saving && !t.quiet;
-  $("save").disabled = !t?.dirty || saving || t.support === 0;
+  const targets = saveTargets(t);
+  $("save").disabled = !targets.some(tab => tab.dirty && tab.support !== 0) ||
+    targets.some(tab => tab.saving && !tab.quiet);
   $("undoDraft").disabled = !t || saving || t.support === 0 || !(t.pendingQuery || t.model?.canUndo() || t.history.length);
   $("redoDraft").disabled = !t || saving || t.support === 0 || !(t.model?.canRedo() || t.redo.length);
   $("panelToggle").disabled = !t || t.mode === "xml" || templateModes.includes(t.mode) || visualFiles.includes(t.mode);
