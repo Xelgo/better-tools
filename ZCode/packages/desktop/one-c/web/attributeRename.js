@@ -263,15 +263,16 @@ window.renameMetadataItem = async (tab, node) => {
     checkClean(new Set([tab.path]));
     const engine = bslContext.ensureStarted(tab.path);
     let offset = 0;
-    do {
+    for (;;) {
       const result = await review({ offset, limit: 1000 });
       if (signal.aborted) return;
       body.reviewToken = result.reviewToken;
       body.revision = result.revision;
       changes.push(...result.changes);
       attention.push(...result.attention);
+      if (result.nextOffset === null) break;
       offset = result.nextOffset;
-    } while (offset !== null);
+    }
     checkClean(new Set(changes.map(row => project.project.prefix + row.path)));
     attention.forEach((row, index) => {
       row.index = index;
