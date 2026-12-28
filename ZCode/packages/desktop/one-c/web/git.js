@@ -565,15 +565,16 @@ window.gitTools = (() => {
     return projects.gitNodes.find((n) => n.workspaceId === id) || projects.gitNodes[0];
   }
 
+  function listProjects() {
+    $("gitProject").replaceChildren(...projects.gitNodes.map(n => new Option(n.project.label, n.workspaceId)));
+  }
+
   async function open() {
     if (writing) return;
-    const nodes = projects.gitNodes;
     const target = requested;
     requested = null;
     const next = chosen(target?.id);
-    $("gitProject").replaceChildren(
-      ...nodes.map((n) => new Option(n.project.label, n.workspaceId)),
-    );
+    listProjects();
     if (project !== next?.workspaceId) {
       if (project) drafts.set(project, $("gitMessage").value);
       project = next?.workspaceId;
@@ -602,7 +603,14 @@ window.gitTools = (() => {
 
   /** The project shown here may have been removed from the workspace. */
   function projectsChanged() {
-    if (!project || projects.gitNodes.some((n) => n.workspaceId === project)) return;
+    if (!project || projects.gitNodes.some((n) => n.workspaceId === project)) {
+      if (!$("gitBar").hidden) {
+        listProjects();
+        if (project) $("gitProject").value = project;
+        else void open();
+      }
+      return;
+    }
     void gitHistory.open();
     if (!$("gitBar").hidden) void open();
   }

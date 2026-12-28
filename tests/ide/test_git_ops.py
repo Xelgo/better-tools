@@ -45,6 +45,24 @@ class Operations(Repository):
         self.file.write_text(text + "\n", encoding="utf8")
         return self.commit(text)
 
+    def test_project_template_commit(self):
+        folder = self.repo / "new"
+        folder.mkdir()
+        project = dict(path=str(folder), kind="configuration", label="Шаблон")
+        (folder / "template.xml").write_bytes(b"empty")
+        self.file.write_bytes(b"unrelated")
+        git(self.repo, "add", "cf/note.txt")
+        staged = git(self.repo, "ls-files", "-s")
+        with patch.dict(os.environ, GIT_AUTHOR_NAME=""):
+            with self.assertRaises(ValueError):
+                git_workspace.initialize_project(project, True)
+        self.assertEqual(git(self.repo, "ls-files", "-s"), staged)
+        self.assertEqual(git(self.repo, "rev-parse", "HEAD"), self.base)
+        result = git_workspace.initialize_project(project, True)
+        self.assertFalse(result["created"])
+        self.assertEqual(git(self.repo, "diff", "--name-only", self.base, result["commit"]), "new/template.xml")
+        self.assertEqual(git(self.repo, "diff", "--cached", "--name-only"), self.file.relative_to(self.repo).as_posix())
+
     def test_names_and_merged_refs(self):
         head = self.change("Файл")
         for action in ("branch", "tag"):

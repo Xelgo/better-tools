@@ -174,6 +174,88 @@ class ExternalFolderMcp(unittest.TestCase):
             listed = call(client, "list_projects")["projects"]
             self.assertIn(dict(folder, applications=[], buildApplication=dict(id=self.selected, name=None)), listed)
 
+    def test_live_workspace(self):
+        parent = Path(self.enterContext(TemporaryDirectory(dir=os.getenv("BT_TEST_EXTERNAL_PARENT")))).resolve()
+        db = runtime(self.area) / "tmp" / "БазаПроверки"
+        create_base(installed()[self.version], db)
+        with workspace(self.area) as area:
+            base = dict(kind="file", name="Проверка", version=self.version, folder=str(db))
+            app = change(area, op="bind", owner=self.owner, base=base)["apps"][-1]
+        args = dict(projectId=self.owner, applicationId=app["id"], name="Внешние", parentPath=str(parent))
+        other = self.root / "Другая"
+        with sync_playwright() as pw, reader(other) as second, reader(self.area) as url, stdio(url) as client:
+            browser = launch(pw)
+            page = browser.new_page()
+            errors = []
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            page.goto(url)
+            expect(page.locator("#mcpStatus")).to_have_attribute("data-state", "ready")
+            folder = call(client, CREATE, **args)
+            page.wait_for_function("id => selected?.workspaceId === id", arg=folder["id"], timeout=5000)
+            here = call(client, "get_current_workspace")
+            self.assertEqual(here, call(client, "list_projects")["workspace"])
+            self.assertEqual(here["path"], str(self.area))
+            with stdio(second) as direct:
+                there = call(direct, "get_current_workspace")
+                self.assertIn(there, call(client, "list_workspaces")["workspaces"])
+                self.assertEqual(there["path"], str(other))
+                call(client, CREATE, **dict(args, name="Чужой"), workspaceId=there["id"], error="workspaceId")
+                self.assertFalse((parent / "Чужой").exists())
+                self.assertEqual(len(call(direct, "list_projects")["projects"]), 1)
+
+            page.evaluate("ideSettings.open('interface')")
+            page.locator("#wsInitGit").check()
+            page.locator('#wsForm [type="submit"]').click()
+            expect(page.locator("#wsDialog")).not_to_be_visible()
+            managed = call(client, CREATE, **dict(args, name="Общие"), workspaceId=here["id"])
+            repo = Path(managed["path"])
+
+            def git(*args):
+                return subprocess.check_output(["git", *args], cwd=repo, encoding="utf8").strip()
+
+            self.assertEqual(git("branch", "--show-current"), "main")
+            self.assertIn("* -text", (repo / ".gitattributes").read_text("ascii"))
+            self.assertFalse((Path(folder["path"]) / ".git").exists())
+            git("config", "user.name", "Test")
+            git("config", "user.email", "test@example.invalid")
+            write(repo, "unrelated.txt", "outside")
+            git("add", "unrelated.txt")
+            member = call(client, "create_external_member", projectName=managed["name"], kind="processor",
+                          name="Пример", initialCommit=True)
+            name = member["projectName"]
+            self.assertFalse((repo / name / ".git").exists())
+            self.assertEqual(git("diff", "--cached", "--name-only"), "unrelated.txt")
+            ignored = ["test.epf", "test.ERF", ".metadata/BetterTools/log", ".BetterTools/ui.json"]
+            self.assertEqual(git("check-ignore", *ignored).splitlines(), ignored)
+            self.assertTrue(git("rev-parse", "HEAD"))
+            page.wait_for_function("id => selected?.workspaceId === id && selected.collection.open && selected.project.gitRoot",
+                                   arg=member["projectId"])
+            form = f"ExternalDataProcessor.{name}.Form.Основная"
+            call(client, "create_metadata", projectName=name, fqn=form, setAsDefault=True)
+            call(client, "open_in_editor", projectName=name, formPath=form)
+            page.wait_for_function("active?.mode === 'form' && active.ready")
+            call(client, "open_in_editor", projectName=name, modulePath=member["modulePath"])
+            page.wait_for_function("active?.mode === 'bsl' && active.ready")
+            self.assertTrue(git("diff", "--stat", "HEAD"))
+            saved = saved_module(client, name, member["modulePath"], "// Изменение модуля")
+            build = wait_for(client, name, saved["build"])
+            page.wait_for_function("active.model.getValue().includes('Изменение модуля')")
+            self.assertTrue(Path(build["outputPath"]).is_file())
+            source = self.root / "Отдельная"
+            write(source, "Configuration.xml", descriptor("Configuration", source.name))
+            added = call(client, "add_project_to_workspace", kind="configuration", path=str(source))
+            page.wait_for_function("id => selected?.workspaceId === id", arg=added["id"])
+            self.assertFalse((source / ".git").exists())
+            self.assertTrue(call(client, "refresh_workspace")["windows"])
+            # Direct API changes do not emit MCP events. The revision in source-changes must suffice.
+            ide(url, op="project", id=added["id"], kind="configuration", path=str(source), label="НовоеИмя")
+            page.wait_for_function("projects.nodes.some(n => n.label === 'НовоеИмя')")
+            ide(url, op="detach", id=added["id"])
+            page.wait_for_function("id => !projects.nodes.some(n => n.workspaceId === id)", arg=added["id"])
+            self.assertTrue((source / "Configuration.xml").is_file())
+            self.assertFalse(errors)
+            browser.close()
+
     def test_registration_error_rolls_back_the_folder(self):
         with workspace(self.area) as area:
             before = area.view()

@@ -314,6 +314,56 @@ class McpModules(McpArea):
         self.assertIn('только с основной конфигурацией "Учёт"', self.ask(tool)["error"])
         self.assertEqual(self.ask(tool, "Нет")["error"], "Проверьте projectName в list_projects.")
 
+    def test_workspace_commands(self):
+        other = self.folder / "Другая"
+        write(other, "Configuration.xml", descriptor("Configuration", other.name))
+        args = dict(kind="configuration", path=str(other))
+        current, listing, rejected, unattended = self.call(
+            ("get_current_workspace", {}), ("list_projects", {}),
+            ("add_project_to_workspace", dict(args, workspaceId=root_key(other))),
+            ("open_in_editor", dict(projectName="Учёт", modulePath=COMMON)))
+        self.assertEqual(current, listing["workspace"])
+        self.assertEqual(current["id"], self.key)
+        self.assertIn("workspaceId", rejected["error"])
+        self.assertIn("IDE", unattended["error"])
+        with self.page() as page:
+            page.wait_for_function("document.querySelector('#mcpStatus').dataset.state === 'ready'")
+            self.open_module(page, COMMON)
+            page.evaluate("editor.setValue('// Черновик')")
+            added, refreshed = self.call(("add_project_to_workspace", dict(args, workspaceId=self.key)),
+                                         ("refresh_workspace", {}))
+            self.assertEqual(refreshed["windows"], 1)
+            page.wait_for_function("id => selected?.workspaceId === id", arg=added["id"])
+            self.assertEqual(page.evaluate("editor.getValue()"), "// Черновик")
+            self.assertTrue(page.evaluate("active.dirty"))
+            result = self.ask("open_in_editor", "Дополнение", fqn="Catalog.Товары")
+            self.assertEqual(result["windows"], 1)
+            page.wait_for_function("active?.mode === 'object' && active.ready && active.path.endsWith('/Catalogs/Товары.xml')")
+
+    def test_detached_project_keeps_draft(self):
+        with self.page() as page:
+            errors = []
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            self.open_module(page, COMMON)
+            page.evaluate("editor.setValue('// Черновик')")
+            page.wait_for_function("active.dirty")
+            other = page.context.new_page()
+            other.goto(self.origin)
+            other.wait_for_selector("#tree .row")
+            other.evaluate("projects.detach(projects.nodes.find(n => n.workspaceId === 'main'))")
+            other.click("#wsApply")
+            expect(other.locator("#wsError")).to_contain_text("Сначала сохраните изменения")
+            other.close()
+            # Simulate a second client detaching the project without consulting this page.
+            self.ws.change(dict(op="detach", revision=self.ws.state["revision"], id="main"))
+            page.wait_for_function("!projects.nodes.some(n => n.workspaceId === 'main')")
+            self.assertEqual(page.evaluate("editor.getValue()"), "// Черновик")
+            self.assertTrue(page.evaluate("active.dirty"))
+            page.locator("#tabs [role=tab][aria-selected=true] .tabClose").click()
+            page.get_by_role("button", name="Отмена", exact=True).click()
+            self.assertEqual(page.evaluate("editor.getValue()"), "// Черновик")
+            self.assertFalse(errors)
+
     def test_list_projects(self):
         self.external()
         alone = self.folder / "Отдельное"

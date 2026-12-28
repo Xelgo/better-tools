@@ -2,7 +2,8 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { z } from "zod";
-import { api } from "./mcpReader.mjs";
+import { api, workspaceId } from "./mcpReader.mjs";
+import { isAbsolute } from "node:path";
 import { change, dataType, fullNames, origin, resolve } from "./mcpMetadata.mjs";
 import { randomUUID } from "node:crypto";
 import { checkModule, checkObject, findProject } from "./mcpCheck.mjs";
@@ -26,6 +27,7 @@ import {
   changedProject,
   createExternalMember,
   editMethod,
+  formProject,
   listModules,
   listProjects,
   mainConfiguration,
@@ -42,10 +44,22 @@ const server = new McpServer({ name: "better-tools-1c", version: "1.0.0" });
 const guides = new Map();
 // findScope checks projectName: mainProject, metadataProject or changedProject. With false the tool does it itself.
 function tool(name, description, schema, fn, findScope = mainProject) {
-  const inputSchema = z.strictObject(findScope ? { projectName: z.string(), ...schema } : schema);
+  const createsProject = ["create_external_folder", "create_external_member", "create_extension_project", "import_infobase"].includes(name);
+  const inputSchema = z.strictObject({
+    ...(createsProject ? {
+      initGit: z.boolean().optional().describe("Инициализировать Git на main. По умолчанию настройка области."),
+      initialCommit: z.boolean().optional().describe("Сделать коммит только нового шаблона. Включает initGit."),
+    } : {}),
+    workspaceId: z.string().min(1).optional().describe("Для проверки области подключения из get_current_workspace"),
+    ...(findScope ? { projectName: z.string() } : {}),
+    ...schema,
+  });
   guides.set(name, { description, schema: z.toJSONSchema(inputSchema) });
-  server.registerTool(name, { description, inputSchema }, async (args, context) => {
+  server.registerTool(name, { description, inputSchema }, async ({ workspaceId: expected, ...args }, context) => {
     try {
+      if (expected !== undefined && expected !== workspaceId)
+        throw Error("workspaceId не соответствует подключению. Используйте MCP нужной рабочей области.");
+      if (args.initialCommit && args.initGit === false) throw Error("initialCommit требует initGit.");
       const project = findScope && (await findScope(api, args.projectName));
       const { imageContent = [], ...data } = await fn(args, project, context);
       return {
@@ -87,6 +101,55 @@ tool(
   "Проекты рабочей области: конфигурации, расширения и внешние объекты, configuration - их конфигурация. У externalFolder доступны путь и явно выбранное приложение buildApplication. Получить новый проект из файловой ИБ можно через import_infobase. update_database принимает только kind=configuration, её расширения перечислены в applications[].updates. Формы доступны также во внешних отчётах и обработках. Для formPath укажите в projectName имя объекта или общей папки.",
   {},
   () => listProjects(api),
+  false,
+);
+
+tool("list_workspaces", "Области стартера и текущая область. Для другой области подключитесь к её MCP.",
+  {}, () => api("workspaces"), false);
+tool("get_current_workspace", "Идентификатор, имя и путь области этого подключения.",
+  {}, () => api("current-workspace"), false);
+tool("refresh_workspace", "Запросить обновление навигатора. windows — число уведомлённых окон.",
+  {}, () => api("workspace", "", { op: "mcpRefresh" }), false);
+tool(
+  "add_project_to_workspace",
+  "Подключить существующие исходники. Укажите абсолютный путь к каталогу проекта или XML внешнего объекта. configurationId — необязательный владелец.",
+  {
+    path: z.string().refine(isAbsolute, "Укажите полный путь к исходникам"),
+    kind: z.enum(["configuration", "extension", "externalFolder", "external"]),
+    name: z.string().min(1).optional(),
+    configurationId: z.string().min(1).optional(),
+  },
+  async ({ path, kind, name, configurationId }) => {
+    if (kind === "external" && /\.(epf|erf)$/i.test(path)) throw Error("Укажите исходники внешнего объекта.");
+    const { revision } = await api("workspace");
+    const result = await api("workspace", path, { op: "project", kind, label: name, owner: configurationId, revision });
+    const project = result.projects.find((p) => p.id === result.addedProjectId);
+    return { id: project.id, kind, name: project.label, path: project.path };
+  },
+  false,
+);
+tool(
+  "open_in_editor",
+  "Открыть объект (fqn), форму (formPath) или модуль (modulePath из list_modules) в подключённой IDE. windows — сколько окон получили запрос.",
+  { projectName: z.string(), fqn: fqn.optional(), formPath: fqn.optional(), modulePath: modulePath.optional() },
+  async ({ projectName, fqn, formPath, modulePath }) => {
+    if ([fqn, formPath, modulePath].filter(Boolean).length !== 1)
+      throw Error("Укажите ровно один параметр: fqn, formPath или modulePath.");
+    let result;
+    if (modulePath) {
+      const project = await findProject(api, projectName, true);
+      if (!(await api("modules", project.prefix + "Configuration.xml")).includes(modulePath))
+        throw Error("Проверьте modulePath в list_modules.");
+      result = await api("workspace", project.prefix + modulePath, { op: "mcpOpen" });
+    } else {
+      const project = await formProject(api, { projectName, formPath: formPath ?? fqn }, true);
+      const target = await resolve(await project.api("metadata"), formPath ?? fqn, project);
+      if (formPath && !["Form", "CommonForm"].includes(target.kind)) throw Error("Нужна форма.");
+      result = await project.api("workspace", target.path, { op: "mcpOpen" });
+    }
+    if (!result.windows) throw Error("Откройте рабочую область в IDE.");
+    return result;
+  },
   false,
 );
 

@@ -756,7 +756,9 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
         `<p id="wsSourceHint" aria-live="polite">${esc(tr("Файлы останутся на месте."))}</p></div>`,
       tr("Удалить из рабочей области"),
       async () => {
-        if (tabs.some((t) => inProject(t.n.workspaceId) && (t.dirty || t.saving || t.loading)))
+        const drafts = await allDrafts();
+        if (drafts.some(path => inProject(projects.forPath(path)?.workspaceId)) ||
+            tabs.some(t => inProject(t.n.workspaceId) && (t.dirty || t.saving || t.loading || t.replacedDraft)))
           throw Error(tr("Сначала сохраните изменения или закройте документы проекта."));
         const deleteSources = !!$("wsDeleteSources")?.checked;
         const failure = await change({ op: "detach", id, revision, deleteSources });

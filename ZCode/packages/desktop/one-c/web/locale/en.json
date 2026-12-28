@@ -194,6 +194,7 @@
   "Автоматизация": "Automation",
   "Автоматически": "Automatically",
   "Автоматически скрывать": "Auto-hide",
+  "Автоматически создавать Git-репозиторий для новых проектов": "Automatically create a Git repository for new projects",
   "Автоматический размер": "Auto size",
   "Автоматический размер без учета масштаба": "Auto size ignoring scale",
   "Автономный сервер": "Standalone server",

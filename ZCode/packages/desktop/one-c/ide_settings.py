@@ -118,6 +118,8 @@ def load(workspace):
         data = validate(data)
     except FileNotFoundError:
         data = {"bindings": {}, "profiles": [], "selected": 0}
+    if stored(workspace, "initGit") is True:
+        data["initGit"] = True
     seconds = stored(workspace, "autosave")
     return dict(data, autosave=seconds) if seconds and valid_autosave(seconds) else data
 
@@ -197,9 +199,17 @@ def valid_toolbar(sets):
 
 
 def save(workspace, data):
-    settings = dict(validate(data))
+    if not isinstance(data, dict):
+        raise ValueError(tr("Проверьте формат настроек IDE"))
+    settings = dict(data)
+    init_git = settings.pop("initGit", False)
+    if type(init_git) is not bool:
+        raise ValueError(tr("Проверьте настройку Git"))
+    validate(settings)
     seconds = settings.pop("autosave", 0)
     write_json(workspace.file.with_name("ide-settings.json"), settings)
+    if init_git != (stored(workspace, "initGit") is True):
+        write_json(workspace.file.with_name("initGit.json"), {"initGit": init_git})
     if seconds != (stored(workspace, "autosave") or 0):
         # A file of its own for the same reason as the theme.
         write_json(workspace.file.with_name("autosave.json"), {"autosave": seconds})

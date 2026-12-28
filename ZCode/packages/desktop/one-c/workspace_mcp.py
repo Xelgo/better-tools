@@ -11,9 +11,27 @@ import sqlite3
 import threading
 from uuid import uuid4
 
-from storage import checked, exclusive_lock, load_registry, profile, root_key
+from storage import checked, exclusive_lock, known_workspaces, load_registry, profile, root_key
 
 DEFAULT_HASH_THREADS = 16
+
+
+def workspace_info(root, name=None):
+    title = name.strip() if isinstance(name, str) else ""
+    return dict(id=root_key(root), name=title or root.name or str(root), path=str(root))
+
+
+def current_workspace(current):
+    name = next((name for root, name in known_workspaces() if root == current), None)
+    return workspace_info(current, name)
+
+
+def workspaces(current):
+    areas = {root_key(current): workspace_info(current)}
+    for root, name in known_workspaces():
+        if root.is_dir():
+            areas[root_key(root)] = workspace_info(root, name)
+    return dict(current=areas[root_key(current)], workspaces=list(areas.values()))
 
 
 class ModuleWindows:
@@ -37,15 +55,20 @@ class ModuleWindows:
             with self.lock:
                 self.windows.discard(connection)
 
-    def _send(self, window, **event):
+    def _send(self, window, *, topic='', **event):
         try:
-            window.sendall(f"data: {json.dumps(event)}\n\n".encode())
+            window.sendall(f"{topic}data: {json.dumps(event)}\n\n".encode())
             return True
         except OSError:
             self.windows.discard(window)
             with suppress(OSError):
                 window.shutdown(socket.SHUT_RDWR)
             return False
+
+    def workspace(self, revision, **command):
+        with self.lock:
+            return sum(self._send(window, topic="event: workspace\n", revision=revision, **command)
+                       for window in self.windows.copy())
 
     def changed(self, path, revision):
         with self.lock:

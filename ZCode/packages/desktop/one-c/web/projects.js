@@ -72,6 +72,8 @@ window.projects = (() => {
       return cached?.project.path === p.path && !cached.error && !refresh.includes(p.id) ? cached : load(p);
     }));
     if (data && next.revision < data.revision) return;
+    const remaining = new Set(next.projects.map(p => p.id));
+    for (const p of data?.projects || []) if (!remaining.has(p.id)) forgetProject(p.id);
     const restored = new Set(entries.filter(n => !n.error && byId.get(n.workspaceId)?.error).map(n => n.workspaceId));
     const rebound = new Set(next.projects.filter(p => {
       const old = byId.get(p.id)?.project;
@@ -218,6 +220,38 @@ window.projects = (() => {
     for (const check of [window.bslDiagnostics, window.objectCheck]) check?.forgetProject(id);
     tabBar.forgetProject(id, reopening);
   }
+  function revealProject(root) {
+    filter.value = "";
+    treeSearch.update();
+    if (!root) return;
+    focus(root);
+    selected = root;
+    root.open = true;
+    if (root.collection) root.collection.open = true;
+    if (owner) showPanel();
+    paint();
+    reveal();
+  }
+
+  let updating = Promise.resolve();
+  function syncWorkspace(command) {
+    const run = () => applyWorkspace(command);
+    updating = updating.then(run, run);
+    return updating;
+  }
+  async function applyWorkspace({ revision, refresh, projectId }) {
+    if (refresh || revision > data.revision) {
+      const next = await api("workspace");
+      const first = !roots.length;
+      await render(next);
+      if (first && roots.length) notice(tr("Выберите объект в навигаторе"));
+      if (selected && !byId.has(selected.workspaceId)) selected = current;
+      if (!roots.length) notice("");
+      treeSearch.update();
+    }
+    if (projectId && revision === data.revision) revealProject(byId.get(projectId));
+  }
+
   async function change(body, chooseFolder) {
     const previousCount = data.projects.length;
     const revision = data.revision;
@@ -228,11 +262,8 @@ window.projects = (() => {
       progress(result);
       return;
     }
-    if (body.op === "detach") {
-      const remaining = new Set(result.projects.map(p => p.id));
-      for (const p of data.projects) if (!remaining.has(p.id)) forgetProject(p.id);
-    }
     await render(result);
+    if (result.git?.error) status(result.git.error, true);
     if (body.op === "bind" && !body.id) return result.apps.at(-1);
     if (body.op === "detach") {
       selected = current;
@@ -248,17 +279,7 @@ window.projects = (() => {
     if (["project", "import", "newProject", "newExternalMember", "importExternalMember"].includes(body.op)) {
       const root = byId.get(result.projects[previousCount]?.id || body.id);
       if (body.op === "import") status(tr("Подключено проектов: {length}", { length: body.items.length }));
-      filter.value = "";
-      treeSearch.update();
-      if (root) {
-        focus(root);
-        selected = root;
-        root.open = true;
-        if (root.collection) root.collection.open = true;
-        if (owner) showPanel();
-        paint();
-        reveal();
-      }
+      revealProject(root);
     }
   }
   function alertError(e) {
@@ -690,25 +711,9 @@ window.projects = (() => {
   const debugDefault = () => defaultAction(debugLaunch.start);
   const customDebug = () => defaultAction(app => operation(app, "debug", tr("Отладка")));
   let timer;
-  let refreshingRevision;
   const processes = window.createProcesses({
     modal, post, progress, refreshProgress, openReview: (token) => merge.openReview(token).catch(alertError),
   });
-  async function refreshImport({ workspaceRevision }) {
-    // 后续构建可能在大型项目加载期间多次报告同一版本。
-    if (refreshingRevision === workspaceRevision) return;
-    refreshingRevision = workspaceRevision;
-    try {
-      const next = await api("workspace");
-      if (next.revision <= data.revision) return;
-      const first = !nodes.length;
-      await render(next);
-      if (first && nodes.length) notice(tr("Выберите объект в навигаторе"));
-      treeSearch.update();
-    } finally {
-      if (refreshingRevision === workspaceRevision) refreshingRevision = undefined;
-    }
-  }
   function progress(value, showProcesses = false) {
     clearTimeout(timer);
     if (showProcesses) processes.show(true);
@@ -717,7 +722,7 @@ window.projects = (() => {
     const chains = job.chains || [job];
     for (const item of chains) {
       merge.refreshMerged(item.process).catch(alertError);
-      if (item.workspaceRevision > data.revision) refreshImport(item).catch(alertError);
+      if (item.workspaceRevision > data.revision) syncWorkspace({ revision: item.workspaceRevision }).catch(alertError);
     }
     if (processes.update(job, chains.filter(running))) timer = setTimeout(refreshProgress, 800);
     debugTools.basesUpdated(chains.map(item => (
@@ -767,7 +772,8 @@ window.projects = (() => {
     void offerUnfinished().catch(alertError);
   }
   return {
-    init, post,
+    init, post, syncWorkspace,
+    get revision() { return data.revision; },
     updateDefault, debugDefault, customDebug,
     get versions() { return data?.versions || []; },
     progress,

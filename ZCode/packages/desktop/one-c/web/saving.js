@@ -31,7 +31,7 @@ async function saveActive() {
 async function saveTab(t, quiet = false) {
   if (t.mode === "dcs" && !dcsEditor.flush(t)) return;
   if (!t.ready || !t.dirty || t.saving || t.support === 0) return;
-  const conflict = subsystemEditor.saveError(t) || linkedSaveError(t);
+  const conflict = !projects.forPath(t.path) ? tr("Проект отключён") : subsystemEditor.saveError(t) || linkedSaveError(t);
   if (conflict) {
     status(conflict, true);
     return conflict;

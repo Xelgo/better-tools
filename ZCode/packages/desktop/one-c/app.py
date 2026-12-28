@@ -899,8 +899,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def api(self,path,rel):
         workspace=self.server.workspace
-        if path=='/api/workspace':
+        if path == '/api/workspace':
             return workspace.view()
+        if path in ('/api/workspaces', '/api/current-workspace') and 'X-Better-Tools-Workspace' in self.headers:
+            root = Path(workspace.state["workspacePath"])
+            return workspace_mcp.workspaces(root) if path == '/api/workspaces' else workspace_mcp.current_workspace(root)
         if path=='/api/mcp':
             if not self.server.mcp_enabled:
                 raise ValueError(tr("MCP отключён в настройках рабочей области."))
@@ -1284,7 +1287,18 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply(workspace.change(body))
                 return
             if self.path == '/api/workspace' and body.get('op') != 'finishWrite':
+                agent = 'X-Better-Tools-Workspace' in self.headers
+                if agent and body.get("op") in ("mcpOpen", "mcpRefresh"):
+                    command = dict(refresh=True)
+                    if body["op"] == "mcpOpen":
+                        workspace.resolve(body["path"])
+                        command = dict(path=body["path"])
+                    windows = self.server.modules.workspace(workspace.state["revision"], **command)
+                    self.reply(dict(windows=windows))
+                    return
                 payload = workspace.change(body, writer=self.server.writer)
+                if agent and "projects" in payload and "revision" in payload:
+                    self.server.modules.workspace(payload["revision"], projectId=payload.get("addedProjectId"))
                 if not payload.get("missingBase") and not body.get("createBase"):
                     workspace.events.completed(self.path, body, payload)
                 self.reply(payload)
@@ -1456,7 +1470,8 @@ class Handler(BaseHTTPRequestHandler):
                     seen = params.get('points', [''])[0]
                     if seen.isdecimal():
                         changes = dict(changes, points=breakpoints.news(self.server.workspace, int(seen)))
-                    self.reply(dict(changes, platformRunning=self.server.workspace.busy(),
+                    self.reply(dict(changes, workspaceRevision=self.server.workspace.state["revision"],
+                                    platformRunning=self.server.workspace.busy(),
                                     baseStatus=bases.revision if bases else 0))
                     return
                 if path == '/api/base-status':
@@ -1608,6 +1623,7 @@ def run(root,port=None,stdio_parent=False,electron_bsl=False):
         host = ElectronHost() if electron_bsl else None
         server.workspace=Workspace(dump, analyzer_host=host)
         server.writer=server.workspace.writer
+        server.workspace.notify_import = server.modules.workspace
         with using(ide_settings.request_language(server.workspace, os.environ.get("ONEC_SYSTEM_LANGUAGE", "ru"))):
             server.workspace.start_guard()
             server.workspace.start_main_connection()
