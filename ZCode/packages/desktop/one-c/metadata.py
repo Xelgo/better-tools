@@ -5,6 +5,8 @@ import xml.etree.ElementTree as ET
 from xml.parsers import expat
 from collections import defaultdict
 from contextlib import nullcontext
+from copy import deepcopy
+from functools import lru_cache
 import re
 import csv
 import hashlib
@@ -372,6 +374,19 @@ PICTURE_TYPES = {"png": "png", "jpg": "jpeg", "gif": "gif", "bmp": "bmp", "ico":
 TITLE_IMAGE = re.compile(r'<img\s+(0:[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12})\s*/>', re.I | re.ASCII)
 
 
+class PreviewConfiguration:
+    """Сведения для форм без хранения всего дерева Configuration.xml."""
+
+    def __init__(self, root):
+        self.properties = root.find("Configuration/Properties")
+        self.objects = tuple((item.tag, item.text.strip()) for item in
+                             root.iterfind("Configuration/ChildObjects/*") if item.text)
+        self.languages = tuple(item.text for item in root.iterfind("Configuration/ChildObjects/Language")
+                               if item.text and item.text.isidentifier())
+        self.roles = tuple(item.text for item in root.iterfind("Configuration/ChildObjects/Role")
+                           if item.text and item.text.isidentifier())
+
+
 class Dump:
     def __init__(self, root, external=None):
         self.root=Path(root).resolve(strict=True)
@@ -383,11 +398,14 @@ class Dump:
         self._support_lock=threading.Lock()
         self._stamp=None
         self._preview_owners = None, None, ()
+        self._preview_lock = threading.Lock()
+        self._preview_xml = lru_cache(maxsize=32)(lambda path, stamp: xml(path))
         self._preview_commands = {}
         self._preview_picture_ids = {}
         self._preview_bases = {}
         self._movements = {}
         self._preview_config = None, None
+        self._preview_config_lock = threading.Lock()
 
     @property
     def support(self):
@@ -1032,14 +1050,23 @@ class Dump:
                 continue
         return None
 
+    def preview_xml(self, path, *, limited=False):
+        stat = path.stat()
+        if stat.st_size > 1024 * 1024:
+            return None if limited else xml(path)
+        stamp = (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+        with self._preview_lock:
+            root = self._preview_xml(path, stamp)
+        # При объединении расширения с основной конфигурацией дерево дополняется на месте.
+        return deepcopy(root)
+
     def preview_object(self, ref, kind):
         if self.external or not re.fullmatch(r'\w+', ref) or not re.fullmatch(r'\w+', kind):
             return None
         try:
             path = self.path(object_path(kind, ref))
-            if path.stat().st_size > 1024 * 1024:
-                return None
-            return xml(path).find(kind)
+            root = self.preview_xml(path, limited=True)
+            return root.find(kind) if root is not None else None
         except (OSError, ValueError, ET.ParseError, LookupError):
             return None
 
@@ -1058,27 +1085,37 @@ class Dump:
                 colors[ref] = props.findtext('Value', '').strip()
         return colors
 
+    def preview_configuration(self):
+        with self._preview_config_lock:
+            file = self.path("Configuration.xml")
+            info = file.stat()
+            stamp = (info.st_mtime_ns, info.st_size, info.st_ino, info.st_ctime_ns)
+            previous, config = self._preview_config
+            if stamp != previous:
+                config = PreviewConfiguration(xml(file))
+                self._preview_config = stamp, config
+            return config
+
     def document_bases(self):
         # BasedOn belongs to the object being created, not to the source document.
         result = set()
         cfg = self.path("Configuration.xml")
         if not cfg.is_file():
             return result
-        for item in xml(cfg).findall("Configuration/ChildObjects/*"):
-            name = (item.text or "").strip()
-            if "BasedOn" not in DESCRIPTORS.get(item.tag, {}) or not name.isidentifier():
+        for kind, name in self.preview_configuration().objects:
+            if "BasedOn" not in DESCRIPTORS.get(kind, {}) or not name.isidentifier():
                 continue
             try:
                 # Every repaint of the form comes here, and the check of a path takes longer than its stamp.
-                file, previous, bases = self._preview_bases.get((item.tag, name), (None, None, None))
-                file = file or self.path(object_path(item.tag, name))
+                file, previous, bases = self._preview_bases.get((kind, name), (None, None, None))
+                file = file or self.path(object_path(kind, name))
                 stat = file.stat()
                 stamp = (stat.st_mtime_ns, stat.st_size, stat.st_ino)
                 if previous != stamp:
                     raw = file.read_bytes()
-                    refs = xml(raw).findall(item.tag + "/Properties/BasedOn/Item") if b"</BasedOn>" in raw else []
+                    refs = xml(raw).findall(kind + "/Properties/BasedOn/Item") if b"</BasedOn>" in raw else []
                     bases = {(ref.text or "").strip() for ref in refs}
-                    self._preview_bases[item.tag, name] = (file, stamp, bases)
+                    self._preview_bases[kind, name] = (file, stamp, bases)
                 result.update(bases)
             except (OSError, ValueError, ET.ParseError, LookupError):
                 continue
@@ -1118,8 +1155,7 @@ class Dump:
                 return ()
             # 部分导出可能只包含极少对象。先按类型过滤缺失目录，避免每次刷新都解析所有文件路径。
             present = folders()
-            owners = [(e.tag, e.text.strip()) for e in xml(cfg).findall('Configuration/ChildObjects/*')
-                      if e.text and e.tag in present]
+            owners = [(kind, name) for kind, name in self.preview_configuration().objects if kind in present]
         files = [(kind, name, object_path(kind, name)) for kind, name in owners
                  if re.fullmatch(r'\w+', kind) and re.fullmatch(r'\w+', name)]
         # 索引可能只是暂时被占用。此时用配置文件得到的列表不能缓存。
@@ -1164,14 +1200,7 @@ class Dump:
         if self.external or base is None:
             return "taxi"
         try:
-            # Every repaint of the form comes here, and this file lists all the objects of the configuration.
-            file = base.path("Configuration.xml")
-            stat = file.stat()
-            stamp = (stat.st_mtime_ns, stat.st_size, stat.st_ino)
-            previous, props = base._preview_config
-            if previous != stamp:
-                props = xml(file).find("Configuration/Properties")
-                base._preview_config = stamp, props
+            props = base.preview_configuration().properties
         except (OSError, ValueError, ET.ParseError, LookupError):
             return "taxi"
         if props is None or props.find("ConfigurationExtensionPurpose") is not None:
@@ -1268,7 +1297,9 @@ class Dump:
             import dynamic_list
             data = dynamic_list.settings(attr)
             kind, _, source = data["table"].partition('.')
-            list_sources[name] = dict(kind=kind, source=source, settings=data)
+            import list_sections
+            list_sources[name] = dict(kind=kind, source=source, settings=data, sections=list_sections.describe(attr),
+                                      userSettings=list_sections.user_settings(attr))
             settings = attr.find('Settings')
             if settings is None:
                 return

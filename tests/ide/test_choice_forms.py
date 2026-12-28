@@ -23,6 +23,22 @@ def choice(obj, names, purpose="CHOICE"):
 
 
 class ChoiceForms(unittest.TestCase):
+    def test_list_user_settings_like_designer(self):
+        obj = owner("Catalog")
+        for purpose in ("LIST", "CHOICE"):
+            with self.subTest(purpose=purpose):
+                form = choice(obj, wizard_fields(obj, None)[purpose], purpose)
+                settings = form.find(".//Settings/ListSettings")
+                self.assertEqual([n.tag for n in settings], [
+                    "filter", "order", "conditionalAppearance", "itemsViewMode", "itemsUserSettingID"])
+                for section, uid in (("filter", "dfcece9d-5077-440b-b6b3-45a5cb4538eb"),
+                                     ("order", "88619765-ccb3-46c6-ac52-38e9c992ebd4"),
+                                     ("conditionalAppearance", "b75fecce-942b-4aed-abc9-e6a02e460fb3")):
+                    self.assertEqual([(n.tag, n.text) for n in settings.find(section)],
+                                     [("viewMode", "Normal"), ("userSettingID", uid)])
+                self.assertEqual(settings.findtext("itemsViewMode"), "Normal")
+                self.assertEqual(settings.findtext("itemsUserSettingID"), "911b6018-f537-43e8-a417-da56b22f9aec")
+
     def test_designer_defaults(self):
         for kind, keys in {
             "Catalog": "Code Description", "Enum": "Ref", "Document": "Date Number",

@@ -1,9 +1,23 @@
 // The same renderer runs in both realms. Only layout and picture decoding run here.
 self.window = self;
-importScripts("formCore/core.min.js");
+// Сборка самодостаточна. Встроенный анализатор BSL при запуске в воркере
+// пытается догрузить необязательные модули, которых нет в предпросмотре.
+const loadCore = self.importScripts;
+try {
+  self.importScripts = undefined;
+  loadCore.call(self, "formCore/core.min.js");
+} finally {
+  self.importScripts = loadCore;
+}
 
-let previous = {};
-self.onmessage = async ({ data: { model, width, height, edits } }) => {
+let previous = {}, currentOwner;
+self.onmessage = async ({ data: { owner, forget, model, width, height, edits } }) => {
+  if (forget !== undefined) {
+    if (forget === currentOwner) previous = {};
+    return;
+  }
+  if (owner !== currentOwner) previous = {};
+  currentOwner = owner;
   try {
     const start = performance.now();
     for (const { item, value } of edits || []) item.properties.Width = item.authoredProperties.Width = value;

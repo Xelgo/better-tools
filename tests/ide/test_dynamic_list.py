@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ZCode/packages/des
 from app import revision, save
 from check_forms import descriptor, expect, project, reader, sync_playwright, write
 from dynamic_list import settings
-from form_elements import data_paths, project as project_form
+from form_elements import data_paths, list_reference, project as project_form
 from incremental import VersionIndex
 from managed_forms import list_settings
 from metadata import Dump, Support, xml
@@ -43,7 +43,7 @@ class DynamicList(unittest.TestCase):
         field = "<Attribute><Properties><Name>Товар</Name><Type><Type>cfg:CatalogRef.Товары</Type></Type></Properties></Attribute>"
         field += "<Attribute><Properties><Name>Артикул</Name></Properties></Attribute>"
         write(self.root, "Documents/Заказы.xml", descriptor("Document", "Заказы", field))
-        body = list_settings("Document.Заказы").replace("<ListSettings/>", KEEP)
+        body = list_settings("Document.Заказы", KEEP)
         self.attr = ('<Attribute name="Список" id="1"><Type><Type>cfg:DynamicList</Type></Type>'
                      f'<MainAttribute>true</MainAttribute>{body}</Attribute>')
         self.raw = ('<Form xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" version="2.20">\n'
@@ -87,8 +87,11 @@ class DynamicList(unittest.TestCase):
             box = xml(result).find("Attributes/Attribute/Settings")
             self.assertEqual([n.tag for n in box], ["ManualQuery", "DynamicDataRead", "QueryText", "MainTable", "ListSettings"])
             self.assertEqual(box.findtext("QueryText"), QUERY)
-            self.assertEqual(set(paths), {"Список", "Список.Заказ", "Список.Товар", "Список.Код"})
+            self.assertEqual({k for k, v in paths.items() if not v.get("nested") and not v.get("standard")}, {"Список", "Список.Заказ", "Список.Товар", "Список.Код"})
             self.assertEqual(paths["Список.Товар"]["dataType"], "Строка")
+            self.assertNotIn("Список.Заказ.Number", paths)
+            nested = list_reference(self.dump, self.path, result, None, "Список.Заказ")
+            self.assertEqual(nested["Список.Заказ.Number"]["alias"], "Список.Заказ.Номер")
             self.assertEqual(xml(result).findtext(".//LabelField/DataPath"), "Список.Date")
             keyed, _, _ = self.edit(result, table="", keyType="RowKey", keys=["Заказ", "Код"])
             box = xml(keyed).find("Attributes/Attribute/Settings")
@@ -182,7 +185,7 @@ class DynamicList(unittest.TestCase):
                  'ВЫБРАТЬ Д.Ссылка, Вр.Временная КАК Итог, ";" КАК Знак ИЗ Документ.Заказы КАК Д '
                  'СОЕДИНЕНИЕ ВТ КАК Вр ПО Д.Ссылка = Вр.Временная; ; // конец')
         result, _, paths = self.edit(raw, manual=True, query=query)
-        self.assertEqual(set(paths), {"Список", "Список.Ref", "Список.Итог", "Список.Знак"})
+        self.assertEqual({k for k, v in paths.items() if not v.get("nested") and not v.get("standard")}, {"Список", "Список.Ref", "Список.Итог", "Список.Знак"})
         self.assertEqual(paths["Список"]["lostAlways"], ["Список.Артикул"])
         self.assertEqual([e.text for e in xml(result).iterfind(".//UseAlways/Field")], ["Список.Ref", "Список.Артикул"])
         with self.assertRaisesRegex(ValueError, "Состав полей"):
@@ -195,7 +198,9 @@ class DynamicList(unittest.TestCase):
         fixed = patch_xml(result, {prop["id"]: ""}, {}, [])
         self.assertIsNone(xml(fixed).find(".//RowPictureDataPath"))
         result, _, paths = self.edit(fixed, query="ВЫБРАТЬ Д.Ссылка КАК Ссылка ИЗ Документ.Заказы КАК Д")
-        self.assertEqual(set(paths), {"Список", "Список.Ссылка"})
+        self.assertEqual({k for k, v in paths.items() if not v.get("nested") and not v.get("standard")}, {"Список", "Список.Ссылка"})
+        nested = list_reference(self.dump, self.path, result, None, "Список.Ссылка")
+        self.assertTrue(nested["Список.Ссылка.Date"]["nested"])
         result, _, _ = self.remove_always(result, ["Список.Ref"])
         self.assertIsNone(xml(result).find(".//UseAlways"))
 
@@ -225,7 +230,7 @@ class DynamicList(unittest.TestCase):
                       "ВЫБРАТЬ * ИЗ Документ.Заказы.Строки"):
             with self.subTest(query=query):
                 result, _, paths = self.edit(raw, table="", manual=True, query=query)
-                self.assertEqual(set(paths), {"Список"})
+                self.assertEqual({k for k, v in paths.items() if not v.get("listPart")}, {"Список"})
                 self.assertTrue(paths["Список"]["unchecked"])
                 self.assertFalse(paths["Список"]["lostAlways"])
                 with self.assertRaisesRegex(ValueError, "Состав полей"):
@@ -268,7 +273,7 @@ class DynamicList(unittest.TestCase):
         dump = Dump(extension)
         dump.base_dump = self.dump
         self.dump = dump
-        raw = self.raw.replace(list_settings("Document.Заказы").replace("<ListSettings/>", KEEP).encode(), b"")
+        raw = self.raw.replace(list_settings("Document.Заказы", KEEP).encode(), b"")
         result, _, paths = self.edit(raw, table="Catalog.Товары")
         self.assertIn("Список.Расш_Цвет", paths)
         self.assertIn("Список.Description", paths)

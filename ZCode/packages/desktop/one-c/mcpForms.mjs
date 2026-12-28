@@ -14,6 +14,10 @@ const choiceList = z.array(z.strictObject({
 }));
 const visibility = z.strictObject({ common: z.boolean(), roles: z.record(z.string(), z.boolean()) });
 const commandSet = z.array(z.string().min(1)).describe("Исключённые команды из choices без повторов. [] возвращает все команды.");
+const titleChanges = z.array(z.union([
+  z.strictObject({ name: z.literal("TitleFormatted"), value: z.boolean() }),
+  z.strictObject({ name: z.literal("Title"), value: z.string(), language: z.string().optional() }),
+])).max(128);
 const structuredProperties = z.array(z.union([
   z.strictObject({ name: z.literal("ChoiceList"), value: choiceList }),
   z.strictObject({ name: z.literal("UserVisible"), value: visibility }),
@@ -69,10 +73,10 @@ function propertyValue(p) {
 function palette(doc, selected, common, byId) {
   const single = selected.length === 1 ? selected[0] : null;
   const target = single && doc.bindingInfo?.eventTargets?.[single.id];
-  const layout = globalThis.stringFieldLayout(single, doc.formPaths);
+  const layout = globalThis.formControlLayout(single, doc.formPaths);
   const properties = single?.elementType && !layout ? globalThis.formControlProperties(single.props) : single?.props ?? common;
   const events = doc.bindingInfo?.eventTypes?.[target?.type] ?? [];
-  const writable = new Set(common.filter((p) => p.kind !== "readonly" && !p.language).map((p) => p.id));
+  const writable = new Set(common.filter((p) => p.kind !== "readonly" && (!p.language || p.titleTranslation)).map((p) => p.id));
   const choices = (p) => single && p.kind === "dataPath"
     ? Object.fromEntries(globalThis.formFieldPaths(doc.formPaths, byId, single).map(([key, entry]) => [key, entry.title || key]))
     : p.choices;
@@ -174,9 +178,10 @@ export function registerFormTools(register, { fqn, properties, fieldNames, resol
     return path.slice(0, -4) + "/Ext/Form.xml";
   }
   registerFormRenameTool(tool, { fqn, formFile });
+  registerDynamicList(tool, fqn, formFile);
   tool(
     "add_form_fields",
-    "Добавить поля в сохранённую форму элемента справочника (OBJECT). fields — имена реквизитов, например Наименование. Для новой формы списка (LIST) задайте колонки через formFields в create_metadata. Готовую форму списка редактируйте через add_form_element. Повторы запрещены.",
+    "Добавить поля в сохранённую форму элемента справочника (OBJECT). fields — имена реквизитов, например Наименование. Для новой формы списка (LIST) задайте колонки через formFields в create_metadata. Настройки списка меняйте через form_dynamic_list, колонки через add_form_element. Повторы запрещены.",
     { formPath: fqn, fields: fieldNames, revision: z.string().optional() },
     async ({ formPath, fields, revision }, project) => {
       const { api } = project;
@@ -275,12 +280,12 @@ export function registerFormTools(register, { fqn, properties, fieldNames, resol
   );
   tool(
     "form_element_properties",
-    "Передайте refs и revision из снимка формы. Для одного элемента доступны тип, вид, свойства и события, для нескольких — общие свойства. Без changes только читает. Для записи передайте пары name/value для свойств с readOnly=false. По одному для одного элемента меняйте ElementKind (ключ choices), DataPath (путь), ChoiceList (массив {type, value, title}, тип из valueTypes), UserVisible ({common, roles} с именами из visibilityRoles), CommandSet (массив исключённых команд из choices). Затем обновите снимок. Элементы с origin=source доступны только для чтения.",
+    "Передайте refs и revision из снимка формы. Для одного элемента доступны тип, вид, свойства и события, для нескольких — общие свойства. Для таблицы набор свойств зависит от источника. Явно заданные в XML значения остаются видны. Без changes только читает. Для записи передайте пары name/value для свойств с readOnly=false. Значение default удаляет явно заданное свойство. EnableContentChange соответствует флажку в Конфигураторе. Значение false в MCP записывается как true в XML, true в MCP возвращает значение по умолчанию без тега. По одному для одного элемента меняйте ElementKind (ключ choices), DataPath (путь), ChoiceList (массив {type, value, title}, тип из valueTypes), UserVisible ({common, roles} с именами из visibilityRoles), CommandSet (массив исключённых команд из choices). У одной декорации TitleFormatted включает разметку сразу для всех языков. Пример changes — [{name:\"TitleFormatted\",value:true},{name:\"Title\",language:\"ru\",value:\"<b>Текст</>\"},{name:\"Title\",language:\"en\",value:\"<b>Text</>\"}]. Коды языков берите из строк Title, по умолчанию ru. Затем обновите снимок. Элементы с origin=source доступны только для чтения.",
     {
       formPath: fqn,
       refs: z.array(z.string()).min(1).max(1000),
       revision: z.string(),
-      changes: z.union([properties, structuredProperties]).optional(),
+      changes: z.union([properties, structuredProperties, titleChanges]).optional(),
     },
     async ({ formPath, refs, revision, changes }, project) => {
       const { api } = project;
@@ -289,20 +294,47 @@ export function registerFormTools(register, { fqn, properties, fieldNames, resol
       if (doc.revision !== revision) throw Error("Версия формы изменилась");
       if (changes?.length) checkFormSource(doc, { refs });
       const byId = new Map(doc.nodes.map((n) => [n.id, n]));
-      const selected = [...new Set(refs)].map((id) => {
-        const node = globalThis.formPaletteNode(byId.get(id), doc.formPaths);
-        // Keep the MCP contract limited to actual translations, without editor-only helpers.
-        if (!node?.props.some((p) => p.key === "TitleFormatted")) return node;
-        return { ...node, props: node.props.filter((p) => p.key !== "TitleFormatted" && !p.newTranslation) };
+      const reference = refs.length === 1 && globalThis.formListReference(byId.get(refs[0]), doc.formPaths);
+      if (reference) {
+        const { fields } = await api("preview", file, { revision, listReference: reference });
+        Object.assign(doc.formPaths, fields);
+      }
+      const proposed = new Map(changes?.map(({ name, value }) => [name, String(value)]));
+      const selected = [...new Set(refs)].map(id => {
+        const node = byId.get(id);
+        const draft = {};
+        for (const prop of node?.props ?? []) {
+          if (proposed.has(prop.key)) draft[prop.id] = proposed.get(prop.key);
+        }
+        return globalThis.formPaletteNode(node, doc.formPaths, draft);
       });
       const source = selected.some(n => n?.extensionOrigin === "source");
-      if (selected.some(n => !n?.orderGroup && n?.extensionOrigin !== "source")) throw Error("Нужны элементы формы");
+      if (selected.some(n => !globalThis.hasFormPalette(n) && n?.extensionOrigin !== "source")) throw Error("Нужны элементы формы");
       const common = source ? sourceProperties(selected) : globalThis.commonFormProperties(selected);
       const single = selected.length === 1 && selected[0];
       if (single && !source && single.support !== 0) {
         common.push(...single.props.filter((p) => ["dataPath", "choiceList", "userVisible", "commandSet"].includes(p.kind) && !p.disabled));
       }
+      if (single && !source && single.support && single.props.some(p => p.key === "TitleFormatted")) {
+        // Для одной декорации используем те же адреса переводов, что и у помощника заголовка.
+        for (const p of single.props) {
+          if (p.disabled || !["TitleFormatted", "Title"].includes(p.key) || !["bool", "multiline"].includes(p.kind)) continue;
+          const item = common.find(entry => entry.id === p.id);
+          if (item) item.titleTranslation = true;
+          else common.push({ ...p, ids: [p.id], titleTranslation: true });
+        }
+      }
       if (!changes?.length) return palette(doc, selected, common, byId);
+      for (const {name} of changes) {
+        const missing = selected.find(node => !node.props.some(p => p.key === name && !p.disabled));
+        if (missing) {
+          const original = byId.get(missing.id);
+          const reason = original.props.some(p => p.key === name)
+            ? "Проверьте свойство " + globalThis.formPropertyDependency(missing.kind, name) + "."
+            : "Проверьте вид элемента.";
+          throw Error("Недоступное общее свойство " + name + " · " + missing.kind + " (" + missing.name + "). " + reason);
+        }
+      }
       const step = structuralChange(selected, common, changes);
       if (step) {
         const saved = await api("save", file, {
@@ -311,8 +343,11 @@ export function registerFormTools(register, { fqn, properties, fieldNames, resol
         return { revision: saved.revision, updated: 1, ...languageHint(project.name, saved) };
       }
       const patch = {};
-      for (const { name, value } of changes) {
-        const prop = common.find((p) => p.key === name && p.language === undefined);
+      for (const { name, value, language = "ru" } of changes) {
+        const prop = common.find((p) => p.key === name && (p.language ?? "ru") === language &&
+          (language === "ru" || p.titleTranslation));
+        if (!prop && language !== "ru") throw Error("Недоступен перевод заголовка для языка " + language);
+        if (prop && Object.hasOwn(patch, prop.id)) throw Error("Свойство указано дважды · " + name);
         if (!prop && common.some((p) => p.key === name))
           throw Error("У свойства " + name + " нет русского перевода, общего для всех элементов.");
         if (!prop || Array.isArray(value)) throw Error("Недоступное общее свойство " + name);
@@ -326,11 +361,12 @@ export function registerFormTools(register, { fqn, properties, fieldNames, resol
   );
   tool(
     "add_form_element",
-    "Добавить элемент управляемой формы, в том числе во внешнем объекте. Для dataPath можно задать kind из dataPaths[путь].kinds в снимке или оставить вид по умолчанию. Без привязки возьмите kind из formElementKinds либо formFieldKinds для полей. parent и before — имена контейнера и следующего элемента, source — таблица дополнения. Для реквизита формы укажите kind=Attribute, name и type как в create_metadata.",
+    "Добавить элемент управляемой формы, в том числе во внешнем объекте. Для dataPath можно задать kind из dataPaths[путь].kinds в снимке или оставить вид по умолчанию. Без привязки возьмите kind из formElementKinds либо formFieldKinds для полей. parent и before — имена контейнера и следующего элемента, source — таблица дополнения. Для реквизита формы укажите kind=Attribute, name и type как в create_metadata. Для списка используйте form_dynamic_list. Для таблицы списка columns задаёт пути колонок в нужном порядке, [] создаёт пустую таблицу. Чтобы добавить несколько колонок в готовую таблицу или группу колонок, передайте parent и columns без dataPath.",
     {
       formPath: fqn,
       revision: z.string(),
       dataPath: z.string().optional(),
+      columns: z.array(z.string().min(1)).max(1000).optional(),
       name: z.string().optional(),
       title: z.string().optional(),
       type: z.union([z.string().min(1), z.array(z.string().min(1)).min(1)]).optional()
@@ -363,6 +399,7 @@ export function registerFormTools(register, { fqn, properties, fieldNames, resol
         controls: [element.parent, element.before, element.source, attribute ? undefined : name],
         attribute: attribute ? name : element.dataPath?.split(".")[0], command: element.command,
       });
+      for (const path of element.columns ?? []) checkFormSource(doc, { attribute: path.split(".")[0] });
       if (attribute ? !name || !type || Object.keys(options).length : type !== undefined)
         throw Error("Для Attribute нужны name и type без параметров размещения. Для других элементов уберите type.");
       const step = attribute ? { attribute: { name, ...attributeType(type, dataType) } } : { element };
@@ -371,6 +408,8 @@ export function registerFormTools(register, { fqn, properties, fieldNames, resol
         changes: {},
         structure: { formSteps: [step] },
       });
+      if (saved.addedElement?.names)
+        return { revision: saved.revision, names: saved.addedElement.names, ...languageHint(project.name, saved) };
       return { revision: saved.revision, name: saved.addedElement, dataPath: element.dataPath, ...languageHint(project.name, saved) };
     },
   );
@@ -445,11 +484,15 @@ export function registerFormTools(register, { fqn, properties, fieldNames, resol
   );
   tool(
     "get_form_layout_snapshot",
-    "Дерево управляемой формы, пути данных с типами и видами (dataPaths), команды и версии файлов. Для свойств передайте ref и revision в form_element_properties. Для внешнего отчёта или обработки передайте FQN формы и имя объекта или общей папки в projectName. В расширении extensionForm.outdated показывает, изменилась ли основная форма. В старых формах с extensionForm.minimal элементы с origin=source доступны только для чтения. Чтобы добавить разметку, вызовите refresh_form или повторите borrow_metadata.",
-    { formPath: fqn },
-    async ({ formPath }, project) => {
+    "Дерево управляемой формы, основной реквизит с именем и типами (mainAttribute), пути данных с типами и видами (dataPaths), команды и версии файлов. Для полей по одной ссылке списка передайте listReference, например Список.Ref. Настройки отдельного списка читает и меняет form_dynamic_list. Для свойств передайте refs и revision в form_element_properties. Для внешнего отчёта или обработки передайте FQN формы и имя объекта или общей папки в projectName. В расширении extensionForm.outdated показывает, изменилась ли основная форма. В старых формах с extensionForm.minimal элементы с origin=source доступны только для чтения. Чтобы добавить разметку, вызовите refresh_form или повторите borrow_metadata.",
+    { formPath: fqn, listReference: z.string().min(1).optional().describe("Прямой путь с reference=true из dataPaths") },
+    async ({ formPath, listReference }, project) => {
       const file = await formFile(project, formPath.replace(".Forms.", ".Form."));
       const doc = await project.api("document", file);
+      if (listReference) {
+        const { fields } = await project.api("preview", file, { revision: doc.revision, listReference });
+        Object.assign(doc.formPaths, fields);
+      }
       const hint = project.external ? {
         hint: 'Условное оформление формы через MCP недоступно. Откройте "Условное оформление" в свойствах формы в IDE.',
       } : doc.extensionForm?.minimal && {
@@ -477,4 +520,81 @@ export function registerFormTools(register, { fqn, properties, fieldNames, resol
         ...(result.listWarning && { hint: result.listWarning }) };
     },
   );
+}
+
+// The reader owns XML and the form revision, including for an attribute created in this call.
+function registerDynamicList(tool, fqn, formFile) {
+  const field = z.string().min(1);
+  const literal = z.enum(["xs:string", "xs:decimal", "xs:dateTime", "xs:boolean"]);
+  const use = z.boolean().optional().describe("false отключает строку без удаления");
+  const comparison = z.strictObject({
+    use, field, comparison: field.describe("Например Equal, NotEqual, Greater, Contains. Для Filled и NotFilled type и value пустые."),
+    type: z.union([literal, z.literal("dcscor:Field"), z.literal("")]), value: z.string(),
+  });
+  const condition = z.union([comparison, z.strictObject({
+    use, group: z.enum(["AndGroup", "OrGroup", "NotGroup"]), items: z.array(comparison).min(1),
+  })]);
+  const parameter = z.strictObject({ name: field, type: literal, value: z.string() });
+  const sections = z.strictObject({
+    fields: z.array(z.strictObject({ path: field, field })),
+    calculated: z.array(z.strictObject({ name: field, expression: field })),
+    parameters: z.array(parameter).describe("Определения параметров запроса"),
+    dataParameters: z.array(parameter).describe("Значения параметров в настройках списка"),
+    filter: z.array(condition),
+    order: z.array(z.strictObject({ use, field, direction: z.enum(["Asc", "Desc"]) })),
+    groups: z.array(z.strictObject({ field })),
+    appearance: z.array(z.strictObject({ use, field: z.string(), parameter: z.enum(["ЦветТекста", "ЦветФона"]),
+      value: z.string().regex(/^#[\da-f]{6}$/i), filter: z.array(condition) })),
+    functionalOptions: z.array(z.strictObject({ name: field })).describe("Функциональные опции реквизита формы"),
+    always: z.array(field).describe("Полные пути из dataPaths этой таблицы, например Список.Ref.Code."),
+  }).partial();
+  const userSettings = z.strictObject({
+    filter: z.boolean(), order: z.boolean(), appearance: z.boolean(), groups: z.boolean(),
+  }).partial().describe("Включать в пользовательские настройки. Передайте только изменяемые флажки.");
+  const settings = z.strictObject({
+    table: z.string().describe("Полное имя основной таблицы, например Catalog.Товары. Пустая строка для запроса без таблицы."),
+    manual: z.boolean(), read: z.boolean(), query: z.string(),
+    keyType: z.enum(["Auto", "RowNumber", "FieldValue", "RowKey"]), keys: z.array(field),
+    autoFill: z.boolean().describe("Оставьте включённым для привязки колонок и полей ключа"), autoSave: z.boolean(), getInvisible: z.boolean(),
+  }).partial();
+  tool("form_dynamic_list",
+    "Прочитать динамический список по имени реквизита name. Для записи передайте revision и изменения settings, sections или userSettings. " +
+    "Создать реквизит — create=true и settings.table либо manual=true с query внутри settings. Без основной таблицы задайте keyType и keys. При keyType=Auto поля ключа очищаются. " +
+    "Каждый переданный раздел sections заменяет свои строки целиком, [] очищает, null в ответе означает только чтение. " +
+    "Для отбора, порядка, группировки и оформления укажите поле без имени списка. Для всей строки оформления field пустое. " +
+    "Через add_form_element разместите таблицу с dataPath=name и columns или добавьте колонку с parent и полным dataPath. " +
+    "Отдельные таблицы настроек доступны по путям .Filter, .Order, .Group, .ConditionalAppearance и .Parameters, " +
+    "для поля настроек задайте kind=InputField. Колонки параметров доступны по пути .DataParameters.Имя. Свойства таблицы и CommandSet меняет form_element_properties, события — bind_form_event.",
+    { formPath: fqn, name: field, revision: field.optional(), create: z.boolean().optional(),
+      settings: settings.optional(), sections: sections.optional(), userSettings: userSettings.optional() },
+    async ({ formPath, name, revision, create, settings, sections, userSettings }, project) => {
+      const file = await formFile(project, formPath);
+      const doc = await project.api("document", file);
+      const write = create || settings || sections || userSettings;
+      if (write && !revision) throw Error("Для записи передайте revision из снимка формы");
+      if (revision && revision !== doc.revision) throw Error("Версия формы изменилась");
+      const lists = doc.layout?.listSources ?? {};
+      const source = Object.hasOwn(lists, name) && lists[name];
+      if (create && source) throw Error("Динамический список с таким именем уже есть");
+      if (!create && !source) throw Error("Не найден реквизит типа ДинамическийСписок");
+      if (!write) {
+        const tables = doc.nodes.filter(n => n.kind === "Table" && n.props.some(p => p.key === "DataPath" && p.value === name))
+          .map(n => ({ name: n.name, ref: n.id }));
+        const settings = { ...source.settings, keyType: source.settings.keyType || "Auto" };
+        return { name, revision: doc.revision, settings, sections: source.sections, userSettings: source.userSettings, tables };
+      }
+      checkFormSource(doc, { attribute: name });
+      if (create && !settings) throw Error("Укажите основную таблицу или произвольный запрос в settings");
+      const dynamicList = { name };
+      if (settings) {
+        if (settings.query && !(settings.manual ?? source?.settings.manual)) throw Error("Для текста запроса укажите manual=true");
+        dynamicList.settings = settings.keyType === "Auto" ? { ...settings, keyType: "", keys: [] } : settings;
+      }
+      if (sections) dynamicList.sections = sections;
+      if (userSettings) dynamicList.userSettings = userSettings;
+      const formSteps = create ? [{ attribute: { name, type: "DynamicList" } }] : [];
+      formSteps.push({ dynamicList });
+      const saved = await project.api("save", file, { revision, changes: {}, structure: { formSteps } });
+      return { name, revision: saved.revision, updated: true };
+    });
 }

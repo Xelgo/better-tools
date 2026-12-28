@@ -269,7 +269,7 @@ function attributeActions(t, node, member) {
   const writable = (local || section) && node.support && root.support && t.support && t.doc.formPaths && !t.previewing;
   const path = column ? root.name + "." + node.name : node?.name;
   const bound = local && t.doc.nodes.find(n => n.orderGroup && !t.removed.includes(n.id) && formProp(t,n,"DataPath") === path);
-  const target = member?.field?.listField ? null : member?.field || (local && !column && formAttributeSource(t, root));
+  const target = member?.field?.listField || member?.field?.composerParent ? null : member?.field || (local && !column && formAttributeSource(t, root));
   const typeLink = local && node.props.find(p => p.key === "Type" && p.target);
   const properties = () => {
     selectItem(t, member?.parent || node.id, false, true, undefined, member);
@@ -334,9 +334,20 @@ function formDataRows(t, groups, focus) {
   const listed = attr && formProp(t,t.doc.nodes[0],"SaveDataInSettings") === "UseList";
   entries.sort((a,b)=>Number(main(b))-Number(main(a)) || a.name.localeCompare(b.name,"ru"));
   const members = new Map();
+  const composer = new Map();
+  if (attr) {
+    for (const [key, info] of Object.entries(t.doc.formPaths || {})) {
+      const parent = info.composerParent;
+      if (!parent) continue;
+      if (!composer.has(parent)) composer.set(parent, []);
+      composer.get(parent).push({kind: info.table ? "Column" : "Attribute", label: info.title,
+        dataName: key.split(".").at(-1), dataType: info.composerType || info.dataType,
+        owner: t.path, composerParent: parent});
+    }
+  }
   if (!attr) t.fieldSelection = null;
-  const current = t.formMember?.id || t.ref;
-  const selected = t.fieldSelection?.ids || new Set([current]);
+  let current = t.formMember?.id || t.ref;
+  let selected = t.fieldSelection?.ids || new Set([current]);
   const loading = new Set();
   function savedCell(n, depth, path, root, type) {
     const prop = root.props.find(p => p.key === "Save");
@@ -368,6 +379,7 @@ function formDataRows(t, groups, focus) {
     const standard = owner => root.objectSource ? [] : formStandardFields(t, path, owner);
     const columns = id => groups.get(id)?.get("Колонки") || [];
     const subs = fromOwner ? [...formObjectFields(n, true)] : columns(n.id).filter(c => c.kind !== "AdditionalColumns");
+    if (composer.has(path)) subs.push(...composer.get(path));
     if (fromOwner && n.kind === "TabularSection") {
       subs.unshift(...standard(n.owner));
       const extra = columns(root.id).find(c => c.kind === "AdditionalColumns" && c.name === path);
@@ -389,23 +401,43 @@ function formDataRows(t, groups, focus) {
       }
     }
     const open = !!q || t.openFields.has(path);
+    if (n.lazy && t.openFields.has(path)) {
+      const doc = t.doc;
+      // 多次重绘可等待同一个请求。只更新仍在显示的属性面板，保留元素树和预览。
+      const currentRows = () => active === t && t.doc === doc && host.firstChild === head && t.openFields.has(path);
+      formList.expand(t, path).then(fields => {
+        if (fields && currentRows()) formDataRows(t, groups, false);
+      }).catch(error => {
+        if (!currentRows()) return;
+        t.openFields.delete(path);
+        status(error.message, true);
+        formDataRows(t, groups, false);
+      });
+    }
     const inner = open || t.changedFormOnly ? subs.map(c=>row(c,depth+1,path,root)).join("") : "";
     if (t.changedFormOnly && !inner && !changedFormNode(t,n)) return "";
     if (!inner && q && !normalized([name,type,title].join(" ")).includes(q)) return "";
-    const arrow = (t.changedFormOnly ? inner : subs.length) ? '<button class="twist" data-expand="'+esc(path)+'" aria-expanded="'+open+'" title="'+(open?tr("Свернуть"):tr("Развернуть"))+'">'+icon(open?"chevron-down":"chevron-right")+'</button>' : '<i></i>';
+    const arrow = (t.changedFormOnly ? inner : subs.length || n.lazy) ? '<button class="twist" data-expand="'+esc(path)+'" aria-expanded="'+open+'" title="'+(open?tr("Свернуть"):tr("Развернуть"))+'">'+icon(open?"chevron-down":"chevron-right")+'</button>' : '<i></i>';
     const used = get("UseAlways")==="true" || t.doc.layout.always?.includes(path);
+    const canToggle = n.listField && t.support && root.support && root.extensionOrigin !== "source" &&
+      Array.isArray(t.doc.layout.listSources?.[root.name]?.sections?.always);
+    const usage = canToggle
+      ? `<input type="checkbox" data-always="${esc(path)}" data-root="${esc(root.id)}" ${used ? "checked" : ""}
+          aria-label="${esc(tr("Использовать всегда"))} · ${esc(path)}">`
+      : used ? "☑" : /^(Строка|ФорматированнаяСтрока|Число)/.test(type) ? "▫" : "";
     const short = type.replace(/ \([0-9, ]+\)| \(неограниченная\)/g, "");
     const english = !cmd && document.documentElement.lang === "en";
     const translateType = value => value.replace(/(^|, )([^,(.]+?)(?= \(|, |\.|$)/g,
       (_, separator, kind) => separator + tr(kind));
     const text = english ? translateType(short) : short;
     const tooltip = english ? translateType(type).replaceAll(" (неограниченная)", " (" + tr("неограниченная") + ")") : type;
-    const drag = attr && t.support && ((fromOwner && !borrowedForm(t)) || Object.hasOwn(t.doc.formPaths || {},path) || Object.hasOwn(t.doc.mainPaths || {},path))
+    const kinds = t.doc.formPaths?.[path]?.kinds;
+    const drag = attr && t.support && !n.listFolder && (!kinds || Object.keys(kinds).length) && ((fromOwner && !borrowedForm(t)) || Object.hasOwn(t.doc.formPaths || {},path) || Object.hasOwn(t.doc.mainPaths || {},path))
       ? ' draggable="true" data-form-path="'+esc(path)+'"' : attr ? ' data-unavailable="'+esc(path)+'"' : '';
     const hint = [title || name, formOrigin(n)].filter(Boolean).join(" · ");
     return '<div'+drag+' class="dataRow '+(inherited ? "inheritedField " : "")+(selected.has(id)?"picked ":"")+(primary?"mainAttribute":"")+'" style="--level:'+depth+'">'+
       '<div>'+arrow+'<button data-field="'+esc(id)+'" title="'+esc(hint)+'">'+formNodeIcon(t,n)+'<span>'+esc(name)+'</span></button></div>'+
-      (attr?'<span class="usage">'+(used?"☑":/^(Строка|ФорматированнаяСтрока|Число)/.test(type)?"▫":"")+'</span>':"")+
+      (attr?'<span class="usage">'+usage+'</span>':"")+
       (listed?savedCell(n,depth,path,root,type):"")+
       (cmd && type && !inherited ? '<button class="formActionLink" data-handler="'+esc(type)+`" title="${esc(tr("Открыть обработчик · {handler}", { handler: type }))}`+'"><span>'+esc(type)+'</span>'+icon("arrow-up-right")+'</button>' :
       '<span title="'+esc(tooltip)+'">'+esc(primary?"("+text+")":text)+'</span>')+'</div>'+(open ? inner : "");
@@ -432,12 +464,35 @@ function formDataRows(t, groups, focus) {
   formBindings.commands(t,host);
   host.scrollTop=top;
   const fields = new Map(Array.from(host.querySelectorAll("[data-field]"), el => [el.dataset.field, el]));
-  if (t.fieldSelection) {
+  const visible = [...fields.keys()];
+  function syncSelection() {
+    if (!t.fieldSelection) return;
     for (const id of selected) if (!fields.has(id)) selected.delete(id);
     if (host.querySelector(".picked[data-form-path]")) {
       for (const row of host.querySelectorAll(".picked[data-unavailable]")) row.draggable = true;
     }
   }
+  syncSelection();
+  // Обработчики клавиатуры и мыши читают тот же диапазон, что показан в списке.
+  const head = host.firstChild;
+  dataSelections.set(t.doc, (previous, line, focusData) => {
+    if (!attr || t.dataPane !== tab || q !== normalized(t.dataQuery) || previous !== current ||
+        host.firstChild !== head) return false;
+    const next = t.formMember?.id || t.ref;
+    if (!line && !fields.has(next)) return false;
+    for (const id of selected) {
+      const row = fields.get(id)?.closest(".dataRow");
+      row?.classList.remove("picked");
+      if (row?.hasAttribute("data-unavailable")) row.removeAttribute("draggable");
+    }
+    current = next;
+    selected = t.fieldSelection?.ids || new Set([current]);
+    for (const id of selected) fields.get(id)?.closest(".dataRow").classList.add("picked");
+    syncSelection();
+    $("editFormAttribute").disabled = !!t.formMember || !metadataTools.editableType(t, t.byId.get(t.ref));
+    if (!line && focusData) fields.get(current)?.scrollIntoView({block:"nearest"});
+    return true;
+  });
   if (focus) fields.get(current)?.scrollIntoView({block:"nearest"});
   const rowId = e => e.target.closest(".dataRow")?.querySelector("[data-field]")?.dataset.field;
   function pick(e, id, inspect, all = false) {
@@ -445,9 +500,8 @@ function formDataRows(t, groups, focus) {
     let selection = null;
     if (attr && inspect) {
       const anchor = t.fieldSelection?.anchor || current;
-      const visible = [...fields.keys()];
       const ids = all ? new Set(visible) : formSelection.extend(
-        new Set(visible.filter(key => selected.has(key))), id, anchor, visible, e);
+        new Set([...selected].filter(key => fields.has(key))), id, anchor, visible, e);
       selection = { ids, anchor: e.shiftKey && fields.has(anchor) ? anchor : id };
     }
     selectItem(t, member?.parent || id, false, inspect, e, member, selection);
@@ -471,9 +525,8 @@ function formDataRows(t, groups, focus) {
       e.preventDefault();
       return pick(e, id, true, true);
     }
-    if (e.shiftKey && !e.altKey && ["ArrowUp", "ArrowDown"].includes(e.key)) {
+    if (!e.altKey && (e.shiftKey || !(e.ctrlKey || e.metaKey)) && ["ArrowUp", "ArrowDown"].includes(e.key)) {
       e.preventDefault();
-      const visible = [...fields.keys()];
       const next = visible[visible.indexOf(id) + (e.key === "ArrowUp" ? -1 : 1)];
       if (next) pick(e, next, true);
       return;
@@ -490,18 +543,29 @@ function formDataRows(t, groups, focus) {
     if (action && !action[2]) action[3]();
   } : null;
   host.onchange = e => {
-    const box = e.target.closest("[data-saved]");
+    const box = e.target.closest("[data-saved], [data-always]");
     if (!box) return;
     if (active !== t || t.saving || t.previewing) {
       box.checked = !box.checked;
       return;
     }
-    const {saved, root} = box.dataset;
+    const {saved, root, always} = box.dataset;
+    if (always) {
+      const name = t.byId.get(root).name;
+      const paths = new Set(t.doc.layout.listSources[name].sections.always);
+      if (box.checked) paths.add(always);
+      else paths.delete(always);
+      formElementsDraft.changeList(t, { name, sections: { always: [...paths] } }).catch(err => {
+        box.checked = !box.checked;
+        status(err.message, true);
+      });
+      return;
+    }
     toggleSavedField(t, t.byId.get(root), saved, box.checked);
     [...host.querySelectorAll("[data-saved]")].find(item => item.dataset.saved === saved)?.focus({preventScroll:true});
   };
   host.onclick = e => {
-    if (e.target.closest("[data-saved]")) return;
+    if (e.target.closest("[data-saved], [data-always]")) return;
     const handler=e.target.closest("[data-handler]")?.dataset.handler;
     if(handler) return openHandler(t,handler);
     const key = e.target.closest("[data-expand]")?.dataset.expand;
@@ -525,6 +589,7 @@ function formDataRows(t, groups, focus) {
 // Selecting another visible control changes neither the tree rows nor the data panel.
 // A filtered or collapsed branch still needs the normal rebuild to reveal its target.
 const renderedForms = new WeakMap();
+const dataSelections = new WeakMap();
 function scheduleFormEdit(t, node, prop) {
   window.formCoreBridge.invalidate(t);
   const sizeEdit = prop.kind === "number" && ["Width", "Height"].includes(prop.key);
@@ -533,7 +598,6 @@ function scheduleFormEdit(t, node, prop) {
   const redraw = () => {
     if (active !== t) return;
     if (t.pendingOutline) paintOutline(t);
-    t.pendingOutline = false;
     paintForm(t);
   };
   if (sizeEdit) t.previewTimer = setTimeout(redraw, 120);
@@ -549,15 +613,17 @@ function updateFormSizeMarker(t, node) {
   updateFormActions(t);
   return true;
 }
-function moveFormSelection(t, previous) {
+function moveFormSelection(t, previous, focus) {
   if (!previous || renderedForms.get(t.doc) !== $("outline").firstElementChild || t.leftPane !== "elements" ||
-      t.formMember || t.fieldSelection || t.changedFormOnly || t.outlineQuery) return false;
+      t.pendingOutline || t.changedFormOnly || t.outlineQuery) return false;
   const outline = $("outline");
   const selected = outline.querySelectorAll(".picked");
-  if (![...selected].some(el => el.dataset.ref === previous)) return false;
-  const current = outline.querySelector('[data-ref="' + CSS.escape(t.ref) + '"]');
-  if (!current) return false;
+  const current = !t.formMember && outline.querySelector('[data-ref="' + CSS.escape(t.ref) + '"]');
+  if (t.dataPane === "Реквизиты") {
+    if (!dataSelections.get(t.doc)?.(previous, current, focus)) return false;
+  } else if (!current || ![...selected].some(el => el.dataset.ref === previous)) return false;
   for (const el of selected) el.classList.remove("picked");
+  if (!current) return true;
   current.classList.add("picked");
   if (t.multi) {
     for (const el of outline.querySelectorAll("[data-ref]"))
@@ -571,10 +637,12 @@ window.paintFormPanels = (t,groups,lineage,focus,previous) => {
   t.openFields ??= new Set();
   t.leftPane ??= "elements";
   t.dataPane ??= "Реквизиты";
-  if (moveFormSelection(t, previous)) return;
+  if (moveFormSelection(t, previous, focus)) return;
   formElements(t,groups,lineage,focus);
   formDataRows(t,groups,focus);
   formDrag.prepare(t);
+  // При отмене или смене вкладки таймер не сработает. Обе панели уже обновлены.
+  t.pendingOutline = false;
   renderedForms.set(t.doc, $("outline").firstElementChild);
 };
 for (const id of ["elementTabs","dataTabs"]) {

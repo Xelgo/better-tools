@@ -52,9 +52,9 @@ SHARED = f"""<Form xmlns="form" xmlns:xr="xr" version="2.20">
 </Form>"""
 
 
-def pictures(doc, kind=None):
+def pictures(doc, kind=None, key="Picture"):
     return {n["name"]: p for n in doc["nodes"] if not kind or n["kind"] == kind
-            for p in n["props"] if p["kind"] == "picture"}
+            for p in n["props"] if p["kind"] == "picture" and p["key"] == key}
 
 
 def inline(data):
@@ -121,6 +121,19 @@ class FormPicture(unittest.TestCase):
                 self.assertNotIn("Знак", pictures(inspect_xml(other)))
                 with self.assertRaises(ValueError):
                     patch_xml(other, {props["Знак"]["id"]: PRINT})
+
+    def test_button_background_preserves_picture(self):
+        raw = SOURCE.replace("2.20", "2.21").encode()
+        background = pictures(inspect_xml(raw), "Button", "BackPicture")
+        self.assertIn("Копия", background)
+        saved = patch_xml(raw, {background["Копия"]["id"]: COMMON})
+        doc = inspect_xml(saved)
+        self.assertEqual(pictures(doc, "Button")["Копия"]["value"], "StdPicture.Write")
+        back = pictures(doc, "Button", "BackPicture")["Копия"]
+        self.assertEqual(back["value"], COMMON)
+        cleared = xml(patch_xml(saved, {back["id"]: ""}))
+        self.assertIsNone(cleared.find(".//BackPicture"))
+        self.assertEqual(cleared.findtext("ChildItems/Button[@name='Копия']/Picture/Ref"), "StdPicture.Write")
 
     def test_unknown_file_is_read_only(self):
         write(self.root, LAYOUT, SOURCE.replace("Picture.png", "Other.bin"))

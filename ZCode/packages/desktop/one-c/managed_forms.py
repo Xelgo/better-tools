@@ -5,7 +5,7 @@ import re
 from xml.sax.saxutils import escape
 
 import choice_forms
-from designer_xml import ext_xml
+from designer_xml import ext_xml, namespaces
 from properties import _spans
 from metadata import EXTERNAL_FORMATS, xml
 
@@ -62,9 +62,14 @@ def purposes_for(kind):
     return ("OBJECT",) if kind in EXTERNAL_FORMATS else PURPOSES.get(kind, ())
 
 
-def list_settings(table, settings="<ListSettings/>"):
-    return ('<Settings xsi:type="DynamicList"><ManualQuery>false</ManualQuery>'
-            f'<DynamicDataRead>true</DynamicDataRead><MainTable>{table}</MainTable>{settings}</Settings>')
+def list_settings(table, settings=None):
+    # При добавлении реквизита старая форма может не объявлять dcsset.
+    ns = namespaces("xsi dcsset", "2.20") if settings is None else ""
+    if settings is None:
+        settings = choice_forms.list_settings(False)
+    main = f"<MainTable>{table}</MainTable>" if table else ""
+    return (f'<Settings{ns} xsi:type="DynamicList"><ManualQuery>false</ManualQuery>'
+            f'<DynamicDataRead>true</DynamicDataRead>{main}{settings}</Settings>')
 
 
 def document_list(owner, name, purpose, form=()):
@@ -155,13 +160,12 @@ def build(spec, owner, version, ancestors=(), *, dump=None):
         tail = "" if tag in ("Report", "DataProcessor") or tag in EXTERNAL_FORMATS else "<SavedData>true</SavedData>"
         if purpose in ("LIST", "CHOICE", "FOLDER_CHOICE"):
             attr, datatype = "Список", "DynamicList"
-            list_options = "<ListSettings/>"
+            list_options = choice_forms.list_settings(purpose == "FOLDER_CHOICE")
             if purpose in choice_forms.PURPOSES:
                 folder = purpose == "FOLDER_CHOICE"
                 settings = "<WindowOpeningMode>LockOwner</WindowOpeningMode>"
                 if folder:
                     settings += choice_forms.EXCLUDE_CREATE
-                list_options = choice_forms.list_settings(folder)
                 if "formFields" in spec:
                     controls = choice_forms.settings_group()
             tail = list_settings(reference(owner, ancestors), list_options)

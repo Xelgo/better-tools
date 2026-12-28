@@ -50,6 +50,8 @@ def exercise(root):
             expect(row(key)).to_be_visible()
             expect(row(other)).to_be_visible()
             expect(row("ShowInFooter")).to_have_count(0)
+            for hidden in ("MinWidth", "AvailableTypes", "ChoiceListButton"):
+                expect(row(hidden)).to_have_count(0)
             expect(row("ReadOnly")).to_have_count(0 if current == "HTMLDocumentField" else 1)
             events = palette.locator(".eventProperty select")
             expect(events).to_have_count(count)
@@ -65,7 +67,9 @@ def exercise(root):
                 row("RadioButtonType").locator("select").select_option("Tumbler")
                 expect(row("ItemHeight")).to_be_visible()
                 expect(row("EqualColumnsWidth")).to_be_visible()
-                expect(row("ItemTitleHeight")).to_have_count(0)
+                # Designer 8.5.1 keeps both the caption and the item height for a tumbler.
+                expect(row("ItemTitleHeight")).to_be_visible()
+                expect(row("BackColor")).to_be_visible()
                 page.evaluate("historyStep(false)")
             if current == "InputField":
                 name = row("Name").locator("input")

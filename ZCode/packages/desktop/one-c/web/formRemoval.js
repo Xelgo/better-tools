@@ -32,7 +32,24 @@ window.formRemoval = (() => {
   }
   const allowed = (t) => t.mode === "form" && !obstacle(t);
 
-  function toolbar(t) {
+  function moveButton(id, form, disabled) {
+    const control = $(id);
+    // Смена :disabled внутри формы заставляет Chromium пересчитать стили обеих панелей
+    // из-за :has(:disabled). Сохраняем состояние команды для клавиатуры и меню.
+    control.disabled = !form && disabled;
+    if (form && disabled) {
+      control.ariaDisabled = "true";
+      control.tabIndex = -1;
+      if (document.activeElement === control) control.blur();
+    } else {
+      control.removeAttribute("aria-disabled");
+      control.removeAttribute("tabindex");
+    }
+  }
+  function toolbar(t, current, siblings) {
+    const idx = siblings.indexOf(current);
+    moveButton("moveUp", t.mode === "form", idx <= 0 || !current.support || !siblings[idx - 1]?.support);
+    moveButton("moveDown", t.mode === "form", idx < 0 || !current.support || !siblings[idx + 1]?.support);
     attributeRemoval.toolbar(t);
     $("addFormElement").hidden = t.mode !== "form" || t.leftPane === "interface";
     $("addFormElement").disabled = !t.support || !t.doc.formPaths || t.byId.get(t.ref)?.extensionOrigin === "source";
@@ -83,8 +100,8 @@ window.formRemoval = (() => {
       action(tr("Добавить элемент…"), "plus", $("addFormElement").disabled, () => formElementsDraft.open(t));
       formClipboard.actions(t, e.currentTarget, action);
       action(tr("Удалить с формы"), "trash-2", !allowed(t), () => remove(t));
-      action(tr("Переместить вверх"), "arrow-up", t.multi || $("moveUp").disabled, () => moveAdjacent(-1));
-      action(tr("Переместить вниз"), "arrow-down", t.multi || $("moveDown").disabled, () => moveAdjacent(1));
+      action(tr("Переместить вверх"), "arrow-up", t.multi || $("moveUp").ariaDisabled === "true", () => moveAdjacent(-1));
+      action(tr("Переместить вниз"), "arrow-down", t.multi || $("moveDown").ariaDisabled === "true", () => moveAdjacent(1));
       if (!t.multi && (id === "0" || t.doc.bindingInfo?.eventTargets?.[id]))
         action(tr("События…"), "zap", false, () => formBindings.launch(t, "event", "", "", id));
       action(tr("Свойства"), "sliders-horizontal", false, () => {
