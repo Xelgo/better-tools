@@ -275,7 +275,12 @@ window.watchMetadata = () => {
         }
       }
       await formBindings.syncModule(n);
-      if (active === n && !editing(n) && (repaint || manual)) paintDocument(n);
+      if (active === n && !editing(n) && (repaint || manual)) {
+        // 保存后的文件通知会刷新已展开的引用字段。只在表单和节点未替换时恢复当前属性的焦点。
+        const restore = !changed && previous === n.byId ? window.rememberPaletteFocus(n) : null;
+        paintDocument(n);
+        restore?.();
+      }
       const source = tabs.find((t) => t.mode === "xml" && t.path === n.path && t.ready);
       if (source) {
         const text = await api("text", n.path);

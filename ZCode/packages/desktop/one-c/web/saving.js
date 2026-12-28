@@ -17,7 +17,7 @@ function borrowStatus(t, {formWarning, listWarning, languageWarning}, message, e
   return true;
 }
 
-window.rememberPanelFocus = function rememberPanelFocus(t, field, {keepName = false} = {}) {
+function rememberPanelFocus(t, field, {keepName = false} = {}) {
   if (!field.matches("input,textarea,select,[contenteditable]")) return;
   const doc = field.ownerDocument, ref = t.ref;
   const {selectionStart, selectionEnd, selectionDirection} = field;
@@ -37,12 +37,17 @@ window.rememberPanelFocus = function rememberPanelFocus(t, field, {keepName = fa
     current.focus({preventScroll: true});
     if (selectionStart != null) current.setSelectionRange(selectionStart, selectionEnd, selectionDirection);
   };
+}
+
+window.rememberPaletteFocus = function rememberPaletteFocus(t) {
+  const palette = $("palette"), field = palette.ownerDocument.activeElement;
+  if (palette.contains(field)) return rememberPanelFocus(t, field, {keepName: true});
 };
 
 window.saveFromPanel = function saveFromPanel(field) {
   const t = active;
   if (!t || t.saving || !$("gitDiff").hidden) return;
-  const restore = window.rememberPanelFocus(t, field);
+  const restore = rememberPanelFocus(t, field);
   if (!restore) return $("save").click();
   async function save() {
     if (active !== t) return;

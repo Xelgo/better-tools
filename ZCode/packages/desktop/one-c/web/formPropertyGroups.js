@@ -522,10 +522,9 @@ window.formPropertyGroups = (() => {
       formList.expand(t, reference).then(fields => {
         if (!fields || active !== t || t.doc !== doc || t.ref !== node.id || t.multi || t.formMember) return;
         // 引用字段可能在保存后才返回。重绘前记录当前焦点，避免覆盖用户的新选择。
-        const palette = $("palette"), field = palette.ownerDocument.activeElement;
-        const restore = palette.contains(field) && window.rememberPanelFocus(t, field, {keepName: true});
+        const restore = window.rememberPaletteFocus(t);
         paintPalette(t);
-        if (restore) restore();
+        restore?.();
       }).catch(error => status(error.message, true));
     }
     node = formListColumnKinds(node, t.doc.formPaths);
