@@ -144,6 +144,46 @@ class ListEditor(McpArea):
         self.assertNotIn("SetDateInterval", choices("Catalog.Товары"))
         self.assertNotIn("Create", choices(""))
 
+    def test_new_list_settings_and_partial_changes(self):
+        self.attach("configuration", self.root)
+        args = dict(name=self.list_name, revision=self.request(SNAPSHOT)["revision"])
+        self.request(TOOL, **args, create=True, settings=dict(table=self.table, autoSave=False))
+        state = self.request(TOOL, name=self.list_name)
+        flags = dict(filter=True, order=True, appearance=True, groups=True)
+        self.assertEqual(state["userSettings"], flags)
+        before = self.file.read_bytes()
+        self.assertEqual(before.count(b"</dcsset:userSettingID>"), 3)
+        self.assertIn(b"<dcsset:itemsViewMode>Normal</dcsset:itemsViewMode>", before)
+        args["revision"] = state["revision"]
+        self.request(TOOL, **args, userSettings=dict(order=False, groups=False),
+                     sections=dict(order=[dict(field="Date", direction="Desc")]))
+        state = self.request(TOOL, name=self.list_name)
+        self.assertEqual(state["userSettings"], dict(flags, order=False, groups=False))
+        self.assertEqual(state["sections"]["order"][0]["direction"], "Desc")
+        self.request(TOOL, name=self.list_name, revision=state["revision"], userSettings=flags)
+        self.assertEqual(self.request(TOOL, name=self.list_name)["userSettings"], flags)
+        self.assertEqual(self.file.read_bytes().count(b"</dcsset:userSettingID>"), 3)
+
+    def test_existing_user_settings_and_dialog(self):
+        marker = '<userSettingID>7a0b813e-759e-47ba-9d77-fa495726bdff</userSettingID>'
+        raw = self.fixture(f'<ListSettings><order>{marker}</order><!--keep--></ListSettings>')
+        self.assertEqual(self.edit(raw, userSettings=dict(order=True, filter=False)), raw)
+        changed = self.edit(raw, sections=dict(order=[dict(field="Date", direction="Asc")]))
+        self.assertIn(marker.encode(), changed)
+        self.assertNotIn(b"itemsUserSettingID", changed)
+        page = self.dialog()
+        page.click('[data-list-tab="order"]')
+        toggle = page.get_by_label("Включать в пользовательские настройки", exact=True)
+        expect(toggle).to_be_checked()
+        page.click('[data-list-tab="groups"]')
+        expect(toggle).not_to_be_checked()
+        toggle.check()
+        page.click("#wsApply")
+        expect(page.locator("#wsDialog")).to_be_hidden()
+        page.evaluate("saveActive()")
+        self.assertEqual(xml(self.file).findtext(".//ListSettings/itemsUserSettingID"), "911b6018-f537-43e8-a417-da56b22f9aec")
+        self.assertIn(f'<order>{marker}</order><!--keep-->'.encode(), self.file.read_bytes())
+
     def test_query_sections_and_groups(self):
         self.attach("configuration", self.root)
         state = self.request(SNAPSHOT)
@@ -167,7 +207,7 @@ class ListEditor(McpArea):
         raw = self.file.read_bytes()
         settings_node = xml(raw).find(f".//Attribute[@name='{self.list_name}']/Settings/ListSettings")
         self.assertEqual([child.tag for child in settings_node],
-                         ["filter", "dataParameters", "order", "conditionalAppearance", "item"])
+                         ["filter", "dataParameters", "order", "conditionalAppearance", "item", "itemsViewMode", "itemsUserSettingID"])
         failed = self.ask(TOOL, self.root.name, formPath=self.form, name=self.list_name,
                           revision=state["revision"], settings=dict(autoFill=False))
         self.assertIn("error", failed)
@@ -345,6 +385,8 @@ class ListEditor(McpArea):
         page.wait_for_function("!active.saving && !active.dirty")
         attr = xml(self.file).find(f"./Attributes/Attribute[@name='{self.list_name}']")
         self.assertEqual(attr.findtext("UseAlways/Field"), self.list_name + ".Item")
+        self.assertEqual(len(attr.findall("Settings/ListSettings/*/userSettingID")), 3)
+        self.assertEqual(attr.findtext("Settings/ListSettings/itemsViewMode"), "Normal")
         self.assertEqual(attr.findtext("Settings/KeyType"), "FieldValue")
         self.assertEqual(attr.findtext("Settings/Parameter/value"), "a & b")
         self.assertEqual(attr.findtext("Settings/ListSettings/conditionalAppearance/item/filter/item/right"), "x")
