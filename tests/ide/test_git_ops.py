@@ -1,5 +1,6 @@
 """History actions through the same adapter as POST /api/git, in a disposable repository."""
 
+from hashlib import sha256
 import os
 from pathlib import Path
 import subprocess
@@ -75,6 +76,8 @@ class Operations(Repository):
         with self.assertRaises(ValueError):
             self.call("restoreHead", paths=["dir/a"], stamps={"dir/a": "-"})
         self.assertEqual((self.root / "dir").read_text("utf-8-sig"), "keep")
+    def test_restore_stale_group(self):
+        self.change("base")
         write(self.root, "note.txt", "edit")
         paths = ["note.txt", "Configuration.xml"]
         run = git_workspace.run
@@ -111,7 +114,7 @@ class Operations(Repository):
             return run(root, args, *a, **kw)
         with patch.object(git_workspace, "run", side_effect=fail), self.assertRaisesRegex(ValueError, "могли измениться"):
             self.call("restoreHead", paths=["note.txt"],
-                      stamps={"note.txt": git_workspace.file_stamps([self.file], content=True)})
+                      stamps={"note.txt": sha256(self.file.read_bytes()).hexdigest() + " " + git_workspace.file_stamps([self.file])})
         self.assertEqual(next(self.workspace.runtime.glob("git-restore/*/worktree/note.txt")).read_bytes(), b"draft")
 
     def test_empty_identity(self):

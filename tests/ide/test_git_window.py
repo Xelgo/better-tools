@@ -1,6 +1,7 @@
 """The comparison of Git: a wrong path, names for the path field and the list of the history."""
 
 from contextlib import contextmanager
+from hashlib import sha256
 import os
 import subprocess
 import unittest
@@ -216,7 +217,8 @@ class GitWindow(Browser):
         self.git("add", COMMON, MANAGER)
         write(self.root, COMMON, "// Ещё одна версия")
         rows = [dict(workspaceRelativePath=path, x="M", y="M", added=1, removed=0) for path in paths[:2]]
-        stamps = {path: git_workspace.file_stamps([self.root / path], content=True) for path in paths[:2]}
+        stamps = {path: sha256((self.root / path).read_bytes()).hexdigest() + " " +
+                  git_workspace.file_stamps([self.root / path]) for path in paths[:2]}
         with self.window(stamps=stamps, stagedChanges=rows, unstagedChanges=[rows[0], dict(
                 workspaceRelativePath=paths[2], isUntracked=True)]) as (page, asked):
             menu = page.locator("#wsMenu")
