@@ -271,6 +271,12 @@ class AttributeSelection(unittest.TestCase):
         self.assertEqual(self.picked.get_attribute("data-ref"), ref)
         expect(picked).to_have_attribute("data-name", "Номер")
         expect(picked).to_have_attribute("data-id", item_id)
+        # Совпадения номера и рамки недостаточно. Движок разрешает выбор сначала по имени.
+        self.assertEqual(page.evaluate("""() => {
+            const {map} = $("preview").firstElementChild;
+            return [map.names.get("Номер"), map.names.has("Дата1"),
+                map.ids.get(active.ref), map.controls.get(active.ref)?.every(el => el.isConnected)];
+        }"""), [ref, False, item_id, True])
         self.root.click()
         expect(picked).to_have_count(0)
         preview.locator(f'[data-control="{ref}"]').first.click()

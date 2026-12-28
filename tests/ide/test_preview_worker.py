@@ -84,6 +84,9 @@ class PreviewWorker(Browser):
     def test_close_hung_form(self):
         with self.session() as page:
             self.stall(page)
+            # Закрытие должно освобождать расчёт и без события от удалённого iframe.
+            page.evaluate("""$("preview").firstElementChild.contentWindow.addEventListener("pagehide",
+                e => e.stopImmediatePropagation(), {capture: true})""")
             page.click("#tabs .tabClose")
             expect(page.locator("#preview iframe")).to_have_count(0)
             self.assertTrue(page.evaluate("!!window.stopped"))
