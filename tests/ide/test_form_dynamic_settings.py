@@ -404,7 +404,7 @@ class ListEditor(McpArea):
         self.file.write_bytes(raw)
         return raw
 
-    def dialog(self):
+    def open_editor(self):
         url = self.enterContext(reader(self.root))
         browser = self.enterContext(sync_playwright()).chromium.launch()
         self.addCleanup(browser.close)
@@ -412,6 +412,10 @@ class ListEditor(McpArea):
         page.goto(url)
         page.wait_for_selector("#tree .row")
         page.evaluate("path => window.openReference(path)", self.data["path"] + ".xml")
+        return page
+
+    def dialog(self):
+        page = self.open_editor()
         page.locator(f'#formData [data-form-path="{self.list_name}"] [data-field]').dblclick()
         return page
 
@@ -585,3 +589,121 @@ class ListEditor(McpArea):
             with self.subTest(preview=preview), self.assertRaisesRegex(ValueError, "DataPath"):
                 save(Dump(self.root), body, preview=preview)
             self.assertEqual(raw, self.file.read_bytes())
+
+    def table_fixture(self, source, stored=""):
+        table = name()
+        raw = self.fixture("<ListSettings/>")
+        control = f'<Table name="{table}" id="90"><DataPath>{source}</DataPath>{stored}</Table>'
+        offset = raw.index(b"<ChildItems>", raw.index(b"</AutoCommandBar>")) + len(b"<ChildItems>")
+        self.file.write_bytes(raw[:offset] + control.encode() + raw[offset:])
+        return table
+
+    def table_palette(self, table):
+        self.attach("configuration", self.root)
+        state = self.request(SNAPSHOT)
+        item = next(i for i in state["children"] if i["name"] == table)
+        args = dict(refs=[item["ref"]], revision=state["revision"])
+        rows = self.request(PROPERTIES, **args)["properties"]
+        keys = [p["key"] for p in rows]
+        self.assertEqual(len(keys), len(set(keys)))
+        return set(keys), args
+
+    def test_dynamic_table_uses_kind_limits_and_keeps_xml(self):
+        stored = "<SettingsNamedItemDetailedRepresentation>true</SettingsNamedItemDetailedRepresentation>"
+        table = self.table_fixture(self.list_name, stored)
+        keys, args = self.table_palette(table)
+        self.assertLessEqual({"AutoRefresh", "AutoRefreshPeriod", "UserSettingsGroup", "AutoMaxWidth",
+                              "SettingsNamedItemDetailedRepresentation"}, keys)
+        self.assertFalse({"MaxWidth", "ViewMode", "RowFilter"} & keys)
+        self.request(PROPERTIES, **args, changes=[dict(name="MaxWidth", value="45"),
+                                                  dict(name="AutoMaxWidth", value=False)])
+        self.assertEqual(xml(self.file).findtext(f".//Table[@name='{table}']/MaxWidth"), "45")
+
+    def test_value_table_keeps_only_explicit_list_settings(self):
+        rows = name()
+        table = self.table_fixture(rows, "<AutoRefresh>false</AutoRefresh>")
+        attr = f'<Attribute name="{rows}" id="3"><Type><Type>v8:ValueTable</Type></Type></Attribute>'
+        self.file.write_bytes(self.file.read_bytes().replace(b"</Attributes>", attr.encode() + b"</Attributes>"))
+        keys, _ = self.table_palette(table)
+        self.assertIn("AutoRefresh", keys)
+        self.assertFalse({"AutoRefreshPeriod", "UserSettingsGroup", "Period", "MaxWidth"} & keys)
+
+    def test_list_part_table_palettes(self):
+        self.fixture("<ListSettings/>")
+        self.attach("configuration", self.root)
+        state = self.request(SNAPSHOT)
+        for part in ("Filter", "Group", "Order", "Parameters", "ConditionalAppearance"):
+            with self.subTest(part=part):
+                path = self.list_name + "." + part
+                self.assertEqual(set(state["dataPaths"][path]["kinds"]), {"InputField", "Table"})
+                table = name()
+                self.request("add_form_element", name=table, dataPath=path, revision=state["revision"])
+                state = self.request(SNAPSHOT)
+                item = next(i for i in state["children"] if i["name"] == table)
+                rows = self.request(PROPERTIES, refs=[item["ref"]], revision=state["revision"])["properties"]
+                keys = {p["key"] for p in rows}
+                self.assertLessEqual({"ViewMode", "SettingsNamedItemDetailedRepresentation"}, keys)
+                self.assertFalse({"AutoRefresh", "UserSettingsGroup", "MaxWidth"} & keys)
+
+    def test_expand_and_select_without_rebuilding_form(self):
+        table = self.table_fixture(self.list_name)
+        page = self.open_editor()
+        grid = page.locator("#outline .part").get_by_text(table, exact=True)
+        grid.click()
+        if not page.locator("#palette").is_visible():
+            page.keyboard.press("F4")
+        preview = page.frame_locator("#preview iframe")
+        expect(preview.locator(f'[data-name="{table}"]').first).to_be_visible()
+        prefix = self.list_name
+        toggle = page.locator(f'#formData [data-expand="{prefix}"]')
+        if toggle.get_attribute("aria-expanded") == "false":
+            toggle.click()
+        page.evaluate("""() => {
+            window.listTree = $("outline").firstElementChild;
+            window.scene = $("preview").firstElementChild.root.querySelector(".fp-body");
+        }""")
+        child = prefix + ".Ref.Number"
+        def path(key):
+            return page.locator(f'#formData [data-form-path="{key}"] [data-field]')
+        expect(path(child)).to_have_count(0)
+        page.locator(f'#formData [data-expand="{prefix}.Ref"]').click()
+        expect(path(child)).to_be_visible()
+        page.evaluate('window.dataHead = $("formData").firstChild')
+        for key in (child, prefix + ".Filter"):
+            path(key).click()
+            self.assertEqual(page.evaluate("active.formMember.path"), key)
+            self.assertEqual(page.locator("#formData .picked").get_attribute("data-form-path"), key)
+        grid.click()
+        expect(page.locator("#outline .picked")).to_have_text(table)
+        expect(page.locator("#formData .picked")).to_have_count(0)
+        self.assertTrue(page.evaluate("""listTree.isConnected && scene.isConnected && dataHead.isConnected &&
+            scene.querySelector(".controlSelected")?.dataset.control === active.ref"""))
+
+    def test_save_dynamic_table_from_detached_palette(self):
+        table = self.table_fixture(self.list_name)
+        page = self.open_editor()
+        page.locator("#outline .part").get_by_text(table, exact=True).click()
+        if not page.locator("#palette").is_visible():
+            page.keyboard.press("F4")
+        with page.expect_popup() as popup:
+            page.click("#inspector .panelDetach")
+        panel = popup.value
+        limit = panel.locator('#palette [data-key="MaxWidth"] input')
+        expect(limit).to_have_count(0)
+        panel.locator('#palette [data-key="AutoMaxWidth"] input').uncheck()
+        limit.fill("42")
+        title = panel.locator('#palette [data-key="Title"] :is(input,textarea)').first
+        title.fill("Выбор строки")
+        title.evaluate('el => el.setSelectionRange(2, 5, "backward")')
+        with page.expect_response("**/api/save") as saved:
+            title.press("ControlOrMeta+s")
+        self.assertTrue(saved.value.ok)
+        expect(title).to_be_focused()
+        self.assertEqual(title.evaluate("el => [el.selectionStart, el.selectionEnd, el.selectionDirection]"),
+                         [2, 5, "backward"])
+        expect(limit).to_have_value("42")
+        expect(panel.locator('#palette [data-key="AutoRefresh"]')).to_have_count(1)
+        saved_table = xml(self.file).find(f".//Table[@name='{table}']")
+        self.assertEqual(saved_table.findtext("Title/item/content"), "Выбор строки")
+        self.assertEqual(saved_table.findtext("AutoMaxWidth"), "false")
+        self.assertEqual(saved_table.findtext("MaxWidth"), "42")
