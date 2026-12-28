@@ -159,6 +159,9 @@ class FormTyping(unittest.TestCase):
                     frame.locator('[data-name="Поле"]').first.click()
                     expect(page.locator("#moveUp")).to_be_disabled()
                     expect(page.locator("#moveDown")).to_be_enabled()
+                    page.evaluate('window.savedPalette = $("palette").firstElementChild')
+                    frame.locator('[data-name="Поле"]').first.click()
+                    self.assertTrue(page.evaluate('savedPalette && savedPalette === $("palette").firstElementChild'))
                     page.evaluate('$("moveUp").click()')
                     self.assertFalse(page.evaluate("active.dirty"))
                     page.evaluate("""() => {

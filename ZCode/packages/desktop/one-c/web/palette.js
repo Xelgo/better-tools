@@ -191,6 +191,8 @@ function applyValue(t, p, value) {
 function selectItem(t, ref, focus = true, inspect = true, event, member = null, fieldSelection = null) {
   if (active !== t || !t.byId.has(ref)) return;
   const previous = t.mode === "form" && t.leftPane === "elements" && !t.outlineQuery && (t.formMember?.id || t.ref);
+  const same = event?.type === "click" && previous === ref && !t.multi && !member && !t.formMember &&
+    !t.dirty && !t.propQuery && !t.pendingOutline && !t.panelClosed && $("palette").dataset.at === t.path + "#" + ref;
   if (t.mode === "form") ref = formSelection.pick(t,ref,event);
   t.ref = ref;
   if (t.mode === "form") {
@@ -220,7 +222,7 @@ function selectItem(t, ref, focus = true, inspect = true, event, member = null, 
   $("filterProps").value = "";
   if (t.mode === "object") window.renderObjectEditor(t);
   paintOutline(t, true, previous);
-  paintPalette(t);
+  if (!same || t.multi || t.ref !== previous) paintPalette(t);
   if (t.mode === "form") highlightControl(t, focus);
 }
 function paintDocument(t, focus = false, returningToForm = false) {
