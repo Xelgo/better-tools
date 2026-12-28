@@ -41,6 +41,31 @@ class ModulePreferences(Browser):
             page.click("#wsApply")
             expect(page.locator("#wsDialog")).not_to_be_visible()
             self.assertEqual(json.loads(path.read_bytes())["version"], 1)
+            backup, = self.root.glob(".metadata/BetterTools/bsl-settings/*/bsl-settings.json")
+            self.assertEqual(backup.read_bytes(), b"{")
+            expect(page.locator("#status")).to_contain_text(str(backup.resolve()))
+
+    def test_newer_settings_stay_on_disk(self):
+        import app
+        import bsl_settings
+        self.enterContext(patch.dict(os.environ, ZCODE_DATA_BASE_DIR=str(self.folder / "profile")))
+        ws = app.Workspace(app.Dump(self.root))
+        self.addCleanup(ws.close)
+        request = dict(op="read", revision=ws.state["revision"])
+        path = bsl_settings.location(ws)
+        path.parent.mkdir(exist_ok=True, parents=True)
+        for extra in [dict(future=1), dict(formatting=dict(future=True)),
+                      dict(validation=dict(profiles=[dict(name="Test", rules={"FutureRule": True})])),
+                      dict(validation=dict(profiles=[dict(name="Test", parameters={"LineLength": {"future": 1}})]))]:
+            with self.subTest(extra=extra):
+                raw = json.dumps(bsl_settings.HEADER | extra).encode()
+                path.write_bytes(raw)
+                state = bsl_settings.command(ws, request)
+                self.assertNotIn("", state["errors"])
+                with self.assertRaisesRegex(ValueError, "неизвестные параметры"):
+                    bsl_settings.command(ws, dict(request, op="save", stamps=state["stamps"],
+                        changes={"": bsl_settings.HEADER | bsl_settings.DEFAULTS}))
+                self.assertEqual(path.read_bytes(), raw)
 
     def test_partial_settings(self):
         import bsl_settings

@@ -1,5 +1,6 @@
 """Portable module preferences. Only the reader resolves scopes to files."""
-from hashlib import sha256
+from hashlib import file_digest, sha256
+from uuid import uuid4
 import json
 import tomllib
 from pathlib import Path
@@ -7,7 +8,7 @@ from pathlib import Path
 from git_connection import project_folder
 from language import tr
 from module_rules import CODES
-from storage import checked, exclusive_lock, local_dir, prepare_private_dir, write_json
+from storage import checked, copy_exclusive, exclusive_lock, local_dir, prepare_private_dir, write_json
 
 # Code, Russian and English titles and activation from 0.4.10 rules export --format json.
 RULES = json.loads(Path(__file__).with_name("bsl_rules.json").read_bytes())
@@ -61,34 +62,38 @@ def valid_profile(row):
                     for code, values in params.items()))
 
 
-def valid(data, *, compatible=False):
+def valid(data, *, compatible=False, unknown=None):
+    def trim(values, known):
+        for key in values.keys() - known:
+            if unknown is not None:
+                unknown.add(key)
+            del values[key]
+
     if compatible and isinstance(data, dict):
         # Read older partial profiles and ignore fields this version cannot apply.
-        for key in data.keys() - (HEADER.keys() | DEFAULTS.keys()):
-            del data[key]
+        trim(data, HEADER.keys() | DEFAULTS.keys())
         fmt = data.get("formatting")
         if isinstance(fmt, dict):
+            trim(fmt, DEFAULTS["formatting"].keys())
             data["formatting"] = {k: fmt.get(k, v) for k, v in DEFAULTS["formatting"].items()}
         config = data.get("validation")
         if isinstance(config, dict):
+            trim(config, DEFAULTS["validation"].keys())
             data["validation"] = {k: config.get(k, v) for k, v in DEFAULTS["validation"].items()}
             profiles = config.get("profiles")
             for row in profiles if isinstance(profiles, list) else []:
                 if not isinstance(row, dict):
                     return False
-                for key in row.keys() - {"name", "rules", "parameters", "severity"}:
-                    del row[key]
+                trim(row, {"name", "rules", "parameters", "severity"})
                 row.setdefault("rules", {})
                 for key in ("rules", "severity", "parameters"):
                     values = row.get(key)
                     if isinstance(values, dict):
-                        for code in values.keys() - (PARAMETERS if key == "parameters" else RULES).keys():
-                            del values[code]
+                        trim(values, (PARAMETERS if key == "parameters" else RULES).keys())
                         if key == "parameters":
                             for code, fields in values.items():
                                 if isinstance(fields, dict):
-                                    for name in fields.keys() - PARAMETERS[code].keys():
-                                        del fields[name]
+                                    trim(fields, PARAMETERS[code].keys())
     if (not isinstance(data, dict) or data.keys() - (HEADER.keys() | DEFAULTS.keys())
             or type(data.get("version")) is not int or any(data.get(k) != v for k, v in HEADER.items())):
         return False
@@ -136,18 +141,22 @@ def location(workspace, project=None):
     return checked(local_dir(folder) / name)
 
 
-def read(workspace, project=None, *, stamps=None, errors=None):
+def read(workspace, project=None, *, stamps=None, errors=None, unknown=None):
     key = project["id"] if project else ""
     path = FILENAME
     try:
         path = location(workspace, project)
         with path.open("rb") as stream:
             raw = stream.read(MAX_SIZE + 1)
-        if stamps is not None:
-            stamps[key] = sha256(raw).hexdigest()
+            if stamps is not None:
+                if len(raw) > MAX_SIZE:
+                    stream.seek(0)
+                    stamps[key] = file_digest(stream, "sha256").hexdigest()
+                else:
+                    stamps[key] = sha256(raw).hexdigest()
         if len(raw) <= MAX_SIZE:
             data = json.loads(raw)
-            if valid(data, compatible=True):
+            if valid(data, compatible=True, unknown=unknown):
                 return data
         raise ValueError()
     except FileNotFoundError:
@@ -247,17 +256,29 @@ def command(workspace, body):
         with exclusive_lock(workspace.home / "bsl-settings.lock", tr("Другое окно сохраняет настройки BSL.")):
             actual, errors = {}, {}
             for key, path in targets.items():
-                read(workspace, scopes[key], stamps=actual, errors=errors)
+                unknown = set()
+                read(workspace, scopes[key], stamps=actual, errors=errors, unknown=unknown)
+                if unknown and key not in errors:
+                    raise ValueError(tr("В файле {path} есть неизвестные параметры BSL. Сохраните его в более новой версии IDE.", {"path": str(path)}))
                 if (not isinstance(expected, dict) or key not in actual or expected.get(key) != actual[key]
                         or (key in errors and key not in body.get("reset", []))):
                     raise ValueError(tr("Проверьте файл {path} и откройте настройки заново.", {"path": str(path)}))
+            backups = []
+            for key in errors:
+                target = checked(workspace.runtime / "bsl-settings" / uuid4().hex / FILENAME)
+                target.parent.mkdir(parents=True)
+                copy_exclusive(targets[key], target)
+                with target.open("rb") as stream:
+                    if file_digest(stream, "sha256").hexdigest() != actual[key]:
+                        raise ValueError(tr("Проверьте файл {path} и откройте настройки заново.", {"path": str(targets[key])}))
+                backups.append(str(target))
             for key, path in targets.items():
                 if key:
                     prepare_private_dir(path.parent)
                 write_json(path, changes[key])
                 actual[key] = sha256(path.read_bytes()).hexdigest()
         base = DEFAULTS | read(workspace)
-        result = dict(stamps=actual)
+        result = dict(stamps=actual, backups=backups)
         for key, project in projects.items():
             current = base | read(workspace, project)
             dump = workspace.dumps.get(key)

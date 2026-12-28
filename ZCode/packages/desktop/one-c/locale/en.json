@@ -336,6 +336,7 @@
   "В строках формы": "In form rows",
   "В таблицу можно добавить только её колонки": "Only columns from this table can be added",
   "В транзакции": "In transaction",
+  "В файле {path} есть неизвестные параметры BSL. Сохраните его в более новой версии IDE.": "The file {path} contains unknown BSL settings. Save it in a newer version of the IDE.",
   "В файле {path} нет корневого элемента Rights": "The file {path} has no Rights root element",
   "В файле нет описания {kind}.": "The file has no description of {kind}.",
   "В фоновом режиме": "In background",

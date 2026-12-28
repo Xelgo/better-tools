@@ -364,6 +364,7 @@ window.bslSettings = (() => {
       state.reset.includes(id) || JSON.stringify(data) !== JSON.stringify(state.initial[id])));
     if (!Object.keys(changes).length) return;
     const applied = await post({ op: "save", changes, revision: state.revision, stamps: state.stamps, reset: state.reset });
+    if (applied.backups.length) status(tr("Копии прежних настроек BSL сохранены в {paths}", { paths: applied.backups.join(", ") }));
     Object.assign(state.stamps, applied.stamps);
     state.reset = [];
     state.initial = structuredClone(state.scopes);
