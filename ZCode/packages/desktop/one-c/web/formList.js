@@ -56,7 +56,13 @@ window.formList = (() => {
     host.replaceChildren();
     host.hidden = !t.doc.formPaths?.[name]?.dynamicList;
     if (host.hidden) return;
-    const options = Object.entries(t.doc.formPaths).filter(([, f]) => f.table === name && f.listField);
+    const drop = t.doc.formPaths[name].dropList;
+    const first = drop && !t.doc.nodes.some(n => n.kind === "Table" && !t.removed.includes(n.id) &&
+      formProp(t, n, "DataPath") === name);
+    const options = new Map(first ? drop.columns.map(path => [path, t.doc.formPaths[path]]) : []);
+    const defaults = first ? new Set(options.keys()) : null;
+    for (const [path, field] of Object.entries(t.doc.formPaths))
+      if (field.table === name && field.listField) options.set(path, field);
     const summary = document.createElement("summary");
     host.append(summary);
     const boxes = [];
@@ -76,7 +82,7 @@ window.formList = (() => {
     function add(parent, path, info) {
       const input = document.createElement("input");
       input.type = "checkbox";
-      input.checked = !info.nested && !info.standard;
+      input.checked = defaults ? defaults.has(path) : !info.nested && !info.standard;
       input.value = path;
       input.onchange = count;
       const label = document.createElement("label");

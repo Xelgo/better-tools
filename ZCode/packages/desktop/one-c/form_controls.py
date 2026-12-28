@@ -440,11 +440,14 @@ def template(root, spec, available, source_names=()):
                 parts.extend([f"<{child} {tag_name(control)}>", addition_source(candidate, mode),
                               auxiliary("FormItemAddition", control), f"</{child}>"])
             if key:
+                keys = selected
                 if field.get("dropList") and field.get("choice"):
                     highest += 8  # Designer reserves eight IDs after the search controls on drop.
-                keys = selected if selected is not None else [
-                    col for col, meta in available.items() if meta["table"] == key and not meta.get("standard")
-                    and not meta.get("nested") and meta.get("kinds", True)]
+                    if keys is None:
+                        keys = field["choice"]["columns"]
+                if keys is None:
+                    keys = [col for col, meta in available.items() if meta["table"] == key and not meta.get("standard")
+                            and not meta.get("nested") and meta.get("kinds", True)]
                 columns = [build(available[col]["kind"], col)[0] for col in keys]
                 if columns:
                     parts.extend(["<ChildItems>", *columns, "</ChildItems>"])
