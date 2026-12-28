@@ -279,7 +279,7 @@ export function registerFormTools(register, { fqn, properties, fieldNames, resol
   );
   tool(
     "form_element_properties",
-    "Передайте refs и revision из снимка формы. Для одного элемента доступны тип, вид, свойства и события, для нескольких — общие свойства. Без changes только читает. Для записи передайте пары name/value для свойств с readOnly=false. По одному для одного элемента меняйте ElementKind (ключ choices), DataPath (путь), ChoiceList (массив {type, value, title}, тип из valueTypes), UserVisible ({common, roles} с именами из visibilityRoles), CommandSet (массив исключённых команд из choices). У одной декорации TitleFormatted включает разметку сразу для всех языков. Пример changes — [{name:\"TitleFormatted\",value:true},{name:\"Title\",language:\"ru\",value:\"<b>Текст</>\"},{name:\"Title\",language:\"en\",value:\"<b>Text</>\"}]. Коды языков берите из строк Title, по умолчанию ru. Затем обновите снимок. Элементы с origin=source доступны только для чтения.",
+    "Передайте refs и revision из снимка формы. Для одного элемента доступны тип, вид, свойства и события, для нескольких — общие свойства. Без changes только читает. Для записи передайте пары name/value для свойств с readOnly=false. Значение default удаляет явно заданное свойство. EnableContentChange соответствует флажку в Конфигураторе. Значение false в MCP записывается как true в XML, true в MCP возвращает значение по умолчанию без тега. По одному для одного элемента меняйте ElementKind (ключ choices), DataPath (путь), ChoiceList (массив {type, value, title}, тип из valueTypes), UserVisible ({common, roles} с именами из visibilityRoles), CommandSet (массив исключённых команд из choices). У одной декорации TitleFormatted включает разметку сразу для всех языков. Пример changes — [{name:\"TitleFormatted\",value:true},{name:\"Title\",language:\"ru\",value:\"<b>Текст</>\"},{name:\"Title\",language:\"en\",value:\"<b>Text</>\"}]. Коды языков берите из строк Title, по умолчанию ru. Затем обновите снимок. Элементы с origin=source доступны только для чтения.",
     {
       formPath: fqn,
       refs: z.array(z.string()).min(1).max(1000),
@@ -293,7 +293,15 @@ export function registerFormTools(register, { fqn, properties, fieldNames, resol
       if (doc.revision !== revision) throw Error("Версия формы изменилась");
       if (changes?.length) checkFormSource(doc, { refs });
       const byId = new Map(doc.nodes.map((n) => [n.id, n]));
-      const selected = [...new Set(refs)].map((id) => globalThis.formPaletteNode(byId.get(id), doc.formPaths));
+      const proposed = new Map(changes?.map(({ name, value }) => [name, String(value)]));
+      const selected = [...new Set(refs)].map(id => {
+        const node = byId.get(id);
+        const draft = {};
+        for (const prop of node?.props ?? []) {
+          if (proposed.has(prop.key)) draft[prop.id] = proposed.get(prop.key);
+        }
+        return globalThis.formPaletteNode(node, doc.formPaths, draft);
+      });
       const source = selected.some(n => n?.extensionOrigin === "source");
       if (selected.some(n => !globalThis.hasFormPalette(n) && n?.extensionOrigin !== "source")) throw Error("Нужны элементы формы");
       const common = source ? sourceProperties(selected) : globalThis.commonFormProperties(selected);
@@ -312,9 +320,14 @@ export function registerFormTools(register, { fqn, properties, fieldNames, resol
       }
       if (!changes?.length) return palette(doc, selected, common, byId);
       for (const {name} of changes) {
-        const missing = selected.find(node => !node.props.some(p => p.key === name));
-        if (missing) throw Error("Недоступное общее свойство " + name + " · " + missing.kind +
-          " (" + missing.name + "). Проверьте вид, тип данных и настройки элемента.");
+        const missing = selected.find(node => !node.props.some(p => p.key === name && !p.disabled));
+        if (missing) {
+          const original = byId.get(missing.id);
+          const reason = original.props.some(p => p.key === name)
+            ? "Проверьте свойство " + globalThis.formPropertyDependency(missing.kind, name) + "."
+            : "Проверьте вид элемента.";
+          throw Error("Недоступное общее свойство " + name + " · " + missing.kind + " (" + missing.name + "). " + reason);
+        }
       }
       const step = structuralChange(selected, common, changes);
       if (step) {
