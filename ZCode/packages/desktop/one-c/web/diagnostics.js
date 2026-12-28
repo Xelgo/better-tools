@@ -202,7 +202,7 @@ window.bslDiagnostics = (() => {
   // The live and disk queues share a small concurrency limit. Never put interactive
   // typing, completion or navigation behind a sweep of a popular common module.
   const openQueue = new Set(), diskQueue = new Set(), diskRequests = new Map();
-  const tracking = new Set(), changedSources = new Set();
+  const tracking = new Set(), changedSources = new Set(), rebuilds = new Map();
   let workers = 0, drainTimer, sourceTimer, finding = false;
 
   function schedule(paths = []) {
@@ -404,6 +404,8 @@ window.bslDiagnostics = (() => {
       if (target !== scan) {
         generation++;
         changedSources.clear();
+        for (const timer of rebuilds.values()) clearTimeout(timer);
+        rebuilds.clear();
         diskQueue.clear();
         for (const [path, request] of diskRequests) if (request.owner) diskRequests.delete(path);
         if (background?.running) {
@@ -490,6 +492,8 @@ window.bslDiagnostics = (() => {
 
   function forgetProject(id, keepLive = false) {
     tracking.delete(id);
+    clearTimeout(rebuilds.get(id));
+    rebuilds.delete(id);
     for (const queue of [openQueue, diskQueue, changedSources, diskRequests])
       for (const path of queue.keys())
         if (projects.forPath(path)?.workspaceId === id) queue.delete(path);
@@ -500,20 +504,29 @@ window.bslDiagnostics = (() => {
       if (projects.forPath(path)?.workspaceId === id && !(keepLive && live.has(path))) replace(path);
     if (keepLive) refresh();
   }
+  async function rebuild(id) {
+    rebuilds.delete(id);
+    const root = projects.nodes.find(node => node.workspaceId === id);
+    if (!root?.cfg || !tracking.has(id)) return;
+    const before = generation;
+    const reply = await bslContext.rpc({ action: "projectFiles", path: root.cfg.path, rebuild: true });
+    if (!reply.paths || before !== generation || !tracking.has(id) || rebuilds.has(id)) return;
+    const files = new Set(reply.paths);
+    for (const path of checked.keys()) {
+      if (projects.forPath(path) !== root || files.has(path)) continue;
+      checked.delete(path);
+      if (!live.has(path)) replace(path);
+    }
+    schedule(reply.paths.filter(path => live.has(path) || checked.has(path)));
+  }
+
   /** The rows of closed modules from the last check of the project follow their files. */
-  async function filesChanged(paths, reset) {
+  function filesChanged(paths, reset) {
     if (reset) for (const root of projects.nodes) {
-      if (!root.cfg || !tracking.has(root.workspaceId) || !reset(root)) continue;
-      const before = generation;
-      const reply = await bslContext.rpc({ action: "projectFiles", path: root.cfg.path, rebuild: true });
-      if (!reply.paths || before !== generation || !tracking.has(root.workspaceId)) continue;
-      const files = new Set(reply.paths);
-      for (const path of checked.keys()) {
-        if (projects.forPath(path) !== root || files.has(path)) continue;
-        checked.delete(path);
-        if (!live.has(path)) replace(path);
-      }
-      schedule(reply.paths.filter(path => live.has(path) || checked.has(path)));
+      const id = root.workspaceId;
+      if (!root.cfg || !tracking.has(id) || !reset(root)) continue;
+      clearTimeout(rebuilds.get(id));
+      rebuilds.set(id, setTimeout(() => rebuild(id), 250));
     }
     for (const path of paths) {
       const project = projects.forPath(path);

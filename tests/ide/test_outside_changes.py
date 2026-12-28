@@ -460,8 +460,11 @@ class OutsideChanges(Browser):
             page.evaluate("active.model.setValue('// draft')")
             page.wait_for_function("requests.some(r => r.text === '// draft')")
             self.assertEqual(page.evaluate("requests.find(r => r.text === '// draft').initial"), MODULE)
-            page.evaluate("bslDiagnostics.filesChanged([], root => root.workspaceId === 'main')")
-            self.assertTrue(page.evaluate("requests.some(r => r.action === 'projectFiles' && r.rebuild)"))
+            page.evaluate("""() => {
+                for (let i = 0; i < 4; i++) bslDiagnostics.filesChanged([], root => root.workspaceId === "main");
+            }""")
+            page.wait_for_function("requests.some(r => r.action === 'projectFiles' && r.rebuild)")
+            self.assertEqual(page.evaluate("requests.filter(r => r.rebuild).length"), 1)
 
     def test_problems_of_a_closed_module(self):
         with self.watched() as page:
