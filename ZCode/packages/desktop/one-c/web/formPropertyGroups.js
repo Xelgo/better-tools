@@ -45,7 +45,7 @@ window.formPropertyGroups = (() => {
       const field = row.querySelector("textarea");
       if (field) field.rows = 2;
     }
-    if (p.key === "Name" && node.orderGroup && node.support && t.support && !node.extensionOrigin?.match(/^(borrowed|source)$/)) {
+    if (p.key === "Name" && node.kind !== "Button" && node.orderGroup && node.support && t.support && !node.extensionOrigin?.match(/^(borrowed|source)$/)) {
       const rename = row.querySelector("button");
       if (!rename || rename.disabled) return;
       const field = document.createElement("input");
