@@ -129,6 +129,25 @@ class FormWizard(Browser):
                 self.assertEqual(table.findtext("DataPath"), "Список")
                 self.assertEqual(table.findtext("ChoiceMode") == "true", purpose == "CHOICE")
 
+    def test_owner_refresh_during_drag(self):
+        with self.session() as page:
+            box = self.wizard(page, GOODS, "CHOICE")
+            box.get_by_role("button", name="Снять все", exact=True).click()
+            self.create(page, "Подбор")
+            page.locator("#formData .mainAttribute").hover()
+            x, y = page.evaluate("""() => {
+                const rect = document.querySelector('#outline [data-ref="0"]').getBoundingClientRect();
+                return [rect.x + rect.width / 2, rect.y + rect.height / 2];
+            }""")
+            page.mouse.down()
+            page.mouse.move(x - 2, y)
+            page.mouse.move(x, y)
+            # После dragover приходит ответ о составе справочника. Отпускаем мышь без нового движения.
+            page.evaluate("path => refreshBorrowedMetadata(projects.forPath(path), [path])", GOODS)
+            page.mouse.up()
+            expect(page.locator("#outline .part").get_by_text("Список", exact=True)).to_be_visible()
+            self.assertTrue(page.evaluate("active.dirty"))
+
     def test_replace_table_before_saving(self):
         write(self.root, GOODS, descriptor("Catalog", "Товары", field("Артикул") + field("Файл", "v8:ValueStorage"),
                                          "<Hierarchical>true</Hierarchical>"))
