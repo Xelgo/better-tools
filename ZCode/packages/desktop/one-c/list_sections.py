@@ -7,7 +7,7 @@ from xml.sax.saxutils import escape
 
 import creation
 from designer_xml import formatted, namespaces
-from dynamic_list import ORDER
+from dynamic_list import BAD_TEXT, ORDER
 from form_appearance import COMPARISONS, PRIMITIVES, TYPE
 from language import tr
 from metadata import NAME, xml
@@ -31,7 +31,6 @@ LAYOUT = {
 LIST_ORDER = ("filter", "dataParameters", "order", "conditionalAppearance", "item", "itemsViewMode", "itemsUserSettingID")
 NS = namespaces("dcsset dcscor dcssch v8 v8ui xsi xs", "2.20")
 ZERO = "0001-01-01T00:00:00"
-BAD_TEXT = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
 COLORS = {"ЦветФона", "ЦветТекста"}
 
 
@@ -54,7 +53,9 @@ def literal(kind, value):
     require(kind in PRIMITIVES and isinstance(value, str))
     if kind == "xs:dateTime":
         try:
-            datetime.strptime(value, "%Y-%m-%dT%H:%M:%S")
+            if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}", value):
+                raise ValueError
+            datetime.fromisoformat(value)
         except ValueError:
             raise ValueError(tr("Проверьте дату в настройках списка")) from None
     if kind == "xs:decimal":

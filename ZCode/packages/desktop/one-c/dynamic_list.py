@@ -11,6 +11,7 @@ from metadata import NAME, TYPE_NAMES, localized, type_summary
 from properties import _spans
 from standard_attributes import DEFAULTS
 
+BAD_TEXT = re.compile(r"[^\x09\x0a\x0d\x20-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]")
 FLAGS = {"autoFill": "AutoFillAvailableFields", "autoSave": "AutoSaveUserSettings",
          "getInvisible": "GetInvisibleFieldPresentations"}
 ORDER = ("AutoFillAvailableFields", "ManualQuery", "DynamicDataRead", "QueryText", "Field", "CalculatedField", "Parameter", "KeyType", "KeyField",
@@ -59,7 +60,7 @@ def values(spec, old, dump):
         query = ""
     if spec["manual"] and not query.strip():
         raise ValueError(tr("Введите текст запроса"))
-    if re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", query):
+    if BAD_TEXT.search(query):
         raise ValueError(tr("Недопустимый символ в тексте запроса"))
     key, fields = spec["keyType"], spec["keys"]
     if (key not in KEYS or any(not isinstance(f, str) or not NAME.fullmatch(f) for f in fields)
