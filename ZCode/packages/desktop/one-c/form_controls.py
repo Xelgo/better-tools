@@ -117,7 +117,7 @@ def table_properties(node, paths):
         return
     if info.get("dynamicList"):
         hidden = _OTHER_TABLES
-    elif info.get("types") in (["v8:ValueTable"], ["v8:ValueTree"], ["v8:ValueListType"]) or info.get("member"):
+    elif info.get("listPart") or info.get("types") in (["v8:ValueTable"], ["v8:ValueTree"], ["v8:ValueListType"]) or info.get("member"):
         hidden = _LIST_ONLY
     else:
         return
@@ -178,6 +178,28 @@ def main_list_binding(path):
     # The form supplies the commands and search for its main list.
     return ("<Representation>List</Representation><CommandBarLocation>None</CommandBarLocation>"
             f"<DefaultItem>true</DefaultItem><DataPath>{escape(path)}</DataPath><ShowCommandBar>false</ShowCommandBar>")
+
+
+def settings_table_binding(path, part):
+    tree = part in ("Filter", "Parameters")
+    layout = "Tree" if tree else "List"
+    parts = [f"<Representation>{layout}</Representation><Autofill>true</Autofill>"]
+    if part == "ConditionalAppearance":
+        parts.append("<RowSelectionMode>Row</RowSelectionMode>")
+    elif part == "Parameters":
+        parts.append("<Width>50</Width><SelectionMode>SingleRow</SelectionMode>")
+    else:
+        parts.append("<Width>60</Width>")
+    if tree:
+        parts.append("<InitialTreeView>ExpandAllLevels</InitialTreeView>")
+    if part != "Parameters":
+        parts.append("<EnableStartDrag>true</EnableStartDrag><EnableDrag>true</EnableDrag>")
+    parts.append(f"<DataPath>{escape(path)}</DataPath><ShowCommandBar>auto</ShowCommandBar>")
+    if part == "Filter":
+        parts.append("<ViewMode>All</ViewMode>")
+    if part in ("Filter", "ConditionalAppearance"):
+        parts.append("<SettingsNamedItemDetailedRepresentation>false</SettingsNamedItemDetailedRepresentation>")
+    return "".join(parts)
 
 
 def list_table_defaults():
@@ -339,6 +361,8 @@ def template(root, spec, available, source_names=()):
             parts.append(choice_forms.binding(key, field["choice"]))
         elif main_list:
             parts.append(main_list_binding(key))
+        elif field.get("listPart") and kind == "Table":
+            parts.append(settings_table_binding(key, field["listPart"]))
         elif secondary:
             parts.append("<UseAlternationRowColorBWA>true</UseAlternationRowColorBWA>"
                          f"<EnableStartDrag>true</EnableStartDrag><DataPath>{escape(key)}</DataPath>")

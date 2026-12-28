@@ -138,6 +138,7 @@ def data_paths(root, owner, dump=None, *, only=None):
             if kind == "Document" and obj is not None:
                 result[prefix]["posting"] = obj.findtext("Properties/Posting") == "Allow"
             dynamic_list.add_paths(result, prefix, fields, obj, dump)
+            dynamic_list.add_settings_paths(result, prefix, attr)
         for col in columns:
             add(prefix + "." + col.get("name", ""), col, table=prefix)
     for info in result.values():
@@ -955,7 +956,7 @@ def project(dump, rel, raw, structure, draft, support, mode, renames=None, pictu
                     if "always" in spec["sections"]:
                         current = paths(dump, rel, raw, draft)
                         for path in spec["sections"]["always"]:
-                            if current.get(path, {}).get("table") != name:
+                            if current.get(path, {}).get("table") != name or current[path].get("listParameter"):
                                 raise ValueError(tr("Колонка не принадлежит этой таблице"))
                 if "groups" in spec.get("sections", {}) or "keyType" in spec.get("settings", {}):
                     list_sections.check_grouping(raw, node["id"], previous_key, spec.get("sections", {}))

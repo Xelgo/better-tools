@@ -287,7 +287,7 @@ def selection(attr, obj, dump, implicit):
 
 
 def columns(attr, obj, dump):
-    implicit = {"defaultpicture", "settingscomposer", "filter", "order"}
+    implicit = {"defaultpicture", "settingscomposer", "dataparameters", *(part.lower() for part in LIST_PARTS)}
     result, complete = selection(attr, obj, dump, implicit)
     if attr.findtext("Settings/AutoFillAvailableFields") == "false":
         # 8.5.1 保留显式的 Field 设置，但关闭自动填充后不会生成相应的列路径。
@@ -357,6 +357,34 @@ def commands(table, posting):
             changes += ("Post", "UndoPosting")
     return common + (changes if table.startswith(("Catalog.", "Document.")) else ()) + (
         "CopyToClipboard", "SelectAll", "DeselectAll", "SearchEverywhere")
+
+
+LIST_PARTS = {
+    "Order": ("Порядок", tr.mark("ПорядокКомпоновкиДанных")),
+    "Filter": ("Отбор", tr.mark("ОтборКомпоновкиДанных")),
+    "Group": ("Группировка", tr.mark("ПоляГруппировкиКомпоновкиДанных")),
+    "ConditionalAppearance": ("УсловноеОформление", tr.mark("УсловноеОформлениеКомпоновкиДанных")),
+    "Parameters": ("Параметры", tr.mark("ЗначенияПараметровДанныхКомпоновкиДанных")),
+}
+
+
+def add_settings_paths(result, prefix, attr):
+    for item in attr.findall("Settings/Parameter"):
+        name = item.findtext("name", "")
+        if not NAME.fullmatch(name):
+            continue
+        value_types = [e.text for e in item.findall("valueType/Type") if e.text]
+        kind = "CheckBoxField" if value_types == ["xs:boolean"] else "LabelField"
+        alias = prefix + ".ПараметрыДанных." + name
+        result.setdefault(prefix + ".DataParameters." + name, dict(
+            kind=kind, table=prefix, member=False, enum=False, title="", types=value_types,
+            dataType=", ".join(TYPE_NAMES.get(t.split(":")[-1], t) for t in value_types),
+            listField=name, nested=True, listParameter=True,
+            alias=alias, controlName=alias.replace(".", "")[:80]))
+    for key, (label, datatype) in LIST_PARTS.items():
+        result.setdefault(prefix + "." + key, dict(
+            kind="Table", table="", member=False, enum=False, title="", listPart=key, standard=True,
+            dataType=tr(datatype), alias=prefix + "." + label, controlName=(prefix + label)[:80]))
 
 
 def add_paths(result, prefix, fields, obj, dump):

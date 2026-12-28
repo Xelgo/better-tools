@@ -401,7 +401,7 @@ function formDataRows(t, groups, focus) {
       (_, separator, kind) => separator + tr(kind));
     const text = english ? translateType(short) : short;
     const tooltip = english ? translateType(type).replaceAll(" (неограниченная)", " (" + tr("неограниченная") + ")") : type;
-    const drag = attr && t.support && ((fromOwner && !borrowedForm(t)) || Object.hasOwn(t.doc.formPaths || {},path) || Object.hasOwn(t.doc.mainPaths || {},path))
+    const drag = attr && t.support && !n.listFolder && ((fromOwner && !borrowedForm(t)) || Object.hasOwn(t.doc.formPaths || {},path) || Object.hasOwn(t.doc.mainPaths || {},path))
       ? ' draggable="true" data-form-path="'+esc(path)+'"' : attr ? ' data-unavailable="'+esc(path)+'"' : '';
     const hint = [title || name, formOrigin(n)].filter(Boolean).join(" · ");
     return '<div'+drag+' class="dataRow '+(inherited ? "inheritedField " : "")+(selected.has(id)?"picked ":"")+(primary?"mainAttribute":"")+'" style="--level:'+depth+'">'+

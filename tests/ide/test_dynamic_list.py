@@ -227,7 +227,7 @@ class DynamicList(unittest.TestCase):
                       "ВЫБРАТЬ * ИЗ Документ.Заказы.Строки"):
             with self.subTest(query=query):
                 result, _, paths = self.edit(raw, table="", manual=True, query=query)
-                self.assertEqual(set(paths), {"Список"})
+                self.assertEqual({k for k, v in paths.items() if not v.get("listPart")}, {"Список"})
                 self.assertTrue(paths["Список"]["unchecked"])
                 self.assertFalse(paths["Список"]["lostAlways"])
                 with self.assertRaisesRegex(ValueError, "Состав полей"):

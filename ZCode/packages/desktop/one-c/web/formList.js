@@ -9,9 +9,21 @@ window.formList = (() => {
   function fields(t, node) {
     const rows = [], byPath = new Map();
     for (const [path, f] of Object.entries(t.doc.formPaths || {})) {
+      if (f.listPart && path.startsWith(node.name + ".")) {
+        rows.push({ kind: "Column", label: f.listPart === "ConditionalAppearance" ?
+          tr("Условное оформление") : tr(f.alias.split(".").at(-1)), dataName: f.listPart, owner: t.path,
+          dataType: f.dataType, standard: true });
+        continue;
+      }
       if (!f.listField || f.table !== node.name) continue;
+      if (f.listParameter && !byPath.has(node.name + ".DataParameters")) {
+        const folder = { kind: "Column", label: tr("Параметры данных"), dataName: "DataParameters",
+          owner: t.path, dataType: tr("Папка полей"), listFolder: true, standard: true };
+        rows.push(folder);
+        byPath.set(node.name + ".DataParameters", folder);
+      }
       const row = { kind: "Column", label: f.listField, dataName: path.split(".").at(-1),
-        owner: t.path, listField: true, standard: f.standard, synonym: f.title, dataType: f.dataType || "Произвольный" };
+        owner: t.path, listField: !f.listParameter, standard: f.standard, synonym: f.title, dataType: f.dataType || "Произвольный" };
       byPath.set(path, row);
       const parent = f.nested && byPath.get(path.slice(0, path.lastIndexOf(".")));
       if (parent) {
@@ -137,7 +149,7 @@ window.formList = (() => {
     const pick = { comparison: comparisons, group: { AndGroup: tr("И"), OrGroup: tr("ИЛИ"), NotGroup: tr("НЕ") },
       direction: { Asc: tr("По возрастанию"), Desc: tr("По убыванию") },
       parameter: { ЦветФона: tr("Цвет фона"), ЦветТекста: tr("Цвет текста") } };
-    const paths = Object.entries(t.doc.formPaths || {}).filter(([, info]) => info.listField && info.table === node.name);
+    const paths = Object.entries(t.doc.formPaths || {}).filter(([, info]) => info.listField && !info.listParameter && info.table === node.name);
     const choices = $("listFieldNames");
     const options = $("listOptionNames");
     for (const option of projects.group("FunctionalOption", t.n)) options.append(new Option(option.label, option.label));

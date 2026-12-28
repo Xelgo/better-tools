@@ -187,6 +187,29 @@ class ListEditor(McpArea):
         self.assertIn("error", invalid)
         self.assertEqual(original, self.file.read_bytes())
 
+    def test_list_settings_tables(self):
+        self.attach("configuration", self.root)
+        state = self.request(SNAPSHOT)
+        prefix = self.list_name
+        state = self.request(TOOL, name=prefix, create=True, revision=state["revision"],
+                             settings=dict(manual=True, query="ВЫБРАТЬ &Цена КАК Стоимость", keyType="RowNumber"),
+                             sections=dict(parameters=[dict(name="Цена", type="xs:decimal", value="5")]))
+        snapshot = self.request(SNAPSHOT)
+        column = prefix + ".DataParameters.Цена"
+        self.assertEqual(snapshot["dataPaths"][column]["dataType"], "Число")
+        state = self.request("add_form_element", revision=state["revision"], name=name(), dataPath=prefix, columns=[column])
+        for part in ("Filter", "Group", "Order", "Parameters", "ConditionalAppearance"):
+            path = prefix + "." + part
+            self.assertEqual(snapshot["dataPaths"][path]["kind"], "Table")
+            table = name()
+            state = self.request("add_form_element", revision=state["revision"], name=table, dataPath=path)
+            saved = xml(self.file).find(f".//Table[@name='{table}']")
+            self.assertEqual(saved.findtext("DataPath"), path)
+            self.assertEqual(saved.findtext("Autofill"), "true")
+            self.assertEqual(saved.findtext("Representation"), "Tree" if part in ("Parameters", "Filter") else "List")
+            self.assertIsNone(saved.find("RowPictureDataPath"))
+        self.assertIn(column, [e.text for e in xml(self.file).iter("DataPath")])
+
     def test_add_columns_together(self):
         self.fixture("<ListSettings/>")
         self.attach("configuration", self.root)
@@ -277,6 +300,9 @@ class ListEditor(McpArea):
         flag = page.locator(f'[data-always="{self.list_name}.Item"]')
         if not flag.count():
             page.locator(f'[data-expand="{self.list_name}"]').click()
+        page.locator(f'[data-expand="{self.list_name}.DataParameters"]').click()
+        expect(page.locator(f'[data-form-path="{self.list_name}.DataParameters.LimitValue"]')).to_be_visible()
+        expect(page.locator(f'[data-form-path="{self.list_name}.Filter"]')).to_contain_text("Filter")
         flag.click()
         page.wait_for_function("path => !active.previewing && active.doc.layout.always.includes(path)",
                                arg=self.list_name + ".Item")

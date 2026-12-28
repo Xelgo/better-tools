@@ -522,7 +522,8 @@ function registerDynamicList(tool, fqn, formFile) {
     "Каждый переданный раздел sections заменяет свои строки целиком, [] очищает, null в ответе означает только чтение. " +
     "Для отбора, порядка, группировки и оформления укажите поле без имени списка. Для всей строки оформления field пустое. " +
     "Через add_form_element разместите таблицу с dataPath=name и columns или добавьте колонку с parent и полным dataPath. " +
-    "Свойства таблицы и CommandSet меняет form_element_properties, события — bind_form_event.",
+    "Отдельные таблицы настроек доступны по путям .Filter, .Order, .Group, .ConditionalAppearance и .Parameters, " +
+    "колонки параметров по пути .DataParameters.Имя. Свойства таблицы и CommandSet меняет form_element_properties, события — bind_form_event.",
     { formPath: fqn, name: field, revision: field.optional(), create: z.boolean().optional(),
       settings: settings.optional(), sections: sections.optional() },
     async ({ formPath, name, revision, create, settings, sections }, project) => {
