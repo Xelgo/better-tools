@@ -399,7 +399,7 @@ class DiagramTest(unittest.TestCase):
             expect(self.line(page, "Модуль").last).to_be_visible()
 
     @contextmanager
-    def browser(self):
+    def browser(self, *, hold_layout=None):
         with sync_playwright() as pw:
             browser = pw.chromium.launch()
             try:
@@ -408,6 +408,8 @@ class DiagramTest(unittest.TestCase):
                 page.on("pageerror", lambda exc: errors.append(str(exc)))
                 page.on("dialog", lambda dialog: errors.append(dialog.message))
                 page.set_default_timeout(20000)
+                if hold_layout is not None:
+                    page.route("**/api/layout?*", hold_layout.append, times=1)
                 page.goto(self.address)
                 yield page
                 self.assertEqual(errors, [])
@@ -549,6 +551,26 @@ class DiagramTest(unittest.TestCase):
             expect(page.locator("#wsDialog").get_by_text("обновляем список")).to_have_count(0)
             expect(stores).to_be_focused()
 
+    def test_focus_during_layout_restore(self):
+        ws, key = self.pair(self.outside)
+        self.learned(ws)
+        write(self.root, CATALOG, self.wider)
+        self.wait(ws, key, "restructure", counts=dict(added=0, changed=1, deleted=0, restructure=1))
+        self.serve(ws)
+        held = []
+        with self.browser(hold_layout=held) as page:
+            badge = page.locator("#wsApps .wsBase")
+            expect(badge).to_have_attribute("data-state", "restructure")
+            expect(badge).to_be_visible()
+            badge.focus()
+            expect(badge).to_be_focused()
+            # Статус уже известен. Расположение панелей приходит между фокусом и Enter.
+            route, = held
+            route.fulfill(response=route.fetch())
+            page.wait_for_function("() => !!panelDock.refresh")
+            page.keyboard.press("Enter")
+            expect(page.locator("#wsDialog dd")).to_have_text(["0", "1", "0"])
+
     def test_window(self):
         # Имена с разметкой: в файле знаки < и > запрещены в Windows, поэтому там готовая сущность.
         self.entity = "Т&lt;b&gt;" + "ОченьДлинноеИмяСправочника" * 4
@@ -572,6 +594,7 @@ class DiagramTest(unittest.TestCase):
         page.on("request", lambda request: "base-status/changes" in request.url and requests.append(request.url))
         dialog = page.locator("#wsDialog")
         badge = page.locator("#wsApps .wsBase")
+        expect(badge).to_be_visible()
         badge.focus()
         page.keyboard.press("Enter")
         expect(dialog.locator("dd")).to_have_text(["450", "2", "1"])

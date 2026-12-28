@@ -339,6 +339,12 @@ class ReaderWindows(browser.Browser):
             ui.expect(page.locator("#changedOnly")).to_have_attribute("aria-pressed", "false")
 
     def test_copy_dialog(self):
+        self.copy_dialog()
+
+    def test_copy_during_open(self):
+        self.copy_dialog(hold_branch=True)
+
+    def copy_dialog(self, hold_branch=False):
         from test_copy_objects import configuration, descriptor, object_path, write
 
         self.root = self.folder / "copy"
@@ -350,9 +356,21 @@ class ReaderWindows(browser.Browser):
             tree = page.locator("#tree")
             for name, message in (("Остатки", 'Copy the register "Остатки"'), ("Выгрузка", 'Root URL "Выгрузка1"')):
                 page.fill("#filter", name)
-                tree.get_by_text(name, exact=True).first.click()
-                page.click("#locate")
+                row = tree.get_by_text(name, exact=True).first
+                if hold_branch and name == "Выгрузка":
+                    held = []
+                    page.route("**/api/branch?*", held.append, times=1)
+                    row.click()
+                    page.click("#locate")
+                    # Ветка пришла после команды "Показать в дереве", но до F9.
+                    route, = held
+                    route.fulfill(response=route.fetch())
+                    page.wait_for_function("active?.ready && active.n.label === 'Выгрузка'")
+                else:
+                    row.click()
+                    page.click("#locate")
                 tree.press("F9")
+                ui.expect(page.locator("#wsDialog")).to_be_visible()
                 ui.expect(page.locator("#wsFields")).to_contain_text(message)
                 if name == "Остатки":
                     ui.expect(page.locator("#wsFields")).to_contain_text("Cannot paste.")
