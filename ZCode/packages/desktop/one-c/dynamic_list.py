@@ -93,8 +93,9 @@ def update(raw, root, node, spec, dump):
     if not spec.get("autoFill", old["autoFill"]):
         prefix = attr.get("name", "").casefold() + "."
         paths = (e.text or "" for e in root.findall("ChildItems//DataPath"))
-        if spec["keys"] or old["autoFill"] and (attr.findall("UseAlways/Field") or
-                                                any(p.casefold().startswith(prefix) for p in paths)):
+        changed_key = spec["keys"] != old["keys"] or spec["keyType"] != old["keyType"]
+        if (spec["keys"] and (old["autoFill"] or changed_key)
+                or old["autoFill"] and (attr.findall("UseAlways/Field") or any(p.casefold().startswith(prefix) for p in paths))):
             raise ValueError(tr("Включите автозаполнение доступных полей для колонок списка и полей ключа"))
 
     if box is None:
@@ -289,10 +290,11 @@ def selection(attr, obj, dump, implicit):
 
 def columns(attr, obj, dump):
     implicit = {"defaultpicture", "settingscomposer", "dataparameters", *(part.lower() for part in LIST_PARTS)}
-    result, complete = selection(attr, obj, dump, implicit)
     if attr.findtext("Settings/AutoFillAvailableFields") == "false":
-        # 8.5.1 保留显式的 Field 设置，但关闭自动填充后不会生成相应的列路径。
-        result, complete = {}, True
+        # 1С сохраняет UseAlways и для запроса с {ВЫБРАТЬ ...}. Состав полей неизвестен.
+        result, complete = {}, False
+    else:
+        result, complete = selection(attr, obj, dump, implicit)
     for field in attr.findall("Settings/CalculatedField"):
         name = field.findtext("dataPath", "")
         if NAME.fullmatch(name):

@@ -941,6 +941,7 @@ def project(dump, rel, raw, structure, draft, support, mode, renames=None, pictu
                 raise ValueError(tr("Настройки списка недоступны для изменения"))
             name = existing_name(spec["name"])
             node = form_field(inspect_xml(raw)["nodes"], "0", "Attribute", name, support, mode)
+            added_paths = set()
             if "removeAlways" in spec:
                 available = paths(dump, rel, raw, draft)
                 lost = available.get(name, {}).get("lostAlways")
@@ -949,18 +950,20 @@ def project(dump, rel, raw, structure, draft, support, mode, renames=None, pictu
                 raw = drop_lost_fields(raw, None, name, available, lost_always=lost)
             else:
                 root = xml(raw)
-                previous_key = list_sections.locate(root, node["id"]).findtext("Settings/KeyType")
+                attr = list_sections.locate(root, node["id"])
+                previous_key = attr.findtext("Settings/KeyType")
                 raw = dynamic_list.update(raw, root, node, spec.get("settings"), dump)
                 if "sections" in spec:
                     raw = list_sections.update(raw, node["id"], spec["sections"], dump)
                     if "always" in spec["sections"]:
-                        current = paths(dump, rel, raw, draft)
-                        for path in spec["sections"]["always"]:
-                            if current.get(path, {}).get("table") != name or current[path].get("listParameter"):
-                                raise ValueError(tr("Колонка не принадлежит этой таблице"))
+                        # Общий реквизит или поле сложного запроса может отсутствовать в дереве.
+                        added_paths = set(spec["sections"]["always"]).difference(e.text for e in attr.findall("UseAlways/Field"))
                 if "groups" in spec.get("sections", {}) or "keyType" in spec.get("settings", {}):
                     list_sections.check_grouping(raw, node["id"], previous_key, spec.get("sections", {}))
             available = paths(dump, rel, raw, draft)
+            for path in added_paths:
+                if available.get(path, {}).get("table") != name or available[path].get("listParameter"):
+                    raise ValueError(tr("Колонка не принадлежит этой таблице"))
         elif "removeAttribute" in step or "renameAttribute" in step:
             remove = "removeAttribute" in step
             raw, name = update_attribute(raw, step["removeAttribute" if remove else "renameAttribute"], remove, support, mode, available)
