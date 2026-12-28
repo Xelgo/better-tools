@@ -17,7 +17,11 @@ let initial = process.env.ZCODE_1C_ROOT || argument;
 let root, sendFile;
 const pending = [];
 
-function folderHint() {
+function folderHint(target) {
+  if (target?.workspaces) {
+    return dialog.showErrorBox(app.name, tr("Проект подключён к нескольким рабочим областям. Откройте нужную область в стартере и выберите файл в навигаторе.\n\n{paths}",
+      { paths: target.workspaces.join("\n") }));
+  }
   dialog.showErrorBox(app.name, tr("Откройте папку выгрузки или рабочую область с этим проектом. Файлы EPF и ERF можно подключить в навигаторе."));
 }
 
@@ -34,7 +38,7 @@ async function locate(input) {
 }
 
 function deliver(target) {
-  if (!target || target.root !== root) return folderHint();
+  if (!target || target.root !== root) return folderHint(target);
   const win = BrowserWindow.getAllWindows().find(isOneCWindow);
   if (win?.isMinimized()) win.restore();
   win?.focus();
@@ -102,8 +106,8 @@ app.whenReady().then(async () => {
     if (!initial) return app.quit();
   }
   const target = await locate(initial);
-  if (!target) {
-    folderHint();
+  if (!target?.root) {
+    folderHint(target);
     return app.quit();
   }
   root = target.root;

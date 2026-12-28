@@ -119,6 +119,53 @@ async function dialogs(desktop, page, root) {
   console.log("Проверены пути, фильтры, отмена и повторный вызов", process.platform);
 }
 
+async function sharedProject(profile, env, open) {
+  const source = path.join(profile, "Общий проект");
+  const areas = ["Первая", "Вторая"].map(name => path.join(profile, name));
+  const file = execFileSync("python", ["-B", "-c", `
+import sys
+from pathlib import Path
+sys.path.insert(0, "tests")
+from check_forms import project
+from app import Dump, Workspace
+source, *areas = map(Path, sys.argv[1:])
+data = project(source)
+for area in areas:
+    area.mkdir()
+    ws = Workspace(Dump(area))
+    try:
+        ws.change(dict(op="project", revision=0, kind="configuration", path=str(source)))
+    finally:
+        ws.close()
+print("Documents/" + data["doc"] + "/Ext/ObjectModule.bsl")
+`, source, ...areas], { env, encoding: "utf8" }).trim();
+  const first = await open(areas[0]);
+  try {
+    const page = await first.firstWindow();
+    const ready = page => page.waitForFunction(root => typeof projects !== "undefined" &&
+      projects.nodes.some(n => n.project.path === root), source);
+    await ready(page);
+    const module = path.join(source, file);
+    await first.evaluate(({ app }, file) => app.emit("open-file", { preventDefault() {} }, file), module);
+    await page.waitForFunction(file => active?.ready && active.path === file, file);
+    const second = await open(areas[1]);
+    try {
+      await ready(await second.firstWindow());
+      const message = await first.evaluate(({ app, dialog }, file) => new Promise(resolve => {
+        dialog.showErrorBox = (_, text) => resolve(text);
+        app.emit("open-file", { preventDefault() {} }, file);
+      }), module);
+      for (const area of areas) assert.ok(message.includes(area), message);
+      assert.match(message, /навигаторе|navigator/);
+      await assert.rejects(fs.stat(path.join(source, ".metadata")), { code: "ENOENT" });
+    } finally {
+      await second.close();
+    }
+  } finally {
+    await first.close();
+  }
+}
+
 async function check() {
   const profile = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "bt-files-")));
   const root = path.join(profile, "Мой проект");
@@ -243,6 +290,7 @@ async function check() {
   } finally {
     await reports.close();
   }
+  await sharedProject(profile, env, open);
 }
 
 check().catch(error => { console.error(error); process.exitCode = 1; });

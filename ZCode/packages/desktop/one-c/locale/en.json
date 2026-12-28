@@ -2420,6 +2420,7 @@
   "Проект или приложение больше недоступны": "Project or application no longer available",
   "Проект импортирован. Не удалось обновить наблюдателей.": "Project imported. Could not refresh file watchers.",
   "Проект отключён": "Project disconnected",
+  "Проект подключён к нескольким рабочим областям. Откройте нужную область в стартере и выберите файл в навигаторе.\n\n{paths}": "This project belongs to several workspaces. Open the workspace you want in the starter and select the file in the navigator.\n\n{paths}",
   "Проект подключён. Не удалось удалить остатки папки {retired} · {error}": "Project added. Could not remove remnants of folder {retired} · {error}",
   "Проект с именем «{title}» уже есть в рабочей области": "A project named \"{title}\" already exists in the workspace",
   "Проект создан на GitHub. ": "Project created on GitHub. ",

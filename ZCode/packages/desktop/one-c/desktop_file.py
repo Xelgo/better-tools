@@ -10,6 +10,7 @@ if __name__ == "__main__":
 
 from sources import configuration_descriptor, external_bin, external_folder, external_member, external_source
 from storage import EXTERNAL_FOLDER_MARKER, checked, is_service_path, load_registry, profile, root_key
+from workspace_mcp import window_open
 
 
 def address(file, project):
@@ -54,9 +55,14 @@ def locate(path):
                 or any(is_service_path(p) or external_bin(p) or ".git" in map(str.lower, p.parts)
                        for p in (path, file))):
             return
-        matches = list(registered(file))
+        matches = {item["root"]: item for item in registered(file)}
+        if len(matches) == 1:
+            return next(iter(matches.values()))
         if matches:
-            return matches[0] if len(matches) == 1 else None
+            running = [item for root, item in matches.items() if window_open(root)]
+            if len(running) == 1:
+                return running[0]
+            return dict(workspaces=sorted(matches))
         for root in file.parents:
             relative = file.relative_to(root)
             if (root / "Configuration.xml").is_file():

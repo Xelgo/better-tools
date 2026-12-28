@@ -15,6 +15,7 @@ sys.path.insert(0, str(browser.ROOT / "ZCode/packages/desktop/one-c"))
 from app import Dump, Workspace
 from desktop_file import locate
 from storage import EXTERNAL_FOLDER_MARKER
+from workspace_mcp import reader_lock
 
 
 class DesktopFile(unittest.TestCase):
@@ -49,7 +50,20 @@ class DesktopFile(unittest.TestCase):
             ws = Workspace(Dump(area))
             self.addCleanup(ws.close)
             ws.change(dict(op="project", revision=0, kind="configuration", path=str(self.source)))
-        self.assertIsNone(locate(self.source / "Configuration.xml"))
+        first, second = (self.folder / name for name in ("Первая", "Вторая"))
+        file = self.source / "Configuration.xml"
+        ambiguous = dict(workspaces=sorted([str(first), str(second)]))
+        self.assertEqual(locate(file), ambiguous)
+        with reader_lock(first):
+            self.assertEqual(locate(file), ambiguous)
+        with reader_lock(second, desktop=True):
+            self.assertEqual(locate(file), dict(root=str(second), project=str(self.source), path=file.name))
+            with reader_lock(first, desktop=True):
+                self.assertEqual(locate(file), ambiguous)
+        with reader_lock(first, desktop=True):
+            self.assertEqual(locate(file)["root"], str(first))
+        self.assertEqual(locate(file), ambiguous)
+        self.assertFalse((self.source / ".metadata").exists())
 
     def test_external_folder(self):
         group = self.folder / "Внешние"
