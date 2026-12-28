@@ -683,15 +683,18 @@ class ListEditor(McpArea):
         self.assertTrue(page.evaluate("scene.isConnected"))
         self.assertTrue(page.evaluate('scene.querySelector(".controlSelected")?.dataset.control === active.ref'))
 
-    def test_save_dynamic_table_from_detached_palette(self):
-        table = self.table_fixture(self.list_name)
+    def detached_palette(self, element):
         page = self.open_editor()
-        page.locator("#outline .part").get_by_text(table, exact=True).click()
+        page.locator("#outline .part").get_by_text(element, exact=True).click()
         if not page.locator("#palette").is_visible():
             page.keyboard.press("F4")
         with page.expect_popup() as popup:
             page.click("#inspector .panelDetach")
-        panel = popup.value
+        return page, popup.value
+
+    def test_save_dynamic_table_from_detached_palette(self):
+        table = self.table_fixture(self.list_name)
+        page, panel = self.detached_palette(table)
         limit = panel.locator('#palette [data-key="MaxWidth"] input')
         expect(limit).to_have_count(0)
         panel.locator('#palette [data-key="AutoMaxWidth"] input').uncheck()
@@ -711,3 +714,34 @@ class ListEditor(McpArea):
         self.assertEqual(saved_table.findtext("Title/item/content"), "Выбор строки")
         self.assertEqual(saved_table.findtext("AutoMaxWidth"), "false")
         self.assertEqual(saved_table.findtext("MaxWidth"), "42")
+
+    def test_save_before_column_kinds_load(self):
+        column = name()
+        path = self.list_name + ".Ref.Number"
+        self.table_fixture(self.list_name, f'<ChildItems><LabelField name="{column}" id="91">'
+                           f'<DataPath>{path}</DataPath></LabelField></ChildItems>')
+        page, panel = self.detached_palette(column)
+        kinds = panel.locator('#palette [data-key="ElementKind"] select')
+        expect(kinds).to_be_enabled()
+        page.evaluate("""() => {
+            const fetch = window.apiFetch;
+            window.apiFetch = (op, options) => {
+                if (op !== "preview" || !JSON.parse(options.body).listReference) return fetch(op, options);
+                window.apiFetch = fetch;
+                return new Promise(resolve => window.releaseList = () => resolve(fetch(op, options)));
+            };
+        }""")
+        title = panel.locator('#palette [data-key="Title"] :is(input,textarea)').first
+        title.fill("Номер документа")
+        title.evaluate('el => el.setSelectionRange(2, 5, "backward")')
+        with page.expect_response("**/api/save") as saved:
+            title.press("ControlOrMeta+s")
+        self.assertTrue(saved.value.ok)
+        page.wait_for_function("!active.saving && !!window.releaseList", polling=50)
+        expect(title).to_be_focused()
+        page.evaluate("window.releaseList()")
+        expect(kinds).to_be_enabled()
+        self.assertEqual(title.evaluate("""el => [el === el.ownerDocument.activeElement,
+            el.selectionStart, el.selectionEnd, el.selectionDirection]"""), [True, 2, 5, "backward"])
+        self.assertEqual(xml(self.file).findtext(f".//LabelField[@name='{column}']/Title/item/content"),
+                         "Номер документа")
