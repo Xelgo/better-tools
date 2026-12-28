@@ -602,6 +602,7 @@ class Workspace:
                                                        severity=bsl_settings.profile(prefs).get("severity"),
                                                        install=self.analyzer, events=self.events,
                                                        configuration=project["kind"] == "configuration",
+                                                       nested=self.nested(dump),
                                                        platform_version=project.get("version") or owner.get("version", ""))
             return self.languages[dump]
 
