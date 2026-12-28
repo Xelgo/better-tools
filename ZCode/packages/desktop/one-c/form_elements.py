@@ -47,6 +47,27 @@ def paths(dump, rel, raw, draft=None):
     return available
 
 
+def base_types(types, dump, cache):
+    """Resolve local type sets without changing the type declaration used for saving."""
+    seen = set()
+    while len(types) == 1 and dump and not dump.external:
+        key, _, name = types[0].split(":")[-1].partition(".")
+        kind = {"DefinedType": "DefinedType", "Characteristic": "ChartOfCharacteristicTypes"}.get(key)
+        if not kind or not name.isidentifier() or (kind, name) in seen:
+            break
+        seen.add((kind, name))
+        if (kind, name) not in cache:
+            file = dump.path(object_path(kind, name))
+            obj = xml(file).find(kind) if file.is_file() else None
+            cache[kind, name] = [t.text or "" for t in obj.findall("Properties/Type/*")
+                                 if t.tag in ("Type", "TypeSet", "TypeId")] if (
+                obj is not None and obj.findtext("Properties/Name") == name) else []
+        if not cache[kind, name]:
+            break
+        types = cache[kind, name]
+    return types
+
+
 def data_paths(root, owner, dump=None, *, only=None):
     result = {}
     sources = {}
@@ -140,8 +161,17 @@ def data_paths(root, owner, dump=None, *, only=None):
                                     listField=label, alias=prefix + "." + label, controlName=(prefix + label.replace("-", ""))[:80])
         for col in columns:
             add(prefix + "." + col.get("name", ""), col, table=prefix)
+    cache = {}
     for info in result.values():
+        types = info.get("types", [])
+        base = base_types(types, dump, cache)
+        if base != types:
+            info["baseTypes"] = base
+            if base == ["xs:boolean"]:
+                info["kind"] = "CheckBoxField"
         kinds = info["kinds"] = form_controls.kinds_for(info)
+        if "Table" in kinds:
+            info["kind"] = "Table"
         if kinds and info["kind"] not in kinds:
             info["kind"] = next(iter(kinds))
     return result
@@ -482,7 +512,7 @@ def drop_lost_fields(raw, table, name, available, *, lost_always=None):
     return raw
 
 
-def attribute_step(raw, spec, cfg, editing, support, mode, available=None):
+def attribute_step(raw, spec, cfg, editing, support, mode, available=None, dump=None):
     if not isinstance(spec, dict) or not ("types" in spec or "type" in spec):
         raise ValueError(tr("Выберите тип реквизита формы"))
     keys = {"types"} if "types" in spec else {"type", "reference", "length", "digits", "fraction", "allowedLength", "sign"}
@@ -513,7 +543,7 @@ def attribute_step(raw, spec, cfg, editing, support, mode, available=None):
                 raise ValueError(tr("Выберите один тип объекта для основного реквизита"))
         path = table + "." + name if table else name
         values = [t.text or "" for t in types if t.tag in ("Type", "TypeSet", "TypeId")]
-        allowed = form_controls.kinds_for(dict(kind="InputField", table=table, types=values))
+        allowed = form_controls.kinds_for(dict(kind="InputField", table=table, types=base_types(values, dump, {})))
         for node in nodes:
             kind = node["kind"]
             if (kind in form_controls.FIELDS or kind == "Table") and kind not in allowed and any(
@@ -901,7 +931,7 @@ def project(dump, rel, raw, structure, draft, support, mode, renames=None, pictu
                 cfg = creation.type_owner(dump)
             editing = "attributeType" in step
             before = raw
-            raw, name = attribute_step(raw, step["attributeType" if editing else "attribute"], cfg, editing, support, mode, available)
+            raw, name = attribute_step(raw, step["attributeType" if editing else "attribute"], cfg, editing, support, mode, available, dump)
             available = paths(dump, rel, raw, draft)
             if editing:
                 table = step["attributeType"].get("table")

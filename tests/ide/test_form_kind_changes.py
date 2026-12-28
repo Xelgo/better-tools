@@ -93,6 +93,25 @@ class KindChanges(unittest.TestCase):
                    dict(changeDataPath=dict(name="Sample", dataPath="Flag")))
         self.assertEqual(xml(self.file).findtext("ChildItems/PictureField/DataPath"), "Flag")
 
+    def test_designer_references_type_sets_and_composite(self):
+        defined = self.dump.root / "DefinedTypes"
+        defined.mkdir()
+        (defined / "Code.xml").write_text(
+            "<MetaDataObject><DefinedType><Properties><Name>Code</Name><Type><Type>xs:string</Type></Type>"
+            "</Properties></DefinedType></MetaDataObject>")
+        doc = self.form("", field("Any", "cfg:AnyIBRef") + field("Catalogs", "cfg:CatalogRef")
+                        + field("One", "cfg:CatalogRef.Goods") + field("Pretty", "v8ui:FormattedString")
+                        + field("Color", "v8ui:Color") + field("Code", "cfg:DefinedType.Code")
+                        + field("Mixed", "xs:string</Type><Type>xs:decimal"))
+        paths = doc["formPaths"]
+        for path in ("Any", "Catalogs", "Mixed", "Color"):
+            self.assertEqual(list(paths[path]["kinds"]), ["InputField", "LabelField"])
+            self.reject(dict(element=dict(kind="RadioButtonField", dataPath=path)))
+        self.assertIn("RadioButtonField", paths["One"]["kinds"])
+        self.assertEqual(paths["Pretty"]["kind"], "LabelField")
+        self.assertEqual(paths["Code"]["types"], ["cfg:DefinedType.Code"])
+        self.assertEqual(paths["Code"]["kinds"], paths["Text"]["kinds"])
+
     def test_create_and_rebind(self):
         doc = self.form('<InputField name="Sample" id="8"/>')
         self.assertEqual(prop(doc, "Sample", "DataPath")["kind"], "dataPath")
@@ -165,6 +184,7 @@ class KindChanges(unittest.TestCase):
         doc = self.form('<InputField name="Input" id="1"><DataPath>Items</DataPath></InputField>',
                         field("Items", "v8:ValueListType"))
         self.assertIn("Table", doc["formPaths"]["Items"]["kinds"])
+        self.assertEqual(doc["formPaths"]["Items"]["kind"], "Table")
         self.assertNotIn("Table", prop(doc, "Input", "ElementKind")["choices"])
         table = dict(element=dict(kind="Table", dataPath="Items"))
         self.reject(table, dict(attributeType=dict(name="Items", type="string")))

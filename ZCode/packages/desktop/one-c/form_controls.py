@@ -65,21 +65,26 @@ _PRIMITIVE_KINDS = {
     "decimal": ("CheckBoxField", "RadioButtonField", "PictureField", "ProgressBarField", "TrackBarField"),
     "dateTime": ("CalendarField",),
     "boolean": ("CheckBoxField", "PictureField"),
+    "Color": (), "Font": (), "Null": (),
 }
 
 
 def kinds_for(info):
     """Keep Designer order. XML prefixes for platform types can be generated per document."""
-    if info["kind"] == "Table":
+    types = info.get("baseTypes", info.get("types", ()))
+    if info["kind"] == "Table" and not (len(types) == 1 and types[0].split(":")[-1] == "ValueListType"):
         return {"Table": tr("Таблица")}
-    types = info.get("types", ())
     value = types[0].split(":")[-1] if len(types) == 1 else {
         "Дата": "dateTime", "Строка": "string", "Число": "decimal", "Булево": "boolean",
     }.get(info.get("dataType"))
     if value in ("ValueTable", "ValueTree", "DynamicList"):
         return {} if info.get("table") else {"Table": tr("Таблица")}
-    if value in _SPECIALIZED:
+    if value == "FormattedString":
+        kinds = ["LabelField"]
+    elif value in _SPECIALIZED:
         kinds = [_SPECIALIZED[value]]
+    elif len(types) > 1 or (value and value.endswith("Ref")):
+        kinds = ["InputField", "LabelField"]
     else:
         if not value and info["kind"] == "CheckBoxField":
             value = "boolean"

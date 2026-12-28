@@ -91,7 +91,7 @@ globalThis.formControlLayout = (() => {
 
   function field(kind, node, path, v) {
     const column = node.formColumn || path?.table;
-    const types = path?.types?.map(t => t.split(":").pop()) ?? [];
+    const types = (path?.baseTypes ?? path?.types)?.map(t => t.split(":").pop()) ?? [];
     const includes = (type, label) => types.includes(type) || path?.dataType === label;
     const list = types.includes("ValueListType");
     const any = list || (!types.length && !path?.dataType);
