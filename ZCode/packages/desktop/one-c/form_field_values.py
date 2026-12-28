@@ -56,7 +56,8 @@ def list_groups(root):
         name = group.get("name", "")
         if name.isidentifier():
             choices[name] = name
-    return dict.fromkeys(lists, choices)
+    # dict.fromkeys 会让所有列表共享同一个可变选项字典，修改一个列表会影响其他列表。
+    return {name: choices.copy() for name in lists}
 
 
 def schema_for(item, schema, targets, groups, *, column):
