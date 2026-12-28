@@ -271,6 +271,8 @@ p { line-height: 1.5; margin: 8px 0 0; user-select: text; }
 #preview, #current, #targetPath { max-height: 57px; overflow: auto; }
 #targetPath { margin-top: 3px; }
 #deletion:has(#deleteFolder:checked) #deletionHint { color: var(--error); }
+#designerPasswordHint { margin: 5px 0 0 24px; color: var(--muted); }
+#edit:has(#designerPasswordInArgs:checked) #designerPasswordHint { color: var(--error); }
 .versionField select { flex: 1; }
 .mcp .check { margin: 0 auto 0 0; }
 .hashing span { margin-right: auto; color: var(--muted); }

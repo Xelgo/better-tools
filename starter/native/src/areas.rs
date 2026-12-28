@@ -25,6 +25,7 @@ pub struct Options {
     port: Option<i64>,
     enabled: Option<bool>,
     threads: Option<i64>,
+    pub designer_password_in_args: Option<bool>,
 }
 impl Options {
     /// The arguments of workspace.py.
@@ -40,6 +41,8 @@ impl Options {
             match *name {
                 "--port" => result.port = Some(number(wrong_port())?),
                 "--hash-threads" => result.threads = Some(number(wrong_threads())?),
+                "--designer-password-in-args" => result.designer_password_in_args = Some(true),
+                "--no-designer-password-in-args" => result.designer_password_in_args = Some(false),
                 "--enable" => result.enabled = Some(true),
                 "--disable" => result.enabled = Some(false),
                 _ => bail!(tr!("Неизвестный параметр: {name}", { name: name })),
@@ -232,6 +235,7 @@ fn change<T>(home: &Path, work: impl FnOnce(&Transaction) -> Result<T>) -> Resul
         for table in [
             "hash_settings (workspace TEXT PRIMARY KEY, threads INTEGER NOT NULL CHECK(threads BETWEEN 1 AND 32))",
             "persistent_connections (workspace TEXT PRIMARY KEY)",
+            "designer_password_args (workspace TEXT PRIMARY KEY)",
             "settings (workspace TEXT PRIMARY KEY, port INTEGER UNIQUE NOT NULL, enabled INTEGER NOT NULL)",
         ] {
             db.execute(&format!("CREATE TABLE IF NOT EXISTS {table}"), [])?;
@@ -260,7 +264,7 @@ pub fn check(home: &Path) -> Result<()> {
 
 pub fn forget(home: &Path, key: &str) -> Result<Value> {
     change(home, |db| {
-        for table in ["settings", "hash_settings", "persistent_connections"] {
+        for table in ["settings", "hash_settings", "persistent_connections", "designer_password_args"] {
             db.execute(&format!("DELETE FROM {table} WHERE workspace = ?"), [key])?;
         }
         Ok(json!({}))
@@ -332,9 +336,23 @@ fn save(home: &Path, root: &Path, options: &Options) -> Result<Value> {
                 (&key, port, enabled),
             )?;
         }
+        let in_args: bool = db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM designer_password_args WHERE workspace = ?)",
+            [&key],
+            |row| row.get(0),
+        )?;
+        let requested = options.designer_password_in_args.unwrap_or(in_args);
+        if in_args != requested {
+            let sql = if requested {
+                "INSERT INTO designer_password_args VALUES (?)"
+            } else {
+                "DELETE FROM designer_password_args WHERE workspace = ?"
+            };
+            db.execute(sql, [&key])?;
+        }
         Ok(
             json!({"workspacePath":root.to_string_lossy(),"port":port,"enabled":enabled,
-            "hashThreads":threads}),
+            "hashThreads":threads,"designerPasswordInArgs":requested}),
         )
     })
 }
@@ -362,7 +380,12 @@ pub fn create(home: &Path, root: &Path, options: &Options) -> Result<Value> {
         }
         result => result.with_context(failed)?,
     }
-    save(home, &root, options).inspect_err(|_| {
+    // A previous workspace at this path may have allowed plaintext passwords.
+    let options = Options {
+        designer_password_in_args: Some(options.designer_password_in_args.unwrap_or(false)),
+        ..*options
+    };
+    save(home, &root, &options).inspect_err(|_| {
         let _ = fs::remove_dir(&root);
     })
 }

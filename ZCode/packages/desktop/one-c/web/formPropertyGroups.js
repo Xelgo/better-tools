@@ -45,7 +45,7 @@ window.formPropertyGroups = (() => {
       const field = row.querySelector("textarea");
       if (field) field.rows = 2;
     }
-    if (p.key === "Name" && node.orderGroup && node.support && t.support && !node.extensionOrigin?.match(/^(borrowed|source)$/)) {
+    if (p.key === "Name" && node.kind !== "Button" && node.orderGroup && node.support && t.support && !node.extensionOrigin?.match(/^(borrowed|source)$/)) {
       const rename = row.querySelector("button");
       if (!rename || rename.disabled) return;
       const field = document.createElement("input");
@@ -53,28 +53,34 @@ window.formPropertyGroups = (() => {
       field.value = node.name;
       field.maxLength = 80;
       field.title = rename.title;
-      field.onkeydown = async event => {
+      field.commitName = async afterRename => {
+        if (field.readOnly || t.saving || active !== t || t.ref !== node.id) return;
+        const next = field.value.trim();
+        if (next === node.name) return afterRename?.();
+        field.readOnly = true;
+        try {
+          await formElementsDraft.submitName(t, node.name, next, afterRename);
+        } catch (error) {
+          status(error.message, true);
+          field.setCustomValidity(error.message);
+        } finally {
+          field.readOnly = false;
+        }
+        if (field.ownerDocument.activeElement === field) field.reportValidity();
+      };
+      field.oninput = () => field.setCustomValidity("");
+      const reset = () => {
+        field.value = node.name;
+        field.setCustomValidity("");
+      };
+      field.onkeydown = event => {
         if (event.isComposing || !["Escape", "Enter"].includes(event.key)) return;
         event.preventDefault();
         event.stopPropagation();
-        if (event.key === "Escape") {
-          field.value = node.name;
-          return;
-        }
-        const next = field.value.trim();
-        if (next === node.name || t.saving || active !== t || t.ref !== node.id) return;
-        field.value = node.name;
-        field.disabled = true;
-        try {
-          await formElementsDraft.submitName(t, node.name, next);
-        } catch (error) {
-          status(error.message, true);
-          field.value = next;
-        } finally {
-          field.disabled = false;
-        }
+        if (event.key === "Escape") reset();
+        else void field.commitName();
       };
-      field.onblur = () => { field.value = node.name; };
+      field.onblur = reset;
       rename.setAttribute("aria-label", rename.title);
       rename.innerHTML = icon("pencil");
       const box = document.createElement("div");
@@ -118,6 +124,24 @@ window.formPropertyGroups = (() => {
         MoveUp: tr("Вверх"),
         MoveDown: tr("Вниз"),
         Find: tr("Найти"),
+        FindByCurrentValue: tr("Найти по текущему значению"),
+        SearchHistory: tr("История поиска"),
+        CancelSearch: tr("Отменить поиск"),
+        ListSettings: tr("Настроить список"),
+        LoadDynamicListSettings: tr("Выбрать настройки"),
+        SaveDynamicListSettings: tr("Сохранить настройки"),
+        DynamicListStandardSettings: tr("Установить стандартные настройки"),
+        Refresh: tr("Обновить"),
+        ShowMultipleSelection: tr("Выбрать несколько"),
+        Create: tr("Создать"),
+        SetDeletionMark: tr("Пометить на удаление"),
+        SetDateInterval: tr("Установить период"),
+        Post: tr("Провести"),
+        UndoPosting: tr("Отменить проведение"),
+        ChangeHistory: tr("История изменений"),
+        GetURL: tr("Получить ссылку"),
+        DeselectAll: tr("Снять выделение"),
+        SearchEverywhere: tr("Искать везде"),
         OutputList: tr("Вывести список"),
         Print: tr("Печать"),
         PrintImmediately: tr("Печать сразу"),
@@ -205,20 +229,45 @@ window.formPropertyGroups = (() => {
     };
     return button;
   }
-  function controlSelect(t, node, p, label, link) {
+  function fieldOptions(p, entries, lists) {
+    // 两个相邻字段可能有数千个相同的选项。只复用上一次绘制的列表，逐项核对路径、文本和提示。
+    const select = lists?.get(p.key) || document.createElement("select");
+    if (lists) {
+      lists.delete(p.key);
+      select.dataset.fieldOptions = p.key;
+    }
+    select.title = "";
+    if (select.firstElementChild?.disabled) select.firstElementChild.remove();
+    const reuse = select.length === entries.length;
+    if (!reuse) select.replaceChildren();
+    const path = p.kind === "dataPath";
+    for (let i = 0; i < entries.length; i++) {
+      const [key, entry] = entries[i];
+      const label = path ? key : entry;
+      const title = path ? entry.title || key : "";
+      const option = reuse && select.options[i];
+      if (!option) {
+        const item = new Option(label, key);
+        if (title) item.title = title;
+        select.add(item);
+      } else {
+        if (option.value !== key) option.value = key;
+        if (option.textContent !== label) option.textContent = label;
+        if (option.title !== title) option.title = title;
+      }
+    }
+    return select;
+  }
+  function controlSelect(t, node, p, label, link, lists) {
     const box = document.createElement("div");
     box.className = "formatProperty";
-    const select = document.createElement("select");
+    const path = p.kind === "dataPath";
+    const paths = path && formFieldPaths(t.doc.formPaths, t.byId, node);
+    const select = path ? fieldOptions(p, paths, lists) : document.createElement("select");
     select.id = label.htmlFor = "prop-" + p.id;
     select.setAttribute("aria-label", p.label);
-    const path = p.kind === "dataPath";
     if (path) {
-      for (const [key, entry] of formFieldPaths(t.doc.formPaths, t.byId, node)) {
-        const option = new Option(key, key);
-        option.title = entry.title || key;
-        select.add(option);
-      }
-      if (![...select.options].some(option => option.value === p.value)) {
+      if (!paths.some(([key]) => key === p.value)) {
         const current = new Option(p.value || tr("Выбрать путь к данным"), p.value);
         current.disabled = true;
         select.add(current, 0);
@@ -240,7 +289,7 @@ window.formPropertyGroups = (() => {
       } catch (error) {
         status(error.message, true);
       } finally {
-        if (select.isConnected) select.disabled = false;
+        if (box.isConnected) select.disabled = false;
       }
     };
     box.append(select);
@@ -256,7 +305,7 @@ window.formPropertyGroups = (() => {
         projects.modal(tr("Выбрать путь к данным"),
           '<input id="fieldPathSearch" type="search" autocomplete="off">' +
           '<select id="fieldPathOptions" size="10" required></select>', tr("ОК"), async () => {
-            if (!select.isConnected || t.saving || active !== t || t.ref !== node.id)
+            if (!box.isConnected || t.saving || active !== t || t.ref !== node.id)
               throw Error(tr("Форма изменилась. Повторите действие."));
             if (list.value && list.value !== p.value)
               await formElementsDraft.changeDataPath(t, {name: node.name, dataPath: list.value});
@@ -467,6 +516,18 @@ window.formPropertyGroups = (() => {
       .replace(/ ([А-ЯЁ])(?=[а-яё])/g, (_, l) => " " + l.toLowerCase());
   }
   function properties(t, node, layout) {
+    const reference = formListReference(node, t.doc.formPaths);
+    if (reference) {
+      const doc = t.doc;
+      formList.expand(t, reference).then(fields => {
+        if (!fields || active !== t || t.doc !== doc || t.ref !== node.id || t.multi || t.formMember) return;
+        // 引用字段可能在保存后才返回。重绘前记录当前焦点，避免覆盖用户的新选择。
+        const restore = window.rememberPaletteFocus(t);
+        paintPalette(t);
+        restore?.();
+      }).catch(error => status(error.message, true));
+    }
+    node = formListColumnKinds(node, t.doc.formPaths);
     if (!t.formMember && node.extensionOrigin === "source") $("propHelp").textContent = formOrigin(node);
     const info = t.doc.bindingInfo;
     const root = node.kind === "Form";
@@ -703,5 +764,21 @@ window.formPropertyGroups = (() => {
     }
     return {changed, decorate, only: !!t.changedPropsOnly};
   }
-  return { events, eventLabel, parameters, properties, row, comparison, designerLabel, designerRow, description, controlSelect, shortcut, visibility, commandSet, font };
+  function refreshDependent(t, p, field, before) {
+    if (t.mode !== "form") return;
+    if (p.key === "TitleDataPath" || p.key === "HeaderDataPath") {
+      if (!p.ids && Boolean(before) === Boolean(field.value)) return;
+      // 路径从空值变为有值时会新增格式行。保留正在编辑的行、光标和同一次输入的撤销记录。
+      const restore = window.rememberPaletteFocus(t);
+      paintPalette(t, field.closest("[data-property]"));
+      restore?.();
+      return;
+    }
+    if (!["RadioButtonType", "CheckBoxType", "AutoMaxWidth", "AutoMaxHeight", "AutoMaxRowsCount",
+      "AutoMaxCardHeight", "EnableDrag", "Behavior", "ShowInHeader", "ShowAsCard", "ExtendedEditMultipleValues"].includes(p.key)) return;
+    paintPalette(t);
+    $(field.id)?.focus({ preventScroll: true });
+  }
+  return { events, eventLabel, parameters, properties, row, comparison, designerLabel, designerRow, description,
+    controlSelect, fieldOptions, shortcut, visibility, commandSet, font, refreshDependent };
 })();

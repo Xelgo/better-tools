@@ -143,8 +143,8 @@ window.prepareDocument = function prepareDocument(t, doc, restore = false) {
 function valueOfProp(t, p) {
   return t.changes[p.id] ?? p.value;
 }
-$("moveUp").onclick = () => moveAdjacent(-1);
-$("moveDown").onclick = () => moveAdjacent(1);
+$("moveUp").onclick = e => { if (e.currentTarget.ariaDisabled !== "true") moveAdjacent(-1); };
+$("moveDown").onclick = e => { if (e.currentTarget.ariaDisabled !== "true") moveAdjacent(1); };
 $("undoDraft").onclick = () => window.historyStep(false);
 $("redoDraft").onclick = () => window.historyStep(true);
 window.historyStep = function historyStep(redo) {
@@ -180,18 +180,19 @@ window.historyStep = function historyStep(redo) {
     t.orders = redo ? h.orders : h.previous;
     if (t.mode === "object") paint();
   }
-  else applyValue(t, t.props.get(h.id), redo ? h.after : h.before);
+  else applyValue(t, t.props.get(h.id), redo ? h.after : h.before, redo ? h.reset : h.wasReset);
   mark(t);
   paintDocument(t, true);
 };
-function applyValue(t, p, value) {
-  if (p.value === value) delete t.changes[p.id];
+function applyValue(t, p, value, reset = false) {
+  if (p.value === value && !reset) delete t.changes[p.id];
   else t.changes[p.id] = value;
 }
 function selectItem(t, ref, focus = true, inspect = true, event, member = null, fieldSelection = null) {
   if (active !== t || !t.byId.has(ref)) return;
-  const previous = t.mode === "form" && !t.formMember && !t.fieldSelection &&
-    t.leftPane === "elements" && !t.outlineQuery && t.ref;
+  const previous = t.mode === "form" && t.leftPane === "elements" && !t.outlineQuery && (t.formMember?.id || t.ref);
+  const same = event?.type === "click" && previous === ref && !t.multi && !member && !t.formMember &&
+    !t.dirty && !t.propQuery && !t.pendingOutline && !t.panelClosed && $("palette").dataset.at === t.path + "#" + ref;
   if (t.mode === "form") ref = formSelection.pick(t,ref,event);
   t.ref = ref;
   if (t.mode === "form") {
@@ -221,7 +222,7 @@ function selectItem(t, ref, focus = true, inspect = true, event, member = null, 
   $("filterProps").value = "";
   if (t.mode === "object") window.renderObjectEditor(t);
   paintOutline(t, true, previous);
-  paintPalette(t);
+  if (!same || t.multi || t.ref !== previous) paintPalette(t);
   if (t.mode === "form") highlightControl(t, focus);
 }
 function paintDocument(t, focus = false, returningToForm = false) {
@@ -229,7 +230,7 @@ function paintDocument(t, focus = false, returningToForm = false) {
   if (!t.byId.has(t.ref)) t.ref = t.doc.nodes[0].id;
   if (t.mode === "object") window.renderObjectEditor(t);
   const start = performance.now();
-  if (returningToForm && window.formCoreBridge.reusable(t) &&
+  if (returningToForm && !t.pendingOutline && window.formCoreBridge.reusable(t) &&
       renderedForms.get(t.doc) === $("outline").firstElementChild) updateFormActions(t);
   else paintOutline(t, true);
   const outline = performance.now();
@@ -246,7 +247,7 @@ function paintOutline(t, focus = false, previous = null) {
   const q = normalized(t.outlineQuery),
     root = t.doc.nodes[0],
     current = t.byId.get(t.ref);
-  $("outlineTitle").textContent = t.mode === "form" ? tr("Состав формы") : tr(t.objectPage) || tr("Состав объекта");
+  if (t.mode !== "form") $("outlineTitle").textContent = tr(t.objectPage) || tr("Состав объекта");
   const groups = new Map();
   for (const n of ordered(t, t.doc.nodes, "id")) {
     if (!n.parent || t.removed.includes(n.id)) continue;
@@ -259,16 +260,10 @@ function paintOutline(t, focus = false, previous = null) {
   const lineage = new Set();
   for (let n = current; n; n = t.byId.get(n.parent)) lineage.add(n.id);
   const siblings = current?.orderGroup
-    ? ordered(
-        t,
-        t.doc.nodes.filter((n) => n.orderGroup === current.orderGroup),
-        "id",
-      ).filter(n => !t.removed.includes(n.id))
+    ? ordered(t, t.doc.nodes.filter((n) => n.orderGroup === current.orderGroup), "id")
+      .filter(n => !t.removed.includes(n.id))
     : [];
-  formRemoval.toolbar(t);
-  const idx = siblings.indexOf(current);
-  $("moveUp").disabled = idx <= 0 || !current.support || !siblings[idx - 1]?.support;
-  $("moveDown").disabled = idx < 0 || !current.support || !siblings[idx + 1]?.support;
+  formRemoval.toolbar(t, current, siblings);
   if (t.mode === "form") {
     window.paintFormPanels(t, groups, lineage, focus, previous);
     return;
@@ -451,7 +446,7 @@ function paintModuleStructure(t, arranged, query) {
   };
 }
 
-function paintPalette(t) {
+function paintPalette(t, editing) {
   if (active === t && t.mode !== "bsl" && !t.dirty && !t.borrowWarning)
     status(supportEditor.label(t.byId?.get(t.ref)?.support ?? t.support));
   const area = $("palette"), help = $("propHelp"), subject = $("subject");
@@ -460,7 +455,7 @@ function paintPalette(t) {
   const match = (s) => normalized(s).includes(q);
   const code = t.mode === "bsl";
   const layout = !t.multi && !t.formMember && t.mode === "form" &&
-    stringFieldLayout(t.byId.get(t.ref), t.doc.formPaths, t.changes);
+    formControlLayout(t.byId.get(t.ref), t.doc.formPaths, t.changes);
   area.classList.toggle("stringField", !!layout);
   area.classList.toggle("numeratorCard", t.mode === "object" && t.n.kind === "DocumentNumerator");
   $("panelTitle").textContent = code ? tr("Структура модуля") : tr("Свойства");
@@ -492,6 +487,9 @@ function paintPalette(t) {
   area.onclick = null;
   const scroll = area.dataset.at === t.path + "#" + node.id ? area.scrollTop : 0;
   area.dataset.at = t.path + "#" + node.id;
+  const lists = t.mode === "form" && !t.multi && !compare
+    ? new Map([...area.querySelectorAll("select[data-field-options]:enabled")].map(el => [el.dataset.fieldOptions, el]))
+    : null;
   area.replaceChildren();
   help.textContent = node.support === 0 ? tr("Только чтение по правилам поддержки") : tr("Сохранение изменений · {value}", { value: (ideSettings.saveHint()) + "" });
   if (t.formMember) help.textContent = t.formMember.field
@@ -501,10 +499,6 @@ function paintPalette(t) {
       : tr("Основная конфигурация · Только чтение");
   const groups = new Map();
   const props = t.multi ? formSelection.props(t,subject,help) : t.mode==="form" ? formPropertyGroups.properties(t,node,layout) : node.props.slice();
-  const hiddenBackColor = t.mode === "form" && [...(t.multi || [node.id])].some(id => {
-    const control = t.byId.get(id);
-    return control?.kind === "RadioButtonField" && formProp(t, control, "RadioButtonType") !== "Tumbler";
-  });
   if (!compare?.only && !t.multi && !t.formMember && node.extensionOrigin !== "source" && t.mode === "form" && t.doc.bindingInfo && ["Button", "Command"].includes(node.kind)) {
     const action = document.createElement("button");
     action.textContent = tr("Привязать команду…");
@@ -513,7 +507,6 @@ function paintPalette(t) {
   }
   if (t.mode === "object" && !node.parent) addModuleProperties(t, props);
   for (const p of arranged(props)) {
-    if (hiddenBackColor && p.key === "BackColor") continue;
     if (compare?.only && !compare.changed(p)) continue;
     const value = valueOfProp(t, p);
     const caption = layout && formPropertyGroups.designerLabel(p);
@@ -528,14 +521,17 @@ function paintPalette(t) {
       area.append(g);
       groups.set(group, g);
     }
-    const row = ["formEvent","formDetail"].includes(p.kind) ? formPropertyGroups.row(t,node,p) : propertyRow(t, node, p, false);
+    if (editing && editing.dataset.property === p.id) {
+      groups.get(group).append(editing);
+      continue;
+    }
+    const row = ["formEvent","formDetail"].includes(p.kind) ? formPropertyGroups.row(t,node,p) : propertyRow(t, node, p, false, lists);
     if (layout) formPropertyGroups.designerRow(t, node, row, p, caption);
     compare?.decorate(row, p);
     groups.get(group).append(row);
   }
   if (layout && !t.alphabetical) {
-    const width = area.querySelector('[data-key="Width"]');
-    const height = width?.nextElementSibling;
+    const width = area.querySelector('[data-key="Width"]'), height = width?.nextElementSibling;
     if (height?.dataset.key === "Height") {
       const pair = document.createElement("div");
       pair.className = "dimensionPair";
@@ -548,7 +544,7 @@ function paintPalette(t) {
   if (t.mode === "object") updateObjectDependencies(t);
 }
 
-function propertyRow(t, node, p, central) {
+function propertyRow(t, node, p, central, lists) {
   const subscription = t.doc.subscriptionTypes && node.kind === "EventSubscription";
   if (subscription && p.key === "Event" && p.kind === "text") p = subscriptions.eventField(t, node, p);
   const help = $("propHelp");
@@ -597,7 +593,7 @@ function propertyRow(t, node, p, central) {
   } else if (editor === "userVisible") {
     row.append(formPropertyGroups.visibility(t, node, p, label));
   } else if (["elementKind", "dataPath"].includes(editor)) {
-    row.append(formPropertyGroups.controlSelect(t, node, p, label, bindingAction(t, p)));
+    row.append(formPropertyGroups.controlSelect(t, node, p, label, bindingAction(t, p), lists));
   } else if (editor === "choiceList") {
     row.append(formChoiceListButton(t, node, p, label));
   } else if (p.kind === "schedule") {
@@ -666,12 +662,14 @@ function propertyRow(t, node, p, central) {
     }
     row.append(out);
   } else {
-    const field = document.createElement(p.kind === "choice" ? "select" : p.kind === "multiline" ? "textarea" : "input");
+    const link = lists && p.kind === "choice" && p.key === "TypeLink";
+    const field = link ? formPropertyGroups.fieldOptions(p, Object.entries(p.choices), lists) :
+      document.createElement(p.kind === "choice" ? "select" : p.kind === "multiline" ? "textarea" : "input");
     field.id = (central ? "page-" : "prop-") + p.id;
     field.disabled = t.support === 0 || node.support === 0;
     if (field.disabled) field.title = tr("Изменение запрещено правилами поддержки");
     if (p.disabled) field.disabled = true;
-    if (p.kind === "choice") {
+    if (p.kind === "choice" && !link) {
       for (const [key, name] of Object.entries(p.choices)) field.add(new Option(name, key));
     }
     label.htmlFor = field.id;
@@ -697,16 +695,13 @@ function propertyRow(t, node, p, central) {
       if (p.xdtoType && t.doc.webService) serviceTypeList(t, row, field);
     }
     if (p.ids) formSelection.initField(t,p,field,row);
-    function refreshDependentProperties() {
-      if (!["RadioButtonType", "AutoMaxWidth", "AutoMaxHeight", "EnableDrag"].includes(p.key)) return;
-      paintPalette(t);
-      $(field.id)?.focus({ preventScroll: true });
-    }
+    const explicitDefault = node.orderGroup && !p.ids && !p.implicit && hasDefault && p.value === p.default;
+    const wasReset = () => explicitDefault && t.changes[p.id] === p.default;
     let session = {};
     const reset = hasDefault && !field.disabled
-      ? window.formResetButton(row, label, defaultText, !p.mixed && value === p.default, () => {
+      ? window.formResetButton(row, label, defaultText, !p.mixed && value === p.default && (!explicitDefault || wasReset()), () => {
           if (t.saving) return;
-          session = {};
+          session = { reset: true };
           if (bool) field.checked = p.default === "true";
           else field.value = p.default;
           field.dispatchEvent(new Event("input"));
@@ -726,18 +721,20 @@ function propertyRow(t, node, p, central) {
       if (p.ids) {
         if (reset) reset.hidden = after === p.default;
         formSelection.apply(t,p,field,row,session,after);
-        refreshDependentProperties();
+        formPropertyGroups.refreshDependent(t, p, field, before);
         return;
       }
       const last = t.history.at(-1);
+      const clear = explicitDefault && session.reset === true;
       if (!bool && !["choice", "picture"].includes(p.kind) && last?.session === session && !t.redo.length) {
         last.after = after;
-        if (last.before === after) t.history.pop();
-      } else t.history.push({ ref: node.id, page: t.objectPage, session, id: p.id, before, after });
+        last.reset = clear;
+        if (last.before === after && last.wasReset === clear) t.history.pop();
+      } else t.history.push({ ref: node.id, page: t.objectPage, session, id: p.id, before, after, wasReset: wasReset(), reset: clear });
       t.redo = [];
-      applyValue(t, p, after);
-      refreshDependentProperties();
-      if (reset) reset.hidden = after === p.default;
+      applyValue(t, p, after, clear);
+      formPropertyGroups.refreshDependent(t, p, field, before);
+      if (reset) reset.hidden = after === p.default && (!explicitDefault || clear);
       mark(t);
       row.classList.toggle("modified", p.id in t.changes);
       if (t.mode === "object") {

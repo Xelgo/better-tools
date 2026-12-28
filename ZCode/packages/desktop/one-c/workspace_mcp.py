@@ -176,6 +176,7 @@ def settings_db(home):
         db.execute("CREATE TABLE IF NOT EXISTS hash_settings (workspace TEXT PRIMARY KEY, "
                    "threads INTEGER NOT NULL CHECK(threads BETWEEN 1 AND 32))")
         db.execute("CREATE TABLE IF NOT EXISTS persistent_connections (workspace TEXT PRIMARY KEY)")
+        db.execute("CREATE TABLE IF NOT EXISTS designer_password_args (workspace TEXT PRIMARY KEY)")
         yield db
 
 
@@ -196,10 +197,15 @@ def resolve_threads(db, key, *, count=None, projects=None):
     return count
 
 
-def workspace_threads(home, root, projects):
+def password_in_args(db, key):
+    return db.execute("SELECT 1 FROM designer_password_args WHERE workspace = ?", (key,)).fetchone() is not None
+
+
+def workspace_options(home, root, projects):
     # Explicit reader ports must not allocate a persistent MCP port.
+    key = root_key(root)
     with settings_db(home) as db:
-        return resolve_threads(db, root_key(root), projects=projects)
+        return resolve_threads(db, key, projects=projects), password_in_args(db, key)
 
 
 def keep_main_connection(home, root):
@@ -208,7 +214,7 @@ def keep_main_connection(home, root):
         return bool(db.execute("SELECT 1 FROM persistent_connections WHERE workspace = ?", (root_key(root),)).fetchone())
 
 
-def settings(root, port=None, enabled=None, *, hash_threads=None, forget=False):
+def settings(root, port=None, enabled=None, *, hash_threads=None, designer_password_in_args=None, forget=False):
     key = root_key(root)
     with settings_db(profile()) as db:
         db.execute("CREATE TABLE IF NOT EXISTS settings (workspace TEXT PRIMARY KEY, "
@@ -217,6 +223,7 @@ def settings(root, port=None, enabled=None, *, hash_threads=None, forget=False):
             db.execute("DELETE FROM settings WHERE workspace = ?", (key,))
             db.execute("DELETE FROM hash_settings WHERE workspace = ?", (key,))
             db.execute("DELETE FROM persistent_connections WHERE workspace = ?", (key,))
+            db.execute("DELETE FROM designer_password_args WHERE workspace = ?", (key,))
             return
         threads = resolve_threads(db, key, count=hash_threads)
         saved = db.execute("SELECT port, enabled FROM settings WHERE workspace = ?", (key,)).fetchone()
@@ -229,4 +236,12 @@ def settings(root, port=None, enabled=None, *, hash_threads=None, forget=False):
         if saved != (port, enabled):
             db.execute("INSERT INTO settings VALUES (?, ?, ?) ON CONFLICT(workspace) DO UPDATE "
                        "SET port=excluded.port, enabled=excluded.enabled", (key, port, enabled))
-    return dict(workspacePath=str(root), port=port, enabled=enabled, hashThreads=threads)
+        in_args = password_in_args(db, key)
+        if designer_password_in_args is not None:
+            if type(designer_password_in_args) is not bool:
+                raise ValueError("Укажите логическое значение для передачи пароля через /P")
+            if designer_password_in_args != in_args:
+                in_args = designer_password_in_args
+                db.execute("INSERT INTO designer_password_args VALUES (?)" if in_args else
+                           "DELETE FROM designer_password_args WHERE workspace = ?", (key,))
+    return dict(workspacePath=str(root), port=port, enabled=enabled, hashThreads=threads, designerPasswordInArgs=in_args)

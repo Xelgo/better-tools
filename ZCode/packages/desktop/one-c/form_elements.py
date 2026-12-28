@@ -13,9 +13,11 @@ import designer_xml
 import extension_forms
 import form_appearance
 import form_clipboard
+import form_composer
 import form_controls
 import form_events
 import form_rename
+import list_sections
 import managed_forms
 from attribute_removal import checked_patch
 from data_types import attribute_source, description, form_object, read_types
@@ -25,26 +27,55 @@ from properties import _spans, inspect_xml, literal_choices, valid_choice
 from xml_schema import form_fields
 
 
-def paths(dump, rel, raw, draft=None):
-    owner = None
+def form_owner(dump, rel, draft):
     base, sep, _ = rel.partition("/Forms/")
-    if sep:
-        path = base + ".xml"
-        file = dump.path(path)
-        if file.is_file():
-            source = file.read_bytes()
-            if draft:
-                mode, _ = dump.permission(path, source, dump.support)
-                if not mode:
-                    raise ValueError(tr("Нет доступа к изменению владельца формы"))
-                source = creation.project(dump, source, draft, dump.support, mode, path)
-            owner = xml(source)[0]
+    if not sep:
+        return None
+    path = base + ".xml"
+    file = dump.path(path)
+    if not file.is_file():
+        return None
+    if not draft:
+        return dump.preview_xml(file)[0]
+    source = file.read_bytes()
+    mode, _ = dump.permission(path, source, dump.support)
+    if not mode:
+        raise ValueError(tr("Нет доступа к изменению владельца формы"))
+    return xml(creation.project(dump, source, draft, dump.support, mode, path))[0]
+
+
+def paths(dump, rel, raw, draft=None):
+    return owner_paths(dump, rel, raw, form_owner(dump, rel, draft))
+
+
+def owner_paths(dump, rel, raw, owner):
+    base = rel.partition("/Forms/")[0]
     root = xml(raw)
     available = data_paths(root, owner, dump)
     if owner is not None and "CHOICE" in managed_forms.purposes_for(owner.tag):
         reference = managed_forms.reference(owner, base.split("/")[1::2])
         choice_forms.mark_main(root, owner, reference, rel.split("/")[-3], available)
     return available
+
+
+def base_types(types, dump, cache):
+    """Resolve local type sets without changing the type declaration used for saving."""
+    seen = set()
+    while len(types) == 1 and dump and not dump.external:
+        kind, _, name = types[0].split(":")[-1].partition(".")
+        if kind != "DefinedType" or not name.isidentifier() or (kind, name) in seen:
+            break
+        seen.add((kind, name))
+        if (kind, name) not in cache:
+            file = dump.path(object_path(kind, name))
+            obj = xml(file).find(kind) if file.is_file() else None
+            cache[kind, name] = [t.text or "" for t in obj.findall("Properties/Type/*")
+                                 if t.tag in ("Type", "TypeSet", "TypeId")] if (
+                obj is not None and obj.findtext("Properties/Name") == name) else []
+        if not cache[kind, name]:
+            break
+        types = cache[kind, name]
+    return types
 
 
 def data_paths(root, owner, dump=None, *, only=None):
@@ -116,6 +147,10 @@ def data_paths(root, owner, dump=None, *, only=None):
         if obj_type is None or attr.findtext("MainAttribute") != "true":
             collection = bool(columns) or datatype.split(":")[-1] in ("ValueTable", "ValueTree", "DynamicList")
             add(prefix, attr, collection=collection)
+            if attr.find("Type") is None and not collection:
+                result[prefix]["baseTypes"] = ["xs:string"]
+        if datatype.split(":")[-1] == "SettingsComposer":
+            result.update(form_composer.paths(prefix))
         if datatype.split(":")[-1] == "ValueListType":
             for key, title, value in (("Check", "Пометка", "xs:boolean"), ("Value", "Значение", None),
                                       ("Presentation", "Представление", "xs:string"), ("Picture", "Картинка", "v8ui:Picture")):
@@ -133,18 +168,40 @@ def data_paths(root, owner, dump=None, *, only=None):
                 obj = dynamic_list.source(dump, table)
             fields, complete, implicit = dynamic_list.columns(attr, obj, dump)
             result[prefix].update(dynamic_list.bindings(root, attr, fields, complete, implicit, dump))
-            for key, (label, title, datatype) in fields.items():
-                path = prefix + "." + key
-                result[path] = dict(kind="CheckBoxField" if datatype == "Булево" else "LabelField",
-                                    table=prefix, member=False, enum=False, title=title, dataType=datatype,
-                                    listField=label, alias=prefix + "." + label, controlName=(prefix + label.replace("-", ""))[:80])
+            result[prefix].update(dynamicList=True, mainTable=table, mainAttribute=attr.findtext("MainAttribute") == "true")
+            if kind == "Document" and obj is not None:
+                result[prefix]["posting"] = obj.findtext("Properties/Posting") == "Allow"
+            dynamic_list.add_paths(result, prefix, fields)
+            dynamic_list.add_settings_paths(result, prefix, attr)
         for col in columns:
             add(prefix + "." + col.get("name", ""), col, table=prefix)
+    return describe_kinds(result, dump)
+
+
+def describe_kinds(result, dump):
+    cache = {}
     for info in result.values():
+        types = info.get("types", [])
+        base = base_types(types, dump, cache)
+        if base != types:
+            info["baseTypes"] = base
+            if base == ["xs:boolean"]:
+                info["kind"] = "CheckBoxField"
         kinds = info["kinds"] = form_controls.kinds_for(info)
+        if not kinds:
+            info["kind"] = ""
+        elif "Table" in kinds:
+            info["kind"] = "Table"
         if kinds and info["kind"] not in kinds:
             info["kind"] = next(iter(kinds))
     return result
+
+
+def list_reference(dump, rel, raw, draft, path, available=None):
+    owner = form_owner(dump, rel, draft)
+    if available is None:
+        available = owner_paths(dump, rel, raw, owner)
+    return describe_kinds(dynamic_list.reference_paths(dump, available, path, owner), dump)
 
 
 def appearance_fields(dump, rel, raw, draft, source):
@@ -482,7 +539,7 @@ def drop_lost_fields(raw, table, name, available, *, lost_always=None):
     return raw
 
 
-def attribute_step(raw, spec, cfg, editing, support, mode, available=None):
+def attribute_step(raw, spec, cfg, editing, support, mode, available=None, dump=None):
     if not isinstance(spec, dict) or not ("types" in spec or "type" in spec):
         raise ValueError(tr("Выберите тип реквизита формы"))
     keys = {"types"} if "types" in spec else {"type", "reference", "length", "digits", "fraction", "allowedLength", "sign"}
@@ -491,8 +548,15 @@ def attribute_step(raw, spec, cfg, editing, support, mode, available=None):
     name = existing_name(spec.get("name")) if editing else creation.validate_name(spec.get("name"))
     datatype = description(spec, cfg, form=True)
     table = spec.get("table")
+    types = xml(datatype.encode())
+    declared = [t.text for t in types if t.tag in ("Type", "TypeSet", "TypeId")]
+    if "cfg:DynamicList" in declared and (table or len(declared) != 1):
+        raise ValueError(tr("Динамический список можно создать только как отдельный реквизит формы"))
     root = xml(raw)
     parent, section, kind, parent_id = root, "Attributes", "Attribute", "0"
+    if declared == ["cfg:DynamicList"] and (not editing or not any(
+            t.text == "cfg:DynamicList" for t in root.findall(f"Attributes/Attribute[@name='{name}']/Type/Type"))):
+        datatype += managed_forms.list_settings("")
     if table or editing:
         nodes = inspect_xml(raw)["nodes"]
     if table:
@@ -507,13 +571,12 @@ def attribute_step(raw, spec, cfg, editing, support, mode, available=None):
         if not field:
             raise ValueError(tr("Тип реквизита формы недоступен для изменения"))
         # 已绑定的控件和新建控件使用同一套类型约束。
-        types = xml(datatype.encode())
         if any(p["key"] == "MainAttribute" and p["value"] == "true" for p in node["props"]):
             if not form_object(read_types(types, form=True)):
                 raise ValueError(tr("Выберите один тип объекта для основного реквизита"))
         path = table + "." + name if table else name
         values = [t.text or "" for t in types if t.tag in ("Type", "TypeSet", "TypeId")]
-        allowed = form_controls.kinds_for(dict(kind="InputField", table=table, types=values))
+        allowed = form_controls.kinds_for(dict(kind="InputField", table=table, types=base_types(values, dump, {})))
         for node in nodes:
             kind = node["kind"]
             if (kind in form_controls.FIELDS or kind == "Table") and kind not in allowed and any(
@@ -631,11 +694,10 @@ def write_control_property(raw, root, item, ref, key, text):
 
 def visibility_roles(dump):
     try:
-        owner = creation.type_owner(dump)
-    except (OSError, IndexError):
+        source = getattr(dump, "sheet_configuration", None) if dump.external else dump
+        return list(source.preview_configuration().roles) if source else []
+    except OSError:
         return []
-    return [role.text for role in owner.findall("ChildObjects/Role")
-            if role.text and role.text.isidentifier()] if owner is not None else []
 
 
 def read_visibility(field, roles):
@@ -667,8 +729,12 @@ _COMMANDS = {
 
 
 def command_options(kind, path, available):
-    if kind == "Table" and available.get(path, {}).get("types") != ["v8:ValueTable"]:
-        return ()
+    if kind == "Table":
+        info = available.get(path, {})
+        if info.get("dynamicList"):
+            return dynamic_list.commands(info.get("mainTable", ""), info.get("posting"))
+        if info.get("types") != ["v8:ValueTable"]:
+            return ()
     return _COMMANDS.get(kind, ())
 
 
@@ -781,10 +847,11 @@ def _choice_caption(field, source, title):
     return f"<Presentation>{items}</Presentation>".replace("\r", "&#13;")
 
 
-def change_choices(raw, spec, available, support, mode):
+def change_choices(raw, spec, available, support, mode, dump=None, owner=None):
     if not isinstance(spec, dict) or spec.keys() != {"name", "items"} or not isinstance(spec["items"], list):
         raise ValueError(tr("Укажите элемент формы и новое значение"))
     root, item, ref, _, _ = editable_control(raw, spec["name"], support, mode)
+    available = dynamic_list.with_references(dump, available, [item.findtext("DataPath")], owner)
     allowed = form_controls.choice_types(item.findtext("DataPath"), available)
     field = item.find("ChoiceList")
     existing = [] if field is None else literal_choices(field)
@@ -811,7 +878,7 @@ def change_choices(raw, spec, available, support, mode):
     return write_control_property(raw, root, item, ref, "ChoiceList", text), spec["name"]
 
 
-def change_control(raw, spec, key, available, support, mode):
+def change_control(raw, spec, key, available, support, mode, dump=None, owner=None):
     if not isinstance(spec, dict) or spec.keys() != {"name", key} or not isinstance(spec[key], str) or not spec[key]:
         raise ValueError(tr("Укажите элемент формы и новое значение"))
     name = spec["name"]
@@ -820,7 +887,9 @@ def change_control(raw, spec, key, available, support, mode):
     if not field and (key == "dataPath" or item.tag not in form_controls.DECORATIONS):
         raise ValueError(tr("Выберите поле или декорацию формы"))
     kind = spec.get("kind", item.tag)
-    path = data_path(spec.get("dataPath", item.findtext("DataPath", "")).strip(), available)
+    path = spec.get("dataPath", item.findtext("DataPath", "")).strip()
+    available = dynamic_list.with_references(dump, available, [path], owner)
+    path = data_path(path, available)
     if kind not in (form_controls.FIELDS if field else form_controls.DECORATIONS) or key == "dataPath" and not path:
         raise ValueError(tr("Вид элемента не подходит к типу данных"))
     form_controls.check_placement(working, parent, available, path, kind,
@@ -865,7 +934,8 @@ def project(dump, rel, raw, structure, draft, support, mode, renames=None, pictu
     steps = structure.get("formSteps") if isinstance(structure, dict) else None
     if not isinstance(steps, list) or not steps or len(steps) > 128:
         raise ValueError(tr("От 1 до 128 структурных изменений формы за одно сохранение"))
-    available = paths(dump, rel, raw, draft)
+    owner = form_owner(dump, rel, draft)
+    available = owner_paths(dump, rel, raw, owner)
     original = source = None
     source_names = ()
     if b"<BaseForm" in raw and any(isinstance(s, dict) and "element" in s for s in steps):
@@ -901,58 +971,77 @@ def project(dump, rel, raw, structure, draft, support, mode, renames=None, pictu
                 cfg = creation.type_owner(dump)
             editing = "attributeType" in step
             before = raw
-            raw, name = attribute_step(raw, step["attributeType" if editing else "attribute"], cfg, editing, support, mode, available)
-            available = paths(dump, rel, raw, draft)
+            raw, name = attribute_step(raw, step["attributeType" if editing else "attribute"], cfg, editing, support, mode, available, dump)
+            available = owner_paths(dump, rel, raw, owner)
             if editing:
                 table = step["attributeType"].get("table")
                 # The IDE does not know all fields of a type: with the same type they all stay.
                 if value_types(before, table, name) != value_types(raw, table, name):
                     raw = drop_lost_fields(raw, table, name, available)
-        elif "changeKind" in step:
-            raw, name = change_control(raw, step["changeKind"], "kind", available, support, mode)
-        elif "changeDataPath" in step:
-            raw, name = change_control(raw, step["changeDataPath"], "dataPath", available, support, mode)
+        elif "changeKind" in step or "changeDataPath" in step:
+            key = "kind" if "changeKind" in step else "dataPath"
+            spec = step["changeKind" if key == "kind" else "changeDataPath"]
+            raw, name = change_control(raw, spec, key, available, support, mode, dump, owner)
         elif "changeVisibility" in step:
             raw, name = change_visibility(dump, raw, step["changeVisibility"], support, mode)
         elif "changeCommandSet" in step:
             raw, name = change_command_set(raw, step["changeCommandSet"], available, support, mode)
         elif "changeChoices" in step:
-            raw, name = change_choices(raw, step["changeChoices"], available, support, mode)
+            raw, name = change_choices(raw, step["changeChoices"], available, support, mode, dump, owner)
         elif "appearance" in step:
-            source = extension_forms.original(dump, rel) if b"<BaseForm" in raw else None
+            appearance_source = extension_forms.original(dump, rel) if b"<BaseForm" in raw else None
             spec = step["appearance"]
             parts = spec.get("parts") if isinstance(spec, dict) else None
-            fields = appearance_fields(dump, rel, raw, draft, source) if isinstance(parts, dict) and "filter" in parts else None
-            raw = form_appearance.update(raw, spec, support, mode, source, fields)
+            fields = appearance_fields(dump, rel, raw, draft, appearance_source) if isinstance(parts, dict) and "filter" in parts else None
+            raw = form_appearance.update(raw, spec, support, mode, appearance_source, fields)
             name = None
         elif "dynamicList" in step:
             spec = step["dynamicList"]
-            if not isinstance(spec, dict) or spec.keys() not in ({"name", "settings"}, {"name", "removeAlways"}) or not mode:
+            if (not isinstance(spec, dict) or not mode or "name" not in spec or len(spec) < 2
+                    or spec.keys() != {"name", "removeAlways"} and (
+                        spec.keys() - {"name", "settings", "sections", "userSettings"}
+                        or not all(isinstance(v, dict) for k, v in spec.items() if k != "name"))):
                 raise ValueError(tr("Настройки списка недоступны для изменения"))
             name = existing_name(spec["name"])
             node = form_field(inspect_xml(raw)["nodes"], "0", "Attribute", name, support, mode)
+            added_paths = set()
             if "removeAlways" in spec:
-                available = paths(dump, rel, raw, draft)
+                available = owner_paths(dump, rel, raw, owner)
                 lost = available.get(name, {}).get("lostAlways")
                 if not lost or lost != spec["removeAlways"]:
                     raise ValueError(tr("Состав полей изменился. Проверьте список заново."))
                 raw = drop_lost_fields(raw, None, name, available, lost_always=lost)
             else:
-                raw = dynamic_list.update(raw, xml(raw), node, spec["settings"], dump)
-            available = paths(dump, rel, raw, draft)
+                root = xml(raw)
+                attr = list_sections.locate(root, node["id"])
+                previous_key = attr.findtext("Settings/KeyType")
+                raw = dynamic_list.update(raw, root, node, spec.get("settings"), dump)
+                if "sections" in spec:
+                    raw = list_sections.update(raw, node["id"], spec["sections"], dump)
+                    if "always" in spec["sections"]:
+                        # Общий реквизит или поле сложного запроса может отсутствовать в дереве.
+                        added_paths = set(spec["sections"]["always"]).difference(e.text for e in attr.findall("UseAlways/Field"))
+                if "userSettings" in spec:
+                    raw = list_sections.set_user_settings(raw, node["id"], spec["userSettings"])
+                if "groups" in spec.get("sections", {}) or "keyType" in spec.get("settings", {}):
+                    list_sections.check_grouping(raw, node["id"], previous_key, spec.get("sections", {}))
+            available = owner_paths(dump, rel, raw, owner)
+            current = dynamic_list.with_references(dump, available, added_paths, owner)
+            for path in added_paths:
+                if current.get(path, {}).get("table") != name or current[path].get("listParameter"):
+                    raise ValueError(tr("Колонка не принадлежит этой таблице"))
         elif "removeAttribute" in step or "renameAttribute" in step:
             remove = "removeAttribute" in step
             raw, name = update_attribute(raw, step["removeAttribute" if remove else "renameAttribute"], remove, support, mode, available)
-            available = paths(dump, rel, raw, draft)
+            available = owner_paths(dump, rel, raw, owner)
         elif "renameItem" in step:
             spec = step["renameItem"]
-            raw, changes = form_rename.rename(dump, rel, raw, spec, support, mode)
-            for key in list(pictures):
-                owner, filename = key
-                if owner in changes:
-                    pictures[changes[owner], filename] = pictures.pop(key)
+            raw, renamed = form_rename.rename(dump, rel, raw, spec, support, mode)
+            for picture_owner, filename in list(pictures):
+                if picture_owner in renamed:
+                    pictures[renamed[picture_owner], filename] = pictures.pop((picture_owner, filename))
             if renames is not None:
-                renames.append((spec, changes))
+                renames.append((spec, renamed))
             name = spec["newName"]
         elif "move" in step:
             raw = move(raw, step["move"], support, mode)
@@ -963,11 +1052,11 @@ def project(dump, rel, raw, structure, draft, support, mode, renames=None, pictu
                     or "element" in step):
                 raise ValueError(tr("Нужна форма документа"))
             creation.owner_chain(dump, "/".join(parts[:4]) + ".xml")
-            owner = xml(dump.path("Documents/" + parts[1] + ".xml"))[0]
-            if owner.findtext("Properties/Name") != parts[1]:
+            saved_owner = form_owner(dump, rel, None) if draft else owner
+            if saved_owner is None or saved_owner.findtext("Properties/Name") != parts[1]:
                 raise ValueError(tr("Неверный владелец формы"))
-            raw = managed_forms.change_document_purpose(raw, owner, step["purpose"])
-            available = paths(dump, rel, raw, draft)
+            raw = managed_forms.change_document_purpose(raw, saved_owner, step["purpose"])
+            available = owner_paths(dump, rel, raw, owner)
             name = None
         else:
             element = step["element"]
@@ -978,7 +1067,7 @@ def project(dump, rel, raw, structure, draft, support, mode, renames=None, pictu
                                    for a in original.findall("Attributes/Attribute"))):
                     raise ValueError(tr("Проверьте главный реквизит и обновите заимствованную форму"))
                 raw = extension_forms.borrowed_form_xml(source[0].path(rel), "Form", raw, main)
-                available = paths(dump, rel, raw, draft)
+                available = owner_paths(dump, rel, raw, owner)
             command = element.get("command") if isinstance(element, dict) else None
             if command and original is not None:
                 own, main = ({c.get("name", "").casefold() for c in part.findall("Commands/Command")}
@@ -996,7 +1085,14 @@ def project(dump, rel, raw, structure, draft, support, mode, renames=None, pictu
                 root, parent, content, name = form_clipboard.paste(dump, rel, raw, element, available, pictures)
                 raw = insert(raw, root, parent, element.get("before", ""), content, preserve_lf=True)
             else:
-                raw, name = place(raw, element, available, source_names)
+                requested = []
+                if isinstance(element, dict):
+                    requested.append(element.get("dataPath"))
+                    for key in ("columns", "dataPaths"):
+                        if isinstance(element.get(key), list):
+                            requested.extend(element[key])
+                current = dynamic_list.with_references(dump, available, requested, owner)
+                raw, name = place(raw, element, current, source_names)
         # Later property and selection IDs are positional. Owner edits can change generated columns.
         if "previewRevision" in step and step["previewRevision"] != sha256(raw).hexdigest():
             raise ValueError(tr("Состав реквизитов изменился. Отмените добавление элемента и повторите его."))

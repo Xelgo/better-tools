@@ -127,21 +127,23 @@ def mark_main(form, owner, reference, name, available):
                     or settings.findtext("itemsUserSettingID") != ITEMS_ID):
                 continue
             folder = settings.findtext("filter/item/left") == "IsFolder"
-        available[key]["dropList"] = options(owner, folder, choice_mode=not list_form)
+        drop = options(owner, folder, choice_mode=not list_form)
+        drop["columns"] = drop_columns(attr, key, owner.tag, available)
+        available[key]["dropList"] = drop
 
 
-def drop_columns(form, key, kind, available):
+def drop_columns(attr, key, kind, available):
     """Keep an explicit query's projection. For automatic queries omit service fields."""
     from standard_attributes import DEFAULTS
 
-    columns = {path.removeprefix(key + "."): field for path, field in available.items() if field["table"] == key}
-    attr = next(a for a in form.findall("Attributes/Attribute") if a.get("name") == key)
+    columns = {path.removeprefix(key + "."): field for path, field in available.items()
+               if field["table"] == key and not field.get("standard") and not field.get("nested") and field.get("kinds")}
     if attr.findtext("Settings/ManualQuery") == "true":
-        return columns
+        return [key + "." + name for name in columns]
     standard = DEFAULTS.get(kind, ("Ref",))
     names = [*DROP_COLUMNS[kind], *(name for name in columns if name not in standard)]
-    return {name: columns[name] for name in names
-            if name in columns and columns[name].get("dataType") != "ХранилищеЗначения"}
+    return [key + "." + name for name in names
+            if name in columns and columns[name].get("dataType") != "ХранилищеЗначения"]
 
 
 def for_placement(form, available, paths):
@@ -150,11 +152,14 @@ def for_placement(form, available, paths):
         choice = available.get(key, {}).get("dropList")
         if not choice or any(t.findtext("DataPath", "").casefold() == key.casefold() for t in form.iter("Table")):
             continue
-        selected = {path: field for path, field in available.items() if field["table"] != key}
+        # 默认列只决定初始选择。保留其余路径，以便用户显式选择引用字段。
+        selected = available.copy()
         selected[key] = dict(available[key], choice=choice, title="")
-        for name, field in drop_columns(form, key, choice["kind"], available).items():
+        for path in choice["columns"]:
+            field = available[path]
+            name = path.removeprefix(key + ".")
             label = DROP_NAMES.get(name, field.get("listField", name))
-            selected[key + "." + name] = dict(field, title="", controlName=label, editOnInput=True)
+            selected[path] = dict(field, title="", controlName=label, editOnInput=True)
         return selected
     return available
 

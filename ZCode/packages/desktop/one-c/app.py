@@ -661,13 +661,17 @@ def save(dump, body, preview=False):
     mode,_=dump.permission(rel,raw,data)
     if body.get('revision') != revision(raw):
         raise Conflict(conflict)
-    if preview and ("copyItems" in body or body.get("appearanceDraft") or body.get("renderDraft")):
+    if preview and ("copyItems" in body or "listReference" in body or body.get("appearanceDraft") or body.get("renderDraft")):
         if not rel.endswith("/Ext/Form.xml"):
             raise Conflict(conflict)
         renames, copied = [], {}
+        available = None
         if body.get("structure"):
-            raw, _, _ = form_elements.project(dump, rel, raw, body["structure"], body.get("ownerDraft"),
+            raw, _, available = form_elements.project(dump, rel, raw, body["structure"], body.get("ownerDraft"),
                                               data, mode, renames, copied)
+        if "listReference" in body:
+            fields = form_elements.list_reference(dump, rel, raw, body.get("ownerDraft"), body["listReference"], available)
+            return {"fields": fields}
         removed = body.get("removed", [])
         extension_forms.check_items(raw, removed, None)
         raw = attribute_removal.checked_patch(raw, body.get("changes", {}), body.get("orders", {}), data, mode,
@@ -1566,6 +1570,10 @@ class Handler(BaseHTTPRequestHandler):
             self.failure(exc, 500, tr('Внутренняя ошибка сервера IDE'))
 
     def reply(self,payload,status=200,mime='application/json; charset=utf-8',headers=()):
+        # При сверке после сохранения оба ответа должны одинаково представлять варианты TypeLink.
+        if isinstance(payload, dict) and "formPreview" in payload and self.headers.get("X-Better-Tools-Form") == "compact-v1":
+            import form_preview
+            form_preview.compact(payload)
         data=payload if isinstance(payload,bytes) else json.dumps(payload,ensure_ascii=False).encode()
         try:
             self.send_response(status)

@@ -147,6 +147,15 @@ class ExternalMetadata(ExternalObjects):
 
 
 class ExternalForms(ExternalObjects):
+    def test_main_attribute_without_bindable_paths(self):
+        for member, form in self.paths.items():
+            with self.subTest(member=member):
+                state = self.snapshot(member)
+                self.assertEqual(state["mainAttribute"], {
+                    "name": "Объект", "types": [f"cfg:{form.split('.')[0]}Object.{member}"],
+                })
+                self.assertNotIn("Объект", state["dataPaths"])
+
     def test_events(self):
         for member in self.paths:
             with self.subTest(member=member):

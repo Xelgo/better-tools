@@ -454,6 +454,30 @@ class BorrowForm(McpArea):
         self.assertEqual(self.text(self.ext, picture), "Картинка")
         self.assertEqual(files(self.src), before)
 
+    def test_dynamic_list_in_extension(self):
+        before = files(self.src)
+        self.add(fqn=FQN, mainAttribute="Form")
+        original = (self.ext / BODY).read_bytes().split(b"<BaseForm", 1)[1]
+        options = dict(formPath=FQN, name="Список")
+        info = self.ask("form_dynamic_list", **options)
+        self.assertEqual(info["sections"]["functionalOptions"], [dict(name=n) for n in OPTIONS])
+        update = dict(functionalOptions=[dict(name=next(iter(OPTIONS)))],
+                      order=[dict(field="Description", direction="Asc")])
+        updated = self.ask("form_dynamic_list", **options, revision=info["revision"], sections=update)
+        self.assertTrue(updated.get("updated"), updated)
+        own = self.ask("form_dynamic_list", formPath=FQN, name="Другой", create=True,
+                       revision=updated["revision"], settings=dict(table="Catalog.Краски"))
+        self.assertTrue(own.get("updated"), own)
+        current = (self.ext / BODY).read_bytes()
+        self.assertEqual(current.split(b"<BaseForm", 1)[1], original)
+        self.assertEqual(files(self.src), before)
+        info = self.ask("form_dynamic_list", **options)
+        self.assertEqual(info["sections"]["functionalOptions"], update["functionalOptions"])
+        unknown = self.ask("form_dynamic_list", **options, revision=info["revision"],
+                           sections=dict(functionalOptions=[dict(name="Неизвестная")]))
+        self.assertTrue("error" in unknown or "refused" in unknown)
+        self.assertEqual((self.ext / BODY).read_bytes(), current)
+
     def test_basic_form_by_name(self):
         owner = "Catalogs/Краски.xml"
         config = "Configuration.xml"

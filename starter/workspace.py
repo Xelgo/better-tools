@@ -142,6 +142,9 @@ def main():
             toggle.add_argument("--enable", dest="enabled", action="store_true", default=None, help="Включить MCP")
             if action in ("create", "settings"):
                 command.add_argument("--hash-threads", type=int, help="Число потоков SHA-256 (1–32)")
+                command.add_argument("--designer-password-in-args", action=argparse.BooleanOptionalAction,
+                                     help="Передавать пароль 1С в командной строке пакетного Конфигуратора. "
+                                          "Пароль может попасть в системный журнал.")
                 toggle.add_argument("--disable", dest="enabled", action="store_false", help="Отключить MCP")
         if action in ("start", "serve"):
             command.add_argument("--create", action="store_true", help="Создать папку, если её ещё нет")
@@ -164,9 +167,13 @@ def main():
         raise ValueError(f"Нет папки рабочей области: {root}")
     if args.action == "analyzer":
         return analyzer(root, args.install)
+    in_args = getattr(args, "designer_password_in_args", None)
+    if create and in_args is None:
+        in_args = False
     try:
         options = settings(root, getattr(args, "port", None), getattr(args, "enabled", None),
-                           hash_threads=getattr(args, "hash_threads", None))
+                           hash_threads=getattr(args, "hash_threads", None),
+                           designer_password_in_args=in_args)
     except (ValueError, OSError, sqlite3.Error):
         if create:
             root.rmdir()

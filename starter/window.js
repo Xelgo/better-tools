@@ -781,6 +781,7 @@ function openEditor(create) {
   fillVersions(create ? "" : item.ideVersion);
   $("#pin").checked = !create && item.pinned;
   $("#hashThreads").value = create ? 16 : savedSettings.hashThreads;
+  $("#designerPasswordInArgs").checked = !create && savedSettings.designerPasswordInArgs === true;
   $("#mcpEnabled").checked = create || savedSettings.enabled;
   $("#mcpPort").value = create ? "" : savedSettings.port;
   updateMcp();
@@ -846,6 +847,7 @@ $("form").onsubmit = (event) => {
     ideVersion: $("#ideVersion").value,
     pinned: $("#pin").checked,
     hashThreads: $("#hashThreads").value,
+    designerPasswordInArgs: $("#designerPasswordInArgs").checked,
     port: $("#mcpPort").value,
     enabled: $("#mcpEnabled").checked,
   });

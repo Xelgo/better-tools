@@ -9,9 +9,11 @@ const esc = (v) =>
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;");
 async function api(op, path = "") {
-  const r = await apiFetch(op + "?path=" + encodeURIComponent(path));
+  const headers = op === "document" ? formCoreBridge.headers(path) : {};
+  const r = await apiFetch(op + "?path=" + encodeURIComponent(path), { headers });
   const data = await r.json();
   if (!r.ok) throw Object.assign(Error(data.error), { status: r.status });
+  if (data?.propertyTemplates) formCoreBridge.expand(data);
   return data;
 }
 const treeSearch = createTreeSearch();
@@ -221,8 +223,8 @@ function reconcileTree(nodes, fresh) {
 function refreshChildren(t, refreshed) {
   t.n.children = link(reconcileTree(t.n.children || [], refreshed), t.n);
   paint();
-  if (active?.ready && active.mode === "form" && active.n.parent?.parent === t.n)
-    $("formData").refreshSource?.(t.n);
+  // Тип реквизита может ссылаться на другой объект. Источник проверяет сама панель.
+  if (active?.ready && active.mode === "form") $("formData").refreshSource?.(t.n);
 }
 async function expand(n) {
   await bslContext.expandMetadata(n);
@@ -372,6 +374,7 @@ function closeOwners(owners, next, reopening = false){
   const closed = tabs.filter(t=>removing.has(ownerTab(t)));
   ++treeRequest;
   tabs.splice(0,tabs.length,...tabs.filter(t=>!removing.has(ownerTab(t))));
+  for (const t of closed) if (t.mode === "form") formCoreBridge.leave(t);
   for (const t of closed) if (t.dirty) window.objectCheck?.draftChanged(t.path);
   for (const t of closed) if (t.structure && t.originalChildren) {
     refreshChildren(t, t.originalChildren);
@@ -617,6 +620,7 @@ async function activate(t, jump = false, restoring = false) {
   if (active?.mode === "predefined" && active.ready) active.scroll = $("preGrid").scrollTop;
   if (active?.mode === "sheet" && active.ready) sheetEditor.remember(active);
   if (active?.mode === "form" && active.ready) {
+    if (active !== t) formCoreBridge.leave(active);
     active.scrolls = ["outline", "formData", "preview"].map(id => [id, $(id).scrollLeft, $(id).scrollTop]);
   }
   if (active?.model && active.model === editor?.getModel()) active.view = editor.saveViewState();
