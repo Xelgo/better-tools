@@ -143,8 +143,8 @@ window.prepareDocument = function prepareDocument(t, doc, restore = false) {
 function valueOfProp(t, p) {
   return t.changes[p.id] ?? p.value;
 }
-$("moveUp").onclick = () => moveAdjacent(-1);
-$("moveDown").onclick = () => moveAdjacent(1);
+$("moveUp").onclick = e => { if (e.currentTarget.ariaDisabled !== "true") moveAdjacent(-1); };
+$("moveDown").onclick = e => { if (e.currentTarget.ariaDisabled !== "true") moveAdjacent(1); };
 $("undoDraft").onclick = () => window.historyStep(false);
 $("redoDraft").onclick = () => window.historyStep(true);
 window.historyStep = function historyStep(redo) {
@@ -261,10 +261,7 @@ function paintOutline(t, focus = false, previous = null) {
     ? ordered(t, t.doc.nodes.filter((n) => n.orderGroup === current.orderGroup), "id")
       .filter(n => !t.removed.includes(n.id))
     : [];
-  formRemoval.toolbar(t);
-  const idx = siblings.indexOf(current);
-  $("moveUp").disabled = idx <= 0 || !current.support || !siblings[idx - 1]?.support;
-  $("moveDown").disabled = idx < 0 || !current.support || !siblings[idx + 1]?.support;
+  formRemoval.toolbar(t, current, siblings);
   if (t.mode === "form") {
     window.paintFormPanels(t, groups, lineage, focus, previous);
     return;

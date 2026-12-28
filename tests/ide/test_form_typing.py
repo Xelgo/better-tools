@@ -157,6 +157,10 @@ class FormTyping(unittest.TestCase):
                 }"""))
                 for i in range(3):
                     frame.locator('[data-name="Поле"]').first.click()
+                    expect(page.locator("#moveUp")).to_be_disabled()
+                    expect(page.locator("#moveDown")).to_be_enabled()
+                    page.evaluate('$("moveUp").click()')
+                    self.assertFalse(page.evaluate("active.dirty"))
                     page.evaluate("""() => {
                         window.rowsBefore = [$('outline').firstChild, $('formData').firstChild];
                         window.rewrites = 0;
@@ -167,6 +171,9 @@ class FormTyping(unittest.TestCase):
                     rect = buttons.nth(i).bounding_box()
                     page.mouse.click(rect["x"] + rect["width"] / 2, rect["y"] + rect["height"] / 2)
                     expect(page.locator("#outline .picked")).to_have_text("Вариант")
+                    expect(page.locator("#moveUp")).to_be_enabled()
+                    expect(page.locator("#moveDown")).to_be_disabled()
+                    page.evaluate('$("moveDown").click()')
                     expect(page.locator('#palette [data-key="ChoiceList"]')).to_be_visible()
                     self.assertTrue(page.evaluate("""rowsBefore[0] === $('outline').firstChild &&
                         rowsBefore[1] === $('formData').firstChild && !active.dirty && !rewrites &&
