@@ -67,7 +67,7 @@ def run_until(gone, args, data, options, limit):
 
 
 def run(root, args, data=None, worker=False, diff=False, limit=LIMIT, gone=None, index=None, errors="replace",
-        english=False):
+        english=False, identities=None):
     try:
         args, env = git_command(root, ["--literal-pathspecs", *args])
     except (OSError, subprocess.TimeoutExpired):
@@ -78,6 +78,16 @@ def run(root, args, data=None, worker=False, diff=False, limit=LIMIT, gone=None,
     if index:
         # A separate index: the one of the repository stays as it is.
         env["GIT_INDEX_FILE"] = str(index)
+    if identities:
+        for role in ("author", "committer"):
+            value = identities.get(role)
+            if not value:
+                continue
+            match = isinstance(value, str) and re.fullmatch(r"([^<>]+) <([^<>\s]+)>", value)
+            if not match or not value.isprintable() or not match[1].strip():
+                raise ValueError(tr("Укажите имя и почту в формате Имя <email>."))
+            env[f"GIT_{role.upper()}_NAME"] = match[1].strip()
+            env[f"GIT_{role.upper()}_EMAIL"] = match[2]
     if worker:
         node = executable("node", os.environ.get("ONEC_NODE"))
         if not WORKER.is_file():
@@ -505,6 +515,23 @@ def file_versions(root, body, scoped_file, git, revision):
         raise ValueError(tr("Файл не в кодировке UTF-8. Сравнение текста недоступно.")) from None
 
 
+def restore_head(git, paths):
+    # A directory pathspec or a path missing in HEAD must never erase new files.
+    head = git("rev-parse", "--verify", "--quiet", "HEAD", diff=True).strip()
+    if not head:
+        raise ValueError(tr("В репозитории ещё нет коммитов."))
+    data = b"".join(path.encode("utf8") + b"\0" for path in paths)
+    scope = paths if len(data) < 12000 else ["."]
+    records = git("ls-tree", "-rz", head, "--", *scope, limit=STATUS_LIMIT, errors="strict")
+    files = {row.partition("\t")[2] for row in records.split("\0") if row.startswith(("100644 ", "100755 "))}
+    for path in paths:
+        if path not in files:
+            raise ValueError(tr("В HEAD нет файла «{path}». Выбранные файлы не изменены.", {"path": path}))
+    git("restore", "--source=" + head, "--staged", "--worktree", "--overlay",
+        "--pathspec-from-file=-", "--pathspec-file-nul", data=data)
+    return {}
+
+
 def _execute(workspace, body, project, root, gone):
     external = Path(project["path"]) if project["kind"] == "external" else None
     scope = [external.name, external.stem] if external else ["."]
@@ -559,11 +586,13 @@ def _execute(workspace, body, project, root, gone):
         branches = git("branch", "--format=%(HEAD)%(refname:short)").splitlines()
         return dict(remote=bool(git("remote")), stash=bool(git("stash", "list", "-1")),
                     committed=bool(branches), otherBranch=any(not b.startswith("*") for b in branches))
-    if op in ("stageProject", "unstageProject") or (op in ("stage", "unstage") and "paths" in body):
+    if op in ("stageProject", "unstageProject", "restoreHead") or (op in ("stage", "unstage") and "paths" in body):
         rows = body.get("paths")
         if not isinstance(rows, list) or not rows:
             raise ValueError(tr("Выберите файлы для изменения индекса."))
         paths = list(dict.fromkeys(scoped_file(name, literal=True) for name in rows))
+        if op == "restoreHead":
+            return restore_head(git, paths)
         add = op in ("stageProject", "stage")
         if not add:
             # 重命名在面板只占一行，但取消暂存必须同时恢复同一项目中的旧路径。
@@ -627,10 +656,14 @@ def _execute(workspace, body, project, root, gone):
             if not any(staged) or any(p and not permitted(p) for p in staged):
                 raise ValueError(tr("Индекс пуст или содержит файлы вне проекта. Проверьте индекс репозитория."))
         result = json.loads(run(root, [], json.dumps(body).encode(), worker=True,
+                                identities=body if op == "commit" else None,
                                 limit=STATUS_LIMIT if op == "status" else LIMIT))
         if result.get("error"):
             raise ValueError(safe_error(result["error"]))
         if op == "status":
+            for role in ("author", "committer"):
+                with suppress(ValueError):
+                    result[role] = git("var", f"GIT_{role.upper()}_IDENT").strip().rsplit(" ", 2)[0]
             for key in ("stagedChanges", "unstagedChanges"):
                 result[key] = [row for row in result[key] if in_project(row["workspaceRelativePath"])
                                and not row["workspaceRelativePath"].endswith("/")]

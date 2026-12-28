@@ -92,8 +92,12 @@ main > [data-dock-edge] .dock > aside { min-height: 170px; }
 .panelWindow .panelBar :is(.panelHandle, .panelHide) { display: none; }
 .panelWindow .dock > .panel { width: 100%; height: 100%; }
 .panelWindow .dock .dockTab { box-shadow: none; }
+@container (width < 430px) {
+  #navigator .bar button:not(.dockTab, .panelHandle) { padding-inline: 3px; }
+}
 @container (width < 380px) {
   .dock :is(#navigator, #inspector) .panelBar { flex-wrap: wrap; height: auto; }
+  #navigator .bar .fill { flex-basis: 100%; }
 }
 .dockTabs {
   display: flex;

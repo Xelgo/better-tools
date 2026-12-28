@@ -146,6 +146,7 @@
                 <div class="fill"></div>
                 <button id="createObject" title="Создать объект метаданных" aria-label="Создать объект метаданных" data-icon="plus"></button>
                 <button id="config" title="Свойства конфигурации" data-icon="settings-2"></button>
+                <button id="linkWithEditor" title="Связывать дерево с активной вкладкой" aria-label="Связывать дерево с активной вкладкой" aria-pressed="false" data-icon="link-2"></button>
                 <button id="changedOnly" title="Только изменённые" aria-label="Только изменённые" aria-pressed="false" data-icon="git-branch" hidden></button>
                 <button id="subsystems" title="Отбор по подсистемам" data-icon="list-filter"></button>
                 <button id="collapse" title="Свернуть все" data-icon="fold-vertical"></button>
@@ -666,12 +667,21 @@
               <button class="gitClose" data-icon="x" title="Скрыть панель" aria-label="Скрыть панель"></button>
             </div>
             <div class="gitBody">
-              <div id="gitSummary"></div>
-              <div id="gitFiles"></div>
-              <textarea id="gitMessage" rows="3" placeholder="Сообщение коммита" aria-label="Сообщение коммита"></textarea>
-              <div class="gitRow gitCommitActions">
-                <button id="gitPushHead" title="Отправить текущую ветку (push HEAD)"><span data-icon="cloud-upload"></span>Отправить HEAD…</button>
-                <button id="gitCommit">Зафиксировать индекс</button>
+              <div class="gitChangesHeader">
+                <div id="gitSummary"></div>
+                <input id="gitFileFilter" type="search" placeholder="Фильтр файлов" aria-label="Фильтр файлов">
+              </div>
+              <div class="gitChangesContent">
+                <div id="gitFiles"></div>
+                <div class="gitCommitForm">
+                  <textarea id="gitMessage" rows="3" placeholder="Сообщение коммита" aria-label="Сообщение коммита"></textarea>
+                  <label><span>Автор</span><input id="gitCommitAuthor" placeholder="Имя &lt;email&gt;"></label>
+                  <label><span>Коммиттер</span><input id="gitCommitter" placeholder="Имя &lt;email&gt;"></label>
+                  <div class="gitRow gitCommitActions">
+                    <button id="gitPushHead" title="Отправить текущую ветку (push HEAD)"><span data-icon="cloud-upload"></span>Отправить HEAD…</button>
+                    <button id="gitCommit">Зафиксировать индекс</button>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
@@ -1472,6 +1482,7 @@
     <script src="formTitleProperty.js"></script>
     <script src="formTitleEditor.js"></script>
     <script src="formPopupGroups.js"></script>
+    <script src="standardPictures.js"></script>
     <script src="form.js"></script>
     <script src="formCommon.js"></script>
     <script src="formCoreBridge.js"></script>

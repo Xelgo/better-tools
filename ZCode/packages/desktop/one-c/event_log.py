@@ -177,8 +177,6 @@ class EventLog:
                 self.add("info", tr("Проекты"), tr(title))
             if result.get("removalError"):
                 self.add("error", tr("Проекты"), result["removalError"])
-        elif route == "/api/save":
-            self.add("info", tr("Сохранение"), tr("Сохранён документ · {value}", {'value': body["path"]}))
         elif route == "/api/create":
             self.add("info", tr("Метаданные"), tr("Создан объект · {value}", {'value': (result["item"]["path"])}))
         elif route == "/api/remove-object":

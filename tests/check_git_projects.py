@@ -203,6 +203,8 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         assert not state()["projects"]
         git(clone, "restore", "cfe/ext2/Configuration.xml")
         page.click("#wsApply")
+        expect(page.locator("#wsDialog")).to_be_hidden()
+        page.click("#collapse")
         expect(page.locator(".projectRow")).to_have_count(3)
         saved = state()
         assert saved["revision"] == 1
@@ -222,12 +224,16 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         scan(clone, from_tree=True)
         expect(page.locator(".wsCandidate input[type=checkbox]:disabled")).to_have_count(3)
         page.click("#wsApply")
+        expect(page.locator("#wsDialog")).to_be_hidden()
+        page.click("#collapse")
         expect(page.locator(".projectRow")).to_have_count(5)
         assert state()["revision"] == 2
     with workspace(base / "Другая область") as page:
         scan(clone)
         expect(page.locator(".wsCandidate input:checked")).to_have_count(5)
         page.click("#wsApply")
+        expect(page.locator("#wsDialog")).to_be_hidden()
+        page.click("#collapse")
         expect(page.locator(".projectRow")).to_have_count(5)
         assert not any(p["owner"] for p in state()["projects"])
     assert not git(clone, "status", "--porcelain")
@@ -263,6 +269,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
             expect(page.locator("#wsDialog")).to_be_hidden()
 
         def wizard(index):
+            page.click("#collapse")
             page.locator(".projectRow").nth(index).click(button="right")
             menu = page.locator("#wsMenu")
             assert not set(menu.get_by_role("menuitem").all_text_contents()).intersection(
@@ -426,6 +433,8 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         assert not list(base.glob(".bt-move-*"))
     with workspace(move_area) as page:
         assert state()["projects"] == moved
+        expect(page.locator("#wsDialog")).to_be_hidden()
+        page.click("#collapse")
         expect(page.locator(".projectRow")).to_have_count(3)
     browser.close()
     print("Git clone, discovery, cancellation, verified moves, shared worktree, first commit and restart OK")

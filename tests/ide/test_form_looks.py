@@ -222,7 +222,8 @@ def preview(page):
     page.set_content('<!doctype html><body class="dark"><div id="preview"></div></body>')
     for name in ("ide", "workspace", "metadata", "form85"):
         page.add_style_tag(path=WEB / (name + ".css"))
-    for name in ("icons", "oneCColors", "formatModel", "formSizing", "formPreviewFields", "formPopupGroups", "form"):
+    for name in ("icons", "oneCColors", "formatModel", "formSizing", "formPreviewFields", "formPopupGroups",
+                 "standardPictures", "form"):
         page.add_script_tag(path=WEB / (name + ".js"))
 
 

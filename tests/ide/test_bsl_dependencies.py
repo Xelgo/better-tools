@@ -1,0 +1,81 @@
+"""Candidate selection is independent of the language server and the native reader."""
+import sys
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ZCode/packages/desktop/one-c"))
+from bsl_dependencies import CallIndex, Dependencies, PythonCalls, interface
+from bsl_service import project_files
+from metadata import Dump
+
+SOURCE = "CommonModules/Проверки/Ext/Module.bsl"
+OLD = "Процедура Найти(Код) Экспорт\nКонецПроцедуры"
+NEW = OLD.replace("Найти", "Искать")
+USE = "Проверки.Найти(1);"
+
+
+class Callers(unittest.TestCase):
+    def test_declarations(self):
+        self.assertEqual(interface(OLD), interface("// Текст\n" + OLD.lower().replace(
+            "(код)", "(\r\n  Код // описание\n)") + "\nПроцедура Другая()\nКонецПроцедуры"))
+        for text in (NEW, OLD.replace(" Экспорт", ""), OLD.replace("Код", "Код, Имя"),
+                     "&НаКлиенте\n" + OLD, OLD.replace("Код", "Знач Код")):
+            self.assertNotEqual(interface(OLD), interface(text))
+        self.assertEqual(set(interface('''// Процедура Ложная() Экспорт
+Перем А Экспорт, Б;
+&Before("Method")
+Async Function Example(Value P = "a) //") Export
+    X = "Method()";
+EndFunction''')), {"а", "example"})
+
+    def test_keys(self):
+        for engine in {PythonCalls, CallIndex}:
+            with self.subTest(engine=engine):
+                calls = engine()
+                calls.add("a", 'ПРОВЕРКИ // комментарий\n . Найти (1);')
+                calls.add("b", 'Найти(1); Другой.Найти();')
+                calls.add("c", '// Проверки.Найти()\nX = "Проверки.Найти()";\nX = "текст\n |Проверки.Найти()";')
+                calls.add("d", 'Получить().Найти();')
+                self.assertEqual(set(calls.find([("проверки", "найти")])), {"a"})
+                self.assertEqual(set(calls.find([("проверки", "")])), {"a"})
+                self.assertEqual(set(calls.find([("", "найти")])), {"b"})
+                self.assertEqual(set(calls.find([(".", "найти")])), {"a", "b", "d"})
+                calls.add("a", "Проверки.Искать();")
+                self.assertFalse(calls.find([("проверки", "найти")]))
+
+    def test_draft_disk_and_return(self):
+        with TemporaryDirectory() as tmp, patch("bsl_dependencies.CallIndex", PythonCalls):
+            # 与 Dump 一样使用规范路径，避免 Windows 临时目录的短名或大小写影响目录排除。
+            root = Path(tmp).resolve()
+            def put(path, text):
+                file = root / path
+                file.parent.mkdir(exist_ok=True, parents=True)
+                file.write_text(text, "utf-8-sig")
+
+            put(SOURCE, OLD)
+            put("CommonModules/Проверки.xml", "<Global>false</Global>")
+            put("old.bsl", USE)
+            put("new.bsl", USE.replace("Найти", "Искать"))
+            put("unrelated.bsl", "Другой.Найти(1);")
+            put(".metadata/BetterTools/old.bsl", USE)
+            put("other/old.bsl", USE)
+            dump = Dump(root)
+            index = Dependencies(dump, lambda: project_files(dump, skip={str(root / "other")}))
+            self.assertFalse(index.draft(SOURCE, OLD))
+            index.draft("unsaved.bsl", USE)
+            index.draft("old.bsl", "// No call in this draft")
+            self.assertFalse(index.draft(SOURCE, OLD + "\n// comment"))
+            self.assertEqual(index.draft(SOURCE, NEW), ["unsaved.bsl"])
+            self.assertEqual(index.close(SOURCE, OLD), ["unsaved.bsl"])
+            self.assertEqual(index.draft(SOURCE, NEW, OLD), ["unsaved.bsl"])
+            put(SOURCE, NEW)
+            self.assertEqual(index.dependents(SOURCE), ["new.bsl"])
+            self.assertFalse(index.dependents(SOURCE))
+            index.close("old.bsl", USE)
+            put("new.bsl", "Другой.Найти(2);")
+            self.assertFalse(index.dependents("new.bsl"))
+            put(SOURCE, OLD)
+            self.assertEqual(index.dependents(SOURCE), ["old.bsl"])
+            self.assertEqual(set(index.dependents("CommonModules/Проверки.xml")), {SOURCE, "old.bsl", "unsaved.bsl"})

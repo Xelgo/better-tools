@@ -197,6 +197,33 @@ class GitWindow(Browser):
         self.assertFalse((other / ".metadata").exists())
         self.assertFalse((other / ".build").exists())
 
+    def test_changes_menu(self):
+        paths = [COMMON, MANAGER, "untracked.bsl"]
+        for path in paths:
+            write(self.root, path, "// Новая версия")
+        self.git("add", COMMON, MANAGER)
+        write(self.root, COMMON, "// Ещё одна версия")
+        rows = [dict(workspaceRelativePath=path, x="M", y="M", added=1, removed=0) for path in paths[:2]]
+        with self.window(stagedChanges=rows, unstagedChanges=[rows[0], dict(
+                workspaceRelativePath=paths[2], isUntracked=True)]) as (page, asked):
+            menu = page.locator("#wsMenu")
+            page.locator("#gitWorking [data-path]").first.click(button="right")
+            menu.get_by_text("Открыть рабочую копию").click()
+            page.wait_for_function("path => active?.path === path && active.ready", arg=COMMON)
+            page.click("#gitTreeView")
+            page.locator("#gitStaged [data-path]").first.focus()
+            page.keyboard.press("ControlOrMeta+a")
+            page.locator("#gitStaged [data-path]").last.click(button="right")
+            expect(menu.get_by_text("Сравнить индекс с HEAD")).to_be_disabled()
+            menu.get_by_text("Заменить на HEAD-ревизию").click()
+            expect(page.locator("dialog.question")).to_contain_text(COMMON)
+            with page.expect_response(lambda r: r.url.endswith("/api/git") and r.request.post_data_json["op"] == "restoreHead") as answer:
+                page.click("dialog.question .yes")
+            self.assertTrue(answer.value.ok, answer.value.text())
+            self.assertIn("restoreHead", asked)
+            self.git("diff", "--exit-code", "HEAD", "--", COMMON, MANAGER)
+            self.assertTrue((self.root / paths[2]).is_file())
+
     def test_module_index_and_worktree(self):
         def source(value):
             return f"Процедура Проверка()\n  А = {value};\n" + "// строка\n" * 60 + f"  Б = {value};\nКонецПроцедуры"

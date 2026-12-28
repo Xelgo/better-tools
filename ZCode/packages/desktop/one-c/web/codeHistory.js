@@ -118,7 +118,7 @@ window.codeHistory = (() => {
       tab = await show(node, place.mode);
     } else {
       travel = place;
-      if (tab !== active || !$("gitDiff").hidden) await activate(tab);
+      if (tab !== active || !$("gitDiff").hidden) await activate(tab, true);
     }
     if (!tab || active !== tab) return;
     if (!tab.ready) return false;

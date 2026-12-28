@@ -231,6 +231,16 @@ window.gitTools = (() => {
   }
 
   const historyOps = window.createGitOps({ current: () => !writing && snapshot, project: () => project, request, mutate, message });
+  const identities = new Map();
+  const identityFields = { author: $("gitCommitAuthor"), committer: $("gitCommitter") };
+  for (const [role, field] of Object.entries(identityFields)) {
+    field.oninput = () => {
+      const draft = identities.get(project) || {};
+      if (field.value === snapshot?.[role]) delete draft[role];
+      else draft[role] = field.value;
+      identities.set(project, draft);
+    };
+  }
   const indexPanel = window.createGitIndex({
     change: mutate,
     inspect(file, staged) {
@@ -262,9 +272,9 @@ window.gitTools = (() => {
       !ready ||
       !snapshot.unstagedChanges.some((c) => c.isConflicted && c.workspaceRelativePath === path());
     $("gitMessage").disabled = !ready;
+    for (const field of Object.values(identityFields)) field.disabled = !ready;
     const current = projects.gitNodes.find((n) => n.workspaceId === project);
-    $("gitConnect").hidden = !current || !!current.project.gitRoot ||
-      current.project.kind === "externalFolder" || !!current.project.externalFolder;
+    $("gitConnect").hidden = !current || !!current.project.gitRoot || !!current.project.externalFolder;
     $("gitConnect").disabled = !!current?.error || writing;
     for (const option of $("gitAction").options) {
       const op = option.value;
@@ -287,7 +297,9 @@ window.gitTools = (() => {
   function render() {
     $("gitBranch").replaceChildren();
     indexPanel.render(snapshot, project);
-    $("gitSummary").textContent = "";
+    $("gitSummary").textContent = $("gitSummary").title = "";
+    for (const [role, field] of Object.entries(identityFields))
+      field.value = identities.get(project)?.[role] ?? snapshot?.[role] ?? "";
     if (snapshot) {
       const { summary, branches, refs, unstagedChanges, stagedChanges, commits } = snapshot;
       const changes = unstagedChanges.length || stagedChanges.length;
@@ -301,7 +313,9 @@ window.gitTools = (() => {
           : tr("После первого коммита здесь можно будет посмотреть его изменения.");
       $("gitShowChanges").hidden = false;
       $("gitShowHistory").hidden = !commits.length;
-      $("gitSummary").textContent = $("gitSummary").title = summary.repoRoot;
+      const branch = summary.branchName || tr("Вне ветки");
+      $("gitSummary").textContent = (summary.repoRoot.split(/[\\/]/).pop() || summary.repoRoot) + " [" + branch + "]";
+      $("gitSummary").title = summary.repoRoot + " [" + branch + "]";
       $("gitBranch").innerHTML = options(branches.map((b) => b.name));
       if (!branches.some((b) => b.isCurrent))
         $("gitBranch").prepend(new Option(summary.branchName || tr("Вне ветки"), ""));
@@ -389,11 +403,11 @@ window.gitTools = (() => {
     if (!snapshot || writing) return;
     if (question) {
       const { repoRoot, branchName } = snapshot.summary;
-      const asked = project;
+      const asked = project, before = snapshot;
       if (!await ask(question.text + "\n" + repoRoot, question)) return;
       // The panel was refreshed while the question was open: it may name another repository or branch.
       if (project !== asked || !snapshot || writing || snapshot.summary.repoRoot !== repoRoot ||
-          snapshot.summary.branchName !== branchName)
+          snapshot.summary.branchName !== branchName || (op === "restoreHead" && snapshot !== before))
         return message(tr("Состояние Git изменилось. Повторите операцию."), true);
     }
     const modifiesFiles = op === "historyAction" ? ["switch", "pick", "revert"].includes(data.action) : ![
@@ -424,7 +438,10 @@ window.gitTools = (() => {
       pending = result.pending;
       if (result.lost) detached = result;
       onSuccess?.(result);
-      if (op === "commit") $("gitMessage").value = "";
+      if (op === "commit") {
+        $("gitMessage").value = "";
+        identities.delete(project);
+      }
       if (modifiesFiles && !detached) $("reload").click();
     } catch (e) {
       error = e.message;
@@ -705,7 +722,12 @@ window.gitTools = (() => {
       try {
         const state = await api("workspace");
         if (node.workspaceId !== project || !projects.gitNodes.includes(node)) return;
-        node.project.gitRoot = state.projects.find(p => p.id === project)?.gitRoot || "";
+        for (const item of state.projects) {
+          if (item.id === project || item.externalFolder === project) {
+            const entry = projects.gitNodes.find(n => n.workspaceId === item.id);
+            if (entry) entry.project.gitRoot = item.gitRoot;
+          }
+        }
       } catch (error) {
         return message(error.message, true);
       }
@@ -785,10 +807,16 @@ window.gitTools = (() => {
   $("gitOurs").onclick = () => takeSide("ours", tr("нашей версией (ours)"));
   $("gitTheirs").onclick = () => takeSide("theirs", tr("другой версией (theirs)"));
   $("gitPushHead").onclick = () => action("push").catch((error) => message(error.message, true));
+  $("gitMessage").onkeydown = (e) => {
+    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+      e.preventDefault();
+      $("gitCommit").click();
+    }
+  };
   $("gitCommit").onclick = () =>
     mutate(
       "commit",
-      { message: $("gitMessage").value },
+      { message: $("gitMessage").value, ...identities.get(project) },
       {
         text: tr("Зафиксировать содержимое индекса в ветке «{branchName}»?", { branchName: (snapshot.summary.branchName) + "" }),
         title: tr("Коммит"),

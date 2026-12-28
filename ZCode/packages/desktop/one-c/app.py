@@ -262,7 +262,7 @@ def layout_panels(nodes, version, depth=0):
 def validate_layout(data, nested=False):
     edges = {'top', 'bottom', 'left', 'right'}
     splits = {'form', 'preview', 'fields', 'common', 'role'}
-    optional = {'visible', 'inspector'} if nested else {'visible', 'inspector', 'perspectives', 'changedOnly'}
+    optional = {'visible', 'inspector'} if nested else {'visible', 'inspector', 'perspectives', 'changedOnly', 'linkWithEditor'}
     if isinstance(data, dict) and data.get('version') == 3:
         optional.add('autoHide')
         if not nested:
@@ -296,6 +296,8 @@ def validate_layout(data, nested=False):
             or len(set(auto)) != len(auto)):
         raise ValueError(tr('Неверная видимость панелей'))
     if not nested:
+        if type(data.get('linkWithEditor', False)) is not bool:
+            raise ValueError(tr('Неверное расположение панелей'))
         if type(data.get('changedOnly', False)) is not bool:
             raise ValueError(tr('Неверный отбор изменений Git'))
         perspectives = data.get('perspectives', {})
@@ -1264,7 +1266,8 @@ class Handler(BaseHTTPRequestHandler):
                     if body.get("action") in ("install", "retry"):
                         self.reply(workspace.retry_analyzer(body["action"] == "install"))
                         return
-                    if body.get("saved") and any(dump.path(body["path"]).is_relative_to(p) for p in workspace.nested(dump)):
+                    if (body.get("saved") or body.get("action") == "dependents") and any(
+                            dump.path(body["path"]).is_relative_to(p) for p in workspace.nested(dump)):
                         raise ValueError("Модуль относится к другому проекту. Укажите в projectName его имя из list_projects.")
                     refresh = body.get("action") == "status" and body.get("refresh") is True
                     language=workspace.language(dump, refresh=refresh)
@@ -1280,7 +1283,9 @@ class Handler(BaseHTTPRequestHandler):
                         result["tabs"] = self.server.modules.states(scope + body["path"], digest)
                         if result.get("state") == "missing" and os.environ.get("ONEC_NO_LSP"):
                             result["disabled"] = True
-                    self.reply(qualify(result,scope) if body.get('action')=='projectFiles' else result)
+                    if scope and 'paths' in result:
+                        result['paths'] = [scope + path for path in result['paths']]
+                    self.reply(result)
                 except (RuntimeError, OSError) as exc:
                     self.failure(exc, 503, tr('Сервер BSL не ответил'))
                 return

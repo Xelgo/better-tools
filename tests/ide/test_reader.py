@@ -478,12 +478,15 @@ class Reader(unittest.TestCase):
         file.write_bytes(b"\xef\xbb\xbf// BSL\r\n")
         doc = self.api("document", path=path)
         edit = dict(path=path, revision=doc["revision"], text="// Текст\n// 2\n")
+        before = self.api("events")["entries"]
         result = self.api("save", edit)
         self.assertNotEqual(result["revision"], doc["revision"])
+        self.assertEqual(self.api("events")["entries"], before)
         self.api("save", dict(edit, text="stale"), 409)
         self.assertEqual(file.read_bytes(), "// Текст\r\n// 2\r\n".encode("utf-8-sig"))
         entries = self.api("events")["entries"]
-        self.assertEqual([e["level"] for e in entries], ["info", "info", "info", "warning"])
+        self.assertEqual([e["level"] for e in entries], ["info", "info", "warning"])
+        self.assertEqual(entries[-1]["source"], "Сохранение")
         self.assertIn("Conflict", entries[-1]["details"])
         self.assertNotIn("// Текст", str(entries))
         self.assertEqual(self.api("events", after=entries[-1]["id"])["entries"], [])
@@ -521,6 +524,8 @@ class Reader(unittest.TestCase):
         delete["revision"] = self.api("document", path=path)["revision"]
         with patch.object(app.Dump, "permission", return_value=(0, None)):
             self.assertIn("поддержки", self.api("save", delete, 400)["error"])
+        failure = self.api("events")["entries"][-1]
+        self.assertEqual((failure["level"], failure["source"]), ("error", "Сохранение"))
         self.assertEqual(file.read_bytes(), changed)
         self.assertEqual(
             self.api("save", delete)["method"], dict(startLine=1, endLine=3)

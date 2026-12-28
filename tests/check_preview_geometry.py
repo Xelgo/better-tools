@@ -107,6 +107,8 @@ def main():
                         if args.compare and actual[key] != reference.get(key):
                             diff = [k for k, v in actual[key].items() if reference.get(key, {}).get(k) != v]
                             print("DIFF", key, diff, flush=True)
+                            if not args.sample:
+                                print("ACTUAL", key, json.dumps(actual[key], sort_keys=True), flush=True)
                             errors.append(key)
                     except Exception as exc:
                         print("FAIL", key, str(exc).splitlines()[0], flush=True)

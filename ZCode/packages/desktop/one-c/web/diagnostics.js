@@ -23,6 +23,7 @@ window.bslDiagnostics = (() => {
     missing: tr("Сервер BSL не найден или отключён"),
     unsupported: tr("Сервер не поддерживает запрос диагностики"),
     failed: tr("Сервер BSL недоступен"),
+    noProject: tr("Выберите объект в навигаторе"),
     blocked: tr("Проверка отключена правилами поддержки"),
     disabled: tr("Проверки выключены в настройках модулей BSL."),
   };
@@ -157,10 +158,11 @@ window.bslDiagnostics = (() => {
       errors[context.state] || (scan?.key === context.key && scan.summary) || tr("Открытые модули");
   }
   function refresh() {
-    if (panel.hidden || !configuration) return;
+    if (panel.hidden) return;
     selection = selectionKey();
     const roots = targets();
-    const empty = !roots.length && targets(true).length ? "disabled" : "blocked";
+    const empty = !configuration && view.scope() !== "all" ? "noProject" :
+      !roots.length && targets(true).length ? "disabled" : "blocked";
     const key = roots.length ? roots.map((p) => p.workspaceId).join("/") : empty;
     if (key !== context?.key) {
       const next = (context = { key, path: roots[0]?.cfg.path, state: roots.length ? "starting" : empty });
@@ -176,10 +178,10 @@ window.bslDiagnostics = (() => {
     render();
   }
   function selectionKey() {
-    return [configuration.path, selected?.path, selected?.owner, projects.nodes.length].join("|");
+    return [configuration?.path, selected?.path, selected?.owner, projects.nodes.length].join("|");
   }
   function selectionChanged() {
-    if (!panel.hidden && configuration && selection !== selectionKey()) refresh();
+    if (!panel.hidden && selection !== selectionKey()) refresh();
   }
   function showProblems(show) {
     panel.hidden = !show;
@@ -189,8 +191,88 @@ window.bslDiagnostics = (() => {
   $("closeProblems").onclick = () => showProblems(false);
   $("toggleProblems").onclick = () => showProblems(!panelDock.isActive(panel));
 
-  async function check(entry) {
+  // The live and disk queues share a small concurrency limit. Never put interactive
+  // typing, completion or navigation behind a sweep of a popular common module.
+  const openQueue = new Set(), diskQueue = new Set(), diskRequests = new Map();
+  const tracking = new Set(), changedSources = new Set();
+  let workers = 0, drainTimer, sourceTimer, finding = false;
+
+  function schedule(paths = []) {
+    for (const path of paths) {
+      if (live.has(path)) {
+        const entry = live.get(path);
+        entry.request = null;
+        entry.force = true;
+        openQueue.add(path);
+      } else {
+        diskRequests.delete(path);
+        diskQueue.add(path);
+      }
+    }
+    if (paths.length) {
+      clearTimeout(drainTimer);
+      drainTimer = setTimeout(drain, 180);
+    }
+  }
+
+  function drain() {
+    while (workers < 3 && (openQueue.size || diskQueue.size)) {
+      const queue = openQueue.size ? openQueue : diskQueue;
+      const path = queue.values().next().value;
+      queue.delete(path);
+      const project = projects.forPath(path);
+      if (!project || !tracking.has(project.workspaceId) || project.project.bslChecksDisabled) continue;
+      const entry = live.get(path);
+      if (entry?.typing) continue; // Its pending check will use the latest draft.
+      if (!entry && queue === openQueue && !checked.has(path)) continue;
+      if (!entry && !checked.has(path)) checked.set(path, { failed: 0 });
+      workers++;
+      const work = entry ? check(entry, true) : checkDisk(checked.get(path), path);
+      // 并发启动检查，不阻塞当前队列；无论结果如何都要归还名额。
+      void work.finally(() => { workers--; drain(); });
+    }
+  }
+
+  function changedSource(path) {
+    changedSources.add(path);
+    clearTimeout(sourceTimer);
+    sourceTimer = setTimeout(findCallers, 200);
+  }
+
+  async function findCallers() {
+    if (finding) return;
+    finding = true;
+    try {
+      while (changedSources.size) {
+        const path = changedSources.values().next().value;
+        changedSources.delete(path);
+        const id = projects.forPath(path)?.workspaceId;
+        if (!tracking.has(id)) continue;
+        // A notification for the previous save can race the next save and its editor timer.
+        const entry = live.get(path);
+        if (entry?.pending) {
+          entry.saved = true;
+          continue;
+        }
+        const reply = await bslContext.rpc({ action: "dependents", path });
+        if (tracking.has(id)) schedule(reply.paths);
+      }
+    } finally {
+      finding = false;
+    }
+  }
+
+  function saved(path) {
+    const entry = live.get(path);
+    if (!entry) return;
+    // Ctrl+S may precede the 450 ms timer. Synchronize the declaration before its callers.
+    if (entry.pending) entry.saved = true;
+    else if (tracking.has(projects.forPath(path)?.workspaceId)) changedSource(path);
+  }
+
+  async function check(entry, force = false) {
     const { path, model } = entry;
+    openQueue.delete(path);
     const version = model.getVersionId();
     const request = Symbol();
     entry.request = request;
@@ -206,13 +288,27 @@ window.bslDiagnostics = (() => {
     entry.pending = true;
     const state = await bslContext.ensureStarted(path);
     if (!current()) return;
+    const text = model.getValue();
+    const initial = entry.initial === text ? undefined : entry.initial;
+    force ||= !!entry.force;
+    entry.force = false;
     const reply =
       state === "ready"
-        ? await bslContext.rpc({ action: "diagnostic", path, text: model.getValue() })
+        ? await bslContext.rpc({ action: "diagnostic", path, text, track: true, initial, force })
         : { state };
+    // A later edit can supersede the report without undoing its change to the index.
+    if (live.get(path) === entry && reply.paths && projects.forPath(path)) {
+      tracking.add(projects.forPath(path).workspaceId);
+      delete entry.initial;
+      schedule(reply.paths);
+    }
     // 同名模块可能已经关闭并重新打开，须同时校验模型身份与编辑版本。
     if (!current()) return;
     entry.pending = false;
+    if (entry.saved) {
+      entry.saved = false;
+      saved(path);
+    }
     entry.failed = !reply.items;
     replace(path, reply.items);
     if (entry.failed && active?.model === model && state === "ready")
@@ -220,7 +316,9 @@ window.bslDiagnostics = (() => {
   }
 
   function attach({ path, model }) {
-    const entry = { path, model };
+    const entry = { path, model, initial: model.getValue() };
+    diskRequests.delete(path);
+    diskQueue.delete(path);
     live.set(path, entry);
     replace(path);
     void check(entry);
@@ -231,7 +329,10 @@ window.bslDiagnostics = (() => {
       entry.failed = false;
       replace(path);
       if (projects.forPath(path)?.project.bslChecksDisabled) entry.pending = false;
-      else timer = setTimeout(() => check(entry), 450);
+      else {
+        entry.typing = true;
+        timer = setTimeout(() => { entry.typing = false; void check(entry); }, 450);
+      }
     });
     const dispose = model.onWillDispose(() => entry.detach());
     // 规则可能在模型仍打开时锁定模块。取消订阅并使在途诊断失效，解锁后只订阅一次。
@@ -241,7 +342,9 @@ window.bslDiagnostics = (() => {
       dispose.dispose();
       replace(path);
       live.delete(path);
-      await bslContext.rpc({ action: "close", path });
+      const reply = await bslContext.rpc({ action: "close", path, track: true });
+      schedule(reply.paths);
+      if (entry.saved) changedSource(path);
       if (checked.has(path) && !live.has(path)) await checkDisk(checked.get(path), path);
     };
   }
@@ -251,7 +354,12 @@ window.bslDiagnostics = (() => {
   }
 
   async function checkDisk(job, path) {
+    diskQueue.delete(path);
+    const request = Symbol();
+    diskRequests.set(path, request);
     const reply = await bslContext.rpc({ action: "checkFile", path });
+    if (diskRequests.get(path) !== request) return;
+    diskRequests.delete(path);
     if (checked.get(path) !== job || live.has(path)) return;
     if (!reply.items) job.failed++;
     replace(path, reply.items);
@@ -289,13 +397,14 @@ window.bslDiagnostics = (() => {
         checked.delete(file);
         if (!live.has(file)) replace(file);
       }
+      tracking.add(root.workspaceId);
       job.total += paths.length;
       for (const file of paths) {
         if (job.stop) break;
         checked.set(file, job);
         const entry = live.get(file);
         if (entry) {
-          await check(entry);
+          await check(entry, true);
           if (entry.failed) job.failed++;
         } else await checkDisk(job, file);
         job.done++;
@@ -331,6 +440,10 @@ window.bslDiagnostics = (() => {
   }
 
   function forgetProject(id, keepLive = false) {
+    tracking.delete(id);
+    for (const queue of [openQueue, diskQueue, changedSources, diskRequests])
+      for (const path of queue.keys())
+        if (projects.forPath(path)?.workspaceId === id) queue.delete(path);
     if (scan?.running && scan.projects.includes(id)) scan.stop = true;
     for (const path of checked.keys())
       if (projects.forPath(path)?.workspaceId === id) checked.delete(path);
@@ -340,8 +453,17 @@ window.bslDiagnostics = (() => {
   }
   /** The rows of closed modules from the last check of the project follow their files. */
   async function filesChanged(paths) {
-    for (const path of paths)
-      if (checked.has(path) && !live.has(path)) await checkDisk(checked.get(path), path);
+    for (const path of paths) {
+      const project = projects.forPath(path);
+      if (!project || !tracking.has(project.workspaceId)) continue;
+      const rel = path.slice(project.project.prefix.length);
+      if (!/\.bsl$/i.test(rel) && !/^CommonModules\/[^/]+\.xml$/i.test(rel)) continue;
+      if (live.has(path)) saved(path);
+      else {
+        changedSource(path);
+        if (checked.has(path)) schedule([path]);
+      }
+    }
   }
   function recheckProject(id) {
     forgetProject(id);
@@ -356,5 +478,5 @@ window.bslDiagnostics = (() => {
     context.state = "failed";
     tools();
   }
-  return { scanProcess, attach, detach, selectionChanged, forgetProject, recheckProject, filesChanged, serverFailed };
+  return { scanProcess, attach, detach, saved, selectionChanged, forgetProject, recheckProject, filesChanged, serverFailed };
 })();
