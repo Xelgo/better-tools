@@ -77,6 +77,8 @@ oneCChooseFolder(path) и oneCChooseFile(mode, path) задают начальн
 Аргумент запуска или open-file → desktop_file.py → корень рабочей области и файл проекта
 → блокировка по корню → первое окно или second-instance → готовность навигатора
 → открытие существующего узла. Владелец очереди до готовности страницы — главный процесс.
+Фокус получает окно рабочей области, включая случай с откреплённой панелью.
+Для файла другой области из Finder запускается та же IDE с путём к файлу.
 Запрос не меняет реестр проектов, не повторяется при перезагрузке страницы.
 For a picked or pasted infobase folder, POST /api/workspace with op fileBase checks the
 absolute path for 1Cv8.1CD and returns a file connection without changing the launcher

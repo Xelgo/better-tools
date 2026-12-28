@@ -158,6 +158,23 @@ async function check() {
     await page.evaluate(() => active.model.undo());
     assert.equal(await page.evaluate(() => editor.getValue()), original);
     assert.equal(desktop.windows().length, 1);
+    const [panel] = await Promise.all([
+      desktop.waitForEvent("window"), page.click("#navigator .panelDetach"),
+    ]);
+    await panel.waitForSelector("#navigator");
+    const owner = await desktop.browserWindow(page);
+    await owner.evaluate(win => {
+      const focus = win.focus.bind(win);
+      win.focus = () => { globalThis.activated = true; focus(); };
+    });
+    again(form);
+    await activeTab(form, "xml");
+    assert.equal(await desktop.evaluate(() => globalThis.activated), true);
+    await panel.click("#navigator .panelDetach");
+    await page.waitForSelector("#navigator .panelDetach");
+    again(module);
+    await activeTab(module, "bsl");
+    console.log("При откреплённом навигаторе вызвано главное окно IDE");
     const epf = path.join(root, "Обработка.epf");
     await fs.writeFile(epf, "");
     const hint = await desktop.evaluate(({ app, dialog }, file) => new Promise(resolve => {
@@ -186,6 +203,21 @@ async function check() {
     await page.waitForFunction(name => typeof active !== "undefined" && active?.ready &&
       active.n.kind === "ExternalReport" && active.mode === "object" && active.path.endsWith("/" + name + ".xml"), name);
     console.log("Проверено открытие XML внешнего отчёта");
+    const project = await open(path.join(root, module));
+    try {
+      const other = await project.firstWindow();
+      const inTab = file => other.waitForFunction(file =>
+        typeof active !== "undefined" && active?.ready && active.path === file, file);
+      await inTab(module);
+      await reports.evaluate(({ app }, file) => {
+        app.emit("open-file", { preventDefault() {} }, file);
+      }, path.join(root, form));
+      await inTab(form);
+      assert.equal(await page.evaluate(() => active.n.kind), "ExternalReport");
+      console.log("Событие открытия файла передано окну другой рабочей области");
+    } finally {
+      await project.close();
+    }
   } finally {
     await reports.close();
   }

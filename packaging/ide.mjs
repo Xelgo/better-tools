@@ -1,11 +1,11 @@
 import { app, BrowserWindow, Menu, dialog } from "electron";
 import { extname, resolve, join } from "node:path";
 import { realpath, stat } from "node:fs/promises";
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
 import { findPython } from "../ZCode/packages/desktop/one-c/python.mjs";
 import { createHash } from "node:crypto";
-import { chooseWorkspaceFolder, prepareLanguage, tr, oneCDebugMenu, oneCPanelsMenu, oneCToolbarMenu, showOneCWindow, workspaceBrand } from "../ZCode/packages/desktop/src/main/oneC/index.ts";
+import { chooseWorkspaceFolder, isOneCWindow, prepareLanguage, tr, oneCDebugMenu, oneCPanelsMenu, oneCToolbarMenu, showOneCWindow, workspaceBrand } from "../ZCode/packages/desktop/src/main/oneC/index.ts";
 
 app.setName(workspaceBrand.name);
 app.setAppUserModelId(workspaceBrand.appId);
@@ -35,7 +35,7 @@ async function locate(input) {
 
 function deliver(target) {
   if (!target || target.root !== root) return folderHint();
-  const win = BrowserWindow.getAllWindows()[0];
+  const win = BrowserWindow.getAllWindows().find(isOneCWindow);
   if (win?.isMinimized()) win.restore();
   win?.focus();
   if (!target.path) return;
@@ -43,11 +43,24 @@ function deliver(target) {
   else pending.push(target);
 }
 
-// Finder может передать файл ещё до ready. Повторный запуск из терминала приходит через блокировку области.
+async function openFile(file) {
+  const target = await locate(file);
+  if (!target?.path || target.root === root) return deliver(target);
+  // Finder мог выбрать процесс другой области. При запуске с файлом IDE найдёт нужное окно по блокировке.
+  const env = { ...process.env };
+  delete env.ZCODE_1C_ROOT;
+  delete env.ZCODE_DESKTOP_USER_DATA_DIR;
+  const args = app.isPackaged ? [] : [app.getAppPath()];
+  const child = spawn(process.execPath, [...args, resolve(file)], { env, detached: true, stdio: "ignore" });
+  child.once("error", folderHint);
+  child.unref();
+}
+
+// Finder может передать файл ещё до ready.
 app.on("open-file", (event, file) => {
   event.preventDefault();
   if (!app.isReady()) initial = file;
-  else void locate(file).then(deliver).catch(() => folderHint());
+  else void openFile(file).catch(folderHint);
 });
 
 function rebuildMenu() {
@@ -109,8 +122,9 @@ app.whenReady().then(async () => {
     if (send) for (const file of pending.splice(0)) send(file);
   });
   // The starter waits for this line, see STARTED in starter/native/src/app.rs.
-  BrowserWindow.getAllWindows()[0]?.webContents.once("did-finish-load", () => console.error("Better Tools IDE: started"));
-  if (!BrowserWindow.getAllWindows().length) app.quit();
+  const win = BrowserWindow.getAllWindows().find(isOneCWindow);
+  if (!win) return app.quit();
+  win.webContents.once("did-finish-load", () => console.error("Better Tools IDE: started"));
 }).catch(error => {
   console.error(error.message);
   dialog.showErrorBox(app.name, error.message);
