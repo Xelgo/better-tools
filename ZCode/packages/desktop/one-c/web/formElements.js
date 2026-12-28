@@ -95,7 +95,7 @@ window.formElementsDraft = (() => {
       const review = doc.renameReview;
       delete doc.renameReview;
       rename.moduleRevision = review.revision;
-      if (review.rows.length) return reviewModule(t, rename, review);
+      if (review.rows.length) return review;
       rename.selected = [];
     }
     doc.pictureStamps = before.doc.pictureStamps;
@@ -184,7 +184,7 @@ window.formElementsDraft = (() => {
       status(tr("Добавлена кнопка \"{name}\" без команды. 1С её не покажет", { name: (node.name) + "" }), true);
     else status(purpose ? tr("Изменён тип формы · {value}", { value: (ideSettings.saveHint()) + "" }) : tr("Добавлен элемент «{name}» · {value}", { name: (node.name) + "", value: (ideSettings.saveHint()) + "" }));
   }
-  async function change(t, operation) {
+  async function change(t, operation, afterRename) {
     if (t.previewing) throw Error(tr("Подождите завершения предыдущей операции"));
     const element = operation.element;
     if (element && t.doc.mainPaths && !operation.borrowMain) {
@@ -202,10 +202,12 @@ window.formElementsDraft = (() => {
     }
     t.previewing = preview(t, operation);
     try {
-      await t.previewing;
+      const review = await t.previewing;
+      if (review) return reviewModule(t, operation.renameItem, review, afterRename);
     } finally {
       t.previewing = null;
     }
+    if (afterRename) await afterRename();
   }
 
   function placement(t, target, after = false, inside = false, parents = containers) {
@@ -245,7 +247,7 @@ window.formElementsDraft = (() => {
     $("formItemName").select();
   }
 
-  function reviewModule(t, rename, {rows, locked}) {
+  function reviewModule(t, rename, {rows, locked}, afterRename) {
     const hint = locked ? tr("Правила поддержки запрещают менять модуль. Изменится только форма.")
       : tr("Выберите замены в модуле. Редактор внесёт их при сохранении формы.");
     const list = rows.map(({line, before, name, after, certain}, i) =>
@@ -256,7 +258,7 @@ window.formElementsDraft = (() => {
       `<fieldset id="formItemUses" class="bindingOptions"><legend>${esc(tr("Модуль формы"))}</legend>` + list + "</fieldset>",
       tr("Переименовать"), () => {
         const selected = [...$("formItemUses").querySelectorAll("input:checked")].map(input => Number(input.value));
-        return change(t, {renameItem: {...rename, selected}});
+        return change(t, {renameItem: {...rename, selected}}, afterRename);
       });
   }
 
@@ -550,7 +552,7 @@ window.formElementsDraft = (() => {
     open(active);
   });
   return { open, restore, drop, move, paths, selectedPaths, changeAttribute, renameAttribute, renameItem,
-    submitName: (t, name, newName) => change(t, { renameItem: {name, newName} }),
+    submitName: (t, name, newName, afterRename) => change(t, { renameItem: {name, newName} }, afterRename),
     placement, paste: (t, element) => change(t, {element}),
     ownerDraft: t => tabs.find(tab => tab.mode === "object" && tab.n === owner(t))?.structure,
     removeAttribute: (t, removeAttribute) => change(t, { removeAttribute }),

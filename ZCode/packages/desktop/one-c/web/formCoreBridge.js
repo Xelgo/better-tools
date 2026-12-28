@@ -8,6 +8,7 @@ window.formCoreBridge = (() => {
       #form-preview { display:flex; width:100%; height:100% }
       .fp-scene-viewport, .fp-body { overflow-anchor:none }
       .noCommand {opacity:.65}
+      img.singlePixel {object-fit: none !important}
       /* Disabled preview widgets swallow clicks. Hit their selectable wrapper instead. */
       [data-control] :is(button, input, select, textarea):disabled {pointer-events:none}
       [data-control]:hover:not(:has([data-control]:hover)) {outline:1px dotted #5391c4;outline-offset:-1px}
@@ -234,6 +235,11 @@ window.formCoreBridge = (() => {
     const observer = new MutationObserver(() => mark(frame));
     observer.observe(frame.root, { childList: true, subtree: true });
     formDrag.connectPreview(doc);
+    // Оставляем место под значок, но точку 1×1 рисуем в исходном размере.
+    doc.addEventListener("load", ({ target }) => {
+      if (target.matches?.('[data-tag="Button"] img.fp-btn-icon'))
+        target.classList.toggle("singlePixel", target.naturalWidth === 1 && target.naturalHeight === 1);
+    }, true);
     doc.addEventListener("contextmenu", event => {
       const rect = frame.getBoundingClientRect();
       formRemoval.context({

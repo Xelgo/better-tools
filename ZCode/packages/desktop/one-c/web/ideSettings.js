@@ -201,6 +201,7 @@ window.ideSettings = (() => {
     e.stopPropagation();
     if (!e.repeat) {
       if (control) control.click();
+      else if (id === "save" && e.target.closest?.("#inspector, #structure")) window.saveFromPanel(e.target);
       else run(id);
     }
   }

@@ -691,11 +691,10 @@ def write_control_property(raw, root, item, ref, key, text):
 
 def visibility_roles(dump):
     try:
-        owner = creation.type_owner(dump)
-    except (OSError, IndexError):
+        source = getattr(dump, "sheet_configuration", None) if dump.external else dump
+        return list(source.preview_configuration().roles) if source else []
+    except OSError:
         return []
-    return [role.text for role in owner.findall("ChildObjects/Role")
-            if role.text and role.text.isidentifier()] if owner is not None else []
 
 
 def read_visibility(field, roles):

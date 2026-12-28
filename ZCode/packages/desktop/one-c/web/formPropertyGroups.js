@@ -53,28 +53,34 @@ window.formPropertyGroups = (() => {
       field.value = node.name;
       field.maxLength = 80;
       field.title = rename.title;
-      field.onkeydown = async event => {
+      field.commitName = async afterRename => {
+        if (field.readOnly || t.saving || active !== t || t.ref !== node.id) return;
+        const next = field.value.trim();
+        if (next === node.name) return afterRename?.();
+        field.readOnly = true;
+        try {
+          await formElementsDraft.submitName(t, node.name, next, afterRename);
+        } catch (error) {
+          status(error.message, true);
+          field.setCustomValidity(error.message);
+        } finally {
+          field.readOnly = false;
+        }
+        if (field.ownerDocument.activeElement === field) field.reportValidity();
+      };
+      field.oninput = () => field.setCustomValidity("");
+      const reset = () => {
+        field.value = node.name;
+        field.setCustomValidity("");
+      };
+      field.onkeydown = event => {
         if (event.isComposing || !["Escape", "Enter"].includes(event.key)) return;
         event.preventDefault();
         event.stopPropagation();
-        if (event.key === "Escape") {
-          field.value = node.name;
-          return;
-        }
-        const next = field.value.trim();
-        if (next === node.name || t.saving || active !== t || t.ref !== node.id) return;
-        field.value = node.name;
-        field.disabled = true;
-        try {
-          await formElementsDraft.submitName(t, node.name, next);
-        } catch (error) {
-          status(error.message, true);
-          field.value = next;
-        } finally {
-          field.disabled = false;
-        }
+        if (event.key === "Escape") reset();
+        else void field.commitName();
       };
-      field.onblur = () => { field.value = node.name; };
+      field.onblur = reset;
       rename.setAttribute("aria-label", rename.title);
       rename.innerHTML = icon("pencil");
       const box = document.createElement("div");
