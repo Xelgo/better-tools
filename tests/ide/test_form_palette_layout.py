@@ -47,15 +47,18 @@ def exceptions(kind):
                       ToolTipRepresentation Shortcut Width Height HorizontalStretch VerticalStretch
                       GroupHorizontalAlign GroupVerticalAlign AppearanceMode""".split())
     if kind.endswith("Addition"):
-        return {"Source", "PlacementArea"}  # Источник задаёт AdditionSource. Размещение задаёт контейнер.
+        return {"Source", "PlacementArea", "MinWidth"}  # Источник задаёт AdditionSource. Размещение задаёт контейнер.
     if kind.endswith("Field"):
         # В 2.21 вместо флажка Конфигуратор предлагает выбор представления ссылки.
-        result = {"CellHyperlink"}
+        result = {"MinWidth", "CellHyperlink", "CellHyperlinkDisplayVariant", "AutoEditMode", "AppearanceInCard",
+                  "ShowTitleInCard", "WidthInCard", "ShowInCard", "FixInCard"}
         if kind not in ("CheckBoxField", "LabelField", "RadioButtonField"):
             result.add("VerticalAlign")  # На снимках у этих полей есть только положение в группе.
         # Отдельные настройки просмотра и мобильного клиента отсутствуют в настольных палитрах.
         return result | {
-            "InputField": {"DropListHint", "ChoiceButtonTitle", "TextSize", "TimeChoiceMode", "TypeDomainEnabled"},
+            "InputField": {"DropListHint", "ChoiceButtonTitle", "TextSize", "TimeChoiceMode", "ChoiceListButton",
+                           "MultipleValuesPicture", "MultipleValueDataPath", "MultipleValuePictureDataPath",
+                           "MultipleValuePresentDataPath"},
             "RadioButtonField": {"Orientation", "TumblerRepresentation", "HorizontalStretch", "ItemWidth"},
             "CheckBoxField": {"TumblerRepresentation", "HorizontalStretch"},
             "HTMLDocumentField": {"ReadOnly", "Border"},
@@ -66,15 +69,20 @@ def exceptions(kind):
         }.get(kind, set())
     # Положение подменю и групп задаёт родитель, клавиши и путь кнопки зависят от команды.
     return {
-        "PictureDecoration": {"ImageScale", "BackgroundShowMode", "PictureColor"},
-        "Button": {"Shortcut", "PlacementArea", "DataPath", "ButtonImportance"},
+        "LabelDecoration": {"MinWidth"},
+        "PictureDecoration": {"ImageScale", "BackgroundShowMode", "PictureColor", "MinWidth"},
+        "Button": {"MinWidth", "Shortcut", "PlacementArea", "DataPath", "ButtonImportance", "OnlyInAllActions", "Parameter",
+                   "ShowAsCard", "BackPicture", "BackPictureEffect", "CardPictureAndTitleAlign", "PictureHeight"},
         "CommandBar": {"Shortcut", "AppearanceMode"},
         "ButtonGroup": {"Shortcut", "PlacementArea"},
         "Popup": {"Shortcut", "PlacementArea", "GroupHorizontalAlign", "GroupVerticalAlign", "Importance"},
-        "Page": {"GroupHorizontalAlign", "GroupVerticalAlign"},
-        "ColumnGroup": {"Shortcut", "GroupHorizontalAlign", "GroupVerticalAlign", "HeaderFormat"},
+        "Page": {"GroupHorizontalAlign", "GroupVerticalAlign", "ChildItemsWidth"},
+        "UsualGroup": {"ChildItemsWidth", "ShowAsCard"},
+        "ColumnGroup": {"Shortcut", "GroupHorizontalAlign", "GroupVerticalAlign", "ShowInCard", "ShowTitleInCard", "FixInCard"},
         # В 2.21 в палитре используются варианты с третьим значением "Авто".
-        "Table": {"HorizontalLines", "VerticalLines", "UseAlternationRowColor", "TreeSpecialSearch", "ShowCommandBar"},
+        "Table": {"HorizontalLines", "VerticalLines", "UseAlternationRowColor", "TreeSpecialSearch", "ShowCommandBar",
+                  "MinWidth", "FixedLeft", "FixedRight", "AutoMaxCardHeight", "MaxCardHeight", "CardBehaviorOnVerticalCompression",
+                  "CellHyperlinksRepresentation"},
     }.get(kind, set())
 
 
@@ -92,8 +100,9 @@ class FormPalette(unittest.TestCase):
                 for path, values in (
                         (None, dict(CheckBoxType="Tumbler", RadioButtonType="Tumbler", AutoMaxWidth="false",
                                     AutoMaxHeight="false", AutoMaxRowsCount="false", AutoMaxCardHeight="false",
-                                    Behavior="Collapsible", Group="Horizontal")),
-                        (dict(types=["v8:ValueListType"]), {}),
+                                    Behavior="Collapsible", ShowAsCard="true", TitleDataPath="Value",
+                                    ShowInHeader="true", HeaderDataPath="Value")),
+                        (dict(types=["v8:ValueListType"]), dict(ExtendedEditMultipleValues="true")),
                         (dict(types=["xs:decimal"]), dict(column=True)),
                         (dict(composerParent="Report"), dict(DataPath="Report.UserSettings")),
                         (dict(listPart="Filter"), {})):
@@ -107,19 +116,54 @@ class FormPalette(unittest.TestCase):
                     self.assertEqual(keys - results[i+5], set())
                     self.assertEqual(keys - set.union(*results[i:i+5]) - exceptions(kind), set())
 
-    def test_group_modes_and_unverified_properties(self):
-        usual, horizontal, vertical, page, button, field, table = palettes(
-            case("UsualGroup", Behavior="Collapsible"), case("ColumnGroup", Group="Horizontal"),
-            case("ColumnGroup", Group="Vertical"), case("Page"), case("Button"), case("InputField"),
-            case("Table", dict(types=["v8:ValueTable"])))
-        self.assertLessEqual({"Collapsed", "CollapsedRepresentationTitle", "ControlRepresentation",
-                              "ShowLeftMargin", "ChildItemsWidth", "Format"}, usual)
-        self.assertLessEqual({"HeaderPicture", "HeaderHorizontalAlign", "TitleBackColor", "ShowTitle",
-                              "HeaderDataPath"}, horizontal - vertical)
-        self.assertLessEqual({"ChildItemsWidth", "Format"}, page)
-        self.assertLessEqual({"MinWidth", "OnlyInAllActions", "Parameter"}, button)
-        self.assertLessEqual({"ChoiceListButton", "AvailableTypes", "MinWidth", "AutoEditMode", "ShowInCard"}, field)
-        self.assertLessEqual({"MinWidth", "FixedLeft", "FixedRight", "RowFilter", "AutoMaxCardHeight"}, table)
+    def test_group_behavior(self):
+        auto, usual, fold, popup = palettes(*(case("UsualGroup", Behavior=mode)
+                                             for mode in ("Auto", "Usual", "Collapsible", "PopUp")))
+        self.assertEqual(auto, usual)
+        self.assertEqual(popup - usual, {"ControlRepresentation", "HiddenStateTitleBackColor"})
+        self.assertEqual(usual - popup, {"ThroughAlign"})
+        self.assertEqual(fold - popup, {"Collapsed", "CollapsedRepresentationTitle",
+                                       "CollapsedRepresentationItem", "ShowLeftMargin"})
+        self.assertLessEqual(popup, fold)
+        card, = palettes(case("UsualGroup", ShowAsCard="true"))
+        self.assertEqual(card - auto, {"BackPicture", "BackPictureEffect", "CardRepresentationType"})
+
+    def test_group_title_format(self):
+        for kind in ("UsualGroup", "Page"):
+            plain, bound = palettes(case(kind), case(kind, TitleDataPath="Value"))
+            self.assertEqual(bound - plain, {"Format"})
+            self.assertNotIn("ChildItemsWidth", bound)
+
+    def test_column_header(self):
+        for mode in ("Vertical", "Horizontal", "InCell"):
+            hidden, shown, bound = palettes(*(case("ColumnGroup", Group=mode, ShowInHeader=show, HeaderDataPath=path)
+                                              for show, path in (("false", "Value"), ("true", ""), ("true", "Value"))))
+            self.assertEqual(shown - hidden, {"HeaderPicture", "HeaderHorizontalAlign", "TitleBackColor",
+                                              "ShowTitle", "HeaderDataPath"})
+            self.assertNotIn("HeaderFormat", hidden)
+            self.assertEqual(bound - shown, {"HeaderFormat"})
+
+    def test_description_and_multiple_values(self):
+        values = dict(types=["v8:ValueListType"])
+        text, types, simple, extended = palettes(
+            case("InputField", dict(types=["xs:string"])), case("InputField", dict(types=["v8:TypeDescription"])),
+            case("InputField", values), case("InputField", values, ExtendedEditMultipleValues="true"))
+        self.assertLessEqual({"AvailableTypes", "TypeDomainEnabled", "InputHint"}, types)
+        self.assertFalse({"AvailableTypes", "TypeDomainEnabled", "ChoiceListButton"} & (text | simple))
+        self.assertFalse({"Mask", "MinValue", "ChoiceForm", "ExtendedEditMultipleValues"} & types)
+        self.assertLessEqual({"MultipleValuesFont", "MultipleValuePictureShape", "ExtendedEditMultipleValues"}, simple)
+        self.assertEqual(extended - simple, {"AllowInputEmptyMultipleValues", "AllowMultipleValuesDuplicates",
+                                             "ShowCheckBoxesInDropList", "MultipleValuesHyperlink"})
+
+    def test_desktop_rows_and_saved_values(self):
+        for kind, hidden in {
+            "InputField": {"MinWidth", "AutoEditMode", "ShowInCard", "ChoiceListButton", "CellHyperlinkDisplayVariant"},
+            "Button": {"MinWidth", "Parameter", "OnlyInAllActions"},
+            "Table": {"MinWidth", "FixedLeft", "FixedRight", "RowFilter", "AutoMaxCardHeight"},
+            "LabelDecoration": {"MinWidth"}, "SearchStringAddition": {"MinWidth"},
+        }.items():
+            plain, saved = palettes(*(case(kind, dict(types=["v8:ValueTable"]), stored=stored) for stored in (False, True)))
+            self.assertLessEqual(hidden, saved - plain, kind)
 
     def test_references_and_unknown_types(self):
         reference = {"ChoiceForm", "ChoiceParameters", "ChoiceParameterLinks", "InputHint"}

@@ -32,8 +32,8 @@ def exercise(root):
         kind = row("ElementKind").locator("select")
         kinds = ["InputField", "LabelField", "RadioButtonField", "PictureField", "HTMLDocumentField", "TextDocumentField"]
         assert kind.locator("option").evaluate_all("items=>items.map(o=>o.value)") == kinds
-        counts = [[17, 37, 7, 14], [15, 6, 7, 12], [14, 7, 5, 6], [15, 11, 7, 10],
-                  [12, 7, 3, 10], [13, 7, 6, 10]]
+        counts = [[17, 35, 7, 13], [15, 6, 7, 11], [14, 7, 5, 6], [15, 11, 7, 9],
+                  [12, 7, 3, 9], [13, 7, 6, 9]]
         checks = [
             ("Mask", "InputHint", 16), ("Hiperlink", "Border", 3), ("RadioButtonType", "ChoiceList", 1),
             ("ValuesPicture", "Zoomable", 6), ("Output", "BorderColor", 6), ("Output", "TextColor", 4)]
@@ -50,6 +50,8 @@ def exercise(root):
             expect(row(key)).to_be_visible()
             expect(row(other)).to_be_visible()
             expect(row("ShowInFooter")).to_have_count(0)
+            for hidden in ("MinWidth", "AvailableTypes", "ChoiceListButton"):
+                expect(row(hidden)).to_have_count(0)
             expect(row("ReadOnly")).to_have_count(0 if current == "HTMLDocumentField" else 1)
             events = palette.locator(".eventProperty select")
             expect(events).to_have_count(count)
