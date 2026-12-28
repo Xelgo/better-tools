@@ -9,7 +9,9 @@ import unittest
 from concurrent.futures import Future
 from io import BytesIO
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ZCode/packages/desktop/one-c"))
 from bsl_service import LanguageServer
@@ -32,6 +34,31 @@ class Sent(BytesIO):
 
 
 class AnalyzerPipes(unittest.TestCase):
+    def test_initialize_after_232_seconds(self):
+        """Reproduce the cold start with simulated time and the production inactivity budget."""
+        cache = Path(self.enterContext(TemporaryDirectory())).resolve()
+        scratch = cache / "work/.hbk-extract-123-0-1/shcntx"
+        scratch.mkdir(parents=True)
+        server = LanguageServer(SimpleNamespace(root=None), install=SimpleNamespace(available=lambda: False))
+        server.state = "starting"
+        server.process = SimpleNamespace(pid=123, stdin=BytesIO(), poll=lambda: None)
+        clock = SimpleNamespace(seconds=0)
+        clock.monotonic = lambda: clock.seconds
+
+        class ColdStart(Future):
+            def result(self, timeout=None):
+                clock.seconds += timeout
+                if clock.seconds >= 232:
+                    return "initialized"
+                with (scratch / "index").open("ab") as stream:
+                    stream.write(b"x")
+                raise TimeoutError
+
+        with patch("bsl_service.time", clock, create=True), patch("bsl_service.help_cache", return_value=cache), \
+                patch("bsl_service.Future", ColdStart):
+            self.assertEqual(server._request("initialize", {}, 180), "initialized")
+            self.assertEqual(server.status()["elapsedSeconds"], 232)
+
     def test_reading_goes_on_while_a_write_is_blocked(self):
         server = LanguageServer(SimpleNamespace(root=None), install=SimpleNamespace())
         requests = [dict(id=7, method="workspace/configuration", params=dict(items=[{}, {}])),

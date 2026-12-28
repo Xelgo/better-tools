@@ -10,6 +10,8 @@ import re
 import shutil
 import stat
 import subprocess
+import time
+from bsl_help import extracted, help_cache, initializing
 from bsl_dependencies import Dependencies, DESCRIPTOR
 from bsl_install import AnalyzerInstall, BslActivity, VERSION
 from storage import checked, runtime, in_workspace, temporary_directory, process_env, temp_parent, workspace_service_dirs
@@ -27,16 +29,12 @@ SETTINGS = ("bsl-analyzer.toml", ".bsl-analyzer.json", ".bsl-language-server.jso
 UNRESOLVED_NAME = True
 # What the pinned release knows without the help of an installed platform.
 BUILTIN_PLATFORM = "8.3.27.2214"
+INITIALIZE_IDLE = 180
+INITIALIZE_POLL = 2
 
 
 def command(executable):
     return [str(executable), "lsp", "--mode", "stdio"]
-
-
-def help_cache():
-    # bslHost.ts gives the analyzer the same folder.
-    temp = temp_parent()
-    return temp and checked(temp.with_name("platform-help"))
 
 
 def same_volume(first, second):
@@ -253,6 +251,7 @@ class LanguageServer:
         self.install = install or AnalyzerInstall(runtime(dump.root), analyzer_host is not None)
         self.events = events
         self.reason = ""
+        self.preparing = None
         self.provider = ""
         self.activity = None
         self.dump = dump
@@ -299,6 +298,24 @@ class LanguageServer:
         self.severity = severity or {}
         return True
 
+    def _startup_status(self):
+        if self.state == "starting" and (stage := self.preparing):
+            label, started = stage
+            seconds = int(time.monotonic() - started)
+            return dict(reason=tr("{stage} · {seconds} с", dict(stage=tr(label), seconds=seconds)),
+                        elapsedSeconds=seconds)
+        return dict(reason=render(self.reason))
+
+    def _preparing(self, label, started):
+        with self.lifecycle:
+            if self.state != "starting" or self.preparing and self.preparing[0] == label:
+                return
+            self.preparing = label, started
+            if self.activity:
+                log = self.activity.log
+                log.current.update(title=tr(label))
+                log.publish(log.snapshot())
+
     def status(self):
         with self.lifecycle:
             if self.state == 'idle' and not self.closed:
@@ -308,7 +325,7 @@ class LanguageServer:
                     self.activity.log.step(tr("Проверка файла анализатора"))
                 threading.Thread(target=in_workspace(localized(self._start)), daemon=True).start()
             return dict(state=self.state, version=self.version, diagnostics=self.diagnostics,
-                        reason=render(self.reason), provider=self.provider, release=VERSION,
+                        **self._startup_status(), provider=self.provider, release=VERSION,
                         asset=self.install.asset.name if self.install.available() and self.provider != "module" else "")
 
     def _fail(self, reason, state="failed"):
@@ -508,40 +525,27 @@ class LanguageServer:
             except FileNotFoundError as exc:
                 self._fail(error_text(exc), "missing")
                 return
-            with self.lifecycle:
-                if self.closed:
+            cache = help_cache()
+            started = time.monotonic()
+
+            def waiting():
+                self._preparing(tr.mark("Другой проект готовит справку платформы"), started)
+
+            with initializing(cache, self.callers.stopped, waiting):
+                try:
+                    reply = self._initialize(executable)
+                except (OSError, ValueError, RuntimeError, AttributeError) as exc:
+                    # Stop the writer before releasing its cache to the next project.
+                    self._start_failed(exc)
                     return
-                if self.activity:
-                    self.activity.log.step(tr("Запуск языкового сервера"))
-                folder = self._analysis_root()
-                if self.analyzer_host:
-                    self.process = self.analyzer_host.open(self.provider, executable)
-                else:
-                    self.process = subprocess.Popen(
-                        command(executable),
-                        cwd=Path(__file__).parent, env=process_env(analyzer_environment()),
-                        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                        creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
-            threading.Thread(target=localized(self._read), daemon=True).start()
-            uri = folder.as_uri()
-            capabilities = dict(workspace=dict(workspaceFolders=True),
-                textDocument=dict(diagnostic=dict(dynamicRegistration=False),
-                    publishDiagnostics=dict(versionSupport=True),
-                    codeAction=dict(codeActionLiteralSupport=dict(codeActionKind=dict(valueSet=['quickfix']))),
-                    completion=dict(completionItem=dict(snippetSupport=True,
-                    documentationFormat=['markdown', 'plaintext'])),
-                    hover=dict(contentFormat=['markdown','plaintext']),
-                    signatureHelp=dict(signatureInformation=dict(parameterInformation=dict(labelOffsetSupport=True)))))
-            reply = self._request('initialize', dict(processId=os.getpid(), rootUri=uri,
-                workspaceFolders=[dict(uri=uri, name=folder.name)],
-                clientInfo=dict(name='better tools',version='1'), capabilities=capabilities), 180)
-            self.version = (reply.get('serverInfo') or {}).get('version', '')
-            self.platform = self._platform_data()
+            if self.closed:
+                return
             self.pull = (reply.get('capabilities') or {}).get('diagnosticProvider') is not None
             self.quick_fixes = bool((reply.get('capabilities') or {}).get('codeActionProvider'))
             self._send(method='initialized',params={})
             self.diagnostics = True
             with self.lifecycle:
+                self.preparing = None
                 if self.activity and self.state == "starting":
                     self.activity.log.step(tr("Индексация модулей и метаданных"))
             if not self.loaded.wait(300):
@@ -552,9 +556,78 @@ class LanguageServer:
                     if self.activity:
                         self.activity.finish("done", tr("BSL Analyzer {version} готов", {'version': self.version}))
         except (OSError, ValueError, RuntimeError, AttributeError) as exc:
-            reason = error_text(exc) or tr.shared("Истекло время ожидания ответа BSL Analyzer.")
-            self._fail(tr.shared("Не удалось запустить BSL Analyzer. {reason}", {'reason': reason}))
-            self.close()
+            self._start_failed(exc)
+
+    def _start_failed(self, exc):
+        reason = error_text(exc) or tr.shared("Истекло время ожидания ответа BSL Analyzer.")
+        self._fail(tr.shared("Не удалось запустить BSL Analyzer. {reason}", {'reason': reason}))
+        self.close()
+
+    def _initialize(self, executable):
+        with self.lifecycle:
+            if self.closed:
+                return None
+            self.preparing = None
+            if self.activity:
+                self.activity.log.step(tr("Запуск языкового сервера"))
+            folder = self._analysis_root()
+            if self.analyzer_host:
+                self.process = self.analyzer_host.open(self.provider, executable)
+            else:
+                self.process = subprocess.Popen(
+                    command(executable),
+                    cwd=Path(__file__).parent, env=process_env(analyzer_environment()),
+                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                    creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        threading.Thread(target=localized(self._read), daemon=True).start()
+        uri = folder.as_uri()
+        capabilities = dict(workspace=dict(workspaceFolders=True),
+            textDocument=dict(diagnostic=dict(dynamicRegistration=False),
+                publishDiagnostics=dict(versionSupport=True),
+                codeAction=dict(codeActionLiteralSupport=dict(codeActionKind=dict(valueSet=['quickfix']))),
+                completion=dict(completionItem=dict(snippetSupport=True,
+                documentationFormat=['markdown', 'plaintext'])),
+                hover=dict(contentFormat=['markdown','plaintext']),
+                signatureHelp=dict(signatureInformation=dict(parameterInformation=dict(labelOffsetSupport=True)))))
+        reply = self._request('initialize', dict(processId=os.getpid(), rootUri=uri,
+            workspaceFolders=[dict(uri=uri, name=folder.name)],
+            clientInfo=dict(name='better tools',version='1'), capabilities=capabilities), INITIALIZE_IDLE)
+        self.version = (reply.get('serverInfo') or {}).get('version', '')
+        self.platform = self._platform_data()
+        return reply
+
+    def _wait_initialize(self, future, idle):
+        cache = help_cache()
+        started = progress = time.monotonic()
+        peak = 0
+        # 首次解压可能超过 180 秒。只有本进程的工作目录增长才重新计算空闲时间。
+        while not future.done():
+            try:
+                return future.result(INITIALIZE_POLL)
+            except TimeoutError:
+                if self.closed or self.process.poll() is not None:
+                    raise RuntimeError(tr.shared("BSL Analyzer закрыл канал связи.")) from None
+                current = extracted(cache, self.process)
+                now = time.monotonic()
+                if future.done():
+                    break
+                if current > peak:
+                    peak = current
+                    self._preparing(tr.mark("Готовится справка платформы"), started)
+                    progress = now
+                if now - progress >= idle:
+                    raise RuntimeError(tr.shared("Истекло время ожидания ответа BSL Analyzer.")) from None
+        return future.result()
+
+    def cancel_start(self, token):
+        with self.lifecycle:
+            if self.state != "starting" or not self.activity or token != self.activity.log.control.token:
+                return False
+            self.state = "cancelled"
+            self.reason = tr.shared("Запуск BSL Analyzer отменён.")
+            self.activity.finish("cancelled", self.reason)
+        self.close()
+        return True
 
     def close(self):
         with self.lifecycle:
@@ -562,7 +635,8 @@ class LanguageServer:
                 return
             self.closed = True
             self.callers.stopped.set()
-            self.state = 'failed'
+            if self.state != "cancelled":
+                self.state = 'failed'
             self.loaded.set()
             process = self.process
         try:
@@ -675,6 +749,8 @@ class LanguageServer:
             self.pending[key] = future = Future()
         try:
             self._send(id=key,method=method,params=params)
+            if method == "initialize":
+                return self._wait_initialize(future, timeout)
             return future.result(timeout)
         except TimeoutError:
             self._send(method='$/cancelRequest',params=dict(id=key))
@@ -832,8 +908,9 @@ class LanguageServer:
         action = body['action']
         if action == 'status':
             return self.status()
-        if self.state != 'ready':
-            return dict(state=self.state, reason=render(self.reason))
+        with self.lifecycle:
+            if self.state != 'ready':
+                return dict(state=self.state, **self._startup_status())
         if action in ('diagnostic', 'projectFiles', 'checkFile') and not self.diagnostics:
             return dict(state='unsupported')
         if action == 'projectFiles':

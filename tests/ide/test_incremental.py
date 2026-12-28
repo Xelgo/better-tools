@@ -1480,6 +1480,16 @@ class Incremental(unittest.TestCase):
         backup.unlink()
         self.assertIsNone(index.partial(self.root, previous, files))
 
+    def test_empty_delivery_record_is_optional(self):
+        marker = sha256(b"\xef\xbb\xbf{6,0,0,0,1,0}").hexdigest()
+        old = {MODULE: "old"}
+        new = {MODULE: "new"}
+        expected = self.index.plan(self.root, old, new)
+        self.assertIsInstance(expected, PartialPlan)
+        self.assertEqual(self.index.plan(self.root, old, {**new, RULES: marker}), expected)
+        self.assertEqual(self.index.plan(self.root, {RULES: marker, **old}, new), expected)
+        self.assertIsInstance(self.index.plan(self.root, {RULES: "old"}, {RULES: marker}), FullPlan)
+
     def test_reason_of_a_support_change(self):
         # The files are not on disk: the reason must not read them.
         supplier = "Ext/ParentConfigurations/Пример.cf"

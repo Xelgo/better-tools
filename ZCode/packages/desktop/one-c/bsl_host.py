@@ -35,6 +35,7 @@ class AnalyzerChannel:
         self.key = key
         self.language = current.get()
         self.reason = ""
+        self.pid = None
         self.stream = ChannelInput()
         self.stdout = BufferedReader(self.stream)
         self.closed = False
@@ -116,6 +117,11 @@ class ElectronHost:
                     reason = (tr.shared("{name} · сигнал {signal}", dict(name=name, signal=signal)) if signal else
                               tr.shared("{name} · код завершения {code}", dict(name=name, code=code)))
                     self.finish(key, reason=reason)
+                elif op == b"pid" and payload and payload[0].isdigit():
+                    with self.guard:
+                        channel = self.channels.get(key)
+                        if channel:
+                            channel.pid = int(payload[0])
                 elif op == b"data" and payload:
                     with self.guard:
                         channel = self.channels.get(key)

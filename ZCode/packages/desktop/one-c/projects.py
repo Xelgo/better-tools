@@ -283,6 +283,9 @@ class Workspace:
             if worker.active and worker.active.token == token:
                 worker.stop_operation(token)
                 return self.progress()
+        for server in self.languages.values():
+            if server.cancel_start(token):
+                return self.progress()
         if self.sources and self.sources.stop_cache(token):
             return self.progress()
         raise ValueError(tr("Операция уже завершена или сменилась"))
@@ -572,7 +575,7 @@ class Workspace:
             self.events.add("info", "BSL", tr("Официальный файл BSL Analyzer установлен и проверен"))
         with self.guard:
             for source, server in list(self.languages.items()):
-                if server.state in ("failed", "missing"):
+                if server.state in ("failed", "missing", "cancelled"):
                     self.languages.pop(source).close()
         return dict(retry=True)
 
