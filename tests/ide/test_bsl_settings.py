@@ -236,6 +236,27 @@ class ModulePreferences(Browser):
                 with (addon / "Configuration.xml").open("ab") as descriptor_file:
                     descriptor_file.write(b"\n")
 
+    def test_custom_format_breakpoint(self):
+        import bsl_settings
+        source = "Процедура Тест()\n" + "".join(f"\tА = {i};\n" for i in range(250)) + "КонецПроцедуры\n"
+        write(self.root, COMMON, source)
+        with self.session() as page:
+            open_module(page, COMMON)
+            page.evaluate("""fmt => {
+                projects.forPath(active.path).project.bslFormatting = fmt;
+                bslIndents.configure(active);
+                jumpLine(248);
+                editor.focus();
+            }""", dict(bsl_settings.DEFAULTS["formatting"], mode="custom", spaces=True, tabSize=4))
+            page.keyboard.press("F9")
+            points = """() => editor.getModel().getAllDecorations()
+                .filter(d => d.options.glyphMarginClassName?.includes("dbgPlain")).map(d => d.range.startLineNumber)"""
+            page.wait_for_function("() => (" + points + ")().length === 1")
+            self.assertEqual(page.evaluate(points), [248])
+            page.keyboard.press("Alt+Shift+f")
+            page.wait_for_function("editor.getModel().getLineContent(248) === '    А = 246;'")
+            self.assertEqual(page.evaluate(points), [248])
+
     def test_custom_format(self):
         import bsl_settings
         with self.session() as page:

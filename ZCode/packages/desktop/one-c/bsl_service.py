@@ -440,7 +440,9 @@ class LanguageServer:
             parameters = diagnostics.setdefault("parameters", {}) if isinstance(diagnostics, dict) else None
             if not isinstance(parameters, dict):
                 raise ValueError(tr("Не удалось прочитать настройки модулей BSL."))
-            if not excluded and self.configuration:
+            # JSON cannot express source.exclude. Use the TOML path below when the
+            # temporary root would move the analyzer's built-in exclusions.
+            if not excluded and self.configuration and not any(path.exists() for path in skipped):
                 self._apply_rules(parameters)
                 data["configurationRoot"] = base.as_posix()
                 (root / own.name).write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")

@@ -395,6 +395,26 @@ class McpCheck(unittest.TestCase):
             self.assertEqual(settings["diagnostics"]["parameters"], dict(UnresolvedName=True))
         self.assertEqual({p: p.read_bytes() for p in self.root.rglob("*") if p.is_file()}, before)
 
+    def test_json_rules_exclude_service_folders(self):
+        import bsl_settings
+        self.serve()
+        self.write("ОШИБКА")
+        project = self.ws.state["projects"][0]
+        config = self.root / ".bsl-analyzer.json"
+        config.write_bytes(b'{"diagnostics":{"parameters":{"MagicNumber":false}}}')
+        for name in (".git", "build", ".vscode"):
+            check_forms.write(self.root, name + "/hidden.bsl", "ОШИБКА")
+        profile = dict(name="Local", rules={"LineLength": False})
+        prefs = dict(bsl_settings.HEADER, validation=dict(selected=0, profiles=[profile]))
+        request = dict(op="read", revision=self.ws.state["revision"])
+        stamps = bsl_settings.command(self.ws, request).get("stamps")
+        bsl_settings.command(self.ws, dict(request, op="save", changes={project["id"]: prefs}, stamps=stamps))
+        root, settings = self.start()
+        self.assertEqual({(root / path).resolve() for path in settings["source"]["exclude"]},
+                         {self.root / name for name in (".git", "build", ".vscode")})
+        self.assertEqual(settings["diagnostics"]["parameters"], dict(MagicNumber=False, LineLength=False))
+        self.assertEqual(json.loads(config.read_bytes())["diagnostics"]["parameters"], dict(MagicNumber=False))
+
     def test_own_settings_stay_in_force(self):
         self.serve()
         self.write("ОШИБКА")
