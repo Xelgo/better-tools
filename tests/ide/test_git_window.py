@@ -361,6 +361,24 @@ class GitWindow(Browser):
             page.wait_for_function("oldPair.original.isDisposed() && oldPair.modified.isDisposed()")
             self.assertEqual(self.diff_models(page), [["xml", "A"], ["xml", "B"]])
 
+    def test_failed_diff_cleanup(self):
+        with self.window() as (page, _):
+            page.evaluate("""async () => {
+                const timeout = window.setTimeout;
+                const pair = {original: monaco.editor.createModel("a"), modified: monaco.editor.createModel("b")};
+                let cleanup, disposed = 0;
+                const vm = {model: pair, waitForDiff: () => new Promise(() => {}), dispose: () => disposed++};
+                window.setTimeout = (fn, ms, ...args) => {
+                    if (ms === 10000) cleanup = fn;
+                    else return timeout(fn, ms, ...args);
+                };
+                const done = gitFileDiff.release(vm);
+                window.setTimeout = timeout;
+                cleanup();
+                await done;
+                if (!pair.original.isDisposed() || !pair.modified.isDisposed() || disposed !== 1) throw Error("leak");
+            }""")
+
     def test_wrong_path(self):
         with self.window() as (page, _):
             result = page.locator("#gitPatch")

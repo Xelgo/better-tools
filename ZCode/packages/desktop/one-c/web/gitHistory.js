@@ -451,6 +451,11 @@ window.gitHistory = (() => {
     // The result of the writing and the way back must not disappear.
     if (restoring?.writing) return;
     running.pair?.abort();
+    if (comparison) {
+      diff.setModel(null);
+      void gitFileDiff.release(comparison);
+      comparison = null;
+    }
     restoring = null;
     gitFileDiff.history.clear();
     $("gitPair").hidden = true;
@@ -583,11 +588,7 @@ window.gitHistory = (() => {
         original: monaco.editor.createModel(pair.left, language), modified: monaco.editor.createModel(pair.right, language),
       });
       diff.setModel(comparison);
-      if (before) void before.waitForDiff().then(() => {
-        before.dispose();
-        before.model.original.dispose();
-        before.model.modified.dispose();
-      });
+      if (before) void gitFileDiff.release(before);
       return true;
     } catch (error) {
       if (failed(error)) $("gitPairMessage").textContent = error.message;

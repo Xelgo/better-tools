@@ -31,12 +31,23 @@ window.gitFileDiff = (() => {
     if (!before) return;
     comparison = null;
     view.setModel(null);
-    // The worker still looks up both URIs until the detached comparison finishes.
-    void before.waitForDiff().then(() => {
+    release(before);
+  }
+
+  async function release(before) {
+    // The worker needs both URIs until it finishes. A failed worker can leave
+    // waitForDiff pending forever, so bound the lifetime of detached models.
+    let timer;
+    try {
+      await Promise.race([before.waitForDiff(), new Promise(resolve => { timer = setTimeout(resolve, 10000); })]);
+    } catch {
+      // A rejected comparison no longer owns a visible editor either.
+    } finally {
+      clearTimeout(timer);
       before.dispose();
       before.model.original.dispose();
       before.model.modified.dispose();
-    });
+    }
   }
 
   function languageFor(path) {
@@ -156,5 +167,5 @@ window.gitFileDiff = (() => {
     });
     view.setModel(comparison);
   }
-  return { clear, show, showPatch, languageFor, history };
+  return { clear, release, show, showPatch, languageFor, history };
 })();
