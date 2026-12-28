@@ -3256,6 +3256,7 @@
   "Строка {line}": "Line {line}",
   "Строка {line} · {error}": "Line {line} · {error}",
   "Строка {line}. {reason}": "Line {line}. {reason}",
+  "Строка остановки": "Paused line",
   "Строка поиска": "Search bar",
   "Строка скопирована": "String copied",
   "Строки на разных языках": "Strings in different languages",

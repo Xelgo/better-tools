@@ -11,6 +11,74 @@ WINDOW = (ROOT / "ZCode/packages/desktop/src/main/oneC/windowSize.ts").as_uri()
 
 
 class EditorAppearance(Browser):
+    def test_debug_line_color_and_pause(self):
+        write(self.root, COMMON, "Процедура Проба()\n    А = 1;\n    Б = 2;\n    В = 3;\nКонецПроцедуры")
+        reply = dict(session="s1", address="", application="Проба", error="", recording=False, canTerminate=False, version=0,
+                     targets=[dict(id="t", kind="Server", user="", number="1", connected=True)],
+                     stops={"t": dict(id="r", error="", frames=[dict(name="Проба", line=3, path=COMMON)])})
+        settings = dict(types=["Server"], users=[], errors=False, filters=[], points=[])
+
+        def debug(route):
+            if route.request.post_data_json["op"] == "evaluate":
+                return route.fulfill(status=400, json={"error": "Нет значений"})
+            route.fulfill(json=dict(reply, settings=settings))
+
+        with self.session() as page:
+            open_module(page, COMMON)
+            page.route("**/api/debug", debug)
+            page.evaluate("debugTools.started(debugTools.quickOptions(null).debugSettings)")
+            page.wait_for_function("editor.getPosition().lineNumber === 3")
+
+            line = page.locator("#editor .dbgCurrent")
+            expect(line).to_be_visible()
+            expect(page.locator("#editor .dbgArrow")).to_be_visible()
+            initial = "rgb(203, 225, 177)"
+            expect(line).to_have_css("background-color", initial)
+            page.evaluate("jumpLine(5)")
+            marked = """() => editor.getModel().getAllDecorations()
+                .filter(d => d.options.className === 'dbgCurrent').map(d => d.range.startLineNumber)"""
+            self.assertEqual(page.evaluate(marked), [3])
+            expect(line).to_have_css("background-color", initial)
+
+            def palette():
+                page.click("#ideSettings")
+                page.click('[data-section="editor"]')
+                return page.locator('[data-editor-color="debugLine"]')
+
+            field = palette()
+            field.fill("#acf6af")
+            expect(page.locator("#editorColorPreview .debugLinePreview")).to_have_css("background-color", "rgb(172, 246, 175)")
+            page.click("#wsCancel")
+            expect(line).to_have_css("background-color", initial)
+            field = palette()
+            field.fill("#acf6af")
+            page.select_option("#wsEditorPalette", "dark")
+            field.fill("#344f33")
+            page.click("#wsApply")
+            expect(page.locator("#wsDialog")).to_be_hidden()
+            expect(line).to_have_css("background-color", "rgb(172, 246, 175)")
+            file, = (self.root / ".BetterTools").glob("*/ide-settings.json")
+            self.assertNotIn("debugLine", file.read_text("utf8"))
+            page.emulate_media(color_scheme="dark")
+            expect(line).to_have_css("background-color", "rgb(52, 79, 51)")
+
+            reply["stops"]["t"] = dict(id="next", error="", frames=[dict(name="Проба", line=4, path=COMMON)])
+            page.wait_for_function("editor.getPosition().lineNumber === 4")
+            self.assertEqual(page.evaluate(marked), [4])
+            reply["stops"] = {}
+            expect(line).to_have_count(0)
+            expect(page.locator("#editor .dbgArrow")).to_have_count(0)
+
+        with self.session() as page:
+            field = palette()
+            expect(field).to_have_value("#acf6af")
+            page.select_option("#wsEditorPalette", "dark")
+            expect(field).to_have_value("#344f33")
+            page.click("#resetEditorSettings")
+            page.click("#wsApply")
+            expect(page.locator("#wsDialog")).to_be_hidden()
+            self.assertNotIn("editor", page.request.get(page.url + "api/ide-settings").json())
+
     def test_colors_and_font_apply_on_save(self):
         write(self.root, COMMON, 'Процедура Проба()\n    Значение = "Строка";\nКонецПроцедуры\n')
         with self.session() as page:
@@ -104,7 +172,7 @@ class EditorAppearance(Browser):
                 page.click("#ideSettings")
                 page.click('[data-section="editor"]')
                 widths = page.locator("[data-editor-color]").evaluate_all("all => all.map(el => el.offsetWidth)")
-                self.assertEqual(widths, [34] * 10)
+                self.assertEqual(widths, [34] * 11)
                 self.assertEqual(page.locator("#wsEditorFonts").evaluate(
                     "el => [getComputedStyle(el).backgroundColor, getComputedStyle(el).colorScheme]"),
                     [background, "dark" if theme == "dark" else "normal"])

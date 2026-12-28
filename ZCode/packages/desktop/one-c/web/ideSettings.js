@@ -108,7 +108,6 @@ window.ideSettings = (() => {
   const densities = [["compact", tr("Компактный")], ["medium", tr("Средний")], ["large", tr("Крупный")]];
   let saved = { bindings: {}, profiles: [], selected: 0 };
   let bindings = defaults, controls;
-
   function keyName(e, navigator = false) {
     const key = navigator && (["Insert", "Delete"].includes(e.key) ||
       (e.ctrlKey || e.altKey || e.metaKey) && ["Enter", "ArrowUp", "ArrowDown"].includes(e.key)) ? e.key :
@@ -331,7 +330,7 @@ window.ideSettings = (() => {
       `<label class="wsCheck"><input type="checkbox" id="wsGitColors">${tr("Выделять изменения Git в навигаторе")}</label>` +
       `<pre id="editorColorPreview" aria-label="${tr("Предпросмотр оформления")}"><span data-preview="keywords">Процедура</span> <span data-preview="functions">Показать</span>(<span data-preview="variables">Имя</span>)
     <span data-preview="variables">Привет</span> = <span data-preview="strings">"Привет"</span>;
-    <span data-preview="functions">Сообщить</span>(<span data-preview="numbers">42</span>);
+<span class="debugLinePreview">    <span data-preview="functions">Сообщить</span>(<span data-preview="numbers">42</span>);</span>
     <span data-preview="serverCalls">ЗаписатьНаСервере</span>();
     <span data-preview="comments">// Комментарий</span>
 <span data-preview="keywords">КонецПроцедуры</span></pre>`;
@@ -353,6 +352,7 @@ window.ideSettings = (() => {
       for (const input of inputs) input.value = color(input.dataset.editorColor);
       preview.style.backgroundColor = color("background");
       preview.style.color = color("text");
+      preview.querySelector(".debugLinePreview").style.backgroundColor = color("debugLine");
       for (const token of preview.querySelectorAll("[data-preview]")) token.style.color = color(token.dataset.preview);
       $("wsServerCalls").checked = !calls.off;
       $("wsGitColors").checked = !git.off;

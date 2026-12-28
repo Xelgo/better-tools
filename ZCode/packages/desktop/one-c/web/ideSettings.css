@@ -127,6 +127,10 @@
   border: 1px solid var(--line);
   border-radius: 4px;
 }
+#editorColorPreview .debugLinePreview {
+  display: inline-block;
+  min-width: 100%;
+}
 #editorColorPreview {
   margin-block: var(--ui-gap);
   overflow: auto;

@@ -647,7 +647,14 @@
   opacity: 0.38;
 }
 .monaco-editor .dbgCurrent {
-  background: #ffcc3845;
+  background-color: var(--debug-line-light);
+}
+body.dark .monaco-editor .dbgCurrent {
+  background-color: var(--debug-line-dark);
+}
+/* Monaco paints whole-line decorations after text selections. Keep the selection visible. */
+.monaco-editor .selected-text ~ .dbgCurrent {
+  z-index: -1;
 }
 .monaco-editor .dbgErrorArrival {
   animation: dbgErrorArrival 300ms ease-out 3;
@@ -662,6 +669,14 @@
     background-color: #ffd43885;
   }
 }
-.monaco-editor .dbgArrow {
-  border-left: 4px solid #e7a219;
+.monaco-editor .dbgArrow::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  left: 1px;
+  width: 9px;
+  height: 11px;
+  background: var(--accent);
+  clip-path: polygon(0 34%, 45% 34%, 45% 0, 100% 50%, 45% 100%, 45% 66%, 0 66%);
 }
