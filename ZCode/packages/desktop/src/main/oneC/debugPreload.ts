@@ -4,6 +4,7 @@ contextBridge.exposeInMainWorld("oneCPanelAction", (id: string, action: string) 
   ipcRenderer.send("one-c:panel-action", id, action));
 
 contextBridge.exposeInMainWorld("oneCChooseFolder", () => ipcRenderer.invoke("one-c:choose-folder"));
+contextBridge.exposeInMainWorld("oneCRevealBuild", (id: number) => ipcRenderer.invoke("one-c:reveal-build", id));
 contextBridge.exposeInMainWorld("oneCLanguage", (lang: string) => ipcRenderer.send("one-c:language", lang));
 contextBridge.exposeInMainWorld("oneCSaveSettings", (name: string, text: string) =>
   ipcRenderer.invoke("one-c:save-settings", name, text));

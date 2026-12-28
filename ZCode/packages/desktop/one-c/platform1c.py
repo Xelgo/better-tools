@@ -925,7 +925,12 @@ class Platform:
                                               **options)
                 process = activity.finish("done")
                 if output:
-                    self._event("info", tr("Сборка завершена · {name}", {'name': source.name}))
+                    if self.events:
+                        # 普通日志会隐藏绝对路径，只有发布成功的目标文件单独传给事件日志。
+                        message = (tr("Внешний отчёт {name} успешно обновлён.", {"name": output.name})
+                                   if output.suffix == ".erf" else
+                                   tr("Внешняя обработка {name} успешно обновлена.", {"name": output.name}))
+                        self.events.add("info", tr("1С"), message, output=output)
                     results[source] = dict(state="done", message=tr("{value} · Собрано · {output}", {'value': name, 'output': format(output)}))
             except reader_processes.OperationStopped:
                 process = activity.finish("cancelled")

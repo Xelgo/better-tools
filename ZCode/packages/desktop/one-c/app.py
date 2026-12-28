@@ -1467,6 +1467,10 @@ class Handler(BaseHTTPRequestHandler):
                         params.get('object', ''), int(params.get('offset', 0)), int(params.get('limit', PAGE)),
                     ) if bases else dict(outdated=True))
                     return
+                if path == '/api/events/output':
+                    event_id = int(parse_qs(url.query).get('id', ['0'])[0])
+                    self.reply(dict(outputPath=self.server.workspace.events.build_output(event_id)))
+                    return
                 if path == '/api/events':
                     after = int(parse_qs(url.query).get('after', ['0'])[0])
                     self.reply(self.server.workspace.events.read(after))

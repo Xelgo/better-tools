@@ -120,6 +120,16 @@
   margin: 8px 0 0;
   white-space: pre-wrap;
 }
+#eventMessage button {
+  display: inline;
+  padding: 0;
+  color: var(--accent);
+  text-decoration: underline;
+  text-align: left;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
 #eventStack {
   border-top: 1px solid var(--line);
   padding-top: 8px;

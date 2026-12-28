@@ -434,6 +434,16 @@ export async function showOneCWindow(root?: OneCWorkspace["root"], refreshMenu?:
       });
       return result.canceled ? "" : result.filePaths[0] ?? "";
     });
+    win.webContents.ipc.handle("one-c:reveal-build", async (event, id: unknown) => {
+      if (win !== current || event.senderFrame !== win.webContents.mainFrame || event.senderFrame.url !== url ||
+          typeof id !== "number" || !Number.isSafeInteger(id) || id <= 0) return false;
+      const response = await fetch(url + "api/events/output?id=" + id, { redirect: "error" });
+      if (!response.ok) return false;
+      const { outputPath } = await response.json() as { outputPath: string | null };
+      if (!outputPath || win !== current || win.isDestroyed()) return false;
+      shell.showItemInFolder(outputPath);
+      return true;
+    });
     win.webContents.ipc.handle("one-c:save-settings", async (event, name: unknown, text: unknown) => {
       if (win !== current || event.senderFrame !== win.webContents.mainFrame || event.senderFrame.url !== url ||
           typeof name !== "string" || typeof text !== "string" || text.length > 65_536)

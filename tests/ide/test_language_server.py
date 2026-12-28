@@ -178,8 +178,9 @@ class ServerLanguage(unittest.TestCase):
             def build(path, base, returned, *, on_publish, version=""):
                 seen.append((path.name, tr("Имя"), version))
                 returned(0)
-                on_publish(path)
-                return "ok"
+                output = Path(folder) / "bin" / path.with_suffix(".erf" if version else ".epf")
+                on_publish(output)
+                return output
 
             def report(state, message, *_):
                 if state == "done":
@@ -203,7 +204,10 @@ class ServerLanguage(unittest.TestCase):
                 self.assertEqual([s["title"] for s in steps], ["Connecting to infobase", "Сборка Да", "Build Нет"])
                 rows = log.read(0)["entries"]
                 self.assertEqual([r["message"] for r in rows[-3:]], [
-                    "Platform command completed", "Сборка завершена · Да", "Build completed · Нет"])
+                    "Platform command completed", "Внешняя обработка Да.epf успешно обновлена.",
+                    "External report Нет.erf updated successfully."])
+                self.assertEqual([r["outputPath"] for r in rows[-2:]],
+                                 [str(Path(folder) / "bin" / file) for file in ("Да.epf", "Нет.erf")])
             finally:
                 resume.set()
                 log.close()

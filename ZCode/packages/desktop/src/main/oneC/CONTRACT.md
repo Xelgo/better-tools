@@ -1,5 +1,10 @@
 # 1C workspace
 
+The reader records outputPath only for published external builds. The workspace main
+frame may request one-c:reveal-build with a journal event ID. Electron asks that
+window's reader for the verified output and reveals it without opening the file.
+Renderer-supplied paths and ordinary log text are never used for navigation.
+
 The optional Rust reader extension performs read-only, bounded scans, SHA-256 and comparison.
 The Python reader owns path policy, workspace storage, cancellation and merge permissions.
 The navigator worker owns the incremental search index, including its optional Wasm instance.
