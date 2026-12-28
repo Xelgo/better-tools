@@ -410,6 +410,50 @@ class OutsideChanges(Browser):
             page.wait_for_function("editor.getModel().getLineContent(1) === '// Агент'", timeout=8000)
             self.assertEqual(page.evaluate(lines), [7])
 
+    def test_stop_disk_queue(self):
+        with self.session() as page:
+            page.evaluate("""() => {
+                window.waiting = [];
+                bslContext.ensureStarted = async () => "ready";
+                bslContext.rpc = async ({action}) => {
+                    if (action === "checkFile") return new Promise(resolve => waiting.push(resolve));
+                    if (action === "dependents")
+                        return {paths: Array.from({length: 20}, (_, i) => "CommonModules/M" + i + "/Ext/Module.bsl")};
+                    return {items: [], paths: []};
+                };
+                $("problems").hidden || $("toggleProblems").click();
+                $("toggleProblems").click();
+            }""")
+            open_module(page, MANAGER)
+            page.evaluate("path => bslDiagnostics.filesChanged([path])", COMMON)
+            page.wait_for_function("waiting.length === 3")
+            expect(page.locator("#checkProject")).to_have_text("Остановить")
+            page.wait_for_function("document.querySelector('[data-chain=bsl-callers] .chainStop:not(:disabled)')")
+            page.evaluate("""() => {
+                $("checkProject").click();
+                waiting.forEach(resolve => resolve({items: []}));
+            }""")
+            self.assertEqual(page.evaluate("bslDiagnostics.scanProcess(true).state"), "cancelled")
+            self.assertEqual(page.evaluate("waiting.length"), 3)
+
+    def test_draft_baseline_and_reset(self):
+        with self.session() as page:
+            page.evaluate("""() => {
+                window.requests = [];
+                bslContext.ensureStarted = async () => "ready";
+                bslContext.rpc = async body => {
+                    requests.push(body);
+                    return {items: [], paths: []};
+                };
+            }""")
+            open_module(page, COMMON)
+            page.wait_for_function("requests.some(r => r.action === 'diagnostic')")
+            page.evaluate("active.model.setValue('// draft')")
+            page.wait_for_function("requests.some(r => r.text === '// draft')")
+            self.assertEqual(page.evaluate("requests.find(r => r.text === '// draft').initial"), MODULE)
+            page.evaluate("bslDiagnostics.filesChanged([], root => root.workspaceId === 'main')")
+            self.assertTrue(page.evaluate("requests.some(r => r.action === 'projectFiles' && r.rebuild)"))
+
     def test_problems_of_a_closed_module(self):
         with self.watched() as page:
             open_module(page, MANAGER)

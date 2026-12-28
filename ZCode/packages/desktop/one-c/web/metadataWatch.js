@@ -586,7 +586,7 @@ window.watchMetadata = () => {
         window.bslDiagnostics?.recheckProject(id);
       }
     }
-    void window.bslDiagnostics?.filesChanged(changed);
+    void window.bslDiagnostics?.filesChanged(changed, reset);
     window.objectCheck?.changed(changed, reset);
     void serverCalls.refresh(changes, changed, manual);
     // A window opened meanwhile has kept some cards as they were. Read the same changes after it is closed.

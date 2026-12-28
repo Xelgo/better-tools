@@ -93,6 +93,7 @@
   "8.5 тёмная": "8.5 dark",
   "<1 с": "<1 s",
   "BSL Analyzer проверяет типы. Совпадения можно отмечать вручную.": "BSL Analyzer is checking types. You can select matches manually.",
+  "BSL · Проверка вызовов": "BSL · Checking callers",
   "BSL · Проверка проекта": "BSL · Project check",
   "Backspace снимает назначение, Esc отменяет ввод.": "Backspace clears the shortcut. Esc cancels recording.",
   "COM-соединение": "COM connection",

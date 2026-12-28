@@ -16,7 +16,7 @@ window.bslDiagnostics = (() => {
     updateCounts();
     render();
   });
-  let scan, redraw, context, selection;
+  let scan, background, redraw, context, selection, generation = 0;
   let additions = [];
   const errors = {
     starting: tr("Запуск сервера BSL…"),
@@ -147,14 +147,17 @@ window.bslDiagnostics = (() => {
   }
   function tools() {
     const details = $("bslDetails");
+    if (!context) return;
     details.hidden = scan?.running || !["missing", "failed"].includes(context.state);
     if (!details.hidden) {
       details.textContent = bslContext.actionLabel(context.path);
       details.onclick = () => bslContext.details(context.path);
     }
-    if (scan?.running) {
+    if (scan?.running || background?.running) {
       run.textContent = tr("Остановить");
-      run.disabled = !!scan.stop;
+      run.disabled = !!scan?.stop;
+      if (!scan?.running) progress.textContent = tr("Проверено {done} из {total}",
+        { done: String(background.done), total: String(background.total) });
       return;
     }
     run.textContent = view.scope() === "all" ? tr("Проверить все проекты") : tr("Проверить проект");
@@ -211,10 +214,18 @@ window.bslDiagnostics = (() => {
         openQueue.add(path);
       } else {
         diskRequests.delete(path);
-        diskQueue.add(path);
+        if (!diskQueue.has(path)) {
+          if (!background?.running) {
+            background = { running: true, started: Date.now() / 1000, done: 0, total: 0, active: 0 };
+            projects.processStarted();
+          }
+          diskQueue.add(path);
+          background.total++;
+        }
       }
     }
     if (paths.length) {
+      if (background?.running) tools();
       clearTimeout(drainTimer);
       drainTimer = setTimeout(drain, 180);
     }
@@ -232,9 +243,24 @@ window.bslDiagnostics = (() => {
       if (!entry && queue === openQueue && !checked.has(path)) continue;
       if (!entry && !checked.has(path)) checked.set(path, { failed: 0 });
       workers++;
+      const job = queue === diskQueue ? background : null;
+      if (job) job.active++;
       const work = entry ? check(entry, true) : checkDisk(checked.get(path), path);
       // 并发启动检查，不阻塞当前队列；无论结果如何都要归还名额。
-      void work.finally(() => { workers--; drain(); });
+      void work.finally(() => {
+        if (job) job.active--;
+        workers--;
+        drain();
+      });
+    }
+    if (background?.running) {
+      background.done = background.total - background.active - diskQueue.size;
+      if (!diskQueue.size && !background.active) {
+        background.running = false;
+        background.ended = Date.now() / 1000;
+        projects.processStarted();
+      }
+      tools();
     }
   }
 
@@ -259,8 +285,9 @@ window.bslDiagnostics = (() => {
           entry.saved = true;
           continue;
         }
+        const before = generation;
         const reply = await bslContext.rpc({ action: "dependents", path });
-        if (tracking.has(id)) schedule(reply.paths);
+        if (before === generation && tracking.has(id)) schedule(reply.paths);
       }
     } finally {
       finding = false;
@@ -294,7 +321,8 @@ window.bslDiagnostics = (() => {
     const state = await bslContext.ensureStarted(path);
     if (!current()) return;
     const text = model.getValue();
-    const initial = entry.initial === text ? undefined : entry.initial;
+    const initial = entry.tab.savedText;
+    const before = generation;
     force ||= !!entry.force;
     entry.force = false;
     const reply =
@@ -304,8 +332,7 @@ window.bslDiagnostics = (() => {
     // A later edit can supersede the report without undoing its change to the index.
     if (live.get(path) === entry && reply.paths && projects.forPath(path)) {
       tracking.add(projects.forPath(path).workspaceId);
-      delete entry.initial;
-      schedule(reply.paths);
+      if (before === generation) schedule(reply.paths);
     }
     // 同名模块可能已经关闭并重新打开，须同时校验模型身份与编辑版本。
     if (!current()) return;
@@ -320,8 +347,9 @@ window.bslDiagnostics = (() => {
       status(tr("Не удалось проверить модуль BSL"), true);
   }
 
-  function attach({ path, model }) {
-    const entry = { path, model, initial: model.getValue() };
+  function attach(tab) {
+    const { path, model } = tab;
+    const entry = { path, model, tab };
     diskRequests.delete(path);
     diskQueue.delete(path);
     live.set(path, entry);
@@ -347,8 +375,9 @@ window.bslDiagnostics = (() => {
       dispose.dispose();
       replace(path);
       live.delete(path);
+      const before = generation;
       const reply = await bslContext.rpc({ action: "close", path, track: true });
-      schedule(reply.paths);
+      if (before === generation) schedule(reply.paths);
       if (entry.saved) changedSource(path);
       if (checked.has(path) && !live.has(path)) await checkDisk(checked.get(path), path);
     };
@@ -371,7 +400,17 @@ window.bslDiagnostics = (() => {
   }
 
   run.onclick = async () => {
-    if (scan?.running) {
+    if (background?.running || scan?.running) {
+      generation++;
+      changedSources.clear();
+      diskQueue.clear();
+      diskRequests.clear();
+      if (background?.running) {
+        Object.assign(background, { running: false, stop: true, ended: Date.now() / 1000 });
+        projects.processStarted();
+        tools();
+      }
+      if (!scan?.running) return;
       scan.stop = true;
       tools();
       progress.textContent = tr("Остановка…");
@@ -433,13 +472,15 @@ window.bslDiagnostics = (() => {
     projects.processStarted();
   };
 
-  function scanProcess() {
-    if (!scan) return;
-    const {started, ended, done, total, failed, stop, running, summary} = scan;
+  function scanProcess(disk = false) {
+    const job = disk ? background : scan;
+    if (!job) return;
+    const {started, ended, done, total, failed, stop, running, summary} = job;
     const state = running ? "running" : stop ? "cancelled" : failed ? "error" : "done";
     const message = summary || (stop ? tr("Остановка…") : total ? tr("Проверено {done} из {total}", { done: (done) + "", total: (total) + "" }) : tr("Поиск модулей"));
-    return {chainId:"bsl-scan", bsl:true, state, message, process:{
-      title:tr("BSL · Проверка проекта"), started, ended, done, total, modules:true,
+    return {chainId:disk ? "bsl-callers" : "bsl-scan", bsl:true, state, message,
+      cancel: running && !stop ? () => { if (job.running) run.click(); } : null, process:{
+      title:disk ? tr("BSL · Проверка вызовов") : tr("BSL · Проверка проекта"), started, ended, done, total, modules:true,
       steps:[{title:message, started, ended, state}],
     }};
   }
@@ -457,7 +498,20 @@ window.bslDiagnostics = (() => {
     if (keepLive) refresh();
   }
   /** The rows of closed modules from the last check of the project follow their files. */
-  async function filesChanged(paths) {
+  async function filesChanged(paths, reset) {
+    if (reset) for (const root of projects.nodes) {
+      if (!root.cfg || !tracking.has(root.workspaceId) || !reset(root)) continue;
+      const before = generation;
+      const reply = await bslContext.rpc({ action: "projectFiles", path: root.cfg.path, rebuild: true });
+      if (!reply.paths || before !== generation || !tracking.has(root.workspaceId)) continue;
+      const files = new Set(reply.paths);
+      for (const path of checked.keys()) {
+        if (projects.forPath(path) !== root || files.has(path)) continue;
+        checked.delete(path);
+        if (!live.has(path)) replace(path);
+      }
+      schedule(reply.paths.filter(path => live.has(path) || checked.has(path)));
+    }
     for (const path of paths) {
       const project = projects.forPath(path);
       if (!project || !tracking.has(project.workspaceId)) continue;
