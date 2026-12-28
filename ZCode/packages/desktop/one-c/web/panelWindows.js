@@ -161,7 +161,7 @@ window.createPanelWindows = (main, tabs, render, restoreTab) => {
     render();
     Promise.all(styles).then(() => {
       if (floating.get(id)?.child === child) restoreScroll();
-    });
+    }).catch(error => console.warn("Could not restore detached panel scroll position", id, error));
     editor?.layout();
   }
 
