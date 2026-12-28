@@ -178,6 +178,8 @@ class Autosave(Browser):
             }""")
             self.tick(page)
             self.saved(page)
+            entries = page.request.get(page.evaluate("location.origin") + "/api/events").json()["entries"]
+            self.assertFalse(any(e["source"] == "Сохранение" for e in entries), entries)
             self.assertIn("// менеджер", self.source(MANAGER))
             self.assertIn("// форма", self.source(FORM_MODULE))
             self.assertEqual(self.source(COMMON), typed)
