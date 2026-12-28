@@ -701,7 +701,7 @@ function propertyRow(t, node, p, central, lists) {
     const reset = hasDefault && !field.disabled
       ? window.formResetButton(row, label, defaultText, !p.mixed && value === p.default && (!explicitDefault || wasReset()), () => {
           if (t.saving) return;
-          session = {};
+          session = { reset: true };
           if (bool) field.checked = p.default === "true";
           else field.value = p.default;
           field.dispatchEvent(new Event("input"));
@@ -725,7 +725,7 @@ function propertyRow(t, node, p, central, lists) {
         return;
       }
       const last = t.history.at(-1);
-      const clear = explicitDefault && after === p.default;
+      const clear = explicitDefault && session.reset === true;
       if (!bool && !["choice", "picture"].includes(p.kind) && last?.session === session && !t.redo.length) {
         last.after = after;
         last.reset = clear;
@@ -734,7 +734,7 @@ function propertyRow(t, node, p, central, lists) {
       t.redo = [];
       applyValue(t, p, after, clear);
       formPropertyGroups.refreshDependent(t, p, field, before);
-      if (reset) reset.hidden = after === p.default;
+      if (reset) reset.hidden = after === p.default && (!explicitDefault || clear);
       mark(t);
       row.classList.toggle("modified", p.id in t.changes);
       if (t.mode === "object") {
