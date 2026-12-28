@@ -10,6 +10,11 @@ import { chooseWorkspaceFolder, isOneCWindow, prepareLanguage, tr, oneCDebugMenu
 
 app.setName(workspaceBrand.name);
 app.setAppUserModelId(workspaceBrand.appId);
+// Chromium loads its own strings before ready. Workspace preferences still control the IDE itself.
+const requested = app.commandLine.getSwitchValue("lang") || app.getPreferredSystemLanguages()[0] || "";
+const locale = /^ru(-|$)/i.test(requested) ? "ru" : /^en-GB$/i.test(requested) ? "en-GB" : "en-US";
+app.commandLine.removeSwitch("lang");
+app.commandLine.appendSwitch("lang", locale);
 const profile = process.env.ZCODE_DATA_BASE_DIR ||= join(app.getPath("appData"), "BetterTools");
 // Electron начинает писать кеш до ready. Для прямого запуска область станет известна после выбора папки или поиска файла.
 app.setPath("userData", process.env.ZCODE_DESKTOP_USER_DATA_DIR || join(profile, "one-c/direct"));

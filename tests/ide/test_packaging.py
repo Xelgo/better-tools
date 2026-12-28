@@ -134,6 +134,31 @@ class Archive(Folder):
         for name in ("locale/en.json", "web/locale/en.json"):
             self.assertEqual((app / "one-c" / name).read_bytes(), (IDE / name).read_bytes())
 
+    def test_ide_offline_files(self):
+        reader = self.root / "reader"
+        app = self.root / "app"
+        (reader / "locale").mkdir(parents=True)
+        vs = "web/vendor/monaco-editor/min/vs/"
+        keep = {"sourceGuard.mjs", "app.py", "form_types.json", "web/vendor/monaco-editor/LICENSE",
+                "web/language/typescript/sample.js", "web/locale/en.json"}
+        keep.update(vs + name for name in ("loader.js", "editor/editor.main.js", "base/worker/workerMain.js",
+                                          "language/html/htmlWorker.js", "language/css/cssWorker.js",
+                                          "nls.messages.ru.js"))
+        keep.update(vs + f"basic-languages/{lang}/{lang}.js"
+                    for lang in ("html", "xml", "javascript", "typescript", "css", "less", "scss"))
+        drop = {"vendor.py", "python.mjs", "mcpReader.mjs", "mcp.mjs", vs + "nls.messages.de.js",
+                vs + "language/typescript/tsWorker.js", vs + "language/json/jsonMode.js",
+                vs + "basic-languages/rust/rust.js"}
+        for name in keep | drop:
+            file = reader / name
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text("source")
+        with patch.object(build, "READER", reader), patch.object(build, "bundle") as bundle:
+            build.build_app(app, "ide", "1.2.3")
+        packaged = app / "one-c"
+        self.assertEqual({p.relative_to(packaged).as_posix() for p in packaged.rglob("*") if p.is_file()}, keep)
+        self.assertIn((reader / "mcp.mjs", packaged / "mcp.mjs"), [c.args[:2] for c in bundle.call_args_list])
+
 
 class Runtime(Folder):
     def test_version_matches_the_desktop(self):
@@ -159,6 +184,7 @@ class Runtime(Folder):
                     package.writestr(entry, name)
                 package.writestr("resources/default_app.asar", b"")
                 package.writestr("locales/ru.pak", b"")
+                package.writestr("locales/de.pak", b"")
 
         root = self.root / "package"
         root.mkdir()
@@ -169,6 +195,17 @@ class Runtime(Folder):
         self.assertEqual(files, {"better-tools-ide", "chrome-sandbox", "locales/ru.pak"})
         if os.name != "nt":
             self.assertTrue(os.access(root / "better-tools-ide", os.X_OK))
+
+    def test_chromium_locales(self):
+        for locale in ("ru", "en-US", "en-GB", "de", "fr", "zh-CN"):
+            self.assertEqual(electron.skip_resource(f"locales/{locale}.pak"), locale not in ("ru", "en-US", "en-GB"))
+        resources = "Electron.app/Contents/Frameworks/Electron Framework.framework/Versions/A/Resources/"
+        for locale in ("en", "en_GB", "ru", "uk", "es_419", "pt_BR"):
+            for variant in ("", "_NEUTER", "_FEMININE", "_MASCULINE"):
+                path = f"{resources}{locale}{variant}.lproj/locale.pak"
+                self.assertEqual(electron.skip_resource(path), locale not in ("ru", "en", "en_GB"), path)
+        for name in ("resources.pak", "chrome_200_percent.pak", "LICENSE", "de.lproj/InfoPlist.strings"):
+            self.assertFalse(electron.skip_resource(name), name)
 
 
 class Bundle(Folder):

@@ -44,7 +44,7 @@ def ordinary(part):
             and not re.fullmatch(r"(?i)(con|prn|aux|nul|(com|lpt)[1-9¹²³]) *(\..*)?", part))
 
 
-def extract(archive, dest, skip=()):
+def extract(archive, dest, *, skip=None):
     files = []
     links = {}
     total = 0
@@ -59,7 +59,7 @@ def extract(archive, dest, skip=()):
                     or link and os.name == "nt" or dest.joinpath(*parts) in links
                     or total > 2 * 1024**3 or len(files) > 20000):
                 raise ValueError("Недопустимое содержимое пакета.")
-            if entry.is_dir() or name in skip:
+            if entry.is_dir() or (skip is not None and skip(name)):
                 continue
             target = dest.joinpath(*parts)
             target.parent.mkdir(parents=True, exist_ok=True)

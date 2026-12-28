@@ -2,7 +2,8 @@ const $ = (id) => document.getElementById(id) ?? window.panelDock?.findDetached?
 let editor;
 const monacoReady = new Promise((ok, fail) => {
   require.config({
-    paths: { vs: "vendor/monaco-editor/min/vs" },
+    // HTML Worker 无法从相对地址加载语言模块，主线程和 Worker 必须使用同一个绝对地址。
+    paths: { vs: new URL("vendor/monaco-editor/min/vs", document.baseURI).href },
     "vs/nls": document.documentElement.lang === "en" ? {} : { availableLanguages: { "*": "ru" } },
   });
   require(["vs/editor/editor.main"], ok, fail);
