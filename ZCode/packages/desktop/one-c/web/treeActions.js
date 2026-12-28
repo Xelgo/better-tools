@@ -5,14 +5,15 @@ function treeSelection(n = selected) {
   return n;
 }
 
+function tabTreeNode(t) {
+  const nested = t.mode === "object" && t.ref && walkTree(t.n.children || [], c => c.ref === t.ref);
+  return nested || t.n;
+}
+
 function locateActive() {
   // 分支尚未返回时，active 仍然是上一个对象。不能用它覆盖刚选中的行。
   if (openingBranch?.serial === treeRequest) return void showInTree(openingBranch.n);
-  if (!active) return;
-  const n = active.n;
-  const nested =
-    active.mode === "object" && walkTree(n.children || [], (c) => c.ref === active.ref);
-  void showInTree(nested || n);
+  if (active) void showInTree(tabTreeNode(active));
 }
 $("locate").onclick = locateActive;
 

@@ -1,7 +1,8 @@
 #branchLoading:not([hidden]) + #total {
   display: none;
 }
-#changedOnly[aria-pressed="true"] {
+#changedOnly[aria-pressed="true"],
+#linkWithEditor[aria-pressed="true"] {
   background: var(--active);
   color: var(--accent);
 }

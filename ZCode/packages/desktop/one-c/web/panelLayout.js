@@ -160,14 +160,14 @@ window.readDockLayouts = (saved, edges, dock) => {
     }
     return layout;
   }
-  const {perspectives = {}, named = [], changedOnly, ...development} = saved || structuredClone(defaults);
+  const {perspectives = {}, named = [], changedOnly, linkWithEditor, ...development} = saved || structuredClone(defaults);
   const layouts = {
     development: normalize(development),
     debug: restoreDebug(perspectives.debug),
     git: perspectives.git ? normalize(perspectives.git) : structuredClone(presets.git),
   };
   for (const item of named) normalize(item.layout);
-  return {panels, layouts, presets, named, changedOnly};
+  return {panels, layouts, presets, named, changedOnly, linkWithEditor};
 };
 
 window.initLayoutMenu = ({named, perspective, snapshot, apply, reset, save}) => {

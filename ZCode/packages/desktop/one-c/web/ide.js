@@ -230,7 +230,7 @@ async function expand(n) {
   await bslContext.expandMetadata(n);
   n.open = true;
 }
-async function resolveFileNode(path) {
+async function resolveFileNode(path, unfold = true) {
   const project=projects.forPath(path);
   if (!project) return;
   let node = path === project.cfg?.path ? project.cfg : walkTree(project.children, (c) => c.path === path);
@@ -238,7 +238,8 @@ async function resolveFileNode(path) {
     const parent = walkTree(project.children, (c) =>
       !c.children && c.path?.endsWith(".xml") && path.startsWith(c.path.slice(0, -4) + "/"));
     if (!parent) break;
-    await expand(parent);
+    if (unfold) await expand(parent);
+    else await bslContext.expandMetadata(parent);
     node = walkTree(parent.children, (c) => c.path === path);
   }
   return node;
@@ -315,7 +316,6 @@ async function showInTree(n, open = false) {
   const target = treeSelection(n);
   const clear = gitTree.filtering() && !gitTree.marked(target);
   if (clear) $("changedOnly").click();
-  else for (const parent of navigatorPath(target)) gitTree.folded.delete(parent);
   locate(n);
   if (open) await choose(n);
   if (clear && (!open || !$("status").classList.contains("error"))) status(tr('Снят отбор "Только изменённые"'));
@@ -328,9 +328,9 @@ function locate(n) {
   selected = n;
   $("navigator").hidden = false;
   panelDock.refresh?.("navigator");
-  navigatorPath(treeSelection())
-    .slice(0, -1)
-    .forEach((p) => (p.open = true));
+  const path = navigatorPath(treeSelection());
+  for (const node of path) gitTree.folded.delete(node);
+  for (const parent of path.slice(0, -1)) parent.open = true;
   treeSearch.update();
 }
 const walkTree = (list, fn) => {
@@ -385,7 +385,7 @@ function closeOwners(owners, next, reopening = false){
   if (!active || removing.has(ownerTab(active))) {
     active=null;
     editor?.setModel(null);
-    if (next) activate(next.lastView || next).catch(e => notice(e.message));
+    if (next) activate(next.lastView || next, true).catch(e => notice(e.message));
     else {
       $("objectModes").hidden = $("formModes").hidden = $("bslStatus").hidden = true;
       $("objectPage").replaceChildren();
@@ -601,7 +601,7 @@ function refreshDocumentAccess(t) {
   else if (t.mode === "sheet") sheetEditor.render(t);
   else if (t.doc) paintDocument(t);
 }
-async function activate(t, jump = false, restoring = false) {
+async function activate(t, fromTabs = false, restoring = false) {
   if (!restoring) panelDock.restoreZoom?.();
   // Restoring the previous tab must not cancel a selection still waiting for expand().
   if (!restoring) ++treeRequest;
@@ -645,9 +645,9 @@ async function activate(t, jump = false, restoring = false) {
     form = mode === "form",
     structured = form || mode === "object",
     visual = structured || visualFiles.includes(mode);
-  selected = t.ref && n.children ? walkTree(n.children, (x) => x.ref === t.ref) || n : n;
+  if (!fromTabs) selected = tabTreeNode(t);
+  else if ($("linkWithEditor").ariaPressed === "true") locate(tabTreeNode(t));
   window.bslDiagnostics?.selectionChanged();
-  if (jump) locate(selected);
   drawTabs();
   $("tools").style.visibility = "visible";
   $("crumbs").innerHTML = navigatorPath(n)

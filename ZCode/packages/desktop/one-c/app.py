@@ -262,7 +262,7 @@ def layout_panels(nodes, version, depth=0):
 def validate_layout(data, nested=False):
     edges = {'top', 'bottom', 'left', 'right'}
     splits = {'form', 'preview', 'fields', 'common', 'role'}
-    optional = {'visible', 'inspector'} if nested else {'visible', 'inspector', 'perspectives', 'changedOnly'}
+    optional = {'visible', 'inspector'} if nested else {'visible', 'inspector', 'perspectives', 'changedOnly', 'linkWithEditor'}
     if isinstance(data, dict) and data.get('version') == 3:
         optional.add('autoHide')
         if not nested:
@@ -296,6 +296,8 @@ def validate_layout(data, nested=False):
             or len(set(auto)) != len(auto)):
         raise ValueError(tr('Неверная видимость панелей'))
     if not nested:
+        if type(data.get('linkWithEditor', False)) is not bool:
+            raise ValueError(tr('Неверное расположение панелей'))
         if type(data.get('changedOnly', False)) is not bool:
             raise ValueError(tr('Неверный отбор изменений Git'))
         perspectives = data.get('perspectives', {})

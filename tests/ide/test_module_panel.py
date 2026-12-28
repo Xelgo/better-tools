@@ -413,6 +413,56 @@ class CommonModuleTree(Tree):
                     page.keyboard.press(key)
                     self.leaf(page, "ОбщегоНазначения")
 
+    def test_unlinked_tabs_keep_tree_position_and_search(self):
+        with self.session() as page:
+            open_module(page, COMMON)
+            open_module(page, "CommonModules/ЗаполнениеДокументов/Ext/Module.bsl")
+            button = page.get_by_role("button", name="Связывать дерево с активной вкладкой")
+            expect(button).to_have_attribute("aria-pressed", "false")
+            tree = page.locator("#tree")
+            top = tree.evaluate("el => { el.scrollTop = el.scrollHeight; return el.scrollTop; }")
+            self.assertGreater(top, 0)
+            page.locator("#tabs .tab").first.click()
+            page.wait_for_function("path => active.path === path", arg=COMMON)
+            self.assertEqual(tree.evaluate("el => el.scrollTop"), top)
+            page.fill("#filter", "ЗаполнениеДок")
+            page.wait_for_function("() => treeSearch.query !== ''")
+            self.leaf(page, "ЗаполнениеДокументов")
+            page.keyboard.press("Control+Tab")
+            self.opened(page, "ЗаполнениеДокументов")
+            page.keyboard.press("Control+Tab")
+            page.wait_for_function("path => active.path === path", arg=COMMON)
+            expect(page.locator("#filter")).to_have_value("ЗаполнениеДок")
+            page.keyboard.press("Control+t")
+            self.opened(page, "ОбщегоНазначения")
+            expect(button).to_have_attribute("aria-pressed", "false")
+            page.keyboard.press("Control+w")
+            expect(page.locator("#tabs .tab")).to_have_count(1)
+            page.evaluate("paint()")
+            self.leaf(page, "ОбщегоНазначения")
+
+    def test_link_with_editor_follows_tabs_and_is_restored(self):
+        with self.session() as page:
+            open_module(page, COMMON)
+            open_module(page, "CommonModules/ЗаполнениеДокументов/Ext/Module.bsl")
+            page.click("#collapse")
+            with page.expect_response(lambda r: r.url.endswith("/api/layout") and
+                                      r.request.post_data_json.get("linkWithEditor")):
+                page.click("#linkWithEditor")
+            self.leaf(page, "ЗаполнениеДокументов")
+            page.keyboard.press("Control+Tab")
+            self.opened(page, "ОбщегоНазначения")
+            page.evaluate("flushTabs()")
+        with self.session() as page:
+            self.opened(page, "ОбщегоНазначения")
+            button = page.locator("#linkWithEditor")
+            expect(button).to_have_attribute("aria-pressed", "true")
+            button.click()
+            page.locator("#tabs .tab").last.click()
+            page.wait_for_function("active?.ready && active.path.includes('ЗаполнениеДокументов')")
+            page.evaluate("paint()")
+            self.leaf(page, "ОбщегоНазначения")
+
     def test_pinned_module_is_restored(self):
         with self.session() as page:
             open_module(page, COMMON)

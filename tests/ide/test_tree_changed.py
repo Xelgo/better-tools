@@ -162,9 +162,11 @@ class ChangedTree(Tree):
             expect(page.locator("#tree .gitBranch")).to_be_visible(timeout=15000)
             button = self.toggle(page)
             page.click("#collapse")
-            page.click("#locate")
-            expect(button).to_have_attribute("aria-pressed", "true")
-            expect(page.locator("#tree .selected .label")).to_have_text("ОбщегоНазначения")
+            for command in ("#locate", "#linkWithEditor"):
+                page.click(command)
+                expect(button).to_have_attribute("aria-pressed", "true")
+                expect(page.locator("#tree .selected .label")).to_have_text("ОбщегоНазначения")
+                page.click("#collapse")
 
     def test_locate_attribute_of_changed_object(self):
         start(self.root)
