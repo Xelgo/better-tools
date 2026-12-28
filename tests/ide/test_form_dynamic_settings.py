@@ -663,8 +663,10 @@ class ListEditor(McpArea):
             window.scene = $("preview").firstElementChild.root.querySelector(".fp-body");
         }""")
         child = prefix + ".Ref.Number"
+
         def path(key):
             return page.locator(f'#formData [data-form-path="{key}"] [data-field]')
+
         expect(path(child)).to_have_count(0)
         page.locator(f'#formData [data-expand="{prefix}.Ref"]').click()
         expect(path(child)).to_be_visible()
@@ -676,8 +678,10 @@ class ListEditor(McpArea):
         grid.click()
         expect(page.locator("#outline .picked")).to_have_text(table)
         expect(page.locator("#formData .picked")).to_have_count(0)
-        self.assertTrue(page.evaluate("""listTree.isConnected && scene.isConnected && dataHead.isConnected &&
-            scene.querySelector(".controlSelected")?.dataset.control === active.ref"""))
+        self.assertTrue(page.evaluate("listTree.isConnected"))
+        self.assertTrue(page.evaluate("dataHead.isConnected"))
+        self.assertTrue(page.evaluate("scene.isConnected"))
+        self.assertTrue(page.evaluate('scene.querySelector(".controlSelected")?.dataset.control === active.ref'))
 
     def test_save_dynamic_table_from_detached_palette(self):
         table = self.table_fixture(self.list_name)

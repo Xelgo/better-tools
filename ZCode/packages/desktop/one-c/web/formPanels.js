@@ -403,13 +403,15 @@ function formDataRows(t, groups, focus) {
     const open = !!q || t.openFields.has(path);
     if (n.lazy && t.openFields.has(path)) {
       const doc = t.doc;
+      // 多次重绘可等待同一个请求。只更新仍在显示的属性面板，保留元素树和预览。
+      const currentRows = () => active === t && t.doc === doc && host.firstChild === head && t.openFields.has(path);
       formList.expand(t, path).then(fields => {
-        if (fields && t.openFields.has(path)) paintOutline(t);
+        if (fields && currentRows()) formDataRows(t, groups, false);
       }).catch(error => {
-        if (active !== t || t.doc !== doc) return;
+        if (!currentRows()) return;
         t.openFields.delete(path);
         status(error.message, true);
-        paintOutline(t);
+        formDataRows(t, groups, false);
       });
     }
     const inner = open || t.changedFormOnly ? subs.map(c=>row(c,depth+1,path,root)).join("") : "";
