@@ -85,6 +85,16 @@ def parameter(row, *, setting=False):
             '<dcssch:useRestriction>true</dcssch:useRestriction></Parameter>')
 
 
+def with_usage(row, build):
+    """1C omits the flag for an enabled item. Keep an explicit flag when one was supplied."""
+    if not isinstance(row, dict) or "use" not in row:
+        return build(row)
+    require(isinstance(row["use"], bool))
+    body = build({k: v for k, v in row.items() if k != "use"})
+    flag = "true" if row["use"] else "false"
+    return body.replace(">", f"><dcsset:use>{flag}</dcsset:use>", 1)
+
+
 def comparison(row):
     require(isinstance(row, dict) and row.keys() == {"field", "comparison", "type", "value"})
     op, kind = row["comparison"], row["type"]
@@ -101,10 +111,14 @@ def comparison(row):
 
 
 def condition(row):
+    return with_usage(row, condition_body)
+
+
+def condition_body(row):
     if isinstance(row, dict) and "group" in row:
         require(row.keys() == {"group", "items"} and row["group"] in ("AndGroup", "OrGroup", "NotGroup")
                 and isinstance(row["items"], list) and 0 < len(row["items"]) <= 1000)
-        children = "".join(comparison(child) for child in row["items"])
+        children = "".join(with_usage(child, comparison) for child in row["items"])
         return ('<dcsset:item xsi:type="dcsset:FilterItemGroup">'
                 f'<dcsset:groupType>{row["group"]}</dcsset:groupType>{children}</dcsset:item>')
     return comparison(row)
@@ -126,6 +140,12 @@ def appearance(row):
 
 
 def render(key, row):
+    if key in ("order", "appearance"):
+        return with_usage(row, lambda value: render_body(key, value))
+    return render_body(key, row)
+
+
+def render_body(key, row):
     if key == "always":
         return f"<Field>{field(row)}</Field>"
     require(isinstance(row, dict))
@@ -162,6 +182,13 @@ def render(key, row):
 
 
 def read(key, item):
+    row = read_body(key, item)
+    if key in ("filter", "comparison", "order", "appearance") and item.find("use") is not None:
+        row["use"] = item.findtext("use") == "true"
+    return row
+
+
+def read_body(key, item):
     def value(path):
         return item.findtext(path, "")
 

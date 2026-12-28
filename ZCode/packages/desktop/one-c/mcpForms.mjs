@@ -488,12 +488,13 @@ export function registerFormTools(register, { fqn, properties, fieldNames, resol
 function registerDynamicList(tool, fqn, formFile) {
   const field = z.string().min(1);
   const literal = z.enum(["xs:string", "xs:decimal", "xs:dateTime", "xs:boolean"]);
+  const use = z.boolean().optional().describe("false отключает строку без удаления");
   const comparison = z.strictObject({
-    field, comparison: field.describe("Например Equal, NotEqual, Greater, Contains. Для Filled и NotFilled type и value пустые."),
+    use, field, comparison: field.describe("Например Equal, NotEqual, Greater, Contains. Для Filled и NotFilled type и value пустые."),
     type: z.union([literal, z.literal("dcscor:Field"), z.literal("")]), value: z.string(),
   });
   const condition = z.union([comparison, z.strictObject({
-    group: z.enum(["AndGroup", "OrGroup", "NotGroup"]), items: z.array(comparison).min(1),
+    use, group: z.enum(["AndGroup", "OrGroup", "NotGroup"]), items: z.array(comparison).min(1),
   })]);
   const parameter = z.strictObject({ name: field, type: literal, value: z.string() });
   const sections = z.strictObject({
@@ -502,9 +503,9 @@ function registerDynamicList(tool, fqn, formFile) {
     parameters: z.array(parameter).describe("Определения параметров запроса"),
     dataParameters: z.array(parameter).describe("Значения параметров в настройках списка"),
     filter: z.array(condition),
-    order: z.array(z.strictObject({ field, direction: z.enum(["Asc", "Desc"]) })),
+    order: z.array(z.strictObject({ use, field, direction: z.enum(["Asc", "Desc"]) })),
     groups: z.array(z.strictObject({ field })),
-    appearance: z.array(z.strictObject({ field: z.string(), parameter: z.enum(["ЦветТекста", "ЦветФона"]),
+    appearance: z.array(z.strictObject({ use, field: z.string(), parameter: z.enum(["ЦветТекста", "ЦветФона"]),
       value: z.string().regex(/^#[\da-f]{6}$/i), filter: z.array(condition) })),
     functionalOptions: z.array(z.strictObject({ name: field })).describe("Функциональные опции реквизита формы"),
     always: z.array(field).describe("Полные пути из dataPaths этой таблицы, например Список.Ref.Code."),

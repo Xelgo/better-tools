@@ -203,7 +203,21 @@ window.formList = (() => {
       list.forEach((row, index) => {
         const line = document.createElement("div");
         line.className = nested ? "listEditRow nested" : "listEditRow";
-        for (const key of Object.keys(row)) if (!["filter", "items"].includes(key)) cell(line, row, key);
+        if (["filter", "order", "appearance"].includes(tab)) {
+          const toggle = document.createElement("input");
+          toggle.type = "checkbox";
+          toggle.className = "listUse";
+          toggle.checked = row.use !== false;
+          toggle.disabled = locked;
+          toggle.title = tr("Использовать");
+          toggle.setAttribute("aria-label", toggle.title);
+          toggle.onchange = () => {
+            if (toggle.checked) delete row.use;
+            else row.use = false;
+          };
+          line.append(toggle);
+        }
+        for (const key of Object.keys(row)) if (!["filter", "items", "use"].includes(key)) cell(line, row, key);
         const actions = document.createElement("div");
         actions.className = "listRowActions";
         if (!locked) {

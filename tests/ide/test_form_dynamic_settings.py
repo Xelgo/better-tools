@@ -129,15 +129,15 @@ class ListEditor(McpArea):
         self.attach("configuration", self.root)
         state = self.request(SNAPSHOT)
         condition = dict(field="Ключ", comparison="Greater", type="xs:decimal", value="0")
-        rule = dict(group="OrGroup", items=[condition, dict(condition, comparison="Filled", type="", value="")])
+        rule = dict(group="OrGroup", use=False, items=[dict(condition, use=False), dict(condition, comparison="Filled", type="", value="")])
         params = dict(name="Порог", type="xs:decimal", value="1")
         settings = dict(manual=True, query="ВЫБРАТЬ &Порог КАК Ключ", keyType="FieldValue", keys=["Ключ"],
                         autoFill=True, getInvisible=False)
         sections = dict(fields=[dict(path="Ключ", field="Ключ")],
                         calculated=[dict(name="Итог", expression="Ключ + 1")],
                         parameters=[params], dataParameters=[dict(params, value="2")],
-                        filter=[rule], order=[dict(field="Ключ", direction="Desc")],
-                        appearance=[dict(field="", parameter="ЦветТекста", value="#FFCC00", filter=[rule])],
+                        filter=[rule], order=[dict(field="Ключ", direction="Desc", use=False)],
+                        appearance=[dict(field="", parameter="ЦветТекста", value="#FFCC00", filter=[rule], use=False)],
                         groups=[dict(field="Ключ")], always=[self.list_name + ".Ключ"])
         state = self.request(TOOL, name=self.list_name, create=True, revision=state["revision"],
                              settings=settings, sections=sections)
@@ -267,10 +267,10 @@ class ListEditor(McpArea):
         page.locator("#listRows input").last.fill("a & b")
         page.click('[data-list-tab="appearance"]')
         page.click("#listAddRow")
-        page.locator("#listRows input").first.fill("Item")
+        page.locator("#listRows input:not(.listUse)").first.fill("Item")
         page.locator("#listRows input").last.fill("#FFCC00")
         page.locator("#listRows button").first.click()
-        page.locator("#listRows .nested input").first.fill("Item")
+        page.locator("#listRows .nested input:not(.listUse)").first.fill("Item")
         page.locator("#listRows .nested input").last.fill("x")
         page.click("#wsApply")
         expect(page.locator("#wsDialog")).to_be_hidden()
@@ -303,9 +303,14 @@ class ListEditor(McpArea):
         page.locator("#listAutoSave").uncheck(timeout=3500)
         page.click('[data-list-tab="order"]')
         page.click("#listAddRow")
-        page.fill("#listRows input", "Date")
+        page.fill("#listRows input:not(.listUse)", "Date")
+        page.uncheck("#listRows .listUse")
         page.click("#wsApply")
         expect(page.locator("#wsDialog")).not_to_be_visible()
+        row.dblclick()
+        page.click('[data-list-tab="order"]')
+        expect(page.locator("#listRows .listUse")).not_to_be_checked()
+        page.click("#wsCancel")
         page.locator(f'[data-expand="{self.list_name}.Ref"]').click()
         expect(page.locator(f'[data-form-path="{self.list_name}.Ref.Number"]')).to_be_visible()
         self.assertEqual(original, self.file.read_bytes())
