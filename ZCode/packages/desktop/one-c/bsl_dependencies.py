@@ -189,7 +189,7 @@ class Dependencies:
         if path not in self.saved:
             signature = interface(text)
             with self.lock:
-                self.saved.setdefault(path, signature)
+                self.saved.setdefault(path, self.baseline.get(path, signature))
 
     def dependents(self, path):
         descriptor = DESCRIPTOR.fullmatch(path)
@@ -214,9 +214,9 @@ class Dependencies:
                     previous = self.saved.get(path, self.baseline.get(path))
                 names = changed_names(self.dump, path, previous or {}, current)
                 if previous is None:
-                    # No snapshot yet. Only open or previously checked modules have reports to refresh.
                     if common := COMMON.fullmatch(path):
                         names.add((common[1].lower(), ""))
+                if previous is None and self.disk is None:
                     with self.lock:
                         hits = self._open(path, names, discarded=True)
                         self.saved[path] = current

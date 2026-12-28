@@ -61,6 +61,31 @@ EndFunction''')), {"а", "example"})
             file.write_text(NEW, "utf8")
             self.assertFalse(index.dependents(SOURCE))
 
+    def test_manager_without_snapshot(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            path = "Catalogs/Товары/Ext/ManagerModule.bsl"
+            (root / path).parent.mkdir(parents=True)
+            (root / "caller.bsl").write_text("Справочники.Товары.Найти(1);", "utf8")
+            index = Dependencies(Dump(root), lambda: ["caller.bsl"])
+            index._build()
+            (root / path).write_text(OLD, "utf8")
+            self.assertEqual(index.dependents(path), ["caller.bsl"])
+            self.assertFalse(index.dependents(path))
+
+    def test_check_before_dependents_after_reset(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            (root / SOURCE).parent.mkdir(parents=True)
+            (root / SOURCE).write_text(OLD, "utf8")
+            (root / "caller.bsl").write_text(USE, "utf8")
+            index = Dependencies(Dump(root), lambda: [SOURCE, "caller.bsl"])
+            index.remember(SOURCE, OLD)
+            index._build(reset=True)
+            (root / SOURCE).write_text(NEW, "utf8")
+            index.remember(SOURCE, NEW)
+            self.assertEqual(index.dependents(SOURCE), ["caller.bsl"])
+
     def test_search_failure_keeps_signature(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
