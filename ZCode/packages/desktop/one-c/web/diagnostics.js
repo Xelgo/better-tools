@@ -23,6 +23,7 @@ window.bslDiagnostics = (() => {
     missing: tr("Сервер BSL не найден или отключён"),
     unsupported: tr("Сервер не поддерживает запрос диагностики"),
     failed: tr("Сервер BSL недоступен"),
+    noProject: tr("Выберите объект в навигаторе"),
     blocked: tr("Проверка отключена правилами поддержки"),
     disabled: tr("Проверки выключены в настройках модулей BSL."),
   };
@@ -157,10 +158,11 @@ window.bslDiagnostics = (() => {
       errors[context.state] || (scan?.key === context.key && scan.summary) || tr("Открытые модули");
   }
   function refresh() {
-    if (panel.hidden || !configuration) return;
+    if (panel.hidden) return;
     selection = selectionKey();
     const roots = targets();
-    const empty = !roots.length && targets(true).length ? "disabled" : "blocked";
+    const empty = !configuration && view.scope() !== "all" ? "noProject" :
+      !roots.length && targets(true).length ? "disabled" : "blocked";
     const key = roots.length ? roots.map((p) => p.workspaceId).join("/") : empty;
     if (key !== context?.key) {
       const next = (context = { key, path: roots[0]?.cfg.path, state: roots.length ? "starting" : empty });
@@ -176,10 +178,10 @@ window.bslDiagnostics = (() => {
     render();
   }
   function selectionKey() {
-    return [configuration.path, selected?.path, selected?.owner, projects.nodes.length].join("|");
+    return [configuration?.path, selected?.path, selected?.owner, projects.nodes.length].join("|");
   }
   function selectionChanged() {
-    if (!panel.hidden && configuration && selection !== selectionKey()) refresh();
+    if (!panel.hidden && selection !== selectionKey()) refresh();
   }
   function showProblems(show) {
     panel.hidden = !show;

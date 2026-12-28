@@ -285,20 +285,6 @@ window.projects = (() => {
   function alertError(e) {
     status(e.message, true);
   }
-  function gitActions(n, e) {
-    const p = n.project;
-    if (!p.gitRoot) return p.externalFolder ? [] : [
-      [tr("Подключить к Git…"), "git-compare", () => connectGit(n), !!n.error || busy()],
-    ];
-    return [
-      [tr("Открыть в Гит"), "git-compare", () => gitTools.select(p.id)],
-      [tr("Групповая разработка"), "git-compare", async () => {
-        const serial = ++treeRequest;
-        const items = await gitTools.commands(p);
-        if (serial === treeRequest && selected === n && popup.hidden) menuAt(e, items);
-      }, !!n.error, "›"],
-    ];
-  }
   function menu(n, e) {
     ++treeRequest;
     const p = n.project;
@@ -454,7 +440,7 @@ window.projects = (() => {
     field, val, dialog, () => data?.windowsAuthSupported, { note, post, progress });
   const mainActions = window.mainProjectActions({ modal, post, note, select, val });
   const baseStatus = window.createBaseStatus({ modal, projects: () => data.projects });
-  const {menuAt, contextSettings, projectSettings, ...extensions} = window.workspaceActions({
+  const {menuAt, gitActions, contextSettings, projectSettings, ...extensions} = window.workspaceActions({
     nodes, byId, currentRevision: () => data.revision, isConfiguration, linkedExtension, forPath, post, busy,
     appFor, externalName, externalBuild, popup, alertError, modal, field, note, select, val, kinds,
     change, objects, group, currentProject: () => current,

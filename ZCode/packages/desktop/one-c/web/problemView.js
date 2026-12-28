@@ -58,7 +58,7 @@ window.createProblemView = function createProblemView(reports, navigate, changed
   const open = new Map();
   window.addEventListener("subsystemsChanged", ({detail: {path, list}}) => {
     const project = projects.forPath(path);
-    if (dialog.open && draftPaths && configuration.path === path) {
+    if (dialog.open && draftPaths && configuration?.path === path) {
       draftSubsystems = subsystemFilter.existing(list, draftSubsystems);
       draftPaths = subsystemFilter.paths(list, draftSubsystems, project);
       refreshForm();
@@ -89,7 +89,7 @@ window.createProblemView = function createProblemView(reports, navigate, changed
     $("problemChoices").disabled = $("problemAll").checked;
     const subs = form.elements.scope.value === "subsystems" && !$("problemAll").checked;
     const button = $("problemSubsystems");
-    button.disabled = !subs;
+    button.disabled = !subs || !configuration;
     button.textContent = draftPaths ? subsystemFilter.label(draftSubsystems) : tr("Выбрать подсистемы");
     button.title = subsystemFilter.title(draftSubsystems);
     $("problemApply").disabled = subs && !draftPaths;
@@ -101,7 +101,7 @@ window.createProblemView = function createProblemView(reports, navigate, changed
     $("problemQuick").checked = settings.quick;
     for (const name of ["levels", "types"])
       for (const input of form.elements[name]) input.checked = settings[name].has(input.value);
-    const same = settings.project === configuration.path;
+    const same = configuration && settings.project === configuration.path;
     draftSubsystems = same ? settings.subsystems : subsystemFilter.empty;
     draftPaths = same ? settings.paths : null;
     refreshForm();
@@ -135,7 +135,7 @@ window.createProblemView = function createProblemView(reports, navigate, changed
       config: $("problemConfigErrors").checked,
       levels: checked("levels"),
       types: checked("types"),
-      project: configuration.path,
+      project: configuration?.path,
       subsystems: draftSubsystems,
       paths: draftPaths,
     };
@@ -163,7 +163,7 @@ window.createProblemView = function createProblemView(reports, navigate, changed
   function inScope(report) {
     const mode = scope();
     if (mode === "all") return true;
-    if (report.project.cfg.path !== configuration.path) return false;
+    if (!configuration || report.project.cfg.path !== configuration.path) return false;
     if (mode === "project") return true;
     if (mode === "subsystems")
       return filters.project === configuration.path && !!filters.paths?.has(report.object);
@@ -238,7 +238,7 @@ window.createProblemView = function createProblemView(reports, navigate, changed
       rows = [];
       const p = document.createElement("p");
       p.textContent =
-        scope() === "subsystems" && (filters.project !== configuration.path || !filters.paths)
+        scope() === "subsystems" && (filters.project !== configuration?.path || !filters.paths)
           ? tr("Выберите подсистемы текущего проекта в настройках отбора")
           : empty;
       list.replaceChildren(p);

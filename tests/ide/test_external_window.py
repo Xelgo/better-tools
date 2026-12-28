@@ -135,6 +135,60 @@ class ExternalWindow(McpArea):
             menu.get_by_text("Показать историю").click()
             expect(page.locator("#gitProject")).to_have_value(group["id"])
 
+    def test_folder_git_with_other_project_problems(self):
+        from test_object_problems import analyzer
+
+        folder, _ = self.external_folder()
+        repo = self.folder / "existing"
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        path = "Catalogs/Сотрудники/Ext/ManagerModule.bsl"
+        write(self.main, path, "// Модуль основной конфигурации")
+        with self.page() as page:
+            page.route("**/api/bsl", analyzer)
+            page.reload()
+            page.wait_for_selector(".projectRow")
+            self.open_module(page, path)
+            page.click("#toggleProblems")
+            expect(page.locator("#problemList")).to_contain_text("ParseError")
+            page.click("#collapse")
+            page.locator(".projectRow").filter(has_text=folder.name).click(button="right")
+            page.locator("#wsMenu").get_by_text("Подключить к Git…").click()
+            page.select_option("#wsGitRepository", "other")
+            page.fill("#wsGitRoot", str(repo))
+            page.check("#gitMoveConfirmed")
+            page.click("#wsApply")
+            page.wait_for_selector("#wsDialog:not([open]), #wsError:not(:empty)", state="attached")
+            self.assertTrue((repo / folder.name / "Обмен/Обмен.xml").is_file())
+            self.assertFalse(folder.exists())
+            expect(page.locator("#wsError")).to_be_empty()
+            expect(page.locator("#gitBar")).to_be_visible()
+            page.click("#perspective button[value=development]")
+            page.click("#problemFilter")
+            page.check("#problemAll")
+            page.click("#problemApply")
+            expect(page.locator("#problemList")).to_contain_text("ParseError")
+
+    def test_git_move_refresh_failure(self):
+        folder, _ = self.external_folder()
+        repo = self.folder / "repo"
+        with self.page() as page:
+            page.click("#collapse")
+            page.locator(".projectRow").filter(has_text=folder.name).click(button="right")
+            page.locator("#wsMenu").get_by_text("Подключить к Git…").click()
+            page.click("#gitNewRepo")
+            page.fill("#wsNewGitRoot", str(repo))
+            page.click("#wsApply")
+            page.check("#gitMoveConfirmed")
+            page.evaluate("() => { gitTools.select = () => { throw Error('refresh failed'); }; }")
+            page.click("#wsApply")
+            question = page.locator("dialog.question")
+            expect(question).to_contain_text(str(repo / folder.name))
+            expect(question).to_contain_text("refresh failed")
+            page.click("dialog.question .yes")
+            expect(page.locator("#wsDialog")).to_be_hidden()
+            self.assertFalse(folder.exists())
+            self.assertEqual(self.ws.view()["projects"][-3]["path"], str(repo / folder.name))
+
     def test_folder_during_layout_restore(self):
         folder, _ = self.external_folder()
         with self.page() as page:

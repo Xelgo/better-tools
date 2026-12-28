@@ -57,9 +57,17 @@ window.createGitConnection = ({ modal, field, select, val, post, nodes, busy, co
       void poll();
       const next = await result;
       copying = false;
-      await connected(next, p.id);
-      if (next.moveWarning)
-        await ask(next.moveWarning, { title: tr("Репозиторий подключён"), yes: tr("Понятно"), no: "" });
+      // The server has already published the files and changed the workspace paths.
+      // A refresh error must not leave the transfer form ready for a second submission.
+      let warning = next.moveWarning;
+      try {
+        await connected(next, p.id);
+      } catch (error) {
+        warning = [warning, tr("Проект перенесён в «{path}». Не удалось обновить окно. Откройте рабочую область заново.",
+          { path: join(root, sub) }), error.message].filter(Boolean).join("\n");
+      }
+      if (warning)
+        await ask(warning, { title: tr("Репозиторий подключён"), yes: tr("Понятно"), no: "" });
     } finally {
       copying = false;
       $("gitTransfer").hidden = true;

@@ -64,6 +64,20 @@ window.workspaceActions = ({
         visibleExtensions: [...$("wsFields").querySelectorAll("input:checked")].map(input => input.value),
       }));
   }
+  function gitActions(n, e) {
+    const p = n.project;
+    if (!p.gitRoot) return p.externalFolder ? [] : [
+      [tr("Подключить к Git…"), "git-compare", () => projects.connectGit(n), !!n.error || busy()],
+    ];
+    return [
+      [tr("Открыть в Гит"), "git-compare", () => gitTools.select(p.id)],
+      [tr("Групповая разработка"), "git-compare", async () => {
+        const serial = ++treeRequest;
+        const items = await gitTools.commands(p);
+        if (serial === treeRequest && selected === n && popup.hidden) menuAt(e, items);
+      }, !!n.error, "›"],
+    ];
+  }
   function menuAt(e, items) {
     e.preventDefault();
     const doc = e.target?.ownerDocument || document;
@@ -359,6 +373,6 @@ window.workspaceActions = ({
     if (!p) $("wsPath").focus();
     else if (kind !== "configuration" && owners.length) $("wsParent").focus();
   }
-  return {detail, menuAt, contextSettings, contextGroup, contextProjects, metadataLabel, metadataTitle, metadataIcon, adopted, projectSettings,
+  return {detail, menuAt, gitActions, contextSettings, contextGroup, contextProjects, metadataLabel, metadataTitle, metadataIcon, adopted, projectSettings,
     originalAction, offerLanguage, borrowTargets, borrow, borrowType, borrowFormAttribute, borrowMenu, borrowShortcut};
 };

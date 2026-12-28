@@ -2735,6 +2735,7 @@
   "Проект не найден или скрыт из-за ограничений доступа. {value}": "Project not found or hidden due to access restrictions. {value}",
   "Проект недоступен": "Project unavailable",
   "Проект отключён": "Project disconnected",
+  "Проект перенесён в «{path}». Не удалось обновить окно. Откройте рабочую область заново.": "The project was moved to “{path}”. The window could not be refreshed. Reopen the workspace.",
   "Проект подключён": "Project connected",
   "Проект появится без приложения. Базу можно привязать позже.": "The project will have no application. Link an infobase later.",
   "Проект удалён из рабочей области": "Project removed from workspace",
