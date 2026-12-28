@@ -1,29 +1,3 @@
-const knownPictures = {
-  MoveUp: "arrow-up",
-  MoveDown: "arrow-down",
-  Write: "save",
-  Post: "file-check",
-  Refresh: "refresh-cw",
-  DataHistory: "data-history",
-  ShowInList: "show-in-list",
-  Print: "printer",
-  OpenFile: "folder-open",
-  InputFieldCalendar: "calendar-days",
-  InputFieldSelect: "ellipsis",
-  SendMessage: "send",
-  ChooseValue: "list-check",
-  CreateFolder: "folder-plus",
-  SaveFile: "save",
-  ReportSettings: "settings",
-  InputOnBasis: "files",
-  CreateListItem: "circle-plus",
-  Change: "pencil",
-  InputFieldOpen: "copy",
-  GotoExternalURL: "globe",
-  Add: "circle-plus",
-  Report: "file-chart-column",
-};
-
 window.renderForm = function renderForm(root, n, state = {}, fields = [], look = "taxi") {
   const modern = look === "light" || look === "dark";
   const metrics = !modern ? formSizing.taxi : root.ScaleVariant === "Compact" ? formSizing.compact : formSizing.modern;
@@ -171,9 +145,13 @@ window.renderForm = function renderForm(root, n, state = {}, fields = [], look =
       img.src = source;
       return img;
     }
-    const glyph = x.picture?.startsWith("StdPicture.") && Object.hasOwn(knownPictures, x.picture.split(".").pop())
-      ? knownPictures[x.picture.split(".").pop()]
-      : fallback;
+    const key = standardPictures.resolve(x.picture);
+    if (key) {
+      const el = make("glyph");
+      el.innerHTML = standardPictures.svg(key);
+      return el;
+    }
+    const glyph = fallback;
     if (!glyph) return;
     const glyphBox = make("glyph");
     if (glyph === "arrow-up" || glyph === "arrow-down") {
@@ -197,9 +175,9 @@ window.renderForm = function renderForm(root, n, state = {}, fields = [], look =
   // 自定义命令可能与标准命令同名，只有平台命令使用内置图标。
   const standardCommand = (x) => x.CommandName?.includes(".StandardCommand.");
   const commandIcons = {
-    ShowInList: knownPictures.ShowInList,
-    MoveUp: knownPictures.MoveUp,
-    MoveDown: knownPictures.MoveDown,
+    ShowInList: "show-in-list",
+    MoveUp: "arrow-up",
+    MoveDown: "arrow-down",
     Help: "circle-help",
     Find: "search",
     FindNext: "search-check",
@@ -234,7 +212,8 @@ window.renderForm = function renderForm(root, n, state = {}, fields = [], look =
       (x.picture ||
         mode === "Picture" ||
         (glyph && !["Choose", "Create", "Close"].includes(x.cmd)));
-    const img = showImage && picture(x, glyph || "image");
+    const implicit = !x.picture && standardCommand(x) && mode === "Picture" && standardPictures.resolve("StdPicture." + x.cmd);
+    const img = showImage && picture(implicit ? { picture: "StdPicture." + implicit } : x, glyph || "image");
     const text =
       menu ||
       !img ||

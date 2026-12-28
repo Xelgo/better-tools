@@ -325,6 +325,7 @@ window.pictureEditor = (() => {
     const project = projects.forPath(t.n.path);
     const common = inline ? projects.group("CommonPicture", t.n) : projects.objects("CommonPicture", project);
     const options = [];
+    const standard = [];
     function group(title, kind, items) {
       const section = objectGroup(list, title);
       for (const { label, path } of items) {
@@ -332,7 +333,11 @@ window.pictureEditor = (() => {
         const option = document.createElement("button");
         option.title = ref;
         option.setAttribute("aria-pressed", String(ref === current));
-        option.innerHTML = (path ? nodeIcon("CommonPicture") : "") + esc(label);
+        if (kind === "StdPicture") {
+          const ru = standardPictures.russian(label);
+          option.innerHTML = standardPictures.svg(label) + "<span>" + esc(label) + "</span><small>" + esc(ru) + "</small>";
+          standard.push({ option, keys: [label, ru, ref].map(normalized) });
+        } else option.innerHTML = nodeIcon("CommonPicture") + esc(label);
         option.onclick = () => {
           dialog.close();
           set(ref, path, option.querySelector("img")?.src);
@@ -343,14 +348,18 @@ window.pictureEditor = (() => {
       }
     }
     group(tr("Общие картинки"), "CommonPicture", common);
-    if (!inline) {
-      const standard = Object.keys(knownPictures).sort((a, b) => a.localeCompare(b, "en"));
-      group(tr("Стандартные картинки"), "StdPicture", standard.map(label => ({ label })));
-    }
+    if (!inline) group(tr("Стандартные картинки"), "StdPicture", standardPictures.names.map(label => ({ label })));
     const empty = objectNote(list, tr("Ничего не найдено"));
     search.oninput = () => {
       const q = normalized(search.value);
-      for (const option of options) option.hidden = !normalized(option.textContent).includes(q);
+      for (let i = 0; i < common.length; i++) options[i].hidden = !normalized(options[i].textContent).includes(q);
+      // Keep prefix matches (e.g. SaveFile for "sa") ahead of incidental substrings.
+      const matches = [[], [], []];
+      for (const { option, keys } of standard) {
+        option.hidden = !keys.some(key => key.includes(q));
+        if (!option.hidden) matches[keys.includes(q) ? 0 : keys.some(key => key.startsWith(q)) ? 1 : 2].push(option);
+      }
+      if (standard.length) standard[0].option.parentNode.append(...matches.flat());
       for (const section of list.querySelectorAll(".objectGroup"))
         section.hidden = !section.querySelector("button:not([hidden])");
       empty.hidden = options.some(option => !option.hidden);
@@ -360,7 +369,7 @@ window.pictureEditor = (() => {
       if (e.key === "Escape") {
         e.preventDefault();
         dialog.close();
-      } else if (e.key === "Enter") options.find(option => !option.hidden)?.click();
+      } else if (e.key === "Enter") list.querySelector("button:not([hidden])")?.click();
     };
     search.oninput();
     if (!common.length) return;

@@ -89,3 +89,13 @@
 .pictureOptions button[aria-pressed=true] {color: var(--accent); background: var(--active)}
 .pictureOptions small {color: var(--muted); margin-left: auto; text-align: right}
 .pictureOptions img {object-fit: contain; flex: none}
+.pictureOptions button > svg {width: 20px; height: 20px; flex: none}
+.picturePicker:has([title^="StdPicture."]) {width: min(740px, 94vw)}
+.pictureOptions button[title^="StdPicture."]:not([hidden]) {
+  display: grid; grid-template-columns: 20px minmax(0, 1fr) minmax(0, 1.1fr); align-items: center;
+}
+@media (max-width: 650px) {
+  .pictureOptions button[title^="StdPicture."]:not([hidden]) {grid-template-columns: 20px 1fr; row-gap: 2px}
+  .pictureOptions button[title^="StdPicture."] svg {grid-row: span 2}
+  .pictureOptions button[title^="StdPicture."] small {text-align: left; margin: 0}
+}

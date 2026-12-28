@@ -333,6 +333,75 @@ class FormPicture(unittest.TestCase):
             page.dispatch_event("#panelToggle", "click")
         return page
 
+    def test_catalog_bar_keeps_picture_representation(self):
+        self.check_object_bar("CatalogObject")
+
+    def test_document_bar_keeps_picture_representation(self):
+        self.check_object_bar("DocumentObject")
+
+    def check_object_bar(self, kind):
+        write(self.root, LAYOUT, f"""<Form xmlns:xr="xr" xmlns:v8="v8" xmlns:cfg="cfg" version="2.21">
+            <AutoCommandBar name="Панель" id="-1"><Autofill>false</Autofill><ChildItems>
+                <Button name="Фиксация" id="1"><Type>CommandBarButton</Type>
+                    <Representation>Picture</Representation><CommandName>Form.StandardCommand.Write</CommandName>
+                    <Picture><xr:Ref>StdPicture.SaveFile</xr:Ref></Picture></Button>
+                <Button name="Завершение" id="2"><Type>CommandBarButton</Type>
+                    <Representation>Text</Representation><CommandName>Form.StandardCommand.WriteAndClose</CommandName>
+                    <Picture><xr:Ref>StdPicture.WriteAndClose</xr:Ref></Picture></Button>
+            </ChildItems></AutoCommandBar>
+            <Attributes><Attribute name="Основа" id="1">
+                <Type><v8:Type>cfg:{kind}.Товары</v8:Type></Type><MainAttribute>true</MainAttribute>
+            </Attribute></Attributes>
+        </Form>""")
+        page = self.editor()
+        preview = page.frame_locator("#preview iframe")
+        for look in ("taxi", "light", "dark"):
+            page.select_option("#formLook", look)
+            page.wait_for_function("formCoreBridge.reusable(active)")
+            button = preview.locator('[data-name="Фиксация"] button')
+            expect(button.locator('img[data-std-picture="StdPicture.SaveFile"]')).to_be_visible()
+            expect(button).to_have_text("")
+            expect(preview.locator('[data-name="Завершение"] button img')).to_have_count(0)
+        page.close()
+
+    def test_standard_pictures_on_open(self):
+        write(self.root, LAYOUT, """<Form xmlns:xr="xr" version="2.20">
+            <AutoCommandBar name="Панель" id="-1"><Autofill>false</Autofill><ChildItems>
+                <Button name="Сохранить" id="4"><Type>CommandBarButton</Type><Representation>Picture</Representation>
+                    <CommandName>Form.StandardCommand.Write</CommandName>
+                    <Picture><xr:Ref>StdPicture.SaveFile</xr:Ref></Picture></Button>
+            </ChildItems></AutoCommandBar>
+            <ChildItems>
+                <Button name="Запись" id="1"><CommandName>Form.StandardCommand.Write</CommandName>
+                    <Representation>Picture</Representation></Button>
+                <Button name="Удаление" id="2"><CommandName>Form.Command.Действие</CommandName>
+                    <Representation>Picture</Representation></Button>
+                <PictureDecoration name="Выполнение" id="5"><Picture><xr:Ref>StdPicture.ExecuteTask</xr:Ref></Picture></PictureDecoration>
+                <PictureDecoration name="Знак" id="3"><Picture><xr:Ref>StdPicture.Information</xr:Ref></Picture></PictureDecoration>
+            </ChildItems>
+            <Commands><Command name="Действие" id="1"><Picture><xr:Ref>StdPicture.DeleteListItem</xr:Ref></Picture></Command></Commands>
+        </Form>""")
+        page = self.editor()
+        preview = page.frame_locator("#preview iframe")
+        for look in ("taxi", "light", "dark"):
+            page.select_option("#formLook", look)
+            for element, name in [("Знак", "Information"), ("Запись", "Write"), ("Выполнение", "ExecuteTask"),
+                                  ("Сохранить", "SaveFile"), ("Удаление", "DeleteListItem")]:
+                img = preview.locator(f'[data-name="{element}"] img[data-std-picture="StdPicture.{name}"]')
+                expect(img).to_be_visible()
+                self.assertTrue(img.evaluate("async el => { await el.decode(); return el.naturalWidth > 0 }"))
+        self.assertFalse(page.evaluate("active.dirty"))
+        self.assertTrue(page.evaluate("""async () => {
+            const catalog = standardPictures;
+            const images = await Promise.all(catalog.names.map(async name => {
+                const img = new Image();
+                img.src = catalog.url("StdPicture." + name);
+                await img.decode();
+                return img.naturalWidth > 0 && catalog.resolve("БиблиотекаКартинок." + catalog.russian(name)) === name;
+            }));
+            return images.length === 301 && images.every(Boolean) && !catalog.url("CommonPicture.Write");
+        }"""))
+
     def test_draft_inheritance_and_selection(self):
         page = self.editor()
         parts = page.locator("#outline .part")
@@ -353,7 +422,7 @@ class FormPicture(unittest.TestCase):
         expect(option.locator("img")).to_be_visible()
         option.click()
         expect(first.locator("img")).to_be_visible()
-        expect(second.locator('svg:has(use[href="#i-save"])')).to_be_visible()
+        expect(second.locator('img[data-std-picture="StdPicture.Write"]')).to_be_visible()
         parts.get_by_text("Копия", exact=True).click()
         clear.click()
         expect(second.locator("img")).to_be_visible()
@@ -363,21 +432,29 @@ class FormPicture(unittest.TestCase):
         clear.click()
         expect(second.locator("img")).to_be_visible()
         field.click()
-        expect(dialog.locator('button[title^="StdPicture."]')).to_have_count(23)
-        for name in ("CreateListItem", "Change", "InputFieldOpen", "GotoExternalURL", "Add"):
+        expect(dialog.locator('button[title^="StdPicture."]')).to_have_count(301)
+        for name in ("CreateListItem", "Change", "InputFieldOpen", "GotoExternalURL", "AddListItem", "SortedAsc"):
             expect(dialog.locator(f'button[title="StdPicture.{name}"]')).to_have_count(1)
+        expect(dialog.locator('button[title^="StdPicture."] svg')).to_have_count(301)
+        search = dialog.get_by_role("searchbox")
+        search.fill("сохранить")
+        expect(dialog.locator('button[title="StdPicture.SaveFile"] svg')).to_be_visible()
+        search.fill("sa")
+        expect(dialog.locator(".pictureOptions button:visible").first).to_have_attribute("title", "StdPicture.SaveFile")
+        expect(dialog.locator('button[title="StdPicture.SaveReportSettings"]')).to_be_visible()
+        search.fill("print")
         dialog.locator(f'button[title="{PRINT}"]').click()
-        expect(first.locator("svg")).to_be_visible()
-        expect(second.locator("svg")).to_be_visible()
+        expect(first.locator('img[data-std-picture="StdPicture.Print"]')).to_be_visible()
+        expect(second.locator('img[data-std-picture="StdPicture.Print"]')).to_be_visible()
         page.click("#undoDraft")
         expect(second.locator("img")).to_be_visible()
         page.click("#undoDraft")
-        expect(second.locator('svg:has(use[href="#i-save"])')).to_be_visible()
+        expect(second.locator('img[data-std-picture="StdPicture.Write"]')).to_be_visible()
         parts.get_by_text("Знак", exact=True).click()
         expect(photo.locator("img")).to_be_visible()
         field.click()
         dialog.locator(f'button[title="{PRINT}"]').click()
-        expect(photo.locator("svg")).to_be_visible()
+        expect(photo.locator('img[data-std-picture="StdPicture.Print"]')).to_be_visible()
         page.click("#undoDraft")
         expect(photo.locator("img")).to_be_visible()
         self.assertEqual(self.local.read_bytes(), png(220, 64, 32))
