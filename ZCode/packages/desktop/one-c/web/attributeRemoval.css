@@ -124,22 +124,80 @@
 #renameOld, #renameStatus, #renameList small { color: var(--muted); }
 #renamePreview[aria-pressed=true], #renamePreview:hover { background: var(--active); color: var(--accent); }
 #renameSkip { margin-bottom: 8px; color: var(--accent); }
-#renameList { max-height: 40vh; overflow: auto; }
-#renameList label {
+#renameAttribute { width: min(1540px, 96vw); max-height: 96vh; }
+#renameAttribute[open] { display: flex; flex-direction: column; height: min(1050px, 94vh); }
+#renameAttribute > section {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  overflow: auto;
+  padding-block: 10px;
+}
+#renameAttribute > header, #renameAttribute > footer { flex: none; padding-block: 9px; }
+#renameAttribute .renameNames, #renameAttribute .renameTools { margin-top: 6px; }
+#renameAttribute .renameNames label { display: flex; gap: 10px; align-items: center; white-space: nowrap; }
+#renameAttribute .renameNames input { min-width: 0; margin: 0; }
+#renameStatus { margin: 5px 0; }
+#renameList { min-height: 85px; flex: 2 1 0; overflow: auto; }
+#renameList > div {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 8px;
+  padding: 0 9px;
   border-top: 1px solid var(--line);
 }
-#renameList label:has(input:enabled) { cursor: pointer; }
-#renameList label:hover { background: var(--hover); }
-#renameList label:has(:checked) small { color: var(--accent); }
+#renameList button {
+  display: grid;
+  grid-template-columns: minmax(0, 36%) minmax(0, 1fr);
+  gap: 12px;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+  padding: 6px 0;
+  text-align: left;
+  white-space: normal;
+  color: var(--fg);
+}
+#renameList > div:hover { background: var(--hover); }
+#renameList > div[aria-current] { background: var(--active); box-shadow: inset 3px 0 var(--accent); }
+#renameList > div:has(:checked) small { color: var(--accent); }
 #renameList input { flex: none; accent-color: var(--accent); }
-#renameList code { display: block; margin-top: 4px; white-space: pre-wrap; }
+#renameList code { white-space: pre-wrap; overflow-wrap: anywhere; }
 #renameList mark { color: inherit; background: color-mix(in srgb, var(--accent) 20%, transparent); }
 #renameList ins { color: var(--accent); font-weight: bold; text-decoration: none; }
 #renameError { color: #d14b42; }
 #renameError:empty { display: none; }
 #renameApply { background: var(--accent); color: white; }
 #renameApply:disabled { opacity: .5; }
+
+#renameCompare:not([hidden]) {
+  flex: 3 1 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 210px;
+  border: 1px solid var(--line);
+  margin-top: 6px;
+}
+#renameBar, #renameTitles {
+  display: flex;
+  flex: none;
+  align-items: center;
+  border-bottom: 1px solid var(--line);
+  background: var(--sidebg);
+}
+#renameBar { padding: 3px 8px; gap: 6px; }
+#renamePath { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#renameBar button { padding: 3px; }
+#renameBar button:disabled { opacity: .4; }
+#renameLint { color: var(--muted); }
+#renameLint[data-state=error] { color: #d14b42; }
+#renameTitles span { padding: 4px 10px; }
+#renameTitles span:first-child { flex: 0 0 var(--split, 50%); border-right: 1px solid var(--line); }
+#renameDiff { flex: 1; min-height: 0; overflow: hidden; }
+@media (max-width: 760px) {
+  #renameAttribute .renameNames label { display: block; }
+  #renameAttribute .renameTools { flex-wrap: wrap; }
+  #renameList button { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+}
+#renameDiff .renameFocus { outline: 1px solid var(--accent); outline-offset: 1px; }

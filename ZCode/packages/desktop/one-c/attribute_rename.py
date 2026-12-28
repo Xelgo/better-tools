@@ -250,6 +250,7 @@ class Plan:
             change = location(rel, text, pos, before, after=after, kind=reason)
             if self.wizard:
                 change["part"] = (2 if self.target.field.table else 1) if reason == "путь к данным формы" else before.count(".")
+                change["length"] = len(value.decode("utf-8").encode("utf-16-le")) // 2
             self.changes.append(change)
             updated = updated[:start] + escape(after).encode("utf-8") + updated[end:]
         xml(updated)
@@ -416,6 +417,17 @@ def run(workspace, body, *, apply=False):
             raise ValueError(tr("Обзор переименования недоступен. Вызовите review_attribute_rename заново "
                                 "и передайте полученные reviewToken и revision."))
         _, expected, report = cached
+        if wizard and not apply and "previewPath" in body:
+            rel = body["previewPath"]
+            if not any(row["path"] == rel for rows in (report["changes"], report["attention"]) for row in rows):
+                raise writes.Changed(STALE)
+            file = checked(dump.root / rel)
+            if any(file.is_relative_to(folder) for folder in workspace.nested(dump)):
+                raise writes.Changed(STALE)
+            raw = file.read_bytes()
+            if writes.digest(raw) != expected.get(file):
+                raise writes.Changed(STALE)
+            return dict(text=raw.decode(module_encoding(raw)))
         if wizard and not apply and body.get("analyze"):
             return suggestions(workspace, dump, report, expected, offset, limit)
     elif apply:

@@ -169,12 +169,15 @@ window.bslContext = (() => {
       });
     }
   }
+  function attachPreview(model, path) {
+    models.set(model, { path, support: true, preview: true });
+  }
   async function request(action,model,pos,token) {
     const t=models.get(model);
     const server=t && serverFor(t.path);
     if (!t || t.support === 0 || server?.state !== "ready" || token.isCancellationRequested) return;
     const version=model.getVersionId();
-    const {result}=await rpc({action,path:t.path,text:model.getValue(),line:pos.lineNumber-1,character:pos.column-1});
+    const {result}=await rpc({action,path:t.path,preview:t.preview,text:model.getValue(),line:pos.lineNumber-1,character:pos.column-1});
     if (t.support && server===serverFor(t.path) && !model.isDisposed() && version===model.getVersionId() && !token.isCancellationRequested) return result;
   }
   function group(type, source) {
@@ -777,5 +780,5 @@ window.bslContext = (() => {
       signatures:answer.signatures.map(s=>({label:s.label,documentation:markup(s.documentation),
         parameters:(s.parameters||[]).map(p=>({label:p.label,documentation:markup(p.documentation)}))}))}};
   }
-  return {get installing() { return installing; },details,actionLabel,attach,attachExpression,complete,hover,signature,group,children,standard,expandMetadata,exportsOf,definition,goToDefinition,usageTarget,openDefinition,clearPreview,rpc,resetProject,ensureStarted,showServer,engineName};
+  return {get installing() { return installing; },details,actionLabel,attach,attachPreview,attachExpression,complete,hover,signature,group,children,standard,expandMetadata,exportsOf,definition,goToDefinition,usageTarget,openDefinition,clearPreview,rpc,resetProject,ensureStarted,showServer,engineName};
 })();

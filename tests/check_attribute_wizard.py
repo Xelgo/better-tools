@@ -15,6 +15,7 @@ def scenario(browser, folder, separate, analyzer):
     workspace = folder / "Область" if separate else root
     workspace.mkdir(parents=True)
     owner, other, old, new = (name() for _ in range(4))
+    new += "После"
     describe(root, "Configuration.xml", descriptor("Configuration", name(), children=
              f"<Catalog>{owner}</Catalog><Catalog>{other}</Catalog>"))
     for catalog in (owner, other):
@@ -49,6 +50,9 @@ def scenario(browser, folder, separate, analyzer):
         (root / module).write_bytes(before + b"// edit")
         result = page.request.post(url + "/api/attribute-rename", headers=headers, data=request)
         assert not result.ok and card.read_bytes() == original and (root / module).read_bytes() == before + b"// edit"
+        preview = page.request.post(url + "/api/attribute-rename-review", headers=headers,
+                                    data=dict(target, reviewToken=review["reviewToken"], previewPath=module))
+        assert not preview.ok
         (root / module).write_bytes(before)
         page.goto(url)
         page.fill("#filter", owner)
@@ -71,6 +75,34 @@ def scenario(browser, folder, separate, analyzer):
             choices.first.check()
         for i in (1, 2, 3):
             expect(choices.nth(i)).not_to_be_checked()
+        entries = page.locator("#renameList button")
+        entries.nth(1).click()
+        expect(choices.nth(1)).not_to_be_checked()
+        expect(choices.first).to_be_checked()
+        page.wait_for_function("""([old, name]) => {
+          const diff = monaco.editor.getDiffEditors().find(d => d.getContainerDomNode().closest("#renameDiff"));
+          if (!diff?.getModel()) return false;
+          const left = diff.getOriginalEditor(), right = diff.getModifiedEditor();
+          return left.getSelection().startLineNumber === 3 &&
+            left.getModel().getValueInRange(left.getSelection()) === old &&
+            right.getModel().getValueInRange(right.getSelection()) === old &&
+            right.getSelection().startColumn - left.getSelection().startColumn === name.length - old.length &&
+            right.getModel().getLineContent(3).includes("Эл." + name);
+        }""", arg=[old, new])
+        if analyzer:
+            expect(page.locator("#renameLint")).to_have_attribute("data-state", "ready", timeout=60000)
+        choices.nth(1).check()
+        page.fill("#renameNew", new + "Изменено")
+        page.wait_for_function("""name => monaco.editor.getDiffEditors().some(d =>
+          d.getModel()?.modified.getLineContent(3).includes("ЭтотОбъект." + name))""", arg=new + "Изменено")
+        page.fill("#renameNew", new)
+        choices.nth(1).uncheck()
+        entries.last.click()
+        page.wait_for_function("""name => monaco.editor.getDiffEditors().some(d =>
+          d.getModel()?.modified.getLanguageId() === "xml" && d.getModel().modified.getValue().includes(name))""", arg=new)
+        entries.nth(2).click()
+        page.wait_for_function("""() => monaco.editor.getDiffEditors().some(d =>
+          d.getModel()?.modified.getLanguageId() === "bsl" && d.getModifiedEditor().getSelection().startLineNumber === 4)""")
         expect(page.locator("#renameList ins")).to_have_count(1)
         page.keyboard.press("ControlOrMeta+Shift+h")
         expect(page.locator("#renameList ins")).to_have_count(5)
@@ -84,6 +116,7 @@ def scenario(browser, folder, separate, analyzer):
         choices.nth(3).check()
         page.click("#renameApply")
         expect(page.locator("#renameAttribute")).not_to_be_visible()
+        assert not page.evaluate("monaco.editor.getModels().some(m => m.uri.scheme === 'rename-preview')")
         expect(page.locator("#outline [data-ref]").get_by_text(new, exact=True)).to_be_visible()
         assert xml(card).find(".//Attribute").get("uuid") == uid
         assert (root / module).read_bytes() == before.replace(

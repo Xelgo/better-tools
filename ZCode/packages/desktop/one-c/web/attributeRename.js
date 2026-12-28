@@ -14,7 +14,28 @@ window.renameObjectAttribute = async (tab, node) => {
   const changes = [], attention = [], selected = new Set(), touched = new Set(), suggested = new Set();
   const size = 80;
   let rows = [], moduleCount = 0, page = 0, ready = false, saving = false, showPreview = false;
-  let anchor;
+  let anchor, current;
+  const comparison = createRenameComparison(review, signal, project, selected, input);
+  function choose(row) {
+    if (!row) return;
+    current = row;
+    const index = rows.indexOf(row);
+    if (page !== Math.floor(index / size)) {
+      page = Math.floor(index / size);
+      render();
+    }
+    $("renameUp").disabled = index === 0;
+    $("renameDown").disabled = index === rows.length - 1;
+    for (const item of list.children) {
+      if (item.row === row) {
+        item.setAttribute("aria-current", "true");
+        item.scrollIntoView({ block: "nearest" });
+      } else item.removeAttribute("aria-current");
+    }
+    void comparison.show(row, rows);
+  }
+  $("renameUp").onclick = () => choose(rows[rows.indexOf(current) - 1]);
+  $("renameDown").onclick = () => choose(rows[rows.indexOf(current) + 1]);
 
   function close() {
     if (saving) return;
@@ -37,8 +58,11 @@ window.renameObjectAttribute = async (tab, node) => {
     const start = size * page;
     for (const row of rows.slice(start, start + size)) {
       const { index } = row, module = row.kind === "BSL";
-      const label = document.createElement("label"), box = document.createElement("input");
-      const content = document.createElement("span"), caption = document.createElement("small");
+      const label = document.createElement("div"), box = document.createElement("input");
+      label.row = row;
+      if (row === current) label.setAttribute("aria-current", "true");
+      const content = document.createElement("button"), caption = document.createElement("small");
+      content.onclick = () => choose(row);
       const code = document.createElement("code");
       box.type = "checkbox";
       box.disabled = saving || !row.editable;
@@ -47,6 +71,7 @@ window.renameObjectAttribute = async (tab, node) => {
         !module ? tr("Проверьте вручную") : !row.editable ? tr("Только чтение") :
         suggested.has(index) ? tr("Тип подтверждён") : tr("Совпадение по имени");
       caption.textContent = [kind, row.path, row.line + ":" + row.column].join(" · ");
+      box.setAttribute("aria-label", caption.textContent);
       if (module) {
         const mark = document.createElement("mark"), after = document.createElement("ins");
         mark.textContent = row.before;
@@ -71,6 +96,7 @@ window.renameObjectAttribute = async (tab, node) => {
         anchor = index;
         if (first !== index) render();
         else update();
+        comparison.update(true);
       };
       content.append(caption, code);
       label.append(box, content);
@@ -92,14 +118,18 @@ window.renameObjectAttribute = async (tab, node) => {
 
   $("renameClose").onclick = $("renameCancel").onclick = close;
   dialog.oncancel = e => { e.preventDefault(); close(); };
-  $("renamePrev").onclick = () => { page--; render(); list.scrollTop = 0; };
-  $("renameNext").onclick = () => { page++; render(); list.scrollTop = 0; };
+  $("renamePrev").onclick = () => choose(rows[(page - 1) * size]);
+  $("renameNext").onclick = () => choose(rows[(page + 1) * size]);
   $("renameOwner").textContent = [project.project.label, owner.name, table].filter(Boolean).join(" · ");
   $("renameOld").value = input.value = node.name;
   input.disabled = false;
   skip.hidden = true;
-  input.oninput = () => { if (ready) error.textContent = ""; update(); };
-  preview.textContent = [tr("Предпросмотр замен"), ideSettings.hint("replaceModules")].filter(Boolean).join(" · ");
+  input.oninput = () => {
+    if (ready) error.textContent = "";
+    update();
+    comparison.update();
+  };
+  preview.textContent = [tr("Замены в списке"), ideSettings.hint("replaceModules")].filter(Boolean).join(" · ");
   preview.setAttribute("aria-pressed", "false");
   preview.onclick = () => {
     showPreview = !showPreview;
@@ -171,6 +201,7 @@ window.renameObjectAttribute = async (tab, node) => {
     rows = [...modules, ...changes.map(r => ({ ...r, required: true })),
       ...attention.filter(r => r.kind !== "BSL")];
     render();
+    if (rows.length) choose(rows[0]);
     const hint = tr("Проверьте совпадения. Изменятся только отмеченные места в модулях и обязательные ссылки XML.");
     message.textContent = hint;
     if (attention.some(r => r.receiver)) {
@@ -192,7 +223,10 @@ window.renameObjectAttribute = async (tab, node) => {
           suggested.add(index);
           if (!touched.has(index)) selected.add(index);
         }
-        render();
+        if (result.checked.length) {
+          render();
+          if (result.checked.some(i => attention[i].path === current?.path)) comparison.update(true);
+        }
       }
       if (signal.aborted || ready) return;
       skip.hidden = true;
@@ -208,3 +242,160 @@ window.renameObjectAttribute = async (tab, node) => {
     }
   }
 };
+
+// Only the currently displayed file has Monaco models. All offsets are UTF-16 positions in the original model.
+function createRenameComparison(review, signal, project, selected, input) {
+  const host = $("renameDiff"), panel = $("renameCompare"), lint = $("renameLint");
+  let view, pair, current, sequence = 0, timer, lastName;
+  const sides = () => [view.getOriginalEditor(), view.getModifiedEditor()];
+
+  function clear() {
+    clearTimeout(timer);
+    if (!pair) return;
+    const previous = pair;
+    pair = null;
+    view.setModel(null);
+    previous.original.dispose();
+    previous.modified.dispose();
+  }
+  signal.addEventListener("abort", () => {
+    clear();
+    view?.dispose();
+    panel.hidden = true;
+    host.replaceChildren();
+  });
+
+  function lintState(state, text) {
+    lint.dataset.state = state;
+    lint.textContent = text;
+  }
+
+  async function diagnose(file, version) {
+    const active = () => file === pair && file.modified.getVersionId() === version;
+    if (await bslContext.ensureStarted(file.path) !== "ready" || !active()) {
+      if (active()) lintState("missing", tr("Сервер BSL недоступен"));
+      return;
+    }
+    async function check(model) {
+      const result = await bslContext.rpc({
+        action: "diagnostic", path: file.path, preview: true, text: model.getValue(),
+      });
+      if (!Array.isArray(result.items) || result.skipped) return;
+      return result.items.map(bslDiagnostics.editorMarker);
+    }
+    file.before ||= check(file.original);
+    const left = await file.before;
+    if (!active()) return;
+    const right = file.original.getValue() === file.modified.getValue() ? left : await check(file.modified);
+    if (!active()) return;
+    if (!left || !right) {
+      lintState("missing", tr("Диагностика недоступна"));
+      return;
+    }
+    monaco.editor.setModelMarkers(file.original, "rename", left);
+    monaco.editor.setModelMarkers(file.modified, "rename", right);
+    lintState("ready", tr("Замечания BSL по текущей конфигурации · {before} → {after}", { before: left.length, after: right.length }));
+  }
+
+  function reveal() {
+    if (!pair || !current) return;
+    const { original, modified, ranges } = pair;
+    const range = ranges.get(current);
+    if (range?.after === undefined) return;
+    for (const [index, pane] of sides().entries()) {
+      const [model, start, length] = index ? [modified, range.after, range.size] : [original, range.start, range.length];
+      const selection = monaco.Range.fromPositions(model.getPositionAt(start), model.getPositionAt(start + length));
+      pair.marks[index].set([{ range: selection, options: { inlineClassName: "renameFocus" } }]);
+      pane.setSelection(selection);
+      pane.revealRangeInCenter(selection, monaco.editor.ScrollType.Immediate);
+    }
+  }
+
+  function update(force = false) {
+    if (!pair) return;
+    const { original, modified, ranges } = pair;
+    const name = input.value.trim();
+    if (!force && name === lastName) return;
+    lastName = name;
+    const source = original.getValue(), parts = [];
+    let offset = 0, delta = 0;
+    for (const [row, range] of ranges) {
+      range.after = range.start + delta;
+      range.size = range.length;
+      if (!name || !(row.required || selected.has(row.index))) continue;
+      let replacement = name;
+      if (row.required) {
+        const path = row.before.split(".");
+        path[row.part] = name;
+        replacement = path.join(".");
+      }
+      parts.push(source.slice(offset, range.start), replacement);
+      offset = range.start + range.length;
+      range.size = replacement.length;
+      delta += range.size - range.length;
+    }
+    parts.push(source.slice(offset));
+    const result = parts.join("");
+    if (modified.getValue() !== result) {
+      modified.setValue(result);
+      monaco.editor.setModelMarkers(modified, "rename", []);
+    }
+    reveal();
+    if (pair.bsl && pair.version !== modified.getVersionId()) {
+      clearTimeout(timer);
+      pair.version = modified.getVersionId();
+      lintState("checking", tr("Проверка BSL…"));
+      timer = setTimeout(diagnose, 300, pair, pair.version);
+    }
+  }
+
+  async function show(row, rows) {
+    const id = ++sequence;
+    current = row;
+    panel.hidden = false;
+    $("renamePath").textContent = row.path + " · " + row.line + ":" + row.column;
+    if (pair?.rel === row.path) return reveal();
+    clear();
+    lintState("loading", tr("Загрузка…"));
+    try {
+      const { text } = await review({ previewPath: row.path });
+      if (signal.aborted || id !== sequence) return;
+      if (!view) {
+        view = window.createReadOnlyDiff(host, { revealFirst: false });
+        const { fontFamily, fontSize, lineHeight } = editor.getRawOptions();
+        view.updateOptions({
+          fontFamily, fontSize, lineHeight, renderSideBySideInlineBreakpoint: 0,
+          renderMarginRevertIcon: false, renderOverviewRuler: false, renderValidationDecorations: "on",
+          lineNumbersMinChars: 3, glyphMargin: false, folding: false, lineDecorationsWidth: 12,
+        });
+        view.getOriginalEditor().onDidLayoutChange(({ width }) => {
+          if (width) panel.style.setProperty("--split", width + "px");
+        });
+        view.onDidUpdateDiff(reveal);
+      }
+      const bsl = row.kind === "BSL", path = project.project.prefix + row.path;
+      function model(side) {
+        const uri = monaco.Uri.from({ scheme: "rename-preview", path: "/" + crypto.randomUUID() + "/" + side + "/" + path });
+        const model = monaco.editor.createModel(text, bsl ? "bsl" : "xml", uri);
+        if (bsl) bslContext.attachPreview(model, path);
+        return model;
+      }
+      const original = model("original"), modified = model("modified"), ranges = new Map();
+      pair = { original, modified, rel: row.path, path, bsl, ranges,
+        marks: sides().map(pane => pane.createDecorationsCollection()) };
+      const hits = rows.filter(r => r.path === row.path).sort((a, b) => a.line - b.line || a.column - b.column);
+      for (const hit of hits) {
+        const start = original.getOffsetAt({ lineNumber: hit.line, column: hit.column });
+        ranges.set(hit, { start, length: hit.length ?? hit.before.length });
+      }
+      lintState("", "");
+      view.setModel({ original, modified });
+      update(true);
+    } catch (err) {
+      if (signal.aborted || id !== sequence) return;
+      clear();
+      lintState("error", err.message);
+    }
+  }
+  return { show, update };
+}

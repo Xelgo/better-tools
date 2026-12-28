@@ -1,4 +1,4 @@
-window.createReadOnlyDiff = (host) => {
+window.createReadOnlyDiff = (host, { revealFirst = true } = {}) => {
   const view = monaco.editor.createDiffEditor(host, {
     automaticLayout: true,
     readOnly: true,
@@ -14,7 +14,7 @@ window.createReadOnlyDiff = (host) => {
   // The view remembers the size of its hidden host until the next frame. A difference counted before it
   // would be shown inline and scrolled for a view without height.
   view.onDidChangeModel(() => view.layout());
-  view.onDidUpdateDiff(() => {
+  if (revealFirst) view.onDidUpdateDiff(() => {
     const change = view.getLineChanges()?.[0];
     if (change)
       view.getModifiedEditor().revealLineInCenter(Math.max(1, change.modifiedStartLineNumber));
