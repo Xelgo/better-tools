@@ -257,8 +257,12 @@ globalThis.formPaletteNode = (node, paths, changes) => {
   return layout ? {...node, props: globalThis.formControlProperties(node.props, layout)} : node;
 };
 
+// Встроенные элементы имеют собственную палитру, хотя не перемещаются в дереве.
+globalThis.hasFormPalette = node => Boolean(node?.orderGroup || (node?.elementType &&
+  ["AutoCommandBar", "SearchStringAddition", "SearchControlAddition", "ViewStatusAddition"].includes(node.kind)));
+
 globalThis.commonFormProperties = (nodes, changes = {}) => {
-  if (!nodes.length || nodes.some((n) => !n?.orderGroup || n.support === 0)) return [];
+  if (!nodes.length || nodes.some((n) => !globalThis.hasFormPalette(n) || n.support === 0)) return [];
   const value = (p) => changes[p.id] ?? p.value;
   const groupKey = (p) => p.key + ":" + (p.language ?? "ru");
   const indexes = nodes.map((n) => new Map(n.props.map((p) => [groupKey(p), p])));

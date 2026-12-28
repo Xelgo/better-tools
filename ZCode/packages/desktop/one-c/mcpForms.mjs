@@ -295,7 +295,7 @@ export function registerFormTools(register, { fqn, properties, fieldNames, resol
       const byId = new Map(doc.nodes.map((n) => [n.id, n]));
       const selected = [...new Set(refs)].map((id) => globalThis.formPaletteNode(byId.get(id), doc.formPaths));
       const source = selected.some(n => n?.extensionOrigin === "source");
-      if (selected.some(n => !n?.orderGroup && n?.extensionOrigin !== "source")) throw Error("Нужны элементы формы");
+      if (selected.some(n => !globalThis.hasFormPalette(n) && n?.extensionOrigin !== "source")) throw Error("Нужны элементы формы");
       const common = source ? sourceProperties(selected) : globalThis.commonFormProperties(selected);
       const single = selected.length === 1 && selected[0];
       if (single && !source && single.support !== 0) {

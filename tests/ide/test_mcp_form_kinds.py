@@ -93,6 +93,22 @@ class McpFormKinds(McpArea):
         reopened = next(n for n in fresh["children"] if n["name"] == key)
         self.assertEqual((reopened["kind"], reopened["data"]), ("InputField", alternate))
 
+    def test_automatic_bar_and_table_addition(self):
+        self.fixture('<Table name="Grid" id="4"><SearchStringAddition name="Search" id="5"/></Table>')
+        self.attach("configuration", self.root)
+        state = self.request(SNAPSHOT)
+        bar = self.request(PROPS, refs=[state["barRef"]], revision=state["revision"])
+        self.assertEqual([p["key"] for p in bar["properties"]], ["DisplayImportance", "Autofill", "HorizontalAlign"])
+        column = state["children"][0]["SearchStringAddition"]
+        args = dict(refs=[column["ref"]], revision=state["revision"])
+        props = {p["key"]: p for p in self.request(PROPS, **args)["properties"]}
+        self.assertNotIn("AdditionSource", props)
+        self.assertNotIn("ElementKind", props)
+        self.assertFalse(props["Enabled"]["readOnly"])
+        self.request(PROPS, **args, changes=[dict(name="Enabled", value=False)])
+        form = xml(self.root / self.data["path"] / "Ext/Form.xml")
+        self.assertEqual(form.findtext("ChildItems/Table/SearchStringAddition/Enabled"), "false")
+
     def test_attribute_types_and_default_views(self):
         self.attach("configuration", self.root)
         state = self.request(SNAPSHOT)
