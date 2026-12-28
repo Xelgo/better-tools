@@ -11,6 +11,7 @@ from app import Conflict, Dump, document, revision, save
 from form_controls import FIELDS, DECORATIONS
 from form_elements import project
 from form_events import CATALOG
+from language import using
 from metadata import xml
 from xml_schema import form_elements, form_fields
 
@@ -143,6 +144,17 @@ class KindChanges(unittest.TestCase):
         self.assertEqual(user.findtext("ViewMode"), "All")
         self.assertIsNone(user.find("ComplexSettingsViewMode"))
         self.assertEqual(user.findtext("ChildItems/InputField/DataPath"), "Options.UserSettings.Setting")
+
+    def test_composer_titles_in_english_interface(self):
+        with using("en"):
+            doc = self.form("", field("Options", "dcsset:SettingsComposer"))
+            self.assertEqual(doc["formPaths"]["Options.Settings"]["title"], "Settings")
+            self.apply(dict(element=dict(name="Grid", dataPath="Options.Settings")),
+                       dict(element=dict(parent="Grid", dataPath="Options.Settings.ReportStructure")),
+                       dict(element=dict(parent="Grid", dataPath="Options.Settings.Use", title="Мой флаг")))
+        titles = xml(self.file).findall(".//Title/item")
+        self.assertEqual([(item.findtext("lang"), item.findtext("content")) for item in titles],
+                         [("ru", "Настройки"), ("ru", "СтруктураОтчета"), ("ru", "Мой флаг")])
 
     def test_object_containers_are_not_fields(self):
         refs = dict(Owner="cfg:CatalogObject.Goods", Report="cfg:ReportObject", Constants="cfg:ConstantsSet")

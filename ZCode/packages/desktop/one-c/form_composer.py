@@ -41,13 +41,13 @@ def paths(prefix):
         table = prefix + "." + key
         user = key == "UserSettings"
         label = tr("ПользовательскиеНастройкиКомпоновкиДанных") if user else tr("НастройкиКомпоновкиДанных")
-        result[table] = dict(kind="Table", table="", member=False, enum=False, title=tr(name),
+        result[table] = dict(kind="Table", table="", member=False, enum=False, title=tr(name), sourceTitle=name,
                              controlName=prefix[:80-len(name)] + name, composerParent=prefix, dataType=label)
         for column, title, datatype in columns:
             suffix = name + title
             result[table + "." + column] = dict(
                 kind="CheckBoxField" if datatype == "xs:boolean" else "InputField",
-                title=tr(title), types=[datatype] if datatype else [], table=table, member=False, enum=False,
+                title=tr(title), sourceTitle=title, types=[datatype] if datatype else [], table=table, member=False, enum=False,
                 controlName=prefix[:80-len(suffix)] + suffix, composerParent=table, composerType=tr(_TYPES[datatype]),
                 standard=True, alias=table + "." + title)
     return result

@@ -321,7 +321,7 @@ def template(root, spec, available, source_names=()):
             parts.append(f"<Type>{style}</Type><CommandName>{'Form.Command.' + command if command else '0'}</CommandName>")
         if kind == "FormItemAddition" and source:
             parts.append(addition_source(source, addition))
-        value = title or field.get("title") or (name if kind == "UsualGroup" else "")
+        value = title or field.get("sourceTitle") or field.get("title") or (name if kind == "UsualGroup" else "")
         if kind == "LabelDecoration" and not value:
             value = candidate
         if len(value) > 4096:
