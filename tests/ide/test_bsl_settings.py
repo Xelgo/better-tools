@@ -11,6 +11,49 @@ import module_rules
 
 
 class ModulePreferences(Browser):
+    def test_two_settings_windows(self):
+        import app
+        import bsl_settings
+        self.enterContext(patch.dict(os.environ, ZCODE_DATA_BASE_DIR=str(self.folder / "profile")))
+        ws = app.Workspace(app.Dump(self.root))
+        self.addCleanup(ws.close)
+        for key in ("", "main"):
+            with self.subTest(key=key):
+                request = dict(op="read", revision=ws.state["revision"])
+                first, second = [bsl_settings.command(ws, request) for _ in range(2)]
+                data = dict(bsl_settings.HEADER, validation=bsl_settings.DEFAULTS["validation"])
+                bsl_settings.command(ws, dict(request, op="save", changes={key: data}, stamps=first.get("stamps")))
+                with self.assertRaisesRegex(ValueError, "bsl-settings.json"):
+                    bsl_settings.command(ws, dict(request, op="save", changes={key: bsl_settings.HEADER},
+                                                  stamps=second.get("stamps")))
+                self.assertEqual(bsl_settings.command(ws, request)["scopes"][key], data)
+
+    def test_broken_settings_reset(self):
+        path = self.root / ".BetterTools/bsl-settings.json"
+        path.parent.mkdir(exist_ok=True)
+        path.write_bytes(b"{")
+        with self.session() as page:
+            page.evaluate("ideSettings.open('modules')")
+            expect(page.locator("#bslScope")).to_be_visible()
+            expect(page.locator("#wsDialog")).to_contain_text(str(path))
+            self.assertEqual(path.read_bytes(), b"{")
+            page.get_by_text("Сбросить настройки файла").click()
+            page.click("#wsApply")
+            expect(page.locator("#wsDialog")).not_to_be_visible()
+            self.assertEqual(json.loads(path.read_bytes())["version"], 1)
+
+    def test_partial_settings(self):
+        import bsl_settings
+        path = self.root / ".BetterTools/bsl-settings.json"
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(json.dumps(dict(bsl_settings.HEADER, future=1, formatting=dict(tabSize=3, extra=1),
+            validation=dict(profiles=[dict(name="Old", rules={"Future": False, "LineLength": False},
+                parameters={"LineLength": {"future": 1, "maxLineLength": 150}})]))), "utf8")
+        data = bsl_settings.read(None, dict(id="main", path=str(self.root), kind="configuration"))
+        self.assertEqual(data["formatting"], dict(bsl_settings.DEFAULTS["formatting"], tabSize=3))
+        self.assertEqual(bsl_settings.profile(data), dict(name="Old", rules={"LineLength": False},
+                         parameters={"LineLength": {"maxLineLength": 150}}))
+
     def test_project_and_defaults(self):
         addon = self.folder / "addon"
         write(addon, "Configuration.xml", descriptor("Configuration", "Дополнение",
@@ -101,28 +144,33 @@ class ModulePreferences(Browser):
         original = ws.language(dump)
         local = dict(bsl_settings.HEADER, validation=dict(
             selected=0, profiles=[dict(name="Local", rules={"AwaitOutsideAsync": False})]))
-        reply = bsl_settings.command(ws, dict(op="save", revision=ws.state["revision"], changes={"main": local}))
+        reply = bsl_settings.command(ws, dict(op="save", revision=ws.state["revision"],
+            stamps=bsl_settings.command(ws, dict(op="read", revision=ws.state["revision"]))["stamps"], changes={"main": local}))
         self.assertTrue(reply["main"]["recheck"])
         self.assertFalse(reply["main"]["restart"])
         self.assertIs(original, ws.language(dump))
         self.assertEqual(off.keys() & codes(), {"LineLength"})
         local["validation"]["profiles"][0].update(
             parameters={"LineLength": {"maxLineLength": 250, "excludeTrailingComments": True}})
-        bsl_settings.command(ws, dict(op="save", revision=ws.state["revision"], changes={"main": local}))
+        bsl_settings.command(ws, dict(op="save", revision=ws.state["revision"],
+            stamps=bsl_settings.command(ws, dict(op="read", revision=ws.state["revision"]))["stamps"], changes={"main": local}))
         self.assertNotIn("LineLength", codes())
         local["validation"]["profiles"][0]["parameters"]["LineLength"]["maxLineLength"] = 100
-        bsl_settings.command(ws, dict(op="save", revision=ws.state["revision"], changes={"main": local}))
+        bsl_settings.command(ws, dict(op="save", revision=ws.state["revision"],
+            stamps=bsl_settings.command(ws, dict(op="read", revision=ws.state["revision"]))["stamps"], changes={"main": local}))
         self.assertIn("LineLength", codes())
         original = ws.language(dump)
         local["validation"]["profiles"][0]["severity"] = {"LineLength": 4}
-        result = bsl_settings.command(ws, dict(op="save", revision=ws.state["revision"], changes={"main": local}))
+        result = bsl_settings.command(ws, dict(op="save", revision=ws.state["revision"],
+            stamps=bsl_settings.command(ws, dict(op="read", revision=ws.state["revision"]))["stamps"], changes={"main": local}))
         self.assertFalse(result["main"]["restart"])
         self.assertIs(original, ws.language(dump))
         items = original.assist(dict(action="diagnostic", path=COMMON, text=text))["items"]
         self.assertEqual({item["severity"] for item in items if item["code"] == "LineLength"}, {4})
         for rules in (off, {}):
             data = dict(bsl_settings.HEADER, validation=dict(selected=0, profiles=[dict(name="Check", rules=rules)]))
-            result = bsl_settings.command(ws, dict(op="save", revision=ws.state["revision"], changes={"main": data}))
+            result = bsl_settings.command(ws, dict(op="save", revision=ws.state["revision"],
+            stamps=bsl_settings.command(ws, dict(op="read", revision=ws.state["revision"]))["stamps"], changes={"main": data}))
             self.assertTrue(result["main"]["restart"])
             self.assertEqual(off.keys() & codes(), set() if rules else off.keys())
 
@@ -340,7 +388,8 @@ class ModulePreferences(Browser):
         self.assertFalse(bsl_settings.activation(project)["MagicNumber"])
         settings = dict(bsl_settings.HEADER, validation=dict(
             selected=0, profiles=[dict(name="Local", rules=dict(LineLength=False))]))
-        bsl_settings.command(ws, dict(op="save", revision=ws.state["revision"], changes={project["id"]: settings}))
+        bsl_settings.command(ws, dict(op="save", revision=ws.state["revision"],
+            stamps=bsl_settings.command(ws, dict(op="read", revision=ws.state["revision"]))["stamps"], changes={project["id"]: settings}))
         server = ws.language(ws.resolve(COMMON)[0])
         root = server._analysis_root()
         self.assertTrue(root.is_relative_to(ws.runtime))
@@ -370,7 +419,8 @@ class ModulePreferences(Browser):
         parameters["BadWords"]["badWords"] = r'новый|слово\\"'
         prefs = dict(bsl_settings.HEADER, validation=dict(
             selected=0, profiles=[dict(name="All", rules={}, parameters=parameters)]))
-        bsl_settings.command(ws, dict(op="save", revision=ws.state["revision"], changes={project["id"]: prefs}))
+        bsl_settings.command(ws, dict(op="save", revision=ws.state["revision"],
+            stamps=bsl_settings.command(ws, dict(op="read", revision=ws.state["revision"]))["stamps"], changes={project["id"]: prefs}))
         dump = ws.resolve(COMMON)[0]
         root = ws.language(dump)._analysis_root()
         parsed = tomllib.loads((root / "bsl-analyzer.toml").read_text("utf8"))["diagnostics"]["parameters"]
@@ -380,7 +430,8 @@ class ModulePreferences(Browser):
         original = b'{"diagnostics":{"parameters":{"LineLength":{"maxLineLength":160,"checkMethodDescription":false}}}}'
         config.write_bytes(original)
         prefs["validation"]["profiles"][0]["parameters"] = {"LineLength": {"maxLineLength": 175}}
-        bsl_settings.command(ws, dict(op="save", revision=ws.state["revision"], changes={project["id"]: prefs}))
+        bsl_settings.command(ws, dict(op="save", revision=ws.state["revision"],
+            stamps=bsl_settings.command(ws, dict(op="read", revision=ws.state["revision"]))["stamps"], changes={project["id"]: prefs}))
         root = ws.language(dump)._analysis_root()
         params = json.loads((root / config.name).read_text("utf8"))["diagnostics"]["parameters"]
         self.assertEqual(params, {"LineLength": {"maxLineLength": 175, "checkMethodDescription": False}})
