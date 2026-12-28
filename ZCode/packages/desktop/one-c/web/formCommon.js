@@ -195,11 +195,14 @@ globalThis.formControlLayout = (() => {
 
   function table(v, path, key) {
     const settings = [];
+    const dynamic = path?.dynamicList || path?.mainList ||
+      (path?.baseTypes ?? path?.types)?.some(t => t.split(":").pop() === "DynamicList");
     if (!path || (path.composerParent && key.endsWith(".UserSettings"))) settings.push("ViewMode ComplexSettingsViewMode");
     if (path?.listPart) settings.push("ViewMode");
     if (!path || path.listPart) settings.push("SettingsNamedItemDetailedRepresentation");
-    if (!path) settings.push("AutoRefresh AutoRefreshPeriod Period ChoiceFoldersAndItems RestoreCurrentRow TopLevelParent",
-      "ShowRoot AllowRootChoice AllowGettingCurrentRowURL UpdateOnDataChange UserSettingsGroup TreeSpecialSearch");
+    if (!path || dynamic) settings.push("AutoRefresh AutoRefreshPeriod Period ChoiceFoldersAndItems RestoreCurrentRow TopLevelParent",
+      "ShowRoot AllowRootChoice AllowGettingCurrentRowURL UpdateOnDataChange UserSettingsGroup");
+    if (!path) settings.push("TreeSpecialSearch");
     return [
       ["Name Title DataPath TitleLocation Visible UserVisible Enabled ReadOnly Autofill SkipOnInput DefaultItem ChoiceMode MultipleChoice DisplayImportance", server],
       ["CommandBarLocation ChangeRowSet ChangeRowOrder CommandSet Representation RowInputMode SelectionMode RowSelectionMode RowActionsShowType",
@@ -207,7 +210,7 @@ globalThis.formControlLayout = (() => {
         ...settings,
         "RowPictureDataPath RowsPicture HorizontalScrollBar VerticalScrollBar InitialListView InitialTreeView InitialRowActivation",
         "SearchStringLocation ViewStatusLocation SearchControlLocation HierarchyPanelLocation RefreshRequest CurrentRowUse BehaviorOnHorizontalCompression",
-        "RowFilter MarkRequiredComplete MobileDeviceTableType CardBehaviorOnVerticalCompression CellHyperlinksRepresentation"],
+        dynamic ? "" : "RowFilter", "MarkRequiredComplete MobileDeviceTableType CardBehaviorOnVerticalCompression CellHyperlinksRepresentation"],
       [v.has("HorizontalLinesBWA") ? "HorizontalLinesBWA VerticalLinesBWA UseAlternationRowColorBWA" : "HorizontalLines VerticalLines UseAlternationRowColor",
         colors, titleStyle, "SaveColors IconSaveColorsKey ShapeSaveColorsKey"],
       ["Width", limit(v, "Width"), "HeightControlVariant Height", limit(v, "Height"), "HeightInTableRows", limit(v, "RowsCount"),
@@ -220,8 +223,7 @@ globalThis.formControlLayout = (() => {
     if (Object.hasOwn(usage, kind)) return field(kind, node, path, v);
     if (kind === "AutoCommandBar") return [["DisplayImportance Autofill HorizontalAlign"]];
     if (Object.hasOwn(groups, kind)) return groupSections(kind, v);
-    if (kind === "Table" && !path?.types?.some(t => t.endsWith(":DynamicList")) && !path?.mainList && !path?.dynamicList)
-      return table(v, path, v.get("DataPath"));
+    if (kind === "Table") return table(v, path, v.get("DataPath"));
     if (kind === "Button") return [
       ["Name Title Type CommandName Visible UserVisible Enabled Representation Picture DefaultButton SkipOnInput DefaultItem",
         "Check RepresentationInContextMenu DisplayImportance LocationInCommandBar CommandUniqueness", server],

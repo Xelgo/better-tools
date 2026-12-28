@@ -139,13 +139,16 @@ def table_properties(node, paths):
     info = paths.get(path)
     if not info:
         return
-    if info.get("dynamicList"):
+    types = info.get("baseTypes", info.get("types", ()))
+    source = types[0].split(":")[-1] if len(types) == 1 else ""
+    if info.get("dynamicList") or info.get("mainList") or source == "DynamicList":
         hidden = _OTHER_TABLES
-    elif info.get("listPart") or info.get("types") in (["v8:ValueTable"], ["v8:ValueTree"], ["v8:ValueListType"]) or info.get("member"):
+    elif info.get("listPart") or source in ("ValueTable", "ValueTree", "ValueListType") or info.get("member"):
         hidden = _LIST_ONLY
     else:
         return
-    node["props"] = [p for p in node["props"] if p["key"] not in hidden]
+    # 按来源只过滤隐式属性。已写入 XML 的值必须可见，用户才能检查或重置它们。
+    node["props"] = [p for p in node["props"] if not p.get("implicit") or p["key"] not in hidden]
 
 
 def describe(doc):
