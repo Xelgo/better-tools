@@ -381,12 +381,21 @@ class ModuleSearch(Browser):
             expect(hits).to_have_count(1000)
             expect(hits.filter(has_text="обмена")).to_have_count(1)
             expect(page.locator("#searchProgress")).to_contain_text("Показаны первые 1000")
-            # The page still has the project, the server has already detached it.
-            page.evaluate('projects.post({op: "detach", id: "main"})')
+            # 同步可能在搜索前移除项目。暂缓返回项目列表，让页面仍然搜索服务端刚断开的项目。
+            held = []
+            page.route("**/api/workspace?*", held.append, times=1)
+            with page.expect_request("**/api/workspace?*"):
+                page.evaluate('projects.post({op: "detach", id: "main"})')
+            try:
+                expect(self.search(page, "Маркер")).to_have_count(3)
+                expect(page.locator("#wsHits > details > summary").filter(has_text="src")).to_contain_text("Не удалось")
+                expect(page.locator("#searchProgress")).to_contain_text("Совпадений — 3")
+                expect(page.locator("#searchProgress")).to_contain_text("Не удалось проверить полностью — src")
+            finally:
+                held[0].continue_()
+            page.wait_for_function("!projects.nodes.some(p => p.label === 'src')")
             expect(self.search(page, "Маркер")).to_have_count(3)
-            expect(page.locator("#wsHits > details > summary").filter(has_text="src")).to_contain_text("Не удалось")
-            expect(page.locator("#searchProgress")).to_contain_text("Совпадений — 3")
-            expect(page.locator("#searchProgress")).to_contain_text("Не удалось проверить полностью — src")
+            expect(page.locator("#searchProgress")).not_to_contain_text("Не удалось")
 
     def test_removed_file(self):
         with self.session() as page:
