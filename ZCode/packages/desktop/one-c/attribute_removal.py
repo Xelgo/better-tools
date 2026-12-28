@@ -50,6 +50,9 @@ def checked_patch(raw, changes, orders, data, mode, removals=(), *, dump=None):
     return patch_xml(raw, changes, orders, removals, title_languages=languages)
 
 
+EXCLUDED_FOLDERS = {".git", ".build", ".bettertools", ".metadata", ".better-tools", ".svn", ".hg"}
+
+
 def files(dump, nested=()):
     folders = [str(dump.source_root)]
     if dump.external:
@@ -58,7 +61,7 @@ def files(dump, nested=()):
         folder = folders.pop()
         with os.scandir(folder) as entries:
             for item in entries:
-                if item.name.casefold() in (".git", ".build", ".bettertools", ".metadata", ".better-tools", ".svn", ".hg"):
+                if item.name.casefold() in EXCLUDED_FOLDERS:
                     continue
                 info = item.stat(follow_symlinks=False)
                 if item.is_symlink() or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:

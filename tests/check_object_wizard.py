@@ -76,7 +76,9 @@ def rollback(folder):
                     raise AssertionError("Не проверен откат")
             assert files(root) == before
             assert not (root / "CommonModules/Новый").exists()
-            attribute_rename.run(ws, args, apply=True)
+            with patch.object(attribute_rename.Plan, "candidates", side_effect=AssertionError("Повторный поиск")), \
+                    patch.object(attribute_rename.Plan, "module_rows", side_effect=AssertionError("Повторный разбор BSL")):
+                attribute_rename.run(ws, args, apply=True)
             assert (root / "CommonModules/Новый/Ext/Module.bsl").is_file()
             assert (root / other).read_text("utf-8-sig") == "Новый.Тест(); // Старый"
     finally:
@@ -110,6 +112,8 @@ def scenario(browser, folder, separate):
         assert not post(request | dict(newName="Партнеры"), True).ok
         assert not post(request | dict(newName="../Выход"), True).ok
         assert not post(request | dict(fqn="Document.Товары"), True).ok
+        asset.unlink()
+        assert not post(request, True).ok
         asset.write_bytes(b"changed")
         assert not post(request, True).ok
         asset.write_bytes(bytes(range(256)))
