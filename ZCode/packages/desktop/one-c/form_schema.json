@@ -522,6 +522,7 @@
     "AssociatedTableElementId": ["",null]
   }],
   "Table": ["", {
+    "DisplayImportance": ["DisplayImportance","Auto"],
     "Representation": ["TableRepresentation","HierarchicalList"],
     "Visible": ["boolean","true"],
     "UserVisible": ["AdjustableBoolean",null],
@@ -614,6 +615,7 @@
     "OnMainServerUnavalableBehavior": ["OnMainServerUnavalableBehavior","Auto"]
   }],
   "Button": ["", {
+    "DisplayImportance": ["DisplayImportance","Auto"],
     "Type": ["ManagedFormButtonType",null],
     "Visible": ["boolean","true"],
     "UserVisible": ["AdjustableBoolean",null],
@@ -845,6 +847,7 @@
     "OnMainServerUnavalableBehavior": ["OnMainServerUnavalableBehavior","Auto"]
   }],
   "Decoration": ["", {
+    "DisplayImportance": ["DisplayImportance","Auto"],
     "Visible": ["boolean","true"],
     "UserVisible": ["AdjustableBoolean",null],
     "Enabled": ["boolean","true"],
@@ -869,6 +872,7 @@
     "OnMainServerUnavalableBehavior": ["OnMainServerUnavalableBehavior","Auto"]
   }],
   "Addition": ["", {
+    "DisplayImportance": ["DisplayImportance","Auto"],
     "Source": ["AdditionSource",null],
     "AdditionSource": ["AdditionSource",null],
     "Visible": ["boolean","true"],
@@ -882,6 +886,7 @@
     "GroupVerticalAlign": ["ItemVerticalAlignment","Auto"]
   }],
   "GroupBase": ["", {
+    "DisplayImportance": ["DisplayImportance","Auto"],
     "Visible": ["boolean","true"],
     "UserVisible": ["AdjustableBoolean",null],
     "Enabled": ["boolean","true"],
@@ -1613,6 +1618,7 @@
     "AppearanceMode": ["FormCommandBarAppearanceMode","CommandBar"]
   }],
   "Table": ["", {
+    "DisplayImportance": ["DisplayImportance","Auto"],
     "Representation": ["TableRepresentation","HierarchicalList"],
     "Visible": ["boolean","true"],
     "UserVisible": ["AdjustableBoolean",null],
@@ -1722,6 +1728,7 @@
     "OnMainServerUnavalableBehavior": ["OnMainServerUnavalableBehavior","Auto"]
   }],
   "Button": ["", {
+    "DisplayImportance": ["DisplayImportance","Auto"],
     "Type": ["ManagedFormButtonType",null],
     "Visible": ["boolean","true"],
     "UserVisible": ["AdjustableBoolean",null],

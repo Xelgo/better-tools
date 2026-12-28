@@ -36,6 +36,24 @@ def fields(raw):
 
 
 class StringFieldValues(unittest.TestCase):
+    def test_display_importance_is_an_attribute(self):
+        for version in ("2.20", "2.21"):
+            raw = form(version, '<DisplayImportance>Low</DisplayImportance>').replace(
+                b'name="Field1"', b'custom=\' DisplayImportance="Low" >\' name="Field1"')
+            key = fields(raw)["InputField"]["DisplayImportance"]
+            self.assertEqual(key["value"], "Auto")
+            self.assertTrue(key["implicit"])
+            changed = patch_xml(raw, {key["id"]: "VeryHigh"})
+            field = xml(changed).find("ChildItems/InputField")
+            self.assertEqual(field.get("DisplayImportance"), "VeryHigh")
+            self.assertEqual(field.findtext("DisplayImportance"), "Low")
+            current = fields(changed)["InputField"]["DisplayImportance"]
+            self.assertFalse(current["implicit"])
+            self.assertEqual(current["value"], "VeryHigh")
+            self.assertEqual(patch_xml(changed, {current["id"]: "Auto"}), raw)
+            with self.assertRaises(ValueError):
+                patch_xml(raw, {key["id"]: "Unknown"})
+
     def test_designer_fields_and_defaults(self):
         for version in ("2.20", "2.21"):
             props = fields(form(version))

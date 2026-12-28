@@ -1,5 +1,6 @@
 """Simple Designer values with nested XML for managed form fields."""
 
+import re
 from xml.sax.saxutils import escape
 
 import designer_xml
@@ -7,7 +8,7 @@ from language import tr
 from xml_schema import Field
 
 
-PICTURES = {"ChoiceButtonPicture", "ValuesPicture"}
+PICTURES = {"ChoiceButtonPicture", "ValuesPicture", "HeaderPicture", "FooterPicture", "RowsPicture"}
 NESTED = PICTURES | {"Border", "TypeLink"}
 _CONTROL_TYPE = "{http://www.w3.org/2001/XMLSchema-instance}type"
 _BORDERS = {
@@ -20,16 +21,45 @@ _BORDERS = {
 _DESIGNER_NAMES = {
     "DefaultItem", "DropListButton", "Wrap", "ChooseType", "HorizontalAlign",
     "GroupVerticalAlign", "GroupHorizontalAlign", "EnableStartDrag", "EnableDrag", "FileDragMode",
-    "AutoMaxHeight", "AutoMaxWidth",
+    "AutoMaxHeight", "AutoMaxWidth", "ExtendedEditMultipleValues", "ShowTitle", "AutoInsertNewRow",
+}
+_CONTROL_LABELS = {
+    "Shape": tr.mark("Фигура"),
+    "WidthInMonths": tr.mark("Ширина в месяцах"),
+    "HeightInMonths": tr.mark("Высота в месяцах"),
+    "VerticalAlign": tr.mark("Вертикальное положение"),
+    "HeaderHorizontalAlign": tr.mark("Горизонтальное положение в шапке"),
+    "FooterHorizontalAlign": tr.mark("Горизонтальное положение в подвале"),
+    "ShowPercent": tr.mark("Отображать проценты"),
+    "Edit": tr.mark("Редактирование"),
+    "PagesRepresentation": tr.mark("Отображение страниц"),
+    "AdditionSource": tr.mark("Источник"),
+    "BlackAndWhiteView": tr.mark("Черно-белый просмотр"),
+    "SelectionShowMode": tr.mark("Режим отображения выделения"),
+    "ViewScalingMode": tr.mark("Режим масштабирования просмотра"),
+    "VerticalScrollBar": tr.mark("Вертикальная полоса прокрутки"),
+    "HorizontalScrollBar": tr.mark("Горизонтальная полоса прокрутки"),
+    "SearchOnInput": tr.mark("Поиск при вводе"),
+    "RowPictureDataPath": tr.mark("Путь к данным картинки строки"),
+    "ButtonColor": tr.mark("Цвет фона кнопок"),
+    "MarkingAppearance": tr.mark("Отображение разметки"),
+    "Group": tr.mark("Группировка"),
 }
 
 
 def label(kind, key, mapping, fallback):
-    if kind in ("InputField", "LabelField", "RadioButtonField", "PictureField", "HTMLDocumentField", "TextDocumentField"):
+    if kind in ("UsualGroup", "Page"):
+        if key == "HorizontalAlign":
+            return tr.mark("Горизонтальное положение подчинённых")
         if key == "VerticalAlign":
-            return tr.mark("Вертикальное положение")
+            return tr.mark("Вертикальное положение подчинённых")
+    if kind == "Button" and key == "Type":
+        return tr.mark("Вид")
+    if kind.endswith(("Field", "Decoration", "Addition", "Group")) or kind in (
+            "Page", "Pages", "Popup", "Button", "CommandBar", "AutoCommandBar", "Table"):
         if key in _DESIGNER_NAMES:
             return mapping.label
+        return _CONTROL_LABELS.get(key, fallback)
     return fallback
 
 
@@ -48,8 +78,9 @@ def link_targets(root):
 
 def schema_for(item, schema, targets):
     replacements = {}
-    if item.tag in ("LabelField", "PictureField") and "Border" in schema:
-        default = "Single" if item.tag == "PictureField" else "WithoutBorder"
+    if item.tag in ("LabelField", "PictureField", "CalendarField", "PeriodField", "LabelDecoration",
+                    "PictureDecoration", "ViewStatusAddition") and "Border" in schema:
+        default = "Single" if item.tag in ("PictureField", "CalendarField", "PeriodField") else "WithoutBorder"
         replacements["Border"] = Field("choice", default=default, choices=_BORDERS, label=schema["Border"].label)
     if item.tag == "InputField" and "TypeLink" in schema and len(item.findall("DataPath")) <= 1:
         choices = {"": tr.mark("Не задано"), **targets}
@@ -60,6 +91,19 @@ def schema_for(item, schema, targets):
     for key in PICTURES.intersection(schema):
         replacements[key] = Field("picture", default="", label=schema[key].label)
     return schema | replacements if replacements else schema
+
+
+def set_importance(raw, start, end, value):
+    # Изменяем только атрибут открывающего тега, сохраняя кавычки и содержимое элемента.
+    opening = re.compile(rb"""<(?:"[^"]*"|'[^']*'|[^"'>])*>""").match(raw, start, end)
+    if not opening:
+        raise ValueError(tr("Не найдено начало элемента XML"))
+    for match in re.finditer(rb"""(\s+)([^\s=]+)\s*=\s*(["'])(.*?)\3""", opening[0], re.S):
+        if match[2] == b"DisplayImportance":
+            left, right = match.span(4 if value else 0)
+            return raw[:start + left] + value.encode() + raw[start + right:]
+    at = opening.end() - (2 if opening[0].endswith(b"/>") else 1)
+    return raw[:at] + b' DisplayImportance="' + value.encode() + b'"' + raw[at:]
 
 
 def read(field):
