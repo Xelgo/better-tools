@@ -25,16 +25,32 @@ function folderHint(target) {
   dialog.showErrorBox(app.name, tr("Откройте папку выгрузки или рабочую область с этим проектом. Файлы EPF и ERF можно подключить в навигаторе."));
 }
 
-async function locate(input) {
-  const file = resolve(input);
+const lookupTimeout = 15000;
+
+async function inspect(file) {
   const info = await stat(file).catch(() => undefined);
   if (info?.isDirectory()) return { root: await realpath(file) };
-  if (!info?.isFile() || ![".bsl", ".xml"].includes(extname(file).toLowerCase())) return;
+  if (info?.isFile() && [".bsl", ".xml"].includes(extname(file).toLowerCase())) return file;
+}
+
+async function locate(input) {
+  // Сетевой путь может не ответить ещё до запуска Python.
+  let timer, file;
+  try {
+    file = await Promise.race([inspect(resolve(input)), new Promise(done => { timer = setTimeout(done, lookupTimeout); })]);
+  } finally {
+    clearTimeout(timer);
+  }
+  if (typeof file !== "string") return file;
   const python = findPython(process.env, process.platform, tr);
   const script = join(app.getAppPath(), "one-c", "desktop_file.py");
-  const { stdout } = await promisify(execFile)(python, ["-I", "-B", "-X", "utf8", script, file],
-    { windowsHide: true, encoding: "utf8" });
-  return JSON.parse(stdout);
+  try {
+    const { stdout } = await promisify(execFile)(python, ["-I", "-B", "-X", "utf8", script, file],
+      { windowsHide: true, encoding: "utf8", timeout: lookupTimeout, killSignal: "SIGKILL" });
+    return JSON.parse(stdout);
+  } catch (error) {
+    if (!error.killed) throw error;
+  }
 }
 
 function deliver(target) {

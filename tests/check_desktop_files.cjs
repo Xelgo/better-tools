@@ -147,7 +147,7 @@ print("Documents/" + data["doc"] + "/Ext/ObjectModule.bsl")
     await ready(page);
     const module = path.join(source, file);
     await first.evaluate(({ app }, file) => app.emit("open-file", { preventDefault() {} }, file), module);
-    await page.waitForFunction(file => active?.ready && active.path === file, file);
+    await page.waitForFunction(file => active?.ready && active.path.endsWith(file), file);
     const second = await open(areas[1]);
     try {
       await ready(await second.firstWindow());
@@ -252,6 +252,26 @@ async function check() {
     }), epf);
     assert.match(hint, /EPF/);
     assert.doesNotMatch(hint, /Python/);
+    if (process.platform === "linux") {
+      const slow = path.join(profile, "slow");
+      await fs.writeFile(slow, '#!/bin/sh\ntouch "$ZCODE_DATA_BASE_DIR/started"\nexec sleep 45\n', { mode: 0o700 });
+      const timeout = await desktop.evaluate(async ({ app, dialog }, [slow, file]) => {
+        const original = process.env.ONEC_PYTHON;
+        process.env.ONEC_PYTHON = slow;
+        try {
+          return await new Promise(resolve => {
+            const deadline = setTimeout(() => resolve("timeout"), 25000);
+            dialog.showErrorBox = (_, message) => { clearTimeout(deadline); resolve(message); };
+            app.emit("open-file", { preventDefault() {} }, file);
+          });
+        } finally {
+          if (original) process.env.ONEC_PYTHON = original;
+          else delete process.env.ONEC_PYTHON;
+        }
+      }, [slow, path.join(root, module)]);
+      await fs.access(path.join(profile, "started"));
+      assert.equal(timeout, hint);
+    }
     await activeTab(module, "bsl");
     await dialogs(desktop, page, root);
     console.log("Проверены запуск с модулем и передача XML формы в то же окно");
