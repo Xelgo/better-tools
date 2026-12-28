@@ -318,18 +318,21 @@ window.formList = (() => {
       locked ? "" : tr("Применить"), async () => {
         if (locked) return;
         if (t.doc !== doc) throw Error(tr("Форма изменилась. Откройте настройки заново."));
-        const customKey = manual.checked && !table.value;
-        const next = {
-          manual: manual.checked, read: !!table.value && $("listRead").checked,
-          query: manual.checked ? query.value : s.manual ? "" : s.query, table: table.value,
-          keyType: customKey ? key.value : "",
-          keys: customKey && key.value !== "RowNumber" ? keys.value.split(/[,\s]+/).filter(Boolean) : [],
-          autoFill: !manual.checked || $("listAutoFill").checked, autoSave: $("listAutoSave").checked,
-          getInvisible: $("listGetInvisible").checked,
-        };
+        const next = { manual: manual.checked, table: table.value,
+          autoSave: $("listAutoSave").checked, getInvisible: $("listGetInvisible").checked };
+        if (table.value) next.read = $("listRead").checked;
+        if (manual.checked) {
+          if (query.value !== initialQuery) next.query = query.value;
+          next.autoFill = $("listAutoFill").checked;
+          if (!table.value) {
+            if (key.value !== initialKey) next.keyType = key.value;
+            if (!keys.disabled && keys.value !== initialKeys) next.keys = keys.value.split(/[,\s]+/).filter(Boolean);
+          }
+        }
         const sections = changes();
         const patch = { name: node.name };
-        if (JSON.stringify(next) !== JSON.stringify(s)) patch.settings = next;
+        const changed = Object.entries(next).filter(([k, value]) => JSON.stringify(value) !== JSON.stringify(s[k]));
+        if (changed.length) patch.settings = Object.fromEntries(changed);
         if (Object.keys(sections).length) patch.sections = sections;
         if (patch.settings || patch.sections) await formElementsDraft.changeList(t, patch);
       });
@@ -353,11 +356,12 @@ window.formList = (() => {
     query.value = s.query;
     key.value = s.keyType;
     keys.value = s.keys.join(", ");
+    const initialQuery = query.value, initialKey = key.value, initialKeys = keys.value;
     function refresh() {
       $("listManualOptions").hidden = !manual.checked;
       $("listNotice").hidden = manual.checked || !s.manual;
       $("listKeyOptions").hidden = !!table.value;
-      keys.disabled = locked || key.value === "RowNumber";
+      keys.disabled = locked || !["FieldValue", "RowKey"].includes(key.value);
       $("listRead").disabled = locked || !table.value;
       table.required = !manual.checked;
     }
@@ -370,7 +374,11 @@ window.formList = (() => {
       }
       refresh();
     };
-    table.onchange = key.onchange = refresh;
+    table.onchange = refresh;
+    key.onchange = () => {
+      refresh();
+      if (keys.disabled) keys.value = "";
+    };
     refresh();
     if (locked) {
       for (const el of $("listSource").querySelectorAll("select, input, button")) el.disabled = true;

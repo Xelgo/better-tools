@@ -518,7 +518,7 @@ function registerDynamicList(tool, fqn, formFile) {
   }).partial();
   tool("form_dynamic_list",
     "Прочитать динамический список по имени реквизита name. Для записи передайте revision и изменения settings или sections. " +
-    "Создать реквизит — create=true и settings.table либо manual=true с query внутри settings. Без основной таблицы задайте keyType и keys. " +
+    "Создать реквизит — create=true и settings.table либо manual=true с query внутри settings. Без основной таблицы задайте keyType и keys. При keyType=Auto поля ключа очищаются. " +
     "Каждый переданный раздел sections заменяет свои строки целиком, [] очищает, null в ответе означает только чтение. " +
     "Для отбора, порядка, группировки и оформления укажите поле без имени списка. Для всей строки оформления field пустое. " +
     "Через add_form_element разместите таблицу с dataPath=name и columns или добавьте колонку с parent и полным dataPath. " +
@@ -546,14 +546,8 @@ function registerDynamicList(tool, fqn, formFile) {
       if (create && !settings) throw Error("Укажите основную таблицу или произвольный запрос в settings");
       const dynamicList = { name };
       if (settings) {
-        const next = { ...(source?.settings ?? { manual: false, read: true, query: "", table: "", keyType: "", keys: [] }),
-          ...settings };
-        if (settings.manual === false && settings.autoFill === undefined) next.autoFill = true;
-        if (next.keyType === "Auto") next.keyType = "";
-        if (!next.manual && settings.query) throw Error("Для текста запроса укажите manual=true");
-        if (next.table && !settings.keyType && !settings.keys) Object.assign(next, { keyType: "", keys: [] });
-        if (next.keyType === "RowNumber" && !settings.keys) next.keys = [];
-        dynamicList.settings = next;
+        if (settings.query && !(settings.manual ?? source?.settings.manual)) throw Error("Для текста запроса укажите manual=true");
+        dynamicList.settings = settings.keyType === "Auto" ? { ...settings, keyType: "", keys: [] } : settings;
       }
       if (sections) dynamicList.sections = sections;
       const formSteps = create ? [{ attribute: { name, type: "DynamicList" } }] : [];

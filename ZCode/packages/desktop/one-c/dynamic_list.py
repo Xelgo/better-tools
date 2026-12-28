@@ -45,36 +45,63 @@ def source(dump, table):
     return None
 
 
-def values(spec, old, dump):
-    if isinstance(spec, dict):
-        spec = {key: old[key] for key in FLAGS} | spec
-    if (not isinstance(spec, dict) or spec.keys() != old.keys()
-            or not all(isinstance(spec[k], type(v)) for k, v in old.items())):
+def apply_settings(old, patch):
+    if (not isinstance(patch, dict) or patch.keys() - old.keys()
+            or not all(isinstance(value, type(old[key])) for key, value in patch.items())):
         raise ValueError(tr("Проверьте настройки динамического списка"))
-    table, query = spec["table"], spec["query"].replace("\r\n", "\n").replace("\r", "\n")
-    if table and table != old["table"] and source(dump, table) is None:
-        raise ValueError(tr("Основная таблица не найдена в конфигурации"))
-    if not table and not spec["manual"]:
-        raise ValueError(tr("Выберите основную таблицу"))
-    if not spec["manual"] and (old["manual"] or query != old["query"]):
-        query = ""
-    if spec["manual"] and not query.strip():
-        raise ValueError(tr("Введите текст запроса"))
-    if BAD_TEXT.search(query):
-        raise ValueError(tr("Недопустимый символ в тексте запроса"))
-    key, fields = spec["keyType"], spec["keys"]
+    spec = old | patch
+    if spec["table"] and spec["table"] != old["table"]:
+        spec["keyType"] = patch.get("keyType", "")
+        spec["keys"] = patch.get("keys", [])
+    if patch.get("keyType") in ("", "RowNumber") and "keys" not in patch:
+        spec["keys"] = []
+    if not spec["manual"] and (old["manual"] or spec["query"] != old["query"]):
+        spec["query"] = ""
+    return spec
+
+
+def check_key(key, fields, table):
     if (key not in KEYS or any(not isinstance(f, str) or not NAME.fullmatch(f) for f in fields)
             or len({f.casefold() for f in fields}) != len(fields)
-            or table and (key or fields) or key == "RowNumber" and fields):
+            or table and (key or fields) or key in ("", "RowNumber") and fields):
         raise ValueError(tr("Проверьте тип и поля ключа"))
     if key == "FieldValue" and len(fields) != 1:
         raise ValueError(tr("Для ключа по значению выберите одно поле"))
     if key == "RowKey" and not fields:
         raise ValueError(tr("Укажите поля ключа строки"))
-    flags = {tag: [] if spec[key] else ["false"] for key, tag in FLAGS.items() if spec[key] != old[key]}
-    return dict(ManualQuery=[str(spec["manual"]).lower()], DynamicDataRead=[str(bool(table) and spec["read"]).lower()],
-                QueryText=[query] if query else [], MainTable=[table] if table else [],
-                KeyType=[key] if key else [], KeyField=fields, **flags)
+
+
+def values(spec, old, dump, create):
+    changed = {key for key in spec if spec[key] != old[key]}
+    table = spec["table"]
+    if table and "table" in changed and source(dump, table) is None:
+        raise ValueError(tr("Основная таблица не найдена в конфигурации"))
+    if create or changed.intersection(("table", "manual", "query")):
+        if not table and not spec["manual"]:
+            raise ValueError(tr("Выберите основную таблицу"))
+        if spec["manual"] and not spec["query"].strip():
+            raise ValueError(tr("Введите текст запроса"))
+        if BAD_TEXT.search(spec["query"]):
+            raise ValueError(tr("Недопустимый символ в тексте запроса"))
+    if create or changed.intersection(("table", "keyType", "keys")):
+        check_key(spec["keyType"], spec["keys"], table)
+
+    # В старых формах значения по умолчанию могут отсутствовать или быть записаны явно.
+    parts = {tag: [] if spec[key] else ["false"] for key, tag in FLAGS.items() if key in changed}
+    if create or "manual" in changed:
+        parts["ManualQuery"] = [str(spec["manual"]).lower()]
+    if create or "read" in changed or "table" in changed and not table:
+        parts["DynamicDataRead"] = [str(bool(table) and spec["read"]).lower()]
+    if "query" in changed:
+        query = spec["query"].replace("\r\n", "\n").replace("\r", "\n")
+        parts["QueryText"] = [query] if query else []
+    if "table" in changed:
+        parts["MainTable"] = [table] if table else []
+    if "keyType" in changed:
+        parts["KeyType"] = [spec["keyType"]] if spec["keyType"] else []
+    if "keys" in changed:
+        parts["KeyField"] = spec["keys"]
+    return parts
 
 
 def update(raw, root, node, spec, dump):
@@ -89,8 +116,9 @@ def update(raw, root, node, spec, dump):
     if spec is None and box is not None:
         return raw
     old = settings(attr)
-    parts = values(spec, old, dump)
-    if not spec.get("autoFill", old["autoFill"]):
+    spec = apply_settings(old, spec)
+    parts = values(spec, old, dump, box is None)
+    if not spec["autoFill"]:
         prefix = attr.get("name", "").casefold() + "."
         paths = (e.text or "" for e in root.findall("ChildItems//DataPath"))
         changed_key = spec["keys"] != old["keys"] or spec["keyType"] != old["keyType"]
@@ -117,7 +145,7 @@ def update(raw, root, node, spec, dump):
             raise ValueError(tr("Сложное свойство списка доступно только для чтения"))
         if found:
             index = tags.index(tag)
-            if tag == "QueryText" and parts[tag]:
+            if len(found) == len(parts[tag]) == 1:
                 path = f"{ref}.{index}"
                 start, end, left, right = _spans(raw, {path})[path]
                 raw = raw[:start] + left + escape(parts[tag][0]).encode() + right + raw[end:]
