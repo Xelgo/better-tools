@@ -24,6 +24,7 @@ window.bslDiagnostics = (() => {
     unsupported: tr("Сервер не поддерживает запрос диагностики"),
     failed: tr("Сервер BSL недоступен"),
     blocked: tr("Проверка отключена правилами поддержки"),
+    disabled: tr("Проверки выключены в настройках модулей BSL."),
   };
 
   function replace(path, items = []) {
@@ -106,12 +107,13 @@ window.bslDiagnostics = (() => {
     }
   }
 
-  function targets() {
+  function targets(includeDisabled = false) {
     return projects.nodes.filter(
       (p) =>
         p.cfg &&
         !p.data.delivery.locked &&
         !p.data.delivery.error &&
+        (includeDisabled || !p.project.bslChecksDisabled) &&
         (view.scope() === "all" || p.cfg.path === configuration?.path),
     );
   }
@@ -158,9 +160,10 @@ window.bslDiagnostics = (() => {
     if (panel.hidden || !configuration) return;
     selection = selectionKey();
     const roots = targets();
-    const key = roots.map((p) => p.workspaceId).join("/");
+    const empty = !roots.length && targets(true).length ? "disabled" : "blocked";
+    const key = roots.length ? roots.map((p) => p.workspaceId).join("/") : empty;
     if (key !== context?.key) {
-      const next = (context = { key, path: roots[0]?.cfg.path, state: roots.length ? "starting" : "blocked" });
+      const next = (context = { key, path: roots[0]?.cfg.path, state: roots.length ? "starting" : empty });
       if (roots.length)
         bslContext.ensureStarted(roots[0].cfg.path).then((state) => {
           if (next !== context) return;
@@ -191,6 +194,13 @@ window.bslDiagnostics = (() => {
     const version = model.getVersionId();
     const request = Symbol();
     entry.request = request;
+    if (projects.forPath(path)?.project.bslChecksDisabled) {
+      // After a profile change the new server still provides completion and navigation.
+      void bslContext.ensureStarted(path);
+      entry.pending = entry.failed = false;
+      replace(path);
+      return;
+    }
     const current = () =>
       live.get(path) === entry && entry.request === request && model.getVersionId() === version;
     entry.pending = true;
@@ -220,7 +230,8 @@ window.bslDiagnostics = (() => {
       entry.pending = true;
       entry.failed = false;
       replace(path);
-      timer = setTimeout(() => check(entry), 450);
+      if (projects.forPath(path)?.project.bslChecksDisabled) entry.pending = false;
+      else timer = setTimeout(() => check(entry), 450);
     });
     const dispose = model.onWillDispose(() => entry.detach());
     // 规则可能在模型仍打开时锁定模块。取消订阅并使在途诊断失效，解锁后只订阅一次。

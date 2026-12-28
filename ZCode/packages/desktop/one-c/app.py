@@ -80,6 +80,7 @@ from bsl_host import ElectronHost
 from reader_core import SEARCH_WASM
 import reader_processes
 import ide_settings
+import bsl_settings
 import git_history
 import git_restore
 import object_clipboard
@@ -1087,7 +1088,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         upload = (self.path in ("/api/create", "/api/save", "/api/bsl")
                   and self.headers.get_content_type() == "application/octet-stream")
-        if (not self.local() or self.path not in ('/api/document','/api/workspace','/api/discover','/api/local-platform','/api/browse','/api/save','/api/preview','/api/metadata-stamps','/api/common-modules','/api/create','/api/search','/api/usages','/api/bsl-definition','/api/check-object','/api/attribute-usage','/api/object-usage','/api/remove-object','/api/validate','/api/convert-xml','/api/syntax-help','/api/bsl','/api/pins','/api/session','/api/breakpoints','/api/ide-settings','/api/theme','/api/language','/api/form-look','/api/toolbar','/api/server-calls','/api/git-colors','/api/git-tree','/api/layout','/api/support','/api/criterion-fields','/api/events','/api/debug','/api/git','/api/git-history','/api/objects',
+        if (not self.local() or self.path not in ('/api/document','/api/workspace','/api/discover','/api/local-platform','/api/browse','/api/save','/api/preview','/api/metadata-stamps','/api/common-modules','/api/create','/api/search','/api/usages','/api/bsl-definition','/api/check-object','/api/attribute-usage','/api/object-usage','/api/remove-object','/api/validate','/api/convert-xml','/api/syntax-help','/api/bsl','/api/pins','/api/session','/api/breakpoints','/api/ide-settings','/api/bsl-settings','/api/theme','/api/language','/api/form-look','/api/toolbar','/api/server-calls','/api/git-colors','/api/git-tree','/api/layout','/api/support','/api/criterion-fields','/api/events','/api/debug','/api/git','/api/git-history','/api/objects',
                                                  '/api/register-recorders','/api/attribute-rename-review','/api/attribute-rename')
                 or self.headers.get('Origin') != 'http://' + self.headers['Host']
                 or self.headers.get('X-1C-Editor') != '1'
@@ -1330,6 +1331,8 @@ class Handler(BaseHTTPRequestHandler):
                     payload=write_pins(workspace,body.get('pins'))
                 elif self.path == '/api/breakpoints':
                     payload = breakpoints.write(workspace, body)
+                elif self.path == '/api/bsl-settings':
+                    payload = bsl_settings.command(workspace, body)
                 elif self.path == '/api/ide-settings':
                     payload = ide_settings.save(workspace, body.get('settings'))
                 elif self.path == '/api/language':

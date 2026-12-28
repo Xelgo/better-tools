@@ -9,7 +9,11 @@ CODES = ("QueryParameterNotSet", "AwaitOutsideAsync", "BuiltinMethodConflict")
 # Between two words. Each comment goes up to its line end, so there is only one way to read it.
 GAP = r"(?:\s|//[^\r\n]*[\r\n])+"
 # What a method must contain to be worth reading.
-SUBJECT = re.compile(rf"\b(?:(?:Новый|New){GAP}(?:Запрос|Query)|Ждать|Await)\b", re.I)
+QUERY = rf"(?:Новый|New){GAP}(?:Запрос|Query)"
+AWAIT = r"Ждать|Await"
+SUBJECT = re.compile(rf"\b(?:{QUERY}|{AWAIT})\b", re.I)
+QUERY_ONLY = re.compile(rf"\b{QUERY}\b", re.I)
+AWAIT_ONLY = re.compile(rf"\b(?:{AWAIT})\b", re.I)
 # The first and the last line of a method. A line inside a string starts with "|" and cannot look like them.
 BORDER = re.compile(rf"""[\r\n][ \t]*(?:(?P<first>(?:&\w+[ \t]+)?(?:(?:Асинх|Async){GAP})?
     (?:Процедура|Функция|Procedure|Function))|КонецПроцедуры|КонецФункции|EndProcedure|EndFunction)\b""", re.I | re.X)
@@ -76,9 +80,9 @@ class Query:
         yield from found.values()
 
 
-def methods(text):
+def methods(text, subject=SUBJECT):
     """Position, tokens and module variables of each method with a subject. Reading all of a huge module takes seconds."""
-    subjects = [match.start() for match in SUBJECT.finditer(text)]
+    subjects = [match.start() for match in subject.finditer(text)]
     # The added line end makes a border out of the first line too, and its position that of the next character in text.
     borders = [*BORDER.finditer("\n" + text)] if subjects else []
     # Two methods on one line, a missing end or a header in branches of "#Если": the borders are not certain.
@@ -175,17 +179,25 @@ def builtin_conflicts(text, names):
                 yield name.start(), name.end(), name[0]
 
 
-def check(text, rel="", dump=None):
+def check(text, rel="", dump=None, *, disabled=()):
     """Return LSP diagnostics. A broken body does not invalidate a known declaration."""
     unset, awaits = [], []
+    queries = "QueryParameterNotSet" not in disabled
+    async_calls = "AwaitOutsideAsync" not in disabled
     try:
-        for start, module, shared in methods(text):
-            unset += [(start + match.start(), start + match.end(), match["name"])
-                      for match in unset_parameters(module, shared)]
-            awaits += [(start + token.start, start + token.end) for token in awaits_outside_async(module)]
+        if queries or async_calls:
+            subject = SUBJECT if queries and async_calls else QUERY_ONLY if queries else AWAIT_ONLY
+            for start, module, shared in methods(text, subject):
+                if queries:
+                    unset += [(start + match.start(), start + match.end(), match["name"])
+                              for match in unset_parameters(module, shared)]
+                if async_calls:
+                    awaits += [(start + token.start, start + token.end) for token in awaits_outside_async(module)]
     except ValueError:
         unset, awaits = [], []
-    conflicts = list(builtin_conflicts(text, builtin_methods(rel, dump))) if rel else []
+    conflicts = []
+    if rel and "BuiltinMethodConflict" not in disabled:
+        conflicts = list(builtin_conflicts(text, builtin_methods(rel, dump)))
     if not unset and not awaits and not conflicts:
         return []
     lines = [0, *(match.end() for match in EOL.finditer(text))]

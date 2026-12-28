@@ -211,40 +211,21 @@ class Indents(Browser):
     def test_scope_and_unfinished_blocks(self):
         with self.session() as page:
             open_module(page, COMMON)
-            def answer(key=None):
-                if key is not None:
-                    page.select_option(".question select", key)
-                page.click(".question .yes")
-                # ask() resolves from the dialog's close event on the next frame.
-                expect(page.locator(".question")).to_have_count(0)
-
             first = "Процедура А()\nЕсли А Тогда\nКонецПроцедуры\n"
             second = "Function B()\nTry\nA();\nEndFunction\n"
             self.draft(page, first + second)
             self.select(page, 2, 2)
             page.keyboard.press(FORMAT)
-            expect(page.locator(".question select")).to_have_value("0")
-            page.keyboard.press("Escape")
             expect(page.locator(".question")).to_have_count(0)
-            self.assertEqual(page.evaluate(TEXT), first + second)
-            page.keyboard.press(FORMAT)
-            answer()
             corrected = first.replace("Если", "  Если")
-            self.assertEqual(page.evaluate(TEXT), corrected + second)
-            self.select(page, 2, 2)
-            page.keyboard.press(FORMAT)
-            answer("1")
             self.assertEqual(page.evaluate(TEXT), corrected + "Function B()\n  Try\n    A();\nEndFunction\n")
-            # The following declaration ends an unfinished method but belongs to the next one.
             self.draft(page, "Процедура А()\nБ();\n    " + second)
             self.select(page, 2, 2)
             page.keyboard.press(FORMAT)
-            answer()
-            self.assertEqual(page.evaluate(TEXT), "Процедура А()\n  Б();\n    " + second)
+            self.assertEqual(page.evaluate(TEXT), "Процедура А()\n  Б();\nFunction B()\n  Try\n    A();\nEndFunction\n")
             directives = "#Если Сервер Тогда\n #Область А\nА();\n#КонецОбласти\n#Иначе\nБ();\n#КонецЕсли"
             self.draft(page, directives)
             page.keyboard.press(FORMAT)
-            answer()
             self.assertEqual(page.evaluate(TEXT), directives)
             self.draft(page, "Процедура А()\nЕсли А Тогда\nЕсли Б Тогда\nКонецЕсли; КонецЕсли;\n"
                              "  &НаКлиенте\nПроцедура Б()\nКонецПроцедуры\n")
@@ -252,6 +233,63 @@ class Indents(Browser):
             page.keyboard.press(FORMAT)
             self.assertEqual(page.evaluate(TEXT), "Процедура А()\n  Если А Тогда\n    Если Б Тогда\n"
                              "  КонецЕсли; КонецЕсли;\n&НаКлиенте\nПроцедура Б()\nКонецПроцедуры\n")
+
+    def test_controlled_changes(self):
+        with self.session() as page:
+            open_module(page, COMMON)
+            source = """процедура А()
+А(1,2);
+конецпроцедуры
+  &ИзменениеИКонтроль("Тест")
+&НаСервере
+  функция Тест()
+Б(1,2);
+ #Удаление
+В(1,2);
+ #КонецУдаления
+ #Вставка // новая логика
+Г(1,2);
+ #КонецВставки
+// #Вставка
+Возврат 0;
+конецфункции
+&ChangeAndValidate("Test")
+Procedure Test()
+Old(1,2);
+#Insert
+Added(1,2);
+#EndInsert
+#Insert
+Incomplete(1,2);
+EndProcedure
+процедура Б()
+Д(1,2);
+конецпроцедуры"""
+            for custom in (False, True):
+                page.evaluate("""async custom => {
+                    const prefs = await projects.post({op:"read", revision:projects.revision}, "bsl-settings");
+                    projects.forPath(active.path).project.bslFormatting = custom
+                        ? {...prefs.defaults.formatting, mode:"custom", spaces:true, tabSize:2} : null;
+                }""", custom)
+                self.draft(page, source)
+                self.select(page, 7, 7)
+                page.keyboard.press(FORMAT)
+                expected = source
+                for name in ["А", "Г", "Added", "Д"]:
+                    expected = expected.replace(name + "(1,2);", "  " + name + ("(1, 2);" if custom else "(1,2);"))
+                if custom:
+                    expected = expected.replace("процедура ", "Процедура ").replace("конецпроцедуры", "КонецПроцедуры")
+                self.assertEqual(page.evaluate(TEXT), expected)
+                page.keyboard.press("ControlOrMeta+Z")
+                self.assertEqual(page.evaluate(TEXT), source)
+                self.select(page, 7, 11)
+                page.keyboard.press(FORMAT)
+                self.assertEqual(page.evaluate(TEXT), source)
+                page.evaluate("active.support = 0")
+                self.select(page, 1, 4)
+                page.keyboard.press(FORMAT)
+                self.assertEqual(page.evaluate(TEXT), source)
+                page.evaluate("active.support = 2")
 
     def test_common_module(self):
         with self.session() as page:
@@ -284,7 +322,6 @@ class Indents(Browser):
             self.draft(page, module.replace("  Возврат;", "Возврат;"))
             self.select(page, 17, 17)
             page.keyboard.press(FORMAT)
-            page.click(".question .yes")
             expect(page.locator(".question")).to_have_count(0)
             self.assertEqual(page.evaluate(TEXT), module)
 

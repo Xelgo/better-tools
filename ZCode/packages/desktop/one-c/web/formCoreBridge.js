@@ -275,10 +275,79 @@ window.formCoreBridge = (() => {
       }
       map.selected = next;
     };
-    frame.fitPages = () => {
-      // LayoutModel observes the preview itself. Avoid duplicating its resize pass.
-      if (frame.map && frame.root.dataset.fpLayoutPath !== "model") frame.api.reflow(frame.root);
+    // 固定内层视口，拖动时只改变外层裁剪范围。否则引擎的两个观察器会在每帧同步计算。
+    frame.reflow = frame.api.reflow.bind(frame.api);
+    frame.api.reflow = root => {
+      const made = root?._fpLayoutModelMade;
+      if (root === frame.root && root.dataset.fpLayoutPath === "model" &&
+          made?.width === root.clientWidth && made.height === root.clientHeight) return;
+      return frame.reflow(root);
     };
+    frame.resizePreview = (width, height) => {
+      frame.viewport = { width, height };
+      scheduleResize(frame);
+    };
+    if (frame.clientWidth && frame.clientHeight) setViewport(frame, frame.clientWidth, frame.clientHeight);
+  }
+
+  function setViewport(frame, width, height) {
+    frame.style.width = width + "px";
+    frame.style.height = height + "px";
+  }
+
+  function scheduleResize(frame) {
+    const size = frame.viewport;
+    const pending = frame.resizeRequest;
+    if (pending && pending.width === size?.width && pending.height === size.height && pending.drawn === frame.drawn) return;
+    clearTimeout(frame.resizeTimer);
+    frame.resizeRequest = null;
+    if (!size?.width || !size.height || !frame.isConnected || frame.request) return;
+    if (frame.style.width === size.width + "px" && frame.style.height === size.height + "px") return;
+    if (!frame.drawn) return;
+    const request = { ...size, doc: frame.t.doc, drawn: frame.drawn, times: {}, resize: true };
+    frame.resizeRequest = request;
+    frame.resizeTimer = setTimeout(async () => {
+      try {
+        if (panelDock.resizing) await panelDock.resizing;
+        if (!current(frame, request)) return;
+        request.start = performance.now();
+        await resizePreview(frame, request);
+      } catch (error) {
+        if (current(frame, request)) {
+          console.warn("Form preview resize", error);
+          paintFallbackForm(frame.t, false);
+        }
+      } finally {
+        if (frame.resizeRequest === request) frame.resizeRequest = null;
+      }
+    }, 160);
+  }
+
+  async function resizePreview(frame, request) {
+    const { root, drawn } = frame;
+    const { width, height } = request;
+    const output = drawn && await measure(frame, request, drawn.model);
+    if (!current(frame, request)) return;
+    const start = performance.now();
+    const restore = preserveScroll(frame);
+    setViewport(frame, width, height);
+    const made = root._fpLayoutModelMade;
+    // 接管画布的尺寸观察，避免引擎再次计算。页签切换时复用同一尺寸的结果。
+    root._fpCtx?.root?._fpResizeObserver?.disconnect();
+    if (output && made?.model === drawn.model && root.clientWidth === width && root.clientHeight === height) {
+      Object.assign(made, { width, height, result: output });
+      request.times.background = true;
+    }
+    if (request.times.background && output.complete && output.scene.nodes.length > 1 &&
+        root._fpLayoutModelStop?.update) {
+      root._fpLayoutModelStop.update(output);
+    } else if (drawn) {
+      frame.reflow(root);
+    }
+    // 这里只改变视口。保留 drawn 的文档、草稿和模型，供下次局部更新复用。
+    restore();
+    request.times.applyMs = performance.now() - start;
+    record(request, "resize");
   }
 
   function create(t) {
@@ -308,7 +377,10 @@ window.formCoreBridge = (() => {
   }
 
   function current(frame, request) {
-    return frame.request === request && frame.isConnected && active === frame.t;
+    if (!frame.isConnected || active !== frame.t) return false;
+    if (!request.resize) return frame.request === request;
+    return frame.resizeRequest === request && frame.t.mode === "form" && frame.drawn === request.drawn &&
+      !frame.request && reusable(frame.t);
   }
 
   // Окно держит один движок. Пока он занят, из ожидающих правок остаётся только текущая.
@@ -320,7 +392,8 @@ window.formCoreBridge = (() => {
       if (!current(frame, request)) return;
     }
     if (frame.noWorker) return;
-    const width = root.clientWidth, height = root.clientHeight;
+    const width = request.resize ? request.width : root.clientWidth;
+    const height = request.resize ? request.height : root.clientHeight;
     if (!width || !height) return;
     const start = performance.now();
     const task = { frame, ...Promise.withResolvers() };
@@ -339,7 +412,7 @@ window.formCoreBridge = (() => {
       const { result, layoutMs, picturesMs } = await task.promise;
       Object.assign(request.times, { layoutMs, picturesMs, workerMs: performance.now() - start });
       if (current(frame, request)) {
-        if (width === root.clientWidth && height === root.clientHeight) return result;
+        if (request.resize || (width === root.clientWidth && height === root.clientHeight)) return result;
         request.times.resized = true;
       }
     } catch (error) {
@@ -405,6 +478,11 @@ window.formCoreBridge = (() => {
     const start = performance.now();
     const restore = preserveScroll(frame);
     for (const { item, value } of edits) item.properties.Width = item.authoredProperties.Width = value;
+    // 调整字段宽度后也要更新当前尺寸的缓存，否则切换页面会恢复旧布局。
+    const made = frame.root._fpLayoutModelMade;
+    if (made?.model === model) Object.assign(made, {
+      width: frame.root.clientWidth, height: frame.root.clientHeight, result: output,
+    });
     frame.root._fpLayoutModelStop.update(output);
     restore();
     if (request.focus) frame.highlightForm(frame.t, true);
@@ -497,7 +575,8 @@ window.formCoreBridge = (() => {
   const panelTimes = new WeakMap();
   function cancel(frame) {
     const pending = frame.request;
-    frame.request = null;
+    frame.request = frame.resizeRequest = null;
+    clearTimeout(frame.resizeTimer);
     pending?.controller?.abort();
   }
 
@@ -510,8 +589,9 @@ window.formCoreBridge = (() => {
     panelTimes.delete(t);
     const request = { doc: t.doc, changes: { ...t.changes }, settings, key, look, focus, start: performance.now(), times };
     if (matches(frame.drawn, t.doc, settings, key)) {
-      cancel(frame);
+      if (frame.request) cancel(frame);
       frame.highlightForm(t, focus);
+      scheduleResize(frame);
       record(request, "reuse");
       return true;
     }
@@ -526,7 +606,10 @@ window.formCoreBridge = (() => {
       console.warn("1c-preview-core", error);
       paintFallbackForm(t, focus);
     }).finally(() => {
-      if (frame.request === request) frame.request = null;
+      if (frame.request === request) {
+        frame.request = null;
+        scheduleResize(frame);
+      }
     });
     return true;
   }

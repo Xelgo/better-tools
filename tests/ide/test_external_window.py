@@ -1,5 +1,6 @@
 """The window of an external file: the first main schema of a report and the types of the linked configuration."""
 
+import os
 import unittest
 
 from test_mcp_modules import McpArea, PURPOSE
@@ -104,6 +105,51 @@ class ExternalWindow(McpArea):
                         server = self.ws.language(dump)
                         self.assertIs(server.base_dump, self.ws.dumps["main"])
                         self.assertEqual(len(server.dependencies), int(enabled))
+
+    @unittest.skipUnless(os.getenv("ONEC_BSL_ANALYZER"), "Set ONEC_BSL_ANALYZER for the upstream LSP")
+    def test_format_keeps_external_form_server(self):
+        os.environ["ONEC_NO_LSP"] = ""  # McpArea restores the test environment.
+        self.extend()
+        extension = self.ws.state["projects"][-1]["id"]
+        self.form()
+        key = self.ws.state["projects"][-1]["id"]
+        self.ws.change(dict(op="projectContext", id=key, visibleExtensions=[extension],
+                            revision=self.ws.state["revision"]))
+        write(self.folder, FORM[:-4] + "/Module.bsl", "Процедура Тест()\nВызов();\nКонецПроцедуры\n")
+        for root in (self.main, self.folder / "Обмен"):
+            (root / "bsl-analyzer.toml").write_text('[platform_help]\nsource = "bundled"\n', encoding="utf8")
+
+        def poll(route):
+            reply = route.fetch()
+            route.fulfill(response=reply, json={**reply.json(), "polling": True})
+
+        with self.page() as page:
+            page.route("**/api/source-changes?*", poll)
+            page.evaluate("path => window.openReference(path)", f"@{key}/Обмен/Forms/Карточка.xml")
+            page.click("#formModule")
+            page.wait_for_function("active.ready && active.mode === 'bsl' && $('bslStatus').dataset.state === 'ready'",
+                                   timeout=60000)
+            server = self.ws.languages[self.ws.dumps[key]]
+            pid = server.process.pid
+            page.evaluate("""() => {
+                const changed = bslDiagnostics.filesChanged;
+                bslDiagnostics.filesChanged = paths => {
+                    if (active.formTab.doc.bindingInfo.moduleRevision === active.revision && active.revision !== before)
+                        window.formSynced = true;
+                    return changed(paths);
+                };
+                const before = active.revision;
+                editor.focus();
+            }""")
+            with page.expect_response(lambda res: res.url.endswith("/api/bsl") and
+                                      res.request.post_data_json["action"] == "diagnostic") as response:
+                page.keyboard.press("Alt+Shift+KeyF")
+                page.evaluate("autosave()")
+            self.assertIn("items", response.value.json())
+            page.wait_for_function("window.formSynced")
+            self.assertIs(self.ws.languages[self.ws.dumps[key]], server)
+            self.assertEqual(server.process.pid, pid)
+            self.assertEqual(server.state, "ready")
 
     def test_empty_module_and_form_archive(self):
         for kind, name in [("ExternalDataProcessor", "Обмен"), ("ExternalReport", "Остатки")]:

@@ -36,7 +36,6 @@ window.panelDock = {
     return showPanel;
   },
 };
-
 window.initPanels = function initPanels(saved) {
   const main = document.querySelector("main");
   const menu = $("panelMenu"), preview = $("panelPreview");
@@ -79,7 +78,6 @@ window.initPanels = function initPanels(saved) {
   });
   let saving = Promise.resolve();
   gitTree.initFilter(changedOnly, save);
-
   function save() {
     layout.visible = visible();
     const {development, ...perspectives} = layouts;
@@ -94,7 +92,6 @@ window.initPanels = function initPanels(saved) {
       if (!response.ok || !result.saved) throw Error();
     }).catch(() => status(tr("Не удалось сохранить расположение панелей"), true));
   }
-
   function size(key, value) {
     if (value == null && key === "left" && perspective === "debug" &&
         dockTree.leaves(layout.docks.left).some(area => area.tabs.includes("navigator"))) value = layouts.development.sizes.left;
@@ -104,11 +101,9 @@ window.initPanels = function initPanels(saved) {
     if (value == null) target.style.removeProperty(property);
     else target.style.setProperty(property, value + (split ? "%" : "px"));
   }
-
   const flyout = $("dockFlyout"), rails = {}, railButtons = new Map();
   const branches = new WeakMap();
   let peek = null;
-
   for (const edge of edges) {
     const frame = dock(edge).parentElement;
     const rail = rails[edge] = document.createElement("div");
@@ -118,7 +113,6 @@ window.initPanels = function initPanels(saved) {
     if (edge === "left" || edge === "top") frame.before(rail);
     else frame.after(rail);
   }
-
   function positionFlyout() {
     if (!peek) return;
     const edge = railButtons.get(peek).parentElement.dataset.edge;
@@ -130,14 +124,12 @@ window.initPanels = function initPanels(saved) {
     const top = edge === "bottom" ? rail.top - height : edge === "top" ? rail.bottom : rail.top;
     Object.assign(flyout.style, {width: width + "px", height: height + "px", left: left + "px", top: top + "px"});
   }
-
   function collapse() {
     if (!peek) return;
     windows.restoreZoom();
     peek = null;
     renderDocks();
   }
-
   function toggleAutoHide(id) {
     windows.restoreZoom();
     peek = null;
@@ -149,7 +141,6 @@ window.initPanels = function initPanels(saved) {
     save();
     (available(id) ? tabs : railButtons).get(id).focus({preventScroll: true});
   }
-
   new ResizeObserver(positionFlyout).observe($("middle"));
   document.addEventListener("pointerdown", e => {
     if (peek && !e.target.closest("#dockFlyout, .dockRail, :popover-open, dialog, #context, #wsMenu, footer, header"))
@@ -167,11 +158,9 @@ window.initPanels = function initPanels(saved) {
       button.focus();
     }
   });
-
   function insert(host, child, index) {
     if (host.children[index] !== child) host.insertBefore(child, host.children[index] || null);
   }
-
   function renderGroup(area, append) {
     const active = selected(area);
     const here = area.tabs.filter(id => !windows.detached(id));
@@ -195,7 +184,6 @@ window.initPanels = function initPanels(saved) {
     }
     return active && $(active);
   }
-
   function renderNodes(host, nodes, direction, used) {
     let previous, index = 0;
     const append = child => insert(host, child, index++);
@@ -224,7 +212,6 @@ window.initPanels = function initPanels(saved) {
     }
     return !!previous;
   }
-
   function renderDocks() {
     windows.refresh();
     if (peek && (!open(peek) || !layout.autoHide.includes(peek))) peek = null;
@@ -252,7 +239,6 @@ window.initPanels = function initPanels(saved) {
       $(button).setAttribute("aria-expanded", String(panelDock.isActive($(id))));
     }
   }
-
   function applyLayout(next) {
     layout = layouts[perspective] = next;
     restore();
@@ -264,7 +250,6 @@ window.initPanels = function initPanels(saved) {
     named, perspective: () => perspective, snapshot: () => structuredClone({...layout, visible: visible()}),
     apply: applyLayout, reset: resetLayout, save,
   });
-
   function restore() {
     peek = null;
     $("layoutMenu").hidePopover();
@@ -345,6 +330,9 @@ window.initPanels = function initPanels(saved) {
     if (label) handle.setAttribute("aria-label", label);
     gesture(handle, down => {
       const origin = current(), factor = scale() * (reversed() ? -1 : 1);
+      // 拖动中途停顿也不应触发昂贵的预览布局。取消、失焦和释放共用 end。
+      let finish;
+      panelDock.resizing = new Promise(resolve => { finish = resolve; });
       let next;
       return {
         move(e) {
@@ -352,6 +340,8 @@ window.initPanels = function initPanels(saved) {
           size(key, next);
         },
         end(cancelled) {
+          panelDock.resizing = null;
+          finish();
           if (cancelled) size(key, layout.sizes[key]);
           else if (next != null) commit(next);
         },

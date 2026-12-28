@@ -684,9 +684,23 @@ function previewLook(layout) {
 }
 
 // 打开属性面板会缩小预览区，浮层必须跟随可用空间调整。
-let previewWidth = 0, previewHeight = 0;
-new ResizeObserver(() => {
+let previewWidth = 0, previewHeight = 0, fitTimer;
+new ResizeObserver(([entry]) => {
   const pane = $("preview").firstElementChild;
+  clearTimeout(fitTimer);
+  if (pane?.resizePreview) {
+    const { width, height } = entry.contentRect;
+    pane.resizePreview(Math.round(width), Math.round(height));
+  } else if (pane?.fitPages) {
+    const timer = setTimeout(async () => {
+      if (panelDock.resizing) await panelDock.resizing;
+      if (timer === fitTimer && pane === $("preview").firstElementChild) fitFallbackPreview(pane);
+    }, 160);
+    fitTimer = timer;
+  }
+}).observe($("preview"));
+
+function fitFallbackPreview(pane) {
   const width = $("preview").clientWidth;
   const height = $("preview").clientHeight;
   if (width && height && (width !== previewWidth || height !== previewHeight) && pane?.fitPages) {
@@ -701,8 +715,8 @@ new ResizeObserver(() => {
   }
   previewWidth = width;
   previewHeight = height;
-  pane?.fitGroups?.();
-}).observe($("preview"));
+  pane.fitGroups?.();
+}
 $("preview").onclick = (e) => {
   const c = e.target.closest("[data-control]");
   if (c && active?.byId?.has(c.dataset.control)) selectItem(active, c.dataset.control, false, true, e);

@@ -467,7 +467,11 @@ window.watchMetadata = () => {
       const project = projects.forPath(path);
       if (!project) continue;
       const rel = path.slice(project.project.prefix.length);
-      if (/\.(bsl|xml)$/i.test(rel)) contextChanges.add(project.workspaceId);
+      // 外部对象的已打开模块由 didChange 同步。保存时再刷新整个上下文会销毁索引并重复诊断。
+      // 依赖扩展、主配置和未打开的文件仍需刷新分析器的源文件快照。
+      const tab = loaded.get(path);
+      const liveExternal = project.project.kind === "external" && tab?.mode === "bsl" && tab.support !== 0;
+      if (!liveExternal && /\.(bsl|xml)$/i.test(rel)) contextChanges.add(project.workspaceId);
       if ((rel.endsWith(".xml") && !rel.endsWith("/Ext/Rights.xml") && !rel.endsWith("/Ext/Form.xml")) ||
           rel.includes("/Ext/Form/Items/") || /^(CommonPictures|StyleItems|Styles)\//.test(rel))
         forms.add(project);
@@ -518,9 +522,16 @@ window.watchMetadata = () => {
         if (manual || reset(project) || changed.has(path) || affected.has(path) || dependency ||
             availabilityChanged ||
             pending.has(path) || (stamps?.[path] && stamps[path] !== stamp)) {
-          if (stamps && stamps[path] !== stamp) contextChanges.add(project.workspaceId);
+          const stampChanged = stamps && stamps[path] !== stamp;
+          const previousRevision = n.revision;
+          const previousModule = form && n.doc.bindingInfo?.moduleRevision;
           try {
             await update(n, manual);
+            // 表单指纹包含 Module.bsl。轮询时区分模块保存和表单 XML 变化。
+            const moduleOnly = form && project.project.kind === "external" &&
+              n.moduleTab?.ready && n.moduleTab.support !== 0 && n.revision === previousRevision &&
+              n.doc.bindingInfo?.moduleRevision !== previousModule;
+            if (stampChanged && !moduleOnly) contextChanges.add(project.workspaceId);
             // 轮询可能只更新了配置树的时间戳，通知里没有路径，仍需清理已删除对象的检查结果。
             if (n === project.cfg && n.stamp !== stamp) changed.add(path);
             if (n === project.cfg && project.offline) {
@@ -528,6 +539,7 @@ window.watchMetadata = () => {
               contextChanges.add(project.workspaceId);
             }
           } catch (error) {
+            if (stampChanged) contextChanges.add(project.workspaceId);
             if (contextRoot && !project.offline) {
               project.offline = true;
               contextChanges.add(project.workspaceId);

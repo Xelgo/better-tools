@@ -14,11 +14,14 @@ function initialPath(name: string) {
 }
 
 function settingsFile(name: unknown, text: unknown): text is string {
-  if (name !== "better-tools-settings.json" || typeof text !== "string" || Buffer.byteLength(text) > 65536)
+  if (typeof text !== "string" || Buffer.byteLength(text) > 65536)
     return false;
   try {
     const settings = JSON.parse(text);
-    return settings?.format === "better-tools-ide-settings" && settings.version === 1;
+    return settings?.version === 1 && (
+      (name === "better-tools-settings.json" && settings.format === "better-tools-ide-settings") ||
+      (name === "better-tools-bsl.json" && settings.format === "better-tools-bsl")
+    );
   } catch {
     return false;
   }
@@ -107,7 +110,8 @@ export function installFileDialogs(win: BrowserWindow, url: string, current: () 
     if (!allowed(event) || !settingsFile(name, text))
       throw new Error(tr("Экспорт настроек доступен только в окне рабочей области"));
     return choose<{ canceled?: boolean; error?: string }>(event, { canceled: true }, async () => {
-      const file = await save("better-tools-settings.json", tr("Настройки IDE"), "json", tr("Экспорт настроек IDE"));
+      const suggested = name === "better-tools-bsl.json" ? name : "better-tools-settings.json";
+      const file = await save(suggested, tr("Настройки IDE"), "json", tr("Экспорт настроек IDE"));
       if (!file || !allowed(event)) return { canceled: true };
       try {
         // В Linux системное окно может вернуть занятый путь без вопроса.

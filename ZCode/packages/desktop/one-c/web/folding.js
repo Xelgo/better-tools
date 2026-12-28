@@ -41,7 +41,7 @@ window.codeFolding = (() => {
   }
 
   /** Finds the blocks: the last hidden line by the first line, and the first line by a closing line that stays visible. */
-  function find(lines, levels) {
+  function find(lines, levels, formatting) {
     const ends = new Map(), closers = new Map();
     // One fold can start on a line, the outer block wins.
     const add = (start, end) => {
@@ -54,12 +54,17 @@ window.codeFolding = (() => {
     // Regions and preprocessor conditions may hold parts of the code blocks, so they are counted apart.
     const code = [], directives = [];
     let statement = 0;
+    function level() {
+      const method = formatting && !formatting.indentMethod && code[0]?.kind === "method";
+      const extra = formatting && !formatting.flatDirectives ? directives.length : 0;
+      return code.length - Number(!!method) + extra;
+    }
     function block(stack, { kind, role }, line, first) {
       if (role === "open") {
         // Methods are not nested: a method without its end does not take the next one.
         if (kind === "method") {
           stack.length = 0;
-          if (levels) levels[line] = { level: 0, start: line };
+          if (levels) levels[line] = { level: level(), start: line };
         }
         const item = { kind, line, branch: line };
         // 预处理分支互斥，下一分支应从 #If 之前的代码层级开始。
@@ -72,7 +77,7 @@ window.codeFolding = (() => {
       if (index < 0) return;
       // The blocks inside have no end of their own, they are dropped.
       const [item] = stack.splice(index);
-      if (levels && first) levels[line].level = code.length;
+      if (levels && first) levels[line].level = level();
       if (item.saved && role === "mid") {
         code.splice(0, code.length, ...item.saved);
         statement = 0;
@@ -91,7 +96,7 @@ window.codeFolding = (() => {
       call = 0, depth = 0; // The line of the outer bracket and the number of open brackets.
     lines.forEach((source, index) => {
       const line = index + 1, text = source.trimStart();
-      if (levels && text && text[0] !== "#") levels[line] = { level: code.length, start: statement || line };
+      if (levels && text && text[0] !== "#") levels[line] = { level: level(), start: statement || line };
       if (text.startsWith("//")) {
         comment ||= line;
         if (line - comment + 1 >= longComment) add(comment, line);
@@ -101,12 +106,16 @@ window.codeFolding = (() => {
       if (!text) return;
       if (text[0] === "#") {
         const keyword = preprocessor(text);
+        if (formatting) {
+          const closing = keyword && keyword.role !== "open" && directives.length;
+          levels[line] = { level: formatting.flatDirectives ? 0 : level() - (closing ? 1 : 0), start: line };
+        }
         if (keyword) block(directives, keyword, line);
         return;
       }
       if (text[0] !== "|") string = 0;
       else if (string) add(string, line);
-      if (levels && text[0] === "&") levels[line] = { level: 0, start: line };
+      if (levels && text[0] === "&") levels[line] = { level: formatting ? level() : 0, start: line };
       let complete = text[0] === "&" || text[0] === "~", closing = true;
       const open = scan(text, (word, keyword, offset) => {
         if (word === ";" || headerEnd(word)) complete = true;
@@ -219,9 +228,9 @@ window.codeFolding = (() => {
     });
   }
 
-  function indentLevels(lines) {
+  function indentLevels(lines, formatting) {
     const levels = [];
-    find(lines, levels);
+    find(lines, levels, formatting);
     return levels;
   }
   return { install, ranges, scan, headerEnd, indentLevels, keyword: word => keywords.get(word.toLowerCase()) };
