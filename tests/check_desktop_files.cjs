@@ -167,6 +167,29 @@ print("Documents/" + data["doc"] + "/Ext/ObjectModule.bsl")
   }
 }
 
+async function checkHtml(page) {
+  const symbols = await page.evaluate(async () => {
+    const model = monaco.editor.createModel("<div><style>a{color:red}</style><script>let a = 1;</script></div>", "html");
+    const worker = monaco.editor.createWebWorker({
+      moduleId: "vs/language/html/htmlWorker", label: "html",
+      createData: { languageId: "html", languageSettings: {} },
+    });
+    try {
+      const proxy = await worker.withSyncedResources([model.uri]);
+      return await proxy.findDocumentSymbols(model.uri.toString());
+    } finally {
+      worker.dispose();
+      model.dispose();
+    }
+  });
+  assert.ok(symbols.some(symbol => symbol.name === "div"));
+  await page.waitForFunction(() => {
+    const html = "<style>a{color:red}</style><script>let a = 1;</script>";
+    const languages = monaco.editor.tokenize(html, "html").flat().map(token => token.language);
+    return ["html", "css", "javascript"].every(lang => languages.includes(lang));
+  });
+}
+
 async function check() {
   const profile = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "bt-files-")));
   const root = path.join(profile, "Мой проект");
@@ -182,8 +205,8 @@ async function check() {
   const env = { ...process.env, ONEC_NO_LSP: "1", ZCODE_DATA_BASE_DIR: profile };
   delete env.ZCODE_1C_ROOT;
   delete env.ZCODE_DESKTOP_USER_DATA_DIR;
-  const open = file => _electron.launch({ executablePath: exe, args: [...args, file], env });
-  const desktop = await open(path.join(root, module));
+  const open = (file, ...flags) => _electron.launch({ executablePath: exe, args: [...args, ...flags, file], env });
+  const desktop = await open(path.join(root, module), "--lang=de");
   try {
     const page = await desktop.firstWindow();
     await fs.access(path.join(profile, "one-c/direct"));
@@ -197,6 +220,8 @@ async function check() {
     await page.waitForFunction("typeof projects !== 'undefined' && window.openReference");
     await page.waitForFunction(root => projects.nodes.some(n => n.project.path === root), root);
     await activeTab(module, "bsl");
+    assert.equal(await desktop.evaluate(({ app }) => app.commandLine.getSwitchValue("lang")), "en-US");
+    await checkHtml(page);
     const again = file => execFileSync(exe, [...args, file], { env, cwd: root, timeout: 20000 });
     const original = await page.evaluate(() => editor.getValue());
     await page.evaluate(() => editor.executeEdits("test", [
@@ -245,7 +270,11 @@ async function check() {
     assert.deepEqual(legacy, [[true, true, 0], [true, true, 0]]);
     await owner.evaluate(win => { delete win.isMinimized; delete win.restore; });
     await activeTab(form, "xml");
-    await panel.click("#navigator .panelDetach");
+    // Кнопка закрывает собственное окно. Дожидаемся результата команды из главного окна.
+    await Promise.all([
+      panel.waitForEvent("close"),
+      page.evaluate(() => panelDock.findDetached("navigator").querySelector(".panelDetach").click()),
+    ]);
     await page.waitForSelector("#navigator .panelDetach");
     again(module);
     await activeTab(module, "bsl");

@@ -24,6 +24,20 @@ ZCODE = BASE / "ZCode"
 DESKTOP = ZCODE / "packages/desktop"
 READER = DESKTOP / "one-c"
 RUNTIME = ZCODE / "node_modules/electron/dist"
+MONACO = Path("vendor/monaco-editor/min/vs")
+# HTML templates can contain scripts and styles. Keep their grammars even without the TS language service.
+GRAMMARS = {"xml", "html", "javascript", "typescript", "css", "less", "scss"}
+
+
+def ignore_web(folder, names):
+    relative = Path(folder).relative_to(READER / "web")
+    if relative == MONACO:
+        return [name for name in names if name.startswith("nls.messages.") and name != "nls.messages.ru.js"]
+    if relative == MONACO / "basic-languages":
+        return set(names) - GRAMMARS
+    if relative == MONACO / "language":
+        return set(names) - {"css", "html"}
+    return ()
 
 
 def bundle(source, target, *extra, modules=ZCODE / "node_modules"):
@@ -51,10 +65,11 @@ def build_app(app, kind, version):
     else:
         main = "out/main/ide.js"
         reader = app / "one-c"
-        shutil.copytree(READER / "web", reader / "web")
+        shutil.copytree(READER / "web", reader / "web", ignore=ignore_web)
         shutil.copytree(READER / "locale", reader / "locale")
         for file in READER.iterdir():
-            if file.suffix in (".json", ".mjs", ".py"):
+            # esbuild includes the other JS modules in the entry points below.
+            if file.name == "sourceGuard.mjs" or (file.suffix in (".json", ".py") and file.name != "vendor.py"):
                 shutil.copyfile(file, reader / file.name)
         bundle(BASE / "packaging/ide.mjs", app / main)
         bundle(DESKTOP / "src/main/oneC/debugPreload.ts", app / "out/preload/oneCDebug.cjs")
@@ -107,16 +122,15 @@ def build(kind, version, output):
         for name in ("LICENSE", "NOTICE.md", "THIRD-PARTY-NOTICES.md"):
             shutil.copyfile(ZCODE / name, notices / name)
         archive = root / target.name
-        with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED, compresslevel=9 if kind == "starter" else 1) as package:
+        with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as package:
             for file in sorted(root.rglob("*")):
                 if file != archive:
                     pack(package, file, file.relative_to(root))
             for file in (sorted(RUNTIME.rglob("*")) if kind == "ide" and SYSTEM == "win" else []):
                 rel = file.relative_to(RUNTIME)
-                if not file.is_file() or rel.as_posix() in ("resources/default_app.asar", "electron.exe",
-                                                              "better tools.exe"):
+                if not file.is_file() or rel.as_posix() in ("electron.exe", "better tools.exe"):
                     continue
-                if len(rel.parts) > 1 and rel.parts[0] != "locales":
+                if len(rel.parts) > 1 and (rel.parts[0] != "locales" or electron.skip_resource(rel.as_posix())):
                     continue
                 package.write(file, rel)
         archive.replace(target)

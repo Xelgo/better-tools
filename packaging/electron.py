@@ -18,6 +18,17 @@ DEFAULT_APP = {"resources/default_app.asar", "Electron.app/Contents/Resources/de
                "Electron.app/Contents/Resources/electron.icns"}
 
 
+def skip_resource(name):
+    """Filter Chromium resources while staging Electron, before the macOS bundle is signed."""
+    if name.startswith("locales/") and name.endswith(".pak"):
+        return name not in {"locales/ru.pak", "locales/en-US.pak", "locales/en-GB.pak"}
+    if name.endswith(".lproj/locale.pak"):
+        # macOS stores en-US as en, and has additional ru_FEMININE, en_GB_NEUTER, etc. packs.
+        language = name.split("/")[-2].removesuffix(".lproj").split("_", 1)[0]
+        return language not in {"ru", "en"}
+    return name in DEFAULT_APP
+
+
 def download(target, file):
     if target not in RUNTIMES:
         raise RuntimeError(f"Для {target} пакет IDE не собирается.")
@@ -34,7 +45,7 @@ def install(root, version):
     with TemporaryDirectory(dir=root.parent) as folder:
         archive = Path(folder) / "electron.zip"
         download(TARGET, archive)
-        extract(archive, root, DEFAULT_APP)
+        extract(archive, root, skip=skip_resource)
     if SYSTEM == "mac":
         macos.brand(root / "Electron.app", product("ide"), "com.bettertools.ide", version)
     else:

@@ -174,6 +174,26 @@ function signature(path) {
   }
 }
 
+function checkIdeFiles(exe) {
+  const root = dirname(exe);
+  const reader = join(root, mac ? "../Resources/app" : "resources/app", "one-c");
+  assert.deepEqual(readdirSync(reader).filter(name => name.endsWith(".mjs")).sort(), ["mcp.mjs", "sourceGuard.mjs"]);
+  assert.ok(!existsSync(join(reader, "vendor.py")));
+  const vs = join(reader, "web/vendor/monaco-editor/min/vs");
+  assert.deepEqual(readdirSync(join(vs, "language")).sort(), ["css", "html"]);
+  assert.deepEqual(readdirSync(vs).filter(name => name.startsWith("nls.messages.")), ["nls.messages.ru.js"]);
+  if (mac) {
+    const resources = join(root, "../Frameworks/Electron Framework.framework/Resources");
+    const locales = readdirSync(resources).filter(name => existsSync(join(resources, name, "locale.pak")));
+    const expected = ["en", "en_GB", "ru"].flatMap(lang =>
+      ["", "_FEMININE", "_MASCULINE", "_NEUTER"].map(suffix => lang + suffix + ".lproj"));
+    assert.deepEqual(locales.sort(), expected.sort());
+  } else {
+    assert.deepEqual(readdirSync(join(root, "locales")).sort(), ["en-GB.pak", "en-US.pak", "ru.pak"]);
+  }
+  return reader;
+}
+
 async function openIde(exe) {
   const child = start(exe, ["--remote-debugging-port=9333"], { ZCODE_1C_ROOT: project });
   try {
@@ -290,7 +310,7 @@ async function main() {
   assert.equal(manage("proxy").mode, "system");
   console.log(`Installed IDE ${version}. It will work with ${run(python, ["--version"]).trim()} (${python})`);
 
-  const native = join(dirname(exe), mac ? "../Resources/app" : "resources/app", `one-c/native/bt_reader.${win ? "pyd" : "so"}`);
+  const native = join(checkIdeFiles(exe), `native/bt_reader.${win ? "pyd" : "so"}`);
   const load = "import sys,importlib.util as u; s=u.spec_from_file_location('bt_reader',sys.argv[1]);" +
     "m=u.module_from_spec(s); s.loader.exec_module(m); print('Rust reader', m.API_VERSION)";
   console.log(run(python, ["-I", "-c", load, native]).trim());
