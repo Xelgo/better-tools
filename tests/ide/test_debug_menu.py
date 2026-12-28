@@ -237,6 +237,7 @@ class DebugMenu(unittest.TestCase):
                     page.fill("#wsEditorFontSize", "19")
                     page.fill("#wsAutosave", "40")
                     page.locator('[data-editor-color="strings"]').fill("#905000")
+                    page.locator('[data-editor-color="debugLine"]').fill("#baddad")
                     page.locator('[data-editor-color="gitColors"]').fill("#904000")
                     text = self.export(page)
                     self.apply(page)
@@ -246,7 +247,7 @@ class DebugMenu(unittest.TestCase):
                 self.assertEqual(data["gitColors"], {"light": "#904000"})
                 self.assertEqual((data["density"], data["minimap"], data["autosave"]), ("large", True, 40))
                 self.assertEqual(data["editor"], dict(fontFamily="Cascadia Mono", fontSize=19,
-                                                      colors=dict(light=dict(strings="#905000"))))
+                                                      colors=dict(light=dict(strings="#905000", debugLine="#baddad"))))
                 for secret in (*SECRETS, str(self.folder), name):
                     self.assertNotIn(secret, text)
 

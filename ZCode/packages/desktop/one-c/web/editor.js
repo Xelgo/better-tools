@@ -399,10 +399,12 @@ const bslColorGroups = {
   keywords: [tr("Ключевые слова"), "keyword", "storage", "constant.language"],
   comments: [tr("Комментарии"), "comment"],
   numbers: [tr("Числа"), "constant.numeric"],
+  debugLine: [tr("Строка остановки")],
 };
 
 function bslDefaultColor(group, theme) {
   const dark = theme === "dark";
+  if (group === "debugLine") return dark ? "#314b38" : "#cbe1b1";
   return group === "background" ? (dark ? "#191c22" : "#ffffff") :
     "#" + syntaxPalette[bslColorGroups[group][1]][+dark];
 }
@@ -467,6 +469,7 @@ function applyBslAppearance(settings = {}) {
     for (const [group, color] of Object.entries(overrides)) {
       for (const token of bslColorGroups[group].slice(1)) palette[token] = color.slice(1);
     }
+    $("editor").style.setProperty("--debug-line-" + theme, overrides.debugLine || bslDefaultColor("debugLine", theme));
     const background = overrides.background || bslDefaultColor("background", theme);
     monaco.editor.defineTheme(dark ? "zc-dark" : "zc-light", {
       base: dark ? "vs-dark" : "vs",

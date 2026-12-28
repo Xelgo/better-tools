@@ -1,5 +1,6 @@
 """Validated workspace preferences and launch overrides for the local IDE."""
 
+from copy import deepcopy
 from html import escape
 import json
 import re
@@ -12,7 +13,7 @@ from storage import checked, write_json
 FORM_LOOKS = ("auto", "taxi", "light", "dark")
 CLIENTS = ("thin", "managed", "ordinary", "attach")
 AUTH = ("application", "prompt", "named")
-EDITOR_COLORS = {"background", "text", "strings", "variables", "functions", "keywords", "comments", "numbers"}
+EDITOR_COLORS = {"background", "text", "strings", "variables", "functions", "keywords", "comments", "numbers", "debugLine"}
 SHORTCUT = re.compile(r"(?:Ctrl\+)?(?:Alt\+)?(?:Shift\+)?(?:Meta\+)?(?:F(?:[1-9]|1\d|2[0-4])|[A-Z0-9]"
                       r"|Insert|Delete|Enter|ArrowUp|ArrowDown|Minus|Equal|NumpadSubtract|NumpadAdd)"
                       r"|(?:Ctrl\+)?Alt\+(?:Shift\+)?Arrow(?:Left|Right)")
@@ -120,6 +121,11 @@ def load(workspace):
         data = {"bindings": {}, "profiles": [], "selected": 0}
     if stored(workspace, "initGit") is True:
         data["initGit"] = True
+    lines = stored(workspace, "debugLine")
+    if lines and valid_colors(lines) and "off" not in lines:
+        colors = data.setdefault("editor", {}).setdefault("colors", {})
+        for theme, color in lines.items():
+            colors.setdefault(theme, {})["debugLine"] = color
     seconds = stored(workspace, "autosave")
     return dict(data, autosave=seconds) if seconds and valid_autosave(seconds) else data
 
@@ -201,13 +207,18 @@ def valid_toolbar(sets):
 def save(workspace, data):
     if not isinstance(data, dict):
         raise ValueError(tr("Проверьте формат настроек IDE"))
-    settings = dict(data)
+    settings = deepcopy(data)
     init_git = settings.pop("initGit", False)
     if type(init_git) is not bool:
         raise ValueError(tr("Проверьте настройку Git"))
     validate(settings)
+    # Older IDEs reject the entire settings file, including launch profiles, on an unknown editor color.
+    colors = settings.get("editor", {}).get("colors", {})
+    lines = {theme: palette.pop("debugLine") for theme, palette in colors.items() if "debugLine" in palette}
     seconds = settings.pop("autosave", 0)
     write_json(workspace.file.with_name("ide-settings.json"), settings)
+    if lines != (stored(workspace, "debugLine") or {}):
+        write_json(workspace.file.with_name("debugLine.json"), {"debugLine": lines})
     if init_git != (stored(workspace, "initGit") is True):
         write_json(workspace.file.with_name("initGit.json"), {"initGit": init_git})
     if seconds != (stored(workspace, "autosave") or 0):
