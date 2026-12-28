@@ -67,17 +67,38 @@ def missing(dump, rel):
 def _registry():
     import json
     from metadata import plural
-    source=json.loads(Path(__file__).with_name("module_signatures.json").read_text(encoding="utf8"))
-    events=[dict(name=name,args=args,alias=alias) for name,args,alias in source["signatures"]]
-    result={}
+    source = json.loads(Path(__file__).with_name("module_signatures.json").read_text(encoding="utf8"))
+    events = [dict(name=name, args=args, alias=alias) for name, args, alias in source["signatures"]]
+    methods = {owner: frozenset(name.casefold() for pair in pairs for name in pair.split())
+               for owner, pairs in source["methods"].items()}
+    result, slots = {}, {}
     for kind, modules in SLOTS.items():
         for stem in modules:
-            owner=kind+stem.removesuffix("Module")
-            result[(plural(kind),stem+".bsl")]=[events[i] for i in source["owners"].get(owner,())]
-    return result
+            owner = kind + stem.removesuffix("Module")
+            key = plural(kind), stem + ".bsl"
+            result[key] = [events[i] for i in source["owners"].get(owner, ())]
+            if owner in methods:
+                slots[key] = methods[owner]
+    return result, methods, slots
 
 
-REGISTRY = _registry()
+REGISTRY, METHODS, SLOT_METHODS = _registry()
+FORM_METHODS = METHODS["ClientApplicationForm"]
+
+
+def builtin_methods(rel, dump=None):
+    from metadata import external_object
+    parts = Path(rel).parts
+    if len(parts) >= 5 and parts[-5] in ("Forms", "CommonForms") and parts[-3:] == ("Ext", "Form", "Module.bsl"):
+        return FORM_METHODS
+    if len(parts) >= 4 and parts[-2] == "Ext":
+        return SLOT_METHODS.get((parts[-4], parts[-1]), ())
+    if dump and dump.external and parts == (Path(dump.external).stem, "Ext", "ObjectModule.bsl"):
+        try:
+            return METHODS[external_object(dump.path(dump.external)).tag]
+        except (ValueError, OSError, SyntaxError):
+            return ()
+    return ()
 
 
 def events(rel):

@@ -3,8 +3,9 @@ from language import tr
 import re
 from bisect import bisect_left, bisect_right
 from module_methods import ENDINGS, ENDS, EOL, TOKEN, Module
+from module_slots import FORM_METHODS, builtin_methods
 
-CODES = ("QueryParameterNotSet", "AwaitOutsideAsync")
+CODES = ("QueryParameterNotSet", "AwaitOutsideAsync", "BuiltinMethodConflict")
 # Between two words. Each comment goes up to its line end, so there is only one way to read it.
 GAP = r"(?:\s|//[^\r\n]*[\r\n])+"
 # What a method must contain to be worth reading.
@@ -132,8 +133,50 @@ def awaits_outside_async(module):
                 yield token
 
 
-def check(text):
-    """Diagnostics in the form of LSP. A module with a broken structure is left to the analyzer."""
+# 1C 在无上下文的窗体方法中允许同名声明。只扫描声明和指令，避免逐个解析大型方法体。
+DECLARATION = r"(?:(?:Асинх|Async)[ \t]+)?(?:Процедура|Procedure|Функция|Function)\b"
+HEADER = re.compile(rf"""(?<![^\r\n])[ \t\ufeff]*(?:
+    \#[ \t]*(?P<directive>Удаление|Delete|КонецУдаления|EndDelete)\b |
+    &(?P<annotation>\w+)[ \t]*(?P<inline>{DECLARATION})? |
+    {DECLARATION}
+    )""", re.I | re.X)
+NO_CONTEXT = {"насерверебезконтекста", "atservernocontext",
+              "наклиентенасерверебезконтекста", "atclientatservernocontext"}
+
+
+def conflict_message(name):
+    return tr('Имя "{name}" уже занято встроенным методом этого модуля. Выберите другое имя.', {"name": name})
+
+
+def builtin_conflicts(text, names):
+    """Yield declaration names only. BSL string continuation lines start with a pipe."""
+    if not names:
+        return
+    deleted = no_context = False
+    for header in HEADER.finditer(text):
+        if header["directive"]:
+            deleted = header["directive"].casefold() in ("удаление", "delete")
+            continue
+        if deleted:
+            continue
+        if header["annotation"]:
+            if names is FORM_METHODS and header["annotation"].casefold() in NO_CONTEXT:
+                no_context = True
+            if not header["inline"]:
+                continue
+        if no_context:
+            no_context = False
+            continue
+        tokens = (m for m in TOKEN.finditer(text, header.end()) if not m[0].startswith("//"))
+        name = next(tokens, None)
+        if name and name[0].casefold() in names:
+            bracket = next(tokens, None)
+            if bracket and bracket[0] == "(":
+                yield name.start(), name.end(), name[0]
+
+
+def check(text, rel="", dump=None):
+    """Return LSP diagnostics. A broken body does not invalidate a known declaration."""
     unset, awaits = [], []
     try:
         for start, module, shared in methods(text):
@@ -141,13 +184,14 @@ def check(text):
                       for match in unset_parameters(module, shared)]
             awaits += [(start + token.start, start + token.end) for token in awaits_outside_async(module)]
     except ValueError:
-        return []
-    if not unset and not awaits:
+        unset, awaits = [], []
+    conflicts = list(builtin_conflicts(text, builtin_methods(rel, dump))) if rel else []
+    if not unset and not awaits and not conflicts:
         return []
     lines = [0, *(match.end() for match in EOL.finditer(text))]
     places, last, character = {}, 0, 0
     # Each column is counted from the previous place, a query may stand in one huge line.
-    for pos in sorted({pos for start, end, *_ in unset + awaits for pos in (start, end)}):
+    for pos in sorted({pos for start, end, *_ in unset + awaits + conflicts for pos in (start, end)}):
         line = bisect_right(lines, pos) - 1
         if last < lines[line]:
             last, character = lines[line], 0
@@ -161,6 +205,8 @@ def check(text):
                   tr("Параметру запроса \"{name}\" не задано значение через УстановитьПараметр.", {'name': format(name)}))
              for start, end, name in unset]
     # 1C does not compile such a module.
+    items.extend(item(start, end, 1, "BuiltinMethodConflict", conflict_message(name))
+                 for start, end, name in conflicts)
     return items + [item(start, end, 1, "AwaitOutsideAsync",
                          tr('Оператор "Ждать" допустим только в процедуре или функции с "Асинх".'))
                     for start, end in awaits]

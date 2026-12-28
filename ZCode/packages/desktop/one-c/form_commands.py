@@ -8,6 +8,8 @@ from xml.sax.saxutils import escape
 from creation import owner_chain, validate_name
 from metadata import xml
 from module_methods import Module, insertion
+from module_rules import conflict_message, NO_CONTEXT
+from module_slots import FORM_METHODS
 from properties import _spans
 from form_events import CALL_TYPES, available, target as event_target, describe_events
 from extension_forms import borrowed_items, original
@@ -86,6 +88,8 @@ GENERATIONS = {"client": "НаКлиенте", "server": "НаСервере", "
 
 
 def handler_source(source, name, create, context, args, generation=None, *, empty_body=False, alternatives=()):
+    if context.casefold() not in NO_CONTEXT and name.casefold() in FORM_METHODS:
+        raise ValueError(conflict_message(name))
     if generation is not None and (not isinstance(generation, str) or generation not in GENERATIONS
                                    or context != "НаКлиенте" and GENERATIONS[generation] != context):
         raise ValueError(tr("Недоступный вариант создания обработчика для этого события"))
