@@ -7,7 +7,56 @@ from check_bsl_extension import update_project
 from check_extension_borrow import describe, descriptor
 from check_forms import expect, name, reader, sync_playwright, write
 from clean_dump import field, launch
-from metadata import xml
+from metadata import Dump, xml
+from unittest.mock import patch
+
+import attribute_rename
+import project_writes
+from projects import Workspace
+from storage import workspace_scope
+
+
+def batch(folder):
+    root = folder / "Конфигурация"
+    owner, old, new = name(), name(), name()
+    names = [name() for _ in range(24)]
+    describe(root, "Configuration.xml", descriptor("Configuration", name(), children=
+             "".join(f"<Catalog>{n}</Catalog>" for n in [owner, *names])))
+    describe(root, f"Catalogs/{owner}.xml", descriptor("Catalog", owner, children=field(old)))
+    modules = []
+    for i, n in enumerate(names):
+        describe(root, f"Catalogs/{n}.xml", descriptor("Catalog", n))
+        module = root / f"Catalogs/{n}/Ext/ObjectModule.bsl"
+        module.parent.mkdir(parents=True)
+        module.write_text(f"// {old.lower()}", encoding="utf-16" if i % 2 else "utf-8-sig")
+        modules.append(module)
+    for path in (".metadata", ".BetterTools", ".git", ".build", "Вложенный"):
+        write(root, path + "/ignored.bsl", old)
+    ws = Workspace(Dump(root), index=folder / "profile/workspaces/test.json")
+    try:
+        with workspace_scope(ws), patch.object(ws, "nested", return_value={str(root / "Вложенный")}):
+            args = dict(path=f"Catalogs/{owner}.xml", wizard=True, fqn=f"Catalog.{owner}.Attribute.{old}")
+            review = attribute_rename.run(ws, args)
+            with patch.object(attribute_rename.usages, "core", None):
+                fallback = attribute_rename.run(ws, args)
+            assert review["changes"] == fallback["changes"] and review["attention"] == fallback["attention"]
+            assert len(review["attention"]) == len(names)
+            skipped = review["attention"][-1]["path"]
+            write(root, skipped, "// Изменено после открытия")
+            args.update(confirmed=True, reviewToken=review["reviewToken"], revision=review["revision"],
+                        selected=list(range(len(names) - 1)), newName=new)
+            with patch.object(attribute_rename.Plan, "candidates", side_effect=AssertionError("Повторный поиск")), \
+                    patch.object(attribute_rename.Plan, "module_rows", side_effect=AssertionError("Повторный разбор BSL")), \
+                    patch.object(project_writes, "fingerprint", wraps=project_writes.fingerprint) as reads:
+                attribute_rename.run(ws, args, apply=True)
+                assert reads.call_count < 8 * len(names), reads.call_count
+            for i, module in enumerate(modules):
+                if module == root / skipped:
+                    assert module.read_text("utf-8-sig") == "// Изменено после открытия"
+                else:
+                    assert module.read_text("utf-16" if i % 2 else "utf-8-sig") == f"// {new}"
+    finally:
+        ws.close()
 
 
 def scenario(browser, folder, separate, analyzer):
@@ -188,6 +237,7 @@ def scenario(browser, folder, separate, analyzer):
 
 if __name__ == "__main__":
     with TemporaryDirectory() as tmp, sync_playwright() as pw:
+        batch(Path(tmp) / "batch")
         browser = launch(pw)
         scenario(browser, Path(tmp) / "direct", False, not os.getenv("ONEC_NO_LSP"))
         os.environ["ONEC_NO_LSP"] = "1"

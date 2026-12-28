@@ -23,7 +23,7 @@ ATTRS = {"name": "name", "ref": "ref", "from": "from",
 
 
 class ObjectPlan(Plan):
-    def __init__(self, workspace, dump, project, fqn, new, *, wizard):
+    def __init__(self, workspace, dump, project, fqn, new, *, wizard, review=None):
         kind, self.name = fqn.split(".")
         existing_name(self.name)
         self.setup(workspace, dump, project, fqn, new, (kind, self.name), wizard)
@@ -59,10 +59,17 @@ class ObjectPlan(Plan):
             self.expected[file] = writes.digest(data)
         self.target.words = [self.name]
         self.scanner = usages.Search(self.target, [(dump, "", True)], {}, [], workspace)
-        self.collect(raw)
+        self.collect(raw, review)
         if self.local(writes.CONFIG) not in self.pairs:
             raise writes.Changed(STALE)
         self.verify()
+
+    def matches_snapshot(self, expected):
+        # A moved directory must still contain all its original assets, including binary templates.
+        return super().matches_snapshot(expected) and all(
+            file in self.expected or digest is None or not self.target.own(file.relative_to(self.dump.root).as_posix())
+            for file, digest in expected.items()
+        )
 
     def reference_offset(self, value):
         ref = reference(value)
@@ -167,7 +174,7 @@ class ObjectPlan(Plan):
         self.pairs = {**additions, **self.pairs, **removals}
         check_names(self.dump.root, [p.relative_to(self.dump.root).as_posix() for p in self.pairs])
         writes.commit(self.pairs, uuid4().hex, source=self.dump.root, held=True, modes=modes,
-                      title=tr("Переименование объекта {fqn}", {"fqn": self.fqn}), guard=(self.verify, self.updated),
+                      title=tr("Переименование объекта {fqn}", {"fqn": self.fqn}),
                       remove=sorted(folders, key=lambda p: len(p.parts)))
         return dict(previousFqn=self.fqn, fqn=self.new_fqn, destination=self.destination,
                     revision=writes.digest(additions[self.local(self.destination)][1]),

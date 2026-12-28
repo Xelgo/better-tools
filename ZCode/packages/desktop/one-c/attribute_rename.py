@@ -6,7 +6,7 @@ from threading import Lock
 from uuid import UUID, uuid4
 from xml.sax.saxutils import escape
 
-from attribute_removal import files
+from attribute_removal import EXCLUDED_FOLDERS, files
 import creation
 from module_slots import ROOT_MODULES, module_owner
 from data_types import attribute_source
@@ -83,7 +83,7 @@ def location(rel, text, pos, before, **extra):
 
 
 class Plan:
-    def __init__(self, workspace, dump, project, fqn, new, *, wizard=False):
+    def __init__(self, workspace, dump, project, fqn, new, *, wizard=False, review=None):
         parts = address(fqn)
         self.setup(workspace, dump, project, fqn, new, parts, wizard)
         self.name = parts[-1]
@@ -132,7 +132,7 @@ class Plan:
             raise writes.Changed(STALE)
         self.target = target
         self.scanner = usages.Search(target, [(dump, "", True)], {}, [], workspace)
-        self.collect(raw)
+        self.collect(raw, review)
         self.verify()
 
     def setup(self, workspace, dump, project, fqn, new, parts, wizard):
@@ -295,7 +295,7 @@ class Plan:
             rows.append(row)
         return rows
 
-    def replace_modules(self, selected):
+    def replace_modules(self, selected, expected):
         if not isinstance(selected, list) or any(type(i) != int or not 0 <= i < len(self.attention)
                                                  or not self.attention[i].get("editable") for i in selected):
             raise ValueError(tr("Проверьте выбор замен в модулях."))
@@ -303,10 +303,14 @@ class Plan:
         for i in sorted(set(selected)):
             row = self.attention[i]
             groups[row["path"]].append(row)
+        for owner in writes.dependencies(groups):
+            path = self.local(owner)
+            if path not in self.expected and writes.fingerprint(path) != expected.get(path):
+                raise writes.Changed(STALE)
         for rel, rows in groups.items():
             file = self.local(rel)
             raw = file.read_bytes()
-            if writes.digest(raw) != self.expected[file]:
+            if writes.digest(raw) != expected.get(file):
                 raise writes.Changed(STALE)
             encoding = module_encoding(raw)
             text = raw.decode(encoding)
@@ -318,10 +322,20 @@ class Plan:
             chunks.append(text[start:])
             self.pairs[file] = raw, "".join(chunks).encode(encoding)
 
-    def collect(self, declaration):
-        for rel, _ in sorted(files(self.dump, self.nested)):
-            if rel == INDEX:
-                continue
+    def candidates(self):
+        prefilter = getattr(self.scanner.filter, "rename_candidates", None)
+        if prefilter and self.wizard:
+            return prefilter(self.dump.source_root, EXCLUDED_FOLDERS, self.nested, 8)
+        return (rel for rel, _ in files(self.dump, self.nested) if rel != INDEX)
+
+    def collect(self, declaration, review=None):
+        if review is None:
+            paths = self.candidates()
+        else:
+            # Apply the reviewed list. Files added elsewhere belong to the next review.
+            self.attention = review["attention"]
+            paths = {row["path"] for row in review["changes"]}
+        for rel in sorted(paths):
             file = self.local(rel)
             raw = declaration if rel == self.rel else file.read_bytes()
             utf16 = raw.startswith((b"\xff\xfe", b"\xfe\xff"))
@@ -339,6 +353,9 @@ class Plan:
             if candidates and utf16:
                 raise ValueError("Для записи ссылки нужен XML в кодировке UTF-8: " + rel)
             covered = self.stage(rel, raw, text, candidates) if candidates else []
+            if review is not None:
+                self.expected.setdefault(file, writes.digest(raw))
+                continue
             scan = self.scanner.code if bsl else self.scanner.markup
             rows = [location(rel, text, match.start(), match.group(), kind=kind,
                              reason=note or usages.REASONS.get(kind) or (
@@ -357,9 +374,14 @@ class Plan:
             raise writes.Changed(STALE)
         self.changes.sort(key=lambda row: (row["kind"] not in ("имя реквизита", "имя объекта"), row["path"], row["line"], row["column"]))
 
+    def matches_snapshot(self, expected):
+        # Unselected modules are not part of the write. Selected ones are checked as they are loaded.
+        return self.expected.items() <= expected.items() if self.wizard else self.expected == expected
+
     def publish(self):
         writes.commit(self.pairs, uuid4().hex, source=self.dump.root, held=True,
-                      title=tr(writes.ATTRIBUTE_TITLE, {"fqn": self.fqn}), guard=(self.verify, self.updated))
+                      title=tr(writes.ATTRIBUTE_TITLE, {"fqn": self.fqn}),
+                      guard=None if self.wizard else (self.verify, self.updated))
         return dict(previousFqn=self.fqn, fqn=self.new_fqn,
                     revision=writes.digest(self.pairs[self.dump.root / self.rel][1]),
                     files={file.relative_to(self.dump.root).as_posix(): writes.digest(after)
@@ -471,13 +493,13 @@ def run(workspace, body, *, apply=False):
         with project_lock(dump.root):
             if workspace.busy(project):
                 raise ValueError("Дождитесь завершения операции платформы 1С")
-            if any(writes.fingerprint(file) != old for file, old in expected.items()):
+            if not wizard and any(writes.fingerprint(file) != old for file, old in expected.items()):
                 raise writes.Changed(STALE)
-            plan = plan_type(workspace, dump, project, fqn, new, wizard=wizard)
-            if plan.expected != expected or plan.report() != report:
+            plan = plan_type(workspace, dump, project, fqn, new, wizard=wizard, review=report if wizard else None)
+            if not plan.matches_snapshot(expected) or plan.report() != report:
                 raise writes.Changed(STALE)
             if wizard:
-                plan.replace_modules(body.get("selected"))
+                plan.replace_modules(body.get("selected"), expected)
             result.update(plan.publish())
 
     changes, attention = report["changes"], report["attention"]
