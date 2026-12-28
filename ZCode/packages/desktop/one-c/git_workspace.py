@@ -609,6 +609,7 @@ def restore_head(git, paths, root, stamps, workspace):
     files = {row.partition("\t")[2]: row.partition("\t")[0].split()[-1]
              for row in records.split("\0") if row.startswith(("100644 ", "100755 "))}
     index = {}
+
     def index_state():
         return git("ls-files", "--stage", "-z", "--", *scope, limit=STATUS_LIMIT, errors="strict")
 
@@ -674,6 +675,13 @@ def restore_head(git, paths, root, stamps, workspace):
         finish_backup(backup)
         raise ValueError(tr("Часть файлов и индекс могли измениться. Копия сохранена в {path}. {error}",
                             {"path": str(backup), "error": str(error)})) from None
+    # A successful restore may also have been a no-op. Never discard a copy
+    # if we cannot confirm that both the files and the index stayed intact.
+    if not staged:
+        with suppress(OSError, ValueError):
+            if unchanged():
+                shutil.rmtree(backup)
+                return {}
     finish_backup(backup)
     return dict(backup=str(backup))
 

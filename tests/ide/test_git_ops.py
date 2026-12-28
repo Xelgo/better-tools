@@ -185,6 +185,12 @@ class Operations(Repository):
             self.call("restoreHead", paths=["note.txt"], stamps={})
         self.assertTrue(git(self.root, "ls-files", "-u"))
 
+    def test_restore_no_op(self):
+        self.change("base")
+        stamps = {"note.txt": git_workspace.file_stamps([self.file], content=True)}
+        self.assertFalse(self.call("restoreHead", paths=["note.txt"], stamps=stamps))
+        self.assertFalse(list(self.workspace.runtime.glob("git-restore/*")))
+
     def test_restore_unchanged_failure(self):
         self.change("base")
         self.file.write_bytes(b"draft")
