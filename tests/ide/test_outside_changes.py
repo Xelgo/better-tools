@@ -435,6 +435,15 @@ class OutsideChanges(Browser):
             }""")
             self.assertEqual(page.evaluate("bslDiagnostics.scanProcess(true).state"), "cancelled")
             self.assertEqual(page.evaluate("waiting.length"), 3)
+            page.evaluate("path => bslDiagnostics.filesChanged([path])", COMMON)
+            page.wait_for_function("waiting.length === 6")
+            page.evaluate("""() => {
+                $("checkProject").disabled = true;
+                bslDiagnostics.scanProcess(true).cancel();
+                waiting.slice(3).forEach(resolve => resolve({items: []}));
+            }""")
+            self.assertEqual(page.evaluate("bslDiagnostics.scanProcess(true).state"), "cancelled")
+            self.assertEqual(page.evaluate("waiting.length"), 6)
 
     def test_draft_baseline_and_reset(self):
         with self.session() as page:

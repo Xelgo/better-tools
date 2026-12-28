@@ -245,7 +245,7 @@ window.bslDiagnostics = (() => {
       workers++;
       const job = queue === diskQueue ? background : null;
       if (job) job.active++;
-      const work = entry ? check(entry, true) : checkDisk(checked.get(path), path);
+      const work = entry ? check(entry, true) : checkDisk(checked.get(path), path, job);
       // 并发启动检查，不阻塞当前队列；无论结果如何都要归还名额。
       void work.finally(() => {
         if (job) job.active--;
@@ -387,9 +387,9 @@ window.bslDiagnostics = (() => {
     if (entry?.model === model) void entry.detach();
   }
 
-  async function checkDisk(job, path) {
+  async function checkDisk(job, path, owner) {
     diskQueue.delete(path);
-    const request = Symbol();
+    const request = { owner };
     diskRequests.set(path, request);
     const reply = await bslContext.rpc({ action: "checkFile", path });
     if (diskRequests.get(path) !== request) return;
@@ -399,18 +399,20 @@ window.bslDiagnostics = (() => {
     replace(path, reply.items);
   }
 
-  run.onclick = async () => {
+  run.onclick = async target => {
     if (background?.running || scan?.running) {
-      generation++;
-      changedSources.clear();
-      diskQueue.clear();
-      diskRequests.clear();
-      if (background?.running) {
-        Object.assign(background, { running: false, stop: true, ended: Date.now() / 1000 });
-        projects.processStarted();
-        tools();
+      if (target !== scan) {
+        generation++;
+        changedSources.clear();
+        diskQueue.clear();
+        for (const [path, request] of diskRequests) if (request.owner) diskRequests.delete(path);
+        if (background?.running) {
+          Object.assign(background, { running: false, stop: true, ended: Date.now() / 1000 });
+          projects.processStarted();
+          tools();
+        }
       }
-      if (!scan?.running) return;
+      if (!scan?.running || target === background) return;
       scan.stop = true;
       tools();
       progress.textContent = tr("Остановка…");
@@ -477,9 +479,10 @@ window.bslDiagnostics = (() => {
     if (!job) return;
     const {started, ended, done, total, failed, stop, running, summary} = job;
     const state = running ? "running" : stop ? "cancelled" : failed ? "error" : "done";
-    const message = summary || (stop ? tr("Остановка…") : total ? tr("Проверено {done} из {total}", { done: (done) + "", total: (total) + "" }) : tr("Поиск модулей"));
+    const message = summary || (stop && !running ? tr("Остановлено · {done}", { done: String(done) }) :
+      stop ? tr("Остановка…") : total ? tr("Проверено {done} из {total}", { done: (done) + "", total: (total) + "" }) : tr("Поиск модулей"));
     return {chainId:disk ? "bsl-callers" : "bsl-scan", bsl:true, state, message,
-      cancel: running && !stop ? () => { if (job.running) run.click(); } : null, process:{
+      cancel: running && !stop ? () => { if (job.running) void run.onclick(job); } : null, process:{
       title:disk ? tr("BSL · Проверка вызовов") : tr("BSL · Проверка проекта"), started, ended, done, total, modules:true,
       steps:[{title:message, started, ended, state}],
     }};
