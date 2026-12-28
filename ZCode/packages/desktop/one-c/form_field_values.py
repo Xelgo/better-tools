@@ -53,6 +53,8 @@ def label(kind, key, mapping, fallback):
             return tr.mark("Горизонтальное положение подчинённых")
         if key == "VerticalAlign":
             return tr.mark("Вертикальное положение подчинённых")
+    if kind == "Table" and key == "Autofill":
+        return tr.mark("Автозаполнение колонок")
     if kind == "Button" and key == "Type":
         return tr.mark("Вид")
     if kind.endswith(("Field", "Decoration", "Addition", "Group")) or kind in (
@@ -91,6 +93,11 @@ def schema_for(item, schema, targets):
     for key in PICTURES.intersection(schema):
         replacements[key] = Field("picture", default="", label=schema[key].label)
     return schema | replacements if replacements else schema
+
+
+def content_change(value):
+    # В выгрузке 1С true соответствует снятому флажку "РазрешитьИзменениеСостава".
+    return {"false": "true", "true": "false"}.get(value, value)
 
 
 def set_importance(raw, start, end, value):

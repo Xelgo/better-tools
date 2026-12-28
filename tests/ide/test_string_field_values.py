@@ -36,6 +36,22 @@ def fields(raw):
 
 
 class StringFieldValues(unittest.TestCase):
+    def test_group_check_box_uses_inverted_xml_flag(self):
+        def group_props(data):
+            group = next(n for n in inspect_xml(data)["nodes"] if n["kind"] == "UsualGroup")
+            return {p["key"]: p for p in group["props"]}
+
+        for version in ("2.20", "2.21"):
+            raw = (f'<Form version="{version}"><ChildItems><UsualGroup name="Box" id="1"/>'
+                   '</ChildItems></Form>').encode()
+            prop = group_props(raw)["EnableContentChange"]
+            self.assertEqual((prop["value"], prop["default"]), ("true", "true"))
+            changed = patch_xml(raw, {prop["id"]: "false"})
+            self.assertEqual(xml(changed).findtext(".//EnableContentChange"), "true")
+            prop = group_props(changed)["EnableContentChange"]
+            self.assertEqual(prop["value"], "false")
+            self.assertIsNone(xml(patch_xml(changed, {prop["id"]: "true"})).find(".//EnableContentChange"))
+
     def test_display_importance_is_an_attribute(self):
         for version in ("2.20", "2.21"):
             raw = form(version, '<DisplayImportance>Low</DisplayImportance>').replace(

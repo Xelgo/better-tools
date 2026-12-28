@@ -1026,7 +1026,7 @@ def _project(raw, changes=(), *, explicit=False, title_languages=()):
                                   for v in field[:10])
                 if len(field) > 10 or len(value) > 500:
                     value = value[:500] + f" … ({len(field)})"
-                add(field, key, value)
+                add(field, key, value, mapping=mapping if form and key == "AdditionSource" else None)
                 if references:
                     fields[-1]["items"] = [
                         dict(name=v.text, target=_target(v.text)) for v in field if v.text
@@ -1036,6 +1036,8 @@ def _project(raw, changes=(), *, explicit=False, title_languages=()):
                         fields[-1]["display"] = ", ".join(_STANDARD_NAMES.get(n, n) for n in names)
                 continue
             value = field.text or ""
+            if form and mapping and key == "EnableContentChange":
+                value = form_field_values.content_change(value)
             kind = "readonly"
             insert_locale = False
             if field.get("{http://www.w3.org/2001/XMLSchema-instance}nil") != "true":
@@ -1449,6 +1451,8 @@ def _apply_values(raw, editable, changes, sparse):
             raise ValueError(tr("Ожидается логическое значение"))
         if kind != "Comment" and len(value) > 65535:
             raise ValueError(tr("Превышен размер текстового свойства"))
+        if key in sparse and tag == "EnableContentChange":
+            value = form_field_values.content_change(value)
         text = escape(value.replace("\r\n", "\n").replace("\r", "\n"))
         if b"\r\n" in raw:
             text = text.replace("\n", "\r\n")
