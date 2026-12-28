@@ -320,7 +320,7 @@ def _resolve(dump, rel, root, parent, items, names, available, source, spec):
                 if same:
                     tables[_name(node)] = "" if known_missing(value) else value
                 else:
-                    tables[_name(node)] = key if available.get(key, {}).get("kind") == "Table" else ""
+                    tables[_name(node)] = key if "Table" in available.get(key, {}).get("kinds", {}) else ""
 
     def item_link(parts, index, data=False):
         if len(parts) <= index:
@@ -373,11 +373,14 @@ def _resolve(dump, rel, root, parent, items, names, available, source, spec):
             info = available[key]
             if tag == "RowPictureDataPath" and info["table"] != table:
                 return None
-            if tag == "DataPath" and node.parentNode.localName.endswith("Field") and (
-                    info["table"] != (table or "") or info["kind"] == "Table"):
-                return None
-            if tag == "DataPath" and node.parentNode.localName == "Table" and info["kind"] != "Table":
-                return None
+            if tag == "DataPath":
+                kind = node.parentNode.localName
+                if kind == "LableField":
+                    kind = "LabelField"
+                if kind in form_controls.FIELDS and info["table"] != (table or ""):
+                    return None
+                if (kind in form_controls.FIELDS or kind == "Table") and kind not in info["kinds"]:
+                    return None
             return key
         if tag == "Event" and value.casefold() in spec.get("clearedHandlers", ()):
             return None

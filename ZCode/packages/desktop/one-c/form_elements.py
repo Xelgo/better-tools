@@ -13,6 +13,7 @@ import designer_xml
 import extension_forms
 import form_appearance
 import form_clipboard
+import form_composer
 import form_controls
 import form_events
 import form_rename
@@ -55,6 +56,26 @@ def owner_paths(dump, rel, raw, owner):
         reference = managed_forms.reference(owner, base.split("/")[1::2])
         choice_forms.mark_main(root, owner, reference, rel.split("/")[-3], available)
     return available
+
+
+def base_types(types, dump, cache):
+    """Resolve local type sets without changing the type declaration used for saving."""
+    seen = set()
+    while len(types) == 1 and dump and not dump.external:
+        kind, _, name = types[0].split(":")[-1].partition(".")
+        if kind != "DefinedType" or not name.isidentifier() or (kind, name) in seen:
+            break
+        seen.add((kind, name))
+        if (kind, name) not in cache:
+            file = dump.path(object_path(kind, name))
+            obj = xml(file).find(kind) if file.is_file() else None
+            cache[kind, name] = [t.text or "" for t in obj.findall("Properties/Type/*")
+                                 if t.tag in ("Type", "TypeSet", "TypeId")] if (
+                obj is not None and obj.findtext("Properties/Name") == name) else []
+        if not cache[kind, name]:
+            break
+        types = cache[kind, name]
+    return types
 
 
 def data_paths(root, owner, dump=None, *, only=None):
@@ -126,6 +147,10 @@ def data_paths(root, owner, dump=None, *, only=None):
         if obj_type is None or attr.findtext("MainAttribute") != "true":
             collection = bool(columns) or datatype.split(":")[-1] in ("ValueTable", "ValueTree", "DynamicList")
             add(prefix, attr, collection=collection)
+            if attr.find("Type") is None and not collection:
+                result[prefix]["baseTypes"] = ["xs:string"]
+        if datatype.split(":")[-1] == "SettingsComposer":
+            result.update(form_composer.paths(prefix))
         if datatype.split(":")[-1] == "ValueListType":
             for key, title, value in (("Check", "Пометка", "xs:boolean"), ("Value", "Значение", None),
                                       ("Presentation", "Представление", "xs:string"), ("Picture", "Картинка", "v8ui:Picture")):
@@ -150,12 +175,23 @@ def data_paths(root, owner, dump=None, *, only=None):
             dynamic_list.add_settings_paths(result, prefix, attr)
         for col in columns:
             add(prefix + "." + col.get("name", ""), col, table=prefix)
-    return describe_kinds(result)
+    return describe_kinds(result, dump)
 
 
-def describe_kinds(result):
+def describe_kinds(result, dump):
+    cache = {}
     for info in result.values():
+        types = info.get("types", [])
+        base = base_types(types, dump, cache)
+        if base != types:
+            info["baseTypes"] = base
+            if base == ["xs:boolean"]:
+                info["kind"] = "CheckBoxField"
         kinds = info["kinds"] = form_controls.kinds_for(info)
+        if not kinds:
+            info["kind"] = ""
+        elif "Table" in kinds:
+            info["kind"] = "Table"
         if kinds and info["kind"] not in kinds:
             info["kind"] = next(iter(kinds))
     return result
@@ -165,7 +201,7 @@ def list_reference(dump, rel, raw, draft, path, available=None):
     owner = form_owner(dump, rel, draft)
     if available is None:
         available = owner_paths(dump, rel, raw, owner)
-    return describe_kinds(dynamic_list.reference_paths(dump, available, path, owner))
+    return describe_kinds(dynamic_list.reference_paths(dump, available, path, owner), dump)
 
 
 def appearance_fields(dump, rel, raw, draft, source):
@@ -503,7 +539,7 @@ def drop_lost_fields(raw, table, name, available, *, lost_always=None):
     return raw
 
 
-def attribute_step(raw, spec, cfg, editing, support, mode, available=None):
+def attribute_step(raw, spec, cfg, editing, support, mode, available=None, dump=None):
     if not isinstance(spec, dict) or not ("types" in spec or "type" in spec):
         raise ValueError(tr("Выберите тип реквизита формы"))
     keys = {"types"} if "types" in spec else {"type", "reference", "length", "digits", "fraction", "allowedLength", "sign"}
@@ -537,7 +573,7 @@ def attribute_step(raw, spec, cfg, editing, support, mode, available=None):
                 raise ValueError(tr("Выберите один тип объекта для основного реквизита"))
         path = table + "." + name if table else name
         values = [t.text or "" for t in types if t.tag in ("Type", "TypeSet", "TypeId")]
-        allowed = form_controls.kinds_for(dict(kind="InputField", table=table, types=values))
+        allowed = form_controls.kinds_for(dict(kind="InputField", table=table, types=base_types(values, dump, {})))
         for node in nodes:
             kind = node["kind"]
             if (kind in form_controls.FIELDS or kind == "Table") and kind not in allowed and any(
@@ -933,7 +969,7 @@ def project(dump, rel, raw, structure, draft, support, mode, renames=None, pictu
                 cfg = creation.type_owner(dump)
             editing = "attributeType" in step
             before = raw
-            raw, name = attribute_step(raw, step["attributeType" if editing else "attribute"], cfg, editing, support, mode, available)
+            raw, name = attribute_step(raw, step["attributeType" if editing else "attribute"], cfg, editing, support, mode, available, dump)
             available = owner_paths(dump, rel, raw, owner)
             if editing:
                 table = step["attributeType"].get("table")

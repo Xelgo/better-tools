@@ -180,12 +180,12 @@ window.historyStep = function historyStep(redo) {
     t.orders = redo ? h.orders : h.previous;
     if (t.mode === "object") paint();
   }
-  else applyValue(t, t.props.get(h.id), redo ? h.after : h.before);
+  else applyValue(t, t.props.get(h.id), redo ? h.after : h.before, redo ? h.reset : h.wasReset);
   mark(t);
   paintDocument(t, true);
 };
-function applyValue(t, p, value) {
-  if (p.value === value) delete t.changes[p.id];
+function applyValue(t, p, value, reset = false) {
+  if (p.value === value && !reset) delete t.changes[p.id];
   else t.changes[p.id] = value;
 }
 function selectItem(t, ref, focus = true, inspect = true, event, member = null, fieldSelection = null) {
@@ -455,7 +455,7 @@ function paintPalette(t) {
   const match = (s) => normalized(s).includes(q);
   const code = t.mode === "bsl";
   const layout = !t.multi && !t.formMember && t.mode === "form" &&
-    stringFieldLayout(t.byId.get(t.ref), t.doc.formPaths, t.changes);
+    formControlLayout(t.byId.get(t.ref), t.doc.formPaths, t.changes);
   area.classList.toggle("stringField", !!layout);
   area.classList.toggle("numeratorCard", t.mode === "object" && t.n.kind === "DocumentNumerator");
   $("panelTitle").textContent = code ? tr("Структура модуля") : tr("Свойства");
@@ -496,10 +496,6 @@ function paintPalette(t) {
       : tr("Основная конфигурация · Только чтение");
   const groups = new Map();
   const props = t.multi ? formSelection.props(t,subject,help) : t.mode==="form" ? formPropertyGroups.properties(t,node,layout) : node.props.slice();
-  const hiddenBackColor = t.mode === "form" && [...(t.multi || [node.id])].some(id => {
-    const control = t.byId.get(id);
-    return control?.kind === "RadioButtonField" && formProp(t, control, "RadioButtonType") !== "Tumbler";
-  });
   if (!compare?.only && !t.multi && !t.formMember && node.extensionOrigin !== "source" && t.mode === "form" && t.doc.bindingInfo && ["Button", "Command"].includes(node.kind)) {
     const action = document.createElement("button");
     action.textContent = tr("Привязать команду…");
@@ -508,7 +504,6 @@ function paintPalette(t) {
   }
   if (t.mode === "object" && !node.parent) addModuleProperties(t, props);
   for (const p of arranged(props)) {
-    if (hiddenBackColor && p.key === "BackColor") continue;
     if (compare?.only && !compare.changed(p)) continue;
     const value = valueOfProp(t, p);
     const caption = layout && formPropertyGroups.designerLabel(p);
@@ -692,14 +687,11 @@ function propertyRow(t, node, p, central) {
       if (p.xdtoType && t.doc.webService) serviceTypeList(t, row, field);
     }
     if (p.ids) formSelection.initField(t,p,field,row);
-    function refreshDependentProperties() {
-      if (!["RadioButtonType", "AutoMaxWidth", "AutoMaxHeight", "EnableDrag"].includes(p.key)) return;
-      paintPalette(t);
-      $(field.id)?.focus({ preventScroll: true });
-    }
+    const explicitDefault = node.orderGroup && !p.ids && !p.implicit && hasDefault && p.value === p.default;
+    const wasReset = () => explicitDefault && t.changes[p.id] === p.default;
     let session = {};
     const reset = hasDefault && !field.disabled
-      ? window.formResetButton(row, label, defaultText, !p.mixed && value === p.default, () => {
+      ? window.formResetButton(row, label, defaultText, !p.mixed && value === p.default && (!explicitDefault || wasReset()), () => {
           if (t.saving) return;
           session = {};
           if (bool) field.checked = p.default === "true";
@@ -721,17 +713,19 @@ function propertyRow(t, node, p, central) {
       if (p.ids) {
         if (reset) reset.hidden = after === p.default;
         formSelection.apply(t,p,field,row,session,after);
-        refreshDependentProperties();
+        formPropertyGroups.refreshDependent(t, p, field);
         return;
       }
       const last = t.history.at(-1);
+      const clear = explicitDefault && after === p.default;
       if (!bool && !["choice", "picture"].includes(p.kind) && last?.session === session && !t.redo.length) {
         last.after = after;
-        if (last.before === after) t.history.pop();
-      } else t.history.push({ ref: node.id, page: t.objectPage, session, id: p.id, before, after });
+        last.reset = clear;
+        if (last.before === after && last.wasReset === clear) t.history.pop();
+      } else t.history.push({ ref: node.id, page: t.objectPage, session, id: p.id, before, after, wasReset: wasReset(), reset: clear });
       t.redo = [];
-      applyValue(t, p, after);
-      refreshDependentProperties();
+      applyValue(t, p, after, clear);
+      formPropertyGroups.refreshDependent(t, p, field);
       if (reset) reset.hidden = after === p.default;
       mark(t);
       row.classList.toggle("modified", p.id in t.changes);

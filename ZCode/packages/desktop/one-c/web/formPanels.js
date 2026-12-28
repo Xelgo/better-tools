@@ -269,7 +269,7 @@ function attributeActions(t, node, member) {
   const writable = (local || section) && node.support && root.support && t.support && t.doc.formPaths && !t.previewing;
   const path = column ? root.name + "." + node.name : node?.name;
   const bound = local && t.doc.nodes.find(n => n.orderGroup && !t.removed.includes(n.id) && formProp(t,n,"DataPath") === path);
-  const target = member?.field?.listField ? null : member?.field || (local && !column && formAttributeSource(t, root));
+  const target = member?.field?.listField || member?.field?.composerParent ? null : member?.field || (local && !column && formAttributeSource(t, root));
   const typeLink = local && node.props.find(p => p.key === "Type" && p.target);
   const properties = () => {
     selectItem(t, member?.parent || node.id, false, true, undefined, member);
@@ -334,6 +334,17 @@ function formDataRows(t, groups, focus) {
   const listed = attr && formProp(t,t.doc.nodes[0],"SaveDataInSettings") === "UseList";
   entries.sort((a,b)=>Number(main(b))-Number(main(a)) || a.name.localeCompare(b.name,"ru"));
   const members = new Map();
+  const composer = new Map();
+  if (attr) {
+    for (const [key, info] of Object.entries(t.doc.formPaths || {})) {
+      const parent = info.composerParent;
+      if (!parent) continue;
+      if (!composer.has(parent)) composer.set(parent, []);
+      composer.get(parent).push({kind: info.table ? "Column" : "Attribute", label: info.title,
+        dataName: key.split(".").at(-1), dataType: info.composerType || info.dataType,
+        owner: t.path, composerParent: parent});
+    }
+  }
   if (!attr) t.fieldSelection = null;
   let current = t.formMember?.id || t.ref;
   let selected = t.fieldSelection?.ids || new Set([current]);
@@ -368,6 +379,7 @@ function formDataRows(t, groups, focus) {
     const standard = owner => root.objectSource ? [] : formStandardFields(t, path, owner);
     const columns = id => groups.get(id)?.get("Колонки") || [];
     const subs = fromOwner ? [...formObjectFields(n, true)] : columns(n.id).filter(c => c.kind !== "AdditionalColumns");
+    if (composer.has(path)) subs.push(...composer.get(path));
     if (fromOwner && n.kind === "TabularSection") {
       subs.unshift(...standard(n.owner));
       const extra = columns(root.id).find(c => c.kind === "AdditionalColumns" && c.name === path);
@@ -417,7 +429,8 @@ function formDataRows(t, groups, focus) {
       (_, separator, kind) => separator + tr(kind));
     const text = english ? translateType(short) : short;
     const tooltip = english ? translateType(type).replaceAll(" (неограниченная)", " (" + tr("неограниченная") + ")") : type;
-    const drag = attr && t.support && !n.listFolder && ((fromOwner && !borrowedForm(t)) || Object.hasOwn(t.doc.formPaths || {},path) || Object.hasOwn(t.doc.mainPaths || {},path))
+    const kinds = t.doc.formPaths?.[path]?.kinds;
+    const drag = attr && t.support && !n.listFolder && (!kinds || Object.keys(kinds).length) && ((fromOwner && !borrowedForm(t)) || Object.hasOwn(t.doc.formPaths || {},path) || Object.hasOwn(t.doc.mainPaths || {},path))
       ? ' draggable="true" data-form-path="'+esc(path)+'"' : attr ? ' data-unavailable="'+esc(path)+'"' : '';
     const hint = [title || name, formOrigin(n)].filter(Boolean).join(" · ");
     return '<div'+drag+' class="dataRow '+(inherited ? "inheritedField " : "")+(selected.has(id)?"picked ":"")+(primary?"mainAttribute":"")+'" style="--level:'+depth+'">'+

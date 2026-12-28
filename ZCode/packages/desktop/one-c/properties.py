@@ -723,7 +723,7 @@ def _project(raw, changes=(), *, explicit=False, title_languages=()):
         standard = el.tag == "StandardAttribute"
         metadata_settings = root.tag == "MetaDataObject" and not standard and el.tag != "Configuration"
         picture = metadata_settings and el.tag in ("Subsystem", "CommonCommand", "Command") and prop_root is not el
-        form_picture = "Picture" in schema and el.tag != "InputField" and len(el.findall("Picture")) <= 1
+        form_picture = "Picture" in schema and len(el.findall("Picture")) <= 1
         object_settings = parent is None and el.tag in ("Document", "Catalog")
         caption = _STANDARD_NAMES.get(name, name) if standard else name
         nodes.append(dict(id=node_id, parent=parent, kind=el.tag, name=caption, group=group, props=fields))
@@ -863,6 +863,9 @@ def _project(raw, changes=(), *, explicit=False, title_languages=()):
             if key in excluded:
                 continue
             mapping = schema.get(key) if form else metadata_field(el.tag, key) if metadata_settings else None
+            if form and key == "DisplayImportance" and mapping:
+                # Старая запись в дочернем узле не действует. Оставляем её в исходном файле.
+                continue
             if key in root_fields:
                 mapping = root_fields[key][2]
                 if key in configuration.REFERENCES or key in configuration.VALUES:
@@ -1036,6 +1039,17 @@ def _project(raw, changes=(), *, explicit=False, title_languages=()):
             if form and mapping and mapping.formatted and key == "Title":
                 decoration_title(field, mapping)
                 continue
+            if (form and schema and order_group is not None and (not mapping or mapping.kind == "readonly")
+                    and len(el.findall(key)) == 1):
+                stored = form_field_values.stored_value(field, mapping, ids)
+                if stored is not None:
+                    value, paths = stored
+                    editor = "text" if isinstance(paths, str) else "multiline"
+                    spec = Field(editor, default="", label=mapping.label if mapping else key)
+                    add(field, key, value, editor, mapping=spec, reset=ids[field])
+                    if ids[field] in changes:
+                        editable[ids[field]] = (ids[field], "formValue", value, paths)
+                    continue
             items = field.findall("item")
             if items and items[0].find("lang") is not None:
                 command_tooltip = mapping and mapping.localized and el.tag == "Command" and key == "ToolTip" and form
@@ -1079,7 +1093,7 @@ def _project(raw, changes=(), *, explicit=False, title_languages=()):
                                   for v in field[:10])
                 if len(field) > 10 or len(value) > 500:
                     value = value[:500] + f" … ({len(field)})"
-                add(field, key, value)
+                add(field, key, value, mapping=mapping if form and key == "AdditionSource" else None)
                 if references:
                     fields[-1]["items"] = [
                         dict(name=v.text, target=_target(v.text)) for v in field if v.text
@@ -1089,6 +1103,8 @@ def _project(raw, changes=(), *, explicit=False, title_languages=()):
                         fields[-1]["display"] = ", ".join(_STANDARD_NAMES.get(n, n) for n in names)
                 continue
             value = field.text or ""
+            if form and mapping and key == "EnableContentChange":
+                value = form_field_values.content_change(value)
             kind = "readonly"
             insert_locale = False
             if field.get("{http://www.w3.org/2001/XMLSchema-instance}nil") != "true":
@@ -1176,6 +1192,13 @@ def _project(raw, changes=(), *, explicit=False, title_languages=()):
         if schema and not explicit:
             # 配置器省略默认属性。仅生成可编辑投影，不向源 XML 添加节点。
             present = {child.tag for child in el}
+            if "DisplayImportance" in schema:
+                key = "DisplayImportance"
+                spec = schema[key]
+                value = el.get(key, spec.default)
+                add(el, key, value, spec.editor(value), suffix="@" + key, mapping=spec)
+                fields[-1]["implicit"] = key not in el.attrib
+                present.add(key)
             for key, spec in schema.items():
                 if key not in present:
                     value = spec.default or ""
@@ -1479,14 +1502,18 @@ def _children_xml(raw, path, items):
 def _apply_values(raw, editable, changes, sparse):
     wanted, added, collections, removed = {}, {}, {}, set()
     titles = {}
+    importance = {}
     for key, value in changes.items():
         if key not in editable or not isinstance(value, str):
             raise ValueError(tr("Свойство недоступно для изменения"))
         path, kind, before, insert_locale = editable[key]
         if key in sparse:
             tag, spec, schema, element, reset = sparse[key]
-            if spec.pattern and spec.editor(value) == "readonly":
+            if (spec.pattern or tag == "DisplayImportance") and spec.editor(value) == "readonly":
                 raise ValueError(tr("Недопустимое значение свойства «{value}»", {"value": tr(spec.label)}))
+            if tag == "DisplayImportance":
+                importance[path] = value if value != spec.default else ""
+                continue
             if value == spec.default and not spec.formatted:
                 if reset:
                     removed.add(reset)
@@ -1495,6 +1522,11 @@ def _apply_values(raw, editable, changes, sparse):
             raise ValueError(tr("Ожидается логическое значение"))
         if kind != "Comment" and len(value) > 65535:
             raise ValueError(tr("Превышен размер текстового свойства"))
+        if kind == "formValue":
+            wanted.update(form_field_values.stored_text(value, insert_locale))
+            continue
+        if key in sparse and tag == "EnableContentChange":
+            value = form_field_values.content_change(value)
         text = escape(value.replace("\r\n", "\n").replace("\r", "\n"))
         if b"\r\n" in raw:
             text = text.replace("\n", "\r\n")
@@ -1621,6 +1653,10 @@ def _apply_values(raw, editable, changes, sparse):
                 values[tag] = spec.render(tag, text).encode("utf-8")
         else:
             wanted[path] = text.encode("utf-8")
+    if importance:
+        spans = _spans(raw, importance, whole=True)
+        for path, (start, end) in sorted(spans.items(), key=lambda item: item[1], reverse=True):
+            raw = form_field_values.set_importance(raw, start, end, importance[path])
     if titles:
         spans = _spans(raw, {path for path, (_, _, reset, _) in titles.items() if reset}, whole=True)
         for path, (schema, element, reset, values) in titles.items():
@@ -1818,7 +1854,10 @@ def patch_xml(raw: bytes, changes: dict[str, str], orders: dict[str, str] | None
                 gone.add(node["name"])
                 for prop in node["props"]:
                     changes.pop(prop["id"], None)
-    changes = {k: v for k, v in changes.items() if k not in editable or v != editable[k][2]}
+    # Явный сброс удаляет и узел со значением по умолчанию. Он может мешать смене вида.
+    resets = {p["id"] for n in nodes if n.get("orderGroup") for p in n["props"]
+              if p["id"] in sparse and not p.get("implicit") and p.get("default") == changes.get(p["id"])}
+    changes = {k: v for k, v in changes.items() if k not in editable or v != editable[k][2] or k in resets}
     _validate_types(nodes, changes)
     if nodes and nodes[0]["kind"] in INPUT_ATTRIBUTES:
         changes = _input_lengths(nodes[0], changes)

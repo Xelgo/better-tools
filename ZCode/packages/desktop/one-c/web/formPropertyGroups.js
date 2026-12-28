@@ -45,7 +45,7 @@ window.formPropertyGroups = (() => {
       const field = row.querySelector("textarea");
       if (field) field.rows = 2;
     }
-    if (p.key === "Name" && node.orderGroup && node.support && t.support && !node.extensionOrigin?.match(/^(borrowed|source)$/)) {
+    if (p.key === "Name" && node.kind !== "Button" && node.orderGroup && node.support && t.support && !node.extensionOrigin?.match(/^(borrowed|source)$/)) {
       const rename = row.querySelector("button");
       if (!rename || rename.disabled) return;
       const field = document.createElement("input");
@@ -728,5 +728,12 @@ window.formPropertyGroups = (() => {
     }
     return {changed, decorate, only: !!t.changedPropsOnly};
   }
-  return { events, eventLabel, parameters, properties, row, comparison, designerLabel, designerRow, description, controlSelect, shortcut, visibility, commandSet, font };
+  function refreshDependent(t, p, field) {
+    if (t.mode !== "form" || !["RadioButtonType", "CheckBoxType", "AutoMaxWidth", "AutoMaxHeight",
+      "AutoMaxRowsCount", "AutoMaxCardHeight", "EnableDrag", "Behavior", "Group"].includes(p.key)) return;
+    paintPalette(t);
+    $(field.id)?.focus({ preventScroll: true });
+  }
+  return { events, eventLabel, parameters, properties, row, comparison, designerLabel, designerRow, description,
+    controlSelect, shortcut, visibility, commandSet, font, refreshDependent };
 })();

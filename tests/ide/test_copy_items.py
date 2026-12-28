@@ -339,6 +339,21 @@ class CopyItems(unittest.TestCase):
         self.assertIn("Добавить1 — Form.Item.Строки.StandardCommand.Add", cleared)
         self.assertEqual(xml(self.file).findtext('.//Button[@name="Добавить1"]/CommandName'), "0")
 
+    def test_paste_value_list_uses_allowed_kinds(self):
+        kinds = ("InputField", "LabelField", "Table", "CheckBoxField")
+        items = "".join(f'<{kind} name="Item{i}" id="{i}"><DataPath>Values</DataPath></{kind}>'
+                        for i, kind in enumerate(kinds, 1))
+        attr = '<Attribute name="Values" id="1"><Type><Type>v8:ValueListType</Type></Type></Attribute>'
+        template = '<Form><ChildItems>{}</ChildItems><Attributes>' + attr + '</Attributes></Form>'
+        self.file.write_bytes(template.format(items).encode())
+        data = self.copy("Item1", "Item2", "Item3", "Item4")
+        dump, path = self.target("")
+        dump.path(path).write_bytes(template.format("").encode())
+        result = save(dump, paste(dump, path, data))
+        controls = xml(dump.path(path)).find("ChildItems")
+        self.assertEqual([item.findtext("DataPath") for item in controls], ["Values", "Values", "Values", None])
+        self.assertEqual(result["addedElement"]["cleared"], ["Item4 — Values"])
+
     def test_same_form_keeps_paths_and_text(self):
         write(self.root, "AccumulationRegisters/Остатки.xml", descriptor("AccumulationRegister", "Остатки"))
         paths = ["Объект.Банк.Code", "Объект.Товары.Номенклатура.Code", "НаборКонстант.X",

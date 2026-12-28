@@ -264,11 +264,11 @@
     "HeightInMonths": ["decimal","1"]
   }],
   "PeriodField": ["Field", {
-    "Width": ["decimal","16"],
+    "Width": ["decimal","0"],
     "AutoMaxWidth": ["boolean","true"],
     "MaxWidth": ["decimal","0"],
     "MinWidth": ["decimal","0"],
-    "Height": ["decimal","9"],
+    "Height": ["decimal","0"],
     "AutoMaxHeight": ["boolean","true"],
     "MaxHeight": ["decimal","0"],
     "HorizontalStretch": ["boolean","true"],
@@ -522,6 +522,7 @@
     "AssociatedTableElementId": ["",null]
   }],
   "Table": ["", {
+    "DisplayImportance": ["DisplayImportance","Auto"],
     "Representation": ["TableRepresentation","HierarchicalList"],
     "Visible": ["boolean","true"],
     "UserVisible": ["AdjustableBoolean",null],
@@ -614,6 +615,7 @@
     "OnMainServerUnavalableBehavior": ["OnMainServerUnavalableBehavior","Auto"]
   }],
   "Button": ["", {
+    "DisplayImportance": ["DisplayImportance","Auto"],
     "Type": ["ManagedFormButtonType",null],
     "Visible": ["boolean","true"],
     "UserVisible": ["AdjustableBoolean",null],
@@ -695,7 +697,7 @@
     "MaxWidth": ["decimal","0"],
     "MinWidth": ["decimal","0"],
     "HorizontalStretch": ["BWAValue","auto"],
-    "HorizontalLocation": ["ItemHorizontalAlignment","Left"],
+    "HorizontalLocation": ["ItemHorizontalAlignment","Auto"],
     "BackColor": ["Color","auto"],
     "ButtonColor": ["Color","auto"],
     "TextColor": ["Color","auto"],
@@ -845,6 +847,7 @@
     "OnMainServerUnavalableBehavior": ["OnMainServerUnavalableBehavior","Auto"]
   }],
   "Decoration": ["", {
+    "DisplayImportance": ["DisplayImportance","Auto"],
     "Visible": ["boolean","true"],
     "UserVisible": ["AdjustableBoolean",null],
     "Enabled": ["boolean","true"],
@@ -869,6 +872,7 @@
     "OnMainServerUnavalableBehavior": ["OnMainServerUnavalableBehavior","Auto"]
   }],
   "Addition": ["", {
+    "DisplayImportance": ["DisplayImportance","Auto"],
     "Source": ["AdditionSource",null],
     "AdditionSource": ["AdditionSource",null],
     "Visible": ["boolean","true"],
@@ -882,11 +886,12 @@
     "GroupVerticalAlign": ["ItemVerticalAlignment","Auto"]
   }],
   "GroupBase": ["", {
+    "DisplayImportance": ["DisplayImportance","Auto"],
     "Visible": ["boolean","true"],
     "UserVisible": ["AdjustableBoolean",null],
     "Enabled": ["boolean","true"],
     "ReadOnly": ["boolean","false"],
-    "EnableContentChange": ["boolean","false"],
+    "EnableContentChange": ["boolean","true"],
     "Title": ["LocalStringType",null],
     "TitleTextColor": ["Color","auto"],
     "TitleFont": ["Font",null],
@@ -1043,8 +1048,8 @@
   "AllowInputEmptyMultipleValues": "Разрешить интерактивный ввод пустых множественных значений",
   "AllowMultipleValuesDuplicates": "Разрешить интерактивный ввод дубликатов множественных значений",
   "ExtendedEditMultipleValues": "Расширенное редактирование множественных значений",
-  "MultipleValuePictureSize": "Размер картинки множественных значений",
-  "MultipleValuePictureShape": "Фигура картинки множественных значений",
+  "MultipleValuePictureSize": "Размер картинки множественного значения",
+  "MultipleValuePictureShape": "Фигура картинки множественного значения",
   "ShowCheckBoxesInDropList": "Отображать флажки в выпадающем списке для множественных значений",
   "AutoChoiceIncomplete": "Автовыбор незаполненного",
   "QuickChoice": "Быстрый выбор",
@@ -1123,7 +1128,7 @@
   "Orientation": "Ориентация",
   "Representation": "Отображение",
   "ShowPercent": "Показывать проценты",
-  "Step": "Шаг приращения",
+  "Step": "Шаг",
   "LargeStep": "Большой шаг",
   "MarkingStep": "Шаг разметки",
   "MarkingAppearance": "Разметка",
@@ -1133,7 +1138,7 @@
   "ShowHorizontalLinesFlag": "Горизонтальные линии",
   "ShowVerticalLinesFlag": "Вертикальные линии",
   "TimeScaleItemHyperlink": "Гиперссылка элемента шкалы времени",
-  "DimensionItemHyperlink": "Гиперссылка элемента шкалы измерения",
+  "DimensionItemHyperlink": "Гиперссылка элемента измерения",
   "WrappedTimeScaleHeaderHyperlink": "Гиперссылка перенесенного заголовка шкалы времени",
   "Scale": "Масштаб",
   "CurrentPageNumber": "Номер текущей страницы",
@@ -1201,8 +1206,8 @@
   "AutoInsertNewRow": "Автоввод новой строки",
   "AutoAddIncomplete": "Автоввод незаполненного",
   "SearchOnInput": "Поиск при вводе символов",
-  "InitialListView": "Нач. отображение списка",
-  "InitialTreeView": "Нач. отображение дерева",
+  "InitialListView": "Начальное отображение списка",
+  "InitialTreeView": "Начальное отображение дерева",
   "DataPath": "Путь к данным",
   "RowPictureDataPath": "Данные картинки строки",
   "RowsPicture": "Картинка строк",
@@ -1582,7 +1587,7 @@
     "CollapsedRepresentationItem": ["",null],
     "Collapsed": ["boolean","false"],
     "ControlRepresentation": ["UsualGroupControlRepresentation","TitleHyperlink"],
-    "Representation": ["UsualGroupRepresentation","WeakSeparation"],
+    "Representation": ["UsualGroupRepresentation","Auto"],
     "ShowLeftMargin": ["boolean","true"],
     "United": ["boolean","true"],
     "ChildItemsWidth": ["FormChildrenWidth","Auto"],
@@ -1613,6 +1618,7 @@
     "AppearanceMode": ["FormCommandBarAppearanceMode","CommandBar"]
   }],
   "Table": ["", {
+    "DisplayImportance": ["DisplayImportance","Auto"],
     "Representation": ["TableRepresentation","HierarchicalList"],
     "Visible": ["boolean","true"],
     "UserVisible": ["AdjustableBoolean",null],
@@ -1639,7 +1645,7 @@
     "MultipleChoice": ["boolean","false"],
     "RowInputMode": ["TableRowInputMode","EndOfList"],
     "SelectionMode": ["TableSelectionMode","MultiRow"],
-    "RowSelectionMode": ["TableRowSelectionMode","Cell"],
+    "RowSelectionMode": ["TableRowSelectionMode","Auto"],
     "Header": ["boolean","true"],
     "HeaderHeight": ["decimal","1"],
     "Footer": ["boolean","false"],
@@ -1722,6 +1728,7 @@
     "OnMainServerUnavalableBehavior": ["OnMainServerUnavalableBehavior","Auto"]
   }],
   "Button": ["", {
+    "DisplayImportance": ["DisplayImportance","Auto"],
     "Type": ["ManagedFormButtonType",null],
     "Visible": ["boolean","true"],
     "UserVisible": ["AdjustableBoolean",null],
