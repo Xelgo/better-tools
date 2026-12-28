@@ -228,7 +228,8 @@ window.bslDiagnostics = (() => {
       if (!entry && !checked.has(path)) checked.set(path, { failed: 0 });
       workers++;
       const work = entry ? check(entry, true) : checkDisk(checked.get(path), path);
-      work.finally(() => { workers--; drain(); });
+      // 并发启动检查，不阻塞当前队列；无论结果如何都要归还名额。
+      void work.finally(() => { workers--; drain(); });
     }
   }
 

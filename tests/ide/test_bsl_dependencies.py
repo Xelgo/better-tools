@@ -1,8 +1,8 @@
 """Candidate selection is independent of the language server and the native reader."""
-from pathlib import Path
 import sys
-from tempfile import TemporaryDirectory
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ZCode/packages/desktop/one-c"))
@@ -47,7 +47,8 @@ EndFunction''')), {"а", "example"})
 
     def test_draft_disk_and_return(self):
         with TemporaryDirectory() as tmp, patch("bsl_dependencies.CallIndex", PythonCalls):
-            root = Path(tmp)
+            # 与 Dump 一样使用规范路径，避免 Windows 临时目录的短名或大小写影响目录排除。
+            root = Path(tmp).resolve()
             def put(path, text):
                 file = root / path
                 file.parent.mkdir(exist_ok=True, parents=True)
