@@ -14,26 +14,81 @@ window.renameObjectAttribute = async (tab, node) => {
   const changes = [], attention = [], selected = new Set(), touched = new Set(), suggested = new Set();
   const size = 80;
   let rows = [], moduleCount = 0, page = 0, ready = false, saving = false, showPreview = false;
-  let anchor, current;
+  const all = $("renameAll"), none = $("renameNone");
+  // Highlighting controls navigation. Only checked matches go into the write request.
+  let highlighted = new Set(), rangeBase, anchor = 0, checkAnchor, current;
   const comparison = createRenameComparison(review, signal, project, selected, input);
-  function choose(row) {
+
+  function highlight(focus) {
+    for (const item of list.children) {
+      const active = item.row === current, button = item.lastElementChild;
+      button.tabIndex = active ? 0 : -1;
+      button.setAttribute("aria-pressed", String(highlighted.has(item.row)));
+      if (active) item.setAttribute("aria-current", "true");
+      else item.removeAttribute("aria-current");
+      if (active && focus) {
+        button.focus({ preventScroll: true });
+        item.scrollIntoView({ block: "nearest" });
+      }
+    }
+  }
+
+  function choose(row, event, focus = true) {
     if (!row) return;
+    const index = rows.indexOf(row), ctrl = event?.ctrlKey || event?.metaKey;
+    if (event?.shiftKey) {
+      rangeBase ??= new Set(highlighted);
+      highlighted = new Set(ctrl ? rangeBase : []);
+      for (let i = Math.min(anchor, index); i <= Math.max(anchor, index); i++) highlighted.add(rows[i]);
+    } else {
+      rangeBase = null;
+      anchor = index;
+      if (!ctrl) highlighted = new Set([row]);
+      else if (event.type === "click" || event.key === " ") {
+        if (highlighted.has(row)) highlighted.delete(row);
+        else highlighted.add(row);
+      }
+    }
     current = row;
-    const index = rows.indexOf(row);
     if (page !== Math.floor(index / size)) {
       page = Math.floor(index / size);
-      render();
-    }
+      render(focus);
+    } else highlight(focus);
     $("renameUp").disabled = index === 0;
     $("renameDown").disabled = index === rows.length - 1;
-    for (const item of list.children) {
-      if (item.row === row) {
-        item.setAttribute("aria-current", "true");
-        item.scrollIntoView({ block: "nearest" });
-      } else item.removeAttribute("aria-current");
-    }
     void comparison.show(row, rows);
   }
+
+  function mark(group, checked) {
+    if (saving) return;
+    for (const { index, editable } of group) {
+      if (!editable) continue;
+      touched.add(index);
+      if (checked) selected.add(index);
+      else selected.delete(index);
+    }
+    for (const item of list.children) {
+      if (item.row.editable) item.firstElementChild.checked = selected.has(item.row.index);
+    }
+    update();
+    comparison.update(true);
+  }
+  all.onclick = () => mark(rows, true);
+  none.onclick = () => mark(rows, false);
+  list.onkeydown = event => {
+    if (saving || event.altKey || event.isComposing || !["ArrowUp", "ArrowDown", " "].includes(event.key)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.key !== " ") {
+      choose(rows[rows.indexOf(current) + (event.key === "ArrowUp" ? -1 : 1)], event);
+    } else if (!event.repeat) {
+      if (event.ctrlKey || event.metaKey) choose(current, event);
+      else {
+        const group = [...highlighted].filter(row => row.editable);
+        if (group.length) mark(group, group.some(row => !selected.has(row.index)));
+      }
+    }
+  };
   $("renameUp").onclick = () => choose(rows[rows.indexOf(current) - 1]);
   $("renameDown").onclick = () => choose(rows[rows.indexOf(current) + 1]);
 
@@ -46,6 +101,7 @@ window.renameObjectAttribute = async (tab, node) => {
 
   function update() {
     const name = input.value.trim();
+    all.disabled = none.disabled = saving || !moduleCount;
     apply.disabled = saving || !ready || !name || name === node.name;
     $("renameCount").textContent = tr("Замен в модулях — {count} из {total}", {
       count: selected.size, total: moduleCount,
@@ -53,18 +109,18 @@ window.renameObjectAttribute = async (tab, node) => {
     for (const output of list.querySelectorAll("ins")) output.textContent = name;
   }
 
-  function render() {
+  function render(focused = list.contains(document.activeElement)) {
     list.replaceChildren();
     const start = size * page;
     for (const row of rows.slice(start, start + size)) {
       const { index } = row, module = row.kind === "BSL";
       const label = document.createElement("div"), box = document.createElement("input");
       label.row = row;
-      if (row === current) label.setAttribute("aria-current", "true");
       const content = document.createElement("button"), caption = document.createElement("small");
-      content.onclick = () => choose(row);
+      content.onclick = event => choose(row, event);
       const code = document.createElement("code");
       box.type = "checkbox";
+      box.tabIndex = -1;
       box.disabled = saving || !row.editable;
       box.checked = row.required || selected.has(index);
       const kind = row.required ? tr("Обновится вместе с именем") :
@@ -86,22 +142,16 @@ window.renameObjectAttribute = async (tab, node) => {
           prefix.join(".") + ".", document.createElement("ins"), suffix.length ? "." + suffix.join(".") : "");
       } else code.textContent = row.text;
       box.onclick = event => {
-        const first = event.shiftKey && anchor !== undefined ? anchor : index;
-        for (let i = Math.min(first, index); i <= Math.max(first, index); i++) {
-          if (!attention[i].editable) continue;
-          touched.add(i);
-          if (box.checked) selected.add(i);
-          else selected.delete(i);
-        }
-        anchor = index;
-        if (first !== index) render();
-        else update();
-        comparison.update(true);
+        const first = event.shiftKey && checkAnchor !== undefined ? checkAnchor : index;
+        checkAnchor = index;
+        mark(attention.slice(Math.min(first, index), Math.max(first, index) + 1), box.checked);
+        choose(row);
       };
       content.append(caption, code);
       label.append(box, content);
       list.append(label);
     }
+    highlight(focused);
     $("renamePaging").hidden = rows.length <= size;
     $("renamePrev").disabled = page === 0;
     $("renameNext").disabled = start + size >= rows.length;
@@ -137,6 +187,12 @@ window.renameObjectAttribute = async (tab, node) => {
     render();
   };
   dialog.onkeydown = e => {
+    if (e.target === input && current && e.key === "ArrowDown" && !e.isComposing &&
+        !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault();
+      highlight(true);
+      return;
+    }
     if (!ideSettings.matches(e, "replaceModules")) return;
     e.preventDefault();
     if (!e.repeat) preview.click();
@@ -197,11 +253,11 @@ window.renameObjectAttribute = async (tab, node) => {
     checkClean(new Set(changes.map(row => project.project.prefix + row.path)));
     attention.forEach((row, index) => { row.index = index; });
     const modules = attention.filter(r => r.kind === "BSL");
-    moduleCount = modules.length;
+    moduleCount = modules.filter(row => row.editable).length;
     rows = [...modules, ...changes.map(r => ({ ...r, required: true })),
       ...attention.filter(r => r.kind !== "BSL")];
     render();
-    if (rows.length) choose(rows[0]);
+    if (rows.length) choose(rows[0], null, false);
     const hint = tr("Проверьте совпадения. Изменятся только отмеченные места в модулях и обязательные ссылки XML.");
     message.textContent = hint;
     if (attention.some(r => r.receiver)) {

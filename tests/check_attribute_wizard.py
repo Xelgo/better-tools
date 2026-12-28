@@ -76,7 +76,10 @@ def scenario(browser, folder, separate, analyzer):
         for i in (1, 2, 3):
             expect(choices.nth(i)).not_to_be_checked()
         entries = page.locator("#renameList button")
-        entries.nth(1).click()
+        page.locator("#renameNew").press("ArrowDown")
+        expect(entries.first).to_be_focused()
+        page.keyboard.press("ArrowDown")
+        expect(entries.nth(1)).to_be_focused()
         expect(choices.nth(1)).not_to_be_checked()
         expect(choices.first).to_be_checked()
         page.wait_for_function("""([old, name]) => {
@@ -107,6 +110,45 @@ def scenario(browser, folder, separate, analyzer):
         page.keyboard.press("ControlOrMeta+Shift+h")
         expect(page.locator("#renameList ins")).to_have_count(5)
         expect(page.locator("#renameList ins").first).to_have_text(new)
+
+        def marked():
+            return choices.evaluate_all("boxes => boxes.map(box => box.checked)")
+
+        page.keyboard.press("ArrowUp")
+        expect(entries.nth(1)).to_be_focused()
+        page.keyboard.press("Shift+ArrowDown")
+        page.keyboard.press("Space")
+        assert marked() == [True, True, True, False]
+        page.keyboard.press("Space")
+        assert marked() == [True, False, False, False]
+        entries.nth(1).click()
+        entries.nth(3).click(modifiers=["ControlOrMeta"])
+        page.keyboard.press("Space")
+        assert marked() == [True, True, False, True]
+        entries.nth(1).click(modifiers=["ControlOrMeta"])
+        page.keyboard.press("Space")
+        assert marked() == [True, True, False, False]
+        entries.nth(1).click()
+        entries.nth(3).click(modifiers=["Shift"])
+        page.keyboard.press("Space")
+        assert all(marked())
+        page.click("#renameNone")
+        assert not any(marked())
+        expect(page.locator("#renameList input:disabled")).to_be_checked()
+        page.click("#renameAll")
+        assert all(marked())
+        page.click("#renameNone")
+        entries.last.click()
+        page.keyboard.press("Space")
+        expect(page.locator("#renameList input:disabled")).to_be_checked()
+        entries.first.click()
+        page.keyboard.press("Space")
+        assert marked() == [True, False, False, False]
+        page.locator("#renameNew").press("End")
+        page.keyboard.press("Space")
+        expect(page.locator("#renameNew")).to_have_value(new + " ")
+        page.keyboard.press("Backspace")
+        assert marked() == [True, False, False, False]
         if separate:
             choices.nth(1).check()
             choices.nth(2).click(modifiers=["Shift"])
@@ -123,6 +165,22 @@ def scenario(browser, folder, separate, analyzer):
             f"Эл.{old}".encode(), f"Эл.{new}".encode(), 1).replace(f"// {old}".encode(), f"// {new}".encode())
         assert (root / ".BetterTools/skip.bsl").read_text("utf-8-sig") == old
         if separate:
+            write(root, module, f"// {new}\n" * 85)
+            button.click()
+            expect(entries).to_have_count(80)
+            entries.last.click()
+            page.keyboard.press("Shift+ArrowDown")
+            expect(entries.first).to_be_focused()
+            page.keyboard.press("Space")
+            expect(page.locator("#renameCount")).to_have_text("Замен в модулях — 2 из 85")
+            page.keyboard.press("ArrowUp")
+            expect(entries.last).to_be_focused()
+            expect(choices.last).to_be_checked()
+            page.click("#renameAll")
+            expect(page.locator("#renameCount")).to_have_text("Замен в модулях — 85 из 85")
+            page.click("#renameNone")
+            expect(page.locator("#renameCount")).to_have_text("Замен в модулях — 0 из 85")
+            page.keyboard.press("Escape")
             assert not (root / ".metadata").exists()
         assert not errors, errors
     page.close()

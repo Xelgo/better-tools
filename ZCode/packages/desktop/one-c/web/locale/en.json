@@ -3965,6 +3965,7 @@
   "через постоянное соединение с Конфигуратором IDE запускает его без динамического обновления": "the IDE runs it over a persistent Designer connection without dynamic update",
   "через постоянное соединение с автономным сервером IDE запускает его без динамического обновления": "the IDE runs it over a persistent standalone server connection without dynamic update",
   "‹ Назад": "‹ Back",
+  "↑ ↓ — переход · Shift / Ctrl — выделение · Пробел — отметка": "↑ ↓ to move · Shift / Ctrl to select · Space to toggle",
   "✓ Проверять, подключать": "✓ Check, attach",
   "✓✓ Проверять, не подключать": "✓✓ Check, do not attach",
   "＋ Расширяемое": "＋ Extensible"

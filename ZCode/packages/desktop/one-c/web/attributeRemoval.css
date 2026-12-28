@@ -115,14 +115,20 @@
   margin-top: 12px;
 }
 .renameNames label { flex: 1; min-width: 0; }
-.renameNames input, #renamePreview {
+.renameNames input, .renameTools button {
   border: 1px solid var(--line);
   border-radius: 4px;
   padding: 6px 8px;
 }
 .renameNames input { display: block; width: 100%; margin-top: 4px; background: var(--bg); }
 #renameOld, #renameStatus, #renameList small { color: var(--muted); }
-#renamePreview[aria-pressed=true], #renamePreview:hover { background: var(--active); color: var(--accent); }
+#renameAttribute .renameTools { flex-wrap: wrap; gap: 6px; }
+.renameTools button { display: inline-flex; align-items: center; gap: 5px; }
+.renameTools button:disabled { opacity: .5; }
+#renameCount { margin: 0 6px; }
+#renameKeys { color: var(--muted); }
+#renamePreview { margin-left: auto; }
+#renamePreview[aria-pressed=true], .renameTools button:enabled:hover { background: var(--active); color: var(--accent); }
 #renameSkip { margin-bottom: 8px; color: var(--accent); }
 #renameAttribute { width: min(1540px, 96vw); max-height: 96vh; }
 #renameAttribute[open] { display: flex; flex-direction: column; height: min(1050px, 94vh); }
@@ -160,7 +166,9 @@
   color: var(--fg);
 }
 #renameList > div:hover { background: var(--hover); }
-#renameList > div[aria-current] { background: var(--active); box-shadow: inset 3px 0 var(--accent); }
+#renameList > div:has(button[aria-pressed=true]) { background: var(--active); }
+#renameList > div[aria-current] { box-shadow: inset 3px 0 var(--accent); }
+#renameList button:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
 #renameList > div:has(:checked) small { color: var(--accent); }
 #renameList input { flex: none; accent-color: var(--accent); }
 #renameList code { white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -197,7 +205,6 @@
 #renameDiff { flex: 1; min-height: 0; overflow: hidden; }
 @media (max-width: 760px) {
   #renameAttribute .renameNames label { display: block; }
-  #renameAttribute .renameTools { flex-wrap: wrap; }
   #renameList button { grid-template-columns: minmax(0, 1fr); gap: 2px; }
 }
 #renameDiff .renameFocus { outline: 1px solid var(--accent); outline-offset: 1px; }

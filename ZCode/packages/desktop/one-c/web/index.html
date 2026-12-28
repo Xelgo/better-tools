@@ -1395,7 +1395,10 @@
           <label>Новое имя<input id="renameNew" maxlength="80" autocomplete="off" spellcheck="false" /></label>
         </div>
         <div class="renameTools">
+          <button id="renameAll"><span data-icon="square-check"></span>Выбрать все</button>
+          <button id="renameNone"><span data-icon="square"></span>Снять все</button>
           <span id="renameCount"></span>
+          <small id="renameKeys">↑ ↓ — переход · Shift / Ctrl — выделение · Пробел — отметка</small>
           <button id="renamePreview" aria-pressed="false"></button>
         </div>
         <p id="renameStatus" role="status"></p>
