@@ -555,7 +555,6 @@ function scheduleFormEdit(t, node, prop) {
   const redraw = () => {
     if (active !== t) return;
     if (t.pendingOutline) paintOutline(t);
-    t.pendingOutline = false;
     paintForm(t);
   };
   if (sizeEdit) t.previewTimer = setTimeout(redraw, 120);
@@ -599,6 +598,8 @@ window.paintFormPanels = (t,groups,lineage,focus,previous) => {
   formElements(t,groups,lineage,focus);
   formDataRows(t,groups,focus);
   formDrag.prepare(t);
+  // При отмене или смене вкладки таймер не сработает. Обе панели уже обновлены.
+  t.pendingOutline = false;
   renderedForms.set(t.doc, $("outline").firstElementChild);
 };
 for (const id of ["elementTabs","dataTabs"]) {

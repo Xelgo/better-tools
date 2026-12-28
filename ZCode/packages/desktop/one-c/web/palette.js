@@ -230,7 +230,7 @@ function paintDocument(t, focus = false, returningToForm = false) {
   if (!t.byId.has(t.ref)) t.ref = t.doc.nodes[0].id;
   if (t.mode === "object") window.renderObjectEditor(t);
   const start = performance.now();
-  if (returningToForm && window.formCoreBridge.reusable(t) &&
+  if (returningToForm && !t.pendingOutline && window.formCoreBridge.reusable(t) &&
       renderedForms.get(t.doc) === $("outline").firstElementChild) updateFormActions(t);
   else paintOutline(t, true);
   const outline = performance.now();
