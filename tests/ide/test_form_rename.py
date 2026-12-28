@@ -414,6 +414,12 @@ EndProcedure
         self.assertEqual(self.module.read_bytes(), source)
 
     def test_editor(self):
+        self.check_editor(from_module=False)
+
+    def test_save_from_module(self):
+        self.check_editor(from_module=True)
+
+    def check_editor(self, from_module):
         url = self.enterContext(reader(self.root))
         browser = self.enterContext(sync_playwright()).chromium.launch()
         self.addCleanup(browser.close)
@@ -454,15 +460,9 @@ EndProcedure
         edited = "// правка\n" + CODE.replace("    ThisObject.Items.Строки.SetFocus();\n", "")
         page.evaluate("text => active.model.setValue(text)", edited)
         page.wait_for_function("active.dirty")
-        page.click("#formDesign")
-        expect(part("Вставить")).to_be_visible()
-        page.evaluate("saveActive()")
-        expect(page.locator("#status")).to_contain_text("Сначала сохраните модуль формы")
-        page.click("#formModule")
-        page.wait_for_function("active?.ready && active.mode === 'bsl'")
-        page.evaluate("saveActive()")
-        page.click("#formDesign")
-        expect(part("Вставить")).to_be_visible()
+        if not from_module:
+            page.click("#formDesign")
+            expect(part("Вставить")).to_be_visible()
         # An external form can return build progress alongside the skipped references.
         progress = page.evaluate('api("progress")')
 
@@ -470,11 +470,21 @@ EndProcedure
             response = route.fetch()
             route.fulfill(response=response, json={**response.json(), "build": progress})
 
-        page.route("**/api/save", with_progress, times=1)
-        page.evaluate("saveActive()")
-        page.wait_for_function("!active.dirty && !active.saving")
+        page.route("**/api/save", with_progress, times=2)
+        page.click("#save")
+        page.wait_for_function("saveTargets(active).every(t => !t.dirty && !t.saving)")
+        self.assertEqual(page.evaluate("active.mode"), "bsl" if from_module else "form")
         expect(page.locator("#status")).to_contain_text('"Строки" (строка 4)')
         self.assertEqual(xml(self.file.read_bytes()).findtext('ChildItems/Button[@name="Вставить"]/CommandName'),
                          "Form.Item.Состав.StandardCommand.Add")
         expected = edited.replace(".Строки.", ".Состав.").replace(".строки.", ".Состав.")
         self.assertEqual(self.module.read_text("utf-8-sig"), expected)
+        if not from_module:
+            page.click("#formModule")
+        page.wait_for_function("active.mode === 'bsl' && active.ready")
+        page.evaluate("text => active.model.setValue(text)", CODE)
+        page.click("#formDesign")
+        expect(part("Вставить")).to_be_visible()
+        page.click("#save")
+        page.wait_for_function("!active.moduleTab.dirty")
+        self.assertEqual(self.module.read_text("utf-8-sig"), CODE)
