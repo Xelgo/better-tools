@@ -181,7 +181,30 @@ window.formCoreBridge = (() => {
     return frame.contentWindow.FormContext.createResolver(io);
   }
 
+  // На медленной машине расчёт занимал до 10,4 с. Оставляем запас для больших форм.
+  const layoutLimit = 60_000;
   let worker, job, sequence = 0;
+
+  function stopWorker() {
+    worker?.terminate();
+    worker = null;
+  }
+
+  function release(frame) {
+    cancel(frame);
+    if (job?.frame === frame) {
+      // terminate() не завершает Promise. Снимаем ожидание и у правок, стоящих за этим расчётом.
+      job.reject(new DOMException("Form closed", "AbortError"));
+      job = null;
+      stopWorker();
+    } else if (frame.number) worker?.postMessage({ forget: frame.number });
+  }
+
+  function leave(t) {
+    const frame = $("preview").firstElementChild;
+    if (frame?.t === t) release(frame);
+  }
+
   function connect(frame) {
     const doc = frame.contentDocument;
     const view = frame.contentWindow;
@@ -189,10 +212,7 @@ window.formCoreBridge = (() => {
     doc.body.insertAdjacentHTML("afterbegin", view.formIcons);
     frame.root = doc.getElementById("form-preview");
     frame.number = ++sequence;
-    view.addEventListener("pagehide", () => {
-      cancel(frame);
-      worker?.postMessage({ forget: frame.number });
-    }, { once: true });
+    view.addEventListener("pagehide", () => release(frame), { once: true });
     frame.api = view.FormPreview;
     const observer = new MutationObserver(() => mark(frame));
     observer.observe(frame.root, { childList: true, subtree: true });
@@ -267,40 +287,44 @@ window.formCoreBridge = (() => {
   // Окно держит один движок. Пока он занят, из ожидающих правок остаётся только текущая.
   async function measure(frame, request, model, edits) {
     const { root } = frame;
+    if (job && job.frame !== frame) release(job.frame);
     while (job) {
-      await job;
+      await job.promise.catch(() => {});
       if (!current(frame, request)) return;
     }
     if (frame.noWorker) return;
     const width = root.clientWidth, height = root.clientHeight;
     if (!width || !height) return;
     const start = performance.now();
+    const task = { frame, ...Promise.withResolvers() };
+    job = task;
+    const timer = setTimeout(() => task.reject(Error("Layout timeout")), layoutLimit);
     try {
       worker ||= new Worker(new URL("formCoreWorker.js", document.baseURI));
       const commonPictures = Object.fromEntries(Object.entries(model.commonPictures || {}).map(
         ([key, value]) => [key, value && { mime: value.mime, data: value.data }]));
-      const resultReady = new Promise((resolve, reject) => {
-        worker.onmessage = event => event.data.error ? reject(Error(event.data.error)) : resolve(event.data);
-        worker.onerror = event => reject(Error(event.message));
-        worker.onmessageerror = () => reject(Error("Layout message"));
-        // Structured cloning preserves each edit's reference into model.
-        worker.postMessage({ owner: frame.number, width, height, model: { ...model, commonPictures }, edits });
-      });
-      job = resultReady.catch(() => {});
-      const { result, layoutMs, picturesMs } = await resultReady;
+      worker.onmessage = ({ data }) => data.error ? task.reject(Error(data.error)) : task.resolve(data);
+      worker.onerror = event => task.reject(Error(event.message));
+      worker.onmessageerror = () => task.reject(Error("Layout message"));
+      // Structured cloning preserves each edit's reference into model.
+      worker.postMessage({ owner: frame.number, width, height, model: { ...model, commonPictures }, edits });
+      const { result, layoutMs, picturesMs } = await task.promise;
       Object.assign(request.times, { layoutMs, picturesMs, workerMs: performance.now() - start });
       if (current(frame, request)) {
         if (width === root.clientWidth && height === root.clientHeight) return result;
         request.times.resized = true;
       }
     } catch (error) {
+      if (job !== task) return;
       console.warn("Form layout worker", error);
       frame.noWorker = true;
-      worker?.terminate();
-      worker = null;
+      stopWorker();
     } finally {
-      if (worker) worker.onmessage = worker.onerror = worker.onmessageerror = null;
-      job = null;
+      clearTimeout(timer);
+      if (job === task) {
+        if (worker) worker.onmessage = worker.onerror = worker.onmessageerror = null;
+        job = null;
+      }
     }
   }
 
@@ -482,5 +506,5 @@ window.formCoreBridge = (() => {
     const frame = $("preview").firstElementChild;
     if (frame?.t === t) cancel(frame);
   }
-  return { expand, show, invalidate, reusable, panels: (t, times) => panelTimes.set(t, times), traces: () => traces.slice() };
+  return { expand, show, invalidate, leave, reusable, panels: (t, times) => panelTimes.set(t, times), traces: () => traces.slice() };
 })();

@@ -1,9 +1,7 @@
 const tree = $("tree"),
   filter = $("filter"),
   tabs = [];
-let selected,
-  active,
-  rows = [];
+let selected, active, rows = [];
 const esc = (v) =>
   String(v ?? "")
     .replaceAll("&", "&amp;")
@@ -401,6 +399,7 @@ function closeOwners(owners, next, reopening = false){
     }
   }
   for(const t of closed){
+    if (t.mode === "form") formCoreBridge.leave(t);
     clearTimeout(t.parseTimer);
     clearTimeout(t.previewTimer);
     cancelAnimationFrame(t.frame);
@@ -617,6 +616,7 @@ async function activate(t, jump = false, restoring = false) {
   if (active?.mode === "predefined" && active.ready) active.scroll = $("preGrid").scrollTop;
   if (active?.mode === "sheet" && active.ready) sheetEditor.remember(active);
   if (active?.mode === "form" && active.ready) {
+    if (active !== t) formCoreBridge.leave(active);
     active.scrolls = ["outline", "formData", "preview"].map(id => [id, $(id).scrollLeft, $(id).scrollTop]);
   }
   if (active?.model && active.model === editor?.getModel()) active.view = editor.saveViewState();
