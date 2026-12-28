@@ -446,7 +446,7 @@ function paintModuleStructure(t, arranged, query) {
   };
 }
 
-function paintPalette(t) {
+function paintPalette(t, editing) {
   if (active === t && t.mode !== "bsl" && !t.dirty && !t.borrowWarning)
     status(supportEditor.label(t.byId?.get(t.ref)?.support ?? t.support));
   const area = $("palette"), help = $("propHelp"), subject = $("subject");
@@ -521,14 +521,17 @@ function paintPalette(t) {
       area.append(g);
       groups.set(group, g);
     }
+    if (editing && editing.dataset.property === p.id) {
+      groups.get(group).append(editing);
+      continue;
+    }
     const row = ["formEvent","formDetail"].includes(p.kind) ? formPropertyGroups.row(t,node,p) : propertyRow(t, node, p, false, lists);
     if (layout) formPropertyGroups.designerRow(t, node, row, p, caption);
     compare?.decorate(row, p);
     groups.get(group).append(row);
   }
   if (layout && !t.alphabetical) {
-    const width = area.querySelector('[data-key="Width"]');
-    const height = width?.nextElementSibling;
+    const width = area.querySelector('[data-key="Width"]'), height = width?.nextElementSibling;
     if (height?.dataset.key === "Height") {
       const pair = document.createElement("div");
       pair.className = "dimensionPair";
@@ -718,7 +721,7 @@ function propertyRow(t, node, p, central, lists) {
       if (p.ids) {
         if (reset) reset.hidden = after === p.default;
         formSelection.apply(t,p,field,row,session,after);
-        formPropertyGroups.refreshDependent(t, p, field);
+        formPropertyGroups.refreshDependent(t, p, field, before);
         return;
       }
       const last = t.history.at(-1);
@@ -730,7 +733,7 @@ function propertyRow(t, node, p, central, lists) {
       } else t.history.push({ ref: node.id, page: t.objectPage, session, id: p.id, before, after, wasReset: wasReset(), reset: clear });
       t.redo = [];
       applyValue(t, p, after, clear);
-      formPropertyGroups.refreshDependent(t, p, field);
+      formPropertyGroups.refreshDependent(t, p, field, before);
       if (reset) reset.hidden = after === p.default;
       mark(t);
       row.classList.toggle("modified", p.id in t.changes);

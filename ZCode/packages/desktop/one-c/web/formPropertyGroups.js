@@ -764,9 +764,18 @@ window.formPropertyGroups = (() => {
     }
     return {changed, decorate, only: !!t.changedPropsOnly};
   }
-  function refreshDependent(t, p, field) {
-    if (t.mode !== "form" || !["RadioButtonType", "CheckBoxType", "AutoMaxWidth", "AutoMaxHeight",
-      "AutoMaxRowsCount", "AutoMaxCardHeight", "EnableDrag", "Behavior", "Group"].includes(p.key)) return;
+  function refreshDependent(t, p, field, before) {
+    if (t.mode !== "form") return;
+    if (p.key === "TitleDataPath" || p.key === "HeaderDataPath") {
+      if (!p.ids && Boolean(before) === Boolean(field.value)) return;
+      // 路径从空值变为有值时会新增格式行。保留正在编辑的行、光标和同一次输入的撤销记录。
+      const restore = window.rememberPaletteFocus(t);
+      paintPalette(t, field.closest("[data-property]"));
+      restore?.();
+      return;
+    }
+    if (!["RadioButtonType", "CheckBoxType", "AutoMaxWidth", "AutoMaxHeight", "AutoMaxRowsCount",
+      "AutoMaxCardHeight", "EnableDrag", "Behavior", "ShowInHeader", "ShowAsCard", "ExtendedEditMultipleValues"].includes(p.key)) return;
     paintPalette(t);
     $(field.id)?.focus({ preventScroll: true });
   }
