@@ -115,6 +115,11 @@ def kinds_for(info):
     return result
 
 
+def allowed_kinds(info):
+    # 延迟展开的引用列没有快照中的 kinds，放置和粘贴必须使用同一套类型规则。
+    return info["kinds"] if "kinds" in info else kinds_for(info)
+
+
 def choice_types(path, available):
     values = ("xs:string", "xs:decimal", "xs:boolean", "xs:dateTime")
     if not path:
@@ -283,7 +288,7 @@ def check_placement(working, parent, available, path, kind, *, borrowed):
             message += " " + tr("Чтобы добавить используемые поля, повторите borrow_metadata с mainAttribute=Form.")
         raise ValueError(message)
     if info:
-        if kind not in (info["kinds"] if "kinds" in info else kinds_for(info)):
+        if kind not in allowed_kinds(info):
             raise ValueError(tr("Вид элемента не подходит к типу данных"))
         if info["table"]:
             if parent.tag not in ("Table", "ColumnGroup"):

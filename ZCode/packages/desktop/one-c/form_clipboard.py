@@ -379,7 +379,7 @@ def _resolve(dump, rel, root, parent, items, names, available, source, spec):
                     kind = "LabelField"
                 if kind in form_controls.FIELDS and info["table"] != (table or ""):
                     return None
-                if (kind in form_controls.FIELDS or kind == "Table") and kind not in info["kinds"]:
+                if (kind in form_controls.FIELDS or kind == "Table") and kind not in form_controls.allowed_kinds(info):
                     return None
             return key
         if tag == "Event" and value.casefold() in spec.get("clearedHandlers", ()):
