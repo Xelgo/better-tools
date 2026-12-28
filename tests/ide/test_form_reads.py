@@ -1,5 +1,7 @@
 """How often the editor reads an open form."""
 
+from contextlib import contextmanager
+
 from test_module_panel import Browser, COMMON, DOCUMENT, FORM, descriptor, expect, open_module, write
 from test_session_tabs import reads
 
@@ -65,7 +67,8 @@ class FormReads(Browser):
         }""", XML)
         page.wait_for_function("!!window.finish")
 
-    def notify_once(self, page, path):
+    @contextmanager
+    def notified(self, page, path):
         polls = []
 
         def changes(route):
@@ -75,10 +78,11 @@ class FormReads(Browser):
             polls.append(path)
             route.fulfill(response=response, json=data)
 
-        page.route("**/api/source-changes?*", changes)
-        # The next poll starts only after the notification has been processed.
-        with page.expect_response(lambda r: "/api/source-changes?" in r.url and len(polls) >= 2):
-            pass
+        with self.polled(page, "**/api/source-changes?*", changes):
+            # The next poll starts only after the notification has been processed.
+            with page.expect_response(lambda r: "/api/source-changes?" in r.url and len(polls) >= 2):
+                pass
+            yield
 
     def test_owner_changed_during_first_hint(self):
         with self.session() as page:
@@ -89,30 +93,30 @@ class FormReads(Browser):
             name = "<Name>Комментарий</Name>"
             write(self.root, owner, xml.replace(name, name + "<Synonym><v8:item><v8:lang>ru</v8:lang>"
                                                 "<v8:content>Особое примечание</v8:content></v8:item></Synonym>"))
-            self.notify_once(page, owner)
-            page.evaluate("finish(true)")
-            for _ in range(2):
-                with page.expect_response("**/api/source-changes?*"):
-                    pass
-            self.assertEqual(paths.count(XML), 2)
-            page.click("#formDesign")
-            expect(page.frame_locator("#preview iframe").locator("#form-preview")).to_contain_text("Особое примечание", timeout=8000)
+            with self.notified(page, owner):
+                page.evaluate("finish(true)")
+                for _ in range(2):
+                    with page.expect_response("**/api/source-changes?*"):
+                        pass
+                self.assertEqual(paths.count(XML), 2)
+                page.click("#formDesign")
+                expect(page.frame_locator("#preview iframe").locator("#form-preview")).to_contain_text("Особое примечание", timeout=8000)
 
     def test_failed_first_hint_skips_idle_refresh(self):
         with self.session() as page:
             self.delay_form(page)
-            self.notify_once(page, XML)
-            page.evaluate("""async () => {
-                finish(false);
-                await completion;
-                window.passes = 0;
-                thumbnails.refresh = () => { passes++; };
-            }""")
-            self.assertFalse(page.evaluate("!!active.formTab.ready"))
-            for _ in range(2):
-                with page.expect_response("**/api/source-changes?*"):
-                    pass
-            self.assertEqual(page.evaluate("passes"), 0)
+            with self.notified(page, XML):
+                page.evaluate("""async () => {
+                    finish(false);
+                    await completion;
+                    window.passes = 0;
+                    thumbnails.refresh = () => { passes++; };
+                }""")
+                self.assertFalse(page.evaluate("!!active.formTab.ready"))
+                for _ in range(2):
+                    with page.expect_response("**/api/source-changes?*"):
+                        pass
+                self.assertEqual(page.evaluate("passes"), 0)
 
     def test_expression_without_module_tab(self):
         with self.session() as page:
@@ -146,12 +150,12 @@ class FormReads(Browser):
                 del events[:1]
                 route.fulfill(response=response, json=data)
 
-            page.route("**/api/source-changes?*", changes)
-            # The next poll starts only when all reads in the preceding one have finished.
-            with page.expect_response(lambda r: "/api/source-changes?" in r.url and len(batches) >= 3):
-                pass
-            self.assertEqual([len(batch) for batch in batches[1:3]], [1, 0])
-            self.assertEqual(batches[1], [xml])
+            with self.polled(page, "**/api/source-changes?*", changes):
+                # The next poll starts only when all reads in the preceding one have finished.
+                with page.expect_response(lambda r: "/api/source-changes?" in r.url and len(batches) >= 3):
+                    pass
+                self.assertEqual([len(batch) for batch in batches[1:3]], [1, 0])
+                self.assertEqual(batches[1], [xml])
 
     def test_history_releases_closed_models(self):
         forms = self.forms()
