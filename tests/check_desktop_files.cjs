@@ -170,6 +170,28 @@ async function check() {
     again(form);
     await activeTab(form, "xml");
     assert.equal(await desktop.evaluate(() => globalThis.activated), true);
+    await owner.evaluate(win => {
+      globalThis.activated = false;
+      win.isMinimized = () => true;
+      win.restore = () => { globalThis.restored = true; };
+    });
+    const legacy = await desktop.evaluate(({ app, dialog }) => {
+      const original = dialog.showErrorBox;
+      const errors = [];
+      dialog.showErrorBox = (_, text) => errors.push(text);
+      try {
+        return [undefined, {}].map(data => {
+          globalThis.activated = globalThis.restored = false;
+          app.emit("second-instance", {}, [], "", data);
+          return [globalThis.restored, globalThis.activated, errors.length];
+        });
+      } finally {
+        dialog.showErrorBox = original;
+      }
+    });
+    assert.deepEqual(legacy, [[true, true, 0], [true, true, 0]]);
+    await owner.evaluate(win => { delete win.isMinimized; delete win.restore; });
+    await activeTab(form, "xml");
     await panel.click("#navigator .panelDetach");
     await page.waitForSelector("#navigator .panelDetach");
     again(module);

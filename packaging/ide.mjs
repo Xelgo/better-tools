@@ -112,7 +112,10 @@ app.whenReady().then(async () => {
   const id = createHash("sha256").update(key).digest("hex").slice(0, 24);
   app.setPath("userData", process.env.ZCODE_DESKTOP_USER_DATA_DIR || join(profile, "one-c/windows", id));
   if (!app.requestSingleInstanceLock(target)) return app.quit();
-  app.on("second-instance", (_event, _args, _cwd, data) => deliver(data));
+  app.on("second-instance", (_event, _args, _cwd, data) => {
+    // Прежние версии IDE запрашивали блокировку без данных.
+    deliver(data && Object.keys(data).length ? data : { root });
+  });
   app.on("window-all-closed", () => app.quit());
   if (target.path) pending.push(target);
   prepareLanguage(root);
