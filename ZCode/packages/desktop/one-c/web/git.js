@@ -330,7 +330,6 @@ window.gitTools = (() => {
     snapshot = files = null;
     $("gitPaths").replaceChildren();
     gitFileDiff.clear();
-    $("gitPatch").textContent = "";
     render();
     if (!project) return message(tr("Откройте проект 1С"));
     if (!$("gitConnect").hidden) return message(tr("Проект ещё не подключён к Git."));
@@ -355,45 +354,25 @@ window.gitTools = (() => {
     gitFileDiff.clear();
     $("gitPatch").textContent = tr("Сравнение…");
     try {
-      const language = !hash && gitFileDiff.languageFor(path());
+      const file = path(), source = ref(), other = $("gitRef").value.trim();
+      const language = !hash && gitFileDiff.languageFor(file);
       if (language) {
-        const source = ref(), other = $("gitRef").value.trim();
-        const [pair] = await Promise.all([request("filePair", { path: path(), source, other }), window.editorReady]);
+        const params = { path: file, source, other };
+        const [pair] = await Promise.all([request("filePair", params), window.editorReady]);
         if (token !== sequence) return;
         $("gitPatch").textContent = "";
-        gitFileDiff.show(pair, source, other, language);
+        gitFileDiff.show(pair, source, other, language, () => request("filePair", { ...params, asPatch: true }));
         return;
       }
-      const untracked = snapshot.unstagedChanges.some(
-        (c) => c.isUntracked && c.workspaceRelativePath === path(),
-      );
+      const untracked = snapshot.unstagedChanges.some(c => c.isUntracked && c.workspaceRelativePath === file);
       const result = hash
         ? await projects.post({ project, op: "patch", hash, parent }, "git-history")
-        : ref() === ":staged" || (ref() === ":index" && untracked)
-          ? await request("fileDiff", { path: path(), staged: ref() === ":staged" })
-          : ref() === "file"
-            ? await request("compare", { path: path(), other: $("gitRef").value })
-            : await request("diff", { path: path(), ref: ref() });
-      if (token !== sequence) return;
-      // 先统一 Windows 换行，避免着色标签将 CR 和 LF 分开而多出空行。
-      const output = result.text?.replace(/\r\n/g, "\n") || tr("Нет различий");
-      $("gitPatch").innerHTML =
-        output.length > 500000
-          ? esc(output)
-          : output
-              .split("\n")
-              .map((line) => {
-                const color = line.startsWith("+")
-                  ? "added"
-                  : line.startsWith("-")
-                    ? "removed"
-                    : line.startsWith("@@")
-                      ? "hunk"
-                      : "";
-                return color ? '<span class="' + color + '">' + esc(line) + "</span>" : esc(line);
-              })
-              .join("\n");
-      $("gitPatch").scrollTo(0, 0);
+        : source === ":staged" || (source === ":index" && untracked)
+          ? await request("fileDiff", { path: file, staged: source === ":staged" })
+          : source === "file"
+            ? await request("compare", { path: file, other })
+            : await request("diff", { path: file, ref: source });
+      if (token === sequence) gitFileDiff.showPatch(result);
     } catch (e) {
       if (token === sequence) $("gitPatch").textContent = e.message;
     }
@@ -769,7 +748,6 @@ window.gitTools = (() => {
   function clearPreview() {
     if (snapshot) ++sequence;
     gitFileDiff.clear();
-    $("gitPatch").textContent = "";
     controls();
   }
   $("gitSource").onchange = () => {

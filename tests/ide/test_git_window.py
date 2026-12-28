@@ -6,7 +6,23 @@ import subprocess
 import unittest
 
 from test_module_panel import Browser, COMMON, MANAGER, expect, open_module, write
-from clean_dump import dump
+from clean_dump import DOCUMENT, FORM, dump
+
+SHEET = "Catalogs/Пример/Templates/Макет1/Ext/Template.xml"
+FORM_XML = f"Documents/{DOCUMENT}/Forms/{FORM}/Ext/Form.xml"
+
+
+def sheet(*rows):
+    def row(index, values):
+        cells = "".join(
+            f"<c><i>{col}</i><c><f>0</f><tl><v8:item><v8:lang>ru</v8:lang>"
+            f"<v8:content>{value}</v8:content></v8:item></tl></c></c>"
+            for col, value in enumerate(values) if value)
+        return f"<rowsItem><index>{index}</index><row>{cells}</row></rowsItem>\n"
+
+    return ('<document xmlns="http://v8.1c.ru/8.2/data/spreadsheet" xmlns:v8="http://v8.1c.ru/8.1/data/core">'
+            '<columns><size>4</size></columns>\n' + "".join(row(i, values) for i, values in enumerate(rows))
+            + f"<height>{len(rows)}</height></document>")
 
 SUBJECT = "Очень длинное сообщение коммита " * 10
 MOMENT = "2026-12-25T12:00:00Z"
@@ -71,6 +87,115 @@ class GitWindow(Browser):
                 expect(page.locator("#gitPreviewCount")).to_contain_text("1 из 1")
                 expect(page.locator("#gitPreviewEditor .monaco-diff-editor.side-by-side")).to_be_visible()
                 self.assertEqual(self.diff_models(page), [["xml", local], ["xml", index]])
+                expect(page.locator('#gitDiffModes [value="object"]')).to_be_disabled()
+
+    def test_sheet_modes_and_index(self):
+        head = ["Услуга", "Цена", "Срок", "Скидка"]
+        original = sheet(head, ["Доставка", "100", "2"])
+        staged = sheet(head, ["Доставка", "550", "2"])
+        current = sheet(head, ["Доставка", "650", "", "10%"])
+        write(self.root, SHEET, original)
+        self.git("add", SHEET)
+        self.git("-c", "user.name=User", "-c", "user.email=u@test.org", "commit", "--amend", "-qm", "base")
+        write(self.root, SHEET, staged)
+        self.git("add", SHEET)
+        write(self.root, SHEET, current)
+        row = dict(workspaceRelativePath=SHEET, x="M", y="M", added=1, removed=1)
+        with self.window(unstagedChanges=[row], stagedChanges=[row]) as (page, _):
+            page.click("#gitWorking [data-path]")
+            modes = page.locator("#gitDiffModes")
+            expect(modes.locator("button")).to_have_text(["Git", "Тексты", "Объекты"])
+            modes.locator('[value="object"]').click()
+            view = page.frame_locator("#gitObjectView iframe")
+            expect(view.locator(".tpd-pane-right .tpd-pane-head")).to_have_text("Рабочая копия")
+            expect(view.locator(".tpd-pane-right td.tpd-added")).to_have_text("10%")
+            expect(view.locator(".tpd-pane-left td.tpd-removed")).to_have_text("2")
+            expect(view.locator("td.tpd-changed")).to_have_text(["550", "650"])
+            expect(view.locator(".tpd-item")).to_have_count(3)
+            view.locator(".tpd-card-changed").click()
+            expect(view.locator("td.tpd-focus")).to_have_text(["550", "650"])
+            modes.locator('[value="git"]').click()
+            expect(page.locator("#gitPatch .added").last).to_contain_text("650")
+            expect(page.locator("#gitPatch .removed").last).to_contain_text("550")
+            modes.locator('[value="text"]').click()
+            self.assertEqual(self.diff_models(page), [["xml", current], ["xml", staged]])
+            modes.locator('[value="object"]').click()
+            page.click("#gitStaged [data-path]")
+            expect(view.locator(".tpd-pane-left .tpd-pane-head")).to_have_text("HEAD")
+            expect(view.locator("td.tpd-changed")).to_have_text(["100", "550"])
+            modes.locator('[value="git"]').click()
+            expect(page.locator("#gitPatch .removed").last).to_contain_text("100")
+            expect(page.locator("#gitPatch .added").last).to_contain_text("550")
+            expect(page.locator("#gitPatch")).not_to_contain_text("650")
+        self.assertFalse((self.root / ".build").exists())
+
+    def test_form_from_open_editor_and_removed_sheet(self):
+        xml = (self.root / FORM_XML).read_text("utf-8-sig")
+        new = xml.replace('id="1"><DataPath>', 'id="1"><Width>15</Width><DataPath>')
+        new = new.replace("</ChildItems>", '<InputField name="Код" id="2"><DataPath>Объект.Код</DataPath>'
+                          '</InputField></ChildItems>')
+        write(self.root, FORM_XML, new)
+        write(self.root, SHEET, sheet(["Наименование"], ["Форма"]))
+        self.git("add", SHEET)
+        (self.root / SHEET).rename(self.folder / "old.xml")
+        with self.session() as page:
+            page.route("**/api/git", lambda route: route.fulfill(json=SNAPSHOT)
+                       if route.request.post_data_json["op"] == "status" else route.continue_())
+            self.open_form(page)
+            page.evaluate("gitTools.run('gitCompare')")
+            objects = page.locator('#gitDiffModes [value="object"]')
+            objects.click()
+            view = page.frame_locator("#gitObjectView iframe")
+            expect(view.locator(".fpd-preview-right [data-change=added]")).to_contain_text("Код")
+            expect(view.locator(".fpd-preview-left [data-change=changed]")).to_contain_text("Комментарий")
+            expect(view.locator(".fpd-card.fpd-changed")).to_contain_text("15")
+            page.select_option("#gitSource", "file")
+            page.fill("#gitRef", FORM_XML)
+            page.click("#gitCompare")
+            expect(view.locator(".fpd-empty")).to_contain_text("Различий нет")
+            expect(view.locator(".fpd-preview-pane")).to_have_count(2)
+            page.select_option("#gitSource", ":index")
+            page.fill("#gitPath", SHEET)
+            page.click("#gitCompare")
+            expect(view.locator(".tpd-pane-right .tpd-pane-head")).to_contain_text("нет файла")
+            expect(view.locator(".tpd-pane-left td.tpd-removed").first).to_be_visible()
+            page.click('#gitDiffModes [value="git"]')
+            expect(page.locator("#gitPatch")).to_contain_text("deleted file mode")
+
+    def test_sheet_in_external_project_and_invalid_xml(self):
+        other = dump(self.folder / "configuration")
+        subprocess.run(["git", "-C", str(other), "init", "-q"], check=True)
+        write(other, SHEET, sheet(["Товар"], ["Новая строка"]))
+        with self.session() as page:
+            page.evaluate("""async path => {
+                await projects.post({op:"project", path, kind:"configuration", label:"Внешний"});
+                $("wsRefresh").click();
+            }""", str(other))
+            page.wait_for_function("() => projects.nodes.some(p => p.label === 'Внешний')")
+            page.route("**/api/git", lambda route: route.fulfill(json=SNAPSHOT)
+                       if route.request.post_data_json["op"] == "status" else route.continue_())
+            page.click("#perspective button[value=git]")
+            page.select_option("#gitProject", label="Внешний")
+            page.click("#gitDiffTab")
+            page.fill("#gitPath", SHEET)
+            page.click("#gitCompare")
+            page.click('#gitDiffModes [value="object"]')
+            view = page.frame_locator("#gitObjectView iframe")
+            expect(view.locator(".tpd-pane-right td.tpd-added").filter(has_text="Новая строка")).to_be_visible()
+            expect(view.locator(".tpd-card-added")).to_have_count(1)
+            expect(view.locator(".tpd-card-removed, .tpd-card-changed")).to_have_count(0)
+            page.click('#gitDiffModes [value="git"]')
+            expect(page.locator("#gitPatch")).to_contain_text("new file mode")
+            page.click('#gitDiffModes [value="object"]')
+            for bad in (sheet(["X"]).replace("<size>4", "<size>999999999"), sheet(["X"])[:-9]):
+                write(other, SHEET, bad)
+                page.click("#gitCompare")
+                expect(page.locator("#gitObjectView")).to_contain_text("Не удалось сравнить объекты")
+                page.click('#gitDiffModes [value="text"]')
+                self.assertEqual(self.diff_models(page)[0], ["xml", bad])
+                page.click('#gitDiffModes [value="object"]')
+        self.assertFalse((other / ".metadata").exists())
+        self.assertFalse((other / ".build").exists())
 
     def test_module_index_and_worktree(self):
         def source(value):

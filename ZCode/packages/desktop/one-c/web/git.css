@@ -105,12 +105,36 @@ body.dark #tree .gitChanged {
   box-shadow: inset 0 -2px var(--accent);
 }
 #middle > section > #gitDiff:not([hidden]) ~ :not(#tabBar),
-#gitPatch:empty,
+.gitPatch:empty,
 #gitHint:has(+ #gitPatch:not(:empty)),
-#gitDiff:has(> #gitPreview:not([hidden])) > #gitHint {
+#gitDiff:has(> :is(#gitPreview, #gitObjects):not([hidden])) > #gitHint {
   display: none;
 }
-#gitPreview {
+.gitDiffModes {
+  display: flex;
+  border-radius: 5px;
+  border: 1px solid var(--line);
+  overflow: hidden;
+}
+.gitDiffModes button {
+  border: 0;
+  border-radius: 0;
+  padding: 0 10px;
+  min-height: 28px;
+  box-shadow: none;
+}
+.gitDiffModes button + button {
+  border-left: 1px solid var(--line);
+}
+.gitDiffModes button[aria-pressed="true"] {
+  background: var(--active);
+  color: var(--accent);
+  box-shadow: inset 0 -2px var(--accent);
+}
+.gitDiffModes button:focus-visible {
+  outline-offset: -2px;
+}
+.gitObjects, #gitPreview {
   display: flex;
   flex: 1;
   flex-direction: column;
@@ -118,6 +142,37 @@ body.dark #tree .gitChanged {
   overflow: hidden;
   border: 1px solid var(--line);
 }
+.gitObjectView, .gitObjectView iframe {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  width: 100%;
+  border: none;
+}
+.gitObjectView {
+  overflow: auto;
+  white-space: pre-wrap;
+}
+.gitLegend {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  padding: 5px 10px;
+  font-size: var(--caption);
+  background: var(--sidebg);
+  border-bottom: 1px solid var(--line);
+}
+.gitLegend span::before {
+  display: inline-block;
+  content: "";
+  width: 13px;
+  margin-right: 5px;
+  border-bottom: 3px solid var(--mark);
+  vertical-align: middle;
+}
+.gitLegend .added { --mark: #259553; }
+.gitLegend .changed { --mark: #d19212; }
+.gitLegend .removed { --mark: #dc4d4d; }
 #gitPreviewHeader {
   display: flex;
   align-items: center;
@@ -257,7 +312,7 @@ body.dark #tree .gitChanged {
 #gitSummary {
   flex: none;
 }
-#gitPatch {
+.gitPatch {
   flex: 1 0 80px;
   overflow: auto;
   margin: 0;
@@ -466,19 +521,19 @@ body.dark #tree .gitChanged {
 #gitRef {
   flex: 1 1 10em;
 }
-#gitPatch {
+.gitPatch {
   user-select: text;
   font-family: Consolas, monospace;
   line-height: 1.5;
   tab-size: 4;
 }
-#gitPatch .added {
+.gitPatch .added {
   color: var(--green);
 }
-#gitPatch .removed {
+.gitPatch .removed {
   color: var(--tree-rose);
 }
-#gitPatch .hunk {
+.gitPatch .hunk {
   color: var(--accent);
 }
 .gitBody button:disabled {

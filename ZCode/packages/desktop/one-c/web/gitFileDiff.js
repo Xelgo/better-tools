@@ -2,6 +2,8 @@
 window.gitFileDiff = (() => {
   const host = $("gitPreview"), count = $("gitPreviewCount");
   let view, changes = [], current = 0;
+  const files = createModes($("gitDiff"), host, true);
+  const history = createModes($("gitPair"), $("gitPairEditor"), false);
 
   function navigate(step) {
     const length = changes.length;
@@ -23,7 +25,7 @@ window.gitFileDiff = (() => {
   $("gitPreviewNext").onclick = () => navigate(1);
 
   function clear() {
-    host.hidden = true;
+    files.clear();
     changes = [];
     const models = view?.getModel();
     if (!models) return;
@@ -37,7 +39,77 @@ window.gitFileDiff = (() => {
     if (/\.(?:xml|mdo)$/i.test(path)) return "xml";
   }
 
-  function show({ left, right }, source, other, language) {
+  function showPatch({ text }, patch = $("gitPatch")) {
+    const output = text?.replace(/\r\n/g, "\n") || tr("Нет различий");
+    const colors = { "+": "added", "-": "removed", "@": "hunk" };
+    patch.innerHTML = output.length > 500000 ? esc(output) : output.split("\n").map(line => {
+      const color = colors[line[0]];
+      return color ? '<span class="' + color + '">' + esc(line) + "</span>" : esc(line);
+    }).join("\n");
+    patch.scrollTo(0, 0);
+  }
+
+  function createModes(container, texts, currentFirst) {
+    const modes = container.querySelector(".gitDiffModes"), patch = container.querySelector(".gitPatch");
+    const objects = container.querySelector(".gitObjects"), target = objects.querySelector(".gitObjectView");
+    const renderer = gitObjectDiff.create(target, currentFirst);
+    if (!currentFirst) {
+      for (const button of $("gitDiffModes").children) modes.append(button.cloneNode(true));
+      objects.prepend($("gitObjects").firstElementChild.cloneNode(true));
+    }
+    let preferred = "text", selection;
+
+    function clear() {
+      selection = null;
+      texts.hidden = objects.hidden = modes.hidden = true;
+      patch.hidden = false;
+      patch.textContent = "";
+      renderer.clear();
+    }
+
+    function switchTo(mode) {
+      const item = selection;
+      for (const button of modes.children) button.setAttribute("aria-pressed", button.value === mode);
+      patch.hidden = mode !== "git";
+      texts.hidden = mode !== "text";
+      objects.hidden = mode !== "object";
+      if (mode === "git" && !patch.textContent) {
+        patch.textContent = tr("Сравнение…");
+        item.patch().then(result => {
+          if (selection === item) showPatch(result, patch);
+        }, error => {
+          if (selection === item) patch.textContent = error.message;
+        });
+      }
+      if (mode === "text" && item.showText) {
+        item.showText();
+        item.showText = null;
+      }
+      if (mode === "object" && !target.firstChild)
+        renderer.show(item.kind, item.pair, item.current, item.base);
+    }
+
+    for (const button of modes.children) button.onclick = () => {
+      preferred = button.value;
+      switchTo(preferred);
+    };
+
+    // A pair always describes the change from right (base) to left (current).
+    function show({ pair, current, base, patch, showText }) {
+      const kind = gitObjectDiff.kindOf(pair);
+      const button = modes.querySelector('[value="object"]');
+      button.disabled = !kind;
+      button.title = kind ? tr("Сравнение объектов") :
+        tr("Сравнение объектов доступно для табличных документов и управляемых форм 1С");
+      selection = { pair, current, base, patch, showText, kind };
+      modes.hidden = false;
+      switchTo(preferred === "object" && !kind ? "text" : preferred);
+    }
+    return { show, clear };
+  }
+
+  function show(pair, source, other, language, patch) {
+    const { left, right } = pair;
     const staged = source === ":staged";
     const base = staged ? "HEAD" : source === ":index" ? tr("Индекс") : source === "file" ? other : source;
     function label(id, name, text) {
@@ -45,7 +117,13 @@ window.gitFileDiff = (() => {
     }
     label("gitPreviewLeft", staged ? tr("Индекс") : tr("Рабочая копия"), left);
     label("gitPreviewRight", base, right);
-    host.hidden = false;
+    files.show({
+      pair, current: $("gitPreviewLeft").textContent, base: $("gitPreviewRight").textContent,
+      patch, showText: () => showTexts(pair, language),
+    });
+  }
+
+  function showTexts({ left, right }, language) {
     count.textContent = tr("Сравнение…");
     $("gitPreviewPrev").disabled = $("gitPreviewNext").disabled = true;
     if (!view) {
@@ -71,5 +149,5 @@ window.gitFileDiff = (() => {
       modified: monaco.editor.createModel(right ?? "", language),
     });
   }
-  return { clear, show, languageFor };
+  return { clear, show, showPatch, languageFor, history };
 })();

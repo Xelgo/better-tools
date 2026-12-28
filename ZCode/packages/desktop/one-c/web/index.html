@@ -203,6 +203,11 @@
               </select>
               <input id="gitRef" list="gitRefs" placeholder="Ссылка или хеш" aria-label="Ссылка или хеш" hidden>
               <datalist id="gitRefs"></datalist>
+              <div id="gitDiffModes" class="gitDiffModes" role="group" aria-label="Вид сравнения" hidden>
+                <button value="git" aria-pressed="false" title="Единый патч Git">Git</button>
+                <button value="text" aria-pressed="false" title="Сравнение текстов">Тексты</button>
+                <button value="object" aria-pressed="false" title="Сравнение объектов">Объекты</button>
+              </div>
               <button id="gitCompare">Сравнить</button>
               <button id="gitRestore">Заменить…</button>
             </div>
@@ -226,7 +231,7 @@
                 <button id="gitShowHistory"><span data-icon="history"></span>История</button>
               </div>
             </div>
-            <pre id="gitPatch" tabindex="0"></pre>
+            <pre id="gitPatch" class="gitPatch" tabindex="0"></pre>
             <div id="gitPreview" hidden>
               <div id="gitPreviewHeader">
                 <strong id="gitPreviewLeft"></strong>
@@ -237,9 +242,18 @@
               </div>
               <div id="gitPreviewEditor"></div>
             </div>
+            <div id="gitObjects" class="gitObjects" hidden>
+              <div class="gitLegend">
+                <span class="added">Добавлено</span>
+                <span class="changed">Изменено</span>
+                <span class="removed">Удалено</span>
+              </div>
+              <div id="gitObjectView" class="gitObjectView"></div>
+            </div>
             <div id="gitPair" hidden>
               <div class="gitRow">
                 <strong id="gitPairTitle"></strong><small id="gitPairSides"></small>
+                <div class="gitDiffModes" role="group" aria-label="Вид сравнения" hidden></div>
                 <button id="gitPairClose">К сравнению файлов</button>
               </div>
               <div id="gitRestorePlan" class="gitRow" hidden>
@@ -251,6 +265,10 @@
               </div>
               <div id="gitPairMessage" role="status"></div>
               <div id="gitPairEditor"></div>
+              <pre class="gitPatch" tabindex="0"></pre>
+              <div class="gitObjects" hidden>
+                <div class="gitObjectView"></div>
+              </div>
             </div>
           </div>
           <div id="tools">
@@ -1510,6 +1528,7 @@
     <script src="gitOps.js"></script>
     <script src="git.js"></script>
     <script src="gitConnect.js"></script>
+    <script src="gitObjectDiff.js"></script>
     <script src="gitFileDiff.js"></script>
     <script src="debugInspector.js"></script>
     <script src="debugValues.js"></script>

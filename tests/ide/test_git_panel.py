@@ -57,6 +57,25 @@ class GitPanel(Tree):
         self.commit("Правка <b>модуля</b>", COMMON, "// Правка")
         self.git("merge", "-q", "--no-ff", "-m", "Слияние", "topic")
 
+    def test_form_modes_in_history(self):
+        path = f"Documents/{DOCUMENT}/Forms/{FORM}/Ext/Form.xml"
+        self.commit("Создание")
+        xml = (self.root / path).read_text("utf-8-sig")
+        self.commit("Колонка", path, xml.replace("<DataPath>", "<Width>12</Width><DataPath>"))
+        with self.panel() as page:
+            self.choose(page, "Колонка")
+            self.item(page, DOCUMENT).first.click()
+            modes = page.locator("#gitPair .gitDiffModes")
+            modes.locator('[value="object"]').click()
+            view = page.frame_locator("#gitPair iframe")
+            expect(view.locator(".fpd-card.fpd-changed")).to_contain_text("12")
+            modes.locator('[value="git"]').click()
+            expect(page.locator("#gitPair .gitPatch")).to_contain_text("<Width>12</Width>")
+            modes.locator('[value="text"]').click()
+            expect(page.locator("#gitPairEditor .editor").last).to_contain_text("12")
+            page.click("#gitPairClose")
+            expect(page.locator("#gitPair iframe")).to_have_count(0)
+
     def test_graph_objects_and_comparison(self):
         self.history()
         with self.panel() as page:

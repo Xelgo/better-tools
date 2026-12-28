@@ -343,6 +343,23 @@ class History:
         for value in sides:
             if value and value != WORK:
                 commit_hash(value)
+        if body.get("asPatch"):
+            paths = list(dict.fromkeys(repository_path(p) for p in (body.get("old"), body.get("path")) if p))
+            if not paths or not sides[1] or (work and (not sides[0] or sides[0] == sides[1])):
+                raise ValueError(tr("Выберите два разных коммита"))
+            options = ["--no-ext-diff", "--no-textconv", "--no-color", "--find-renames", "-l400"]
+            if work:
+                reverse = sides[0] == WORK
+                commit = sides[1] if reverse else sides[0]
+                for path in paths:
+                    file_path(self.top, path, literal=True)
+                if reverse:
+                    options.append("-R")
+                if len(paths) == 1 and not self.git("ls-tree", "-z", commit, "--", paths[0]):
+                    return dict(text=self.git("diff", "--no-index", *options, "--", "/dev/null", paths[0], diff=True))
+                return dict(text=self.git("diff", *options, commit, "--", *paths))
+            return dict(text=self.git("diff-tree", "-r", "--patch", "--no-commit-id", *options,
+                                      sides[0] or "--root", sides[1], "--", *paths))
 
         def text(value, path):
             if not value or not path:

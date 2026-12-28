@@ -429,6 +429,27 @@ def file_versions(root, body, scoped_file, git, revision):
     if not path.lower().endswith((".bsl", ".xml", ".mdo")):
         raise ValueError(tr("Выберите файл BSL, XML или MDO"))
 
+    source = body.get("source", "HEAD")
+    if body["op"] == "filePair" and body.get("asPatch"):
+        options = ["--no-ext-diff", "--no-textconv", "--no-color"]
+        if source == "file":
+            other = scoped_file(body.get("other"), literal=True)
+            return dict(text=git("diff", "--no-index", *options, "--", other, path, diff=True))
+        if source == ":staged":
+            return dict(text=git("diff", "--cached", *options, "--", path))
+        revisions = []
+        if source == ":index":
+            present = git("ls-files", "--", path)
+        else:
+            commit = git("rev-parse", "--verify", "--quiet", "HEAD", diff=True).strip() if source == "HEAD" else revision(source)
+            present = commit and git("ls-tree", "-z", commit, "--", path)
+            revisions.append(commit)
+        if not present and (root / path).is_file():
+            return dict(text=git("diff", "--no-index", *options, "--", "/dev/null", path, diff=True))
+        if not present:
+            raise ValueError(tr("Файл не найден"))
+        return dict(text=git("diff", *options, *revisions, "--", path))
+
     def working(name):
         file = root / name
         if not file.is_file():
@@ -470,7 +491,6 @@ def file_versions(root, body, scoped_file, git, revision):
     try:
         if body["op"] == "moduleHead":
             return {"text": text(stored("HEAD")) or ""}
-        source = body.get("source", "HEAD")
         left = stored(":index") if source == ":staged" else working(path)
         if source == "file":
             right = working(scoped_file(body.get("other"), literal=True))

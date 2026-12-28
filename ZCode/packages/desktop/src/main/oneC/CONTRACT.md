@@ -68,6 +68,11 @@ POST /api/git resolves the project ID in Workspace. Read-only filePair returns
 two scoped texts (BSL or XML, including MDO) for the selected file and source. moduleHead returns the
 committed text for the structure filter. Only the editor owns unsaved changes.
 The current preview request and active module own their respective results.
+For the unified patch, filePair and the single-file history pair accept
+asPatch and return Git output in text. The object views render the same XML
+pair as the text panes in an isolated read-only frame. The file view shows
+the current side first, while history follows its selected revision order.
+No temporary checkout or editable document is used.
 A local worker uses ZCode Git
 services and fixed Git operations. Only the connection wizard accepts a destination
 root and a relative project folder. New repositories may supply origin, validated before copying and configured locally before publication. Existing repositories retain their remotes. The reader checks both and resolves the source
