@@ -419,6 +419,49 @@ class ListEditor(McpArea):
         page.locator(f'#formData [data-form-path="{self.list_name}"] [data-field]').dblclick()
         return page
 
+    def titled_field(self):
+        field = ('<Field xmlns:dcssch="http://v8.1c.ru/8.1/data-composition-system/schema" xsi:type="dcssch:DataSetFieldField">'
+                 '<dcssch:dataPath>Date</dcssch:dataPath><dcssch:field>Date</dcssch:field>'
+                 '<dcssch:title xsi:type="v8:LocalStringType"><v8:item><v8:lang>ru</v8:lang>'
+                 '<v8:content>Дата регистрации</v8:content></v8:item></dcssch:title></Field>')
+        return self.fixture(field + "<ListSettings/>"), field.encode()
+
+    def test_mcp_protects_fields_with_titles(self):
+        original, field = self.titled_field()
+        self.attach("configuration", self.root)
+        state = self.request(TOOL, name=self.list_name)
+        self.assertIsNone(state["sections"]["fields"])
+        self.assertEqual(state["sections"]["order"], [])
+        for fields in ([], [dict(path="Date", field="Date")]):
+            result = self.ask(TOOL, self.root.name, formPath=self.form, name=self.list_name,
+                              revision=state["revision"], sections=dict(fields=fields))
+            self.assertIn("error", result)
+            self.assertEqual(self.file.read_bytes(), original)
+        self.request(TOOL, name=self.list_name, revision=state["revision"],
+                     sections=dict(order=[dict(field="Date", direction="Desc")]))
+        sections = self.request(TOOL, name=self.list_name)["sections"]
+        self.assertIsNone(sections["fields"])
+        self.assertEqual(sections["order"][0]["direction"], "Desc")
+        self.assertIn(field, self.file.read_bytes())
+
+    def test_dialog_protects_fields_with_titles(self):
+        _, field = self.titled_field()
+        page = self.dialog()
+        page.click('[data-list-tab="fields"]')
+        expect(page.locator("#listRows")).to_contain_text("Раздел содержит сложные настройки")
+        expect(page.locator("#listAddRow")).to_be_hidden()
+        expect(page.get_by_text("Добавить текущие поля", exact=True)).to_be_hidden()
+        page.click('[data-list-tab="order"]')
+        page.click("#listAddRow")
+        page.fill("#listRows input:not(.listUse)", "Date")
+        page.click("#wsApply")
+        expect(page.locator("#wsDialog")).to_be_hidden()
+        self.assertEqual(page.evaluate("Object.keys(active.structure.formSteps.at(-1).dynamicList.sections)"), ["order"])
+        page.evaluate("saveActive()")
+        page.wait_for_function("!active.dirty && !active.saving")
+        self.assertIn(field, self.file.read_bytes())
+        self.assertEqual(xml(self.file).findtext(".//ListSettings/order/item/field"), "Date")
+
     def test_reference_snapshot_and_revision(self):
         from check_forms import descriptor, write
         from xml.etree import ElementTree
@@ -614,7 +657,7 @@ class ListEditor(McpArea):
         keys, args = self.table_palette(table)
         self.assertLessEqual({"AutoRefresh", "AutoRefreshPeriod", "UserSettingsGroup", "AutoMaxWidth",
                               "SettingsNamedItemDetailedRepresentation"}, keys)
-        self.assertFalse({"MaxWidth", "ViewMode", "RowFilter"} & keys)
+        self.assertFalse({"MaxWidth", "ViewMode", "RowFilter", "FixedLeft", "FixedRight", "MinWidth"} & keys)
         self.request(PROPERTIES, **args, changes=[dict(name="MaxWidth", value="45"),
                                                   dict(name="AutoMaxWidth", value=False)])
         self.assertEqual(xml(self.file).findtext(f".//Table[@name='{table}']/MaxWidth"), "45")
@@ -626,7 +669,7 @@ class ListEditor(McpArea):
         self.file.write_bytes(self.file.read_bytes().replace(b"</Attributes>", attr.encode() + b"</Attributes>"))
         keys, _ = self.table_palette(table)
         self.assertIn("AutoRefresh", keys)
-        self.assertFalse({"AutoRefreshPeriod", "UserSettingsGroup", "Period", "MaxWidth"} & keys)
+        self.assertFalse({"AutoRefreshPeriod", "UserSettingsGroup", "Period", "MaxWidth", "RowFilter"} & keys)
 
     def test_list_part_table_palettes(self):
         self.fixture("<ListSettings/>")
@@ -643,7 +686,7 @@ class ListEditor(McpArea):
                 rows = self.request(PROPERTIES, refs=[item["ref"]], revision=state["revision"])["properties"]
                 keys = {p["key"] for p in rows}
                 self.assertLessEqual({"ViewMode", "SettingsNamedItemDetailedRepresentation"}, keys)
-                self.assertFalse({"AutoRefresh", "UserSettingsGroup", "MaxWidth"} & keys)
+                self.assertFalse({"AutoRefresh", "UserSettingsGroup", "MaxWidth", "MinWidth", "FixedLeft", "FixedRight"} & keys)
 
     def test_expand_and_select_without_rebuilding_form(self):
         table = self.table_fixture(self.list_name)
