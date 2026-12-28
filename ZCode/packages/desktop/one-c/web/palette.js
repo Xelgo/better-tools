@@ -487,6 +487,9 @@ function paintPalette(t) {
   area.onclick = null;
   const scroll = area.dataset.at === t.path + "#" + node.id ? area.scrollTop : 0;
   area.dataset.at = t.path + "#" + node.id;
+  const lists = t.mode === "form" && !t.multi && !compare
+    ? new Map([...area.querySelectorAll("select[data-field-options]:enabled")].map(el => [el.dataset.fieldOptions, el]))
+    : null;
   area.replaceChildren();
   help.textContent = node.support === 0 ? tr("Только чтение по правилам поддержки") : tr("Сохранение изменений · {value}", { value: (ideSettings.saveHint()) + "" });
   if (t.formMember) help.textContent = t.formMember.field
@@ -518,7 +521,7 @@ function paintPalette(t) {
       area.append(g);
       groups.set(group, g);
     }
-    const row = ["formEvent","formDetail"].includes(p.kind) ? formPropertyGroups.row(t,node,p) : propertyRow(t, node, p, false);
+    const row = ["formEvent","formDetail"].includes(p.kind) ? formPropertyGroups.row(t,node,p) : propertyRow(t, node, p, false, lists);
     if (layout) formPropertyGroups.designerRow(t, node, row, p, caption);
     compare?.decorate(row, p);
     groups.get(group).append(row);
@@ -538,7 +541,7 @@ function paintPalette(t) {
   if (t.mode === "object") updateObjectDependencies(t);
 }
 
-function propertyRow(t, node, p, central) {
+function propertyRow(t, node, p, central, lists) {
   const subscription = t.doc.subscriptionTypes && node.kind === "EventSubscription";
   if (subscription && p.key === "Event" && p.kind === "text") p = subscriptions.eventField(t, node, p);
   const help = $("propHelp");
@@ -587,7 +590,7 @@ function propertyRow(t, node, p, central) {
   } else if (editor === "userVisible") {
     row.append(formPropertyGroups.visibility(t, node, p, label));
   } else if (["elementKind", "dataPath"].includes(editor)) {
-    row.append(formPropertyGroups.controlSelect(t, node, p, label, bindingAction(t, p)));
+    row.append(formPropertyGroups.controlSelect(t, node, p, label, bindingAction(t, p), lists));
   } else if (editor === "choiceList") {
     row.append(formChoiceListButton(t, node, p, label));
   } else if (p.kind === "schedule") {
@@ -656,12 +659,14 @@ function propertyRow(t, node, p, central) {
     }
     row.append(out);
   } else {
-    const field = document.createElement(p.kind === "choice" ? "select" : p.kind === "multiline" ? "textarea" : "input");
+    const link = lists && p.kind === "choice" && p.key === "TypeLink";
+    const field = link ? formPropertyGroups.fieldOptions(p, Object.entries(p.choices), lists) :
+      document.createElement(p.kind === "choice" ? "select" : p.kind === "multiline" ? "textarea" : "input");
     field.id = (central ? "page-" : "prop-") + p.id;
     field.disabled = t.support === 0 || node.support === 0;
     if (field.disabled) field.title = tr("Изменение запрещено правилами поддержки");
     if (p.disabled) field.disabled = true;
-    if (p.kind === "choice") {
+    if (p.kind === "choice" && !link) {
       for (const [key, name] of Object.entries(p.choices)) field.add(new Option(name, key));
     }
     label.htmlFor = field.id;

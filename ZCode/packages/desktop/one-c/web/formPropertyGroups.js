@@ -229,20 +229,45 @@ window.formPropertyGroups = (() => {
     };
     return button;
   }
-  function controlSelect(t, node, p, label, link) {
+  function fieldOptions(p, entries, lists) {
+    // 两个相邻字段可能有数千个相同的选项。只复用上一次绘制的列表，逐项核对路径、文本和提示。
+    const select = lists?.get(p.key) || document.createElement("select");
+    if (lists) {
+      lists.delete(p.key);
+      select.dataset.fieldOptions = p.key;
+    }
+    select.title = "";
+    if (select.firstElementChild?.disabled) select.firstElementChild.remove();
+    const reuse = select.length === entries.length;
+    if (!reuse) select.replaceChildren();
+    const path = p.kind === "dataPath";
+    for (let i = 0; i < entries.length; i++) {
+      const [key, entry] = entries[i];
+      const label = path ? key : entry;
+      const title = path ? entry.title || key : "";
+      const option = reuse && select.options[i];
+      if (!option) {
+        const item = new Option(label, key);
+        if (title) item.title = title;
+        select.add(item);
+      } else {
+        if (option.value !== key) option.value = key;
+        if (option.textContent !== label) option.textContent = label;
+        if (option.title !== title) option.title = title;
+      }
+    }
+    return select;
+  }
+  function controlSelect(t, node, p, label, link, lists) {
     const box = document.createElement("div");
     box.className = "formatProperty";
-    const select = document.createElement("select");
+    const path = p.kind === "dataPath";
+    const paths = path && formFieldPaths(t.doc.formPaths, t.byId, node);
+    const select = path ? fieldOptions(p, paths, lists) : document.createElement("select");
     select.id = label.htmlFor = "prop-" + p.id;
     select.setAttribute("aria-label", p.label);
-    const path = p.kind === "dataPath";
     if (path) {
-      for (const [key, entry] of formFieldPaths(t.doc.formPaths, t.byId, node)) {
-        const option = new Option(key, key);
-        option.title = entry.title || key;
-        select.add(option);
-      }
-      if (![...select.options].some(option => option.value === p.value)) {
+      if (!paths.some(([key]) => key === p.value)) {
         const current = new Option(p.value || tr("Выбрать путь к данным"), p.value);
         current.disabled = true;
         select.add(current, 0);
@@ -264,7 +289,7 @@ window.formPropertyGroups = (() => {
       } catch (error) {
         status(error.message, true);
       } finally {
-        if (select.isConnected) select.disabled = false;
+        if (box.isConnected) select.disabled = false;
       }
     };
     box.append(select);
@@ -280,7 +305,7 @@ window.formPropertyGroups = (() => {
         projects.modal(tr("Выбрать путь к данным"),
           '<input id="fieldPathSearch" type="search" autocomplete="off">' +
           '<select id="fieldPathOptions" size="10" required></select>', tr("ОК"), async () => {
-            if (!select.isConnected || t.saving || active !== t || t.ref !== node.id)
+            if (!box.isConnected || t.saving || active !== t || t.ref !== node.id)
               throw Error(tr("Форма изменилась. Повторите действие."));
             if (list.value && list.value !== p.value)
               await formElementsDraft.changeDataPath(t, {name: node.name, dataPath: list.value});
@@ -747,5 +772,5 @@ window.formPropertyGroups = (() => {
     $(field.id)?.focus({ preventScroll: true });
   }
   return { events, eventLabel, parameters, properties, row, comparison, designerLabel, designerRow, description,
-    controlSelect, shortcut, visibility, commandSet, font, refreshDependent };
+    controlSelect, fieldOptions, shortcut, visibility, commandSet, font, refreshDependent };
 })();
