@@ -11,6 +11,9 @@ from storage import checked, local_dir, prepare_private_dir, write_json
 # Code, Russian and English titles and activation from 0.4.10 rules export --format json.
 RULES = json.loads(Path(__file__).with_name("bsl_rules.json").read_bytes())
 ANALYZER_CODES = frozenset(RULES)
+# Each field carries the analyzer default, RU/EN labels and optional integer minimum.
+PARAMETERS = json.loads(Path(__file__).with_name("bsl_parameters.json").read_bytes())
+
 RULES.update({
     "AwaitOutsideAsync": ["Ждать вне асинхронного метода", "Await outside an async method", True],
     "QueryParameterNotSet": ["Параметр запроса не установлен", "Unset query parameter", True],
@@ -30,6 +33,31 @@ LIMITS = dict(lineLength=(20, 500), tabSize=(1, 16), minBlank=(0, 10), maxBlank=
 HEADER = dict(format="better-tools-bsl", version=1)
 FILENAME = "bsl-settings.json"
 MAX_SIZE = 65536
+
+
+def valid_parameter(code, key, value):
+    spec = PARAMETERS.get(code, {}).get(key)
+    if not spec or type(value) is not type(spec[0]):
+        return False
+    if type(value) is int:
+        return (spec[3] if len(spec) > 3 else 0) <= value <= 2147483647
+    if isinstance(value, list):
+        return all(isinstance(item, str) and item.strip() and item.isprintable() for item in value)
+    return type(value) is bool or (not value or value.isprintable())
+
+
+def valid_profile(row):
+    if not isinstance(row, dict) or row.keys() - {"name", "rules", "parameters", "severity"}:
+        return False
+    rules, params, levels = row.get("rules"), row.get("parameters", {}), row.get("severity", {})
+    return ("name" in row and isinstance(rules, dict)
+            and all(k in RULES and type(v) is bool for k, v in rules.items())
+            and isinstance(levels, dict)
+            and all(k in RULES and type(v) is int and 1 <= v <= 4 for k, v in levels.items())
+            and isinstance(params, dict)
+            and all(code in PARAMETERS and isinstance(values, dict)
+                    and all(valid_parameter(code, k, v) for k, v in values.items())
+                    for code, values in params.items()))
 
 
 def valid(data):
@@ -61,15 +89,13 @@ def valid(data):
             return False
         names = set()
         for row in profiles:
-            if not isinstance(row, dict) or row.keys() != {"name", "rules"}:
+            if not valid_profile(row):
                 return False
-            name, rules = row["name"], row["rules"]
+            name = row["name"]
             if (not isinstance(name, str) or not name.strip() or len(name) > 64
                     or name.strip().casefold() in names or not name.isprintable()):
                 return False
             names.add(name.strip().casefold())
-            if not isinstance(rules, dict) or any(k not in RULES or type(v) is not bool for k, v in rules.items()):
-                return False
     return len(json.dumps(data, ensure_ascii=False, indent=2).encode()) <= MAX_SIZE
 
 
@@ -98,9 +124,18 @@ def read(workspace, project=None, *, strict=False):
     return HEADER.copy()
 
 
-def overrides(settings):
+def profile(settings):
     config = settings.get("validation", DEFAULTS["validation"])
-    return config["profiles"][config["selected"]]["rules"]
+    return config["profiles"][config["selected"]]
+
+
+def overrides(settings):
+    selected = profile(settings)
+    rules = selected["rules"].copy()
+    for code, values in selected.get("parameters", {}).items():
+        if values and rules.get(code) is not False:
+            rules[code] = values.copy()
+    return rules
 
 
 def disabled(settings):
@@ -108,7 +143,7 @@ def disabled(settings):
     return rules.keys() == RULES.keys() and not any(rules.values())
 
 
-def activation(project):
+def native_rules(project):
     """Known nonstandard defaults, before applying the selected profile."""
     from bsl_service import SETTINGS, UNRESOLVED_NAME
     if not project:
@@ -126,10 +161,19 @@ def activation(project):
             text = file.read_text("utf-8-sig")
             data = tomllib.loads(text) if name.endswith(".toml") else json.loads(text)
             values = data.get("diagnostics", {}).get("parameters", {})
-            return {k: v is not False for k, v in values.items() if k in ANALYZER_CODES}
+            return {k: v for k, v in values.items() if k in ANALYZER_CODES}
     except (AttributeError, OSError, ValueError, RecursionError):
         return {}
     return {"UnresolvedName": UNRESOLVED_NAME} if project["kind"] == "configuration" or project.get("owner") else {}
+
+
+def activation(project):
+    return {k: v is not False for k, v in native_rules(project).items()}
+
+
+def native_parameters(rules):
+    return {code: {k: v for k, v in values.items() if valid_parameter(code, k, v)}
+            for code, values in rules.items() if code in PARAMETERS and isinstance(values, dict)}
 
 
 def command(workspace, body):
@@ -144,8 +188,10 @@ def command(workspace, body):
         if body.get("revision") != workspace.state["revision"]:
             raise ValueError(tr("Список проектов изменился. Откройте настройки заново."))
         if body.get("op") == "read":
-            return dict(defaults=DEFAULTS, limits=LIMITS, rules=RULES, local=CODES,
-                        activation={k: activation(p) for k, p in scopes.items()},
+            native = {key: native_rules(p) for key, p in scopes.items()}
+            return dict(defaults=DEFAULTS, limits=LIMITS, rules=RULES, local=CODES, parameters=PARAMETERS,
+                        native={k: native_parameters(values) for k, values in native.items()},
+                        activation={k: {c: v is not False for c, v in values.items()} for k, values in native.items()},
                         scopes={k: read(workspace, p, strict=True) for k, p in scopes.items()})
         changes = body.get("changes")
         if (body.get("op") != "save" or not isinstance(changes, dict) or not changes.keys() <= scopes.keys()
@@ -168,8 +214,9 @@ def command(workspace, body):
             dump = workspace.dumps.get(key)
             server = workspace.languages.get(dump)
             rules = overrides(current)
-            recheck = server is not None and server.rules != rules
-            restart = recheck and not server.update_local_rules(rules)
+            severity = profile(current).get("severity", {})
+            recheck = server is not None and (server.rules != rules or server.severity != severity)
+            restart = recheck and not server.update_local_rules(rules, severity)
             if restart:
                 workspace.languages.pop(dump).close()
             result[key] = dict(formatting=current["formatting"], restart=restart, recheck=recheck,

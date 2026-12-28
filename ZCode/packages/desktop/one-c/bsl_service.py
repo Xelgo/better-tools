@@ -242,9 +242,10 @@ class LanguageServer:
         return getattr(dump, "sheet_configuration" if getattr(dump, "external", None) else "base_dump", None)
 
     def __init__(self, dump, analyzer_host=None, dependencies=(), *, install=None, events=None,
-                 configuration=False, platform_version="", rules=None):
+                 configuration=False, platform_version="", rules=None, severity=None):
         from bsl_settings import ANALYZER_CODES
         self.rules = rules or {}
+        self.severity = severity or {}
         self.disabled = frozenset(code for code, enabled in self.rules.items() if not enabled)
         self.analyzer_rules = {k: v for k, v in self.rules.items() if k in ANALYZER_CODES}
         self.skip_analyzer = ANALYZER_CODES <= self.disabled
@@ -286,13 +287,14 @@ class LanguageServer:
         from module_rules import CODES
         return self.skip_analyzer and all(code in self.disabled for code in CODES)
 
-    def update_local_rules(self, rules):
+    def update_local_rules(self, rules, severity=None):
         # The Rust configuration is fixed at startup. Local checks read one immutable set per request.
         from bsl_settings import ANALYZER_CODES
         if self.analyzer_rules != {k: v for k, v in rules.items() if k in ANALYZER_CODES}:
             return False
         self.disabled = frozenset(code for code, enabled in rules.items() if not enabled)
         self.rules = rules
+        self.severity = severity or {}
         return True
 
     def status(self):
@@ -370,6 +372,14 @@ class LanguageServer:
         except (OSError, ValueError):
             return dict(version=BUILTIN_PLATFORM, source="builtin")
 
+    def _apply_rules(self, parameters, *, extends=False):
+        for code, value in self.analyzer_rules.items():
+            if value is not False and isinstance(parameters.get(code), dict):
+                value = parameters[code] | (value if isinstance(value, dict) else {})
+            # A child TOML table merges with a parent table, whereas true would
+            # erase its thresholds after the user switched a rule off and back on.
+            parameters[code] = {} if extends and value is True else value
+
     def _analysis_root(self):
         folder = self.dump.source_root
         if not folder.is_dir() or folder.resolve() != folder:
@@ -419,7 +429,8 @@ class LanguageServer:
 
         # JSON has no extends. Keep the native JSON settings when only the selected rules
         # require a temporary root. TOML remains necessary for workspace exclusions and edges.
-        if own and own.suffix == ".json" and self.analyzer_rules and not excluded and self.configuration:
+        parameters = {"UnresolvedName": UNRESOLVED_NAME} if tuned and known else {}
+        if own and own.suffix == ".json" and self.analyzer_rules:
             data = json.loads(checked(own).read_text("utf-8-sig"))
             if not isinstance(data, dict):
                 raise ValueError(tr("Не удалось прочитать настройки модулей BSL."))
@@ -427,10 +438,15 @@ class LanguageServer:
             parameters = diagnostics.setdefault("parameters", {}) if isinstance(diagnostics, dict) else None
             if not isinstance(parameters, dict):
                 raise ValueError(tr("Не удалось прочитать настройки модулей BSL."))
-            parameters.update(self.analyzer_rules)
-            data["configurationRoot"] = base.as_posix()
-            (root / own.name).write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-            return root
+            if not excluded and self.configuration:
+                self._apply_rules(parameters)
+                data["configurationRoot"] = base.as_posix()
+                (root / own.name).write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+                return root
+            # A composite project needs TOML for source edges. Only transfer known
+            # identifiers and safe field values from the JSON document.
+            from bsl_settings import ANALYZER_CODES, native_parameters
+            parameters = {k: v for k, v in parameters.items() if k in ANALYZER_CODES and type(v) is bool} | native_parameters(parameters)
 
         config = folder / "bsl-analyzer.toml"
         settings = f"extends = {quoted(config)}\n" if config.is_file() else ""
@@ -469,12 +485,17 @@ class LanguageServer:
             # exclude 只接受相对配置文件的目录。服务目录和临时配置始终在工作区的同一卷上。
             paths = [Path(os.path.relpath(path, root)).as_posix() for path in excluded]
             settings += f"exclude = {json.dumps(paths, ensure_ascii=False)}\n"
-        parameters = {"UnresolvedName": UNRESOLVED_NAME} if tuned and known else {}
-        parameters.update(self.analyzer_rules)
+        self._apply_rules(parameters, extends=config.is_file())
         if parameters:
             settings += "[diagnostics.parameters]\n"
-            for code, enabled in sorted(parameters.items()):
-                settings += f"{code} = {str(enabled).lower()}\n"
+            for code, value in sorted(parameters.items()):
+                if isinstance(value, dict):
+                    # The reader verifies identifiers against the catalog. JSON scalars and
+                    # string arrays use the same quoting rules as TOML basic strings.
+                    fields = ", ".join(f"{k} = {json.dumps(v, ensure_ascii=False)}" for k, v in value.items())
+                    settings += f"{code} = {{ {fields} }}\n"
+                else:
+                    settings += f"{code} = {str(value).lower()}\n"
         (root / "bsl-analyzer.toml").write_text(settings, encoding="utf-8")
         return root
 
@@ -707,6 +728,14 @@ class LanguageServer:
         return (d.get('code'), start['line'], start['character'], end['line'], end['character'])
 
     def _diagnose(self, uri, rel, text):
+        severity = self.severity
+        result = self._collect_diagnostics(uri, rel, text)
+        for item in result["items"]:
+            if item.get("code") in severity:
+                item["severity"] = severity[item["code"]]
+        return result
+
+    def _collect_diagnostics(self, uri, rel, text):
         from module_rules import check
         from module_slots import filter_diagnostics
         if self.skip_analyzer:

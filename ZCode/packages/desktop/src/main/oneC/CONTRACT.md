@@ -126,6 +126,10 @@ General settings files are read and checked by the renderer, see exported() and 
 The BSL settings dialog exports better-tools-bsl.json through the same file picker. The reader
 validates imports and writes profile and project preferences via /api/bsl-settings. It builds
 the analyzer configuration in workspace storage and invalidates only affected language servers.
+Profiles accept optional typed parameters and severity maps keyed by rule. The reader
+owns their schema, validates imports, merges native settings and applies severity to results.
+The editor formats the selection or the whole writable module in one undo step. Only
+paired insertion bodies are editable by the formatter inside ChangeAndValidate methods.
 Tree commands are scoped to the focused navigator. Their shortcuts may overlap editor-only
 commands, but never global commands. Menu hints and keyboard dispatch share one command
 list. The reader validates named keys and the same conflict rules within each workspace.

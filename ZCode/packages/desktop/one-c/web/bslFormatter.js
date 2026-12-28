@@ -95,11 +95,11 @@ window.bslFormatter = (() => {
     return result;
   }
 
-  function format(lines, fmt, first = 1, last = lines.length) {
-    if (fmt.mode !== "custom") return lines.slice(first - 1, last);
+  // Compute context once, even when many controlled methods split the edit into ranges.
+  function prepare(lines, fmt) {
     const levels = codeFolding.indentLevels(lines, fmt);
     const unit = fmt.spaces ? " ".repeat(fmt.tabSize) : "\t";
-    const output = [], ends = new Set();
+    const ends = new Set();
     let boundary = true;
     for (let i = lines.length - 1; i >= 0; i--) {
       const text = lines[i].trimStart();
@@ -107,6 +107,13 @@ window.bslFormatter = (() => {
       if (boundary) ends.add(i);
       boundary = closing.test(text);
     }
+    return { levels, ends, unit };
+  }
+
+  function format(lines, fmt, first = 1, last = lines.length, context) {
+    if (fmt.mode !== "custom") return lines.slice(first - 1, last);
+    const { levels, ends, unit } = context || prepare(lines, fmt);
+    const output = [];
     let blank = 0, head = "", previous;
     for (let i = first - 1; i < last; i++) {
       const source = lines[i].trimStart();
@@ -154,5 +161,5 @@ window.bslFormatter = (() => {
     output.push(...Array(Math.min(blank - eol, fmt.maxBlank) + eol).fill(""));
     return output;
   }
-  return { format };
+  return { format, prepare };
 })();

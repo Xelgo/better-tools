@@ -1,0 +1,172 @@
+{
+  "BadWords": {
+    "badWords": ["", "Шаблон запрещённых слов", "Bad words pattern"],
+    "findInComments": [true, "Искать в комментариях", "Search in comments"]
+  },
+  "CognitiveComplexity": {
+    "complexityThreshold": [15, "Порог сложности", "Complexity threshold"]
+  },
+  "CommentedCode": {
+    "exclusionPrefixes": ["", "Исключённые префиксы", "Excluded prefixes"],
+    "skipSupported": [false, "Пропускать код на поддержке", "Skip supported code"]
+  },
+  "CommonModuleNameWords": {
+    "words": ["процедуры|procedures|функции|functions|обработчики|handlers|модуль|module|функциональность|functionality", "Шаблон слов", "Word pattern"]
+  },
+  "ConsecutiveEmptyLines": {
+    "allowedEmptyLinesCount": [1, "Допустимо пустых строк подряд", "Allowed consecutive blank lines"]
+  },
+  "CyclomaticComplexity": {
+    "complexityThreshold": [20, "Порог сложности", "Complexity threshold"]
+  },
+  "DataExchangeLoading": {
+    "findFirst": [false, "Проверять первую инструкцию", "Check first statement"],
+    "guardWrappers": [["ЗарплатаКадры.ОтключитьБизнесЛогикуПриЗаписи"], "Методы проверки загрузки", "Guard methods"]
+  },
+  "DeprecatedPlatformApi": {
+    "exclude": [[], "Исключения API", "API exclusions"]
+  },
+  "DuplicateStringLiteral": {
+    "allowedNumberCopies": [2, "Допустимое число повторений", "Allowed copies", 1],
+    "analyzeFile": [false, "Проверять весь файл", "Check the entire file"],
+    "caseSensitive": [false, "Учитывать регистр", "Case sensitive"],
+    "minTextLength": [5, "Минимальная длина текста", "Minimum text length", 5],
+    "excludedMethods": [["Тип", "Type", "ОписаниеТипов", "TypeDescription"], "Исключённые методы", "Excluded methods"]
+  },
+  "DuplicatedInsertionIntoCollection": {
+    "isAllowedMethodADD": [true, "Разрешать метод Добавить", "Allow Add method"]
+  },
+  "IdenticalExpressions": {
+    "popularDivisors": ["60,1024", "Частые делители", "Common divisors"]
+  },
+  "IfConditionComplexity": {
+    "maxIfConditionComplexity": [3, "Максимальная сложность условия", "Maximum condition complexity"]
+  },
+  "LatinAndCyrillicSymbolInWord": {
+    "excludeWords": ["ЧтениеXML, ЧтениеJSON, ЗаписьXML, ЗаписьJSON, ComОбъект, ФабрикаXDTO, ОбъектXDTO, СоединениеFTP, HTTPСоединение, HTTPЗапрос, HTTPСервисОтвет, SMSСообщение, WSПрокси", "Слова-исключения", "Excluded words"],
+    "allowTrailingPartsInAnotherLanguage": [true, "Разрешать окончание на другом языке", "Allow suffixes in another language"]
+  },
+  "LineLength": {
+    "maxLineLength": [120, "Максимальная длина строки", "Maximum line length", 1],
+    "checkMethodDescription": [true, "Проверять описания методов", "Check method descriptions"],
+    "excludeTrailingComments": [false, "Не учитывать комментарии в конце строки", "Ignore trailing comments"]
+  },
+  "MagicDate": {
+    "authorizedDates": ["00010101,00010101000000,000101010000", "Разрешённые даты", "Allowed dates"]
+  },
+  "MagicNumber": {
+    "authorizedNumbers": ["-1,0,1,24,60,3600,86400", "Разрешённые числа", "Allowed numbers"],
+    "allowMagicIndexes": [true, "Разрешать числовые индексы", "Allow numeric indices"],
+    "excludedConstructors": ["КвалификаторыЧисла,КвалификаторыСтроки,NumberQualifiers,StringQualifiers,Цвет,Color", "Исключённые конструкторы", "Excluded constructors"]
+  },
+  "MetadataObjectNameLength": {
+    "maxMetadataObjectNameLength": [80, "Максимальная длина имени", "Maximum name length", 1]
+  },
+  "MethodSize": {
+    "maxMethodSize": [200, "Максимум строк в методе", "Maximum lines per method", 1]
+  },
+  "MissingCodeTryCatchEx": {
+    "commentAsCode": [false, "Считать комментарий кодом", "Treat comments as code"]
+  },
+  "MissingParameterDescription": {
+    "allowShortDescriptionParameters": [true, "Разрешать краткое описание параметров", "Allow short parameter descriptions"]
+  },
+  "MissingReturnedValueDescription": {
+    "allowShortDescriptionReturnValues": [true, "Разрешать краткое описание результата", "Allow short return descriptions"]
+  },
+  "MissingSpace": {
+    "listForCheckLeft": ["", "Пробел слева", "Space on the left"],
+    "listForCheckRight": [", ;", "Пробел справа", "Space on the right"],
+    "listForCheckLeftAndRight": ["+ - * / = % < > <> <= >=", "Пробел с обеих сторон", "Space on both sides"],
+    "checkSpaceToRightOfUnary": [false, "Проверять пробел после унарного оператора", "Check space after unary operators"],
+    "allowMultipleCommas": [false, "Разрешать запятые подряд", "Allow consecutive commas"]
+  },
+  "MissingTemporaryFileDeletion": {
+    "searchDeleteFileMethod": ["УдалитьФайлы|DeleteFiles|НачатьУдалениеФайлов|BeginDeletingFiles|ПереместитьФайл|MoveFile", "Шаблон методов удаления", "Deletion method pattern"]
+  },
+  "MultilingualStringHasAllDeclaredLanguages": {
+    "declaredLanguages": ["ru", "Коды языков", "Language codes"]
+  },
+  "MultilingualStringUsingWithTemplate": {
+    "declaredLanguages": ["ru", "Коды языков", "Language codes"]
+  },
+  "NestedFunctionInParameters": {
+    "allowOneliner": [true, "Разрешать однострочные вызовы", "Allow single-line calls"],
+    "allowedMethodNames": ["НСтр,NStr,ПредопределенноеЗначение,PredefinedValue", "Разрешённые методы", "Allowed methods"]
+  },
+  "NestedStatements": {
+    "maxAllowedLevel": [4, "Максимальная вложенность", "Maximum nesting"]
+  },
+  "NonExportMethodsInApiRegion": {
+    "skipAnnotatedMethods": [false, "Пропускать методы с аннотациями", "Skip annotated methods"]
+  },
+  "NumberOfOptionalParams": {
+    "maxOptionalParamsCount": [3, "Максимум необязательных параметров", "Maximum optional parameters"]
+  },
+  "NumberOfParams": {
+    "maxParamsCount": [7, "Максимум параметров", "Maximum parameters"]
+  },
+  "NumberOfValuesInStructureConstructor": {
+    "maxValuesCount": [3, "Максимум значений", "Maximum values"]
+  },
+  "PairingBrokenTransaction": {
+    "maxTransactionLevel": [32, "Максимальная вложенность транзакций", "Maximum transaction nesting", 1]
+  },
+  "PrivilegedModuleMethodCall": {
+    "validateNestedCalls": [true, "Проверять вложенные вызовы", "Check nested calls"]
+  },
+  "PublicMethodsDescription": {
+    "checkAllRegion": [false, "Проверять все области", "Check all regions"]
+  },
+  "QueryNestedFieldsByDot": {
+    "minPathDepth": [3, "Минимальная глубина пути", "Minimum path depth", 1]
+  },
+  "RedundantAccessToObject": {
+    "checkObjectModule": [true, "Проверять модуль объекта", "Check object module"],
+    "checkFormModule": [true, "Проверять модуль формы", "Check form module"],
+    "checkRecordSetModule": [true, "Проверять модуль набора записей", "Check record set module"]
+  },
+  "ReservedParameterNames": {
+    "reservedWords": [[], "Зарезервированные слова", "Reserved words"]
+  },
+  "SelectTopWithoutOrderBy": {
+    "skipSelectTopOne": [true, "Пропускать ПЕРВЫЕ 1", "Skip TOP 1"]
+  },
+  "SetPermissionsForNewObjects": {
+    "namesFullAccessRole": ["FullAccess,ПолныеПрава", "Роли с полными правами", "Full access roles"]
+  },
+  "TimeoutsInExternalResources": {
+    "analyzeInternetMailProfileZeroTimeout": [true, "Проверять нулевой таймаут почты", "Check zero mail timeout"]
+  },
+  "TooManyReturns": {
+    "maxReturnsCount": [3, "Максимум операторов возврата", "Maximum return statements"]
+  },
+  "Typo": {
+    "minWordLength": [3, "Минимальная длина слова", "Minimum word length", 1],
+    "userWordsToIgnore": ["", "Игнорируемые слова", "Ignored words"],
+    "caseInsensitive": [false, "Игнорировать регистр", "Ignore case"]
+  },
+  "UnusedLocalMethod": {
+    "attachableMethodPrefixes": ["подключаемый_,attachable_", "Префиксы подключаемых методов", "Attachable method prefixes"],
+    "checkObjectModule": [false, "Проверять модуль объекта", "Check object module"]
+  },
+  "UnusedLocalVariable": {
+    "analyzeForLoopVariables": [true, "Проверять переменные цикла", "Check loop variables"]
+  },
+  "UnusedParameters": {
+    "attachableMethodPrefixes": ["подключаемый_,attachable_", "Префиксы подключаемых методов", "Attachable method prefixes"]
+  },
+  "UsingHardcodeNetworkAddress": {
+    "searchWordsExclusion": ["Верси|Version|ЗапуститьПриложение|RunApp|Пространств|Namespace|Драйвер|Driver", "Шаблон слов-исключений", "Excluded words pattern"],
+    "searchPopularVersionExclusion": ["^(1|2|3|8\\.3|11)\\.", "Шаблон исключённых версий", "Excluded versions pattern"]
+  },
+  "UsingHardcodePath": {
+    "searchWordsStdPathsUnix": ["bin|boot|dev|etc|home|lib|lost\\+found|misc|mnt|media|opt|proc|root|run|sbin|tmp|usr|var", "Шаблон путей Unix", "Unix paths pattern"]
+  },
+  "UsingHardcodeSecretInformation": {
+    "searchWords": ["Пароль|Password", "Шаблон поиска", "Search pattern"]
+  },
+  "UsingServiceTag": {
+    "serviceTags": ["", "Служебные метки", "Service tags"]
+  }
+}

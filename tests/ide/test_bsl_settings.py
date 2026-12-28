@@ -106,6 +106,20 @@ class ModulePreferences(Browser):
         self.assertFalse(reply["main"]["restart"])
         self.assertIs(original, ws.language(dump))
         self.assertEqual(off.keys() & codes(), {"LineLength"})
+        local["validation"]["profiles"][0].update(
+            parameters={"LineLength": {"maxLineLength": 250, "excludeTrailingComments": True}})
+        bsl_settings.command(ws, dict(op="save", revision=ws.state["revision"], changes={"main": local}))
+        self.assertNotIn("LineLength", codes())
+        local["validation"]["profiles"][0]["parameters"]["LineLength"]["maxLineLength"] = 100
+        bsl_settings.command(ws, dict(op="save", revision=ws.state["revision"], changes={"main": local}))
+        self.assertIn("LineLength", codes())
+        original = ws.language(dump)
+        local["validation"]["profiles"][0]["severity"] = {"LineLength": 4}
+        result = bsl_settings.command(ws, dict(op="save", revision=ws.state["revision"], changes={"main": local}))
+        self.assertFalse(result["main"]["restart"])
+        self.assertIs(original, ws.language(dump))
+        items = original.assist(dict(action="diagnostic", path=COMMON, text=text))["items"]
+        self.assertEqual({item["severity"] for item in items if item["code"] == "LineLength"}, {4})
         for rules in (off, {}):
             data = dict(bsl_settings.HEADER, validation=dict(selected=0, profiles=[dict(name="Check", rules=rules)]))
             result = bsl_settings.command(ws, dict(op="save", revision=ws.state["revision"], changes={"main": data}))
@@ -144,6 +158,82 @@ class ModulePreferences(Browser):
             source = "Procedure Test(AAA, BBB, CCC, DDD)\nEndProcedure"
             self.assertEqual(formatted(source, lineLength=20, parameters="none"), source)
             self.assertIn("\n  BBB", formatted(source, lineLength=20))
+
+    def test_parameters_and_preview(self):
+        with self.session() as page:
+            page.evaluate("ideSettings.open('modules')")
+            page.select_option("#bslScope", "main")
+            box = page.locator("#wsDialog").bounding_box()
+            page.click('[data-section="keys"]')
+            self.assertEqual(page.locator("#wsDialog").bounding_box(), box)
+            page.click('[data-section="modules"]')
+            page.uncheck("#bslInherited")
+            page.select_option("#bslMode", "custom")
+            page.wait_for_function("""new Set([...document.querySelectorAll('#bslPreview span')]
+                .map(el => getComputedStyle(el).color)).size >= 3""")
+            page.click("#bslValidation")
+            self.assertEqual(page.locator("#wsDialog").bounding_box(), box)
+            page.fill("#bslSearch", "LineLength")
+            field = page.locator('[data-param="maxLineLength"]')
+            expect(field).to_be_disabled()
+            page.uncheck("#bslInherited")
+            expect(field).to_have_value("120")
+            field.fill("175")
+            page.check('[data-param="excludeTrailingComments"]')
+            page.select_option("#bslSeverity", "1")
+            page.click("#bslCopy")
+            field.fill("225")
+            page.select_option("#bslProfile", "0")
+            expect(field).to_have_value("175")
+            page.uncheck('[data-rule="LineLength"]')
+            page.check('[data-rule="LineLength"]')
+            expect(field).to_have_value("175")
+            page.click("#wsApply")
+            expect(page.locator("#wsDialog")).not_to_be_visible()
+            data = json.loads((self.root / ".BetterTools/bsl-settings.json").read_text("utf8"))
+            profile = data["validation"]["profiles"][0]
+            self.assertEqual(profile["parameters"]["LineLength"], dict(maxLineLength=175, excludeTrailingComments=True))
+            self.assertEqual(profile["severity"], {"LineLength": 1})
+            import bsl_settings
+            self.assertTrue(bsl_settings.valid(data))
+            for invalid in (False, 0, -5, "42", [], {}):
+                profile["parameters"]["LineLength"]["maxLineLength"] = invalid
+                self.assertFalse(bsl_settings.valid(data))
+
+    def test_catalog_parameters_round_trip(self):
+        import bsl_settings
+        with self.session() as page:
+            page.evaluate("ideSettings.open('modules')")
+            page.select_option("#bslScope", "")
+            page.click("#bslValidation")
+            # Every catalog entry, including local rules, has a level. Enumerate the
+            # actual controls so a new rule can never silently miss its settings.
+            actual = page.evaluate("""() => Object.fromEntries([...document.querySelectorAll('[data-code]')]
+                .filter(button => button.closest('#bslRuleList')).map(button => {
+                    button.click();
+                    if (!$('bslSeverity')) throw Error(button.dataset.code);
+                    return [button.dataset.code, [...document.querySelectorAll('[data-param]')].map(i=>i.dataset.param)];
+                }))""")
+            self.assertEqual(actual, {code: list(bsl_settings.PARAMETERS.get(code, {})) for code in bsl_settings.RULES})
+            page.fill("#bslSearch", "excludedMethods")
+            page.fill('[data-param="excludedMethods"]', 'Метод\nДругой')
+            page.fill("#bslSearch", "MagicNumber")
+            page.fill('[data-param="authorizedNumbers"]', "1,2,3")
+            page.evaluate("window.oneCSaveSettings = async (_, text) => { window.exportedBsl = text; return {}; }")
+            page.click("#bslExport")
+            data = page.wait_for_function("window.exportedBsl").json_value()
+            page.select_option("#bslScope", "main")
+            page.set_input_files("#bslSettingsFile", dict(name="rules.json", mimeType="application/json", buffer=data.encode()))
+            expect(page.locator("#bslInherited")).not_to_be_checked()
+            expect(page.locator('[data-param="authorizedNumbers"]')).to_have_value("1,2,3")
+            page.click("#bslClearParams")
+            page.fill("#bslSearch", "DuplicateStringLiteral")
+            expect(page.locator('[data-param="excludedMethods"]')).to_have_value("Метод\nДругой")
+            page.click("#wsApply")
+            expect(page.locator("#wsDialog")).not_to_be_visible()
+            config = json.loads((self.root / ".BetterTools/bsl-settings.json").read_text("utf8"))
+            self.assertEqual(bsl_settings.profile(config)["parameters"],
+                             {"DuplicateStringLiteral": {"excludedMethods": ["Метод", "Другой"]}})
 
     def test_profiles_and_invalid_import(self):
         with self.session() as page:
@@ -198,6 +288,41 @@ class ModulePreferences(Browser):
         self.assertEqual(config.read_bytes(), original.encode())
         self.assertFalse((self.root / ".metadata").exists())
         self.assertFalse((self.root / ".build").exists())
+
+    def test_all_native_parameters(self):
+        import app
+        import bsl_settings
+        import tomllib
+        from storage import workspace_scope
+        self.enterContext(patch.dict(os.environ, ZCODE_DATA_BASE_DIR=str(self.folder / "profile")))
+        area = self.folder / "Workspace"
+        area.mkdir()
+        ws = app.Workspace(app.Dump(area))
+        self.addCleanup(ws.close)
+        self.enterContext(workspace_scope(ws))
+        ws.change(dict(op="project", revision=ws.state["revision"], kind="configuration", path=str(self.root)))
+        project = ws.state["projects"][0]
+        parameters = {code: {key: spec[0] for key, spec in fields.items()}
+                      for code, fields in bsl_settings.PARAMETERS.items()}
+        self.assertLessEqual(parameters.keys(), bsl_settings.ANALYZER_CODES)
+        parameters["BadWords"]["badWords"] = r'новый|слово\\"'
+        prefs = dict(bsl_settings.HEADER, validation=dict(
+            selected=0, profiles=[dict(name="All", rules={}, parameters=parameters)]))
+        bsl_settings.command(ws, dict(op="save", revision=ws.state["revision"], changes={project["id"]: prefs}))
+        dump = ws.resolve(COMMON)[0]
+        root = ws.language(dump)._analysis_root()
+        parsed = tomllib.loads((root / "bsl-analyzer.toml").read_text("utf8"))["diagnostics"]["parameters"]
+        for code, fields in parameters.items():
+            self.assertEqual(parsed[code], fields)
+        config = self.root / ".bsl-analyzer.json"
+        original = b'{"diagnostics":{"parameters":{"LineLength":{"maxLineLength":160,"checkMethodDescription":false}}}}'
+        config.write_bytes(original)
+        prefs["validation"]["profiles"][0]["parameters"] = {"LineLength": {"maxLineLength": 175}}
+        bsl_settings.command(ws, dict(op="save", revision=ws.state["revision"], changes={project["id"]: prefs}))
+        root = ws.language(dump)._analysis_root()
+        params = json.loads((root / config.name).read_text("utf8"))["diagnostics"]["parameters"]
+        self.assertEqual(params, {"LineLength": {"maxLineLength": 175, "checkMethodDescription": False}})
+        self.assertEqual(config.read_bytes(), original)
 
     def test_all_rules_off(self):
         requests = []

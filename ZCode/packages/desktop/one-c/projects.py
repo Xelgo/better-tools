@@ -596,9 +596,10 @@ class Workspace:
                         # An offline dependency must not prevent analysis of the remaining roots.
                         continue
                 owner = next((p for p in self.state["projects"] if p["id"] == project["owner"]), {})
+                prefs = bsl_settings.read(self) | bsl_settings.read(self, project)
                 self.languages[dump] = LanguageServer(dump, self.analyzer_host, tuple(dependencies),
-                                                       rules=bsl_settings.overrides(
-                                                           bsl_settings.read(self) | bsl_settings.read(self, project)),
+                                                       rules=bsl_settings.overrides(prefs),
+                                                       severity=bsl_settings.profile(prefs).get("severity"),
                                                        install=self.analyzer, events=self.events,
                                                        configuration=project["kind"] == "configuration",
                                                        platform_version=project.get("version") or owner.get("version", ""))
