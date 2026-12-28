@@ -2196,6 +2196,11 @@ Draft, undo and redo belong to one scoped Rights.xml tab. Loading and cancelling
 
 ### Designer form preview
 
+Selecting a field from the tree or clicking its caption, input or embedded action draws one continuous
+outline over the full field. Hover keeps that outline visible. The outline does not affect layout,
+intercept pointer events or include a neighbouring button. Verify all four edges on a synthetic form
+in Taxi and both 8.5 themes.
+
 Apply HorizontalSpacing and VerticalSpacing to the children of a form, page or ordinary group. Use the corresponding horizontal and vertical steps for None, Half, Single, OneAndHalf and Double. Preserve Auto defaults and keep the window header and navigation outside content spacing.
 
 Vertical groups with United=false share rows with their neighbours. A visible heading takes the first row. Preserve their XML identity, selection and drag target. Ignore the transparent wrapper's independent width. Synchronize matching rows across participating vertical columns of fields and checkboxes, including nested transparent groups. Keep ordinary united columns and explicit independent groups separate. Respect ThroughAlign and allow unequal row gaps without cumulative drift.
