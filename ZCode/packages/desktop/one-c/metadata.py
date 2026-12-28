@@ -5,6 +5,8 @@ import xml.etree.ElementTree as ET
 from xml.parsers import expat
 from collections import defaultdict
 from contextlib import nullcontext
+from copy import deepcopy
+from functools import lru_cache
 import re
 import csv
 import hashlib
@@ -383,6 +385,8 @@ class Dump:
         self._support_lock=threading.Lock()
         self._stamp=None
         self._preview_owners = None, None, ()
+        self._preview_lock = threading.Lock()
+        self._preview_xml = lru_cache(maxsize=32)(lambda path, stamp: xml(path))
         self._preview_commands = {}
         self._preview_picture_ids = {}
         self._preview_bases = {}
@@ -1032,14 +1036,23 @@ class Dump:
                 continue
         return None
 
+    def preview_xml(self, path, *, limited=False):
+        stat = path.stat()
+        if stat.st_size > 1024 * 1024:
+            return None if limited else xml(path)
+        stamp = (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+        with self._preview_lock:
+            root = self._preview_xml(path, stamp)
+        # При объединении расширения с основной конфигурацией дерево дополняется на месте.
+        return deepcopy(root)
+
     def preview_object(self, ref, kind):
         if self.external or not re.fullmatch(r'\w+', ref) or not re.fullmatch(r'\w+', kind):
             return None
         try:
             path = self.path(object_path(kind, ref))
-            if path.stat().st_size > 1024 * 1024:
-                return None
-            return xml(path).find(kind)
+            root = self.preview_xml(path, limited=True)
+            return root.find(kind) if root is not None else None
         except (OSError, ValueError, ET.ParseError, LookupError):
             return None
 

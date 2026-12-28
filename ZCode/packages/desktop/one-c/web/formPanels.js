@@ -384,10 +384,21 @@ function formDataRows(t, groups, focus) {
       }
     }
     const open = !!q || t.openFields.has(path);
+    if (n.lazy && t.openFields.has(path)) {
+      const doc = t.doc;
+      formList.expand(t, path).then(fields => {
+        if (fields && t.openFields.has(path)) paintOutline(t);
+      }).catch(error => {
+        if (active !== t || t.doc !== doc) return;
+        t.openFields.delete(path);
+        status(error.message, true);
+        paintOutline(t);
+      });
+    }
     const inner = open || t.changedFormOnly ? subs.map(c=>row(c,depth+1,path,root)).join("") : "";
     if (t.changedFormOnly && !inner && !changedFormNode(t,n)) return "";
     if (!inner && q && !normalized([name,type,title].join(" ")).includes(q)) return "";
-    const arrow = (t.changedFormOnly ? inner : subs.length) ? '<button class="twist" data-expand="'+esc(path)+'" aria-expanded="'+open+'" title="'+(open?tr("Свернуть"):tr("Развернуть"))+'">'+icon(open?"chevron-down":"chevron-right")+'</button>' : '<i></i>';
+    const arrow = (t.changedFormOnly ? inner : subs.length || n.lazy) ? '<button class="twist" data-expand="'+esc(path)+'" aria-expanded="'+open+'" title="'+(open?tr("Свернуть"):tr("Развернуть"))+'">'+icon(open?"chevron-down":"chevron-right")+'</button>' : '<i></i>';
     const used = get("UseAlways")==="true" || t.doc.layout.always?.includes(path);
     const canToggle = n.listField && t.support && root.support && root.extensionOrigin !== "source" &&
       Array.isArray(t.doc.layout.listSources?.[root.name]?.sections?.always);

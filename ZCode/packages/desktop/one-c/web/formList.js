@@ -6,6 +6,23 @@ window.formList = (() => {
     const [kind, ...path] = value.split(".");
     return [queryModel.types[kind] || kind, ...path].join(".");
   };
+  const pending = new WeakMap();
+  function expand(t, path) {
+    const doc = t.doc, paths = doc.formPaths, field = paths[path];
+    if (pending.has(field)) return pending.get(field);
+    const ownerDraft = formElementsDraft.ownerDraft(t);
+    const request = metadataTools.post("preview", {
+      path: t.path, revision: t.revision, structure: t.structure, ownerDraft, listReference: path,
+    }).then(({ fields }) => {
+      if (active !== t || t.doc !== doc || doc.formPaths !== paths || ownerDraft !== formElementsDraft.ownerDraft(t)) return;
+      Object.assign(paths, fields);
+      field.loaded = true;
+      return fields;
+    }).finally(() => pending.delete(field));
+    pending.set(field, request);
+    return request;
+  }
+
   function fields(t, node) {
     const rows = [], byPath = new Map();
     for (const [path, f] of Object.entries(t.doc.formPaths || {})) {
@@ -23,7 +40,7 @@ window.formList = (() => {
         byPath.set(node.name + ".DataParameters", folder);
       }
       const row = { kind: "Column", label: f.listField, dataName: path.split(".").at(-1),
-        owner: t.path, listField: !f.listParameter, standard: f.standard, synonym: f.title, dataType: f.dataType || "Произвольный" };
+        owner: t.path, listField: !f.listParameter, lazy: f.reference && !f.loaded, standard: f.standard, synonym: f.title, dataType: f.dataType || "Произвольный" };
       byPath.set(path, row);
       const parent = f.nested && byPath.get(path.slice(0, path.lastIndexOf(".")));
       if (parent) {
@@ -56,7 +73,7 @@ window.formList = (() => {
       };
       host.append(button);
     }
-    for (const [path, info] of options) {
+    function add(parent, path, info) {
       const input = document.createElement("input");
       input.type = "checkbox";
       input.checked = !info.nested && !info.standard;
@@ -64,10 +81,34 @@ window.formList = (() => {
       input.onchange = count;
       const label = document.createElement("label");
       label.className = "wsCheck";
-      label.append(input, info.alias.slice(name.length + 1));
+      label.append(input, (info.alias || path).slice(name.length + 1));
       label.title = path;
-      host.append(label);
+      parent.append(label);
       boxes.push(input);
+    }
+    for (const [path, info] of options) {
+      if (info.nested && !info.listParameter) continue;
+      add(host, path, info);
+      if (!info.reference) continue;
+      const group = document.createElement("details");
+      group.dataset.listReference = path;
+      const header = document.createElement("summary");
+      header.textContent = (info.alias || path).slice(name.length + 1) + "…";
+      group.append(header);
+      host.append(group);
+      group.ontoggle = async () => {
+        if (!group.open || group.childElementCount > 1) return;
+        try {
+          const children = info.loaded ? Object.fromEntries(options.filter(([key]) => key.startsWith(path + ".")))
+            : await expand(t, path);
+          if (!children || !group.isConnected || group.childElementCount > 1) return;
+          for (const [child, entry] of Object.entries(children)) add(group, child, entry);
+          count();
+        } catch (error) {
+          group.open = false;
+          $("wsError").textContent = error.message;
+        }
+      };
     }
     count();
   }
@@ -156,7 +197,7 @@ window.formList = (() => {
     for (const [path, info] of paths) {
       const option = document.createElement("option");
       option.value = path.slice(node.name.length + 1);
-      option.label = info.alias.slice(node.name.length + 1);
+      option.label = (info.alias || path).slice(node.name.length + 1);
       choices.append(option);
     }
     let tab = "source";
@@ -396,5 +437,5 @@ window.formList = (() => {
     const control = { ManualQuery: manual, DynamicDataRead: $("listRead"), KeyField: keys, QueryText: query };
     (control[focus] || table).focus();
   }
-  return { settings, fields, properties, open, warning, columnPicker, chosenColumns };
+  return { settings, fields, expand, properties, open, warning, columnPicker, chosenColumns };
 })();

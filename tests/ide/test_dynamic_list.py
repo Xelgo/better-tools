@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ZCode/packages/des
 from app import revision, save
 from check_forms import descriptor, expect, project, reader, sync_playwright, write
 from dynamic_list import settings
-from form_elements import data_paths, project as project_form
+from form_elements import data_paths, list_reference, project as project_form
 from incremental import VersionIndex
 from managed_forms import list_settings
 from metadata import Dump, Support, xml
@@ -89,7 +89,9 @@ class DynamicList(unittest.TestCase):
             self.assertEqual(box.findtext("QueryText"), QUERY)
             self.assertEqual({k for k, v in paths.items() if not v.get("nested") and not v.get("standard")}, {"Список", "Список.Заказ", "Список.Товар", "Список.Код"})
             self.assertEqual(paths["Список.Товар"]["dataType"], "Строка")
-            self.assertEqual(paths["Список.Заказ.Number"]["alias"], "Список.Заказ.Номер")
+            self.assertNotIn("Список.Заказ.Number", paths)
+            nested = list_reference(self.dump, self.path, result, None, "Список.Заказ")
+            self.assertEqual(nested["Список.Заказ.Number"]["alias"], "Список.Заказ.Номер")
             self.assertEqual(xml(result).findtext(".//LabelField/DataPath"), "Список.Date")
             keyed, _, _ = self.edit(result, table="", keyType="RowKey", keys=["Заказ", "Код"])
             box = xml(keyed).find("Attributes/Attribute/Settings")
@@ -197,7 +199,8 @@ class DynamicList(unittest.TestCase):
         self.assertIsNone(xml(fixed).find(".//RowPictureDataPath"))
         result, _, paths = self.edit(fixed, query="ВЫБРАТЬ Д.Ссылка КАК Ссылка ИЗ Документ.Заказы КАК Д")
         self.assertEqual({k for k, v in paths.items() if not v.get("nested") and not v.get("standard")}, {"Список", "Список.Ссылка"})
-        self.assertTrue(paths["Список.Ссылка.Date"]["nested"])
+        nested = list_reference(self.dump, self.path, result, None, "Список.Ссылка")
+        self.assertTrue(nested["Список.Ссылка.Date"]["nested"])
         result, _, _ = self.remove_always(result, ["Список.Ref"])
         self.assertIsNone(xml(result).find(".//UseAlways"))
 

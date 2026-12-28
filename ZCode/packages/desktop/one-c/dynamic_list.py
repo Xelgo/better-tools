@@ -418,39 +418,64 @@ def add_settings_paths(result, prefix, attr):
             dataType=tr(datatype), alias=prefix + "." + label, controlName=(prefix + label)[:80]))
 
 
-def add_paths(result, prefix, fields, obj, dump):
-    """Expand a single reference level. Keep reference cycles out of the default column set."""
-    targets = {}
-    if obj is not None:
-        targets[(obj.tag, obj.findtext("Properties/Name"))] = obj
-
-    def add(key, info, parent="", alias=""):
-        label, title, datatype = info
-        result[prefix + "." + parent + key] = dict(
-            kind="CheckBoxField" if datatype == "Булево" else "LabelField",
-            table=prefix, member=False, enum=False, title=title, dataType=datatype,
-            listField=label, alias=prefix + "." + alias + label, nested=bool(parent),
-            controlName=(prefix + (alias + label).replace(".", "").replace("-", ""))[:80])
-
-    expanded = {}
-    for key, info in fields.items():
-        add(key, info)
-        label, _, datatype = info
-        ref, _, name = datatype.partition(".")
-        if not ref.endswith("Ссылка") or not NAME.fullmatch(name):
-            continue
+def reference_table(datatype):
+    ref, _, name = datatype.partition(".")
+    if ref.endswith("Ссылка") and NAME.fullmatch(name):
         kind = TABLES.get(ref.removesuffix("Ссылка").replace("ё", "е").casefold())
-        if not kind:
-            continue
-        pair = kind, name
-        if pair not in expanded:
-            target = targets[pair] if pair in targets else source(dump, kind + "." + name)
-            expanded[pair] = table_fields(target)
-            if target is not None and kind in ("Catalog", "Document"):
-                expanded[pair]["DataVersion"] = ("ВерсияДанных", tr("Версия данных"), "Строка")
-        for child, data in expanded[pair].items():
-            if child != "Ref":
-                add(child, data, key + ".", label + ".")
+        if kind:
+            return kind + "." + name
+    return ""
+
+
+def column(prefix, key, info, parent=""):
+    label, title, datatype = info
+    alias = parent + label
+    field = dict(kind="CheckBoxField" if datatype == "Булево" else "LabelField",
+                 table=prefix, title=title, dataType=datatype, listField=label,
+                 controlName=(prefix + alias.replace(".", "").replace("-", ""))[:80])
+    if parent or label != key:
+        field["alias"] = prefix + "." + alias
+    if parent:
+        field["nested"] = True
+    elif reference_table(datatype):
+        field["reference"] = True
+    return field
+
+
+def add_paths(result, prefix, fields):
+    for key, info in fields.items():
+        result[prefix + "." + key] = column(prefix, key, info)
     if result[prefix].get("mainTable") and prefix + ".DefaultPicture" not in result:
-        add("DefaultPicture", ("СтандартнаяКартинка", tr("Стандартная картинка"), "Картинка"))
-        result[prefix + ".DefaultPicture"].update(standard=True, kind="PictureField", types=["v8ui:Picture"])
+        picture = column(prefix, "DefaultPicture", ("СтандартнаяКартинка", tr("Стандартная картинка"), "Картинка"))
+        result[prefix + ".DefaultPicture"] = dict(picture, standard=True, kind="PictureField", types=["v8ui:Picture"])
+
+
+def reference_paths(dump, available, path, owner=None):
+    """Expand only a declared reference. A child cannot start another expansion."""
+    field = available.get(path) if isinstance(path, str) else None
+    if not field or not field.get("reference"):
+        raise ValueError(tr("Колонка не принадлежит этой таблице"))
+    table = reference_table(field["dataType"])
+    if owner is not None and table == owner.tag + "." + owner.findtext("Properties/Name", ""):
+        target = owner
+    else:
+        target = source(dump, table)
+    fields = table_fields(target)
+    if target is not None and target.tag in ("Catalog", "Document"):
+        fields["DataVersion"] = ("ВерсияДанных", tr("Версия данных"), "Строка")
+    return {path + "." + key: column(field["table"], key, data, field["listField"] + ".")
+            for key, data in fields.items() if key != "Ref"}
+
+
+def with_references(dump, available, paths, owner=None):
+    """Resolve paths used by one operation without adding them to the next snapshot."""
+    parents = {path.strip().rsplit(".", 1)[0] for path in paths if isinstance(path, str) and path.count(".") == 2}
+    if not parents:
+        return available
+    result = available.copy()
+    for parent in parents:
+        if parent not in available:
+            parent = next((key for key, info in available.items() if info.get("alias") == parent), parent)
+        if available.get(parent, {}).get("reference"):
+            result.update(reference_paths(dump, available, parent, owner))
+    return result

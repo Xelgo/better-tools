@@ -450,11 +450,15 @@ export function registerFormTools(register, { fqn, properties, fieldNames, resol
   );
   tool(
     "get_form_layout_snapshot",
-    "Дерево управляемой формы, пути данных с типами и видами (dataPaths), команды и версии файлов. Для listSources используйте form_dynamic_list. Для свойств передайте ref и revision в form_element_properties. Для внешнего отчёта или обработки передайте FQN формы и имя объекта или общей папки в projectName. В расширении extensionForm.outdated показывает, изменилась ли основная форма. В старых формах с extensionForm.minimal элементы с origin=source доступны только для чтения. Чтобы добавить разметку, вызовите refresh_form или повторите borrow_metadata.",
-    { formPath: fqn },
-    async ({ formPath }, project) => {
+    "Дерево управляемой формы, пути данных с типами и видами (dataPaths), команды и версии файлов. Для полей по одной ссылке списка передайте listReference, например Список.Ref. Для listSources используйте form_dynamic_list. Для свойств передайте ref и revision в form_element_properties. Для внешнего отчёта или обработки передайте FQN формы и имя объекта или общей папки в projectName. В расширении extensionForm.outdated показывает, изменилась ли основная форма. В старых формах с extensionForm.minimal элементы с origin=source доступны только для чтения. Чтобы добавить разметку, вызовите refresh_form или повторите borrow_metadata.",
+    { formPath: fqn, listReference: z.string().min(1).optional().describe("Прямой путь с reference=true из dataPaths") },
+    async ({ formPath, listReference }, project) => {
       const file = await formFile(project, formPath.replace(".Forms.", ".Form."));
       const doc = await project.api("document", file);
+      if (listReference) {
+        const { fields } = await project.api("preview", file, { revision: doc.revision, listReference });
+        Object.assign(doc.formPaths, fields);
+      }
       const hint = project.external ? {
         hint: 'Условное оформление формы через MCP недоступно. Откройте "Условное оформление" в свойствах формы в IDE.',
       } : doc.extensionForm?.minimal && {

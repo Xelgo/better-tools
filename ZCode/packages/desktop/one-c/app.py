@@ -652,13 +652,17 @@ def save(dump, body, preview=False):
     mode,_=dump.permission(rel,raw,data)
     if body.get('revision') != revision(raw):
         raise Conflict(conflict)
-    if preview and ("copyItems" in body or body.get("appearanceDraft") or body.get("renderDraft")):
+    if preview and ("copyItems" in body or "listReference" in body or body.get("appearanceDraft") or body.get("renderDraft")):
         if not rel.endswith("/Ext/Form.xml"):
             raise Conflict(conflict)
         renames, copied = [], {}
+        available = None
         if body.get("structure"):
-            raw, _, _ = form_elements.project(dump, rel, raw, body["structure"], body.get("ownerDraft"),
+            raw, _, available = form_elements.project(dump, rel, raw, body["structure"], body.get("ownerDraft"),
                                               data, mode, renames, copied)
+        if "listReference" in body:
+            fields = form_elements.list_reference(dump, rel, raw, body.get("ownerDraft"), body["listReference"], available)
+            return {"fields": fields}
         removed = body.get("removed", [])
         extension_forms.check_items(raw, removed, None)
         raw = attribute_removal.checked_patch(raw, body.get("changes", {}), body.get("orders", {}), data, mode,
