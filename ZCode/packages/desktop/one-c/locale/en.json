@@ -2060,6 +2060,7 @@
   "Перед текущей строкой": "Before current row",
   "Переименование запрещено правилами поддержки": "Support rules prevent renaming",
   "Переименование запрещено правилами поддержки. Выберите реквизит, который можно изменять.": "Support rules prevent renaming. Select an editable attribute.",
+  "Переименование объекта {fqn}": "Rename object {fqn}",
   "Переименование реквизита {fqn}": "Rename attribute {fqn}",
   "Перейти": "Go to",
   "Переключаемый": "Switchable",

@@ -528,16 +528,17 @@ function propertyRow(t, node, p, central, lists) {
   } else if (p.criterionRefs && t.mode === "object" && node.support && t.support) {
     row.append(criterionEditor.field(t, p));
     row.onfocusin = row.onpointerenter = () => help.textContent = tr("Состав · Выбрать реквизиты объектов и табличных частей");
-  } else if (t.mode === "object" && p.key === "Name" && node.kind === "Attribute" &&
-      node.support && t.support && projects.isConfiguration(t.n) &&
-      (node.parent === t.doc.nodes[0].id || t.byId.get(node.parent)?.kind === "TabularSection")) {
+  } else if (t.mode === "object" && p.key === "Name" && node.support && t.support && projects.isConfiguration(t.n) &&
+      ((t.n.top && node === t.doc.nodes[0] && node.kind !== "Configuration") ||
+       (node.kind === "Attribute" && (node.parent === t.doc.nodes[0].id ||
+         t.byId.get(node.parent)?.kind === "TabularSection")))) {
     const rename = document.createElement("button");
     rename.textContent = value;
     rename.title = tr("Переименовать");
     rename.insertAdjacentHTML("beforeend", icon("pencil"));
-    rename.onclick = () => window.renameObjectAttribute(t, node);
+    rename.onclick = () => window.renameMetadataItem(t, node);
     row.append(rename);
-    row.onfocusin = row.onpointerenter = () => help.textContent = tr("Переименование реквизита");
+    row.onfocusin = row.onpointerenter = () => help.textContent = node === t.doc.nodes[0] ? tr("Переименование объекта") : tr("Переименование реквизита");
   } else if (t.mode === "form" && p.key === "Name" && node.support && t.support && t.doc.formPaths &&
       (node.orderGroup || (node.kind === "Attribute" && node.parent === "0") ||
        (node.kind === "Column" && t.byId.get(node.parent)?.props.some(field => field.canAddColumn)))) {

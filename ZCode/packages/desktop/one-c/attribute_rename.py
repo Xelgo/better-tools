@@ -85,22 +85,8 @@ def location(rel, text, pos, before, **extra):
 class Plan:
     def __init__(self, workspace, dump, project, fqn, new, *, wizard=False):
         parts = address(fqn)
-        self.workspace, self.dump = workspace, dump
-        self.wizard = wizard
-        self.fqn = fqn
-        self.new = parts[-1] if wizard and new is None else new
-        self.new_fqn = ".".join((*parts[:-1], self.new))
-        if new is not None and fqn == self.new_fqn:
-            raise ValueError("Новое имя совпадает с текущим")
-        workspace.check_kind(project)
-        self.nested = workspace.nested(dump)
-        self.expected, self.pairs = {}, {}
-        self.changes, self.attention = [], []
-        self.watch(dump.root / writes.CONFIG)
-        self.watch(dump.root / writes.RULES)
-        self.watch(dump.root / INDEX)
-        self.support = dump.support
-
+        self.setup(workspace, dump, project, fqn, new, parts, wizard)
+        self.name = parts[-1]
         owner = usages.Object(dump, ".".join(parts[:2]), usages.registered(dump), [dump], set())
         self.rel = owner.rel
         file = self.local(self.rel)
@@ -148,6 +134,23 @@ class Plan:
         self.scanner = usages.Search(target, [(dump, "", True)], {}, [], workspace)
         self.collect(raw)
         self.verify()
+
+    def setup(self, workspace, dump, project, fqn, new, parts, wizard):
+        self.workspace, self.dump = workspace, dump
+        self.wizard = wizard
+        self.fqn = fqn
+        self.new = parts[-1] if wizard and new is None else new
+        self.new_fqn = ".".join((*parts[:-1], self.new))
+        if new is not None and fqn == self.new_fqn:
+            raise ValueError("Новое имя совпадает с текущим")
+        workspace.check_kind(project)
+        self.nested = workspace.nested(dump)
+        self.expected, self.pairs = {}, {}
+        self.changes, self.attention = [], []
+        self.watch(dump.root / writes.CONFIG)
+        self.watch(dump.root / writes.RULES)
+        self.watch(dump.root / INDEX)
+        self.support = dump.support
 
     def local(self, rel):
         file = self.dump.root / rel
@@ -258,7 +261,7 @@ class Plan:
         return covered
 
     def module_rows(self, rel, raw, text):
-        matches = list(usages.word_pattern([self.target.field.name]).finditer(text))
+        matches = list(usages.word_pattern([self.name]).finditer(text))
         if not matches:
             return []
         for owner in writes.dependencies([rel]):
@@ -270,7 +273,7 @@ class Plan:
             editable = bool(self.dump.permission(rel, raw, self.support)[0])
         except (OSError, ValueError):
             editable = False
-        code = usages.Code(text)
+        code = usages.Code(text, lambda: self.scanner.members(rel))
         rows = []
         for match in matches:
             pos = match.start()
@@ -278,7 +281,10 @@ class Plan:
             row = location(rel, text, pos, match.group(), kind="BSL", editable=editable, offset=pos,
                            left=text[start:pos], right=text[match.end():usages.line_end(text, pos)][:100])
             token = code.token(pos)
-            if (editable and not self.target.field.table and token and token.span() == match.span()
+            if isinstance(self.target, usages.Object):
+                if editable and not code.deleted(pos) and self.target.place(code, rel, match) in ("код", "запрос", "тип в коде"):
+                    row["confirmed"] = True
+            elif (editable and not self.target.field.table and token and token.span() == match.span()
                     and not code.deleted(pos) and code.next(match.end()) != "("):
                 tokens = code.back(pos)
                 dot, receiver = next(tokens, None), next(tokens, None)
@@ -339,7 +345,7 @@ class Plan:
                                  "Проверьте тип получателя, запрос или динамический вызов" if bsl else
                                  "Ссылка не разрешена однозначно для автоматической записи"))
                     for match, kind, _, note in scan(rel, text, True)
-                    if match.group().casefold() == self.target.field.name.casefold()
+                    if match.group().casefold() == self.name.casefold()
                     and not form_declaration(rel, text, match.start())
                     and not any(start <= match.start() < end for start, end in covered)]
             self.attention.extend(rows)
@@ -349,7 +355,15 @@ class Plan:
                     raise writes.Changed(STALE)
         if self.local(self.rel) not in self.pairs:
             raise writes.Changed(STALE)
-        self.changes.sort(key=lambda row: (row["kind"] != "имя реквизита", row["path"], row["line"], row["column"]))
+        self.changes.sort(key=lambda row: (row["kind"] not in ("имя реквизита", "имя объекта"), row["path"], row["line"], row["column"]))
+
+    def publish(self):
+        writes.commit(self.pairs, uuid4().hex, source=self.dump.root, held=True,
+                      title=tr(writes.ATTRIBUTE_TITLE, {"fqn": self.fqn}), guard=(self.verify, self.updated))
+        return dict(previousFqn=self.fqn, fqn=self.new_fqn,
+                    revision=writes.digest(self.pairs[self.dump.root / self.rel][1]),
+                    files={file.relative_to(self.dump.root).as_posix(): writes.digest(after)
+                           for file, (_, after) in self.pairs.items()})
 
     def report(self):
         if self.wizard:
@@ -398,7 +412,7 @@ def suggestions(workspace, dump, report, expected, offset, limit):
 
 
 def run(workspace, body, *, apply=False):
-    dump, _, scope = workspace.resolve(body["path"])
+    dump, path, scope = workspace.resolve(body["path"])
     if dump.external:
         raise ValueError("Выберите конфигурацию или расширение")
     project = scope[1:-1] if scope else "main"
@@ -408,7 +422,14 @@ def run(workspace, body, *, apply=False):
     offset, limit = body.get("offset", 0), body.get("limit", 100)
     if type(offset) != int or offset < 0 or type(limit) != int or not 1 <= limit <= 1000:
         raise ValueError("Неверный диапазон обзора")
-    key = (workspace.runtime, project, dump.root, fqn, None if wizard else new)
+    plan_type = Plan
+    if wizard and body.get("objectRename") is True:
+        from object_rename import ObjectPlan
+        if (not isinstance(fqn, str) or fqn.count(".") != 1 or fqn.split(".")[0] not in usages.KINDS
+                or usages.object_path(*fqn.split(".")) != path):
+            raise ValueError(tr("Выберите редактируемый объект конфигурации"))
+        plan_type = ObjectPlan
+    key = (workspace.runtime, project, dump.root, fqn, None if wizard else new, plan_type)
     token = body.get("reviewToken")
     if token:
         with REPORT_LOCK:
@@ -428,12 +449,12 @@ def run(workspace, body, *, apply=False):
             if writes.digest(raw) != expected.get(file):
                 raise writes.Changed(STALE)
             return dict(text=raw.decode(module_encoding(raw)))
-        if wizard and not apply and body.get("analyze"):
+        if wizard and not apply and plan_type is Plan and body.get("analyze"):
             return suggestions(workspace, dump, report, expected, offset, limit)
     elif apply:
         raise ValueError("Сначала выполните обзор переименования")
     else:
-        plan = Plan(workspace, dump, project, fqn, new, wizard=wizard)
+        plan = plan_type(workspace, dump, project, fqn, new, wizard=wizard)
         report = plan.report()
         token = uuid4().hex
         with REPORT_LOCK:
@@ -452,17 +473,12 @@ def run(workspace, body, *, apply=False):
                 raise ValueError("Дождитесь завершения операции платформы 1С")
             if any(writes.fingerprint(file) != old for file, old in expected.items()):
                 raise writes.Changed(STALE)
-            plan = Plan(workspace, dump, project, fqn, new, wizard=wizard)
+            plan = plan_type(workspace, dump, project, fqn, new, wizard=wizard)
             if plan.expected != expected or plan.report() != report:
                 raise writes.Changed(STALE)
             if wizard:
                 plan.replace_modules(body.get("selected"))
-            writes.commit(plan.pairs, uuid4().hex, source=dump.root, held=True,
-                          title=tr(writes.ATTRIBUTE_TITLE, {"fqn": fqn}), guard=(plan.verify, plan.updated))
-            result.update(previousFqn=fqn, fqn=plan.new_fqn,
-                          revision=writes.digest(plan.pairs[dump.root / plan.rel][1]),
-                          files={file.relative_to(dump.root).as_posix(): writes.digest(after)
-                                 for file, (_, after) in plan.pairs.items()})
+            result.update(plan.publish())
 
     changes, attention = report["changes"], report["attention"]
     total = len(changes) + len(attention)

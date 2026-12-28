@@ -1,11 +1,16 @@
 // The review owns the file snapshot. Only the selection and the proposed name live in this dialog.
-window.renameObjectAttribute = async (tab, node) => {
+window.renameMetadataItem = async (tab, node) => {
   const dialog = $("renameAttribute"), project = projects.forPath(tab.path);
   if (dialog.open || !project) return;
   const owner = tab.doc.nodes[0], parent = tab.byId.get(node.parent);
-  const table = parent.kind === "TabularSection" ? parent.name : "";
-  const fqn = [owner.kind, owner.name, ...(table ? ["TabularSection", table] : []), "Attribute", node.name].join(".");
-  const body = { path: tab.path, fqn, wizard: true };
+  const objectRename = node === owner;
+  const table = parent?.kind === "TabularSection" ? parent.name : "";
+  const parts = [owner.kind, owner.name];
+  if (table) parts.push("TabularSection", table);
+  if (!objectRename) parts.push("Attribute", node.name);
+  const body = { path: tab.path, fqn: parts.join("."), wizard: true, objectRename };
+  $("renameHeading").textContent = objectRename ? tr("Переименование объекта") : tr("Переименование реквизита");
+  const owned = path => objectRename && (path === tab.path || path?.startsWith(tab.path.slice(0, -4) + "/"));
   const input = $("renameNew"), apply = $("renameApply"), list = $("renameList"), preview = $("renamePreview");
   const message = $("renameStatus"), error = $("renameError");
   const controller = new AbortController(), { signal } = controller;
@@ -101,6 +106,11 @@ window.renameObjectAttribute = async (tab, node) => {
 
   function update() {
     const name = input.value.trim();
+    if (objectRename) {
+      const path = tab.path.slice(project.project.prefix.length);
+      const dest = path.slice(0, path.lastIndexOf("/") + 1) + name + ".xml";
+      $("renameOwner").textContent = project.project.label + " · " + path + (name && path !== dest ? " → " + dest : "");
+    }
     all.disabled = none.disabled = saving || !moduleCount;
     apply.disabled = saving || !ready || !name || name === node.name;
     $("renameCount").textContent = tr("Замен в модулях — {count} из {total}", {
@@ -125,7 +135,7 @@ window.renameObjectAttribute = async (tab, node) => {
       box.checked = row.required || selected.has(index);
       const kind = row.required ? tr("Обновится вместе с именем") :
         !module ? tr("Проверьте вручную") : !row.editable ? tr("Только чтение") :
-        suggested.has(index) ? tr("Тип подтверждён") : tr("Совпадение по имени");
+        row.confirmed ? tr("Ссылка на объект") : suggested.has(index) ? tr("Тип подтверждён") : tr("Совпадение по имени");
       caption.textContent = [kind, row.path, row.line + ":" + row.column].join(" · ");
       box.setAttribute("aria-label", caption.textContent);
       if (module) {
@@ -134,6 +144,10 @@ window.renameObjectAttribute = async (tab, node) => {
         code.append(row.left, mark);
         if (showPreview) code.append(" → ", after);
         code.append(row.right);
+      } else if (objectRename && row.required) {
+        const mark = document.createElement("mark");
+        mark.textContent = row.before;
+        code.append(row.left, mark, " → ", document.createElement("ins"), row.right);
       } else if (row.required) {
         const parts = row.before.split(".");
         const prefix = row.part ? parts.slice(0, row.part) : [owner.name, table].filter(Boolean);
@@ -162,7 +176,7 @@ window.renameObjectAttribute = async (tab, node) => {
   function checkClean(paths) {
     if (!tabs.includes(tab) || projects.forPath(tab.path) !== project || body.revision && tab.revision !== body.revision)
       throw Error(tr("Исходники изменились. Откройте мастер заново."));
-    if (tabs.some(t => paths.has(t.path) && (t.dirty || t.saving || t.previewing)))
+    if (tabs.some(t => (owned(t.path) || paths.has(t.path)) && (t.dirty || t.saving || t.previewing)))
       throw Error(tr("Сохраните изменения в затронутых файлах и откройте мастер заново."));
   }
 
@@ -221,11 +235,19 @@ window.renameObjectAttribute = async (tab, node) => {
       close();
       const changed = Object.keys(result.files).map(path => project.project.prefix + path);
       try {
-        await window.refreshBorrowedMetadata(project, changed);
-        if (active === tab && tab.byId.get(node.id)?.name === newName) selectItem(tab, node.id);
-        bslContext.resetProject(tab.path, true);
+        const destination = result.destination && project.project.prefix + result.destination;
+        if (destination) {
+          const oldTabs = tabs.filter(t => owned(t.path) && !t.dirty && !t.saving).map(ownerTab);
+          closeOwners(oldTabs);
+        }
+        await window.refreshBorrowedMetadata(project, changed, destination);
+        if (destination) await showInTree(project.byPath.get(destination), true);
+        else if (active === tab && tab.byId.get(node.id)?.name === newName) selectItem(tab, node.id);
+        bslContext.resetProject(destination || tab.path, true);
         window.bslDiagnostics?.recheckProject(project.workspaceId);
-        status(tr("Реквизит переименован. Замен в модулях — {count}", { count: selected.size }));
+        const count = selected.size;
+        status(objectRename ? tr("Объект переименован. Замен в модулях — {count}", { count }) :
+          tr("Реквизит переименован. Замен в модулях — {count}", { count }));
       } catch (err) {
         status(tr("Имя сохранено. Обновите навигатор. {error}", { error: err.message }), true);
       }
@@ -251,7 +273,10 @@ window.renameObjectAttribute = async (tab, node) => {
       offset = result.nextOffset;
     } while (offset !== null);
     checkClean(new Set(changes.map(row => project.project.prefix + row.path)));
-    attention.forEach((row, index) => { row.index = index; });
+    attention.forEach((row, index) => {
+      row.index = index;
+      if (row.confirmed && row.editable) selected.add(index);
+    });
     const modules = attention.filter(r => r.kind === "BSL");
     moduleCount = modules.filter(row => row.editable).length;
     rows = [...modules, ...changes.map(r => ({ ...r, required: true })),
