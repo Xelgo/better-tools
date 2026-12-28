@@ -104,6 +104,34 @@ class FormPreview(unittest.TestCase):
         self.assertTrue(page.evaluate("!active.dirty && !active.saving"))
         self.assertEqual(xml(self.source).findtext("ChildItems/InputField/Title/item/content"), "Новый заголовок")
 
+    def test_return_to_explicit_defaults(self):
+        page = self.open_form('<InputField name="Поле" id="1"><DataPath>{main}.{attr}</DataPath>'
+                              '<Visible>true</Visible><MinWidth>0</MinWidth><!--keep--></InputField>')
+        before = self.source.read_bytes()
+        page.locator("#outline .part").get_by_text("Поле", exact=True).click()
+        if not page.locator("#palette").is_visible():
+            page.keyboard.press("F4")
+        visible = page.locator('#palette [data-key="Visible"] input')
+        visible.uncheck()
+        self.assertTrue(page.evaluate("active.dirty"))
+        visible.check()
+        self.assertFalse(page.evaluate("active.dirty"))
+        width = page.locator('#palette [data-key="MinWidth"] input')
+        width.fill("10")
+        width.press("Home")
+        width.press("Delete")
+        self.assertFalse(page.evaluate("active.dirty"))
+        page.evaluate("saveActive()")
+        self.assertEqual(self.source.read_bytes(), before)
+        reset = page.locator('#palette [data-key="Visible"] .resetProperty')
+        reset.click()
+        self.assertTrue(page.evaluate("active.dirty"))
+        page.evaluate("historyStep(false)")
+        self.assertFalse(page.evaluate("active.dirty"))
+        page.evaluate("historyStep(true)")
+        page.evaluate("saveActive()")
+        self.assertEqual(self.source.read_bytes(), before.replace(b"<Visible>true</Visible>", b""))
+
     def test_save_from_focused_property(self):
         page, panel, field = self.inspector()
         self.save_from_panel(page, field, "ControlOrMeta+s")

@@ -533,6 +533,28 @@ class ListEditor(McpArea):
         self.assertIn("error", invalid)
         self.assertEqual(self.file.read_bytes(), expected)
 
+    def test_switch_to_table_restores_auto_fill(self):
+        raw = self.source_fixture(self.manual_source(off=True) + f"<MainTable>{self.table}</MainTable>")
+        explicit = self.edit(raw, settings=dict(manual=False, autoFill=False))
+        self.assertEqual(xml(explicit).findtext(".//Settings/AutoFillAvailableFields"), "false")
+        page = self.dialog()
+        page.uncheck("#listManual")
+        page.click("#wsApply")
+        expect(page.locator("#wsDialog")).to_be_hidden()
+        page.evaluate("saveActive()")
+        page.wait_for_function("!active.dirty && !active.saving")
+        self.assertEqual(self.file.read_bytes(), explicit.replace(b"<AutoFillAvailableFields>false</AutoFillAvailableFields>", b""))
+        self.assertIsNone(xml(self.file).find(".//Settings/QueryText"))
+
+    def test_mcp_switch_to_table_restores_auto_fill(self):
+        self.source_fixture(self.manual_source(off=True))
+        self.attach("configuration", self.root)
+        state = self.request(TOOL, name=self.list_name)
+        self.assertFalse(state["settings"]["autoFill"])
+        self.request(TOOL, name=self.list_name, revision=state["revision"], settings=dict(manual=False, table=self.table))
+        self.assertTrue(self.request(TOOL, name=self.list_name)["settings"]["autoFill"])
+        self.assertIn(self.list_name + ".Date", self.request(SNAPSHOT)["dataPaths"])
+
     def test_apply_preserves_hidden_settings(self):
         original = self.source_fixture(f"<AutoFillAvailableFields>false</AutoFillAvailableFields><MainTable>{self.table}</MainTable>")
         page = self.dialog()
@@ -650,6 +672,59 @@ class ListEditor(McpArea):
         keys = [p["key"] for p in rows]
         self.assertEqual(len(keys), len(set(keys)))
         return set(keys), args
+
+    def test_nil_values_are_read_only(self):
+        from properties import inspect_xml, patch_xml
+        ns = 'xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"'
+        table = self.table_fixture(self.list_name,
+            f'<TopLevelParent {ns} xsi:nil="true"/><RowFilter {ns} xsi:nil="1"/>'
+            f'<Period {ns}><start>1</start><end xsi:nil="true"/></Period>')
+        raw = self.file.read_bytes()
+        node = next(n for n in inspect_xml(raw)["nodes"] if n["name"] == table)
+        props = {p["key"]: p for p in node["props"]}
+        _, args = self.table_palette(table)
+        rows = {p["key"]: p for p in self.request(PROPERTIES, **args)["properties"]}
+        for key in ("TopLevelParent", "RowFilter", "Period"):
+            with self.subTest(key=key):
+                self.assertEqual(props[key]["kind"], "readonly")
+                self.assertTrue(rows[key]["readOnly"])
+                for value in ("abc", ""):
+                    with self.assertRaises(ValueError):
+                        patch_xml(raw, {props[key]["id"]: value})
+                    result = self.ask(PROPERTIES, self.root.name, formPath=self.form, **args,
+                                      changes=[dict(name=key, value=value)])
+                    self.assertIn("error", result)
+                self.assertEqual(self.file.read_bytes(), raw)
+
+    def test_typed_values_checked_before_write(self):
+        import json
+        from properties import inspect_xml, patch_xml
+        ns = 'xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"'
+        table = self.table_fixture(self.list_name,
+            f'<TopLevelParent {ns} xsi:type="xs:decimal">1.25</TopLevelParent>'
+            f'<Period {ns}><start xsi:type="xs:dateTime">2024-02-29T00:00:00</start>'
+            '<enabled xsi:type="xs:boolean">true</enabled></Period>')
+        raw = self.file.read_bytes()
+        node = next(n for n in inspect_xml(raw)["nodes"] if n["name"] == table)
+        props = {p["key"]: p for p in node["props"]}
+        _, args = self.table_palette(table)
+        parts = json.loads(props["Period"]["value"])
+        for key, value in [("TopLevelParent", "abc"), ("TopLevelParent", "1e3"),
+                           ("Period", json.dumps(parts | {"0.start": "abc"})),
+                           ("Period", json.dumps(parts | {"0.start": "2025-02-29T00:00:00"})),
+                           ("Period", json.dumps(parts | {"1.enabled": "abc"}))]:
+            with self.subTest(key=key, value=value):
+                with self.assertRaises(ValueError):
+                    patch_xml(raw, {props[key]["id"]: value})
+                result = self.ask(PROPERTIES, self.root.name, formPath=self.form, **args,
+                                  changes=[dict(name=key, value=value)])
+                self.assertIn("error", result)
+                self.assertEqual(self.file.read_bytes(), raw)
+        parts.update({"0.start": "2028-02-29T12:30:00", "1.enabled": "false"})
+        self.request(PROPERTIES, **args, changes=[dict(name="Period", value=json.dumps(parts)),
+                                                  dict(name="TopLevelParent", value="-2.5")])
+        expected = raw.replace(b">1.25<", b">-2.5<").replace(b"2024-02-29T00:00:00", b"2028-02-29T12:30:00")
+        self.assertEqual(self.file.read_bytes(), expected.replace(b">true</enabled>", b">false</enabled>"))
 
     def test_dynamic_table_uses_kind_limits_and_keeps_xml(self):
         stored = "<SettingsNamedItemDetailedRepresentation>true</SettingsNamedItemDetailedRepresentation>"

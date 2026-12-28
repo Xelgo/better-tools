@@ -29,7 +29,7 @@ class CompactPreview(unittest.TestCase):
         page.wait_for_selector("#tree .row")
         return page
 
-    def borrowed(self):
+    def borrowed(self, own=""):
         source = fixture(self.root, 50)
         path = source[:-4] + "/Ext/Form.xml"
         folder = self.root.parent / "Дополнение"
@@ -41,7 +41,8 @@ class CompactPreview(unittest.TestCase):
         write(folder, source, descriptor("CommonForm", name, properties=
               f"<ObjectBelonging>Adopted</ObjectBelonging><ExtendedConfigurationObject>{link}</ExtendedConfigurationObject>"))
         (folder / path).parent.mkdir(parents=True)
-        (folder / path).write_bytes(borrowed_form_xml(self.root / path, form_attribute="Данные1"))
+        raw = borrowed_form_xml(self.root / path, form_attribute="Данные1")
+        (folder / path).write_bytes(raw.replace(b"<ChildItems>", b"<ChildItems>" + own.encode(), 1))
         return self.attach("extension", folder) + path
 
     def compare(self, page, path):
@@ -88,6 +89,34 @@ class CompactPreview(unittest.TestCase):
         }""", doc)
         self.assertEqual(result, [[f"{i}@Format", [list(item) for item in values.items()]]
                                   for i, values in enumerate(options)])
+
+    def test_saved_borrowed_form_keeps_name_during_refresh(self):
+        path = self.borrowed('<InputField name="СвоеПоле" id="100"><DataPath>Данные1</DataPath></InputField>')
+        page = self.editor()
+        page.evaluate("path => openReference(path)", path.removesuffix("/Ext/Form.xml") + ".xml")
+        page.wait_for_function("""active?.ready && active.doc?.extensionForm && !active.loading &&
+            !active.loadingAttributeSources && !active.pendingMetadata""")
+        page.locator("#outline .part").get_by_text("СвоеПоле", exact=True).click()
+        if not page.locator("#palette").is_visible():
+            page.keyboard.press("F4")
+        width = page.locator('#palette [data-key="Width"] input')
+        width.fill("25")
+        with page.expect_response("**/api/save") as saved:
+            width.press("ControlOrMeta+s")
+        self.assertTrue(saved.value.ok)
+        page.evaluate("active.saving")
+        self.assertFalse(page.evaluate("active.dirty"))
+        result = page.evaluate("""async () => {
+            const nodes = active.doc.nodes, read = active.formReadSequence || 0;
+            const field = document.querySelector('#palette input[id^="fieldName-"]');
+            field.focus();
+            field.value = "НовоеИмя";
+            field.setSelectionRange(2, 6);
+            await refreshBorrowedMetadata(projects.forPath(active.path), [active.path]);
+            return [active.formReadSequence > read, nodes === active.doc.nodes,
+                field === document.activeElement, field.value, field.selectionStart, field.selectionEnd];
+        }""")
+        self.assertEqual(result, [True, True, True, "НовоеИмя", 2, 6])
 
     def test_refresh_keeps_type_links_lazy(self):
         path = self.borrowed()

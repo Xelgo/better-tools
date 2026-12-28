@@ -478,6 +478,30 @@ class CopyItems(unittest.TestCase):
         self.assertCountEqual([file.read_bytes() for file in backups], [b"before", b"old"])
         self.assertFalse((self.root / ".metadata").exists())
 
+    def test_rename_pasted_picture_then_edit_attributes(self):
+        workspace = self.root.parent / "Область"
+        self.enterContext(workspace_scope(SimpleNamespace(runtime=runtime(workspace), state={"projects": []})))
+        self.file.write_bytes(f'<Form xmlns:xr="xr"><ChildItems>{PICTURE}</ChildItems></Form>'.encode())
+        picture = self.module.parent / "Items/Знак/Picture.png"
+        picture.parent.mkdir(parents=True)
+        picture.write_bytes(b"snapshot")
+        dump, path = self.target('<InputField name="Поле" id="1"/>')
+        request = paste(dump, path, self.copy("Знак"))
+        steps = request["structure"]["formSteps"]
+        rename = dict(name="Знак", newName="Логотип")
+        steps.append(dict(renameItem=rename))
+        rename.update(moduleRevision=save(dump, request, True)["renameReview"]["revision"], selected=[])
+        steps.extend([dict(attribute=dict(name="Флаг", type="boolean")),
+                      dict(attributeType=dict(name="Флаг", type="string")),
+                      dict(renameAttribute=dict(name="Флаг", newName="Подпись"))])
+        draft = save(dump, request, True)
+        self.assertIn("Items.Логотип", draft["layout"]["pictures"])
+        save(dump, request)
+        self.assertEqual(xml(dump.path(path)).findtext('.//Attribute[@name="Подпись"]/Type/Type'), "xs:string")
+        folder = dump.path(path).with_suffix("") / "Items"
+        self.assertEqual((folder / "Логотип/Picture.png").read_bytes(), picture.read_bytes())
+        self.assertFalse((folder / "Знак").exists())
+
     def test_pictures(self):
         self.file.write_bytes(f'<Form xmlns:xr="xr"><ChildItems>{PICTURE}</ChildItems></Form>'.encode())
         with self.assertRaisesRegex(ValueError, "Знак.*Код"):
