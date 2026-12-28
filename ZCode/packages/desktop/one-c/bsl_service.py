@@ -10,6 +10,7 @@ import re
 import shutil
 import stat
 import subprocess
+from bsl_dependencies import Dependencies, DESCRIPTOR
 from bsl_install import AnalyzerInstall, BslActivity, VERSION
 from storage import checked, runtime, in_workspace, temporary_directory, process_env, temp_parent, workspace_service_dirs
 from reader_core import core
@@ -242,7 +243,7 @@ class LanguageServer:
         return getattr(dump, "sheet_configuration" if getattr(dump, "external", None) else "base_dump", None)
 
     def __init__(self, dump, analyzer_host=None, dependencies=(), *, install=None, events=None,
-                 configuration=False, platform_version="", rules=None, severity=None):
+                 configuration=False, platform_version="", rules=None, severity=None, nested=()):
         from bsl_settings import ANALYZER_CODES
         self.rules = rules or {}
         self.severity = severity or {}
@@ -255,6 +256,7 @@ class LanguageServer:
         self.provider = ""
         self.activity = None
         self.dump = dump
+        self.callers = Dependencies(dump, lambda: project_files(dump, skip=nested))
         self.analyzer_host = analyzer_host
         self.dependencies = dependencies
         self.base_dump = self.configuration_dump(dump) or (dependencies[0].base_dump if dependencies else None)
@@ -559,6 +561,7 @@ class LanguageServer:
             if self.closed:
                 return
             self.closed = True
+            self.callers.stopped.set()
             self.state = 'failed'
             self.loaded.set()
             process = self.process
@@ -765,6 +768,8 @@ class LanguageServer:
             return dict(open=True)
         raw = path.read_bytes()
         text = lines(raw.decode('utf-8-sig'))
+        if not saved:
+            self.callers.remember(rel, text)
         if version and lines(draft) == text:
             text = draft
         # The last report may be older than changes in other modules.
@@ -792,10 +797,19 @@ class LanguageServer:
         if action == 'projectFiles':
             return dict(paths=[] if self.skip_checks else sorted(project_files(self.dump)))
         path = self.dump.path(body['path'])
+        if action == 'dependents' and (path.suffix.lower() == '.bsl' or DESCRIPTOR.fullmatch(body['path'])):
+            if self.skip_checks or not self.diagnostics:
+                return dict(paths=[])
+            if self.external_root:
+                self._refresh_external()
+            elif not self.skip_analyzer:
+                self._send(method='workspace/didChangeWatchedFiles', params=dict(
+                    changes=[dict(uri=path.as_uri(), type=2 if path.is_file() else 3)]))
+            return dict(paths=self.callers.dependents(body['path']))
         if (action not in ('completion','signatureHelp','hover','close','diagnostic','checkFile')
                 or path.suffix.lower() != '.bsl'):
             raise ValueError(tr('Неверный запрос редактора'))
-        if not path.is_file():
+        if action != 'close' and not path.is_file():
             from module_slots import missing
             missing(self.dump,body['path'])
         document = self.external_root / path.relative_to(self.dump.root) if self.external_root else path
@@ -814,6 +828,10 @@ class LanguageServer:
         with lock:
             if action == 'close':
                 self._close_document(uri)
+                if body.get('track'):
+                    text = path.read_text('utf-8-sig') if path.is_file() else ''
+                    return dict(paths=self.callers.close(body['path'], text))
+                self.callers.close(body['path'])
                 return {}
             if action == 'checkFile':
                 if not body.get('saved'):
@@ -829,8 +847,13 @@ class LanguageServer:
                 raise ValueError(tr('Неверный текст модуля'))
             if action == 'diagnostic':
                 if not self.skip_analyzer:
-                    self._sync(uri, text)
-                return self._diagnose(uri,body['path'],text)
+                    # In push mode an unchanged buffer otherwise reuses the previous report,
+                    # even when the called module has a different public interface.
+                    self._sync(uri, text, force=not self.pull and body.get('force') is True)
+                result = self._diagnose(uri, body['path'], text)
+                if body.get('track'):
+                    result['paths'] = self.callers.draft(body['path'], text, body.get('initial'))
+                return result
             line, char = body['line'], body['character']
             if not all(isinstance(n,int) and n>=0 for n in (line,char)):
                 raise ValueError(tr('Неверная позиция'))
