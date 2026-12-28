@@ -693,7 +693,7 @@ function propertyRow(t, node, p, central) {
     }
     if (p.ids) formSelection.initField(t,p,field,row);
     function refreshDependentProperties() {
-      if (!["RadioButtonType", "CheckBoxType", "AutoMaxWidth", "AutoMaxHeight", "AutoMaxRowsCount", "EnableDrag"].includes(p.key)) return;
+      if (!["RadioButtonType", "CheckBoxType", "AutoMaxWidth", "AutoMaxHeight", "AutoMaxRowsCount", "AutoMaxCardHeight", "EnableDrag", "Behavior", "Group"].includes(p.key)) return;
       paintPalette(t);
       $(field.id)?.focus({ preventScroll: true });
     }

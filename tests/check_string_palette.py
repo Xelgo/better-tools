@@ -32,8 +32,8 @@ def exercise(root):
         kind = row("ElementKind").locator("select")
         kinds = ["InputField", "LabelField", "RadioButtonField", "PictureField", "HTMLDocumentField", "TextDocumentField"]
         assert kind.locator("option").evaluate_all("items=>items.map(o=>o.value)") == kinds
-        counts = [[17, 35, 7, 13], [15, 6, 7, 11], [14, 7, 5, 6], [15, 11, 7, 9],
-                  [12, 7, 3, 9], [13, 7, 6, 9]]
+        counts = [[17, 37, 7, 14], [15, 6, 7, 12], [14, 7, 5, 6], [15, 11, 7, 10],
+                  [12, 7, 3, 10], [13, 7, 6, 10]]
         checks = [
             ("Mask", "InputHint", 16), ("Hiperlink", "Border", 3), ("RadioButtonType", "ChoiceList", 1),
             ("ValuesPicture", "Zoomable", 6), ("Output", "BorderColor", 6), ("Output", "TextColor", 4)]
