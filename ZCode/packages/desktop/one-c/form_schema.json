@@ -264,11 +264,11 @@
     "HeightInMonths": ["decimal","1"]
   }],
   "PeriodField": ["Field", {
-    "Width": ["decimal","16"],
+    "Width": ["decimal","0"],
     "AutoMaxWidth": ["boolean","true"],
     "MaxWidth": ["decimal","0"],
     "MinWidth": ["decimal","0"],
-    "Height": ["decimal","9"],
+    "Height": ["decimal","0"],
     "AutoMaxHeight": ["boolean","true"],
     "MaxHeight": ["decimal","0"],
     "HorizontalStretch": ["boolean","true"],

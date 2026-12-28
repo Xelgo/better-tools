@@ -36,6 +36,15 @@ def fields(raw):
 
 
 class StringFieldValues(unittest.TestCase):
+    def test_period_and_calendar_sizes(self):
+        for version in ("2.20", "2.21"):
+            raw = (f'<Form version="{version}"><ChildItems><PeriodField name="Period" id="1"/>'
+                   '<CalendarField name="Calendar" id="2"/></ChildItems></Form>').encode()
+            sizes = {n["kind"]: {p["key"]: (p["default"], p["value"]) for p in n["props"]
+                                 if p["key"] in ("Width", "Height")} for n in inspect_xml(raw)["nodes"]}
+            self.assertEqual(sizes["PeriodField"], {"Width": ("0", "0"), "Height": ("0", "0")})
+            self.assertEqual(sizes["CalendarField"], {"Width": ("16", "16"), "Height": ("9", "9")})
+
     def test_group_check_box_uses_inverted_xml_flag(self):
         def group_props(data):
             group = next(n for n in inspect_xml(data)["nodes"] if n["kind"] == "UsualGroup")
