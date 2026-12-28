@@ -13,7 +13,8 @@ PROVIDERS = """name => {
   monaco.languages.registerSignatureHelpProvider("bsl", {
     signatureHelpTriggerCharacters: ["("],
     provideSignatureHelp: () => ({dispose() {}, value: {activeSignature: 0, activeParameter: 0,
-      signatures: [{label, parameters: [{label: "Предмет"}]}]}}),
+      signatures: [{label, documentation: "Описание параметров. ".repeat(15),
+                    parameters: [{label: "Предмет", documentation: "Текст сообщения."}]}]}}),
   });
 }"""
 # Put the end of the code into the corner of the visible text, two lines above its bottom.
@@ -90,6 +91,63 @@ class EditorPopups(Browser):
         page.keyboard.press("Escape")
         expect(page.locator(".monaco-menu")).to_have_count(0)
 
+    def simultaneous(self, page, host, resize=False):
+        hint = page.locator(f"{host} .parameter-hints-widget.visible")
+        suggestions = page.locator(f"{host} .suggest-widget.visible")
+        page.keyboard.type("(")
+        expect(hint).to_be_visible()
+        page.keyboard.press("Control+Space")
+        expect(suggestions).to_be_visible()
+        page.wait_for_function("""host => {
+          const rect = selector => document.querySelector(host + " ." + selector + ".visible")?.getBoundingClientRect();
+          const h = rect("parameter-hints-widget"), s = rect("suggest-widget");
+          return h?.height > 40 && s?.height > 40 && h.left >= 0 && h.right <= innerWidth &&
+            h.top >= 0 && h.bottom <= innerHeight &&
+            (h.right < s.left || s.right < h.left || h.bottom < s.top || s.bottom < h.top);
+        }""", arg=host, timeout=3000)
+        self.whole(page, f"{host} .parameter-hints-widget.visible")
+        self.whole(page, f"{host} .suggest-widget.visible")
+        if resize:
+            page.set_viewport_size(dict(width=800, height=540))
+            page.wait_for_function("""() => {
+              const h = document.querySelector("#editor .parameter-hints-widget.visible");
+              return h.scrollHeight > h.clientHeight && h.getBoundingClientRect().bottom <
+                document.querySelector("#editor .suggest-widget.visible").getBoundingClientRect().top;
+            }""", timeout=3000)
+            hint.hover()
+            page.mouse.wheel(0, 200)
+            page.wait_for_function("() => document.querySelector('#editor .parameter-hints-widget').scrollTop > 0",
+                                   timeout=3000)
+            page.set_viewport_size(dict(width=1440, height=800))
+            page.wait_for_function("""() => {
+              const h = document.querySelector("#editor .parameter-hints-widget.visible");
+              return h.clientHeight > 200 && h.getBoundingClientRect().left >
+                document.querySelector("#editor .suggest-widget.visible").getBoundingClientRect().right;
+            }""", timeout=3000)
+        page.keyboard.press("Escape")
+        expect(suggestions).to_have_count(0)
+        expect(hint).to_be_visible()
+        expect(hint).to_have_css("translate", "none")
+        page.keyboard.press("Escape")
+
+    def test_signature_with_completion(self):
+        with self.session(1440) as page:
+            open_module(page, OBJECT_MODULE)
+            page.evaluate(PROVIDERS, LONG)
+            for width, height in ((1440, 800), (990, 720), (800, 540)):
+                page.set_viewport_size(dict(width=width, height=height))
+                page.wait_for_function(SETTLED, arg="#editor")
+                page.evaluate("""() => {
+                  window.corner = editor;
+                  editor.setValue("Сообщить");
+                  editor.setPosition({lineNumber: 1, column: 9});
+                  editor.focus();
+                }""")
+                self.simultaneous(page, "#editor", resize=width == 1440)
+            page.set_viewport_size(dict(width=1200, height=800))
+            self.corner(page, "#editor", "Сообщить")
+            self.simultaneous(page, "#editor")
+
     def test_main_editor(self):
         for dark in (False, True):
             with self.subTest(dark=dark), self.session(1200) as page:
@@ -121,6 +179,8 @@ class EditorPopups(Browser):
             page.evaluate("corner.trigger('test', 'editor.action.triggerSuggest', {})")
             self.whole(page, "#moduleResult .suggest-widget.visible", "right")
             self.popups(page, "#moduleResult")
+            self.corner(page, "#moduleResult", "Сообщить")
+            self.simultaneous(page, "#moduleResult")
 
 
 if __name__ == "__main__":
