@@ -1,0 +1,224 @@
+"""Portable module preferences. Only the reader resolves scopes to files."""
+import json
+import tomllib
+from pathlib import Path
+
+from git_connection import project_folder
+from language import tr
+from module_rules import CODES
+from storage import checked, local_dir, prepare_private_dir, write_json
+
+# Code, Russian and English titles and activation from 0.4.10 rules export --format json.
+RULES = json.loads(Path(__file__).with_name("bsl_rules.json").read_bytes())
+ANALYZER_CODES = frozenset(RULES)
+# Each field carries the analyzer default, RU/EN labels and optional integer minimum.
+PARAMETERS = json.loads(Path(__file__).with_name("bsl_parameters.json").read_bytes())
+
+RULES.update({
+    "AwaitOutsideAsync": ["Ждать вне асинхронного метода", "Await outside an async method", True],
+    "QueryParameterNotSet": ["Параметр запроса не установлен", "Unset query parameter", True],
+    "BuiltinMethodConflict": ["Конфликт с методом платформы", "Platform method conflict", True],
+})
+DEFAULTS = dict(
+    formatting=dict(mode="indent", lineLength=120, tabSize=4, minBlank=0, maxBlank=1,
+                    spaceAfterComma=True, spaceEmpty=True, indentMethod=True, spaces=False,
+                    binary="indent", calls="indent", parameters="indent", relaxed=True,
+                    keywords="mixed", parentheses="keep", semicolon=True, flatDirectives=True),
+    validation=dict(selected=0, profiles=[dict(name="Default", rules={})]),
+)
+WRAPPING = ("indent", "align", "none")
+OPTIONS = dict(mode=("indent", "custom", "off"), keywords=("lower", "upper", "mixed"),
+               parentheses=("keep", "always", "never"), binary=WRAPPING, calls=WRAPPING, parameters=WRAPPING)
+LIMITS = dict(lineLength=(20, 500), tabSize=(1, 16), minBlank=(0, 10), maxBlank=(0, 10))
+HEADER = dict(format="better-tools-bsl", version=1)
+FILENAME = "bsl-settings.json"
+MAX_SIZE = 65536
+
+
+def valid_parameter(code, key, value):
+    spec = PARAMETERS.get(code, {}).get(key)
+    if not spec or type(value) is not type(spec[0]):
+        return False
+    if type(value) is int:
+        return (spec[3] if len(spec) > 3 else 0) <= value <= 2147483647
+    if isinstance(value, list):
+        return all(isinstance(item, str) and item.strip() and item.isprintable() for item in value)
+    return type(value) is bool or (not value or value.isprintable())
+
+
+def valid_profile(row):
+    if not isinstance(row, dict) or row.keys() - {"name", "rules", "parameters", "severity"}:
+        return False
+    rules, params, levels = row.get("rules"), row.get("parameters", {}), row.get("severity", {})
+    return ("name" in row and isinstance(rules, dict)
+            and all(k in RULES and type(v) is bool for k, v in rules.items())
+            and isinstance(levels, dict)
+            and all(k in RULES and type(v) is int and 1 <= v <= 4 for k, v in levels.items())
+            and isinstance(params, dict)
+            and all(code in PARAMETERS and isinstance(values, dict)
+                    and all(valid_parameter(code, k, v) for k, v in values.items())
+                    for code, values in params.items()))
+
+
+def valid(data):
+    if (not isinstance(data, dict) or data.keys() - (HEADER.keys() | DEFAULTS.keys())
+            or type(data.get("version")) is not int or any(data.get(k) != v for k, v in HEADER.items())):
+        return False
+    if "formatting" in data:
+        fmt = data["formatting"]
+        if not isinstance(fmt, dict) or fmt.keys() != DEFAULTS["formatting"].keys():
+            return False
+        for key, value in fmt.items():
+            if key in OPTIONS:
+                if value not in OPTIONS[key]:
+                    return False
+            elif key in LIMITS:
+                lo, hi = LIMITS[key]
+                if type(value) is not int or not lo <= value <= hi:
+                    return False
+            elif type(value) is not bool:
+                return False
+        if fmt["minBlank"] > fmt["maxBlank"]:
+            return False
+    if "validation" in data:
+        value = data["validation"]
+        if not isinstance(value, dict) or value.keys() != {"selected", "profiles"}:
+            return False
+        profiles, index = value["profiles"], value["selected"]
+        if not isinstance(profiles, list) or type(index) is not int or not 0 <= index < len(profiles) <= 32:
+            return False
+        names = set()
+        for row in profiles:
+            if not valid_profile(row):
+                return False
+            name = row["name"]
+            if (not isinstance(name, str) or not name.strip() or len(name) > 64
+                    or name.strip().casefold() in names or not name.isprintable()):
+                return False
+            names.add(name.strip().casefold())
+    return len(json.dumps(data, ensure_ascii=False, indent=2).encode()) <= MAX_SIZE
+
+
+def location(workspace, project=None):
+    if project is None:
+        return checked(workspace.home / FILENAME)
+    folder = project_folder(project)
+    # Several external objects can have their descriptors in the same directory.
+    name = Path(project["path"]).stem + "." + FILENAME if project["kind"] == "external" else FILENAME
+    return checked(local_dir(folder) / name)
+
+
+def read(workspace, project=None, *, strict=False):
+    try:
+        path = location(workspace, project)
+        if path.stat().st_size <= MAX_SIZE:
+            data = json.loads(path.read_bytes())
+            if valid(data):
+                return data
+        raise ValueError()
+    except FileNotFoundError:
+        pass
+    except (ValueError, OSError, RecursionError) as exc:
+        if strict:
+            raise ValueError(tr("Не удалось прочитать настройки модулей BSL.")) from exc
+    return HEADER.copy()
+
+
+def profile(settings):
+    config = settings.get("validation", DEFAULTS["validation"])
+    return config["profiles"][config["selected"]]
+
+
+def overrides(settings):
+    selected = profile(settings)
+    rules = selected["rules"].copy()
+    for code, values in selected.get("parameters", {}).items():
+        if values and rules.get(code) is not False:
+            rules[code] = values.copy()
+    return rules
+
+
+def disabled(settings):
+    rules = overrides(settings)
+    return rules.keys() == RULES.keys() and not any(rules.values())
+
+
+def native_rules(project):
+    """Known nonstandard defaults, before applying the selected profile."""
+    from bsl_service import SETTINGS, UNRESOLVED_NAME
+    if not project:
+        return {"UnresolvedName": UNRESOLVED_NAME}
+    folder = project_folder(project)
+    if project["kind"] == "external":
+        folder /= Path(project["path"]).stem
+    try:
+        for name in SETTINGS:
+            file = checked(folder / name)
+            if not file.is_file():
+                continue
+            if file.stat().st_size > 1024 * 1024:
+                return {}
+            text = file.read_text("utf-8-sig")
+            data = tomllib.loads(text) if name.endswith(".toml") else json.loads(text)
+            values = data.get("diagnostics", {}).get("parameters", {})
+            return {k: v for k, v in values.items() if k in ANALYZER_CODES}
+    except (AttributeError, OSError, ValueError, RecursionError):
+        return {}
+    return {"UnresolvedName": UNRESOLVED_NAME} if project["kind"] == "configuration" or project.get("owner") else {}
+
+
+def activation(project):
+    return {k: v is not False for k, v in native_rules(project).items()}
+
+
+def native_parameters(rules):
+    return {code: {k: v for k, v in values.items() if valid_parameter(code, k, v)}
+            for code, values in rules.items() if code in PARAMETERS and isinstance(values, dict)}
+
+
+def command(workspace, body):
+    if body.get("op") == "validate":
+        data = body.get("data")
+        if not valid(data) or not DEFAULTS.keys() <= data.keys():
+            raise ValueError(tr("Неверный файл настроек модулей BSL."))
+        return data
+    with workspace.guard:
+        projects = {p["id"]: p for p in workspace.state["projects"] if p["kind"] != "externalFolder"}
+        scopes = {"": None, **projects}
+        if body.get("revision") != workspace.state["revision"]:
+            raise ValueError(tr("Список проектов изменился. Откройте настройки заново."))
+        if body.get("op") == "read":
+            native = {key: native_rules(p) for key, p in scopes.items()}
+            return dict(defaults=DEFAULTS, limits=LIMITS, rules=RULES, local=CODES, parameters=PARAMETERS,
+                        native={k: native_parameters(values) for k, values in native.items()},
+                        activation={k: {c: v is not False for c, v in values.items()} for k, values in native.items()},
+                        scopes={k: read(workspace, p, strict=True) for k, p in scopes.items()})
+        changes = body.get("changes")
+        if (body.get("op") != "save" or not isinstance(changes, dict) or not changes.keys() <= scopes.keys()
+                or not all(valid(data) for data in changes.values())):
+            raise ValueError(tr("Проверьте параметры форматирования и названия профилей BSL."))
+        targets = {}
+        for key in changes:
+            project = scopes[key]
+            if project and not project_folder(project).is_dir():
+                raise ValueError(tr("Недоступна папка модулей"))
+            targets[key] = location(workspace, project)
+        for key, path in targets.items():
+            if key:
+                prepare_private_dir(path.parent)
+            write_json(path, changes[key])
+        base = DEFAULTS | read(workspace)
+        result = {}
+        for key, project in projects.items():
+            current = base | read(workspace, project)
+            dump = workspace.dumps.get(key)
+            server = workspace.languages.get(dump)
+            rules = overrides(current)
+            severity = profile(current).get("severity", {})
+            recheck = server is not None and (server.rules != rules or server.severity != severity)
+            restart = recheck and not server.update_local_rules(rules, severity)
+            if restart:
+                workspace.languages.pop(dump).close()
+            result[key] = dict(formatting=current["formatting"], restart=restart, recheck=recheck,
+                               disabled=disabled(current))
+        return result

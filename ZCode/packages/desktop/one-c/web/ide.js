@@ -542,7 +542,7 @@ async function loadTab(t) {
     t.supportId = data.supportId || t.n.supportId;
     t.moduleEvents = data.moduleEvents;
     t.model = monaco.editor.createModel(source ? data : data.text, t.mode);
-    if (t.mode === "bsl") t.model.detectIndentation(false, 4);
+    if (t.mode === "bsl") bslIndents.configure(t);
     else t.model.updateOptions({ tabSize: 4, insertSpaces: false });
     if (!source) {
       t.revision = data.revision;
