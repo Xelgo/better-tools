@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from check_forms import project, reader, sync_playwright
+from check_forms import expect, project, reader, sync_playwright
 from clean_dump import launch
 from metadata import xml
 
@@ -28,8 +28,19 @@ class FormPreview(unittest.TestCase):
             page.route("**/api/ide-settings*", settings)
         page.goto(url)
         page.wait_for_selector("#tree .row")
+        self.responses = []
+        page.context.on("response", lambda r: self.responses.append((r.url.split("/")[-1], r.status)))
         page.evaluate("path => window.openReference(path)", data["path"] + ".xml")
         return page
+
+    def test_worker_dependencies(self):
+        page = self.open_form('<InputField name="Код" id="1"><DataPath>Код</DataPath></InputField>')
+        field = page.frame_locator("#preview iframe").locator('.fp-item[data-name="Код"]').first
+        field.click()
+        expect(field).to_have_attribute("data-tag", "InputField")
+        self.assertTrue(page.evaluate("formCoreBridge.traces().some(t => t.workerMs >= 0)"))
+        optional = {"bsl-system-enums.js", "bsl-form-item-names.js", "query-builder-core.js"}
+        self.assertEqual([(name, status) for name, status in self.responses if name in optional and status >= 400], [])
 
     def inspector(self, save=None):
         page = self.open_form('<InputField name="Поле" id="1"><DataPath>Данные</DataPath></InputField>', save)
