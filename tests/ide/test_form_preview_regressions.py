@@ -1,20 +1,29 @@
 """Opening and editing managed forms in the IDE, #390."""
 
+from base64 import b64decode
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from check_forms import expect, project, reader, sync_playwright
+from check_forms import descriptor, expect, project, reader, sync_playwright, write
 from clean_dump import launch
 from metadata import xml
+from test_thumbnails import png
 
 
 class FormPreview(unittest.TestCase):
-    def open_form(self, controls, save=None):
+    def open_form(self, controls, save=None, pictures=None):
         self.root = Path(self.enterContext(TemporaryDirectory())).resolve() / "Проект"
-        data = project(self.root, controls)
+        extra = ""
+        for name, image in (pictures or {}).items():
+            extra += f"<CommonPicture>{name}</CommonPicture>"
+            write(self.root, f"CommonPictures/{name}.xml", descriptor("CommonPicture", name))
+            folder = self.root / f"CommonPictures/{name}/Ext/Picture"
+            folder.mkdir(parents=True)
+            (folder / "Picture.png").write_bytes(image)
+        data = project(self.root, controls, extra)
         self.source = self.root / data["path"] / "Ext/Form.xml"
         url = self.enterContext(reader(self.root))
         browser = launch(self.enterContext(sync_playwright()))
@@ -32,6 +41,23 @@ class FormPreview(unittest.TestCase):
         page.context.on("response", lambda r: self.responses.append((r.url.split("/")[-1], r.status)))
         page.evaluate("path => window.openReference(path)", data["path"] + ".xml")
         return page
+
+    def test_button_picture_size(self):
+        dot = b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
+        pictures = {"Точка": dot, "Значок": png(220, 64, 32)}
+        buttons = "".join(
+            f'<Button name="{name}" id="{i}"><Type>UsualButton</Type><Representation>PictureAndText</Representation>'
+            f'<Picture><xr:Ref>CommonPicture.{name}</xr:Ref></Picture>'
+            f'<Title><v8:item><v8:lang>ru</v8:lang><v8:content>{name}</v8:content></v8:item></Title></Button>'
+            for i, name in enumerate(pictures, 1))
+        page = self.open_form(buttons, pictures=pictures)
+        preview = page.frame_locator("#preview iframe")
+        for name, size, fit in (("Значок", 16, "contain"), ("Точка", 1, "none")):
+            image = preview.locator(f'[data-name="{name}"] img.fp-btn-icon')
+            expect(image).to_be_visible()
+            expect(image).to_have_js_property("naturalWidth", size)
+            expect(image).to_have_js_property("naturalHeight", size)
+            expect(image).to_have_css("object-fit", fit)
 
     def test_worker_dependencies(self):
         page = self.open_form('<InputField name="Код" id="1"><DataPath>Код</DataPath></InputField>')
