@@ -103,7 +103,7 @@ window.problemRules = (() => {
     UnresolvedBareCall UnresolvedName UseLessForEach WrongHttpServiceHandler WrongWebServiceHandler`,
   );
   // Our own rules, see module_rules.py.
-  add("CRITICAL", "warning", "AwaitOutsideAsync QueryParameterNotSet");
+  add("CRITICAL", "warning", "AwaitOutsideAsync QueryParameterNotSet BuiltinMethodConflict");
   add(
     "INFO",
     "coding",

@@ -284,7 +284,43 @@ class AwaitOutsideAsync(unittest.TestCase):
 
     def test_both_rules(self):
         items = module_rules.check(method(CREATE, TEXT, SET, RUN, "Ждать Обещание;"))
-        self.assertEqual([item["code"] for item in items], list(module_rules.CODES))
+        self.assertEqual([item["code"] for item in items], ["QueryParameterNotSet", "AwaitOutsideAsync"])
+
+
+class BuiltinMethodConflict(unittest.TestCase):
+    form = "CommonForms/Проверка/Ext/Form/Module.bsl"
+
+    def test_context(self):
+        for path, reserved, allowed in (
+            (self.form, "оТкРыТь", "ПриОткрытии"),
+            ("Documents/А/Forms/Б/Ext/Form/Module.bsl", "Close", "НайтиПоНомеру"),
+            ("Catalogs/А/Ext/ManagerModule.bsl", "СоздатьЭлемент", "СоздатьДокумент"),
+            ("Documents/А/Ext/ObjectModule.bsl", "Write", "НайтиПоНомеру"),
+            ("InformationRegisters/А/Ext/RecordSetModule.bsl", "Прочитать", "Открыть"),
+            ("Constants/А/Ext/ValueManagerModule.bsl", "Записать", "Закрыть"),
+        ):
+            with self.subTest(path):
+                source = f"Async Function {reserved}()\r\nEndFunction\r\n" + method(name=allowed)
+                item, = module_rules.check(source, path)
+                self.assertEqual((item["code"], item["severity"]), ("BuiltinMethodConflict", 1))
+                self.assertEqual(item["range"], dict(start=dict(line=0, character=15),
+                                                     end=dict(line=0, character=15 + len(reserved))))
+                self.assertIn(reserved, item["message"])
+
+    def test_same_line_directive(self):
+        source = "&AtServerNoContext Procedure Open()\nEndProcedure\n&НаКлиенте Процедура Закрыть()"
+        item, = module_rules.check(source, self.form)
+        self.assertEqual(item["range"]["start"], dict(line=2, character=21))
+
+    def test_ignore_text_deletions_and_no_context(self):
+        for prefix in ("&НаСервереБезКонтекста", "&AtClientAtServerNoContext", "&AtServerNoContext"):
+            source = (f'{prefix}\n// comment\nProcedure Open()\nEndProcedure\n'
+                      '#Удаление\nПроцедура Закрыть()\nКонецПроцедуры\n#КонецУдаления\n'
+                      '// Процедура Открыть()\nА = "Procedure Open()\n|Процедура Закрыть()";\n'
+                      'Открыть();\n&НаКлиенте\nПроцедура // comment\n  Открыть(Команда)')
+            item, = module_rules.check(source, self.form)
+            self.assertEqual(item["range"]["start"], dict(line=14, character=2))
+            self.assertEqual(module_rules.check(source, "CommonModules/А/Ext/Module.bsl"), [])
 
 
 class ThisObject(unittest.TestCase):

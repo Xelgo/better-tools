@@ -2226,6 +2226,16 @@ class Incremental(unittest.TestCase):
                     self.assertEqual(plan.dependencies, {header} | new.keys())
                     self.assertEqual(plan.existing, {"form", "layout"})
 
+    def test_check_modules_uses_designer(self):
+        from platform1c import command_connection
+        body = dict(command="checkModules")
+        base = dict(kind="file", name="Test", folder=str(self.root), useStandalone=True)
+        self.assertFalse(command_connection(base, body).get("useStandalone"))
+        self.assertTrue(base["useStandalone"])
+        (_, flags), = batch(self.app, self.projects, body)
+        self.assertEqual(flags[0], "/CheckModules")
+        self.assertTrue({"-ThinClient", "-WebClient", "-Server", "-ExternalConnection"} <= set(flags))
+
     def test_read_only_scope_and_confirmation(self):
         self.app["updates"] = []
         body = dict(command="update", syncMode="compare")

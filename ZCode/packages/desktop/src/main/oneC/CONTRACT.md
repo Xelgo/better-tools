@@ -1,9 +1,7 @@
 # 1C workspace
 
-The reader records outputPath only for published external builds. The workspace main
-frame may request one-c:reveal-build with a journal event ID. Electron asks that
-window's reader for the verified output and reveals it without opening the file.
-Renderer-supplied paths and ordinary log text are never used for navigation.
+The reader owns the per-module platform method registry. Editor diagnostics, MCP checks and form
+handler creation share its name checks. Only an explicit database command runs Designer /CheckModules.
 
 The optional Rust reader extension performs read-only, bounded scans, SHA-256 and comparison.
 The Python reader owns path policy, workspace storage, cancellation and merge permissions.
@@ -67,6 +65,11 @@ root and a relative project folder. New repositories may supply origin, validate
 from the registry. POST /api/git connect holds Workspace.writer until publication
 and registry update. A move requires confirmation of the exact source folder. Verify all files, retire the old path, restore it on registry failure and remove only verified entries after saving. Progress and cancellation use the live request ID outside
 the writer lock. All subsequent Git commands derive their cwd from the registry.
+
+The reader records outputPath only for published external builds. The workspace main
+frame may request one-c:reveal-build with a journal event ID. Electron asks that
+window's reader for the verified output and reveals it without opening the file.
+Renderer-supplied paths and ordinary log text are never used for navigation.
 
 The sandboxed workspace preload exposes oneCChooseFolder() without arguments. Only the current
 workspace main frame can invoke one-c:choose-folder. Electron owns the directory picker and
