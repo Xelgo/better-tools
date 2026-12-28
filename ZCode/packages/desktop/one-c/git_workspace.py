@@ -69,7 +69,13 @@ def run_until(gone, args, data, options, limit):
 
 
 def run(root, args, data=None, worker=False, diff=False, limit=LIMIT, gone=None, index=None, errors="replace",
-        english=False, identities=None):
+        english=False, identities=None, work_base=None):
+    if work_base:
+        # A staged deletion hides the working file from git diff. Use a private index for this pair.
+        with temporary_directory(prefix="git-pair-") as folder:
+            index = Path(folder) / "index"
+            run(root, ["--no-optional-locks", "read-tree", work_base], gone=gone, index=index)
+            return run(root, args, gone=gone, index=index)
     try:
         args, env = git_command(root, ["--literal-pathspecs", *args])
     except (OSError, subprocess.TimeoutExpired):
@@ -465,7 +471,8 @@ def file_versions(root, body, scoped_file, git, revision):
             return dict(text=git("diff", "--no-index", *options, "--", "/dev/null", path, diff=True))
         if not present:
             raise ValueError(tr("Файл не найден"))
-        return dict(text=git("diff", *options, *revisions, "--", path))
+        uncached = revisions and (root / path).is_file() and not git("ls-files", "-z", "--", path)
+        return dict(text=git("diff", *options, *revisions, "--", path, work_base=commit if uncached else None))
 
     def working(name):
         file = root / name
@@ -503,7 +510,7 @@ def file_versions(root, body, scoped_file, git, revision):
             return None
         if "\0" in value:
             raise ValueError(tr("Двоичный файл. Сравнение текста недоступно."))
-        return value.removeprefix("\ufeff").replace("\r\n", "\n")
+        return value.removeprefix("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
 
     try:
         if body["op"] == "moduleHead":
@@ -517,7 +524,15 @@ def file_versions(root, body, scoped_file, git, revision):
             right = stored("HEAD" if source == ":staged" else source)
         if left is None and right is None:
             raise ValueError(tr("Файл не найден"))
-        return dict(left=text(left), right=text(right))
+        pair = dict(left=text(left), right=text(right))
+        if left is not None and right is not None and pair["left"] == pair["right"]:
+            if left != right:
+                pair["note"] = tr("Текст совпадает. Отличаются BOM или переводы строк.")
+            elif source != "file":
+                refs = ["--cached"] if source == ":staged" else [] if source == ":index" else [source]
+                if "mode change " in git("diff", "--summary", *refs, "--", path, english=True):
+                    pair["note"] = tr("Текст совпадает. Отличаются права доступа.")
+        return pair
     except UnicodeDecodeError:
         raise ValueError(tr("Файл не в кодировке UTF-8. Сравнение текста недоступно.")) from None
 

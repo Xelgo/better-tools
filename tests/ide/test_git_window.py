@@ -131,6 +131,20 @@ class GitWindow(Browser):
             expect(page.locator("#gitPatch")).not_to_contain_text("650")
         self.assertFalse((self.root / ".build").exists())
 
+    def test_xml_and_line_endings(self):
+        raw = (self.root / FORM_XML).read_bytes()
+        (self.root / FORM_XML).write_bytes(raw + b"\n")
+        with self.window() as (page, _):
+            page.select_option("#gitSource", "HEAD")
+            page.fill("#gitPath", FORM_XML)
+            page.click("#gitCompare")
+            page.click('#gitDiffModes [value="object"]')
+            expect(page.frame_locator("#gitObjectView iframe").locator(".fpd-empty")).to_contain_text("XML отличается")
+            (self.root / FORM_XML).write_bytes(raw[3:] if raw.startswith(b"\xef\xbb\xbf") else b"\xef\xbb\xbf" + raw)
+            page.click("#gitCompare")
+            page.click('#gitDiffModes [value="text"]')
+            expect(page.locator("#gitPreviewCount")).to_contain_text("BOM")
+
     def test_form_from_open_editor_and_removed_sheet(self):
         xml = (self.root / FORM_XML).read_text("utf-8-sig")
         new = xml.replace('id="1"><DataPath>', 'id="1"><Width>15</Width><DataPath>')

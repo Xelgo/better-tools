@@ -46,6 +46,23 @@ class Operations(Repository):
         self.file.write_text(text + "\n", encoding="utf8")
         return self.commit(text)
 
+    def test_normalized_pair_and_uncached_patch(self):
+        path = "Configuration.xml"
+        file = self.root / path
+        file.write_bytes(b"first\nsecond\n")
+        self.commit("LF")
+        for text in (b"first\r\nsecond\r\n", b"\xef\xbb\xbffirst\nsecond\n"):
+            with self.subTest(text=text):
+                file.write_bytes(text)
+                self.assertIn("BOM", self.call("filePair", path=path).get("note", ""))
+        file.write_bytes(b"first\nsecond\n")
+        git(self.root, "update-index", "--chmod=+x", path)
+        self.assertIn("права", self.call("filePair", path=path, source=":staged").get("note", ""))
+        git(self.root, "rm", "-f", "--cached", path)
+        file.write_bytes(b"first\nthird\n")
+        self.assertIn("+third", self.call("filePair", path=path, asPatch=True)["text"])
+        self.assertFalse(git(self.root, "ls-files", path))
+
     def test_restore_head_selection(self):
         first, second = "Папка/Тест[1].txt", "Папка/Тест1.txt"
         write(self.root, first, "first")

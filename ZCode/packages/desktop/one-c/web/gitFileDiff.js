@@ -1,7 +1,7 @@
 // The Git preview owns its two read-only models. Neither is the editable document.
 window.gitFileDiff = (() => {
   const host = $("gitPreview"), count = $("gitPreviewCount");
-  let view, changes = [], current = 0;
+  let view, note, changes = [], current = 0;
   const files = createModes($("gitDiff"), host, true);
   const history = createModes($("gitPair"), $("gitPairEditor"), false);
 
@@ -9,7 +9,7 @@ window.gitFileDiff = (() => {
     const length = changes.length;
     $("gitPreviewPrev").disabled = $("gitPreviewNext").disabled = length < 2;
     if (!length) {
-      count.textContent = tr("Нет различий");
+      count.textContent = note || tr("Нет различий");
       return;
     }
     current = (current + step + length) % length;
@@ -123,7 +123,8 @@ window.gitFileDiff = (() => {
     });
   }
 
-  function showTexts({ left, right }, language) {
+  function showTexts({ left, right, note: message }, language) {
+    note = message;
     count.textContent = tr("Сравнение…");
     $("gitPreviewPrev").disabled = $("gitPreviewNext").disabled = true;
     if (!view) {

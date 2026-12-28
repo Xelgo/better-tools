@@ -2869,6 +2869,8 @@
   "Текст кнопки ввода экранной клавиатуры": "On-screen keyboard Enter key text",
   "Текст невыбранной картинки": "Text for missing picture",
   "Текст подвала": "Footer text",
+  "Текст совпадает. Отличаются BOM или переводы строк.": "Text matches. The BOM or line endings differ.",
+  "Текст совпадает. Отличаются права доступа.": "Text matches. File permissions differ.",
   "Текстовый документ": "Text document",
   "Текущая ветка": "Current branch",
   "Текущее или первое": "Current or first",

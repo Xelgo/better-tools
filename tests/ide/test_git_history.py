@@ -295,6 +295,11 @@ class HistoryData(Repository):
         # A file that left only the index has not left the working copy.
         git(self.repo, "rm", "-q", "--cached", "cf/Roles/Общая.xml")
         self.assertEqual(rows(self.ask("compare", **{"from": last, "to": "work"}))[path], "M")
+        for a, b, sign in ((last, "work", "+"), ("work", last, "-")):
+            patch_text = self.ask("pair", parent=a, hash=b, old=path, path=path, asPatch=True)["text"]
+            self.assertIn(sign + "четыре", patch_text)
+            self.assertNotIn("deleted file mode", patch_text)
+        self.assertFalse(git(self.repo, "ls-files", path))
         (self.root / "Roles/Общая.xml").write_bytes(subprocess.check_output(["git", "-C", str(self.repo), "show", last + ":" + path]))
         self.assertNotIn(path, rows(self.ask("compare", **{"from": last, "to": "work"})))
         (self.root / "Roles/Общая.xml").write_bytes("один\r\nчетыре\r\n".encode("utf-8-sig"))
