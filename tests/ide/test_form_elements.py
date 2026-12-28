@@ -386,6 +386,8 @@ class AttributeSelection(unittest.TestCase):
         renamed = self.row(page, self.table + ".Подсказка")
         expect(renamed).to_be_visible()
         expect(page.locator("#subject")).to_have_text("Колонка · Подсказка")
+        page.wait_for_function("formCoreBridge.reusable(active)")
+        expect(header).to_have_text("Уточнение")
         header.scroll_into_view_if_needed()
         expect(header).to_be_in_viewport()
         page.evaluate("saveActive()")
