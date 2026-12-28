@@ -1,5 +1,6 @@
-"""Refusals of Windows to encrypt the file with the 1C password."""
+"""Protected 1C login and explicit consent for batch Designer."""
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -9,6 +10,84 @@ from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ZCode/packages/desktop/one-c"))
 import client_auth
+import ibcmd_auth
+import project_setup
+import reader_processes
+import workspace_mcp
+from metadata import Dump
+from platform_paths import program
+from projects import Workspace
+from storage import in_workspace, workspace_scope
+
+
+class DesignerPasswordTest(unittest.TestCase):
+    def test_opt_in_is_local_to_the_batch_workspace(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.enterContext(patch.dict(os.environ, ZCODE_DATA_BASE_DIR=str(root / "profile")))
+        source, area = root / "src", root / "area"
+        for path in (source, area):
+            path.mkdir()
+        workspace_mcp.settings(area, designer_password_in_args=True, enabled=False)
+        secret = ' С пробелом "и кавычками" ' + os.urandom(8).hex()
+        base = dict(name="Test", kind="server", server="test.invalid", ref="Demo", user="Tester",
+                    protectedPassword="synthetic")
+        self.enterContext(patch.object(client_auth, "password_bytes", return_value=secret.encode()))
+        self.enterContext(patch.object(ibcmd_auth, "password_bytes", return_value=secret.encode()))
+        popen = self.enterContext(patch("subprocess.Popen"))
+        process = popen.return_value
+        process.__enter__.return_value = process
+        process.returncode = 0
+        process.communicate.return_value = (b"", b"")
+        exe = root / program("1cv8")
+        args = [exe, "DESIGNER", "/S", r"test.invalid\Demo", "/N", "Tester", "/DisableStartupDialogs"]
+
+        def batch():
+            return reader_processes.run_batch(args, client_base=base)
+
+        workspace = Workspace(Dump(area))
+        self.addCleanup(workspace.close)
+        direct = Workspace(Dump(source))
+        self.addCleanup(direct.close)
+        with workspace_scope(workspace):
+            run = in_workspace(batch)
+        with workspace_scope(direct), patch("client_auth.temporary_directory", side_effect=AssertionError), \
+                patch("client_auth._linux_client", side_effect=AssertionError):
+            result = run()
+            self.assertEqual(popen.call_args.args[0], [*args, "/WA-", "/P", secret])
+            self.assertEqual(result.args, args)
+            self.assertEqual(process.args, args)
+            def timeout(**kwargs):
+                raise subprocess.TimeoutExpired(process.args, 1)
+
+            with patch.object(process, "communicate", side_effect=timeout):
+                with self.assertRaises(subprocess.TimeoutExpired) as failure:
+                    run()
+                self.assertEqual(failure.exception.cmd, args)
+                self.assertNotIn("/P", str(failure.exception))
+        with workspace_scope(workspace):
+            for mode in ("DESIGNER", "ENTERPRISE"):
+                with patch("client_auth._linux_client") as linux, patch("client_auth.write_command") as windows:
+                    client_auth.spawn([exe, mode, *args[2:]], base)
+                    self.assertEqual(linux.call_count + windows.call_count, 1)
+            for other in (dict(base, windowsAuth=True), dict(base, protectedPassword="")):
+                reader_processes.run_batch(args, client_base=other)
+                self.assertEqual(popen.call_args.args[0], args)
+            with patch("client_auth.write_command", side_effect=AssertionError), \
+                    patch("client_auth._linux_client", side_effect=AssertionError):
+                project_setup.generation_id(root, base, "", None, "Test")
+                self.assertIn("/GetConfigGenerationID", popen.call_args.args[0])
+                project_setup.export(root, base, root / "export")
+                self.assertIn("/DumpConfigToFiles", popen.call_args.args[0])
+        workspace_mcp.settings(area, designer_password_in_args=False)
+        reopened = Workspace(Dump(area))
+        self.addCleanup(reopened.close)
+        for current in (direct, reopened, None):
+            with workspace_scope(current), patch("client_auth._linux_client", side_effect=ValueError("protected")), \
+                    patch("client_auth.write_command", side_effect=ValueError("protected")):
+                popen.reset_mock()
+                with self.assertRaisesRegex(ValueError, "protected"):
+                    batch()
+                popen.assert_not_called()
 
 
 class EncryptionTest(unittest.TestCase):

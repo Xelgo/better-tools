@@ -125,7 +125,7 @@ def run_batch(args, *, cwd=None, capture_output=False, timeout=None, password=No
         if _closing:
             raise OSError(tr("Сеанс IDE закрывается"))
         process = client_auth.spawn(
-            args, client_base,
+            args, client_base, batch=True,
             cwd=cwd,
             stdin=subprocess.PIPE if ibcmd_user or password is not None else subprocess.DEVNULL,
             stdout=output,

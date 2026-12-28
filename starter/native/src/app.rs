@@ -491,7 +491,9 @@ impl App {
                 if d["enabled"] == false {
                     args.push("--disable");
                 }
-                areas::create(&self.cat.home, &dir, &areas::Options::parse(&args)?)?;
+                let mut options = areas::Options::parse(&args)?;
+                options.designer_password_in_args = d["designerPasswordInArgs"].as_bool();
+                areas::create(&self.cat.home, &dir, &options)?;
                 self.cat.add(&dir, version)?;
                 return Ok(self.list(Some(&dir)));
             }
@@ -505,7 +507,7 @@ impl App {
                         return Ok(json!({"settings":settings}));
                     }
                     "settings" => {
-                        let options = areas::Options::parse(&[
+                        let mut options = areas::Options::parse(&[
                             "--port",
                             text(&d["port"]),
                             if d["enabled"] == true {
@@ -516,6 +518,7 @@ impl App {
                             "--hash-threads",
                             text(&d["hashThreads"]),
                         ])?;
+                        options.designer_password_in_args = d["designerPasswordInArgs"].as_bool();
                         areas::settings(&self.cat.home, path, &options)?;
                         let mut next = self.cat.entries.clone();
                         next[index]["name"] = json!(name);
@@ -670,14 +673,17 @@ mod tests {
         run("create", form).unwrap();
         let mut read = |action, data| run(action, data).unwrap()["settings"].clone();
         let saved = read("readSettings", json!({"path":root}));
+        assert_eq!(saved["designerPasswordInArgs"], false);
         assert_eq!(
             (&saved["hashThreads"], &saved["enabled"]),
             (&json!(4), &json!(true))
         );
         let port = saved["port"].to_string();
-        let form = json!({"path":root,"name":"Имя","port":port,"hashThreads":"5","enabled":false});
+        let form = json!({"path":root,"name":"Имя","port":port,"hashThreads":"5","enabled":false,
+                          "designerPasswordInArgs":true});
         read("settings", form);
         let changed = read("readSettings", json!({"path":root}));
+        assert_eq!(changed["designerPasswordInArgs"], true);
         assert_eq!(changed["port"], saved["port"]);
         assert_eq!(
             (&changed["hashThreads"], &changed["enabled"]),
@@ -700,7 +706,7 @@ mod tests {
         db.execute_batch("ROLLBACK").unwrap();
         run("remove", removal).unwrap();
         assert!(!root.exists() && !index.exists());
-        for table in ["settings", "hash_settings"] {
+        for table in ["settings", "hash_settings", "designer_password_args"] {
             let count = format!("SELECT count(*) FROM {table}");
             let count: i64 = db.query_row(&count, [], |row| row.get(0)).unwrap();
             assert_eq!(count, 0);
