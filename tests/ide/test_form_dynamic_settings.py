@@ -541,7 +541,12 @@ class ListEditor(McpArea):
             with self.subTest(char=char), self.assertRaisesRegex(ValueError, "настроек списка"):
                 self.edit(raw, sections=dict(calculated=[dict(name="Поле", expression=char)]))
         valid = "Я\t\n\U00010000\ufffd"
-        self.assertIn(valid.encode(), self.edit(raw, sections=dict(calculated=[dict(name="Поле", expression=valid)])))
+        for newline in (b"\n", b"\r\n"):
+            with self.subTest(newline=newline):
+                original = raw.replace(b"\r\n", b"\n").replace(b"\n", newline)
+                changed = self.edit(original, sections=dict(calculated=[dict(name="Поле", expression=valid)]))
+                self.assertIn(valid.encode().replace(b"\n", newline), changed)
+                self.assertEqual(xml(changed).findtext(".//CalculatedField/expression"), valid)
         self.assertEqual(raw, self.file.read_bytes())
 
     def test_prefixed_sections_and_neighbours(self):
