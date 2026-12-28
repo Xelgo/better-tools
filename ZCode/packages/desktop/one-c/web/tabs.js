@@ -98,7 +98,7 @@ window.createTabBar = function createTabBar(closeOwners) {
     if (!timer) return writing;
     clearTimeout(timer);
     timer = null;
-    const docs = documents();
+    const docs = documents().filter(t => projects.forPath(t.path));
     const records = docs.map(t => ({
       path: t.n.path, mode: t.mode, title: t.title,
       // Keep the displayed kind even when the child file belongs to a collapsed branch.
@@ -240,7 +240,7 @@ window.createTabBar = function createTabBar(closeOwners) {
         icon(pin ? "pin-off" : "pin", "pinAction") +
         (pin ? icon("pin", "pinMark") : "") +
         "</button>" + el.signs + "<span>" +
-        esc(tabCaption(t) + (repeated.has(t.title) ? " · " + projects.forPath(t.path).label : "")) +
+        esc(tabCaption(t) + (repeated.has(t.title) ? " · " + (projects.forPath(t.path)?.label || tr("Проект отключён")) : "")) +
         "</span>" +
         (pin
           ? ""
@@ -633,10 +633,12 @@ window.createTabBar = function createTabBar(closeOwners) {
   function forgetProject(id, reopening = false) {
     for (let i = recent.length - 1; i >= 0; i--)
       if (recent[i].n.workspaceId === id) recent.splice(i, 1);
-    const group = documents().filter((t) => t.n.workspaceId === id);
+    // 另一个窗口可能已断开项目。保留整个编辑组及被 MCP 替换的草稿，直到用户确认关闭。
+    const group = documents().filter(t => t.n.workspaceId === id &&
+      (reopening || !(dirty(t) || replaced(t) || saving(t))));
     if (group.length) {
       // 原地重读期间保留固定标签，不要把暂时关闭的状态写回工作区。
-      closeOwners(group, reopening ? null : documents().find((t) => t.n.workspaceId !== id), reopening);
+      closeOwners(group, reopening ? null : documents().find(t => !group.includes(t)), reopening);
     } else draw();
   }
   // Восстановление сеанса может сменить активную вкладку. Принимаем файлы после него.

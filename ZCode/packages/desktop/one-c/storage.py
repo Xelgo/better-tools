@@ -117,7 +117,7 @@ def runtime(root):
     return checked(root / ".metadata" / "BetterTools")
 
 
-def known_runtimes():
+def known_workspaces():
     """Read the starter catalog or its registry fallback without scanning project trees."""
     home = profile()
     try:
@@ -137,9 +137,16 @@ def known_runtimes():
         path = entry.get("path") if isinstance(entry, dict) else None
         if isinstance(path, str) and Path(path).is_absolute():
             try:
-                yield runtime(Path(path))
+                root = Path(path)
+                runtime(root)
+                yield root, entry.get("name")
             except (OSError, ValueError):
                 continue
+
+
+def known_runtimes():
+    for root, _ in known_workspaces():
+        yield runtime(root)
 
 
 def workspace_runtime():

@@ -14,16 +14,16 @@ export function registerExternalFolderTools(tool) {
       parentPath: z.string().refine(isAbsolute, "Укажите полный путь к папке").optional()
         .describe("Существующая родительская папка, по умолчанию корень рабочей области"),
     },
-    async ({ projectId, applicationId, name, parentPath }) => {
+    async ({ projectId, applicationId, name, parentPath, initGit, initialCommit }) => {
       const { projects, revision, workspacePath } = await api("workspace");
       if (!projects.some((p) => p.id === projectId && p.kind === "configuration"))
         throw Error("Укажите id основной конфигурации из list_projects в projectId.");
       const result = await api("workspace", parentPath ?? workspacePath, {
-        op: "newProject", revision, kind: "externalFolder", owner: projectId, applicationId, label: name,
+        op: "newProject", revision, kind: "externalFolder", owner: projectId, applicationId, label: name, initGit, initialCommit,
       });
       const oldIds = new Set(projects.map((p) => p.id));
       const folder = result.projects.find((p) => p.kind === "externalFolder" && !oldIds.has(p.id));
-      return externalFolderProject(folder, result.projects, result.apps);
+      return { ...externalFolderProject(folder, result.projects, result.apps), git: result.git };
     },
     false,
   );

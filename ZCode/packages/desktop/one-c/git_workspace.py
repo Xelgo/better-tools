@@ -15,13 +15,13 @@ from weakref import WeakValueDictionary
 
 import git_ops
 from git_command import git_command, status_rows
-from git_connection import RULES, connect, project_folder
+from git_connection import RULES, connect, project_folder, repository
 from git_publish import create_github, creation_offer
 from object_kinds import GENERAL, LABELS, plural
 from platform_paths import executable
 from source_git import repository_address
 from sources import encode_text, external_bin, git_excluded
-from storage import workspace_method
+from storage import EXTERNAL_FOLDER_MARKER, add_ignore_rules, temporary_directory, workspace_method
 
 WORKER = Path(__file__).resolve().parents[1] / "out/main/oneCGit.js"
 SERVICE = {"status", "fileDiff", "stage", "unstage", "commit", "push", "create", "switch"}
@@ -95,6 +95,36 @@ def run(root, args, data=None, worker=False, diff=False, limit=LIMIT, gone=None,
     if len(result.stdout) > limit:
         raise ValueError(tr("Ответ Git больше {value} МБ.", {'value': format(limit // (1024 * 1024))}))
     return result.stdout.decode("utf8", errors)
+
+
+def initialize_project(project, initial_commit):
+    """Only called for a freshly published source tree, never for an attached project."""
+    folder = project_folder(project)
+    root = repository(folder)
+    created = root is None
+    if created:
+        run(folder, ["init", "-q", "--template="])
+        run(folder, ["symbolic-ref", "HEAD", "refs/heads/main"])
+        with (folder / ".gitattributes").open("xb") as attributes:
+            attributes.write(RULES[".gitattributes"])
+        root = folder
+        rules = RULES[".gitignore"].splitlines()
+        if (folder / EXTERNAL_FOLDER_MARKER).is_file():
+            # 保留共享目录的可移植标记，不能用通用规则重新忽略它。
+            rules.remove(b"**/.BetterTools/")
+        add_ignore_rules(folder / ".gitignore", [*rules, b"*.[eE][pP][fF]", b"*.[eE][rR][fF]"])
+    result = dict(root=str(root), created=created)
+    if initial_commit:
+        # 用户索引只在提交成功后更新，避免作者信息缺失或钩子拒绝时留下暂存文件。
+        if run(folder, ["diff", "--cached", "--name-only", "--", "."]):
+            raise ValueError(tr("В индексе уже есть изменения этого проекта."))
+        with temporary_directory(prefix="git-template-") as temp:
+            index = Path(temp) / "index"
+            run(folder, ["add", "--", "."], index=index)
+            run(folder, ["commit", "--only", "-m", "Начальный шаблон " + project["label"], "--", "."], index=index)
+        result["commit"] = run(folder, ["rev-parse", "HEAD"]).strip()
+        run(folder, ["reset", "-q", result["commit"], "--", "."])
+    return result
 
 
 def safe_error(text):

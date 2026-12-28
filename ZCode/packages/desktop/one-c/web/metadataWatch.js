@@ -176,6 +176,28 @@ function bindMcpStatus(events) {
 window.watchMetadata = () => {
   const events = new EventSource("/api/module-events");
   bindMcpStatus(events);
+  // 文件监听无法发现注册表变更。串行处理创建和打开请求，重连时由轮询补齐丢失的版本。
+  let workspaceUpdates = Promise.resolve();
+  function syncWorkspace(command) {
+    workspaceUpdates = workspaceUpdates.then(async () => {
+      await projects.syncWorkspace(command);
+      if (command.refresh) void check(true);
+      if (!command.path) return;
+      const project = projects.forPath(command.path);
+      if (!project?.cfg) return;
+      // 新表单的 XML 已写入，但父节点可能还未收到文件通知。
+      if (!await resolveFileNode(command.path)) {
+        await update(project.cfg, true);
+        for (const n of targets().values()) {
+          if (n !== project.cfg && n.workspaceId === project.workspaceId && n.path?.endsWith(".xml") &&
+              command.path.startsWith(n.path.slice(0, -4) + "/")) await update(n, true);
+        }
+      }
+      await window.openReference(command.path);
+    }).catch(error => status(error.message, true));
+    return workspaceUpdates;
+  }
+  events.addEventListener("workspace", ({ data }) => syncWorkspace(JSON.parse(data)));
   window.addEventListener("pagehide", () => events.close());
   events.onmessage = async ({ data }) => {
     const { path, revision, check, digest } = JSON.parse(data);
@@ -413,6 +435,8 @@ window.watchMetadata = () => {
       "&git=1&points=" + debugTools.pointsSeen() + "&history=" + gitHistory.watched());
     const changes = await response.json();
     if (!response.ok) throw Error(changes.error);
+    if (changes.workspaceRevision > projects.revision)
+      await projects.syncWorkspace({ revision: changes.workspaceRevision });
     void gitTree.refresh(changes, manual);
     gitBlame.sync(changes.git);
     usageSearch.sync(changes);

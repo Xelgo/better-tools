@@ -192,13 +192,14 @@ class CreateExtension(unittest.TestCase):
                     before = sources(self.main)
                     with stdio(root) as client:
                         owner = call(client, "list_projects")["projects"][0]
-                        args = dict(EXTENSION, projectId=owner["id"], platformVersion=version)
+                        args = dict(EXTENSION, projectId=owner["id"], platformVersion=version, initGit=direct)
                         if direct:
                             args["parentPath"] = str(parent)
                         result = call(client, CREATE, **args)
                         self.assertEqual(result["configurationId"], owner["id"])
                         target = Path(result["path"])
                         self.assertEqual(target, parent / EXTENSION["name"])
+                        self.assertEqual((target / ".git").is_dir(), direct)
                         call(client, CREATE, error="Папка уже существует", **args)
                     with stdio(root) as client:
                         extension = call(client, "list_projects")["projects"][1]
@@ -216,7 +217,8 @@ class CreateExtension(unittest.TestCase):
                     validation = dict(base, folder=str(Path(temp) / f"verify-{direct}"))
                     standalone.run(folder, validation, "infobase", "create")
                     standalone.load(folder, validation, self.main, lambda *_: None)
-                    standalone.run(folder, validation, "extension", "create", "--name=" + EXTENSION["name"])
+                    standalone.run(folder, validation, "extension", "create", "--name=" + EXTENSION["name"],
+                                   "--name-prefix=" + EXTENSION["namePrefix"])
                     for _, command in standalone.load_steps(target, EXTENSION["name"]):
                         standalone.run(folder, validation, *command)
                     self.assertEqual(standalone.run(folder, validation, "config", "extension", "list"), [EXTENSION["name"]])
