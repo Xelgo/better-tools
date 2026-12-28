@@ -30,13 +30,15 @@ window.metadataTools = (() => {
   async function post(op, body, file, signal) {
     if (file && file.size > 128 * 1024 * 1024) throw Error(tr("Максимальный размер файла макета — 128 МБ"));
     const json = JSON.stringify(body);
+    const headers = op === "save" ? formCoreBridge.headers(body.path) : {};
     const r = await apiFetch(op, {
       method: "POST", signal,
-      headers: { "Content-Type": file ? "application/octet-stream" : "application/json", "X-1C-Editor": "1" },
+      headers: { ...headers, "Content-Type": file ? "application/octet-stream" : "application/json", "X-1C-Editor": "1" },
       body: file ? new Blob([json, "\n", file]) : json,
     });
     const result = await r.json();
     if (!r.ok) throw Error(result.error);
+    if (result?.propertyTemplates) formCoreBridge.expand(result);
     return result;
   }
   async function created({ item, general, group }) {

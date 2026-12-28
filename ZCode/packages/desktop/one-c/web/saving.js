@@ -109,13 +109,7 @@ async function saveTab(t, quiet = false) {
   if (t === active && t.model && !quiet) editor.updateOptions({ readOnly: true, domReadOnly: true });
   if (!quiet) status(tr("Сохранение…"));
   try {
-    const r = await apiFetch("save", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "X-1C-Editor": "1" },
-      body: JSON.stringify(body),
-    });
-    const data = await r.json();
-    if (!r.ok) throw Error(data.error);
+    const data = await metadataTools.post("save", body);
     window.objectCheck?.changed(new Set([t.path]));
     usageSearch.changed(t.path);
     if (t.mode === "object") {

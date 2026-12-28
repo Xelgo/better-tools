@@ -35,6 +35,10 @@ window.formCoreBridge = (() => {
     return JSON.stringify([compact.targets, nodes.map(n => ({ ...n, props: n.props.map(property) }))]);
   }
 
+  function headers(path) {
+    return path?.endsWith("/Ext/Form.xml") ? {"X-Better-Tools-Form": "compact-v1"} : {};
+  }
+
   function expand(doc) {
     const { propertyTemplates, linkTargets } = doc;
     const choices = doc.baseFormAttributes && linkTargets ? new Map() : null;
@@ -530,5 +534,5 @@ window.formCoreBridge = (() => {
     const frame = $("preview").firstElementChild;
     if (frame?.t === t) cancel(frame);
   }
-  return { expand, nodeSnapshot, show, invalidate, leave, reusable, panels: (t, times) => panelTimes.set(t, times), traces: () => traces.slice() };
+  return { headers, expand, nodeSnapshot, show, invalidate, leave, reusable, panels: (t, times) => panelTimes.set(t, times), traces: () => traces.slice() };
 })();

@@ -9,7 +9,7 @@ const esc = (v) =>
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;");
 async function api(op, path = "") {
-  const headers = op === "document" && path.endsWith("/Ext/Form.xml") ? {"X-Better-Tools-Form": "compact-v1"} : {};
+  const headers = op === "document" ? formCoreBridge.headers(path) : {};
   const r = await apiFetch(op + "?path=" + encodeURIComponent(path), { headers });
   const data = await r.json();
   if (!r.ok) throw Object.assign(Error(data.error), { status: r.status });

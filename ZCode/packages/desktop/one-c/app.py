@@ -1546,9 +1546,6 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     with self.server.writer:
                         payload = self.api(path,rel)
-                if path == "/api/document" and self.headers.get("X-Better-Tools-Form") == "compact-v1":
-                    import form_preview
-                    form_preview.compact(payload)
                 self.reply(payload)
             else:
                 file=(WEB/(path[1:] or 'index.html')).resolve()
@@ -1570,6 +1567,10 @@ class Handler(BaseHTTPRequestHandler):
             self.failure(exc, 500, tr('Внутренняя ошибка сервера IDE'))
 
     def reply(self,payload,status=200,mime='application/json; charset=utf-8',headers=()):
+        # При сверке после сохранения оба ответа должны одинаково представлять варианты TypeLink.
+        if isinstance(payload, dict) and "formPreview" in payload and self.headers.get("X-Better-Tools-Form") == "compact-v1":
+            import form_preview
+            form_preview.compact(payload)
         data=payload if isinstance(payload,bytes) else json.dumps(payload,ensure_ascii=False).encode()
         try:
             self.send_response(status)
