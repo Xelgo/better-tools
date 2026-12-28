@@ -103,7 +103,7 @@ function paint(loadingBranches = false) {
 
 const rowHeight = 27;
 tree.style.setProperty("--tree-row-height", rowHeight + "px");
-let windowStart, windowEnd;
+let windowStart, windowEnd, windowHtml;
 function renderTreeRows(force = false, scrollTop) {
   // 常用单字可能命中上万行。只创建可视区及缓冲行，否则后台检索后仍会阻塞输入。
   const first = Math.floor((scrollTop ?? tree.scrollTop) / rowHeight);
@@ -177,7 +177,9 @@ function renderTreeRows(force = false, scrollTop) {
     else html = root < start ? spacer(start - 1) + rowHtml(root) : spacer(start);
   }
   for (let i = start; i < end; i++) html += rowHtml(i);
-  tree.innerHTML = rows.length ? html + spacer(rows.length - end) : gitTree.empty();
+  html = rows.length ? html + spacer(rows.length - end) : gitTree.empty();
+  if (html !== windowHtml) tree.innerHTML = html;
+  windowHtml = html;
   if (scrollTop !== undefined) tree.scrollTop = scrollTop;
   window.thumbnails.paint(rows);
   const shifts = [];
@@ -777,7 +779,10 @@ async function init() {
   ]);
   // 恢复布局会移动面板，浏览器会把已经获得的焦点退回到 body。
   const focused = document.querySelector(".dock :focus");
+  // После переноса кнопок на вторую строку оставляем под курсором тот же объект.
+  const top = tree.offsetTop, scroll = tree.scrollTop;
   initPanels(layout);
+  if (scroll && tree.clientHeight) tree.scrollTop = scroll + tree.offsetTop - top;
   if (document.activeElement === document.body) focused?.focus({ preventScroll: true });
   debugTools.init(breakpoints);
   window.watchMetadata();

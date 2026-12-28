@@ -118,7 +118,9 @@ class FormPreview(unittest.TestCase):
         self.assertFalse(page.evaluate("active.dirty"))
         width = page.locator('#palette [data-key="MinWidth"] input')
         width.fill("10")
-        width.press("Home")
+        # On a Mac, Home does not move the caret in a field.
+        width.press("ArrowLeft")
+        width.press("ArrowLeft")
         width.press("Delete")
         self.assertFalse(page.evaluate("active.dirty"))
         page.evaluate("saveActive()")
