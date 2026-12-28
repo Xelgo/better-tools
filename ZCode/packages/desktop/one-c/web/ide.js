@@ -370,6 +370,7 @@ function closeOwners(owners, next, reopening = false){
   const closed = tabs.filter(t=>removing.has(ownerTab(t)));
   ++treeRequest;
   tabs.splice(0,tabs.length,...tabs.filter(t=>!removing.has(ownerTab(t))));
+  for (const t of closed) if (t.mode === "form") formCoreBridge.leave(t);
   for (const t of closed) if (t.dirty) window.objectCheck?.draftChanged(t.path);
   for (const t of closed) if (t.structure && t.originalChildren) {
     refreshChildren(t, t.originalChildren);
@@ -399,7 +400,6 @@ function closeOwners(owners, next, reopening = false){
     }
   }
   for(const t of closed){
-    if (t.mode === "form") formCoreBridge.leave(t);
     clearTimeout(t.parseTimer);
     clearTimeout(t.previewTimer);
     cancelAnimationFrame(t.frame);

@@ -215,6 +215,7 @@ window.formCoreBridge = (() => {
       job = null;
       stopWorker();
     } else if (frame.number) worker?.postMessage({ forget: frame.number });
+    frame.number = null;
   }
 
   function leave(t) {
@@ -228,7 +229,6 @@ window.formCoreBridge = (() => {
     if (!view.FormPreview || !view.LayoutModel) throw Error("1c-preview-core");
     doc.body.insertAdjacentHTML("afterbegin", view.formIcons);
     frame.root = doc.getElementById("form-preview");
-    frame.number = ++sequence;
     view.addEventListener("pagehide", () => release(frame), { once: true });
     frame.api = view.FormPreview;
     const observer = new MutationObserver(() => mark(frame));
@@ -323,6 +323,7 @@ window.formCoreBridge = (() => {
       worker.onmessage = ({ data }) => data.error ? task.reject(Error(data.error)) : task.resolve(data);
       worker.onerror = event => task.reject(Error(event.message));
       worker.onmessageerror = () => task.reject(Error("Layout message"));
+      frame.number ??= ++sequence;
       // Structured cloning preserves each edit's reference into model.
       worker.postMessage({ owner: frame.number, width, height, model: { ...model, commonPictures }, edits });
       const { result, layoutMs, picturesMs } = await task.promise;
