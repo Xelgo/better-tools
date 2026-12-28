@@ -131,13 +131,21 @@ class FormWizard(Browser):
                 columns.locator('[data-list-reference="Список.Ref"] > summary').click()
                 expect(nested).to_be_visible()
                 expect(nested).not_to_be_checked()
+                defaults = columns.locator("input:checked").evaluate_all("nodes => nodes.map(n => n.value)")
+                self.assertEqual(defaults, ["Список.Description", "Список.Code", "Список.Артикул"])
+                if purpose == "CHOICE":
+                    nested.check()
+                    columns.locator('input[value="Список.Ref"]').check()
                 page.click("#wsApply")
+                expect(columns).to_be_hidden()
                 page.wait_for_function("active.dirty && !active.previewing")
                 page.evaluate("saveActive()")
                 page.wait_for_function("!active.dirty && !active.saving")
                 table = xml(self.form(GOODS, name)).find("ChildItems/Table")
                 self.assertEqual(table.findtext("DataPath"), "Список")
-                self.assertNotIn("Список.Ref.Description", [c.text for c in table.iter("DataPath")])
+                paths = [c.findtext("DataPath") for c in table.find("ChildItems")]
+                expected = defaults + (["Список.Ref", "Список.Ref.Description"] if purpose == "CHOICE" else [])
+                self.assertEqual(paths, expected)
                 self.assertEqual(table.findtext("ChoiceMode") == "true", purpose == "CHOICE")
 
     def test_other_catalog_refresh_with_form_draft(self):
@@ -180,6 +188,8 @@ class FormWizard(Browser):
             # После dragover приходит ответ о составе справочника. Отпускаем мышь без нового движения.
             page.evaluate("path => refreshBorrowedMetadata(projects.forPath(path), [path])", GOODS)
             page.mouse.up()
+            expect(page.locator("#newListColumns")).to_be_visible()
+            page.click("#wsApply")
             expect(page.locator("#outline .part").get_by_text("Список", exact=True)).to_be_visible()
             self.assertTrue(page.evaluate("active.dirty"))
 
@@ -198,6 +208,8 @@ class FormWizard(Browser):
                     page.click("#removeFormElement")
                     expect(row).to_have_count(0)
                     page.locator("#formData .mainAttribute").drag_to(page.locator('#outline [data-ref="0"]'))
+                    expect(page.locator("#newListColumns")).to_be_visible()
+                    page.click("#wsApply")
                     expect(row).to_be_visible()
                     page.wait_for_function("!active.previewing && active.dirty")
                 page.click("#undoDraft")

@@ -339,6 +339,27 @@ class CopyItems(unittest.TestCase):
         self.assertIn("Добавить1 — Form.Item.Строки.StandardCommand.Add", cleared)
         self.assertEqual(xml(self.file).findtext('.//Button[@name="Добавить1"]/CommandName'), "0")
 
+    def test_paste_dynamic_list_reference_checks_column_kind(self):
+        def form(path, items):
+            source = list_settings("Document." + path.split("/")[1])
+            return (f'<Form version="2.20" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">'
+                    f'<ChildItems>{items}</ChildItems><Attributes><Attribute name="Rows" id="1">'
+                    f'<Type><Type>cfg:DynamicList</Type></Type>{source}</Attribute></Attributes></Form>').encode()
+
+        items = ('<Table name="Grid" id="1"><DataPath>Rows</DataPath><ChildItems>'
+                 '<LabelField name="Number" id="2"><DataPath>Rows.Ref.Number</DataPath></LabelField>'
+                 '<CheckBoxField name="Flag" id="3"><DataPath>Rows.Ref.Date</DataPath></CheckBoxField>'
+                 '</ChildItems></Table>')
+        self.file.write_bytes(form(self.rel, items))
+        data = self.copy("Grid")
+        dump, path = self.target("")
+        dump.path(path).write_bytes(form(path, ""))
+        result = save(dump, paste(dump, path, data))
+        table = xml(dump.path(path)).find("ChildItems/Table")
+        self.assertEqual(table.findtext("ChildItems/LabelField/DataPath"), "Rows.Ref.Number")
+        self.assertIsNone(table.find("ChildItems/CheckBoxField/DataPath"))
+        self.assertEqual(result["addedElement"]["cleared"], ["Flag — Rows.Ref.Date"])
+
     def test_paste_value_list_uses_allowed_kinds(self):
         kinds = ("InputField", "LabelField", "Table", "CheckBoxField")
         items = "".join(f'<{kind} name="Item{i}" id="{i}"><DataPath>Values</DataPath></{kind}>'
