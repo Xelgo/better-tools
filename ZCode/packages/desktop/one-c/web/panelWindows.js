@@ -103,7 +103,7 @@ window.createPanelWindows = (main, tabs, render, restoreTab) => {
     doc.documentElement.style.cssText = document.documentElement.style.cssText;
   }
 
-  function documentKey(e) {
+  function documentKey(e, id) {
     if (e.defaultPrevented || e.isComposing || document.querySelector("dialog[open]")) return;
     if (ideSettings.matches(e, "save")) {
       // Поля с обработчиком change должны передать значение до проверки кнопки сохранения.
@@ -113,6 +113,7 @@ window.createPanelWindows = (main, tabs, render, restoreTab) => {
     }
     if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
     if (e.code === "KeyS" && !e.shiftKey) e.preventDefault();
+    if (id !== "inspector" && id !== "structure") return;
     if (!["KeyZ", "KeyY"].includes(e.code) || !$("gitDiff").hidden) return;
     const action = visualShortcut(active, e);
     if (!action) return;
@@ -161,7 +162,7 @@ window.createPanelWindows = (main, tabs, render, restoreTab) => {
     bar.classList.remove("grouped");
     bar.querySelector(".dockTabs").append(tabs.get(id));
     host.append(panel);
-    child.addEventListener("keydown", documentKey, true);
+    child.addEventListener("keydown", e => documentKey(e, id), true);
     child.addEventListener("keyup", ideSettings.released, true);
     doc.addEventListener("visibilitychange", () => panel.dispatchEvent(new Event("panelvisibility")));
     panel.dispatchEvent(new Event("panelvisibility"));
