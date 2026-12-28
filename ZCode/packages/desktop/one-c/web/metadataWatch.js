@@ -630,7 +630,10 @@ window.watchMetadata = () => {
     if (module) await updateText(module);
     for (const n of targets().values()) {
       const projection = n.mode === "form" && n.doc.baseFormAttributes && projects.forPath(n.path) === project;
-      if (n !== project.cfg && (changed.has(n.path) || projection)) await update(n, false);
+      if (n === project.cfg || (!changed.has(n.path) && !projection)) continue;
+      if (!watched(n)) await update(n, false);
+      else if (n.model) await updateText(n);
+      else await updateVisual(n);
     }
     treeSearch.update();
   };

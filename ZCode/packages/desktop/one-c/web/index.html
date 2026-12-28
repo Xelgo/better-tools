@@ -1386,7 +1386,31 @@
         <div id="querySchemeArea" class="qscheme"></div>
       </dialog>
     </dialog>
-    <dialog id="attributeReview" aria-labelledby="attributeHeading">
+    <dialog id="renameAttribute" class="attributeDialog" aria-labelledby="renameHeading">
+      <header><b id="renameHeading">Переименование реквизита</b><button id="renameClose" title="Закрыть" data-icon="x"></button></header>
+      <section>
+        <strong id="renameOwner"></strong>
+        <div class="renameNames">
+          <label>Старое имя<input id="renameOld" readonly /></label>
+          <label>Новое имя<input id="renameNew" maxlength="80" autocomplete="off" spellcheck="false" /></label>
+        </div>
+        <div class="renameTools">
+          <span id="renameCount"></span>
+          <button id="renamePreview" aria-pressed="false"></button>
+        </div>
+        <p id="renameStatus" role="status"></p>
+        <button id="renameSkip" hidden>Продолжить без проверки типов</button>
+        <div id="renameList"></div>
+        <div id="renamePaging" hidden>
+          <button id="renamePrev" title="Предыдущая страница" data-icon="chevron-left"></button>
+          <span id="renamePage"></span>
+          <button id="renameNext" title="Следующая страница" data-icon="chevron-right"></button>
+        </div>
+        <p id="renameError" role="alert"></p>
+      </section>
+      <footer><button id="renameCancel">Отмена</button><button id="renameApply" disabled>Переименовать</button></footer>
+    </dialog>
+    <dialog id="attributeReview" class="attributeDialog" aria-labelledby="attributeHeading">
       <header><b id="attributeHeading">Удаление реквизита</b><button id="attributeClose" title="Закрыть" data-icon="x"></button></header>
       <section>
         <strong id="attributeName"></strong>
@@ -1511,6 +1535,7 @@
     <script src="metadata.js"></script>
     <script src="templates.js"></script>
     <script src="attributeRemoval.js"></script>
+    <script src="attributeRename.js"></script>
     <script src="palette.js"></script>
     <script src="treeSearch.js"></script>
     <script src="moduleStructure.js"></script>

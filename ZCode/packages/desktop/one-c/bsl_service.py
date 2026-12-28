@@ -786,6 +786,33 @@ class LanguageServer:
             elif not self.skip_analyzer and draft != text:
                 self._sync(uri, draft)
 
+    def receiver_types(self, path, text, positions):
+        """Read hovers from one saved module without replacing an editor draft."""
+        uri = path.as_uri()
+        with self.requests:
+            lock = self.documents.setdefault(uri, threading.Lock())
+        with lock:
+            _, draft = self.versions.get(uri, (0, None))
+            if draft is not None and draft.replace("\r\n", "\n") != text.replace("\r\n", "\n"):
+                return {}
+            if draft is None:
+                self._sync(uri, text)
+            try:
+                result = {}
+                for index, position in positions:
+                    reply = self._request("textDocument/hover", dict(textDocument=dict(uri=uri), position=position))
+                    if not reply or reply.get("range", {}).get("start") != position:
+                        continue
+                    contents = reply.get("contents")
+                    value = contents.get("value", "") if isinstance(contents, dict) else ""
+                    match = re.search(r"^\*\*(?:Тип|Type):\*\* +([^\r\n]+)$", value, re.M)
+                    if match:
+                        result[index] = match[1].strip()
+                return result
+            finally:
+                if draft is None:
+                    self._close_document(uri)
+
     def assist(self, body):
         action = body['action']
         if action == 'status':

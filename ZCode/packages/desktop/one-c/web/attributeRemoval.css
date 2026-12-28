@@ -1,4 +1,4 @@
-#attributeReview {
+.attributeDialog {
   width: min(820px, 94vw);
   max-height: 90vh;
   border: 1px solid var(--line);
@@ -9,24 +9,24 @@
   padding: 0;
   box-shadow: 0 12px 45px #0003;
 }
-#attributeReview::backdrop {
+.attributeDialog::backdrop {
   background: #10223c55;
 }
-#attributeReview header,
-#attributeReview footer,
-#attributePaging {
+.attributeDialog header,
+.attributeDialog footer,
+:is(#attributePaging, #renamePaging) {
   display: flex;
   align-items: center;
   gap: 10px;
 }
-#attributeReview header,
-#attributeReview footer {
+.attributeDialog header,
+.attributeDialog footer {
   padding: 12px 18px;
   background: var(--sidebg);
   justify-content: space-between;
   border-bottom: 1px solid var(--line);
 }
-#attributeReview footer {
+.attributeDialog footer {
   height: auto;
   font: inherit;
   color: var(--fg);
@@ -34,11 +34,11 @@
   border-bottom: 0;
   border-top: 1px solid var(--line);
 }
-#attributeReview section {
+.attributeDialog section {
   padding: 16px 18px;
   overflow-wrap: anywhere;
 }
-#attributeReview p {
+.attributeDialog p {
   line-height: 1.5;
   margin: 8px 0;
 }
@@ -60,7 +60,7 @@
   overflow-wrap: anywhere;
 }
 #attributeList button:hover,
-#attributePaging button:hover {
+:is(#attributePaging, #renamePaging) button:hover {
   background: var(--active);
 }
 #attributeList code {
@@ -75,11 +75,11 @@
 #attributeList .possible {
   color: var(--muted);
 }
-#attributePaging {
+:is(#attributePaging, #renamePaging) {
   justify-content: center;
   margin: 8px 0;
 }
-#attributePaging button,
+:is(#attributePaging, #renamePaging) button,
 #attributeClose {
   padding: 4px;
 }
@@ -90,19 +90,56 @@
 #attributeError {
   color: #d14b42;
 }
-#attributeReview footer button {
+.attributeDialog footer button {
   padding: 7px 12px;
   border: 1px solid var(--line);
   border-radius: 5px;
 }
-#attributeReview #attributeConfirm {
+.attributeDialog #attributeConfirm {
   background: #b62932;
   color: white;
   border-color: #b62932;
 }
-#attributeReview #attributeConfirm:disabled {
+.attributeDialog #attributeConfirm:disabled {
   opacity: 0.45;
 }
-#attributeReview #attributeConfirm:enabled:hover {
+.attributeDialog #attributeConfirm:enabled:hover {
   background: #971b25;
 }
+
+.renameNames, .renameTools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 12px;
+}
+.renameNames label { flex: 1; min-width: 0; }
+.renameNames input, #renamePreview {
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 6px 8px;
+}
+.renameNames input { display: block; width: 100%; margin-top: 4px; background: var(--bg); }
+#renameOld, #renameStatus, #renameList small { color: var(--muted); }
+#renamePreview[aria-pressed=true], #renamePreview:hover { background: var(--active); color: var(--accent); }
+#renameSkip { margin-bottom: 8px; color: var(--accent); }
+#renameList { max-height: 40vh; overflow: auto; }
+#renameList label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px;
+  border-top: 1px solid var(--line);
+}
+#renameList label:has(input:enabled) { cursor: pointer; }
+#renameList label:hover { background: var(--hover); }
+#renameList label:has(:checked) small { color: var(--accent); }
+#renameList input { flex: none; accent-color: var(--accent); }
+#renameList code { display: block; margin-top: 4px; white-space: pre-wrap; }
+#renameList mark { color: inherit; background: color-mix(in srgb, var(--accent) 20%, transparent); }
+#renameList ins { color: var(--accent); font-weight: bold; text-decoration: none; }
+#renameError { color: #d14b42; }
+#renameError:empty { display: none; }
+#renameApply { background: var(--accent); color: white; }
+#renameApply:disabled { opacity: .5; }
