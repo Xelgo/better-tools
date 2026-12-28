@@ -333,6 +333,33 @@ class GitWindow(Browser):
             expect(page.locator("#palette")).to_contain_text("Нет изменённых методов", timeout=15000)
             self.assertFalse((other / ".metadata").exists())
 
+    def test_switch_during_diff(self):
+        with self.window() as (page, _):
+            page.evaluate("""() => {
+                const create = window.createReadOnlyDiff;
+                window.createReadOnlyDiff = (...args) => {
+                    const view = create(...args);
+                    const model = view.createViewModel.bind(view);
+                    view.createViewModel = pair => {
+                        const vm = model(pair);
+                        const wait = vm.waitForDiff.bind(vm);
+                        const gate = new Promise(resolve => { window.releaseDiff = resolve; });
+                        vm.waitForDiff = () => Promise.all([gate, wait()]);
+                        return vm;
+                    };
+                    return view;
+                };
+                gitFileDiff.show({left: "left", right: "right"}, "HEAD", "", "bsl");
+                window.oldPair = monaco.editor.getDiffEditors()[0].getModel();
+                window.finishDiff = window.releaseDiff;
+                gitFileDiff.clear();
+                gitFileDiff.show({left: "A", right: "B"}, "HEAD", "", "xml");
+            }""")
+            self.assertFalse(page.evaluate("oldPair.original.isDisposed() || oldPair.modified.isDisposed()"))
+            page.evaluate("finishDiff()")
+            page.wait_for_function("oldPair.original.isDisposed() && oldPair.modified.isDisposed()")
+            self.assertEqual(self.diff_models(page), [["xml", "A"], ["xml", "B"]])
+
     def test_wrong_path(self):
         with self.window() as (page, _):
             result = page.locator("#gitPatch")
