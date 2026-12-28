@@ -983,6 +983,17 @@ def _project(raw, changes=(), *, explicit=False, title_languages=()):
             if form and mapping and mapping.formatted and key == "Title":
                 decoration_title(field, mapping)
                 continue
+            if (form and schema and order_group is not None and (not mapping or mapping.kind == "readonly")
+                    and len(el.findall(key)) == 1):
+                stored = form_field_values.stored_value(field, mapping, ids)
+                if stored is not None:
+                    value, paths = stored
+                    editor = "text" if isinstance(paths, str) else "multiline"
+                    spec = Field(editor, default="", label=mapping.label if mapping else key)
+                    add(field, key, value, editor, mapping=spec, reset=ids[field])
+                    if ids[field] in changes:
+                        editable[ids[field]] = (ids[field], "formValue", value, paths)
+                    continue
             items = field.findall("item")
             if items and items[0].find("lang") is not None:
                 command_tooltip = mapping and mapping.localized and el.tag == "Command" and key == "ToolTip" and form
@@ -1451,6 +1462,9 @@ def _apply_values(raw, editable, changes, sparse):
             raise ValueError(tr("Ожидается логическое значение"))
         if kind != "Comment" and len(value) > 65535:
             raise ValueError(tr("Превышен размер текстового свойства"))
+        if kind == "formValue":
+            wanted.update(form_field_values.stored_text(value, insert_locale))
+            continue
         if key in sparse and tag == "EnableContentChange":
             value = form_field_values.content_change(value)
         text = escape(value.replace("\r\n", "\n").replace("\r", "\n"))
@@ -1780,7 +1794,10 @@ def patch_xml(raw: bytes, changes: dict[str, str], orders: dict[str, str] | None
                 gone.add(node["name"])
                 for prop in node["props"]:
                     changes.pop(prop["id"], None)
-    changes = {k: v for k, v in changes.items() if k not in editable or v != editable[k][2]}
+    # Явный сброс удаляет и узел со значением по умолчанию. Он может мешать смене вида.
+    resets = {p["id"] for n in nodes if n.get("orderGroup") for p in n["props"]
+              if p["id"] in sparse and not p.get("implicit") and p.get("default") == changes.get(p["id"])}
+    changes = {k: v for k, v in changes.items() if k not in editable or v != editable[k][2] or k in resets}
     _validate_types(nodes, changes)
     if nodes and nodes[0]["kind"] in INPUT_ATTRIBUTES:
         changes = _input_lengths(nodes[0], changes)

@@ -2756,6 +2756,7 @@
   "Сохраните внешний объект перед отладкой.": "Save the external object before debugging.",
   "Сохраните изменения табличного макета отдельно": "Save spreadsheet template changes separately",
   "Сохраните имя фильтра Git в кодировке UTF-8.": "Save the Git filter name in UTF-8.",
+  "Сохраните ключи объекта JSON и укажите значения строками.": "Keep the JSON object keys and enter string values.",
   "Сохраните модуль перед отладкой · {path}": "Save module before debugging · {path}",
   "Сохранить": "Save",
   "Сохраняемые данные": "Saved data",

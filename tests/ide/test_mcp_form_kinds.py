@@ -1,5 +1,7 @@
 """The MCP palette, structure steps and form snapshot use the same reader."""
 
+import json
+
 from test_mcp_modules import McpArea, PURPOSE
 from test_mcp_extension import configuration
 from test_mcp_form_rename import ReaderClient, files
@@ -507,6 +509,61 @@ class McpFormKinds(McpArea):
         guide, = self.call(("get_tool_guide", dict(toolName=PROPS)))
         for part in ("EnableContentChange", "XML", "true", "false"):
             self.assertIn(part, guide["description"])
+
+    def test_saved_nested_values_keep_shape(self):
+        self.fixture('<InputField name="Entry" id="1"><AvailableTypes><v8:Type>xs:string</v8:Type>'
+                     '<v8:Type>xs:boolean</v8:Type></AvailableTypes><!--keep--></InputField>'
+                     '<Button name="Run" id="2"><Parameter type="string">A</Parameter></Button>')
+        self.attach("configuration", self.root)
+        source = self.root / self.data["path"] / "Ext/Form.xml"
+        state = self.request(SNAPSHOT)
+        args = dict(refs=[state["children"][0]["ref"]], revision=state["revision"])
+        props = {p["key"]: p for p in self.request(PROPS, **args)["properties"]}
+        self.assertFalse(props["AvailableTypes"]["readOnly"])
+        parts = json.loads(props["AvailableTypes"]["value"])
+        self.assertEqual(list(parts.values()), ["xs:string", "xs:boolean"])
+        before = source.read_bytes()
+        denied = self.ask(PROPS, self.root.name, formPath=self.form, **args,
+                          changes=[dict(name="AvailableTypes", value='{"other":"xs:decimal"}')])
+        self.assertIn("error", denied)
+        self.assertEqual(source.read_bytes(), before)
+        parts[next(iter(parts))] = "xs:decimal"
+        saved = self.request(PROPS, **args, changes=[dict(name="AvailableTypes", value=json.dumps(parts))])
+        self.assertEqual(source.read_bytes(), before.replace(b">xs:string</v8:Type>", b">xs:decimal</v8:Type>"))
+        args.update(refs=[state["children"][1]["ref"]], revision=saved["revision"])
+        saved = self.request(PROPS, **args, changes=[dict(name="Parameter", value="A & <B>")])
+        self.assertIn(b'<Parameter type="string">A &amp; &lt;B&gt;</Parameter>', source.read_bytes())
+        args.update(revision=saved["revision"])
+        self.request(PROPS, **args, changes=[dict(name="Parameter", value="")])
+        self.assertNotIn(b"<Parameter", source.read_bytes())
+
+    def test_reset_saved_default_in_palette(self):
+        self.fixture('<InputField name="Entry" id="1"><MaxWidth>40</MaxWidth>'
+                     '<MinWidth>0</MinWidth><!--keep--></InputField>')
+        source = self.root / self.data["path"] / "Ext/Form.xml"
+        with reader(self.root) as url, sync_playwright() as playwright:
+            browser = launch(playwright, headless=True)
+            try:
+                page = browser.new_page(viewport={"width": 1520, "height": 950})
+                page.set_default_timeout(8000)
+                page.goto(url)
+                page.wait_for_selector("#tree .row")
+                page.evaluate("path => window.openReference(path)", self.data["path"] + ".xml")
+                page.locator("#outline .part").get_by_text("Entry", exact=True).click()
+                if not page.locator("#palette").is_visible():
+                    page.dispatch_event("#panelToggle", "click")
+                for key in ("MaxWidth", "MinWidth"):
+                    reset = page.locator(f'#palette [data-key="{key}"] .resetProperty')
+                    reset.click()
+                    page.evaluate("historyStep(false)")
+                    expect(reset).to_be_visible()
+                    page.evaluate("historyStep(true)")
+                    expect(reset).to_be_hidden()
+                page.click("#save")
+                page.wait_for_function("!active.dirty && !active.saving")
+                self.assertIn(b'<InputField name="Entry" id="1"><!--keep--></InputField>', source.read_bytes())
+            finally:
+                browser.close()
 
     def test_designer_labels_and_empty_value_table(self):
         self.fixture('<Table name="Grid" id="1"><DataPath>Rows</DataPath></Table>'

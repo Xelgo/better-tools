@@ -703,5 +703,12 @@ window.formPropertyGroups = (() => {
     }
     return {changed, decorate, only: !!t.changedPropsOnly};
   }
-  return { events, eventLabel, parameters, properties, row, comparison, designerLabel, designerRow, description, controlSelect, shortcut, visibility, commandSet, font };
+  function refreshDependent(t, p, field) {
+    if (t.mode !== "form" || !["RadioButtonType", "CheckBoxType", "AutoMaxWidth", "AutoMaxHeight",
+      "AutoMaxRowsCount", "AutoMaxCardHeight", "EnableDrag", "Behavior", "Group"].includes(p.key)) return;
+    paintPalette(t);
+    $(field.id)?.focus({ preventScroll: true });
+  }
+  return { events, eventLabel, parameters, properties, row, comparison, designerLabel, designerRow, description,
+    controlSelect, shortcut, visibility, commandSet, font, refreshDependent };
 })();

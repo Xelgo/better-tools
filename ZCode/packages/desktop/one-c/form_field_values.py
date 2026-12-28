@@ -1,5 +1,6 @@
 """Simple Designer values with nested XML for managed form fields."""
 
+import json
 import re
 from xml.sax.saxutils import escape
 
@@ -8,7 +9,8 @@ from language import tr
 from xml_schema import Field
 
 
-PICTURES = {"ChoiceButtonPicture", "ValuesPicture", "HeaderPicture", "FooterPicture", "RowsPicture"}
+PICTURES = {"ChoiceButtonPicture", "ValuesPicture", "HeaderPicture", "FooterPicture", "RowsPicture",
+            "MultipleValuesPicture", "BackPicture"}
 NESTED = PICTURES | {"Border", "TypeLink"}
 _CONTROL_TYPE = "{http://www.w3.org/2001/XMLSchema-instance}type"
 _BORDERS = {
@@ -98,6 +100,48 @@ def schema_for(item, schema, targets):
 def content_change(value):
     # В выгрузке 1С true соответствует снятому флажку "РазрешитьИзменениеСостава".
     return {"false": "true", "true": "false"}.get(value, value)
+
+
+# Для этих свойств нет редактора, который мог бы построить новый узел с нужным типом.
+# В существующем узле можно менять текст, сохраняя структуру, атрибуты и пространства имён.
+_STORED_VALUES = {
+    "AvailableTypes", "Parameter", "RowFilter", "ChoiceForm", "ChoiceParameters", "ChoiceParameterLinks",
+    "MinValue", "MaxValue", "TopLevelParent", "Period", "UserSettingsGroup", "BeginOfRepresentationPeriod",
+    "EndOfRepresentationPeriod", "AssociatedTableElementId", "CollapsedRepresentationItem", "TitleDataPath",
+    "HeaderDataPath", "FooterDataPath", "IconSaveColorsKey", "ShapeSaveColorsKey", "MultipleValueDataPath",
+    "MultipleValuePictureDataPath", "MultipleValuePresentDataPath",
+}
+
+
+def stored_value(field, spec, ids):
+    """Проекция уже заданного значения, без ввода произвольной разметки XML."""
+    if spec is not None:
+        if spec.kind != "readonly" or field.tag not in _STORED_VALUES:
+            return None
+    elif field.tag in {"Name", "ID", "UUID", "Handler", "Action", "Event", "BaseForm", "DataPath",
+                       "CommandName", "CommandSet", "ChoiceList", "UserVisible", "Picture", "TypeLink"}:
+        return None
+    if any((len(node) and (node.text or "").strip()) or (node is not field and (node.tail or "").strip())
+           for node in field.iter()):
+        return None
+    leaves = [node for node in field.iter() if not len(node)]
+    if len(leaves) == 1:
+        return leaves[0].text or "", ids[leaves[0]]
+    parts = {f"{i}.{node.tag}": node for i, node in enumerate(leaves)}
+    value = json.dumps({key: node.text or "" for key, node in parts.items()}, ensure_ascii=False, indent=2)
+    return value, {key: ids[node] for key, node in parts.items()}
+
+
+def stored_text(value, paths):
+    if isinstance(paths, str):
+        return {paths: escape(value).encode()}
+    try:
+        parts = json.loads(value)
+    except ValueError:
+        parts = None
+    if not isinstance(parts, dict) or parts.keys() != paths.keys() or not all(isinstance(v, str) for v in parts.values()):
+        raise ValueError(tr("Сохраните ключи объекта JSON и укажите значения строками."))
+    return {path: escape(parts[key]).encode() for key, path in paths.items()}
 
 
 def set_importance(raw, start, end, value):

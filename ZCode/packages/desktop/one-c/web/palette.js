@@ -180,12 +180,12 @@ window.historyStep = function historyStep(redo) {
     t.orders = redo ? h.orders : h.previous;
     if (t.mode === "object") paint();
   }
-  else applyValue(t, t.props.get(h.id), redo ? h.after : h.before);
+  else applyValue(t, t.props.get(h.id), redo ? h.after : h.before, redo ? h.reset : h.wasReset);
   mark(t);
   paintDocument(t, true);
 };
-function applyValue(t, p, value) {
-  if (p.value === value) delete t.changes[p.id];
+function applyValue(t, p, value, reset = false) {
+  if (p.value === value && !reset) delete t.changes[p.id];
   else t.changes[p.id] = value;
 }
 function selectItem(t, ref, focus = true, inspect = true, event, member = null, fieldSelection = null) {
@@ -692,14 +692,11 @@ function propertyRow(t, node, p, central) {
       if (p.xdtoType && t.doc.webService) serviceTypeList(t, row, field);
     }
     if (p.ids) formSelection.initField(t,p,field,row);
-    function refreshDependentProperties() {
-      if (!["RadioButtonType", "CheckBoxType", "AutoMaxWidth", "AutoMaxHeight", "AutoMaxRowsCount", "AutoMaxCardHeight", "EnableDrag", "Behavior", "Group"].includes(p.key)) return;
-      paintPalette(t);
-      $(field.id)?.focus({ preventScroll: true });
-    }
+    const explicitDefault = node.orderGroup && !p.ids && !p.implicit && hasDefault && p.value === p.default;
+    const wasReset = () => explicitDefault && t.changes[p.id] === p.default;
     let session = {};
     const reset = hasDefault && !field.disabled
-      ? window.formResetButton(row, label, defaultText, !p.mixed && value === p.default, () => {
+      ? window.formResetButton(row, label, defaultText, !p.mixed && value === p.default && (!explicitDefault || wasReset()), () => {
           if (t.saving) return;
           session = {};
           if (bool) field.checked = p.default === "true";
@@ -721,17 +718,19 @@ function propertyRow(t, node, p, central) {
       if (p.ids) {
         if (reset) reset.hidden = after === p.default;
         formSelection.apply(t,p,field,row,session,after);
-        refreshDependentProperties();
+        formPropertyGroups.refreshDependent(t, p, field);
         return;
       }
       const last = t.history.at(-1);
+      const clear = explicitDefault && after === p.default;
       if (!bool && !["choice", "picture"].includes(p.kind) && last?.session === session && !t.redo.length) {
         last.after = after;
-        if (last.before === after) t.history.pop();
-      } else t.history.push({ ref: node.id, page: t.objectPage, session, id: p.id, before, after });
+        last.reset = clear;
+        if (last.before === after && last.wasReset === clear) t.history.pop();
+      } else t.history.push({ ref: node.id, page: t.objectPage, session, id: p.id, before, after, wasReset: wasReset(), reset: clear });
       t.redo = [];
-      applyValue(t, p, after);
-      refreshDependentProperties();
+      applyValue(t, p, after, clear);
+      formPropertyGroups.refreshDependent(t, p, field);
       if (reset) reset.hidden = after === p.default;
       mark(t);
       row.classList.toggle("modified", p.id in t.changes);
