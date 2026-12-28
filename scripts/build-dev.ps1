@@ -10,7 +10,9 @@ pwsh -File scripts/build-dev.ps1 -Workspace 'C:\Users\USER\Documents\ERP_TEST' -
 Нужны Git, Python 3.11+, Node.js 24 с Corepack и Rust с target wasm32-unknown-unknown.
 Путь рабочей области по умолчанию берётся из последней открытой области стартера.
 Сохранённая сборка продолжается автоматически. При конфликте разрешите его в src, выполните там git add и запустите скрипт снова.
-Перед установкой закройте стартер и предыдущую IDE. -BuildOnly оставляет ZIP и SHA256 в каталоге сборки.
+Перед установкой скрипт закрывает окна установленной IDE и стартера без подтверждения.
+Через 5 секунд оставшиеся процессы завершаются принудительно. Несохранённые правки могут потеряться.
+После проверки открываются прежние рабочие области. -BuildOnly не прерывает сеанс и оставляет ZIP и SHA256.
 #>
 [CmdletBinding()]
 param(
@@ -88,6 +90,51 @@ function Wait-ForWindow {
         Start-Sleep -Milliseconds 250
     }
     throw "Не появилось окно приложения: $TitlePattern"
+}
+
+function Get-DevProcesses {
+    param([string] $Install)
+    # Only this user's installed applications in the current desktop session.
+    $session = [Diagnostics.Process]::GetCurrentProcess().SessionId
+    $prefix = [regex]::Escape($Install)
+    Get-Process 'Better Tools Starter', 'Better Tools IDE' -ErrorAction SilentlyContinue |
+        Where-Object { $_.SessionId -eq $session -and (
+            $_.Path -match "^$prefix\\IDE\\better-tools-ide-[\d.]+\\Better Tools IDE\.exe$" -or
+            $_.Path -match "^$prefix\\better-tools-starter-[\d.]+\\Better Tools Starter\.exe$"
+        ) }
+}
+
+function Get-OpenWorkspaces {
+    param([Diagnostics.Process[]] $Applications)
+    $ids = @($Applications | Where-Object ProcessName -eq 'Better Tools IDE' | ForEach-Object Id)
+    if (!$ids.Count) { return }
+    # Both direct launches and starter launches pass the resolved root to the reader.
+    # Only its immediate parent is the IDE. A py launcher can have another Python child.
+    foreach ($reader in Get-Process 'py', 'python*' -ErrorAction SilentlyContinue) {
+        if ($reader.Parent.Id -notin $ids) { continue }
+        if ($reader.CommandLine -match '\bapp\.py"?\s+--electron-bsl\s+"?([^"]+)"?$') {
+            $root = $Matches[1]
+            if ([IO.Path]::IsPathFullyQualified($root)) { $root }
+        }
+    }
+}
+
+function Stop-DevApplications {
+    param([Diagnostics.Process[]] $Applications)
+    foreach ($process in $Applications) {
+        if (!$process.HasExited -and $process.MainWindowHandle) { [void] $process.CloseMainWindow() }
+    }
+    $deadline = [DateTime]::UtcNow.AddSeconds(5)
+    foreach ($process in $Applications) {
+        $remaining = [Math]::Max(0, [int] ($deadline - [DateTime]::UtcNow).TotalMilliseconds)
+        if (!$process.HasExited -and !$process.WaitForExit($remaining)) {
+            Write-Host "Принудительное завершение $($process.ProcessName) ($($process.Id))."
+            try { $process.Kill() } catch [InvalidOperationException] {
+                if (!$process.HasExited) { throw }
+            }
+            if (!$process.WaitForExit(5000)) { throw "Не завершился процесс $($process.Id)." }
+        }
+    }
 }
 
 function Get-PackageDigest {
@@ -272,9 +319,15 @@ try {
     $oldStarter = Join-Path $install "better-tools-starter-$($installed.starter)\Better Tools Starter.exe"
     $newStarter = Join-Path $install "better-tools-starter-$version\Better Tools Starter.exe"
     $newIde = Join-Path $install "IDE\better-tools-ide-$version\Better Tools IDE.exe"
-    $running = @(Get-Process 'Better Tools Starter', 'Better Tools IDE' -ErrorAction SilentlyContinue |
-        Where-Object { $_.Path -and $_.Path.StartsWith("$install\", [StringComparison]::OrdinalIgnoreCase) })
-    if ($running.Count) { throw 'Закройте BetterTools и запустите сборку снова. Готовые пакеты сохранены.' }
+    $running = @(Get-DevProcesses $install)
+    # Persist before closing so a resumed installation can restore the same session.
+    $roots = @(@($state.OpenWorkspaces) + @(Get-OpenWorkspaces $running) |
+        Where-Object { $_ } | Sort-Object -Unique)
+    $showStarter = $state.ShowStarter -or ($running.ProcessName -contains 'Better Tools Starter')
+    $state | Add-Member -Force -NotePropertyName OpenWorkspaces -NotePropertyValue $roots
+    $state | Add-Member -Force -NotePropertyName ShowStarter -NotePropertyValue $showStarter
+    Save-BuildState $stateFile $state
+    Stop-DevApplications $running
     if ($installed.directory -ne (Join-Path $install 'IDE')) {
         Invoke-Starter $oldStarter @('directory', (Join-Path $install 'IDE')) | Out-Null
     }
@@ -293,11 +346,11 @@ try {
     }
     $testIde = Start-Process -FilePath $newIde -WorkingDirectory (Split-Path -Parent $newIde) -PassThru
     Wait-ForWindow $testIde '*better tools*'
-    if (!$testIde.CloseMainWindow() -or !$testIde.WaitForExit(15000)) { throw 'Закройте проверочное окно IDE и запустите сборку снова.' }
+    Stop-DevApplications @($testIde)
 
     $testStarter = Start-Process -FilePath $newStarter -WorkingDirectory (Split-Path -Parent $newStarter) -PassThru
     Wait-ForWindow $testStarter '*Рабочие области*'
-    if (!$testStarter.CloseMainWindow() -or !$testStarter.WaitForExit(15000)) { throw 'Закройте окно стартера и запустите сборку снова.' }
+    Stop-DevApplications @($testStarter)
     foreach ($previous in $listing.ide.PSObject.Properties.Name) {
         if ($previous -match '^0\.0\.[0-9]+$' -and ([version] $previous).Build -ge 126 -and ([version] $previous) -lt ([version] $version)) {
             try {
@@ -323,9 +376,26 @@ try {
         Remove-Item -LiteralPath $archive, "$archive.sha256"
     }
     Remove-Item -LiteralPath $stateFile
-    Start-Process -FilePath $link
     Write-Host "BetterTools $version установлен. Прежние версии стартера можно удалить, когда штатный установщик получит такую команду."
 } finally {
     foreach ($key in $saved.Keys) { [Environment]::SetEnvironmentVariable($key, $saved[$key], 'Process') }
     $lock.Dispose()
 }
+
+# Run with the user's normal environment, outside the build's temporary directories.
+$opened = 0
+foreach ($root in $roots) {
+    try {
+        if (![IO.Directory]::Exists($root)) { throw "Папка недоступна." }
+        $window = Start-Process -FilePath $newIde -WorkingDirectory (Split-Path -Parent $newIde) -PassThru -Environment @{
+            ZCODE_1C_ROOT = $root
+            ZCODE_DESKTOP_USER_DATA_DIR = $null
+        }
+        Wait-ForWindow $window '*better tools*'
+        Write-Host "Открыта рабочая область $root"
+        $opened++
+    } catch {
+        Write-Warning "Не удалось открыть «$root». $($_.Exception.Message)"
+    }
+}
+if ($showStarter -or !$opened) { Start-Process -FilePath $link }
