@@ -81,11 +81,13 @@ window.bslSettings = (() => {
       if (background) output.style.background = getComputedStyle(background).backgroundColor;
       output.innerHTML = html.replace(/<br\s*\/?>/gi, "\n").trimEnd();
     }
+    // Monaco 初始化或着色失败时保留已写入的纯文本预览。
+    const refreshPreview = () => preview().catch(error => console.error(error));
     for (const item of $("bslBody").querySelectorAll("[data-option]")) item.oninput = () => {
       fmt[item.dataset.option] = item.type === "checkbox" ? item.checked : item.type === "number" ? item.valueAsNumber : item.value;
-      preview();
+      refreshPreview();
     };
-    preview();
+    refreshPreview();
   }
 
   function clearParameters(profile, code) {
