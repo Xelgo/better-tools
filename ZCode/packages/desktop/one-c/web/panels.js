@@ -345,6 +345,9 @@ window.initPanels = function initPanels(saved) {
     if (label) handle.setAttribute("aria-label", label);
     gesture(handle, down => {
       const origin = current(), factor = scale() * (reversed() ? -1 : 1);
+      // 拖动中途停顿也不应触发昂贵的预览布局。取消、失焦和释放共用 end。
+      let finish;
+      panelDock.resizing = new Promise(resolve => { finish = resolve; });
       let next;
       return {
         move(e) {
@@ -352,6 +355,8 @@ window.initPanels = function initPanels(saved) {
           size(key, next);
         },
         end(cancelled) {
+          panelDock.resizing = null;
+          finish();
           if (cancelled) size(key, layout.sizes[key]);
           else if (next != null) commit(next);
         },

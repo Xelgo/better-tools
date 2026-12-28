@@ -1278,6 +1278,9 @@ class Taxi(unittest.TestCase):
                     for (const width of ["500px", "1700px", "500px"]) {
                         count = 0;
                         preview.style.width = width;
+                        // Wait for the deferred fit, then check for duplicate work on the next frames.
+                        const deadline = performance.now() + 3000;
+                        while (!count && performance.now() < deadline) await frame();
                         for (let i = 0; i < 4; i++) await frame();
                         runs.push(count);
                     }
