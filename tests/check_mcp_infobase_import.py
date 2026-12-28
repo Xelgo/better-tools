@@ -95,7 +95,8 @@ def exercise(area, work, version, folder):
     db = Path(restored["folder"]) / "1Cv8.1CD"
     before = digest(db)
     with stdio(area) as client:
-        assert client.call("list_projects") == {"projects": []}
+        empty = client.call("list_projects")
+        assert empty["projects"] == [] and empty["workspace"]["path"] == str(area)
         registry, = (area / ".BetterTools").glob("*/workspace.json")
         registry_before = registry.read_bytes()
         status = client.call("get_server_status")
@@ -114,7 +115,7 @@ def exercise(area, work, version, folder):
         client.call("import_infobase", error=True, **request, password="forbidden")
         client.call("import_infobase", error=True, **request, createBase=True)
         client.call("update_database", error=True, projectName=request["projectName"], confirm=True)
-        assert client.call("list_projects") == {"projects": []}
+        assert client.call("list_projects") == empty
         occupied = area / "Занято"
         occupied.mkdir()
         keep = occupied / "keep.txt"
@@ -122,7 +123,7 @@ def exercise(area, work, version, folder):
         client.call("import_infobase", error=True, **dict(request, projectName=occupied.name))
         assert list(occupied.iterdir()) == [keep] and keep.read_text("utf8") == "keep"
         assert digest(db) == before
-        result = client.call("import_infobase", **request, waitSeconds=0)
+        result = client.call("import_infobase", **request, waitSeconds=0, initGit=True)
         assert result["state"] == "running" and result["next"] == "get_infobase_import", result
         operation = result["operationId"]
         for _ in range(12):
@@ -138,6 +139,7 @@ def exercise(area, work, version, folder):
         cfg = area / result["configurationPath"]
         assert cfg == area / request["projectName"] / "cf" / "Configuration.xml"
         assert configuration(cfg.parent) == configuration(reference)
+        assert result["git"]["created"] and Path(result["git"]["root"]) == cfg.parent
         listing = client.call("list_projects")
         project, = listing["projects"]
         app, = project["applications"]

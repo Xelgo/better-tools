@@ -2351,6 +2351,7 @@
   "Проверьте название, клиент и способ входа": "Check name, client and sign-in method",
   "Проверьте настройки Git и кодировку имён фильтров (UTF-8).": "Check the Git settings and make sure filter names use UTF-8.",
   "Проверьте настройки динамического списка": "Check dynamic list settings",
+  "Проверьте настройку Git": "Check the Git setting",
   "Проверьте настройку карты кода": "Check minimap setting",
   "Проверьте область поиска и длину строки (до 512 знаков)": "Check search scope and string length (up to 512 characters)",
   "Проверьте общее и дробное количество цифр": "Check total and fraction digits",

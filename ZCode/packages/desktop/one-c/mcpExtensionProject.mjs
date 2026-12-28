@@ -14,12 +14,12 @@ export function registerExtensionProjectTools(tool, briefProperties) {
       platformVersion: z.string().regex(/^\d+\.\d+\.\d+\.\d+$/).describe("Полная установленная версия из get_server_status"),
       parentPath: z.string().min(1).optional().describe("Полный путь к существующей родительской папке, по умолчанию корень рабочей области"),
     },
-    async ({ projectId, name, namePrefix, purpose, platformVersion, parentPath }) => {
+    async ({ projectId, name, namePrefix, purpose, platformVersion, parentPath, initGit, initialCommit }) => {
       const { projects, revision, workspacePath } = await api("workspace");
       const owner = projects.find((p) => p.id === projectId && p.kind === "configuration");
       if (!owner) throw Error("Укажите id основной конфигурации из list_projects в projectId.");
       const result = await api("workspace", parentPath ?? workspacePath, {
-        op: "newProject",
+        op: "newProject", initGit, initialCommit,
         revision,
         kind: "extension",
         owner: owner.id,
@@ -33,6 +33,7 @@ export function registerExtensionProjectTools(tool, briefProperties) {
       });
       const project = result.projects.find((p) => p.kind === "extension" && p.label === name && p.owner === owner.id);
       return {
+        git: result.git,
         id: project.id,
         name: project.label,
         kind: project.kind,

@@ -30,6 +30,7 @@ from snapshot_cleanup import SnapshotCleanup
 from source_guard import SourceGuard
 from incremental import VersionIndex
 from git_connection import project_folder, repository_paths
+from git_workspace import initialize_project
 from source_git import export_commit, history
 from sources import configuration_descriptor, configuration_source, directory, discover, external_source, identify, selected_source
 from sources import (EXTERNAL_FOLDER, EXTERNAL_FOLDER_MARKER, external_bin, external_folder,
@@ -119,6 +120,7 @@ class Workspace:
         self.extension_query = None
         self.dump_ticket = None
         self.mcp_import = None
+        self.notify_import = None
         self.compare_progress = None
         self.git_transfer = None
         self.git_paths = {}
@@ -905,6 +907,17 @@ class Workspace:
             if kind == "configuration":
                 owners["new:" + source["relative"]] = project["id"]
 
+    def initialize_git(self, project, body):
+        commit = body.get("initialCommit") is True
+        if not body.get("initGit", commit or ide_settings.stored(self, "initGit") is True):
+            return {}
+        try:
+            return dict(git=initialize_project(project, commit))
+        except (ValueError, OSError) as exc:
+            # 注册已经完成，不能让调用者误以为应重新创建项目。
+            self.events.add("warning", "Git", project["label"], str(exc))
+            return dict(git=dict(error=str(exc)))
+
     def import_infobase(self, body, writer):
         if body.get("action") == "status":
             return self.infobase_import_status(body.get("operationId"))
@@ -929,7 +942,8 @@ class Workspace:
         if Path(root).is_relative_to(folder):
             raise ValueError("Рабочая область не должна находиться внутри каталога ИБ")
         return self.change(dict(op="databaseImport", revision=revision, path=root, label=name, base=base,
-                                extensions=[], importConfiguration=True, bind=True), writer=writer, import_ticket={})
+                                extensions=[], importConfiguration=True, bind=True), writer=writer,
+                           import_ticket={"options": body})
 
     def infobase_import_status(self, operation_id):
         with self.guard:
@@ -1103,7 +1117,7 @@ class Workspace:
                         path = paths[""] / "Configuration.xml"
                         import_ticket["imported"] = dict(projectId=key, applicationId=app["id"],
                                                          configurationPath=path.relative_to(parent).as_posix())
-                return self.publish_import(state, activity, projects[index:], base, generations)
+                return self.publish_import(state, activity, projects[index:], base, generations, import_ticket)
 
         def on_result(result):
             if result["state"] == "cancelled":
@@ -1122,7 +1136,7 @@ class Workspace:
             return self.infobase_import_status(operation_id)
         return self.progress(self.platform)
 
-    def publish_import(self, state, activity, imported, base, generations):
+    def publish_import(self, state, activity, imported, base, generations, import_ticket=None):
         # 单独导入扩展时不能使用所属项目的默认库。
         # Снимок относится к новому проекту и ещё не принадлежит приложению: привязки может и не быть.
         targets = dict(id="", base=base, updates=[p["id"] for p in imported])
@@ -1152,6 +1166,10 @@ class Workspace:
                             file.unlink(missing_ok=True)
                     raise
                 self.events.add("warning", tr("Проекты"), tr("Проект импортирован. Не удалось обновить наблюдателей."), str(exc))
+            if import_ticket is not None:
+                import_ticket["imported"].update(self.initialize_git(imported[0], import_ticket["options"]))
+                if self.notify_import:
+                    self.notify_import(state["revision"], projectId=imported[0]["id"])
             return state["revision"]
 
     def export_attachment(self, state, app, body):
@@ -1360,6 +1378,7 @@ class Workspace:
             projects, apps, defaults = s["projects"], s["apps"], s["defaults"]
             op = b["op"]
             removal = []
+            previous_count = len(projects)
             if op == "refreshForm":
                 extension, rel, scope = self.resolve(b["path"])
                 target = self.require(projects, scope[1:-1] if scope else "main")
@@ -1584,7 +1603,11 @@ class Workspace:
                 for key in self.dumps.keys() - existing:
                     self.release_project(key)
             failure = delete_sources(removal) if removal else None
+            git = self.initialize_git(projects[previous_count], b) if op in ("newProject", "newExternalMember") else {}
             result = self.view()
+            result.update(git)
+            if len(projects) > previous_count:
+                result["addedProjectId"] = projects[previous_count]["id"]
             if failure:
                 result["removalError"] = failure
             return result

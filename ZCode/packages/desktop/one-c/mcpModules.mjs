@@ -161,11 +161,12 @@ export function externalFolderProject(project, projects, apps) {
 }
 
 export async function listProjects(api) {
-  const { projects, apps, defaults } = await api("workspace");
+  const [workspace, { projects, apps, defaults }] = await Promise.all([api("current-workspace"), api("workspace")]);
   const label = (id) => projects.find((p) => p.id === id)?.label;
   // Configurations go first, as before the other kinds were listed.
   const order = (p) => (p.kind === "configuration" ? 0 : 2) + (p.id === "main" ? 0 : 1);
   return {
+    workspace,
     projects: [...projects]
       .sort((a, b) => order(a) - order(b))
       .map((p) => ({
@@ -187,14 +188,14 @@ export async function listProjects(api) {
   };
 }
 
-export async function createExternalMember(api, { projectName, kind, name }) {
+export async function createExternalMember(api, { projectName, kind, name, initGit, initialCommit }) {
   const { projects, revision } = await api("workspace");
   const folder = findProjectByName(projects, projectName, true);
   if (folder.kind !== "externalFolder")
     throw Error("Укажите в projectName общую папку внешних объектов из list_projects (kind=externalFolder).");
   // 从同一个工作区快照读取目标和版本，交给 IDE 已有的创建操作。
-  const { projects: updated } = await api("workspace", "Configuration.xml", {
-    op: "newExternalMember",
+  const { projects: updated, git } = await api("workspace", "Configuration.xml", {
+    op: "newExternalMember", initGit, initialCommit,
     revision,
     id: folder.id,
     kind,
@@ -202,6 +203,7 @@ export async function createExternalMember(api, { projectName, kind, name }) {
   });
   const member = updated.find((p) => p.externalFolder === folder.id && p.label === name);
   return {
+    git,
     projectId: member.id,
     projectName: member.label,
     configuration: updated.find((p) => p.id === member.owner)?.label ?? null,

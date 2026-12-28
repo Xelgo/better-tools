@@ -63,6 +63,7 @@ const activeKey = connection.mcpServers["better-tools"].args[2];
 if (!activeKey || (workspaceKey && workspaceKey !== activeKey))
   throw Error("Этот адрес MCP не соответствует рабочей области. Обновите JSON подключения.");
 workspaceKey = activeKey;
+export const workspaceId = activeKey;
 
 process.stdin.once("end", () => {
   if (!reader) return;
