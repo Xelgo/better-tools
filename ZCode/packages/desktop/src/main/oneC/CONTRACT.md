@@ -9,6 +9,11 @@ The navigator worker owns the incremental search index, including its optional W
 Only the current revision may update the tree or complete a hint request. Load executables
 from the IDE distribution or an explicitly installed development build, never from a 1C project.
 
+The reader records outputPath only for published external builds. The workspace main
+frame may request one-c:reveal-build with a journal event ID. Electron asks that
+window's reader for the verified output and reveals it without opening the file.
+Renderer-supplied paths and ordinary log text are never used for navigation.
+
 The workspace may open temporary, named about:blank panel windows. The original renderer owns
 the panel nodes, editor, debugger and layout. Electron owns window activation, always-on-top
 and display bounds. Only the workspace main frame can control its own panels. Child navigation

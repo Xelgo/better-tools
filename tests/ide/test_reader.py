@@ -528,12 +528,15 @@ class Reader(unittest.TestCase):
         self.assertEqual(file.read_bytes(), b"\xef\xbb\xbf")
 
     def test_workspace_event_history(self):
+        self.api("events", {"level": "error", "message": "test", "outputPath": str(self.config)}, 400)
         self.api("events", {"message": "test", "level": "info"}, 400)
         self.api("events", {"level": "error", "message": "Ошибка", "source": "1С"}, 400)
         self.api("events", after=-1, expected=400)
         self.api("events", {"level": "error", "message": "Сбой проверки token=hidden-value",
                             "details": "at check (http://127.0.0.1:1234/test.js:4:2)"})
         entry = self.api("events")["entries"][-1]
+        self.assertFalse(entry.get("outputPath"))
+        self.assertIsNone(self.api("events/output", id=entry["id"])["outputPath"])
         self.assertEqual(entry["source"], "Интерфейс")
         self.assertNotIn("hidden-value", str(entry))
         self.assertNotIn("127.0.0.1", str(entry))
@@ -550,6 +553,37 @@ class Reader(unittest.TestCase):
                 self.assertEqual(entry in other.events.read(0)["entries"], root == self.root)
             finally:
                 other.close()
+
+    def test_build_history_upgrade(self):
+        import sqlite3
+        from event_log import EventLog
+
+        root = self.root.parent / name()
+        folder = root / ".metadata/BetterTools/logs"
+        folder.mkdir(parents=True)
+        db = sqlite3.connect(folder / "events.sqlite3")
+        with db:
+            db.execute("CREATE TABLE events (id INTEGER PRIMARY KEY, time INTEGER, level TEXT, "
+                       "source TEXT, message TEXT, details TEXT)")
+            db.execute("INSERT INTO events VALUES (1, 0, 'info', 'IDE', 'История', '')")
+        db.close()
+        output = self.root / "bin" / (name() + ".epf")
+        output.parent.mkdir()
+        output.write_bytes(b"epf")
+        log = EventLog(root)
+        try:
+            log.add("info", "1С", output.name, output=output)
+        finally:
+            log.close()
+        log = EventLog(root)
+        self.addCleanup(log.close)
+        rows = log.read(0)["entries"]
+        self.assertEqual(rows[0]["message"], "История")
+        self.assertNotIn("outputPath", rows[0])
+        entry, = [row for row in rows if row.get("outputPath") == str(output)]
+        self.assertEqual(log.build_output(entry["id"]), str(output))
+        output.unlink()
+        self.assertIsNone(log.build_output(entry["id"]))
 
     def test_unavailable_event_storage(self):
         root = self.root.parent / name()
@@ -610,7 +644,8 @@ class Reader(unittest.TestCase):
 
                 # The file includes matches beyond the first page, with the same filters as the list.
                 for index in range(160):
-                    self.workspace.events.add("info", "IDE", "Событие " + str(index))
+                    self.workspace.events.add("info", "IDE", "Событие " + str(index),
+                                              output=self.root / "bin/test.epf" if index == 0 else None)
                 page.select_option("#eventLevel", "info")
                 page.fill("#eventSearch", "Событие ")
                 expect(page.locator("#eventMore")).to_be_visible()
@@ -622,6 +657,7 @@ class Reader(unittest.TestCase):
                 with page.expect_download() as download:
                     page.click("#eventSave")
                 events = json.loads(download.value.path().read_text("utf-8"))
+                self.assertNotIn("outputPath", events[0])
                 self.assertEqual([e["message"] for e in events], ["Событие " + str(i) for i in range(160)])
 
                 resize_message = "ResizeObserver loop completed with undelivered notifications."

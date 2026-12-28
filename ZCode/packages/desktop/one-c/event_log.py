@@ -13,7 +13,7 @@ from storage import checked, migrate_folder, prepare_private_dir, runtime
 LIMIT = 5000
 SCHEMA = """CREATE TABLE IF NOT EXISTS events (
     id INTEGER PRIMARY KEY, time INTEGER NOT NULL, level TEXT NOT NULL,
-    source TEXT NOT NULL, message TEXT NOT NULL, details TEXT NOT NULL
+    source TEXT NOT NULL, message TEXT NOT NULL, details TEXT NOT NULL, outputPath TEXT
 )"""
 WORKSPACE_ACTIONS = {
     "databaseExport": tr.mark("Начата выгрузка XML"),
@@ -64,6 +64,8 @@ class EventLog:
             self.db = sqlite3.connect(checked(path), check_same_thread=False, timeout=0.5)
             self.db.execute("PRAGMA trusted_schema=OFF")
             self.db.execute(SCHEMA)
+            if not any(column[1] == "outputPath" for column in self.db.execute("PRAGMA table_info(events)")):
+                self.db.execute("ALTER TABLE events ADD COLUMN outputPath TEXT")
         except (ValueError, OSError, sqlite3.Error):
             if self.db:
                 self.db.close()
@@ -77,7 +79,7 @@ class EventLog:
         with self.lock:
             self.db.close()
 
-    def add(self, level, source, message, details=""):
+    def add(self, level, source, message, details="", *, output=None):
         message, details = clean(message), clean(details)
         with self.lock:
             stamp = now_ms()
@@ -91,8 +93,9 @@ class EventLog:
             try:
                 with self.db:
                     row = self.db.execute(
-                        "INSERT INTO events(time,level,source,message,details) VALUES(?,?,?,?,?)",
-                        (stamp, level, tr("Интерфейс") if source == "Интерфейс" else source, message, details),
+                        "INSERT INTO events(time,level,source,message,details,outputPath) VALUES(?,?,?,?,?,?)",
+                        (stamp, level, tr("Интерфейс") if source == "Интерфейс" else source, message, details,
+                         str(output) if output else None),
                     )
                     self.db.execute("DELETE FROM events WHERE id <= ?", (row.lastrowid - LIMIT,))
             except sqlite3.Error:
@@ -103,12 +106,27 @@ class EventLog:
             raise ValueError(tr("Неверный номер события"))
         with self.lock:
             try:
-                rows = self.db.execute("SELECT id,time,level,source,message,details FROM events "
+                rows = self.db.execute("SELECT id,time,level,source,message,details,outputPath FROM events "
                                        "WHERE id > ? ORDER BY id LIMIT ?", (after, LIMIT))
-                entries = [dict(row) for row in rows]
+                entries = [{k: v for k, v in dict(row).items() if v is not None} for row in rows]
             except sqlite3.Error:
                 raise ValueError(tr("Не удалось прочитать журнал рабочей области")) from None
             return dict(entries=entries, limit=LIMIT, warning=self.warning)
+
+    def build_output(self, event_id):
+        if not 0 < event_id < 2**63:
+            return None
+        try:
+            with self.lock:
+                row = self.db.execute("SELECT outputPath FROM events WHERE id=?", (event_id,)).fetchone()
+            if row and row[0]:
+                path = Path(row[0])
+                if (path.is_absolute() and path.parent.name == "bin" and path.suffix in (".epf", ".erf")
+                        and checked(path).is_file()):
+                    return str(path)
+        except (OSError, ValueError, sqlite3.Error):
+            pass
+        return None
 
     def renderer(self, body):
         message, details = body.get("message"), body.get("details", "")

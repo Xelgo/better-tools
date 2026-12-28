@@ -9,6 +9,7 @@ contextBridge.exposeInMainWorld("oneCChooseFile", (mode: string, name = "") =>
 contextBridge.exposeInMainWorld("oneCLanguage", (lang: string) => ipcRenderer.send("one-c:language", lang));
 contextBridge.exposeInMainWorld("oneCSaveSettings", (name: string, text: string) =>
   ipcRenderer.invoke("one-c:save-settings", name, text));
+contextBridge.exposeInMainWorld("oneCRevealBuild", (id: number) => ipcRenderer.invoke("one-c:reveal-build", id));
 contextBridge.exposeInMainWorld("oneCErrorArrival", {
   onPending(handler: () => void) {
     ipcRenderer.on("one-c:debug-error-pending", () => handler());

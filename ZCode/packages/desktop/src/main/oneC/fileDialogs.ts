@@ -1,4 +1,4 @@
-import { dialog, type BrowserWindow, type IpcMainInvokeEvent } from "electron";
+import { dialog, shell, type BrowserWindow, type IpcMainInvokeEvent } from "electron";
 import { writeFile } from "node:fs/promises";
 import { basename, extname, isAbsolute } from "node:path";
 import type { translator } from "./language.js";
@@ -61,6 +61,15 @@ export function installFileDialogs(win: BrowserWindow, url: string, current: () 
   }
 
   const ipc = win.webContents.ipc;
+  ipc.handle("one-c:reveal-build", async (event, id: unknown) => {
+    if (!allowed(event) || typeof id !== "number" || !Number.isSafeInteger(id) || id <= 0) return false;
+    const response = await fetch(url + "api/events/output?id=" + id, { redirect: "error" });
+    if (!response.ok) return false;
+    const { outputPath } = await response.json() as { outputPath: string | null };
+    if (!outputPath || !allowed(event)) return false;
+    shell.showItemInFolder(outputPath);
+    return true;
+  });
   ipc.handle("one-c:choose-folder", (event, name: unknown) => {
     const tr = translate();
     if (!allowed(event) || !suggestion(name))
