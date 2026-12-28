@@ -221,8 +221,8 @@ function reconcileTree(nodes, fresh) {
 function refreshChildren(t, refreshed) {
   t.n.children = link(reconcileTree(t.n.children || [], refreshed), t.n);
   paint();
-  if (active?.ready && active.mode === "form" && active.n.parent?.parent === t.n)
-    $("formData").refreshSource?.(t.n);
+  // Тип реквизита может ссылаться на другой объект. Источник проверяет сама панель.
+  if (active?.ready && active.mode === "form") $("formData").refreshSource?.(t.n);
 }
 async function expand(n) {
   await bslContext.expandMetadata(n);
