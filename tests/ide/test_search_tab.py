@@ -381,12 +381,17 @@ class ModuleSearch(Browser):
             expect(hits).to_have_count(1000)
             expect(hits.filter(has_text="обмена")).to_have_count(1)
             expect(page.locator("#searchProgress")).to_contain_text("Показаны первые 1000")
-            # The page still has the project, the server has already detached it.
-            page.evaluate('projects.post({op: "detach", id: "main"})')
+            # Keep the detached project in the page's search scope until it reports the failure.
+            held = []
+            page.route("**/api/workspace?*", held.append, times=1)
+            with page.expect_request("**/api/workspace?*"):
+                page.evaluate('projects.post({op: "detach", id: "main"})')
             expect(self.search(page, "Маркер")).to_have_count(3)
             expect(page.locator("#wsHits > details > summary").filter(has_text="src")).to_contain_text("Не удалось")
             expect(page.locator("#searchProgress")).to_contain_text("Совпадений — 3")
             expect(page.locator("#searchProgress")).to_contain_text("Не удалось проверить полностью — src")
+            held[0].continue_()
+            page.wait_for_function("!projects.nodes.some(p => p.workspaceId === 'main')")
 
     def test_removed_file(self):
         with self.session() as page:
