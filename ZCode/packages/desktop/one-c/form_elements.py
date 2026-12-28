@@ -44,7 +44,10 @@ def form_owner(dump, rel, draft):
 
 
 def paths(dump, rel, raw, draft=None):
-    owner = form_owner(dump, rel, draft)
+    return owner_paths(dump, rel, raw, form_owner(dump, rel, draft))
+
+
+def owner_paths(dump, rel, raw, owner):
     base = rel.partition("/Forms/")[0]
     root = xml(raw)
     available = data_paths(root, owner, dump)
@@ -159,9 +162,9 @@ def describe_kinds(result):
 
 
 def list_reference(dump, rel, raw, draft, path, available=None):
+    owner = form_owner(dump, rel, draft)
     if available is None:
-        available = paths(dump, rel, raw, draft)
-    owner = form_owner(dump, rel, draft) if draft else None
+        available = owner_paths(dump, rel, raw, owner)
     return describe_kinds(dynamic_list.reference_paths(dump, available, path, owner))
 
 
@@ -893,8 +896,8 @@ def project(dump, rel, raw, structure, draft, support, mode, renames=None, pictu
     steps = structure.get("formSteps") if isinstance(structure, dict) else None
     if not isinstance(steps, list) or not steps or len(steps) > 128:
         raise ValueError(tr("От 1 до 128 структурных изменений формы за одно сохранение"))
-    available = paths(dump, rel, raw, draft)
-    owner = form_owner(dump, rel, draft) if draft else None
+    owner = form_owner(dump, rel, draft)
+    available = owner_paths(dump, rel, raw, owner)
     original = source = None
     source_names = ()
     if b"<BaseForm" in raw and any(isinstance(s, dict) and "element" in s for s in steps):
@@ -931,7 +934,7 @@ def project(dump, rel, raw, structure, draft, support, mode, renames=None, pictu
             editing = "attributeType" in step
             before = raw
             raw, name = attribute_step(raw, step["attributeType" if editing else "attribute"], cfg, editing, support, mode, available)
-            available = paths(dump, rel, raw, draft)
+            available = owner_paths(dump, rel, raw, owner)
             if editing:
                 table = step["attributeType"].get("table")
                 # The IDE does not know all fields of a type: with the same type they all stay.
@@ -964,7 +967,7 @@ def project(dump, rel, raw, structure, draft, support, mode, renames=None, pictu
             node = form_field(inspect_xml(raw)["nodes"], "0", "Attribute", name, support, mode)
             added_paths = set()
             if "removeAlways" in spec:
-                available = paths(dump, rel, raw, draft)
+                available = owner_paths(dump, rel, raw, owner)
                 lost = available.get(name, {}).get("lostAlways")
                 if not lost or lost != spec["removeAlways"]:
                     raise ValueError(tr("Состав полей изменился. Проверьте список заново."))
@@ -981,7 +984,7 @@ def project(dump, rel, raw, structure, draft, support, mode, renames=None, pictu
                         added_paths = set(spec["sections"]["always"]).difference(e.text for e in attr.findall("UseAlways/Field"))
                 if "groups" in spec.get("sections", {}) or "keyType" in spec.get("settings", {}):
                     list_sections.check_grouping(raw, node["id"], previous_key, spec.get("sections", {}))
-            available = paths(dump, rel, raw, draft)
+            available = owner_paths(dump, rel, raw, owner)
             current = dynamic_list.with_references(dump, available, added_paths, owner)
             for path in added_paths:
                 if current.get(path, {}).get("table") != name or current[path].get("listParameter"):
@@ -989,7 +992,7 @@ def project(dump, rel, raw, structure, draft, support, mode, renames=None, pictu
         elif "removeAttribute" in step or "renameAttribute" in step:
             remove = "removeAttribute" in step
             raw, name = update_attribute(raw, step["removeAttribute" if remove else "renameAttribute"], remove, support, mode, available)
-            available = paths(dump, rel, raw, draft)
+            available = owner_paths(dump, rel, raw, owner)
         elif "renameItem" in step:
             spec = step["renameItem"]
             raw, changes = form_rename.rename(dump, rel, raw, spec, support, mode)
@@ -1009,11 +1012,11 @@ def project(dump, rel, raw, structure, draft, support, mode, renames=None, pictu
                     or "element" in step):
                 raise ValueError(tr("Нужна форма документа"))
             creation.owner_chain(dump, "/".join(parts[:4]) + ".xml")
-            owner = xml(dump.path("Documents/" + parts[1] + ".xml"))[0]
-            if owner.findtext("Properties/Name") != parts[1]:
+            saved_owner = form_owner(dump, rel, None) if draft else owner
+            if saved_owner is None or saved_owner.findtext("Properties/Name") != parts[1]:
                 raise ValueError(tr("Неверный владелец формы"))
-            raw = managed_forms.change_document_purpose(raw, owner, step["purpose"])
-            available = paths(dump, rel, raw, draft)
+            raw = managed_forms.change_document_purpose(raw, saved_owner, step["purpose"])
+            available = owner_paths(dump, rel, raw, owner)
             name = None
         else:
             element = step["element"]
@@ -1024,7 +1027,7 @@ def project(dump, rel, raw, structure, draft, support, mode, renames=None, pictu
                                    for a in original.findall("Attributes/Attribute"))):
                     raise ValueError(tr("Проверьте главный реквизит и обновите заимствованную форму"))
                 raw = extension_forms.borrowed_form_xml(source[0].path(rel), "Form", raw, main)
-                available = paths(dump, rel, raw, draft)
+                available = owner_paths(dump, rel, raw, owner)
             command = element.get("command") if isinstance(element, dict) else None
             if command and original is not None:
                 own, main = ({c.get("name", "").casefold() for c in part.findall("Commands/Command")}

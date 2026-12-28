@@ -456,7 +456,8 @@ def reference_paths(dump, available, path, owner=None):
     if not field or not field.get("reference"):
         raise ValueError(tr("Колонка не принадлежит этой таблице"))
     table = reference_table(field["dataType"])
-    if owner is not None and table == owner.tag + "." + owner.findtext("Properties/Name", ""):
+    if (owner is not None and owner.findtext("Properties/ObjectBelonging") != "Adopted"
+            and table == owner.tag + "." + owner.findtext("Properties/Name", "")):
         target = owner
     else:
         target = source(dump, table)
