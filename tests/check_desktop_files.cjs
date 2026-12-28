@@ -270,7 +270,11 @@ async function check() {
     assert.deepEqual(legacy, [[true, true, 0], [true, true, 0]]);
     await owner.evaluate(win => { delete win.isMinimized; delete win.restore; });
     await activeTab(form, "xml");
-    await panel.click("#navigator .panelDetach");
+    // Кнопка закрывает собственное окно. Дожидаемся результата команды из главного окна.
+    await Promise.all([
+      panel.waitForEvent("close"),
+      page.evaluate(() => panelDock.findDetached("navigator").querySelector(".panelDetach").click()),
+    ]);
     await page.waitForSelector("#navigator .panelDetach");
     again(module);
     await activeTab(module, "bsl");
