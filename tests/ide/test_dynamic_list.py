@@ -43,7 +43,7 @@ class DynamicList(unittest.TestCase):
         field = "<Attribute><Properties><Name>Товар</Name><Type><Type>cfg:CatalogRef.Товары</Type></Type></Properties></Attribute>"
         field += "<Attribute><Properties><Name>Артикул</Name></Properties></Attribute>"
         write(self.root, "Documents/Заказы.xml", descriptor("Document", "Заказы", field))
-        body = list_settings("Document.Заказы").replace("<ListSettings/>", KEEP)
+        body = list_settings("Document.Заказы", KEEP)
         self.attr = ('<Attribute name="Список" id="1"><Type><Type>cfg:DynamicList</Type></Type>'
                      f'<MainAttribute>true</MainAttribute>{body}</Attribute>')
         self.raw = ('<Form xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" version="2.20">\n'
@@ -273,7 +273,7 @@ class DynamicList(unittest.TestCase):
         dump = Dump(extension)
         dump.base_dump = self.dump
         self.dump = dump
-        raw = self.raw.replace(list_settings("Document.Заказы").replace("<ListSettings/>", KEEP).encode(), b"")
+        raw = self.raw.replace(list_settings("Document.Заказы", KEEP).encode(), b"")
         result, _, paths = self.edit(raw, table="Catalog.Товары")
         self.assertIn("Список.Расш_Цвет", paths)
         self.assertIn("Список.Description", paths)

@@ -548,11 +548,15 @@ def attribute_step(raw, spec, cfg, editing, support, mode, available=None, dump=
     name = existing_name(spec.get("name")) if editing else creation.validate_name(spec.get("name"))
     datatype = description(spec, cfg, form=True)
     table = spec.get("table")
-    declared = [t.text for t in xml(datatype.encode()) if t.tag in ("Type", "TypeSet", "TypeId")]
+    types = xml(datatype.encode())
+    declared = [t.text for t in types if t.tag in ("Type", "TypeSet", "TypeId")]
     if "cfg:DynamicList" in declared and (table or len(declared) != 1):
         raise ValueError(tr("Динамический список можно создать только как отдельный реквизит формы"))
     root = xml(raw)
     parent, section, kind, parent_id = root, "Attributes", "Attribute", "0"
+    if declared == ["cfg:DynamicList"] and (not editing or not any(
+            t.text == "cfg:DynamicList" for t in root.findall(f"Attributes/Attribute[@name='{name}']/Type/Type"))):
+        datatype += managed_forms.list_settings("")
     if table or editing:
         nodes = inspect_xml(raw)["nodes"]
     if table:
@@ -567,7 +571,6 @@ def attribute_step(raw, spec, cfg, editing, support, mode, available=None, dump=
         if not field:
             raise ValueError(tr("Тип реквизита формы недоступен для изменения"))
         # 已绑定的控件和新建控件使用同一套类型约束。
-        types = xml(datatype.encode())
         if any(p["key"] == "MainAttribute" and p["value"] == "true" for p in node["props"]):
             if not form_object(read_types(types, form=True)):
                 raise ValueError(tr("Выберите один тип объекта для основного реквизита"))
@@ -994,9 +997,10 @@ def project(dump, rel, raw, structure, draft, support, mode, renames=None, pictu
             name = None
         elif "dynamicList" in step:
             spec = step["dynamicList"]
-            if (not isinstance(spec, dict) or spec.keys() not in ({"name", "settings"}, {"name", "removeAlways"},
-                                                                 {"name", "sections"}, {"name", "settings", "sections"})
-                    or not mode or ("settings" in spec and not isinstance(spec["settings"], dict))):
+            if (not isinstance(spec, dict) or not mode or "name" not in spec or len(spec) < 2
+                    or spec.keys() != {"name", "removeAlways"} and (
+                        spec.keys() - {"name", "settings", "sections", "userSettings"}
+                        or not all(isinstance(v, dict) for k, v in spec.items() if k != "name"))):
                 raise ValueError(tr("Настройки списка недоступны для изменения"))
             name = existing_name(spec["name"])
             node = form_field(inspect_xml(raw)["nodes"], "0", "Attribute", name, support, mode)
@@ -1017,6 +1021,8 @@ def project(dump, rel, raw, structure, draft, support, mode, renames=None, pictu
                     if "always" in spec["sections"]:
                         # Общий реквизит или поле сложного запроса может отсутствовать в дереве.
                         added_paths = set(spec["sections"]["always"]).difference(e.text for e in attr.findall("UseAlways/Field"))
+                if "userSettings" in spec:
+                    raw = list_sections.set_user_settings(raw, node["id"], spec["userSettings"])
                 if "groups" in spec.get("sections", {}) or "keyType" in spec.get("settings", {}):
                     list_sections.check_grouping(raw, node["id"], previous_key, spec.get("sections", {}))
             available = owner_paths(dump, rel, raw, owner)

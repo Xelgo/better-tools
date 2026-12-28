@@ -33,7 +33,7 @@ class ListEditor(McpArea):
         return result
 
     def fixture(self, content):
-        body = list_settings(self.table).replace("<ListSettings/>", content)
+        body = list_settings(self.table, content)
         attr = f'<Attribute xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" name="{self.list_name}" id="2"><Type><Type>cfg:DynamicList</Type></Type>{body}</Attribute>'
         raw = self.file.read_bytes().replace(b"</Attributes>", attr.encode() + b"</Attributes>")
         self.file.write_bytes(raw)
@@ -442,7 +442,7 @@ class ListEditor(McpArea):
         body = f'<Settings xsi:type="DynamicList">{settings}<ListSettings/></Settings>'
         if always:
             body = f"<UseAlways><Field>{always}</Field></UseAlways>" + body
-        raw = raw.replace(list_settings(self.table).encode(), body.encode())
+        raw = raw.replace(list_settings(self.table, "<ListSettings/>").encode(), body.encode())
         self.file.write_bytes(raw)
         return raw
 

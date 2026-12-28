@@ -169,7 +169,11 @@ window.formList = (() => {
       ({ key, label, value, removeAlways, group: tr.mark("Динамический список"), kind: "formDetail", list: true }));
   }
   function sectionsEditor(t, node, locked) {
-    const initial = t.doc.layout.listSources[node.name].sections;
+    const { sections: initial, userSettings } = t.doc.layout.listSources[node.name];
+    const flags = { ...userSettings };
+    const include = $("listInclude");
+    include.disabled = locked;
+    include.onchange = () => { flags[tab] = include.checked; };
     const draft = structuredClone(initial);
     const names = { source: tr("Запрос"), fields: tr("Поля"), calculated: tr("Вычисляемые поля"),
       parameters: tr("Параметры"), dataParameters: tr("Значения параметров"), filter: tr("Отбор"), order: tr("Порядок"),
@@ -318,6 +322,9 @@ window.formList = (() => {
       for (const button of $("listTabs").children) button.setAttribute("aria-pressed", String(tab === button.dataset.listTab));
       if (source) return;
       rows.replaceChildren();
+      include.parentElement.hidden = !Object.hasOwn(flags, tab);
+      include.disabled = locked || flags[tab] == null;
+      include.checked = flags[tab] === true;
       const list = draft[tab];
       $("listAddRow").hidden = locked || !list;
       copy.hidden = locked || tab !== "fields" || !list;
@@ -334,8 +341,13 @@ window.formList = (() => {
       rows.lastElementChild.querySelector("input")?.focus();
     };
     paint();
-    return () => Object.fromEntries(Object.entries(draft).filter(([key, list]) =>
-      JSON.stringify(initial[key]) !== JSON.stringify(list)));
+    return patch => {
+      const sections = Object.fromEntries(Object.entries(draft).filter(([key, list]) =>
+        JSON.stringify(initial[key]) !== JSON.stringify(list)));
+      const changed = Object.entries(flags).filter(([key, enabled]) => userSettings[key] !== enabled);
+      if (Object.keys(sections).length) patch.sections = sections;
+      if (changed.length) patch.userSettings = Object.fromEntries(changed);
+    };
   }
 
   function open(t, node, focus) {
@@ -361,6 +373,7 @@ window.formList = (() => {
       `<textarea id="listQuery" spellcheck="false" aria-label="${esc(tr("Запрос списка"))}"></textarea></div>` +
       `<p class="warning" id="listNotice" hidden>${esc(tr("После применения список вернётся к основной таблице. Текст запроса будет удалён."))}</p></div>` +
       '<div id="listSection" hidden><datalist id="listFieldNames"></datalist><datalist id="listOptionNames"></datalist>' +
+      `<label class="wsCheck"><input type="checkbox" id="listInclude">${esc(tr("Включать в пользовательские настройки"))}</label>` +
       `<button type="button" id="listAddRow">${esc(tr("Добавить"))}</button><div id="listRows"></div></div></div>`,
       locked ? "" : tr("Применить"), async () => {
         if (locked) return;
@@ -376,12 +389,11 @@ window.formList = (() => {
             if (!keys.disabled && keys.value !== initialKeys) next.keys = keys.value.split(/[,\s]+/).filter(Boolean);
           }
         }
-        const sections = changes();
         const patch = { name: node.name };
         const changed = Object.entries(next).filter(([k, value]) => JSON.stringify(value) !== JSON.stringify(s[k]));
         if (changed.length) patch.settings = Object.fromEntries(changed);
-        if (Object.keys(sections).length) patch.sections = sections;
-        if (patch.settings || patch.sections) await formElementsDraft.changeList(t, patch);
+        changes(patch);
+        if (patch.settings || patch.sections || patch.userSettings) await formElementsDraft.changeList(t, patch);
       });
     const changes = sectionsEditor(t, node, locked);
     const table = $("listTable"), query = $("listQuery"), manual = $("listManual");

@@ -119,7 +119,7 @@ def update(raw, root, node, spec, dump):
         return raw
     old = settings(attr)
     spec = apply_settings(old, spec)
-    parts = values(spec, old, dump, box is None)
+    parts = values(spec, old, dump, box is None or not old["manual"] and not old["table"])
     if not spec["autoFill"]:
         prefix = attr.get("name", "").casefold() + "."
         paths = (e.text or "" for e in root.findall("ChildItems//DataPath"))

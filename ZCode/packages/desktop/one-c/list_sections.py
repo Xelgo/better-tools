@@ -5,6 +5,7 @@ import re
 from xml.etree.ElementTree import SubElement
 from xml.sax.saxutils import escape
 
+import choice_forms
 import creation
 from designer_xml import formatted, namespaces
 from dynamic_list import BAD_TEXT, ORDER
@@ -275,6 +276,75 @@ def qualify(content):
     return tag + NS + ">" + rest
 
 
+USER_IDS = {
+    "filter": choice_forms.SETTINGS["filter"],
+    "order": choice_forms.SETTINGS["order"],
+    "appearance": choice_forms.SETTINGS["conditionalAppearance"],
+    "groups": choice_forms.ITEMS_ID,
+}
+
+
+def user_path(key):
+    return (*LAYOUT[key][0], "itemsUserSettingID" if key == "groups" else "userSettingID")
+
+
+def included(attr, key):
+    node = attr
+    for tag in user_path(key):
+        children = node.findall(tag)
+        if not children:
+            return False
+        if len(children) != 1:
+            return None
+        node = children[0]
+    return True if not len(node) and not node.attrib and (node.text or "").strip() else None
+
+
+def user_settings(attr):
+    return {key: included(attr, key) for key in USER_IDS}
+
+
+def insert_missing(raw, ref, parent, path, index, content):
+    for wrapper in reversed(path[index:]):
+        tag = "dcsset:" + wrapper if wrapper in LIST_ORDER else wrapper
+        content = f"<{tag}>{content}</{tag}>"
+    sequence = ("UseAlways", "Save", "FunctionalOptions", "Settings") if index == 0 else ORDER if index == 1 else LIST_ORDER
+    before = rank(parent, path[index], sequence)
+    return creation.insert(raw, ref, formatted(qualify(content), ref.count(".") + 1), before, container=parent.tag)
+
+
+def set_user_settings(raw, ref, changes):
+    require(changes.keys() <= USER_IDS.keys())
+    for key, enabled in changes.items():
+        parent = locate(xml(raw), ref)
+        current = included(parent, key)
+        require(isinstance(enabled, bool) and current is not None)
+        # У существующего раздела может быть собственный идентификатор. Меняем только сам флажок.
+        if current == enabled:
+            continue
+        *path, tag = user_path(key)
+        address = ref
+        content = f"<dcsset:{tag}>{USER_IDS[key]}</dcsset:{tag}>"
+        for i, name in enumerate(path):
+            child = parent.find(name)
+            if child is None:
+                raw = insert_missing(raw, address, parent, path, i, content)
+                break
+            address += "." + str(list(parent).index(child))
+            parent = child
+        else:
+            if enabled:
+                start, end = _spans(raw, {address}, whole=True)[address]
+                container = re.match(rb"<([^\s/>]+)", raw[start:end])[1].decode()
+                raw = creation.insert(raw, address, qualify(content), container=container)
+            else:
+                target = address + "." + str(list(parent).index(parent.find(tag)))
+                start, end = _spans(raw, {target}, whole=True)[target]
+                require(b"<!" not in raw[start:end] and b"<?" not in raw[start:end])
+                raw = raw[:start] + raw[end:]
+    return raw
+
+
 def replace(raw, ref, key, values):
     attr = locate(xml(raw), ref)
     path, tag, order = LAYOUT[key]
@@ -292,13 +362,7 @@ def replace(raw, ref, key, values):
     for i, name in enumerate(path):
         child = parent.find(name)
         if child is None:
-            content = "".join(parts)
-            for wrapper in reversed(path[i:]):
-                tag_name = "dcsset:" + wrapper if wrapper in LIST_ORDER else wrapper
-                content = f"<{tag_name}>{content}</{tag_name}>"
-            sequence = ("UseAlways", "Save", "FunctionalOptions", "Settings") if i == 0 else ORDER if i == 1 else LIST_ORDER
-            before = rank(parent, name, sequence)
-            return creation.insert(raw, ref, formatted(qualify(content), ref.count(".") + 1), before, container=parent.tag)
+            return insert_missing(raw, ref, parent, path, i, "".join(parts))
         ref += "." + str(list(parent).index(child))
         parent = child
 

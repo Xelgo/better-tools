@@ -548,6 +548,9 @@ function registerDynamicList(tool, fqn, formFile) {
     functionalOptions: z.array(z.strictObject({ name: field })).describe("Функциональные опции реквизита формы"),
     always: z.array(field).describe("Полные пути из dataPaths этой таблицы, например Список.Ref.Code."),
   }).partial();
+  const userSettings = z.strictObject({
+    filter: z.boolean(), order: z.boolean(), appearance: z.boolean(), groups: z.boolean(),
+  }).partial().describe("Включать в пользовательские настройки. Передайте только изменяемые флажки.");
   const settings = z.strictObject({
     table: z.string().describe("Полное имя основной таблицы, например Catalog.Товары. Пустая строка для запроса без таблицы."),
     manual: z.boolean(), read: z.boolean(), query: z.string(),
@@ -555,7 +558,7 @@ function registerDynamicList(tool, fqn, formFile) {
     autoFill: z.boolean().describe("Оставьте включённым для привязки колонок и полей ключа"), autoSave: z.boolean(), getInvisible: z.boolean(),
   }).partial();
   tool("form_dynamic_list",
-    "Прочитать динамический список по имени реквизита name. Для записи передайте revision и изменения settings или sections. " +
+    "Прочитать динамический список по имени реквизита name. Для записи передайте revision и изменения settings, sections или userSettings. " +
     "Создать реквизит — create=true и settings.table либо manual=true с query внутри settings. Без основной таблицы задайте keyType и keys. При keyType=Auto поля ключа очищаются. " +
     "Каждый переданный раздел sections заменяет свои строки целиком, [] очищает, null в ответе означает только чтение. " +
     "Для отбора, порядка, группировки и оформления укажите поле без имени списка. Для всей строки оформления field пустое. " +
@@ -563,11 +566,11 @@ function registerDynamicList(tool, fqn, formFile) {
     "Отдельные таблицы настроек доступны по путям .Filter, .Order, .Group, .ConditionalAppearance и .Parameters, " +
     "для поля настроек задайте kind=InputField. Колонки параметров доступны по пути .DataParameters.Имя. Свойства таблицы и CommandSet меняет form_element_properties, события — bind_form_event.",
     { formPath: fqn, name: field, revision: field.optional(), create: z.boolean().optional(),
-      settings: settings.optional(), sections: sections.optional() },
-    async ({ formPath, name, revision, create, settings, sections }, project) => {
+      settings: settings.optional(), sections: sections.optional(), userSettings: userSettings.optional() },
+    async ({ formPath, name, revision, create, settings, sections, userSettings }, project) => {
       const file = await formFile(project, formPath);
       const doc = await project.api("document", file);
-      const write = create || settings || sections;
+      const write = create || settings || sections || userSettings;
       if (write && !revision) throw Error("Для записи передайте revision из снимка формы");
       if (revision && revision !== doc.revision) throw Error("Версия формы изменилась");
       const lists = doc.layout?.listSources ?? {};
@@ -578,7 +581,7 @@ function registerDynamicList(tool, fqn, formFile) {
         const tables = doc.nodes.filter(n => n.kind === "Table" && n.props.some(p => p.key === "DataPath" && p.value === name))
           .map(n => ({ name: n.name, ref: n.id }));
         const settings = { ...source.settings, keyType: source.settings.keyType || "Auto" };
-        return { name, revision: doc.revision, settings, sections: source.sections, tables };
+        return { name, revision: doc.revision, settings, sections: source.sections, userSettings: source.userSettings, tables };
       }
       checkFormSource(doc, { attribute: name });
       if (create && !settings) throw Error("Укажите основную таблицу или произвольный запрос в settings");
@@ -588,6 +591,7 @@ function registerDynamicList(tool, fqn, formFile) {
         dynamicList.settings = settings.keyType === "Auto" ? { ...settings, keyType: "", keys: [] } : settings;
       }
       if (sections) dynamicList.sections = sections;
+      if (userSettings) dynamicList.userSettings = userSettings;
       const formSteps = create ? [{ attribute: { name, type: "DynamicList" } }] : [];
       formSteps.push({ dynamicList });
       const saved = await project.api("save", file, { revision, changes: {}, structure: { formSteps } });
