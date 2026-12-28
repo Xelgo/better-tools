@@ -84,6 +84,60 @@ class FormTyping(unittest.TestCase):
                 expect(data).to_have_value("Строки.Колонка2")
             browser.close()
 
+    def test_designer_conditions_follow_edits(self):
+        controls = ('<Table name="Таблица" id="1"><ChildItems>'
+                    '<ColumnGroup name="Шапка" id="2"><HeaderDataPath>Данные</HeaderDataPath>'
+                    '<ChildItems><InputField name="Колонка" id="3"/></ChildItems></ColumnGroup>'
+                    '</ChildItems></Table>'
+                    '<UsualGroup name="Карточка" id="4"><ShowAsCard>false</ShowAsCard>'
+                    '<TitleDataPath>Данные</TitleDataPath></UsualGroup>'
+                    '<InputField name="Выбор" id="5"><DataPath>Варианты</DataPath></InputField>')
+        with TemporaryDirectory() as temp, sync_playwright() as tools:
+            root = Path(temp).resolve() / "Проект"
+            data = project(root, controls)
+            form = root / data["path"] / "Ext/Form.xml"
+            attributes = ('<Attribute name="Данные" id="2"><Type><Type>xs:string</Type></Type></Attribute>'
+                          '<Attribute name="Варианты" id="3"><Type><Type>v8:ValueListType</Type></Type></Attribute>')
+            form.write_text(form.read_text("utf-8-sig").replace('version="2.20"', 'version="2.21"')
+                            .replace("</Attributes>", attributes + "</Attributes>"), encoding="utf-8")
+            browser = launch(tools)
+            with reader(root) as url:
+                page = browser.new_page(viewport={"width": 1600, "height": 960})
+                page.goto(url)
+                page.wait_for_selector("#tree .row")
+                page.evaluate("path => window.openReference(path)", data["path"] + ".xml")
+
+                def row(key):
+                    return page.locator(f'#palette [data-key="{key}"]')
+
+                for name, flag, dependent in (("Выбор", "ExtendedEditMultipleValues", "AllowInputEmptyMultipleValues"),
+                                               ("Карточка", "ShowAsCard", "BackPicture"),
+                                               ("Шапка", "ShowInHeader", "HeaderPicture")):
+                    with self.subTest(flag=flag):
+                        page.locator("#outline .part").get_by_text(name, exact=True).click()
+                        if not page.locator("#palette").is_visible():
+                            page.keyboard.press("F4")
+                        toggle = row(flag).locator('input[type="checkbox"]')
+                        expect(toggle).to_be_enabled()
+                        self.assertEqual(row(dependent).count(), 0)
+                        toggle.click()
+                        self.assertEqual(row(dependent).count(), 1)
+                        expect(toggle).to_be_focused()
+                        if name != "Выбор":
+                            header = name == "Шапка"
+                            path = row("HeaderDataPath" if header else "TitleDataPath").locator("input")
+                            style = row("HeaderFormat" if header else "Format")
+                            self.assertGreater(style.count(), 0)
+                            path.fill("")
+                            self.assertEqual(style.count(), 0)
+                            expect(path).to_be_focused()
+                            page.keyboard.type("Item")
+                            expect(path).to_have_value("Item")
+                            self.assertGreater(style.count(), 0)
+                        toggle.click()
+                        self.assertEqual(row(dependent).count(), 0)
+            browser.close()
+
     def test_large_form_width_scroll_and_module(self):
         controls = "".join(
             f'<InputField name="Поле{i}" id="{i}"><DataPath>Данные{i}</DataPath>'
