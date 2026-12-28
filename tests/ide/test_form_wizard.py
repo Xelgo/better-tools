@@ -121,13 +121,56 @@ class FormWizard(Browser):
                 page.check("#metadataDefault")
                 self.create(page, name)
                 self.assertIsNone(xml(self.form(GOODS, name)).find("ChildItems"))
-                page.locator("#formData .mainAttribute").drag_to(page.locator('#outline [data-ref="0"]'))
+                expect(page.frame_locator("#preview iframe").locator("#form-preview")).to_be_visible()
+                page.wait_for_function("active.support && !active.previewing && !active.saving")
+                page.locator('#formData .mainAttribute[draggable="true"]').drag_to(page.locator('#outline [data-ref="0"]'))
+                columns = page.locator("#newListColumns")
+                expect(columns.locator('input[value="Список.Description"]')).to_be_checked()
+                nested = columns.locator('input[value="Список.Ref.Description"]')
+                expect(nested).to_have_count(0)
+                columns.locator('[data-list-reference="Список.Ref"] > summary').click()
+                expect(nested).to_be_visible()
+                expect(nested).not_to_be_checked()
+                defaults = columns.locator("input:checked").evaluate_all("nodes => nodes.map(n => n.value)")
+                self.assertEqual(defaults, ["Список.Description", "Список.Code", "Список.Артикул"])
+                if purpose == "CHOICE":
+                    nested.check()
+                    columns.locator('input[value="Список.Ref"]').check()
+                page.click("#wsApply")
+                expect(columns).to_be_hidden()
                 page.wait_for_function("active.dirty && !active.previewing")
                 page.evaluate("saveActive()")
                 page.wait_for_function("!active.dirty && !active.saving")
                 table = xml(self.form(GOODS, name)).find("ChildItems/Table")
                 self.assertEqual(table.findtext("DataPath"), "Список")
+                paths = [c.findtext("DataPath") for c in table.find("ChildItems")]
+                expected = defaults + (["Список.Ref", "Список.Ref.Description"] if purpose == "CHOICE" else [])
+                self.assertEqual(paths, expected)
                 self.assertEqual(table.findtext("ChoiceMode") == "true", purpose == "CHOICE")
+
+    def test_other_catalog_refresh_with_form_draft(self):
+        path = ORDER[:-4] + "/Forms/Форма"
+        write(self.root, ORDER, descriptor("Document", "Заказ", "<Form>Форма</Form>"))
+        write(self.root, path + ".xml", descriptor("Form", "Форма"))
+        write(self.root, path + "/Ext/Form.xml", """<Form version="2.20" xmlns:v8="v8">
+            <ChildItems><InputField name="Код" id="1"/></ChildItems>
+            <Attributes><Attribute name="Товар" id="1"><Type><v8:Type>cfg:CatalogObject.Товары</v8:Type>
+            </Type></Attribute></Attributes></Form>""")
+        with self.session() as page:
+            page.evaluate("path => openReference(path)", path + ".xml")
+            page.click('#formData [data-expand="Товар"]')
+            expect(page.locator("#formData")).to_contain_text("Артикул")
+            page.locator("#outline .part").get_by_text("Код", exact=True).click()
+            page.click("#removeFormElement")
+            self.assertTrue(page.evaluate("active.dirty && active.removed.length === 1"))
+            page.evaluate('window.beforeRefresh = $("outline").firstElementChild')
+            write(self.root, GOODS, descriptor("Catalog", "Товары", field("НоваяЦена", "xs:decimal")))
+            page.evaluate("path => refreshBorrowedMetadata(projects.forPath(path), [path])", GOODS)
+            expect(page.locator("#formData")).to_contain_text("НоваяЦена")
+            expect(page.locator("#formData")).not_to_contain_text("Артикул")
+            self.assertTrue(page.evaluate("beforeRefresh.isConnected && active.dirty && active.removed.length === 1"))
+            page.click("#undoDraft")
+            expect(page.locator("#outline .part").get_by_text("Код", exact=True)).to_be_visible()
 
     def test_owner_refresh_during_drag(self):
         with self.session() as page:
@@ -145,6 +188,8 @@ class FormWizard(Browser):
             # После dragover приходит ответ о составе справочника. Отпускаем мышь без нового движения.
             page.evaluate("path => refreshBorrowedMetadata(projects.forPath(path), [path])", GOODS)
             page.mouse.up()
+            expect(page.locator("#newListColumns")).to_be_visible()
+            page.click("#wsApply")
             expect(page.locator("#outline .part").get_by_text("Список", exact=True)).to_be_visible()
             self.assertTrue(page.evaluate("active.dirty"))
 
@@ -163,6 +208,8 @@ class FormWizard(Browser):
                     page.click("#removeFormElement")
                     expect(row).to_have_count(0)
                     page.locator("#formData .mainAttribute").drag_to(page.locator('#outline [data-ref="0"]'))
+                    expect(page.locator("#newListColumns")).to_be_visible()
+                    page.click("#wsApply")
                     expect(row).to_be_visible()
                     page.wait_for_function("!active.previewing && active.dirty")
                 page.click("#undoDraft")

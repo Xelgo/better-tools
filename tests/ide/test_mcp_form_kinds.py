@@ -1,5 +1,7 @@
 """The MCP palette, structure steps and form snapshot use the same reader."""
 
+import json
+
 from test_mcp_modules import McpArea, PURPOSE
 from test_mcp_extension import configuration
 from test_mcp_form_rename import ReaderClient, files
@@ -45,7 +47,7 @@ class McpFormKinds(McpArea):
         self.assertEqual(list(state["dataPaths"][main + ".Date"]["kinds"]),
                          ["InputField", "LabelField", "CalendarField"])
         self.assertEqual(list(state["dataPaths"][main + "." + self.data["table"] + ".LineNumber"]["kinds"]),
-                         ["InputField", "LabelField", "CheckBoxField", "PictureField", "ProgressBarField"])
+                         ["InputField", "LabelField", "CheckBoxField", "PictureField"])
         before = files(self.root)
         key = name()
         self.request(ADD, revision=state["revision"], name=key, kind="RadioButtonField", dataPath=self.path)
@@ -92,6 +94,52 @@ class McpFormKinds(McpArea):
             fresh = ReaderClient(origin).call(SNAPSHOT, formPath=self.form)
         reopened = next(n for n in fresh["children"] if n["name"] == key)
         self.assertEqual((reopened["kind"], reopened["data"]), ("InputField", alternate))
+
+    def test_automatic_bar_and_table_addition(self):
+        self.fixture('<Table name="Grid" id="4"><SearchStringAddition name="Search" id="5"/></Table>')
+        self.attach("configuration", self.root)
+        state = self.request(SNAPSHOT)
+        bar = self.request(PROPS, refs=[state["barRef"]], revision=state["revision"])
+        self.assertEqual([p["key"] for p in bar["properties"]], ["DisplayImportance", "Autofill", "HorizontalAlign"])
+        column = state["children"][0]["SearchStringAddition"]
+        args = dict(refs=[column["ref"]], revision=state["revision"])
+        props = {p["key"]: p for p in self.request(PROPS, **args)["properties"]}
+        self.assertNotIn("AdditionSource", props)
+        self.assertNotIn("ElementKind", props)
+        self.assertFalse(props["Enabled"]["readOnly"])
+        self.request(PROPS, **args, changes=[dict(name="Enabled", value=False)])
+        form = xml(self.root / self.data["path"] / "Ext/Form.xml")
+        self.assertEqual(form.findtext("ChildItems/Table/SearchStringAddition/Enabled"), "false")
+
+    def test_composer_table_palette_and_attribute_tree(self):
+        self.fixture('<Table name="User" id="1"><DataPath>Composer.UserSettings</DataPath></Table>'
+                     '<Table name="Fixed" id="2"><DataPath>Composer.FixedSettings</DataPath></Table>')
+        source = self.root / self.data["path"] / "Ext/Form.xml"
+        composer = (b'<Attribute name="Composer" id="2"><Type><v8:Type>dcsset:SettingsComposer</v8:Type>'
+                    b'</Type></Attribute>')
+        source.write_bytes(source.read_bytes().replace(b'version="2.20"', b'version="2.21"')
+                           .replace(b"</Attributes>", composer + b"</Attributes>"))
+        self.attach("configuration", self.root)
+        state = self.request(SNAPSHOT)
+        for table in state["children"]:
+            props = self.request(PROPS, refs=[table["ref"]], revision=state["revision"])["properties"]
+            for key in ("ViewMode", "ComplexSettingsViewMode"):
+                self.assertEqual(any(p["key"] == key for p in props), table["name"] == "User")
+        self.assertEqual(state["dataPaths"]["Composer.UserSettings.Use"]["kind"], "CheckBoxField")
+        with reader(self.root) as url, sync_playwright() as playwright:
+            browser = launch(playwright, headless=True)
+            try:
+                page = browser.new_page(viewport={"width": 1520, "height": 950})
+                page.goto(url)
+                page.wait_for_selector("#tree .row")
+                page.evaluate("path => window.openReference(path)", self.data["path"] + ".xml")
+                tree = page.locator("#formData")
+                tree.locator('[data-expand="Composer"]').click()
+                tree.locator('[data-expand="Composer.UserSettings"]').click()
+                expect(tree.locator('[data-form-path="Composer.UserSettings.Use"]')).to_be_visible()
+                expect(tree.locator('[data-form-path="Composer"]')).to_have_count(0)
+            finally:
+                browser.close()
 
     def test_attribute_types_and_default_views(self):
         self.attach("configuration", self.root)
@@ -361,6 +409,209 @@ class McpFormKinds(McpArea):
                          changes=[dict(name="UserVisible", value=dict(common=True, roles={name(): False}))])
         self.assertIn("error", error)
         self.assertEqual(files(self.root), before)
+
+    def test_palette_scope_and_saved_xml(self):
+        self.fixture('<CheckBoxField name="Flag" id="1"><ShowInFooter>false</ShowInFooter><!--keep-->'
+                     '<Unknown>old</Unknown></CheckBoxField>'
+                     '<ProgressBarField name="Progress" id="2"/>'
+                     '<Table name="Rows" id="3"><ChildItems><ColumnGroup name="Group" id="4"><ChildItems>'
+                     '<CheckBoxField name="Cell" id="5"/></ChildItems></ColumnGroup></ChildItems></Table>')
+        self.attach("configuration", self.root)
+        state = self.request(SNAPSHOT)
+        flag, progress, table = state["children"]
+        cell = table["children"][0]["children"][0]
+        args = dict(revision=state["revision"], refs=[flag["ref"]])
+
+        def props(*nodes):
+            res = self.request(PROPS, revision=state["revision"], refs=[node["ref"] for node in nodes])
+            return {p["key"]: p for p in res["properties"]}
+
+        fields = props(flag)
+        self.assertEqual(list(fields)[:4], ["Name", "Title", "ElementKind", "DataPath"])
+        self.assertEqual(fields["CheckBoxType"]["editor"], "choice")
+        self.assertEqual(fields["CheckBoxType"]["default"], "Auto")
+        self.assertFalse(fields["ShowInFooter"]["readOnly"])
+        self.assertEqual(fields["ShowInFooter"]["value"], "false")
+        self.assertEqual(fields["Unknown"]["value"], "old")
+        self.assertGreater(list(fields).index("ShowInFooter"), list(fields).index("ToolTipRepresentation"))
+        self.assertEqual(fields["ShowInFooter"]["group"], "Использование")
+        self.assertLess(list(fields).index("ShowInFooter"), list(fields).index("TitleFont"))
+        self.assertNotIn("BackColor", fields)
+        self.assertNotIn("CheckBoxType", props(cell))
+        self.assertIn("ShowInFooter", props(cell))
+        self.assertIn("ShowInFooter", props(flag, cell))
+        bar = props(progress)
+        self.assertEqual(bar["MaxValue"]["default"], "100")
+        self.assertEqual(bar["MinValue"]["group"], "Данные")
+        self.assertNotIn("MaxWidth", bar)
+        self.assertNotIn("FooterText", bar)
+        source = self.root / (self.data["path"] + "/Ext/Form.xml")
+        before = source.read_bytes()
+        for key in ("BackColor", "Orientation"):
+            error = self.ask(PROPS, self.root.name, formPath=self.form, **args,
+                             changes=[dict(name=key, value="false")])
+            self.assertIn("CheckBoxField", error["error"])
+            self.assertIn(key, error["error"])
+            self.assertEqual(source.read_bytes(), before)
+        saved = self.request(PROPS, **args, changes=[dict(name="Visible", value=False)])
+        self.assertIn(b"<ShowInFooter>false</ShowInFooter><!--keep--><Unknown>old</Unknown>", source.read_bytes())
+        args["revision"] = saved["revision"]
+        self.request(PROPS, **args, changes=[dict(name="ShowInFooter", value=True), dict(name="Unknown", value="new")])
+        self.assertNotIn(b"ShowInFooter", source.read_bytes())
+        self.assertIn(b"<!--keep--><Unknown>new</Unknown>", source.read_bytes())
+
+    def test_properties_in_one_request(self):
+        self.fixture('<InputField name="Text" id="1"/><RadioButtonField name="Switch" id="2"/>'
+                     '<PictureField name="Image" id="3"/>')
+        self.attach("configuration", self.root)
+        for index, control, value, dependent, setting in (
+                (0, "AutoMaxWidth", False, "MaxWidth", 40),
+                (0, "AutoMaxHeight", False, "MaxHeight", 12),
+                (1, "RadioButtonType", "Tumbler", "ItemHeight", 7),
+                (2, "EnableDrag", True, "FileDragMode", "AsFile")):
+            with self.subTest(control=control):
+                state = self.request(SNAPSHOT)
+                args = dict(refs=[state["children"][index]["ref"]], revision=state["revision"])
+                change = dict(name=dependent, value=setting)
+                denied = self.ask(PROPS, self.root.name, formPath=self.form, **args, changes=[change])
+                self.assertIn(control, denied["error"])
+                changes = [dict(name=control, value=value), change]
+                if control in ("AutoMaxHeight", "RadioButtonType"):
+                    changes.reverse()
+                saved = self.request(PROPS, **args, changes=changes)
+                args["revision"] = saved["revision"]
+                props = {p["key"]: p for p in self.request(PROPS, **args)["properties"]}
+                self.assertEqual(props[dependent]["value"], str(setting))
+
+    def test_kind_refusal_names_clearable_properties(self):
+        self.fixture('<InputField name="Text" id="1"><DataPath>Code</DataPath>'
+                     '<MaxWidth>40</MaxWidth><MinWidth>0</MinWidth><ChoiceListButton>true</ChoiceListButton>'
+                     '<AvailableTypes><v8:Type>xs:string</v8:Type></AvailableTypes></InputField>')
+        source = self.root / self.data["path"] / "Ext/Form.xml"
+        source.write_bytes(source.read_bytes().replace(
+            b"</Attributes>", b'<Attribute name="Code" id="2"><Type><Type>xs:string</Type></Type></Attribute></Attributes>'))
+        self.attach("configuration", self.root)
+        state = self.request(SNAPSHOT)
+        args = dict(refs=[state["children"][0]["ref"]], revision=state["revision"])
+        change = [dict(name="ElementKind", value="RadioButtonField")]
+        denied = self.ask(PROPS, self.root.name, formPath=self.form, **args, changes=change)
+        props = {p["key"]: p for p in self.request(PROPS, **args)["properties"]}
+        reset = []
+        for key in ("MaxWidth", "MinWidth", "ChoiceListButton", "AvailableTypes"):
+            self.assertIn(key, denied["error"])
+            self.assertFalse(props[key]["readOnly"])
+            reset.append(dict(name=key, value=props[key]["default"]))
+        args["revision"] = self.request(PROPS, **args, changes=reset)["revision"]
+        self.request(PROPS, **args, changes=change)
+        self.assertEqual(xml(source).findtext("ChildItems/RadioButtonField/DataPath"), "Code")
+
+    def test_tool_describes_inverted_content_change(self):
+        guide, = self.call(("get_tool_guide", dict(toolName=PROPS)))
+        for part in ("EnableContentChange", "XML", "true", "false"):
+            self.assertIn(part, guide["description"])
+
+    def test_saved_nested_values_keep_shape(self):
+        self.fixture('<InputField name="Entry" id="1"><AvailableTypes><v8:Type>xs:string</v8:Type>'
+                     '<v8:Type>xs:boolean</v8:Type></AvailableTypes><!--keep--></InputField>'
+                     '<Button name="Run" id="2"><Parameter type="string">A</Parameter></Button>')
+        self.attach("configuration", self.root)
+        source = self.root / self.data["path"] / "Ext/Form.xml"
+        state = self.request(SNAPSHOT)
+        args = dict(refs=[state["children"][0]["ref"]], revision=state["revision"])
+        props = {p["key"]: p for p in self.request(PROPS, **args)["properties"]}
+        self.assertFalse(props["AvailableTypes"]["readOnly"])
+        parts = json.loads(props["AvailableTypes"]["value"])
+        self.assertEqual(list(parts.values()), ["xs:string", "xs:boolean"])
+        before = source.read_bytes()
+        denied = self.ask(PROPS, self.root.name, formPath=self.form, **args,
+                          changes=[dict(name="AvailableTypes", value='{"other":"xs:decimal"}')])
+        self.assertIn("error", denied)
+        self.assertEqual(source.read_bytes(), before)
+        parts[next(iter(parts))] = "xs:decimal"
+        saved = self.request(PROPS, **args, changes=[dict(name="AvailableTypes", value=json.dumps(parts))])
+        self.assertEqual(source.read_bytes(), before.replace(b">xs:string</v8:Type>", b">xs:decimal</v8:Type>"))
+        args.update(refs=[state["children"][1]["ref"]], revision=saved["revision"])
+        saved = self.request(PROPS, **args, changes=[dict(name="Parameter", value="A & <B>")])
+        self.assertIn(b'<Parameter type="string">A &amp; &lt;B&gt;</Parameter>', source.read_bytes())
+        args.update(revision=saved["revision"])
+        self.request(PROPS, **args, changes=[dict(name="Parameter", value="")])
+        self.assertNotIn(b"<Parameter", source.read_bytes())
+
+    def test_reset_saved_default_in_palette(self):
+        self.fixture('<InputField name="Entry" id="1"><MaxWidth>40</MaxWidth>'
+                     '<MinWidth>0</MinWidth><!--keep--></InputField>')
+        source = self.root / self.data["path"] / "Ext/Form.xml"
+        with reader(self.root) as url, sync_playwright() as playwright:
+            browser = launch(playwright, headless=True)
+            try:
+                page = browser.new_page(viewport={"width": 1520, "height": 950})
+                page.set_default_timeout(8000)
+                page.goto(url)
+                page.wait_for_selector("#tree .row")
+                page.evaluate("path => window.openReference(path)", self.data["path"] + ".xml")
+                page.locator("#outline .part").get_by_text("Entry", exact=True).click()
+                if not page.locator("#palette").is_visible():
+                    page.dispatch_event("#panelToggle", "click")
+                for key in ("MaxWidth", "MinWidth"):
+                    reset = page.locator(f'#palette [data-key="{key}"] .resetProperty')
+                    reset.click()
+                    page.evaluate("historyStep(false)")
+                    expect(reset).to_be_visible()
+                    page.evaluate("historyStep(true)")
+                    expect(reset).to_be_hidden()
+                page.click("#save")
+                page.wait_for_function("!active.dirty && !active.saving")
+                self.assertIn(b'<InputField name="Entry" id="1"><!--keep--></InputField>', source.read_bytes())
+            finally:
+                browser.close()
+
+    def test_designer_labels_and_empty_value_table(self):
+        self.fixture('<Table name="Grid" id="1"><DataPath>Rows</DataPath></Table>'
+                     '<TrackBarField name="Slider" id="2"/>'
+                     '<PlannerField name="Plan" id="3"/>'
+                     '<InputField name="Tags" id="4"><DataPath>Values</DataPath></InputField>')
+        source = self.root / self.data["path"] / "Ext/Form.xml"
+        attrs = (b'<Attribute name="Rows" id="2"><Type><Type>v8:ValueTable</Type></Type></Attribute>'
+                 b'<Attribute name="Values" id="3"><Type><Type>v8:ValueListType</Type></Type></Attribute>')
+        source.write_bytes(source.read_bytes().replace(b"</Attributes>", attrs + b"</Attributes>"))
+        self.attach("configuration", self.root)
+        state = self.request(SNAPSHOT)
+        labels = {}
+        for item in state["children"]:
+            args = dict(refs=[item["ref"]], revision=state["revision"])
+            props = {p["key"]: p for p in self.request(PROPS, **args)["properties"]}
+            labels.update({key: p["label"] for key, p in props.items()})
+            if item["name"] == "Grid":
+                self.assertTrue(props["Autofill"]["readOnly"])
+                self.assertFalse(props["InitialListView"]["readOnly"])
+        self.assertEqual(labels["Step"], "Шаг")
+        self.assertEqual(labels["DimensionItemHyperlink"], "Гиперссылка элемента измерения")
+        self.assertEqual(labels["InitialListView"], "Начальное отображение списка")
+        self.assertEqual(labels["InitialTreeView"], "Начальное отображение дерева")
+        self.assertEqual(labels["MultipleValuePictureShape"], "Фигура картинки множественного значения")
+        self.assertEqual(labels["MultipleValuePictureSize"], "Размер картинки множественного значения")
+
+    def test_numeric_input_and_switch_palette(self):
+        self.fixture('<InputField name="Count" id="1"><DataPath>Number</DataPath></InputField>'
+                     '<RadioButtonField name="Radio" id="2"><DataPath>Number</DataPath></RadioButtonField>')
+        source = self.root / (self.data["path"] + "/Ext/Form.xml")
+        source.write_bytes(source.read_bytes().replace(
+            b"</Attributes>", b'<Attribute name="Number" id="2"><Type><Type>xs:decimal</Type></Type></Attribute></Attributes>'))
+        self.attach("configuration", self.root)
+        state = self.request(SNAPSHOT)
+        number, radio = state["children"]
+        fields = self.request(PROPS, refs=[number["ref"]], revision=state["revision"])
+        keys = [p["key"] for p in fields["properties"]]
+        self.assertIn("MinValue", keys)
+        self.assertIn("MarkNegatives", keys)
+        self.assertNotIn("PasswordMode", keys)
+        self.assertNotIn("Mask", keys)
+        args = dict(refs=[radio["ref"]], revision=state["revision"])
+        self.assertNotIn("BackColor", {p["key"] for p in self.request(PROPS, **args)["properties"]})
+        self.request(PROPS, **args, changes=[dict(name="RadioButtonType", value="Tumbler")])
+        state = self.request(SNAPSHOT)
+        fresh = self.request(PROPS, revision=state["revision"], refs=[state["children"][1]["ref"]])
+        self.assertEqual(next(p["editor"] for p in fresh["properties"] if p["key"] == "BackColor"), "color")
 
     def test_rejected_edits_do_not_write(self):
         self.attach("configuration", self.root)

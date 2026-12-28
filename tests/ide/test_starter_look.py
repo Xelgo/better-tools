@@ -113,6 +113,23 @@ class Look(starter.Window):
         strip.locator("summary").click()
         self.shot("details")
 
+    def test_designer_password_setting(self):
+        self.list(AREAS)
+        option = self.page.locator("#designerPasswordInArgs")
+        for enabled in (False, True):
+            self.page.click("#settings")
+            self.reply(self.request("readSettings"), settings=dict(
+                hashThreads=16, enabled=False, port=4100, designerPasswordInArgs=enabled))
+            self.assertEqual(option.is_checked(), enabled)
+            expect(self.page.locator("#designerPasswordHint")).to_contain_text("журнал")
+            option.click()
+            self.page.click("#save")
+            data = self.page.evaluate("sent[0].data")
+            self.assertIs(data["designerPasswordInArgs"], not enabled)
+            self.reply(self.request("settings"), entries=AREAS, info=INFO)
+        self.page.click("#create")
+        expect(option).not_to_be_checked()
+
     def check_area(self):
         self.list(AREAS)
         self.page.click("#create")

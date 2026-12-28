@@ -24,7 +24,7 @@ from extension_borrow import borrow, original_location, refresh_form
 from infobase_sync import Update, database_address
 from database_dump import database_dump, dump_file, save_configuration
 from database_update import database_update
-from workspace_mcp import keep_main_connection, workspace_threads
+from workspace_mcp import keep_main_connection, workspace_options
 from platform_session import WorkspaceConnection, identity as session_identity
 from platform_execution import current_execution, execution_for
 from snapshot_cleanup import SnapshotCleanup
@@ -156,7 +156,7 @@ class Workspace:
             if not projects and (dump.root / EXTERNAL_FOLDER_MARKER).is_file():
                 self.attach_external_folder(projects, dump.root, dump.root.name, "")
         normalize_contexts(self.state["projects"])
-        self.hash_threads = workspace_threads(self.home, dump.root, self.state["projects"])
+        self.hash_threads, self.designer_password_in_args = workspace_options(self.home, dump.root, self.state["projects"])
         for project in self.state["projects"]:
             project.pop("hashThreads", None)
         self.runtime = prepare_private_dir(runtime(dump.root))

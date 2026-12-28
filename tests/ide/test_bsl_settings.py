@@ -345,7 +345,7 @@ class ModulePreferences(Browser):
         root = server._analysis_root()
         self.assertTrue(root.is_relative_to(ws.runtime))
         config_data = tomllib.loads((root / config.name).read_text("utf8"))
-        self.assertEqual(config_data["extends"], config.as_posix())
+        self.assertEqual(config_data["extends"], config.resolve().as_posix())
         self.assertEqual(config_data["diagnostics"]["parameters"], {"LineLength": False})
         self.assertEqual(config.read_bytes(), original.encode())
         self.assertFalse((self.root / ".metadata").exists())

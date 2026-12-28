@@ -47,11 +47,16 @@ def model(root):
     reject(dict(attribute=dict(name=attr, types=[dict(type="boolean"), dict(type="boolean")])))
     reject(dict(attribute=dict(name=attr, types=[dict(type="DocumentObject", reference=name())])))
     reject(dict(attribute=dict(name=attr, types=[dict(type="string", length=0, allowedLength="Fixed")])))
-    for types in ([dict(type="DocumentObject", reference=data["doc"])],
-                  [dict(type="boolean"), dict(type="DocumentRef")]):
-        step = dict(attribute=dict(name=attr, types=types))
-        preview = save(dump, dict(body, structure=dict(formSteps=[step])), True)
-        assert preview["formPaths"][attr]["kind"] == "InputField"
+    # У объекта на форму переносят реквизиты и табличные части.
+    obj = dict(attribute=dict(name=attr, types=[dict(type="DocumentObject", reference=data["doc"])]))
+    paths = save(dump, dict(body, structure=dict(formSteps=[obj])), True)["formPaths"]
+    assert not paths[attr]["kind"] and not paths[attr]["kinds"]
+    assert paths[attr + "." + data["attr"]]["kind"] == "InputField"
+    assert paths[attr + "." + data["table"]]["kind"] == "Table"
+    reject(obj, dict(element=dict(dataPath=attr)))
+    mixed = dict(attribute=dict(name=attr, types=[dict(type="boolean"), dict(type="DocumentRef")]))
+    path = save(dump, dict(body, structure=dict(formSteps=[mixed])), True)["formPaths"][attr]
+    assert path["kind"] == "InputField" and list(path["kinds"]) == ["InputField", "LabelField"]
     save(dump, dict(body, structure=dict(formSteps=[first, dict(element=dict(dataPath=attr))])))
     result = xml(dump.path(rel))
     number = result.find(f"Attributes/Attribute[@name='{attr}']/Type/NumberQualifiers")

@@ -87,3 +87,48 @@ def batch(dump, rel, request):
             pass  # Missing and out-of-scope resources are unavailable to the renderer.
         results.append(value)
     return {"items": results}
+
+
+def compact(doc):
+    """Только для ответа редактору. Индексы действуют в пределах одного документа."""
+    if "formPreview" not in doc:
+        return
+    from form_field_values import link_targets
+    from metadata import xml
+
+    templates = []
+    indexes = {}
+    targets = None
+    for node in doc["nodes"]:
+        props = node["props"]
+        prefix = node["id"]
+        for pos, prop in enumerate(props):
+            if prop["key"] == "TypeLink" and "choices" in prop:
+                # Список отличается у полей на один реквизит, связанный с самим полем.
+                if targets is None:
+                    targets = link_targets(xml(doc["formPreview"]["xml"].encode()))
+                    doc["linkTargets"] = list(targets)
+                choices = prop["choices"]
+                if "" in choices:
+                    current = next((p["value"] for p in props if isinstance(p, dict) and p["key"] == "DataPath"), "")
+                    exclude = current if current in targets else ""
+                    if list(choices) == ["", *(key for key in targets if key != exclude)] and all(
+                            key == value for key, value in choices.items() if key):
+                        prop["choices"] = [choices[""], exclude]
+                continue
+            if not prop.get("implicit") or not prop["id"].startswith(prefix + "@"):
+                continue
+            # Сохраняем особые значения и порядок вариантов, в том числе у заимствованных полей.
+            suffix = prop["id"][len(prefix):]
+            key = (node["kind"], suffix)
+            index = indexes.get(key)
+            original = prop["id"]
+            prop["id"] = suffix
+            if index is None:
+                props[pos] = indexes[key] = len(templates)
+                templates.append(prop)
+            elif prop == templates[index] and list(prop.get("choices", ())) == list(templates[index].get("choices", ())):
+                props[pos] = index
+            else:
+                prop["id"] = original
+    doc["propertyTemplates"] = templates

@@ -154,6 +154,11 @@ def workspace_runtime():
     return getattr(_workspace.get(), "runtime", None)
 
 
+def designer_password_in_args():
+    """Only the active reader can opt in, never a project or connection request."""
+    return getattr(_workspace.get(), "designer_password_in_args", False) is True
+
+
 def external_build_records(source):
     """The caller writes to the active area and may verify results from other known areas."""
     active = workspace_runtime()

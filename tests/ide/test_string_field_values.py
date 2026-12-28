@@ -36,6 +36,49 @@ def fields(raw):
 
 
 class StringFieldValues(unittest.TestCase):
+    def test_period_and_calendar_sizes(self):
+        for version in ("2.20", "2.21"):
+            raw = (f'<Form version="{version}"><ChildItems><PeriodField name="Period" id="1"/>'
+                   '<CalendarField name="Calendar" id="2"/></ChildItems></Form>').encode()
+            sizes = {n["kind"]: {p["key"]: (p["default"], p["value"]) for p in n["props"]
+                                 if p["key"] in ("Width", "Height")} for n in inspect_xml(raw)["nodes"]}
+            self.assertEqual(sizes["PeriodField"], {"Width": ("0", "0"), "Height": ("0", "0")})
+            self.assertEqual(sizes["CalendarField"], {"Width": ("16", "16"), "Height": ("9", "9")})
+
+    def test_group_check_box_uses_inverted_xml_flag(self):
+        def group_props(data):
+            group = next(n for n in inspect_xml(data)["nodes"] if n["kind"] == "UsualGroup")
+            return {p["key"]: p for p in group["props"]}
+
+        for version in ("2.20", "2.21"):
+            raw = (f'<Form version="{version}"><ChildItems><UsualGroup name="Box" id="1"/>'
+                   '</ChildItems></Form>').encode()
+            prop = group_props(raw)["EnableContentChange"]
+            self.assertEqual((prop["value"], prop["default"]), ("true", "true"))
+            changed = patch_xml(raw, {prop["id"]: "false"})
+            self.assertEqual(xml(changed).findtext(".//EnableContentChange"), "true")
+            prop = group_props(changed)["EnableContentChange"]
+            self.assertEqual(prop["value"], "false")
+            self.assertIsNone(xml(patch_xml(changed, {prop["id"]: "true"})).find(".//EnableContentChange"))
+
+    def test_display_importance_is_an_attribute(self):
+        for version in ("2.20", "2.21"):
+            raw = form(version, '<DisplayImportance>Low</DisplayImportance>').replace(
+                b'name="Field1"', b'custom=\' DisplayImportance="Low" >\' name="Field1"')
+            key = fields(raw)["InputField"]["DisplayImportance"]
+            self.assertEqual(key["value"], "Auto")
+            self.assertTrue(key["implicit"])
+            changed = patch_xml(raw, {key["id"]: "VeryHigh"})
+            field = xml(changed).find("ChildItems/InputField")
+            self.assertEqual(field.get("DisplayImportance"), "VeryHigh")
+            self.assertEqual(field.findtext("DisplayImportance"), "Low")
+            current = fields(changed)["InputField"]["DisplayImportance"]
+            self.assertFalse(current["implicit"])
+            self.assertEqual(current["value"], "VeryHigh")
+            self.assertEqual(patch_xml(changed, {current["id"]: "Auto"}), raw)
+            with self.assertRaises(ValueError):
+                patch_xml(raw, {key["id"]: "Unknown"})
+
     def test_designer_fields_and_defaults(self):
         for version in ("2.20", "2.21"):
             props = fields(form(version))

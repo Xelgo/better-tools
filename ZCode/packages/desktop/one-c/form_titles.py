@@ -17,13 +17,10 @@ def languages(dump, raw, changes=None):
         if not source or source.external:
             continue
         try:
-            cfg = xml(source.path("Configuration.xml"))
+            names = source.preview_configuration().languages
         except (OSError, ValueError, ParseError, LookupError):
             continue
-        for language in cfg.iterfind("Configuration/ChildObjects/Language"):
-            name = language.text or ""
-            if not name.isidentifier():
-                continue
+        for name in names:
             try:
                 descriptor = xml(source.path(object_path("Language", name)))
             except (OSError, ValueError, ParseError, LookupError):

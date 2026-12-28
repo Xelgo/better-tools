@@ -339,6 +339,42 @@ class CopyItems(unittest.TestCase):
         self.assertIn("Добавить1 — Form.Item.Строки.StandardCommand.Add", cleared)
         self.assertEqual(xml(self.file).findtext('.//Button[@name="Добавить1"]/CommandName'), "0")
 
+    def test_paste_dynamic_list_reference_checks_column_kind(self):
+        def form(path, items):
+            source = list_settings("Document." + path.split("/")[1])
+            return (f'<Form version="2.20" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">'
+                    f'<ChildItems>{items}</ChildItems><Attributes><Attribute name="Rows" id="1">'
+                    f'<Type><Type>cfg:DynamicList</Type></Type>{source}</Attribute></Attributes></Form>').encode()
+
+        items = ('<Table name="Grid" id="1"><DataPath>Rows</DataPath><ChildItems>'
+                 '<LabelField name="Number" id="2"><DataPath>Rows.Ref.Number</DataPath></LabelField>'
+                 '<CheckBoxField name="Flag" id="3"><DataPath>Rows.Ref.Date</DataPath></CheckBoxField>'
+                 '</ChildItems></Table>')
+        self.file.write_bytes(form(self.rel, items))
+        data = self.copy("Grid")
+        dump, path = self.target("")
+        dump.path(path).write_bytes(form(path, ""))
+        result = save(dump, paste(dump, path, data))
+        table = xml(dump.path(path)).find("ChildItems/Table")
+        self.assertEqual(table.findtext("ChildItems/LabelField/DataPath"), "Rows.Ref.Number")
+        self.assertIsNone(table.find("ChildItems/CheckBoxField/DataPath"))
+        self.assertEqual(result["addedElement"]["cleared"], ["Flag — Rows.Ref.Date"])
+
+    def test_paste_value_list_uses_allowed_kinds(self):
+        kinds = ("InputField", "LabelField", "Table", "CheckBoxField")
+        items = "".join(f'<{kind} name="Item{i}" id="{i}"><DataPath>Values</DataPath></{kind}>'
+                        for i, kind in enumerate(kinds, 1))
+        attr = '<Attribute name="Values" id="1"><Type><Type>v8:ValueListType</Type></Type></Attribute>'
+        template = '<Form><ChildItems>{}</ChildItems><Attributes>' + attr + '</Attributes></Form>'
+        self.file.write_bytes(template.format(items).encode())
+        data = self.copy("Item1", "Item2", "Item3", "Item4")
+        dump, path = self.target("")
+        dump.path(path).write_bytes(template.format("").encode())
+        result = save(dump, paste(dump, path, data))
+        controls = xml(dump.path(path)).find("ChildItems")
+        self.assertEqual([item.findtext("DataPath") for item in controls], ["Values", "Values", "Values", None])
+        self.assertEqual(result["addedElement"]["cleared"], ["Item4 — Values"])
+
     def test_same_form_keeps_paths_and_text(self):
         write(self.root, "AccumulationRegisters/Остатки.xml", descriptor("AccumulationRegister", "Остатки"))
         paths = ["Объект.Банк.Code", "Объект.Товары.Номенклатура.Code", "НаборКонстант.X",
@@ -441,6 +477,30 @@ class CopyItems(unittest.TestCase):
         backups = runtime(workspace).glob("projects/**/Removed/**/Picture.png")
         self.assertCountEqual([file.read_bytes() for file in backups], [b"before", b"old"])
         self.assertFalse((self.root / ".metadata").exists())
+
+    def test_rename_pasted_picture_then_edit_attributes(self):
+        workspace = self.root.parent / "Область"
+        self.enterContext(workspace_scope(SimpleNamespace(runtime=runtime(workspace), state={"projects": []})))
+        self.file.write_bytes(f'<Form xmlns:xr="xr"><ChildItems>{PICTURE}</ChildItems></Form>'.encode())
+        picture = self.module.parent / "Items/Знак/Picture.png"
+        picture.parent.mkdir(parents=True)
+        picture.write_bytes(b"snapshot")
+        dump, path = self.target('<InputField name="Поле" id="1"/>')
+        request = paste(dump, path, self.copy("Знак"))
+        steps = request["structure"]["formSteps"]
+        rename = dict(name="Знак", newName="Логотип")
+        steps.append(dict(renameItem=rename))
+        rename.update(moduleRevision=save(dump, request, True)["renameReview"]["revision"], selected=[])
+        steps.extend([dict(attribute=dict(name="Флаг", type="boolean")),
+                      dict(attributeType=dict(name="Флаг", type="string")),
+                      dict(renameAttribute=dict(name="Флаг", newName="Подпись"))])
+        draft = save(dump, request, True)
+        self.assertIn("Items.Логотип", draft["layout"]["pictures"])
+        save(dump, request)
+        self.assertEqual(xml(dump.path(path)).findtext('.//Attribute[@name="Подпись"]/Type/Type'), "xs:string")
+        folder = dump.path(path).with_suffix("") / "Items"
+        self.assertEqual((folder / "Логотип/Picture.png").read_bytes(), picture.read_bytes())
+        self.assertFalse((folder / "Знак").exists())
 
     def test_pictures(self):
         self.file.write_bytes(f'<Form xmlns:xr="xr"><ChildItems>{PICTURE}</ChildItems></Form>'.encode())

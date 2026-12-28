@@ -143,17 +143,35 @@ class StarterAreas(contract.Native):
                 name = f"новая {number}/ΑΣ"
                 root = self.parent / name
                 state = self.call(writer, "create", self.root / f"link{number}" / name)
-                self.assertEqual(state, dict(workspacePath=str(root), port=state["port"], enabled=True, hashThreads=16))
+                self.assertEqual(state, dict(workspacePath=str(root), port=state["port"], enabled=True, hashThreads=16,
+                                             designerPasswordInArgs=False))
                 self.assertTrue(root.is_dir())
                 with socket.create_server(("127.0.0.1", 0)) as other:
                     port = other.getsockname()[1]
                 for args, change in ((["--disable"], dict(enabled=False)), (["--hash-threads", "1"], dict(hashThreads=1)),
+                                     (["--designer-password-in-args"], dict(designerPasswordInArgs=True)),
                                      (["--port", str(port)], dict(port=port)), ([], {}), (["--enable"], dict(enabled=True)),
+                                     (["--no-designer-password-in-args"], dict(designerPasswordInArgs=False)),
                                      (["--hash-threads", "32", "--port", str(port), "--disable"],
                                       dict(hashThreads=32, enabled=False))):
                     state.update(change)
                     self.assertEqual(self.call(writer, "settings", root, *args), state)
                     self.assertEqual(self.call(reader, "settings", root), state)
+
+    def test_password_option_only_for_selected_workspace(self):
+        for writer, reader in (SIDES, reversed(SIDES)):
+            self.call(writer, "settings", self.area, "--designer-password-in-args", "--disable")
+            self.assertTrue(self.call(reader, "settings", self.area)["designerPasswordInArgs"])
+            self.assertFalse(self.call(reader, "settings", self.parent)["designerPasswordInArgs"])
+            self.call(reader, "settings", self.area, "--forget")
+            self.assertFalse(self.call(writer, "settings", self.area)["designerPasswordInArgs"])
+
+    def test_new_workspace_does_not_inherit_consent(self):
+        for writer, reader in (SIDES, reversed(SIDES)):
+            root = self.parent / writer
+            self.assertTrue(self.call(writer, "create", root, "--designer-password-in-args")["designerPasswordInArgs"])
+            root.rmdir()
+            self.assertFalse(self.call(reader, "create", root)["designerPasswordInArgs"])
 
     def test_refused(self):
         other = self.parent / "Другая"
@@ -225,11 +243,12 @@ class StarterAreas(contract.Native):
             schemas.append([self.query("SELECT name, sql FROM sqlite_master ORDER BY name"),
                             self.query("PRAGMA journal_mode"), self.query("PRAGMA user_version")])
             # The first versions had only this table.
-            for table in ("hash_settings", "persistent_connections"):
+            for table in ("hash_settings", "persistent_connections", "designer_password_args"):
                 self.query(f"DROP TABLE {table}")
             self.query("UPDATE settings SET port = 18741, enabled = 0")
             self.assertEqual(self.call(side, "settings", self.area),
-                             dict(workspacePath=str(self.area), port=18741, enabled=False, hashThreads=16))
+                             dict(workspacePath=str(self.area), port=18741, enabled=False, hashThreads=16,
+                                  designerPasswordInArgs=False))
             self.query("DROP TABLE settings")
             self.query("UPDATE hash_settings SET threads = 5")
             self.query("INSERT INTO persistent_connections VALUES (?)", key)

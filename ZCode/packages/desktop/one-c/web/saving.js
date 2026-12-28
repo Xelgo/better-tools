@@ -17,6 +17,52 @@ function borrowStatus(t, {formWarning, listWarning, languageWarning}, message, e
   return true;
 }
 
+function rememberPanelFocus(t, field, {keepName = false} = {}) {
+  if (!field.matches("input,textarea,select,[contenteditable]")) return;
+  const doc = field.ownerDocument, ref = t.ref;
+  const {selectionStart, selectionEnd, selectionDirection} = field;
+  const name = keepName && field.commitName && !field.readOnly ? field.value : null;
+  // При первой записи свойства вместо временного адреса появляется путь к узлу XML.
+  const panel = field.closest("#inspector, #structure");
+  const key = field.closest("[data-key]")?.dataset.key;
+  const selector = key && `[data-key="${CSS.escape(key)}"] ${field.localName}`;
+  const index = selector && [...panel.querySelectorAll(selector)].indexOf(field);
+  return function restore() {
+    if (active !== t || t.ref !== ref || !panel.isConnected || panel.ownerDocument !== doc ||
+        doc.activeElement !== doc.body) return;
+    const current = field.isConnected ? field :
+      selector ? panel.querySelectorAll(selector)[index] : doc.getElementById(field.id);
+    if (!current || current.disabled || current.type !== field.type || !panel.contains(current)) return;
+    if (name !== null && current.commitName) current.value = name;
+    current.focus({preventScroll: true});
+    if (selectionStart != null) current.setSelectionRange(selectionStart, selectionEnd, selectionDirection);
+  };
+}
+
+window.rememberPaletteFocus = function rememberPaletteFocus(t) {
+  const palette = $("palette"), field = palette.ownerDocument.activeElement;
+  if (palette.contains(field)) return rememberPanelFocus(t, field, {keepName: true});
+};
+
+window.saveFromPanel = function saveFromPanel(field) {
+  const t = active;
+  if (!t || t.saving || !$("gitDiff").hidden) return;
+  const restore = rememberPanelFocus(t, field);
+  if (!restore) return $("save").click();
+  async function save() {
+    if (active !== t) return;
+    await saveActive();
+    const dialog = $("wsDialog");
+    if (dialog.open && $("formItemUses")) dialog.addEventListener("close", restore, {once: true});
+    else restore();
+  }
+  if (field.commitName) return field.commitName(save);
+  // Обработчики change должны передать значение до проверки черновика.
+  field.blur();
+  restore();
+  return save();
+};
+
 async function saveActive() {
   const t = active;
   if (t?.previewing) {
@@ -63,13 +109,7 @@ async function saveTab(t, quiet = false) {
   if (t === active && t.model && !quiet) editor.updateOptions({ readOnly: true, domReadOnly: true });
   if (!quiet) status(tr("Сохранение…"));
   try {
-    const r = await apiFetch("save", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "X-1C-Editor": "1" },
-      body: JSON.stringify(body),
-    });
-    const data = await r.json();
-    if (!r.ok) throw Error(data.error);
+    const data = await metadataTools.post("save", body);
     window.objectCheck?.changed(new Set([t.path]));
     usageSearch.changed(t.path);
     if (t.mode === "object") {

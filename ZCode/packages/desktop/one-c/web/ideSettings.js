@@ -108,9 +108,7 @@ window.ideSettings = (() => {
   ];
   const densities = [["compact", tr("Компактный")], ["medium", tr("Средний")], ["large", tr("Крупный")]];
   let saved = { bindings: {}, profiles: [], selected: 0 };
-  let bindings = defaults;
-  let controls;
-
+  let bindings = defaults, controls;
   function keyName(e, navigator = false) {
     const key = navigator && (["Insert", "Delete"].includes(e.key) ||
       (e.ctrlKey || e.altKey || e.metaKey) && ["Enter", "ArrowUp", "ArrowDown"].includes(e.key)) ? e.key :
@@ -118,10 +116,8 @@ window.ideSettings = (() => {
       (e.ctrlKey || e.altKey || e.metaKey) && /^(Key[A-Z]|Digit\d)$/.test(e.code) ? e.code.at(-1) :
       (e.ctrlKey || e.altKey || e.metaKey) && (e.code in signs || e.altKey && /^Arrow(Left|Right)$/.test(e.code)) ? e.code : "";
     if (!key) return "";
-    return [e.ctrlKey && "Ctrl", e.altKey && "Alt", e.shiftKey && "Shift", e.metaKey && "Meta", key]
-      .filter(Boolean).join("+");
+    return [e.ctrlKey && "Ctrl", e.altKey && "Alt", e.shiftKey && "Shift", e.metaKey && "Meta", key].filter(Boolean).join("+");
   }
-
   // The recorder and the import accept the same combinations.
   function allowed(id, key) {
     if (!/^(Ctrl\+)?(Alt\+)?(Shift\+)?(Meta\+)?(F([1-9]|1\d|2[0-4])|[A-Z\d]|Insert|Delete|Enter|Arrow(Up|Down)|Minus|Equal|Numpad(Subtract|Add))$/.test(key) &&
@@ -133,7 +129,6 @@ window.ideSettings = (() => {
     if (!inTree(id) && (/^(Insert|Delete|Enter|Arrow(Up|Down))/.test(last) || key === "Alt+Shift+F2")) return false;
     return /^(F\d+|Insert|Delete)$/.test(last) || /Ctrl|Alt|Meta/.test(key);
   }
-
   function conflict(id, key, keys) {
     return key && commands.find(([other]) => other !== id && overlaps(id, other) && keys[other] === key);
   }
@@ -202,6 +197,7 @@ window.ideSettings = (() => {
     e.stopPropagation();
     if (!e.repeat) {
       if (control) control.click();
+      else if (id === "save" && e.target.closest?.("#inspector, #structure")) window.saveFromPanel(e.target);
       else run(id);
     }
   }
@@ -289,8 +285,7 @@ window.ideSettings = (() => {
         ["light", tr("Светлая")], ["dark", tr("Тёмная")]], draft.theme) +
       controls.select(tr("Язык интерфейса"), "Language", [["system", tr("Как в системе")],
         ["ru", "Русский"], ["en", "English"]], draft.language) +
-      controls.select(tr("Размер интерфейса"), "Density",
-        densities, draft.density || "compact") +
+      controls.select(tr("Размер интерфейса"), "Density", densities, draft.density || "compact") +
       `<p>${tr("Меняет отступы в диалогах и высоту строк в таблицах отладчика. Размер текста кода сохраняется.")}</p>` +
       `<label class="wsCheck"><input type="checkbox" id="wsInitGit">${tr("Автоматически создавать Git-репозиторий для новых проектов")}</label>` +
       `<label class="wsCheck"><input type="checkbox" id="wsMinimap">${tr("Показывать карту кода")}</label>` +

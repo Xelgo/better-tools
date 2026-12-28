@@ -8,6 +8,7 @@ window.formCoreBridge = (() => {
       #form-preview { display:flex; width:100%; height:100% }
       .fp-scene-viewport, .fp-body { overflow-anchor:none }
       .noCommand {opacity:.65}
+      img.singlePixel {object-fit: none !important}
       /* Disabled preview widgets swallow clicks. Hit their selectable wrapper instead. */
       [data-control] :is(button, input, select, textarea):disabled {pointer-events:none}
       [data-control]:hover:not(:has([data-control]:hover)) {outline:1px dotted #5391c4;outline-offset:-1px}
@@ -19,6 +20,53 @@ window.formCoreBridge = (() => {
       [data-form-drop=right] {box-shadow:inset -3px 0 #2879c9}
     </style>
     <script src="formCore/core.min.js"></script></head><body><div id="form-preview"></div></body></html>`;
+
+  // Сверка расширения не должна читать choices у каждого поля. Сравниваем общий
+  // список один раз и учитываем исключение даже у уже открытых в палитре полей.
+  const compactLinks = new WeakMap();
+  function nodeSnapshot(nodes) {
+    const compact = compactLinks.get(nodes);
+    if (!compact) return JSON.stringify(nodes);
+    function property(p) {
+      const choices = compact.choices.get(p);
+      if (!choices) return p;
+      return Object.fromEntries(Object.keys(p).map(key => [key, key === "choices" ? choices : p[key]]));
+    }
+    return JSON.stringify([compact.targets, nodes.map(n => ({ ...n, props: n.props.map(property) }))]);
+  }
+
+  function headers(path) {
+    return path?.endsWith("/Ext/Form.xml") ? {"X-Better-Tools-Form": "compact-v1"} : {};
+  }
+
+  function expand(doc) {
+    const { propertyTemplates, linkTargets } = doc;
+    const choices = doc.baseFormAttributes && linkTargets ? new Map() : null;
+    for (const { id, props } of doc.nodes) {
+      for (let i = 0; i < props.length; i++) {
+        const entry = props[i];
+        if (typeof entry === "number") {
+          const template = propertyTemplates[entry];
+          props[i] = { ...template, id: id + template.id };
+        } else if (entry.key === "TypeLink" && Array.isArray(entry.choices)) {
+          choices?.set(entry, entry.choices);
+          const [empty, exclude] = entry.choices;
+          // Полный список нужен при показе свойств выбранного поля.
+          Object.defineProperty(entry, "choices", {
+            enumerable: true, configurable: true,
+            get() {
+              const value = Object.fromEntries([["", empty], ...linkTargets.filter(k => k !== exclude).map(k => [k, k])]);
+              Object.defineProperty(this, "choices", { value, writable: true, enumerable: true, configurable: true });
+              return value;
+            },
+          });
+        }
+      }
+    }
+    if (choices?.size) compactLinks.set(doc.nodes, { targets: linkTargets, choices });
+    delete doc.linkTargets;
+    delete doc.propertyTemplates;
+  }
 
   function pictures(layout, source) {
     const result = Object.create(null);
@@ -115,14 +163,19 @@ window.formCoreBridge = (() => {
   function mark(frame) {
     const { root, t, map } = frame;
     if (!map) return;
+    map.controls = new Map();
     for (const el of root.querySelectorAll("[data-id],[data-page-source-name]")) {
       const ref = map.names.get(el.dataset.pageSourceName) || map.refs.get(el.dataset.id);
       if (!ref) continue;
-      el.dataset.control = ref;
+      if (!map.controls.has(ref)) map.controls.set(ref, []);
+      map.controls.get(ref).push(el);
+      if (el.dataset.control !== ref) el.dataset.control = ref;
       el.classList.toggle("noCommand", map.unbound.has(ref));
-      el.draggable = !!t.byId.get(ref)?.orderGroup;
+      const drag = !!t.byId.get(ref)?.orderGroup;
+      if (el.getAttribute("draggable") !== String(drag)) el.draggable = drag;
       el.classList.toggle("controlSelected", ref === t.ref || !!t.multi?.has(ref));
     }
+    map.selected = new Set([t.ref, ...t.multi || []]);
   }
 
   // Only virtual paths are exposed to the shared resolver. The server checks
@@ -150,16 +203,47 @@ window.formCoreBridge = (() => {
     return frame.contentWindow.FormContext.createResolver(io);
   }
 
+  // На медленной машине расчёт занимал до 10,4 с. Оставляем запас для больших форм.
+  const layoutLimit = 60_000;
+  let worker, job, sequence = 0;
+
+  function stopWorker() {
+    worker?.terminate();
+    worker = null;
+  }
+
+  function release(frame) {
+    cancel(frame);
+    if (job?.frame === frame) {
+      // terminate() не завершает Promise. Снимаем ожидание и у правок, стоящих за этим расчётом.
+      job.reject(new DOMException("Form closed", "AbortError"));
+      job = null;
+      stopWorker();
+    } else if (frame.number) worker?.postMessage({ forget: frame.number });
+    frame.number = null;
+  }
+
+  function leave(t) {
+    const frame = $("preview").firstElementChild;
+    if (frame?.t === t) release(frame);
+  }
+
   function connect(frame) {
     const doc = frame.contentDocument;
     const view = frame.contentWindow;
     if (!view.FormPreview || !view.LayoutModel) throw Error("1c-preview-core");
     doc.body.insertAdjacentHTML("afterbegin", view.formIcons);
     frame.root = doc.getElementById("form-preview");
+    view.addEventListener("pagehide", () => release(frame), { once: true });
     frame.api = view.FormPreview;
     const observer = new MutationObserver(() => mark(frame));
     observer.observe(frame.root, { childList: true, subtree: true });
     formDrag.connectPreview(doc);
+    // Оставляем место под значок, но точку 1×1 рисуем в исходном размере.
+    doc.addEventListener("load", ({ target }) => {
+      if (target.matches?.('[data-tag="Button"] img.fp-btn-icon'))
+        target.classList.toggle("singlePixel", target.naturalWidth === 1 && target.naturalHeight === 1);
+    }, true);
     doc.addEventListener("contextmenu", event => {
       const rect = frame.getBoundingClientRect();
       formRemoval.context({
@@ -182,7 +266,14 @@ window.formCoreBridge = (() => {
     frame.highlightForm = (t, focus) => {
       if (t !== frame.t || !frame.map) return;
       if (focus) frame.api.highlight(frame.root, frame.map.ids.get(t.ref) || "");
-      mark(frame);
+      // Движок может открыть страницу при переходе из дерева. Учитываем и синхронную замену узлов.
+      const map = frame.map;
+      if (observer.takeRecords().length || !map.controls) return mark(frame);
+      const next = new Set([t.ref, ...t.multi || []]);
+      for (const ref of new Set([...map.selected, ...next])) {
+        for (const el of map.controls.get(ref) || []) el.classList.toggle("controlSelected", next.has(ref));
+      }
+      map.selected = next;
     };
     // 固定内层视口，拖动时只改变外层裁剪范围。否则引擎的两个观察器会在每帧同步计算。
     frame.reflow = frame.api.reflow.bind(frame.api);
@@ -205,12 +296,15 @@ window.formCoreBridge = (() => {
   }
 
   function scheduleResize(frame) {
+    const size = frame.viewport;
+    const pending = frame.resizeRequest;
+    if (pending && pending.width === size?.width && pending.height === size.height && pending.drawn === frame.drawn) return;
     clearTimeout(frame.resizeTimer);
     frame.resizeRequest = null;
-    const size = frame.viewport;
     if (!size?.width || !size.height || !frame.isConnected || frame.request) return;
     if (frame.style.width === size.width + "px" && frame.style.height === size.height + "px") return;
-    const request = { ...size, doc: frame.t.doc, times: {}, resize: true };
+    if (!frame.drawn) return;
+    const request = { ...size, doc: frame.t.doc, drawn: frame.drawn, times: {}, resize: true };
     frame.resizeRequest = request;
     frame.resizeTimer = setTimeout(async () => {
       try {
@@ -250,6 +344,7 @@ window.formCoreBridge = (() => {
     } else if (drawn) {
       frame.reflow(root);
     }
+    // 这里只改变视口。保留 drawn 的文档、草稿和模型，供下次局部更新复用。
     restore();
     request.times.applyMs = performance.now() - start;
     record(request, "resize");
@@ -283,15 +378,17 @@ window.formCoreBridge = (() => {
 
   function current(frame, request) {
     if (!frame.isConnected || active !== frame.t) return false;
-    return request.resize ? frame.resizeRequest === request && frame.t.mode === "form" : frame.request === request;
+    if (!request.resize) return frame.request === request;
+    return frame.resizeRequest === request && frame.t.mode === "form" && frame.drawn === request.drawn &&
+      !frame.request && reusable(frame.t);
   }
 
-  // One active job per iframe, superseded edits skip their turn. Creating the
-  // worker in the frame also ties its lifetime to that preview.
+  // Окно держит один движок. Пока он занят, из ожидающих правок остаётся только текущая.
   async function measure(frame, request, model, edits) {
     const { root } = frame;
-    while (frame.job) {
-      await frame.job;
+    if (job && job.frame !== frame) release(job.frame);
+    while (job) {
+      await job.promise.catch(() => {});
       if (!current(frame, request)) return;
     }
     if (frame.noWorker) return;
@@ -299,30 +396,36 @@ window.formCoreBridge = (() => {
     const height = request.resize ? request.height : root.clientHeight;
     if (!width || !height) return;
     const start = performance.now();
+    const task = { frame, ...Promise.withResolvers() };
+    job = task;
+    const timer = setTimeout(() => task.reject(Error("Layout timeout")), layoutLimit);
     try {
-      const worker = frame.worker ||= new frame.contentWindow.Worker(new URL("formCoreWorker.js", document.baseURI));
+      worker ||= new Worker(new URL("formCoreWorker.js", document.baseURI));
       const commonPictures = Object.fromEntries(Object.entries(model.commonPictures || {}).map(
         ([key, value]) => [key, value && { mime: value.mime, data: value.data }]));
-      const job = new Promise((resolve, reject) => {
-        worker.onmessage = event => event.data.error ? reject(Error(event.data.error)) : resolve(event.data);
-        worker.onerror = event => reject(Error(event.message));
-        worker.onmessageerror = () => reject(Error("Layout message"));
-        // Structured cloning preserves each edit's reference into model.
-        worker.postMessage({ width, height, model: { ...model, commonPictures }, edits });
-      });
-      frame.job = job.catch(() => {});
-      const { result, layoutMs, picturesMs } = await job;
+      worker.onmessage = ({ data }) => data.error ? task.reject(Error(data.error)) : task.resolve(data);
+      worker.onerror = event => task.reject(Error(event.message));
+      worker.onmessageerror = () => task.reject(Error("Layout message"));
+      frame.number ??= ++sequence;
+      // Structured cloning preserves each edit's reference into model.
+      worker.postMessage({ owner: frame.number, width, height, model: { ...model, commonPictures }, edits });
+      const { result, layoutMs, picturesMs } = await task.promise;
       Object.assign(request.times, { layoutMs, picturesMs, workerMs: performance.now() - start });
       if (current(frame, request)) {
         if (request.resize || (width === root.clientWidth && height === root.clientHeight)) return result;
         request.times.resized = true;
       }
     } catch (error) {
+      if (job !== task) return;
       console.warn("Form layout worker", error);
       frame.noWorker = true;
-      frame.worker?.terminate();
+      stopWorker();
     } finally {
-      frame.job = null;
+      clearTimeout(timer);
+      if (job === task) {
+        if (worker) worker.onmessage = worker.onerror = worker.onmessageerror = null;
+        job = null;
+      }
     }
   }
 
@@ -375,6 +478,11 @@ window.formCoreBridge = (() => {
     const start = performance.now();
     const restore = preserveScroll(frame);
     for (const { item, value } of edits) item.properties.Width = item.authoredProperties.Width = value;
+    // 调整字段宽度后也要更新当前尺寸的缓存，否则切换页面会恢复旧布局。
+    const made = frame.root._fpLayoutModelMade;
+    if (made?.model === model) Object.assign(made, {
+      width: frame.root.clientWidth, height: frame.root.clientHeight, result: output,
+    });
     frame.root._fpLayoutModelStop.update(output);
     restore();
     if (request.focus) frame.highlightForm(frame.t, true);
@@ -391,10 +499,11 @@ window.formCoreBridge = (() => {
     if (edits && await resizeFields(frame, request, edits)) return;
     if (!current(frame, request)) return;
     const draft = t.removed.length || Object.keys(t.changes).length || Object.keys(t.orders).length;
+    if (draft) request.controller = new AbortController();
     const [, data] = await Promise.all([frame.ready, draft ? metadataTools.post("preview", {
       path: t.path, revision: t.revision, structure: t.structure, changes: t.changes,
       orders: t.orders, removed: t.removed, renderDraft: true, ownerDraft: formElementsDraft.ownerDraft(t),
-    }) : source]);
+    }, null, request.controller.signal) : source]);
     if (!current(frame, request)) return;
     const loaded = performance.now();
     const api = frame.api;
@@ -464,6 +573,13 @@ window.formCoreBridge = (() => {
   }
 
   const panelTimes = new WeakMap();
+  function cancel(frame) {
+    const pending = frame.request;
+    frame.request = frame.resizeRequest = null;
+    clearTimeout(frame.resizeTimer);
+    pending?.controller?.abort();
+  }
+
   function show(t, focus, look) {
     const pane = $("preview").firstElementChild;
     const frame = pane?.t === t ? pane : create(t);
@@ -473,7 +589,7 @@ window.formCoreBridge = (() => {
     panelTimes.delete(t);
     const request = { doc: t.doc, changes: { ...t.changes }, settings, key, look, focus, start: performance.now(), times };
     if (matches(frame.drawn, t.doc, settings, key)) {
-      frame.request = null;
+      if (frame.request) cancel(frame);
       frame.highlightForm(t, focus);
       scheduleResize(frame);
       record(request, "reuse");
@@ -483,7 +599,7 @@ window.formCoreBridge = (() => {
       frame.request.focus ||= focus;
       return true;
     }
-    invalidate(t);
+    cancel(frame);
     frame.request = request;
     render(frame, t, request).catch(error => {
       if (!current(frame, request)) return;
@@ -499,10 +615,7 @@ window.formCoreBridge = (() => {
   }
   function invalidate(t) {
     const frame = $("preview").firstElementChild;
-    if (frame?.t === t) {
-      frame.request = frame.resizeRequest = null;
-      clearTimeout(frame.resizeTimer);
-    }
+    if (frame?.t === t) cancel(frame);
   }
-  return { show, invalidate, reusable, panels: (t, times) => panelTimes.set(t, times), traces: () => traces.slice() };
+  return { headers, expand, nodeSnapshot, show, invalidate, leave, reusable, panels: (t, times) => panelTimes.set(t, times), traces: () => traces.slice() };
 })();

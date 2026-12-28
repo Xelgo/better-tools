@@ -169,4 +169,12 @@ def describe_events(root, source=None):
             if len(child) or child.tag in CATALOG:
                 visit(child, f"{ref}.{index}")
     visit(root, "0")
-    return dict(events=events_for(root, root, owner), eventTypes=types, eventTargets=targets, ownerKind=owner)
+    result = dict(events=events_for(root, root, owner), eventTypes=types, eventTargets=targets, ownerKind=owner)
+    # Основной реквизит нужен в модуле даже у формы без доступных путей привязки.
+    for attr in root.findall("Attributes/Attribute"):
+        if attr.findtext("MainAttribute", "").strip().lower() in ("true", "1"):
+            result["mainAttribute"] = dict(name=attr.get("name", ""), types=[
+                (t.text or "").strip() for t in attr.findall("Type/*") if t.tag in ("Type", "TypeSet", "TypeId")
+            ])
+            break
+    return result

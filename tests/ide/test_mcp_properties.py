@@ -92,6 +92,32 @@ class McpProperties(McpArea):
         self.ask("form_element_properties", "Учёт", **args, changes=changes)
         self.assertEqual(self.text(self.root, path), before.replace("Подпись", "Цена"))
 
+    def test_formatted_decoration_translations(self):
+        path = self.form() + "/Ext/Form.xml"
+        form = "Document.Заказ.Form.Карточка"
+
+        def request(**kw):
+            snap = self.ask("get_form_layout_snapshot", "Учёт", formPath=form)
+            return self.ask("form_element_properties", "Учёт", formPath=form, refs=[snap["children"][0]["ref"]],
+                            revision=snap["revision"], **kw)
+
+        props = request()["properties"]
+        mode, = [p for p in props if p["key"] == "TitleFormatted"]
+        self.assertFalse(mode["readOnly"])
+        self.assertEqual(mode["value"], "false")
+        change = [dict(name="TitleFormatted", value=True), dict(name="Title", value="<b>Текст</>"),
+                  dict(name="Title", value="<b>Text</>", language="en")]
+        before = self.text(self.root, path)
+        self.assertIn("error", request(changes=change + [dict(name="Title", value="?", language="xx")]))
+        self.assertEqual(before, self.text(self.root, path))
+        self.assertEqual(request(changes=change)["updated"], 1)
+        props = request()["properties"]
+        self.assertEqual({p.get("language", "ru"): p["value"] for p in props if p["key"] == "Title"},
+                         {"ru": "<b>Текст</>", "en": "<b>Text</>"})
+        self.assertEqual(next(p["value"] for p in props if p["key"] == "TitleFormatted"), "true")
+        self.assertEqual(request(changes=[dict(name="TitleFormatted", value=False)])["updated"], 1)
+        self.assertIn("&lt;b&gt;Text&lt;/&gt;", self.text(self.root, path))
+
     def test_palette_form_title(self):
         path = self.form()
         layout = path + "/Ext/Form.xml"
