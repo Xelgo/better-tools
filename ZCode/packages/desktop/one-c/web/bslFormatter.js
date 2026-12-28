@@ -125,6 +125,7 @@ window.bslFormatter = (() => {
         output.push(...Array(Math.min(fmt.maxBlank, Math.max(blank, fmt.minBlank))).fill(""));
         blank = 0;
       }
+      if (context?.positions) context.positions.set(i + 1, first + context.shift + output.length);
       const { start, level } = levels[i + 1];
       const indent = unit.repeat(levels[start]?.level ?? level);
       if (source.startsWith("#") || source.startsWith("&") || source.startsWith("~")) {

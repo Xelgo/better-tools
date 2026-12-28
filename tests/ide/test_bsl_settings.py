@@ -256,6 +256,10 @@ class ModulePreferences(Browser):
             page.keyboard.press("Alt+Shift+f")
             page.wait_for_function("editor.getModel().getLineContent(248) === '    А = 246;'")
             self.assertEqual(page.evaluate(points), [248])
+            page.evaluate("editor.getModel().undo()")
+            self.assertEqual(page.evaluate(points), [248])
+            page.evaluate("editor.getModel().redo()")
+            self.assertEqual(page.evaluate(points), [248])
 
     def test_custom_format(self):
         import bsl_settings

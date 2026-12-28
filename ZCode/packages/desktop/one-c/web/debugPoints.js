@@ -109,12 +109,13 @@ window.createDebugPoints = ({ changed, save }) => {
     }
     const rows = event.isUndoing || event.isRedoing ? m.history.get(version(m)) || [] : [];
     const next = new Map(rows.filter(([p]) => !dropped.has(p)));
+    const formatted = window.bslIndents?.formattedLines?.get(m.model);
     before
       .map((p, i) => ({ p, range: m.model.getDecorationRange(m.ids[i]) }))
       .filter(({ p, range }) => range && !next.has(p))
       // Of two points on one line the first in the text stays.
       .sort((a, b) => a.range.startLineNumber - b.range.startLineNumber || a.range.startColumn - b.range.startColumn)
-      .forEach(({ p, range }) => next.set(p, follow(p, range, event.changes)));
+      .forEach(({ p, range }) => next.set(p, formatted?.get(p.line) ?? follow(p, range, event.changes)));
     const taken = new Set();
     for (const [p, line] of next) {
       if (!line || taken.has(line)) next.delete(p);
