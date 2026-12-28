@@ -64,7 +64,11 @@ The Git index panel owns the active selection, range anchor and tree expansion. 
 is scoped to one project and validated before a single literal, NUL-delimited Git index command.
 Refresh both sections after each write. Unstaging preserves working files, including before HEAD exists.
 
-POST /api/git resolves the project ID in Workspace. A local worker uses ZCode Git
+POST /api/git resolves the project ID in Workspace. Read-only filePair returns
+two scoped texts (BSL or XML, including MDO) for the selected file and source. moduleHead returns the
+committed text for the structure filter. Only the editor owns unsaved changes.
+The current preview request and active module own their respective results.
+A local worker uses ZCode Git
 services and fixed Git operations. Only the connection wizard accepts a destination
 root and a relative project folder. New repositories may supply origin, validated before copying and configured locally before publication. Existing repositories retain their remotes. The reader checks both and resolves the source
 from the registry. POST /api/git connect holds Workspace.writer until publication

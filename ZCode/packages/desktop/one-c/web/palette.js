@@ -375,82 +375,6 @@ function bindingAction(t, p) {
   }
   if (p.key === "DataPath") return window.formDataPathAction(t, parts);
 }
-const symbolStyles = {
-  [tr.mark("Область")]: "region",
-  [tr.mark("Процедура")]: "procedure",
-  [tr.mark("Функция")]: "function",
-  [tr.mark("Переменная")]: "variable",
-};
-
-function paintModuleStructure(t, arranged, query) {
-  const area = $("palette");
-  const foldAll = $("foldMethods");
-  const collapsed = query ? new Set() : t.collapsed;
-  const rows = [];
-  function render(items, level, filtering) {
-    return arranged(items).map((item) => {
-      const filterChildren = filtering && !normalized(item.name).includes(query);
-      const content = item.children?.length ? render(item.children, level + 1, filterChildren) : "";
-      if (filterChildren && !content) return "";
-      const index = rows.push(item) - 1;
-      const type = symbolStyles[item.kind];
-      const name = esc(item.name);
-      const toggle = content
-        ? '<button class="methodFold" data-fold="' + index + '">' + icon("chevron-right") + '</button>'
-        : "";
-      return `<div class="methodRow ${type}Row" style="--level:${level}">
-        ${toggle}
-        <button class="method ${type}" data-method="${index}" title="${esc(tr(item.kind))} ${name}"
-          aria-label="${esc(tr("{kind} {name}, строка {line}", { kind: tr(item.kind), name: item.name, line: item.line }))}">
-          ${nodeIcon("bsl-" + type)}<span>${name}</span><small>${item.line}</small>
-        </button>
-      </div>` + (content ? "<div>" + content + "</div>" : "");
-    }).join("");
-  }
-  area.innerHTML = render(bslOutline(t.model).roots, 0, !!query) || `<p>${esc(tr("Нет совпадений"))}</p>`;
-  const toggles = [...area.querySelectorAll(".methodFold")];
-  const topGroups = [...area.querySelectorAll(":scope > .methodRow > .methodFold")];
-  const allClosed = () => topGroups.every((button) => collapsed.has(rows[button.dataset.fold].key));
-  function syncToggle(button) {
-    const item = rows[button.dataset.fold];
-    const closed = collapsed.has(item.key);
-    button.parentElement.nextElementSibling.hidden = closed;
-    button.setAttribute("aria-expanded", String(!closed));
-    button.title = closed ? tr("Развернуть {name}", { name: item.name }) : tr("Свернуть {name}", { name: item.name });
-  }
-  function syncToolbar() {
-    const expand = allClosed();
-    foldAll.hidden = !toggles.length;
-    foldAll.title = expand ? tr("Развернуть все группы") : tr("Свернуть все группы");
-    foldAll.innerHTML = icon(expand ? "unfold-vertical" : "fold-vertical");
-  }
-  toggles.forEach(syncToggle);
-  syncToolbar();
-  foldAll.onclick = () => {
-    const close = !allClosed();
-    collapsed.clear();
-    for (const button of toggles) {
-      if (close) collapsed.add(rows[button.dataset.fold].key);
-      syncToggle(button);
-    }
-    syncToolbar();
-  };
-  area.onclick = (event) => {
-    // 属性链接切换到已打开的模块时，原点击仍会冒泡到新面板。
-    const button = event.target.closest("button[data-method], button[data-fold]");
-    if (!button || !area.contains(button)) return;
-    if (button.hasAttribute("data-fold")) {
-      const key = rows[button.dataset.fold].key;
-      if (!collapsed.delete(key)) collapsed.add(key);
-      syncToggle(button);
-      syncToolbar();
-    } else {
-      const item = rows[button.dataset.method];
-      window.jumpLine(item.line, item.column);
-    }
-  };
-}
-
 function paintPalette(t) {
   if (active === t && t.mode !== "bsl" && !t.dirty && !t.borrowWarning)
     status(supportEditor.label(t.byId?.get(t.ref)?.support ?? t.support));
@@ -473,10 +397,11 @@ function paintPalette(t) {
       ? list.slice().sort((a, b) => (a.label || a.name).localeCompare(b.label || b.name, "ru"))
       : list;
   }
+  const changedMethods = gitMethodFilter.filter(t);
   if (code) {
     subject.textContent = tabCaption(t);
     subject.title = t.path;
-    paintModuleStructure(t, arranged, q);
+    paintModuleStructure(t, arranged, q, changedMethods);
     const click = ideSettings.commandKey(tr("Ctrl+клик"));
     help.textContent = tr("{value} · Перейти к определению", { value: ([click, ideSettings.hint("definition")].filter(Boolean).join(tr(" или "))) + "" });
     return;

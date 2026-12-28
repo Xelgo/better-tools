@@ -106,8 +106,81 @@ body.dark #tree .gitChanged {
 }
 #middle > section > #gitDiff:not([hidden]) ~ :not(#tabBar),
 #gitPatch:empty,
-#gitHint:has(+ #gitPatch:not(:empty)) {
+#gitHint:has(+ #gitPatch:not(:empty)),
+#gitDiff:has(> #gitPreview:not([hidden])) > #gitHint {
   display: none;
+}
+#gitPreview {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+}
+#gitPreviewHeader {
+  display: flex;
+  align-items: center;
+  background: var(--sidebg);
+  border-bottom: 1px solid var(--line);
+  flex: none;
+  height: 30px;
+  white-space: nowrap;
+}
+#gitPreviewHeader strong {
+  min-width: 0;
+  padding-inline: 10px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 500;
+}
+#gitPreviewLeft {
+  flex: 0 1 var(--split, 50%);
+  border-right: 1px solid var(--line);
+}
+#gitPreviewRight {
+  flex: 1;
+}
+#gitPreviewCount {
+  color: var(--muted);
+  font-size: var(--caption);
+  margin-inline: 6px;
+}
+#gitPreviewEditor {
+  flex: 1;
+  min-height: 0;
+}
+/* Monaco puts the original on the left. Here the left side is the newer version. */
+#gitPreviewEditor .line-delete {
+  background-color: var(--vscode-diffEditor-insertedLineBackground, var(--vscode-diffEditor-insertedTextBackground));
+}
+#gitPreviewEditor .line-insert {
+  background-color: var(--vscode-diffEditor-removedLineBackground, var(--vscode-diffEditor-removedTextBackground));
+}
+#gitPreviewEditor .char-delete {
+  background-color: var(--vscode-diffEditor-insertedTextBackground);
+  border-color: var(--vscode-diffEditor-insertedTextBackground);
+}
+#gitPreviewEditor .char-insert {
+  background-color: var(--vscode-diffEditor-removedTextBackground);
+  border-color: var(--vscode-diffEditor-removedTextBackground);
+}
+#gitPreviewEditor .delete-sign::before,
+#gitPreviewEditor .insert-sign::before {
+  font-family: monospace;
+  font-weight: bold;
+}
+#gitPreviewEditor .delete-sign::before {
+  content: "+";
+  color: var(--green);
+}
+#gitPreviewEditor .insert-sign::before {
+  content: "−";
+  color: var(--tree-rose);
+}
+#changedMethodsOnly[aria-pressed="true"] {
+  background: var(--active);
+  color: var(--accent);
 }
 #gitHint {
   flex: 1;

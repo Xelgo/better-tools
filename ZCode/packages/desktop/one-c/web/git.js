@@ -329,6 +329,7 @@ window.gitTools = (() => {
     const token = ++sequence;
     snapshot = files = null;
     $("gitPaths").replaceChildren();
+    gitFileDiff.clear();
     $("gitPatch").textContent = "";
     render();
     if (!project) return message(tr("Откройте проект 1С"));
@@ -351,8 +352,18 @@ window.gitTools = (() => {
     const token = ++sequence;
     panel("gitDiff");
     gitHistory.closePair();
+    gitFileDiff.clear();
     $("gitPatch").textContent = tr("Сравнение…");
     try {
+      const language = !hash && gitFileDiff.languageFor(path());
+      if (language) {
+        const source = ref(), other = $("gitRef").value.trim();
+        const [pair] = await Promise.all([request("filePair", { path: path(), source, other }), window.editorReady]);
+        if (token !== sequence) return;
+        $("gitPatch").textContent = "";
+        gitFileDiff.show(pair, source, other, language);
+        return;
+      }
       const untracked = snapshot.unstagedChanges.some(
         (c) => c.isUntracked && c.workspaceRelativePath === path(),
       );
@@ -653,7 +664,9 @@ window.gitTools = (() => {
     if (unavailable(id)) return;
     const op = exchange[id] || { gitCreate: "create", gitCommit: "commit", gitCompare: "compare" }[id];
     const title = control(id).title || control(id).textContent;
-    if ($("gitBar").hidden) select(commandProject().workspaceId, null, op, title);
+    if ($("gitBar").hidden && id === "gitCompare" && gitFileDiff.languageFor(active?.path))
+      select(commandProject().workspaceId, active.path);
+    else if ($("gitBar").hidden) select(commandProject().workspaceId, null, op, title);
     else if (exchange[id]) action(op, title).catch((error) => message(error.message, true));
     else if (id === "gitCommit" && !$("gitMessage").value.trim()) {
       panel("gitChanges");
@@ -755,6 +768,7 @@ window.gitTools = (() => {
   }
   function clearPreview() {
     if (snapshot) ++sequence;
+    gitFileDiff.clear();
     $("gitPatch").textContent = "";
     controls();
   }

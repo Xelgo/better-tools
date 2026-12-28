@@ -568,7 +568,7 @@ window.gitHistory = (() => {
       $("gitPairEditor").hidden = false;
       diff ??= window.createReadOnlyDiff($("gitPairEditor"));
       const before = diff.getModel();
-      const language = file.path.endsWith(".bsl") ? "bsl" : file.path.endsWith(".xml") ? "xml" : "plaintext";
+      const language = gitFileDiff.languageFor(file.path) || "plaintext";
       diff.setModel({
         original: monaco.editor.createModel(pair.left, language), modified: monaco.editor.createModel(pair.right, language),
       });
