@@ -11,8 +11,14 @@ window.formCoreBridge = (() => {
       img.singlePixel {object-fit: none !important}
       /* Disabled preview widgets swallow clicks. Hit their selectable wrapper instead. */
       [data-control] :is(button, input, select, textarea):disabled {pointer-events:none}
-      [data-control]:hover:not(:has([data-control]:hover)) {outline:1px dotted #5391c4;outline-offset:-1px}
+      [data-control]:hover:not(.controlSelected):not(:has([data-control]:hover)) {outline:1px dotted #5391c4;outline-offset:-1px}
       [data-control].controlSelected {outline:2px solid #2879c9;outline-offset:-2px}
+      /* 绝对定位的输入框会盖住父元素的内侧轮廓。在字段内容上方绘制同一轮廓，不拦截点击和拖动。 */
+      .fp-item[data-tag$="Field"].controlSelected {position:relative}
+      .fp-item[data-tag$="Field"].controlSelected::after {
+        content:"";position:absolute;inset:0;z-index:1;pointer-events:none;
+        outline:inherit;outline-offset:inherit
+      }
       [data-form-drop=inside] {outline:2px dashed #2879c9}
       [data-form-drop=before] {box-shadow:inset 0 3px #2879c9}
       [data-form-drop=after] {box-shadow:inset 0 -3px #2879c9}

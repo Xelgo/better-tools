@@ -1,6 +1,6 @@
 """Opening and editing managed forms in the IDE, #390."""
 
-from base64 import b64decode
+from base64 import b64decode, b64encode
 from pathlib import Path
 import subprocess
 import sys
@@ -67,6 +67,52 @@ class FormPreview(unittest.TestCase):
             expect(image).to_have_js_property("naturalWidth", size)
             expect(image).to_have_js_property("naturalHeight", size)
             expect(image).to_have_css("object-fit", fit)
+
+    def test_whole_field_selection(self):
+        page = self.open_form(
+            '<UsualGroup name="Строка" id="10"><Group>Horizontal</Group><ChildItems>'
+            '<InputField name="Заголовок" id="1"><DataPath>{main}.{attr}</DataPath>'
+            '<TitleLocation>Left</TitleLocation><ChoiceButton>true</ChoiceButton></InputField>'
+            '<Button name="Рядом" id="2"><Type>UsualButton</Type></Button>'
+            '</ChildItems></UsualGroup>')
+        preview = page.frame_locator("#preview iframe")
+        field = preview.locator('[data-name="Заголовок"]')
+        neighbour = preview.locator('[data-name="Рядом"]')
+        selected = preview.locator(".controlSelected")
+        tree = page.locator("#outline .part").get_by_text("Заголовок", exact=True)
+        # The outer element can have the right CSS outline while the input paints over it.
+        border = """async png => {
+            const img = new Image();
+            img.src = "data:image/png;base64," + png;
+            await img.decode();
+            const {width: w, height: h} = img;
+            const canvas = document.createElement("canvas");
+            canvas.width = w;
+            canvas.height = h;
+            const ctx = canvas.getContext("2d");
+            ctx.drawImage(img, 0, 0);
+            const {data} = ctx.getImageData(0, 0, w, h);
+            const blue = (x, y) => {
+                const i = 4 * (y * w + x);
+                return data[i] === 40 && data[i+1] === 121 && data[i+2] === 201;
+            };
+            for (let x = 1; x < w-1; x++) if (!blue(x, 1) || !blue(x, h-2)) return {x};
+            for (let y = 1; y < h-1; y++) if (!blue(1, y) || !blue(w-2, y)) return {y};
+            return null;
+        }"""
+        for look in ("taxi", "light", "dark"):
+            page.select_option("#formLook", look)
+            page.wait_for_function("look => document.querySelector('#preview iframe').drawn?.look === look", arg=look)
+            for target in (tree, field.locator(".fp-field-label"), field.locator(".fp-input"),
+                           field.locator(".fp-choice-button")):
+                with self.subTest(look=look, target=str(target)):
+                    neighbour.click()
+                    expect(selected).to_have_attribute("data-name", "Рядом")
+                    target.click()
+                    expect(selected).to_have_attribute("data-name", "Заголовок")
+                    png = b64encode(field.screenshot(scale="css")).decode()
+                    self.assertIsNone(page.evaluate(border, png))
+        self.assertFalse(page.evaluate("active.dirty"))
 
     def test_worker_dependencies(self):
         page = self.open_form('<InputField name="Код" id="1"><DataPath>Код</DataPath></InputField>')
