@@ -281,6 +281,8 @@ function createTreeHints(update, shortcut, members, ranks, ready) {
     await ready;
     if (ticket !== generation) return;
     const types = metadataSearchTypes();
+    // Without projects there is nothing to wait for: the keys must work as usual at once.
+    if (!types.size) return close();
     const search = metadataQuery(query, types);
     if (!explicit && !search.kind) return;
     const matches = await (search.path ? members(search) : objectChoices(types, search));

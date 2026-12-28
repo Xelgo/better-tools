@@ -283,12 +283,15 @@ window.pictureEditor = (() => {
       button.onclick = run;
       box.append(button);
     }
-    function set(value, path, src) {
-      if (active !== t || t.saving || field.disabled || !field.isConnected ||
+    let choice = 0;
+    async function set(value, path, src) {
+      const request = ++choice;
+      // A picture may be chosen before its thumbnail is shown. The form preview accepts only a data URL.
+      if (path && !src && t.mode === "form") src = await thumbnails.source(path);
+      if (request !== choice || active !== t || t.saving || field.disabled || !field.isConnected ||
           (!p.ids && t.props.get(p.id) !== p) ||
           (p.ids || [p.id]).every(id => valueOfProp(t, t.props.get(id)) === value)) return;
-      if (path && t.mode === "form")
-        t.doc.layout.pictures[value] = src || "/api/thumbnail?path=" + encodeURIComponent(path);
+      if (src && t.mode === "form") t.doc.layout.pictures[value] = src;
       field.value = value;
       field.dispatchEvent(new Event("input"));
       box.classList.remove("mixed");
