@@ -137,6 +137,18 @@ class Reader(unittest.TestCase):
             )
             try:
                 check_forms.inspect(page, origin, data)
+                # Also exercise the built-in fallback on the very same document.
+                page.locator("#tabs .tab").filter(has_text=data["form"]).click()
+                page.evaluate("paintFallbackForm(active, false)")
+                preview = page.locator("#preview .paper")
+                check_forms.expect(preview.locator(".primary").first).to_contain_text("Провести и закрыть")
+                check_forms.expect(preview.locator("th")).to_have_count(len(data["columns"]) + 1)
+                tabs = preview.locator(".pagebar button")
+                tabs.last.click()
+                check_forms.expect(preview.locator(".sheet .field")).to_have_count(1)
+                tabs.first.click()
+                check_forms.expect(preview.locator("th").first).to_have_text("N")
+                self.assertFalse(page.evaluate("!!active.dirty"))
                 self.assertTrue(
                     page.evaluate("""() => {
                     const text = 'ВЫБРАТЬ 1 КАК Номер;';

@@ -1282,7 +1282,9 @@ class Taxi(unittest.TestCase):
                         runs.push(count);
                     }
                     count = marked = 0;
-                    paintForm(active);
+                    // The failed bundle load was checked above. Measure only the fallback pass,
+                    // without waiting for a second asynchronous network error within four frames.
+                    paintFallbackForm(active, false);
                     for (let i = 0; i < 4; i++) await frame();
                     formSizing.fitRows = fit;
                     return [runs, count, marked];
