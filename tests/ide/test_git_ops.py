@@ -46,7 +46,18 @@ class Operations(Repository):
         self.file.write_text(text + "\n", encoding="utf8")
         return self.commit(text)
 
+    def test_pair_with_autocrlf(self):
+        git(self.root, "config", "core.autocrlf", "true")
+        path = "Configuration.xml"
+        (self.root / path).write_bytes(b"first\nsecond\n")
+        self.commit("LF")
+        (self.root / path).write_bytes(b"first\r\nsecond\r\n")
+        self.assertFalse(git(self.root, "diff", "HEAD", "--", path))
+        for source in ("HEAD", ":index"):
+            self.assertNotIn("note", self.call("filePair", path=path, source=source))
+
     def test_normalized_pair_and_uncached_patch(self):
+        git(self.root, "config", "core.autocrlf", "false")
         path = "Configuration.xml"
         file = self.root / path
         file.write_bytes(b"first\nsecond\n")

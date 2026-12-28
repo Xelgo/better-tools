@@ -526,12 +526,15 @@ def file_versions(root, body, scoped_file, git, revision):
             raise ValueError(tr("Файл не найден"))
         pair = dict(left=text(left), right=text(right))
         if left is not None and right is not None and pair["left"] == pair["right"]:
-            if left != right:
+            summary = ""
+            if source != "file":
+                refs = ["--cached"] if source == ":staged" else [] if source == ":index" else [revision(source)]
+                summary = git("diff", "--no-ext-diff", "--no-textconv", "--summary", "--numstat",
+                              *refs, "--", path, english=True)
+            if left != right and (source == "file" or (summary and not summary.startswith("0\t0\t"))):
                 pair["note"] = tr("Текст совпадает. Отличаются BOM или переводы строк.")
-            elif source != "file":
-                refs = ["--cached"] if source == ":staged" else [] if source == ":index" else [source]
-                if "mode change " in git("diff", "--summary", *refs, "--", path, english=True):
-                    pair["note"] = tr("Текст совпадает. Отличаются права доступа.")
+            elif any(line.startswith(" mode change ") for line in summary.splitlines()):
+                pair["note"] = tr("Текст совпадает. Отличаются права доступа.")
         return pair
     except UnicodeDecodeError:
         raise ValueError(tr("Файл не в кодировке UTF-8. Сравнение текста недоступно.")) from None
