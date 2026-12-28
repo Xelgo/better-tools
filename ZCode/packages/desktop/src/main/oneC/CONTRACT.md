@@ -66,11 +66,23 @@ from the registry. POST /api/git connect holds Workspace.writer until publicatio
 and registry update. A move requires confirmation of the exact source folder. Verify all files, retire the old path, restore it on registry failure and remove only verified entries after saving. Progress and cancellation use the live request ID outside
 the writer lock. All subsequent Git commands derive their cwd from the registry.
 
-The sandboxed workspace preload exposes oneCChooseFolder() without arguments. Only the current
-workspace main frame can invoke one-c:choose-folder. Electron owns the directory picker and
-parents it to that window. Return the selected path or an empty string on cancellation. The
-renderer only updates the field that initiated the request while its dialog remains open.
-Browser sessions and file pickers keep using POST /api/browse.
+Electron открывает одно системное окно выбора пути за раз для текущего окна IDE.
+oneCChooseFolder(path) и oneCChooseFile(mode, path) задают начальное значение, возвращают
+путь или пустую строку. Режимы processor, restore, cf, cfe, backup определяют фильтры.
+Только исходное поле открытого диалога принимает ответ. В браузере остаётся POST /api/browse.
+Папки выбирают мастер проектов и импорта, свойства приложения, экспорт XML, сравнение,
+клонирование, подключение и отправка Git. Файлы по пути выбирают подключение внешнего
+объекта, загрузка и выгрузка DT, сохранение CF и CFE. Экспорт настроек использует общий
+выбор места для JSON. Для импорта настроек, BSL Analyzer, картинок и вариантов, макетов
+при создании и редактировании, патчей Git нужен File из системного окна Chromium.
+Экспорт картинки, макета, патча, XSD и журнала использует download.
+
+Аргумент запуска или open-file → desktop_file.py → корень рабочей области и файл проекта
+→ блокировка по корню → первое окно или second-instance → готовность навигатора
+→ открытие существующего узла. Владелец очереди до готовности страницы — главный процесс.
+Фокус получает окно рабочей области, включая случай с откреплённой панелью.
+Для файла другой области из Finder запускается та же IDE с путём к файлу.
+Запрос не меняет реестр проектов, не повторяется при перезагрузке страницы.
 For a picked or pasted infobase folder, POST /api/workspace with op fileBase checks the
 absolute path for 1Cv8.1CD and returns a file connection without changing the launcher
 or workspace. The assistant passes it to listExtensions and databaseImport as usual.

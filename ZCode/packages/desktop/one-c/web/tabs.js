@@ -639,5 +639,15 @@ window.createTabBar = function createTabBar(closeOwners) {
       closeOwners(group, reopening ? null : documents().find((t) => t.n.workspaceId !== id), reopening);
     } else draw();
   }
-  return { draw, refreshSigns, dismiss, persist, restoreSession, resolve, discard, forgetProject };
+  // Восстановление сеанса может сменить активную вкладку. Принимаем файлы после него.
+  let opening = Promise.resolve();
+  function openDocument(project, path) {
+    opening = opening.then(async () => {
+      const root = projects.nodes.find(n => n.project.path === project);
+      const node = root?.cfg && await resolveFileNode(root.project.prefix + path);
+      if (!node) return status(tr("Откройте папку выгрузки или рабочую область с этим проектом."), true);
+      await showInTree(node, true);
+    }).catch(error => status(error.message, true));
+  }
+  return { openDocument, draw, refreshSigns, dismiss, persist, restoreSession, resolve, discard, forgetProject };
 };

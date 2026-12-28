@@ -1,5 +1,6 @@
 """Workspace settings shared by the starter, local reader and CLI."""
 from contextlib import closing, contextmanager, suppress
+import errno
 from concurrent.futures import Future, wait
 import json
 import os
@@ -10,7 +11,7 @@ import sqlite3
 import threading
 from uuid import uuid4
 
-from storage import exclusive_lock, load_registry, profile, root_key
+from storage import checked, exclusive_lock, load_registry, profile, root_key
 
 DEFAULT_HASH_THREADS = 16
 
@@ -74,10 +75,33 @@ class ModuleWindows:
                 reply.set_result(state if state in ("current", "edited", "pending", "closed") else "unknown")
 
 
-def reader_lock(root):
+def window_file(root):
+    return profile() / "readers" / (root_key(root) + ".window")
+
+
+def window_open(root):
+    # После закрытия IDE файл остаётся. Проверяем блокировку, не создавая новый файл.
+    file = checked(window_file(root))
+    if not file.is_file():
+        return False
+    try:
+        with exclusive_lock(file, ""):
+            return False
+    except ValueError as error:
+        return isinstance(error.__cause__, OSError) and error.__cause__.errno in (errno.EACCES, errno.EAGAIN)
+
+
+@contextmanager
+def reader_lock(root, *, desktop=False):
     # 窗口关闭前用户可能已修改端口，锁定工作区路径才能避免重复启动。
-    return exclusive_lock(profile() / "readers" / (root_key(root) + ".lock"),
-                          "Рабочая область уже открыта. Перезапустите её для применения настроек MCP.")
+    busy = "Рабочая область уже открыта. Перезапустите её для применения настроек MCP."
+    with exclusive_lock(profile() / "readers" / (root_key(root) + ".lock"), busy):
+        # Отдельный сервер MCP не может принять файл вместо окна IDE.
+        if desktop:
+            with exclusive_lock(window_file(root), busy):
+                yield
+        else:
+            yield
 
 
 def server_url(port):
