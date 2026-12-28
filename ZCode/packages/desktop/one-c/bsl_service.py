@@ -407,6 +407,10 @@ class LanguageServer:
         skipped = [folder / name for name in (".git", "build", ".vscode")] if self.configuration else []
         temp = temp_parent()
         if temp and not same_volume(folder, temp) and any(path.exists() for path in skipped):
+            # Relative exclusions cannot reach the other volume. Keep the native root
+            # and enforce disabled rules when reading the diagnostic report.
+            if own and own.suffix == ".json" and self.base_dump is None and not excluded:
+                return folder
             tuned = False
         if self.base_dump is None and not excluded and not tuned and not self.analyzer_rules:
             return folder
@@ -754,7 +758,8 @@ class LanguageServer:
         if not isinstance(items, list):
             raise RuntimeError('Incomplete diagnostic report')
         # Do not send related document URIs or code actions to the renderer.
-        items = filter_diagnostics(rel, text, items, self.dump)
+        items = [item for item in filter_diagnostics(rel, text, items, self.dump)
+                 if item.get("code") not in self.disabled]
         fixes = self._fixable(uri, items)
         # The analyzer has no quick fixes for our own rules.
         return dict(items=[dict({k: d[k] for k in ('range','severity','message','code','tags') if k in d},

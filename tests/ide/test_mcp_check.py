@@ -414,6 +414,8 @@ class McpCheck(unittest.TestCase):
                          {self.root / name for name in (".git", "build", ".vscode")})
         self.assertEqual(settings["diagnostics"]["parameters"], dict(MagicNumber=False, LineLength=False))
         self.assertEqual(json.loads(config.read_bytes())["diagnostics"]["parameters"], dict(MagicNumber=False))
+        with patch.object(bsl_service, "same_volume", return_value=False):
+            self.assertEqual(self.start(), (self.root, None))
 
     def test_own_settings_stay_in_force(self):
         self.serve()
