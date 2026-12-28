@@ -126,6 +126,68 @@ class ModulePreferences(Browser):
             self.assertTrue(result["main"]["restart"])
             self.assertEqual(off.keys() & codes(), set() if rules else off.keys())
 
+    def test_format_external_with_extensions(self):
+        from check_bsl_extension import update_project
+        from project_setup import external_xml
+        addon = self.folder / "addon"
+        write(addon, "Configuration.xml", descriptor("Configuration", "Дополнение", "",
+              "<ConfigurationExtensionPurpose>Patch</ConfigurationExtensionPurpose>"))
+        write(self.folder, "processor.xml", external_xml("processor", "processor"))
+        rel = "processor/Ext/ObjectModule.bsl"
+        write(self.folder, rel, "Процедура Тест()\nВызов();\nКонецПроцедуры\n")
+        calls = []
+
+        def analyzer(route):
+            body = route.request.post_data_json
+            calls.append((body["action"], body.get("path"), body.get("refresh")))
+            route.fulfill(json=dict(state="ready", diagnostics=True, items=[]))
+
+        with self.session(route=("**/api/bsl", analyzer)) as page:
+            url = page.evaluate("location.origin")
+            extension = update_project(page, url, addon, kind="extension", owner="main")
+            key = update_project(page, url, self.folder / "processor.xml", kind="external", owner="main")
+            page.reload()
+            page.wait_for_selector("#tree .row")
+            page.evaluate("([id, ext]) => projects.post({op:'projectContext', id, visibleExtensions:[ext]})",
+                          [key, extension])
+            page.reload()
+            path = f"@{key}/{rel}"
+            with page.expect_request(lambda req: req.url.endswith("/api/bsl") and
+                                     req.post_data_json.get("action") == "diagnostic"):
+                open_module(page, path)
+            page.evaluate("""() => {
+                const changed = bslDiagnostics.filesChanged;
+                window.seenChanges = [];
+                bslDiagnostics.filesChanged = paths => {
+                    seenChanges.push(...paths);
+                    return changed(paths);
+                };
+                editor.focus();
+            }""")
+            calls.clear()
+            with page.expect_request(lambda req: req.url.endswith("/api/bsl") and
+                                     req.post_data_json.get("action") == "diagnostic"):
+                page.keyboard.press("Alt+Shift+KeyF")
+                self.assertTrue(page.evaluate("active.dirty"))
+                page.evaluate("autosave()")
+            self.assertFalse(page.evaluate("active.dirty"))
+            page.wait_for_function("path => seenChanges.includes(path)", arg=path, timeout=6000)
+            self.assertEqual(calls, [("diagnostic", path, None)])
+            version = page.evaluate("active.model.getVersionId()")
+            page.keyboard.press("Alt+Shift+KeyF")
+            self.assertEqual(page.evaluate("active.model.getVersionId()"), version)
+            self.assertFalse(page.evaluate("active.dirty"))
+            with page.expect_request(lambda req: req.url.endswith("/api/bsl") and
+                                     req.post_data_json.get("action") == "diagnostic"):
+                page.keyboard.press("ControlOrMeta+Z")
+            self.assertTrue(page.evaluate("active.dirty"))
+            self.assertEqual(calls, [("diagnostic", path, None)] * 2)
+            # A dependency change still rebuilds the context of the external object.
+            with page.expect_request(lambda req: req.url.endswith("/api/bsl") and
+                                     req.post_data_json.get("refresh") is True):
+                with (addon / "Configuration.xml").open("ab") as descriptor_file:
+                    descriptor_file.write(b"\n")
+
     def test_custom_format(self):
         import bsl_settings
         with self.session() as page:
