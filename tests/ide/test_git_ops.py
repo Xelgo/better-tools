@@ -45,6 +45,26 @@ class Operations(Repository):
         self.file.write_text(text + "\n", encoding="utf8")
         return self.commit(text)
 
+    def test_restore_head_selection(self):
+        first, second = "Папка/Тест[1].txt", "Папка/Тест1.txt"
+        write(self.root, first, "first")
+        write(self.root, second, "second")
+        self.commit("Два файла")
+        saved = (self.root / first).read_bytes()
+        for path in (first, second, "new.txt"):
+            write(self.root, path, "changed")
+        git(self.root, "add", first, second)
+        (self.root / first).unlink()
+        for invalid in ("../outside", ".BetterTools/workspace.json", "new.txt", "Папка"):
+            with self.assertRaises(ValueError):
+                self.call("restoreHead", paths=[first, invalid])
+            self.assertFalse((self.root / first).exists())
+        with self.assertRaises(ValueError):
+            git_workspace.execute(self.workspace, dict(project="main", op="restoreHead", paths=[first]))
+        self.call("restoreHead", paths=[first])
+        self.assertEqual((self.root / first).read_bytes(), saved)
+        self.assertEqual(git(self.root, "diff", "--cached", "--relative", "--name-only", "-z"), second + "\0")
+
     def test_project_template_commit(self):
         folder = self.repo / "new"
         folder.mkdir()

@@ -285,6 +285,20 @@ window.projects = (() => {
   function alertError(e) {
     status(e.message, true);
   }
+  function gitActions(n, e) {
+    const p = n.project;
+    if (!p.gitRoot) return p.externalFolder ? [] : [
+      [tr("Подключить к Git…"), "git-compare", () => connectGit(n), !!n.error || busy()],
+    ];
+    return [
+      [tr("Открыть в Гит"), "git-compare", () => gitTools.select(p.id)],
+      [tr("Групповая разработка"), "git-compare", async () => {
+        const serial = ++treeRequest;
+        const items = await gitTools.commands(p);
+        if (serial === treeRequest && selected === n && popup.hidden) menuAt(e, items);
+      }, !!n.error, "›"],
+    ];
+  }
   function menu(n, e) {
     ++treeRequest;
     const p = n.project;
@@ -294,7 +308,7 @@ window.projects = (() => {
       menuAt(e, [
         [tr("Создать обработку или отчёт…"), "plus", () => assistant.externalMember(p), busy()],
         [tr("Подключить XML, EPF или ERF…"), "files", () => assistant.externalMember(p, true), busy()],
-        ...(p.gitRoot ? [[tr("Открыть в Гит"), "git-compare", () => gitTools.select(p.id)]] : []),
+        ...gitActions(n, e),
         null,
         [tr("Настроить контекст…"), "settings-2", () => contextSettings(p), !!n.error || busy()],
         [tr("Настроить папку…"), "settings", () => settings(n)],
@@ -311,16 +325,7 @@ window.projects = (() => {
       ...(!window.objectCheck || p.kind === "external" ? [] : [[objectCheck.title, "list-checks", () => objectCheck.run(n.cfg), !!n.error]]),
       [tr("Создать объект…"), "plus", () => $("createObject").click(), !!n.error || p.kind === "external"],
       ...objectClipboard.actions(n),
-      ...(p.gitRoot ? [
-        [tr("Открыть в Гит"), "git-compare", () => gitTools.select(p.id)],
-        [tr("Групповая разработка"), "git-compare", async () => {
-          const serial = ++treeRequest;
-          const items = await gitTools.commands(p);
-          if (serial === treeRequest && selected === n && popup.hidden) menuAt(e, items);
-        }, !!n.error, "›"],
-      ] : p.externalFolder ? [] : [
-        [tr("Подключить к Git…"), "git-compare", () => connectGit(n), !!n.error || busy()],
-      ]),
+      ...gitActions(n, e),
       ...(p.kind === "external" ? [] : [
         [tr("Сравнить и объединить…"), "git-compare", () => merge.choose(n), !!n.error || busy()],
         ...(p.kind === "configuration" ? [
@@ -462,9 +467,10 @@ window.projects = (() => {
     state: () => data, post, change, modal, field, select, note, val, projectNode, loginFields, loginControls, bindBrowse, browse, details,
   });
   const connectGit = window.createGitConnection({
-    modal, field, select, val, post, nodes, busy,
+    modal, field, select, val, post, nodes: gitNodes, busy,
     async connected(result, id) {
-      await render(result, [id]);
+      const moved = result.projects.filter(p => p.id === id || p.externalFolder === id);
+      await render(result, moved.map(p => p.id));
       selected = byId.get(id);
       focus(selected);
       paint();

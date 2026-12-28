@@ -14,7 +14,8 @@ import threading
 
 from project_removal import protected_paths
 from source_git import git_read, repository_address
-from sources import configuration_descriptor, external_descriptor, linked
+from sources import (EXTERNAL_FOLDER, configuration_descriptor, external_descriptor, external_folder,
+                     external_member, linked)
 from storage import checked, is_service_path, move_verified, prepare_source, temporary_directory
 
 
@@ -89,10 +90,22 @@ def validate_source(workspace, project, body):
         raise ValueError(tr("Подтвердите перенос всей папки проекта."))
     if source == Path(state["workspacePath"]):
         raise ValueError(tr("Это корень открытой рабочей области. Для переноса нужна отдельная папка проекта."))
+    members = set()
+    if project["kind"] == EXTERNAL_FOLDER:
+        external_folder(source)
+        for row in state["projects"]:
+            if row.get("externalFolder") != project["id"]:
+                continue
+            obj = external_descriptor(external_member(source, Path(row["path"])))
+            if row["kind"] != "external" or row.get("sourceUuid", "") != obj.get("uuid", "").lower():
+                raise ValueError(tr("UUID проекта изменился. Проверьте исходники."))
+            members.add(row["id"])
     protected = [workspace.home, Path.home(), Path.home() / "Documents", Path.home() / "Desktop",
-                 Path(__file__).resolve(), *protected_paths(state, project, workspace.index)]
+                 Path(__file__).resolve(), *protected_paths(state, project, workspace.index, moving=members)]
     if any(p.resolve().is_relative_to(source) for p in protected):
         raise ValueError(tr("В папке есть другая рабочая область, проект, исходный файл или база. Перенос остановлен."))
+    if project["kind"] == EXTERNAL_FOLDER:
+        return source
     if project["kind"] == "external":
         obj = external_descriptor(checked(path))
         if any(p != path for p in source.glob("*.xml")):
@@ -240,7 +253,7 @@ class Transfer:
 
 
 def connect(workspace, project, body, run):
-    if project.get("externalFolder") or project["kind"] == "externalFolder":
+    if project.get("externalFolder"):
         raise ValueError(tr("Подключите к Git каталог, содержащий общую папку внешних объектов"))
     if body.get("revision") != workspace.state["revision"]:
         raise ValueError(tr("Обновите состав проектов."))
@@ -307,8 +320,9 @@ def connect(workspace, project, body, run):
                     raise ValueError(tr("Целевая папка занята."))
                 state = deepcopy(workspace.state)
                 key = project["id"]
-                path = target / Path(project["path"]).name if project["kind"] == "external" else target
-                workspace.require(state["projects"], key)["path"] = str(path)
+                moved = [row for row in state["projects"] if row["id"] == key or row.get("externalFolder") == key]
+                for row in moved:
+                    row["path"] = str(target / Path(row["path"]).relative_to(source))
                 if repository(target) != root:
                     raise ValueError(tr("Не удалось проверить рабочее дерево Git. Исходная папка сохранена."))
                 copied, directories = manifest(target, transfer.check)
@@ -322,7 +336,8 @@ def connect(workspace, project, body, run):
                     workspace.sources.close()
                     workspace.sources = None
                 try:
-                    workspace.release_project(key)
+                    for row in moved:
+                        workspace.release_project(row["id"])
                     source.rename(retired)
                     try:
                         if (files, folders) != manifest(retired, transfer.check):

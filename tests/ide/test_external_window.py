@@ -1,10 +1,13 @@
 """The window of an external file: the first main schema of a report and the types of the linked configuration."""
 
 import os
+from pathlib import Path
+import subprocess
 import unittest
 
 from test_mcp_modules import McpArea, PURPOSE
 from check_forms import descriptor, expect, write
+from git_workspace import execute
 from metadata import xml
 from project_setup import create_external_folder, external_xml
 from storage import workspace_scope
@@ -87,6 +90,50 @@ class ExternalWindow(McpArea):
             write(folder, f"{name}/{name}.xml", external_xml(kind, name))
         self.attach("externalFolder", folder, owner="main")
         return folder, extension
+
+    def test_folder_git(self):
+        folder, _ = self.external_folder()
+        repo = self.folder / "Репозиторий"
+        target = repo / folder.name
+        group, *members = self.ws.state["projects"][-3:]
+        write(folder, "bin/Обмен.epf", "build")
+        write(folder, ".BetterTools/private.json", "{}")
+        with self.page() as page:
+            row = page.locator(".projectRow").filter(has_text=folder.name)
+            menu = page.locator("#wsMenu")
+            page.click("#collapse")
+            row.click(button="right")
+            menu.get_by_text("Подключить к Git…").click()
+            page.click("#gitNewRepo")
+            page.fill("#wsNewGitRoot", str(repo))
+            page.click("#wsApply")
+            expect(page.locator("#gitMoveTo")).to_have_text(str(target))
+            page.check("#gitMoveConfirmed")
+            page.click("#wsApply")
+            expect(page.locator("#wsError")).to_be_empty()
+            expect(page.locator("#wsDialog")).to_be_hidden()
+            self.assertEqual(self.ws.view()["projects"][-3]["gitRoot"], str(repo))
+            expect(page.locator("#gitProject")).to_have_value(group["id"])
+            self.assertFalse(folder.exists())
+            for before, after in zip(members, self.ws.state["projects"][-2:], strict=True):
+                path = target / Path(before["path"]).relative_to(folder)
+                self.assertEqual(after, dict(before, path=str(path)))
+                self.assertTrue(path.is_file())
+            # CI can run the IDE without the bundled desktop status worker.
+            files = execute(self.ws, dict(op="files", project=group["id"]))["files"]
+            execute(self.ws, dict(op="stageProject", confirm=True, paths=files, project=group["id"]))
+            staged = subprocess.check_output(["git", "ls-files", "-z"], cwd=target).decode().split("\0")
+            self.assertIn(".BetterTools/external-folder.json", staged)
+            self.assertIn("Обмен/Обмен.xml", staged)
+            self.assertIn("Остатки/Остатки.xml", staged)
+            self.assertNotIn("bin/Обмен.epf", staged)
+            self.assertNotIn(".BetterTools/private.json", staged)
+            page.click("#perspective button[value=development]")
+            row.click(button="right")
+            expect(menu).to_contain_text("Открыть в Гит")
+            menu.get_by_text("Групповая разработка").click()
+            menu.get_by_text("Показать историю").click()
+            expect(page.locator("#gitProject")).to_have_value(group["id"])
 
     def test_folder_during_layout_restore(self):
         folder, _ = self.external_folder()
