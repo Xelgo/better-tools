@@ -336,7 +336,7 @@ window.pictureEditor = (() => {
         if (kind === "StdPicture") {
           const ru = standardPictures.russian(label);
           option.innerHTML = standardPictures.svg(label) + "<span>" + esc(label) + "</span><small>" + esc(ru) + "</small>";
-          standard.push({ option, keys: [label, ru, ref].map(normalized) });
+          standard.push({ option, keys: [label, ru, ref].map(value => normalized(value)) });
         } else option.innerHTML = nodeIcon("CommonPicture") + esc(label);
         option.onclick = () => {
           dialog.close();
