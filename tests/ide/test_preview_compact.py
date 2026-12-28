@@ -93,18 +93,20 @@ class CompactPreview(unittest.TestCase):
         path = self.borrowed()
         page = self.editor()
         page.evaluate("path => openReference(path)", path.removesuffix("/Ext/Form.xml") + ".xml")
-        page.wait_for_function("active?.ready && active.doc?.extensionForm && !active.loadingAttributeSources")
-        counts = page.evaluate("""async () => {
+        page.wait_for_function("""active?.ready && active.doc?.extensionForm && !active.loading &&
+            !active.loadingAttributeSources && !active.pendingMetadata""")
+        after_refresh = page.evaluate_handle("""async () => {
             const links = nodes => nodes.flatMap(n => n.props.filter(p => p.key === "TypeLink"));
             const count = nodes => links(nodes).filter(p => Object.getOwnPropertyDescriptor(p, "choices")?.get).length;
             const before = active.doc.nodes, lazy = count(before);
             const read = active.formReadSequence || 0;
             await refreshBorrowedMetadata(projects.forPath(active.path), [active.path]);
-            return [lazy, count(before), count(active.doc.nodes), active.doc.nodes === before,
-                active.formReadSequence > read && !active.pendingMetadata];
+            return () => active.formReadSequence > read && !active.pendingMetadata &&
+                [lazy, count(before), count(active.doc.nodes), active.doc.nodes === before];
         }""")
+        counts = page.wait_for_function("check => check()", arg=after_refresh).json_value()
         self.assertGreater(counts[0], 1)
-        self.assertEqual(counts[1:], [counts[0], counts[0], True, True])
+        self.assertEqual(counts[1:], [counts[0], counts[0], True])
         # Один список уже открывали. При той же версии формы надо заметить изменение
         # общего набора и исключения, даже если остальные свойства узлов совпали.
         checks = page.evaluate("""async path => {
