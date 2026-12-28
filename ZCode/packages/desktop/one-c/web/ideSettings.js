@@ -201,6 +201,7 @@ window.ideSettings = (() => {
     e.stopPropagation();
     if (!e.repeat) {
       if (control) control.click();
+      else if (id === "save" && e.target.commitName && $("gitDiff").hidden) void e.target.commitName(saveActive);
       else run(id);
     }
   }
