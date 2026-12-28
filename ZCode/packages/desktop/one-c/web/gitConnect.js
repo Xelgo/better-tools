@@ -69,7 +69,7 @@ window.createGitConnection = ({ modal, field, select, val, post, nodes, busy, co
     modal(
       tr("Создать локальный репозиторий Git"),
       field(tr("Рабочее дерево"), "NewGitRoot", newRoot, "folder", tr("Полный путь к новой или пустой папке")) +
-        field(tr("Адрес origin"), "NewGitOrigin", origin, "", tr("Необязательно · HTTPS или SSH")) +
+        field(tr("Адрес origin"), "NewGitOrigin", origin, "folder", tr("Необязательно · HTTPS, SSH или локальная папка")) +
         `<p>${esc(tr("При переносе IDE создаст ветку main, .gitignore и .gitattributes для исходников 1С."))}</p>` +
         `<p>${esc(tr("Если удалённый репозиторий уже создан, укажите его адрес без пароля и токена."))} ` +
         `${esc(tr("Отправить изменения можно будет после первого коммита."))}</p>`,
@@ -125,7 +125,7 @@ window.createGitConnection = ({ modal, field, select, val, post, nodes, busy, co
         '<div class="gitRepoRow">' + select(tr("Репозиторий"), "GitRepository", choices, selection) +
         `<button id="gitNewRepo" type="button">${esc(tr("Создать…"))}</button></div>` +
         field(tr("Рабочее дерево"), "GitRoot", "", "folder") +
-        field(tr("Адрес origin"), "GitOrigin", origin, "", tr("Необязательно · HTTPS или SSH")) +
+        field(tr("Адрес origin"), "GitOrigin", origin, "folder", tr("Необязательно · HTTPS, SSH или локальная папка")) +
         field(tr("Путь внутри репозитория"), "GitFolder", subfolder) +
         `<table class="gitLocations"><thead><tr><th>${esc(tr("Проект"))}</th><th>${esc(tr("Текущее расположение"))}</th><th>${esc(tr("Целевое расположение"))}</th></tr></thead>` +
         '<tbody><tr><td>' + esc(p.label) + '</td><td id="gitMoveFrom">' + esc(source) +

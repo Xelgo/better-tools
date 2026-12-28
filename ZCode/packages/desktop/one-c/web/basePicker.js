@@ -39,7 +39,7 @@ window.createBasePicker = (bases, onSelect, browse, post) => {
     const current = () => id === request && input.isConnected && $("wsDialog").open;
     if (!typed) button.disabled = true;
     try {
-      const value = typed || await browse("folder");
+      const value = typed || await browse("folder", selected?.folder || typedFolder());
       if (!value || !current()) return;
       const known = listed(value);
       if (known) return choose(known);
@@ -52,7 +52,10 @@ window.createBasePicker = (bases, onSelect, browse, post) => {
     } catch (e) {
       if (current()) $("wsError").textContent = e.message;
     } finally {
-      if (!typed) button.disabled = false;
+      if (!typed) {
+        button.disabled = false;
+        if (window.oneCChooseFolder && input.isConnected && $("wsDialog").open) input.focus();
+      }
     }
   }
   button.onclick = () => folder();

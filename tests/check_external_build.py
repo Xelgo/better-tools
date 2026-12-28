@@ -187,6 +187,22 @@ def exercise(root, pw, version, folder):
             wait("done")
             expect(page.locator("#wsProgress")).to_have_text("Сборка завершена")
             assert result.stat().st_size
+            events = get("events")["entries"]
+            entry, = [e for e in events if e.get("outputPath") == str(result)]
+            message = (f"Внешняя обработка {result.name} успешно обновлена." if ext == ".epf"
+                       else f"Внешний отчёт {result.name} успешно обновлён.")
+            assert entry["level"] == "info" and entry["message"] == message
+            assert get("events/output", id=entry["id"])["outputPath"] == str(result)
+            page.evaluate("window.oneCRevealBuild = async id => { window.revealed = id; return true; }")
+            page.click("#toggleJournal")
+            page.fill("#eventSearch", str(result))
+            event = page.locator("#eventRows button")
+            expect(event).to_contain_text(message)
+            expect(event).to_contain_text(str(result))
+            event.click()
+            page.locator("#eventDetails").get_by_role("button", name=str(result), exact=True).click()
+            assert page.evaluate("window.revealed") == entry["id"]
+            page.click("#closeJournal")
             address = project["prefix"] + module.relative_to(root).as_posix()
             rev = get("document", path=address)["revision"]
             unchanged = post("save", path=address, revision=rev, text="// Исходный")
@@ -207,10 +223,12 @@ def exercise(root, pw, version, folder):
             assert "Новый комментарий" in out.read_text("utf-8-sig")
             assert "Редакция 2" in (out.parent / module.relative_to(root)).read_text("utf-8-sig")
             before = result.read_bytes()
+            last_event = get("events")["entries"][-1]["id"]
             valid = xml.read_bytes()
             xml.write_bytes(valid.replace(b'version="2.20"', b'version="99.99"'))
             rev = post("save", path=address, revision=rev, text="// Ошибка загрузки")["revision"]
             wait("error")
+            assert not any(e.get("outputPath") for e in get("events", after=last_event)["entries"])
             assert result.read_bytes() == before and not list(root.glob(".bt-build-*"))
             xml.write_bytes(valid)
             (root / "missing").mkdir()
@@ -421,6 +439,8 @@ def exercise_folder(root, pw, version, platform, parent):
             assert "build" in saved.value.json(), saved.value.text()
             wait(request, "done")
             assert artifact.stat().st_size and snapshot(neighbor) == before
+            outputs = [e.get("outputPath") for e in request("events")["entries"]]
+            assert outputs.count(str(artifact)) == 1
 
             module_before = snapshot(artifact)
             for i in range(3):
@@ -544,7 +564,8 @@ def exercise_folder(root, pw, version, platform, parent):
         owner = request(op="project", kind="configuration", path=str(cfg))["projects"][-1]["id"]
         request(op="project", id=group["id"], path=str(shared), owner=owner)
         edit(request, processor, "// Нет приложения")
-        assert "по умолчанию" in wait(request, "error")["message"]
+        failure = wait(request, "error")
+        assert "недоступно приложение сборки" in failure["message"], failure
         db = root / "db"
         create_base(platform, db)
         request(op="bind", owner=owner, base=dict(kind="file", name="Тестовая ИБ", folder=str(db), version=version))
@@ -581,6 +602,7 @@ def exercise_folder(root, pw, version, platform, parent):
         direct_report = next(p for p in direct if p["label"] == "Сводка")
         edit(request, direct_report, "// Сохранено после прямого открытия")
         wait(request, "done")
+        assert any(e.get("outputPath") == str(erf) for e in request("events")["entries"])
     assert not errors, errors
     browser.close()
     print("Общая папка: создание, автосборка, выгрузка, импорт, перезапуск и прямое открытие OK", flush=True)

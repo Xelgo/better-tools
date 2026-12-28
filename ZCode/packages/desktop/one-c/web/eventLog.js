@@ -8,6 +8,7 @@ window.eventLog = (() => {
     hour: "2-digit", minute: "2-digit", second: "2-digit", fractionalSecondDigits: 3,
   });
   const timestamp = time => clock.format(time).replace(", ", " ");
+  const message = e => e.message + (e.outputPath ? " " + e.outputPath : "");
   const line = e => "[" + timestamp(e.time) + "] " + labels[e.level] + " · " + e.source + " · " +
     e.message + (e.details ? "\n" + e.details : "");
   const pageSize = 150;
@@ -38,7 +39,7 @@ window.eventLog = (() => {
   function filtered(events) {
     const term = search.value.trim().toLowerCase();
     return events.filter(e => (!level.value || level.value === e.level) &&
-      (!term || [e.message, e.details, e.source].some(value => value.toLowerCase().includes(term))));
+      (!term || [message(e), e.details, e.source].some(value => value.toLowerCase().includes(term))));
   }
 
   function select(entry) {
@@ -50,7 +51,21 @@ window.eventLog = (() => {
     details.dataset.level = entry.level;
     $("eventSeverity").textContent = tr(labels[entry.level]);
     $("eventMeta").textContent = entry.source + " · " + timestamp(entry.time);
-    $("eventMessage").textContent = entry.message;
+    const body = $("eventMessage");
+    body.textContent = entry.message;
+    if (entry.outputPath) {
+      const path = document.createElement(window.oneCRevealBuild ? "button" : "span");
+      path.textContent = entry.outputPath;
+      if (window.oneCRevealBuild) {
+        path.type = "button";
+        path.title = tr("Показать в папке");
+        path.onclick = async () => {
+          if (!await window.oneCRevealBuild(entry.id).catch(() => false))
+            status(tr("Не удалось показать собранный файл в папке"), true, false);
+        };
+      }
+      body.append("\n", path);
+    }
     $("eventStack").hidden = !entry.details;
     $("eventStack").textContent = entry.details;
     details.scrollTop = 0;
@@ -70,7 +85,7 @@ window.eventLog = (() => {
     badge.title = tr(labels[entry.level]);
     badge.setAttribute("role", "img");
     badge.setAttribute("aria-label", badge.title);
-    badge.nextElementSibling.textContent = entry.message;
+    badge.nextElementSibling.textContent = message(entry);
     item.lastChild.textContent = entry.source;
     item.onclick = () => {
       select(entry);
@@ -122,7 +137,7 @@ window.eventLog = (() => {
   });
   $("eventCopy").onclick = async () => {
     try {
-      await navigator.clipboard.writeText(line(selected));
+      await navigator.clipboard.writeText(line(selected) + (selected.outputPath ? "\n" + selected.outputPath : ""));
       status(tr("Событие скопировано"));
     } catch {
       status(tr("Не удалось скопировать событие"), true, false);
@@ -222,7 +237,7 @@ window.eventLog = (() => {
     if (!exported.length) return;
     const format = $("eventFormat").value;
     const file = format === "json"
-      ? new Blob([JSON.stringify(exported, null, 2)], {type: "application/json"})
+      ? new Blob([JSON.stringify(exported, (key, value) => key === "outputPath" ? undefined : value, 2)], {type: "application/json"})
       : new Blob(["\uFEFF", exported.map(line).join("\n\n") + "\n"], {type: "text/plain;charset=utf-8"});
     const link = document.createElement("a");
     link.href = URL.createObjectURL(file);

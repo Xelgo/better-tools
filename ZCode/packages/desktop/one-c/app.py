@@ -1481,6 +1481,10 @@ class Handler(BaseHTTPRequestHandler):
                         params.get('object', ''), int(params.get('offset', 0)), int(params.get('limit', PAGE)),
                     ) if bases else dict(outdated=True))
                     return
+                if path == '/api/events/output':
+                    event_id = int(parse_qs(url.query).get('id', ['0'])[0])
+                    self.reply(dict(outputPath=self.server.workspace.events.build_output(event_id)))
+                    return
                 if path == '/api/events':
                     after = int(parse_qs(url.query).get('after', ['0'])[0])
                     self.reply(self.server.workspace.events.read(after))
@@ -1605,7 +1609,7 @@ def run(root,port=None,stdio_parent=False,electron_bsl=False):
         server = WorkspaceServer(('127.0.0.1',port),Handler)
     except OSError as exc:
         raise ValueError(tr("Порт MCP {port} занят или недоступен. Проверьте настройки рабочей области (F2).", {'port': format(port)})) from exc
-    with server, workspace_mcp.reader_lock(dump.root) if managed else nullcontext():
+    with server, workspace_mcp.reader_lock(dump.root, desktop=electron_bsl) if managed else nullcontext():
         server.workspace_key = root_key(dump.root)
         server.mcp_enabled = enabled
         host = ElectronHost() if electron_bsl else None

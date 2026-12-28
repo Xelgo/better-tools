@@ -1,20 +1,94 @@
 import { app, BrowserWindow, Menu, dialog } from "electron";
-import { resolve, join } from "node:path";
+import { extname, resolve, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { realpath, stat } from "node:fs/promises";
+import { execFile, spawn } from "node:child_process";
+import { promisify } from "node:util";
+import { findPython } from "../ZCode/packages/desktop/one-c/python.mjs";
 import { createHash } from "node:crypto";
-import { prepareLanguage, tr, oneCDebugMenu, oneCPanelsMenu, oneCToolbarMenu, showOneCWindow, workspaceBrand } from "../ZCode/packages/desktop/src/main/oneC/index.ts";
+import { chooseWorkspaceFolder, isOneCWindow, prepareLanguage, tr, oneCDebugMenu, oneCPanelsMenu, oneCToolbarMenu, showOneCWindow, workspaceBrand } from "../ZCode/packages/desktop/src/main/oneC/index.ts";
 
 app.setName(workspaceBrand.name);
 app.setAppUserModelId(workspaceBrand.appId);
 const profile = process.env.ZCODE_DATA_BASE_DIR ||= join(app.getPath("appData"), "BetterTools");
-let root = process.env.ZCODE_1C_ROOT || process.argv[1];
-if (root && !root.startsWith("-")) {
-  root = resolve(root);
-  const id = createHash("sha256").update(root.toLowerCase()).digest("hex").slice(0, 24);
-  app.setPath("userData", process.env.ZCODE_DESKTOP_USER_DATA_DIR || join(profile, "one-c/windows", id));
-} else {
-  root = undefined;
-  app.setPath("userData", join(profile, "one-c/direct"));
+// Electron начинает писать кеш до ready. Для прямого запуска область станет известна после выбора папки или поиска файла.
+app.setPath("userData", process.env.ZCODE_DESKTOP_USER_DATA_DIR || join(profile, "one-c/direct"));
+// В режиме разработки до каталога приложения могут идти параметры Electron.
+const paths = process.argv.slice(1).filter(arg => !arg.startsWith("-"));
+const argument = paths[app.isPackaged ? 0 : 1];
+let initial = process.env.ZCODE_1C_ROOT || argument;
+let root, sendFile;
+const pending = [];
+
+function folderHint(target) {
+  if (target?.workspaces) {
+    return dialog.showErrorBox(app.name, tr("Проект подключён к нескольким рабочим областям. Откройте нужную область в стартере и выберите файл в навигаторе.\n\n{paths}",
+      { paths: target.workspaces.join("\n") }));
+  }
+  dialog.showErrorBox(app.name, tr("Откройте папку выгрузки или рабочую область с этим проектом. Файлы EPF и ERF можно подключить в навигаторе."));
 }
+
+const lookupTimeout = 15000;
+
+function localPath(input) {
+  return /^file:/i.test(input) ? fileURLToPath(input) : resolve(input);
+}
+
+async function inspect(file) {
+  const info = await stat(file).catch(() => undefined);
+  if (info?.isDirectory()) return { root: await realpath(file) };
+  if (info?.isFile() && [".bsl", ".xml"].includes(extname(file).toLowerCase())) return file;
+}
+
+async function locate(input) {
+  // Сетевой путь может не ответить ещё до запуска Python.
+  let timer, file;
+  try {
+    file = await Promise.race([inspect(localPath(input)), new Promise(done => { timer = setTimeout(done, lookupTimeout); })]);
+  } finally {
+    clearTimeout(timer);
+  }
+  if (typeof file !== "string") return file;
+  const python = findPython(process.env, process.platform, tr);
+  const script = join(app.getAppPath(), "one-c", "desktop_file.py");
+  try {
+    const { stdout } = await promisify(execFile)(python, ["-I", "-B", "-X", "utf8", script, file],
+      { windowsHide: true, encoding: "utf8", timeout: lookupTimeout, killSignal: "SIGKILL" });
+    return JSON.parse(stdout);
+  } catch (error) {
+    if (!error.killed) throw error;
+  }
+}
+
+function deliver(target) {
+  if (!target || target.root !== root) return folderHint(target);
+  const win = BrowserWindow.getAllWindows().find(isOneCWindow);
+  if (win?.isMinimized()) win.restore();
+  win?.focus();
+  if (!target.path) return;
+  if (sendFile) sendFile(target);
+  else pending.push(target);
+}
+
+async function openFile(file) {
+  const target = await locate(file);
+  if (!target?.path || target.root === root) return deliver(target);
+  // Finder мог выбрать процесс другой области. При запуске с файлом IDE найдёт нужное окно по блокировке.
+  const env = { ...process.env };
+  delete env.ZCODE_1C_ROOT;
+  delete env.ZCODE_DESKTOP_USER_DATA_DIR;
+  const args = app.isPackaged ? [] : [app.getAppPath()];
+  const child = spawn(process.execPath, [...args, localPath(file)], { env, detached: true, stdio: "ignore" });
+  child.once("error", folderHint);
+  child.unref();
+}
+
+// Finder может передать файл ещё до ready.
+app.on("open-file", (event, file) => {
+  event.preventDefault();
+  if (!app.isReady()) initial = file;
+  else void openFile(file).catch(folderHint);
+});
 
 function rebuildMenu() {
   const name = app.name;
@@ -48,25 +122,41 @@ function rebuildMenu() {
   ]));
 }
 
-if (!app.requestSingleInstanceLock()) {
-  app.quit();
-} else {
-  app.on("second-instance", () => {
-    const win = BrowserWindow.getAllWindows()[0];
-    if (win?.isMinimized()) win.restore();
-    win?.focus();
+app.whenReady().then(async () => {
+  prepareLanguage();
+  if (!initial) {
+    initial = await chooseWorkspaceFolder();
+    if (!initial) return app.quit();
+  }
+  const target = await locate(initial);
+  if (!target?.root) {
+    folderHint(target);
+    return app.quit();
+  }
+  root = target.root;
+  // Ключ совпадает с catalog::hash стартера, чтобы файл попал в окно своей рабочей области.
+  const key = process.platform === "win32" ? root.toLowerCase() : root;
+  const id = createHash("sha256").update(key).digest("hex").slice(0, 24);
+  app.setPath("userData", process.env.ZCODE_DESKTOP_USER_DATA_DIR || join(profile, "one-c/windows", id));
+  if (!app.requestSingleInstanceLock(target)) return app.quit();
+  app.on("second-instance", (_event, _args, _cwd, data) => {
+    // Прежние версии IDE запрашивали блокировку без данных.
+    deliver(data && Object.keys(data).length ? data : { root });
   });
   app.on("window-all-closed", () => app.quit());
-  app.whenReady().then(async () => {
-    prepareLanguage(root);
-    rebuildMenu();
-    await showOneCWindow(root, rebuildMenu);
-    // The starter waits for this line, see STARTED in starter/native/src/app.rs.
-    BrowserWindow.getAllWindows()[0]?.webContents.once("did-finish-load", () => console.error("Better Tools IDE: started"));
-    if (!BrowserWindow.getAllWindows().length) app.quit();
-  }).catch(error => {
-    console.error(error.message);
-    dialog.showErrorBox(app.name, error.message);
-    app.quit();
+  if (target.path) pending.push(target);
+  prepareLanguage(root);
+  rebuildMenu();
+  await showOneCWindow(root, rebuildMenu, send => {
+    sendFile = send;
+    if (send) for (const file of pending.splice(0)) send(file);
   });
-}
+  // The starter waits for this line, see STARTED in starter/native/src/app.rs.
+  const win = BrowserWindow.getAllWindows().find(isOneCWindow);
+  if (!win) return app.quit();
+  win.webContents.once("did-finish-load", () => console.error("Better Tools IDE: started"));
+}).catch(error => {
+  console.error(error.message);
+  dialog.showErrorBox(app.name, error.message);
+  app.quit();
+});

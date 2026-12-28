@@ -178,8 +178,9 @@ class ServerLanguage(unittest.TestCase):
             def build(path, base, returned, *, on_publish, version=""):
                 seen.append((path.name, tr("Имя"), version))
                 returned(0)
-                on_publish(path)
-                return "ok"
+                output = Path(folder) / "bin" / path.with_suffix(".erf" if version else ".epf")
+                on_publish(output)
+                return output
 
             def report(state, message, *_):
                 if state == "done":
@@ -203,7 +204,10 @@ class ServerLanguage(unittest.TestCase):
                 self.assertEqual([s["title"] for s in steps], ["Connecting to infobase", "Сборка Да", "Build Нет"])
                 rows = log.read(0)["entries"]
                 self.assertEqual([r["message"] for r in rows[-3:]], [
-                    "Platform command completed", "Сборка завершена · Да", "Build completed · Нет"])
+                    "Platform command completed", "Внешняя обработка Да.epf успешно обновлена.",
+                    "External report Нет.erf updated successfully."])
+                self.assertEqual([r["outputPath"] for r in rows[-2:]],
+                                 [str(Path(folder) / "bin" / file) for file in ("Да.epf", "Нет.erf")])
             finally:
                 resume.set()
                 log.close()
@@ -339,6 +343,15 @@ class ReaderWindows(browser.Browser):
             ui.expect(page.locator("#changedOnly")).to_have_attribute("aria-pressed", "false")
 
     def test_copy_dialog(self):
+        self.copy_dialog()
+
+    def test_copy_during_open(self):
+        self.copy_dialog(hold_branch=True)
+
+    def test_copy_before_branch_reply(self):
+        self.copy_dialog(hold_branch=True, early_key=True)
+
+    def copy_source(self):
         from test_copy_objects import configuration, descriptor, object_path, write
 
         self.root = self.folder / "copy"
@@ -346,13 +359,59 @@ class ReaderWindows(browser.Browser):
         write(self.root, "AccumulationRegisters/Остатки.xml", descriptor("AccumulationRegister", "Остатки"))
         write(self.root, object_path("HTTPService", "Выгрузка"),
               descriptor("HTTPService", "Выгрузка", properties="<RootURL>api</RootURL>"))
+
+    def test_late_copy_preview(self):
+        self.copy_source()
+        with self.window() as page:
+            tree = page.locator("#tree")
+            page.fill("#filter", "Выгрузка")
+            tree.get_by_text("Выгрузка", exact=True).first.click()
+            page.wait_for_function("active?.ready && active.n.label === 'Выгрузка'")
+            held = []
+            page.route("**/api/objects", held.append, times=1)
+            page.evaluate("""() => {
+                const run = window.runTreeCommand;
+                window.runTreeCommand = id => {
+                    window.runTreeCommand = run;
+                    window.firstCopy = run(id);
+                };
+            }""")
+            with page.expect_request("**/api/objects"):
+                tree.press("F9")
+            page.fill("#filter", "Остатки")
+            tree.get_by_text("Остатки", exact=True).first.click()
+            page.wait_for_function("active?.ready && active.n.label === 'Остатки'")
+            tree.press("F9")
+            fields = page.locator("#wsFields")
+            ui.expect(fields).to_contain_text("Cannot paste.")
+            route, = held
+            route.fulfill(response=route.fetch())
+            page.evaluate("() => window.firstCopy")
+            ui.expect(fields).to_contain_text("Cannot paste.")
+            ui.expect(page.locator("#wsApply")).to_be_hidden()
+
+    def copy_dialog(self, hold_branch=False, early_key=False):
+        self.copy_source()
         with self.window() as page:
             tree = page.locator("#tree")
             for name, message in (("Остатки", 'Copy the register "Остатки"'), ("Выгрузка", 'Root URL "Выгрузка1"')):
                 page.fill("#filter", name)
-                tree.get_by_text(name, exact=True).first.click()
+                row = tree.get_by_text(name, exact=True).first
+                delay = hold_branch and name == "Выгрузка"
+                if delay:
+                    held = []
+                    page.route("**/api/branch?*", held.append, times=1)
+                row.click()
                 page.click("#locate")
-                tree.press("F9")
+                if delay:
+                    if early_key:
+                        tree.press("F9")
+                    route, = held
+                    route.fulfill(response=route.fetch())
+                    page.wait_for_function("active?.ready && active.n.label === 'Выгрузка'")
+                if not (delay and early_key):
+                    tree.press("F9")
+                ui.expect(page.locator("#wsDialog")).to_be_visible()
                 ui.expect(page.locator("#wsFields")).to_contain_text(message)
                 if name == "Остатки":
                     ui.expect(page.locator("#wsFields")).to_contain_text("Cannot paste.")

@@ -1,3 +1,10 @@
+window.gitAddressField = () => `<label class="wsField"><span>${esc(tr("Адрес репозитория"))}</span>
+  <span class="wsInput">
+    <input id="gitAddress" required autocomplete="off" placeholder="${esc(tr("HTTPS, SSH или путь к папке"))}">
+    <button type="button" data-browse="folder" title="${esc(tr("Выбрать папку репозитория"))}">${icon("folder-open")}</button>
+  </span>
+</label>`;
+
 window.openGitPush = function ({ head, branch, tracking, target, remotes }, root, submit) {
   const initial = remotes.find((r) => r.name === tracking) ||
     remotes.find((r) => r.name === "origin") || remotes[0];
@@ -25,12 +32,7 @@ window.openGitPush = function ({ head, branch, tracking, target, remotes }, root
         <label class="wsField"><span>${esc(tr("Имя репозитория"))}</span>
           <input id="gitRemote" required autocomplete="off" value="${remotes.some((r) => r.name === "origin") ? "" : "origin"}">
         </label>
-        <label class="wsField"><span>${esc(tr("Адрес репозитория"))}</span>
-          <span class="wsInput">
-            <input id="gitAddress" required autocomplete="off" placeholder="${esc(tr("HTTPS, SSH или путь к папке"))}">
-            <button type="button" data-browse="folder" title="${esc(tr("Выбрать папку репозитория"))}">${icon("folder-open")}</button>
-          </span>
-        </label>
+        ${window.gitAddressField()}
         <p>${esc(tr("Укажите адрес без пароля или токена. Для входа Git использует системные учётные данные или ключ SSH."))}</p>
       </div>
       ${head ? `
