@@ -1,7 +1,5 @@
 """Indentation and the block commands in the BSL editor."""
 
-from contextlib import suppress
-
 from test_module_panel import Browser, COMMON, descriptor, expect, open_module, write
 
 FORMAT = "Alt+Shift+KeyF"
@@ -60,31 +58,53 @@ class Indents(Browser):
                 self.assertEqual(page.evaluate(TEXT), code + '\n  | конец";')
                 self.assertEqual(page.evaluate("editor.getPosition().column"), 4)
 
-    def test_enter_with_analyzer_keyword(self):
+    def keyword_analyzer(self, held=None, requests=None):
         def analyzer(route):
-            action = route.request.post_data_json["action"]
+            data = route.request.post_data_json
+            action = data["action"]
             if action == "status":
                 return route.fulfill(json=dict(state="ready"))
             if action == "completion":
+                if requests is not None:
+                    requests.append(data["text"])
+                if held is not None and data["text"] == "Если Истина т":
+                    return held.append(route)
                 return route.fulfill(json=dict(result=[dict(label="Тогда", kind=14, insertTextFormat=2)]))
             route.fulfill(json={})
+        return "**/api/bsl", analyzer
 
-        with self.session() as page:
-            page.route("**/api/bsl", analyzer)
-            page.reload()
-            open_module(page, COMMON)
-            expect(page.locator("#bslStatus")).to_have_attribute("data-state", "ready")
-            hint = page.locator("#editor .suggest-widget.visible .monaco-list-row.focused .label-name")
+    def keyword_hint(self, page):
+        open_module(page, COMMON)
+        expect(page.locator("#bslStatus")).to_have_attribute("data-state", "ready")
+        return page.locator("#editor .suggest-widget.visible .monaco-list-row.focused .label-name")
+
+    def test_enter_with_analyzer_keyword(self):
+        with self.session(route=self.keyword_analyzer()) as page:
+            hint = self.keyword_hint(page)
             for word, end in (("тогда", ""), ("Тогда", "\n  ")):
-                # On a busy machine a late answer can close the list. A person would type again.
-                for timeout in (5000, 5000, 15000):
-                    self.draft(page, "Если Истина ")
-                    page.keyboard.type(word)
-                    with suppress(AssertionError if timeout == 5000 else ()):
-                        expect(hint).to_have_text("Тогда", timeout=timeout)
-                        break
+                self.draft(page, "Если Истина ")
+                page.keyboard.type(word)
+                expect(hint).to_have_text("Тогда")
                 page.keyboard.press("Enter")
                 self.assertEqual(page.evaluate(TEXT), "Если Истина Тогда" + end)
+
+    def test_keyword_typed_before_analyzer_reply(self):
+        held, requests = [], []
+        with self.session(route=self.keyword_analyzer(held, requests)) as page:
+            hint = self.keyword_hint(page)
+            self.draft(page, "Если Истина ")
+            with page.expect_request(lambda r: r.url.endswith("/api/bsl") and
+                                     r.post_data_json.get("action") == "completion"):
+                page.keyboard.type("т")
+            page.keyboard.type("огда")
+            self.assertEqual(page.evaluate(TEXT), "Если Истина тогда")
+            self.assertTrue(page.evaluate("editor.hasTextFocus()"))
+            self.assertEqual(len(held), 1)
+            held[0].fulfill(json=dict(result=[dict(label="ТогдаСтарое", kind=14)]))
+            expect(hint).to_have_text("Тогда")
+            self.assertEqual(requests, ["Если Истина т", "Если Истина тогда"])
+            page.keyboard.press("Enter")
+            self.assertEqual(page.evaluate(TEXT), "Если Истина Тогда")
 
     def test_enter_with_suggestions(self):
         with self.session() as page:
