@@ -1,5 +1,6 @@
 """Typing in the property inspector of a managed form."""
 
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -12,6 +13,74 @@ from playwright.sync_api import expect
 
 
 class FormTyping(unittest.TestCase):
+    def test_resize_preview_after_drag(self):
+        controls = "".join(f'<InputField name="Поле{i}" id="{i}"><DataPath>Данные{i}</DataPath></InputField>'
+                           for i in range(20, 140))
+        with TemporaryDirectory() as temp, sync_playwright() as tools:
+            root = Path(temp).resolve() / "Проект"
+            data = project(root, controls)
+            browser = launch(tools)
+            with reader(root) as url:
+                page = browser.new_page(viewport={"width": 1600, "height": 960})
+                page.goto(url)
+                page.wait_for_selector("#tree .row")
+                page.evaluate("path => window.openReference(path)", data["path"] + ".xml")
+                field = page.frame_locator("#preview iframe").locator('.fp-item[data-name="Поле130"]').first
+                field.click()
+                page.evaluate("""() => {
+                    if ($("inspector").hidden) $("panelToggle").click();
+                    $("toggleProblems").click();
+                    window.view = $("preview").firstElementChild;
+                    window.rootNode = view.root;
+                    window.size = () => [rootNode.clientWidth, rootNode.clientHeight];
+                    window.scenes = () => formCoreBridge.traces().filter(t => t.path === "resize");
+                    window.port = rootNode.querySelector(".fp-scene-viewport");
+                }""")
+                page.wait_for_function("scenes().length > 0")
+                for grip, dx, dy in (("#inspectorGrip", -80, 0), ("#wsResize", 0, -50)):
+                    box = page.locator(grip).bounding_box()
+                    x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+                    size, count, scroll = page.evaluate("[size(), scenes().length, port.scrollTop]")
+                    page.mouse.move(x, y)
+                    page.mouse.down()
+                    page.mouse.move(x + dx, y + dy, steps=8)
+                    page.wait_for_timeout(250)
+                    self.assertEqual(page.evaluate("size()"), size)
+                    self.assertEqual(page.evaluate("scenes().length"), count)
+                    page.mouse.up()
+                    page.wait_for_function("n => scenes().length > n", arg=count, timeout=4000)
+                    self.assertEqual(page.evaluate("scenes().length"), count + 1)
+                    self.assertTrue(page.evaluate("scenes().at(-1).background"))
+                    self.assertNotEqual(page.evaluate("size()"), size)
+                    self.assertTrue(page.evaluate("port.isConnected && !active.dirty"))
+                    self.assertEqual(page.evaluate("port.scrollTop"), scroll)
+                    expect(field).to_have_class(re.compile(r"controlSelected"))
+
+                # Hold the worker reply while switching to the module, then return at the new width.
+                count = page.evaluate("""() => {
+                    const worker = view.worker;
+                    const post = worker.postMessage.bind(worker);
+                    worker.postMessage = message => {
+                        worker.postMessage = post;
+                        const reply = worker.onmessage;
+                        worker.onmessage = event => { window.release = () => reply(event); };
+                        post(message);
+                    };
+                    $("preview").style.marginRight = "61px";
+                    return scenes().length;
+                }""")
+                page.wait_for_function("!!window.release", timeout=4000)
+                page.evaluate('$("formModule").click()')
+                page.wait_for_function("active.mode === 'bsl' && active.ready")
+                page.evaluate("release()")
+                page.wait_for_function("!view.job")
+                self.assertEqual(page.evaluate("scenes().length"), count)
+                page.evaluate('$("formDesign").click()')
+                page.wait_for_function("n => scenes().length > n", arg=count, timeout=4000)
+                self.assertTrue(page.evaluate("port.isConnected && scenes().at(-1).background"))
+                self.assertEqual(page.evaluate("port.scrollTop"), scroll)
+            browser.close()
+
     def test_large_form_width_scroll_and_module(self):
         controls = "".join(
             f'<InputField name="Поле{i}" id="{i}"><DataPath>Данные{i}</DataPath>'
