@@ -333,6 +333,37 @@ class FormPicture(unittest.TestCase):
             page.dispatch_event("#panelToggle", "click")
         return page
 
+    def test_catalog_bar_keeps_picture_representation(self):
+        self.check_object_bar("CatalogObject")
+
+    def test_document_bar_keeps_picture_representation(self):
+        self.check_object_bar("DocumentObject")
+
+    def check_object_bar(self, kind):
+        write(self.root, LAYOUT, f"""<Form xmlns:xr="xr" xmlns:v8="v8" xmlns:cfg="cfg" version="2.21">
+            <AutoCommandBar name="Панель" id="-1"><Autofill>false</Autofill><ChildItems>
+                <Button name="Фиксация" id="1"><Type>CommandBarButton</Type>
+                    <Representation>Picture</Representation><CommandName>Form.StandardCommand.Write</CommandName>
+                    <Picture><xr:Ref>StdPicture.SaveFile</xr:Ref></Picture></Button>
+                <Button name="Завершение" id="2"><Type>CommandBarButton</Type>
+                    <Representation>Text</Representation><CommandName>Form.StandardCommand.WriteAndClose</CommandName>
+                    <Picture><xr:Ref>StdPicture.WriteAndClose</xr:Ref></Picture></Button>
+            </ChildItems></AutoCommandBar>
+            <Attributes><Attribute name="Основа" id="1">
+                <Type><v8:Type>cfg:{kind}.Товары</v8:Type></Type><MainAttribute>true</MainAttribute>
+            </Attribute></Attributes>
+        </Form>""")
+        page = self.editor()
+        preview = page.frame_locator("#preview iframe")
+        for look in ("taxi", "light", "dark"):
+            page.select_option("#formLook", look)
+            page.wait_for_function("formCoreBridge.reusable(active)")
+            button = preview.locator('[data-name="Фиксация"] button')
+            expect(button.locator('img[data-std-picture="StdPicture.SaveFile"]')).to_be_visible()
+            expect(button).to_have_text("")
+            expect(preview.locator('[data-name="Завершение"] button img')).to_have_count(0)
+        page.close()
+
     def test_standard_pictures_on_open(self):
         write(self.root, LAYOUT, """<Form xmlns:xr="xr" version="2.20">
             <AutoCommandBar name="Панель" id="-1"><Autofill>false</Autofill><ChildItems>

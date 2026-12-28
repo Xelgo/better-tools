@@ -37,6 +37,10 @@ const scripts = modules.map(browser).join("\n;\n")
   .replace("var stdUrl = resource || isInterface85Context(ctx) ?", "var stdUrl = resource ?")
   .replace("&& !item._fpKeepTaskPicture", "&& !item._fpKeepTaskPicture && !stdPictureUrl(raw)")
   .replace("std.src = stdUrl;", "std.dataset.stdPicture = ref; std.src = stdUrl;")
+  // Root object bars used to replace explicitly pictorial actions with text
+  // after the layout had already reserved only the width of an icon.
+  .replace("? normalizeRootCatalogActions(filtered)", "? filtered")
+  .replace("|| rootTableGlyph;", "|| rootTableGlyph;\n        if (['picture', 'pictureandtext'].includes(representationOf(item))) forceText = false;")
   // The viewer emulates missing resources in older clients. Our editor has them in both layout realms.
   .replace(/function taxi83UnresolvedStdPicture\(ref\) \{[^}]+\}/, "function taxi83UnresolvedStdPicture(ref) { return false; }")
   .replace("picturePaint.paint === 'legacy-hidden'", "picturePaint.paint === 'legacy-hidden' && !stdPictureUrl(actualRef)")
@@ -109,6 +113,7 @@ const scripts = modules.map(browser).join("\n;\n")
         collapsedGroupByKey = state.groups;
     },`);
 if (scripts.includes("return 'std-pictures/'") || scripts.includes("platform-data-history.png") ||
+    scripts.includes("normalizeRootCatalogActions(filtered)") || !scripts.includes("includes(representationOf(item))) forceText = false") ||
     !scripts.includes("!stdPictureUrl(raw)") || !scripts.includes("root.standardPictureUrl") || !scripts.includes("std.dataset.stdPicture") ||
     scripts.includes("resource || isInterface85Context(ctx) ? '' : stdPictureUrl(ref)") ||
     !scripts.includes("bindViewState:") || !scripts.includes("{ pictureResource, pictureVariantsNow") ||
