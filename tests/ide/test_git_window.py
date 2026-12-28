@@ -7,6 +7,7 @@ import unittest
 
 from test_module_panel import Browser, COMMON, MANAGER, expect, open_module, write
 from clean_dump import DOCUMENT, FORM, dump
+import git_workspace
 
 SHEET = "Catalogs/Пример/Templates/Макет1/Ext/Template.xml"
 FORM_XML = f"Documents/{DOCUMENT}/Forms/{FORM}/Ext/Form.xml"
@@ -197,6 +198,17 @@ class GitWindow(Browser):
         self.assertFalse((other / ".metadata").exists())
         self.assertFalse((other / ".build").exists())
 
+    def test_restore_unavailable(self):
+        rows = [dict(workspaceRelativePath=COMMON, x="U", y="U", isConflicted=True),
+                dict(workspaceRelativePath=MANAGER, x="R", y=" ")]
+        with self.window(stagedChanges=rows) as (page, _):
+            for path, reason in ((COMMON, "конфликты"), (MANAGER, "переименованных")):
+                page.locator(f'#gitStaged [data-path="{path}"]').click(button="right")
+                item = page.locator("#wsMenu").get_by_text("Заменить на HEAD-ревизию")
+                expect(item).to_be_disabled()
+                expect(page.locator("#wsMenu")).to_contain_text(reason)
+                page.keyboard.press("Escape")
+
     def test_changes_menu(self):
         paths = [COMMON, MANAGER, "untracked.bsl"]
         for path in paths:
@@ -204,7 +216,8 @@ class GitWindow(Browser):
         self.git("add", COMMON, MANAGER)
         write(self.root, COMMON, "// Ещё одна версия")
         rows = [dict(workspaceRelativePath=path, x="M", y="M", added=1, removed=0) for path in paths[:2]]
-        with self.window(stagedChanges=rows, unstagedChanges=[rows[0], dict(
+        stamps = {path: git_workspace.file_stamps([self.root / path], content=True) for path in paths[:2]}
+        with self.window(stamps=stamps, stagedChanges=rows, unstagedChanges=[rows[0], dict(
                 workspaceRelativePath=paths[2], isUntracked=True)]) as (page, asked):
             menu = page.locator("#wsMenu")
             page.locator("#gitWorking [data-path]").first.click(button="right")

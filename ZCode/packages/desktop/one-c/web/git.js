@@ -445,6 +445,7 @@ window.gitTools = (() => {
       if (modifiesFiles && !detached) $("reload").click();
     } catch (e) {
       error = e.message;
+      if (op === "restoreHead") $("reload").click();
     } finally {
       await refresh();
       writing = false;

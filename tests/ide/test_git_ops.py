@@ -61,9 +61,63 @@ class Operations(Repository):
             self.assertFalse((self.root / first).exists())
         with self.assertRaises(ValueError):
             git_workspace.execute(self.workspace, dict(project="main", op="restoreHead", paths=[first]))
-        self.call("restoreHead", paths=[first])
+        self.call("restoreHead", paths=[first], stamps={first: "-"})
+        self.assertEqual(next(self.workspace.runtime.glob("git-restore/*/index/Папка/*.txt")).read_text("utf-8-sig"), "changed")
         self.assertEqual((self.root / first).read_bytes(), saved)
         self.assertEqual(git(self.root, "diff", "--cached", "--relative", "--name-only", "-z"), second + "\0")
+
+    def test_restore_parent_and_stale(self):
+        write(self.root, "dir/a", "old")
+        self.change("base")
+        (self.root / "dir/a").unlink()
+        (self.root / "dir").rmdir()
+        write(self.root, "dir", "keep")
+        with self.assertRaises(ValueError):
+            self.call("restoreHead", paths=["dir/a"], stamps={"dir/a": "-"})
+        self.assertEqual((self.root / "dir").read_text("utf-8-sig"), "keep")
+        write(self.root, "note.txt", "edit")
+        paths = ["note.txt", "Configuration.xml"]
+        run = git_workspace.run
+        with patch.object(git_workspace, "run", side_effect=lambda *a, **kw:
+                          '{"stagedChanges": [], "unstagedChanges": [{"workspaceRelativePath":"note.txt"},'
+                          '{"workspaceRelativePath":"Configuration.xml"}]}' if kw.get("worker") else run(*a, **kw)):
+            stamps = self.call("status").get("stamps", {})
+        write(self.root, paths[1], "new")
+        with self.assertRaises(ValueError):
+            self.call("restoreHead", paths=paths, stamps=stamps)
+        self.assertEqual(self.file.read_text("utf-8-sig"), "edit")
+        self.assertEqual((self.root / paths[1]).read_text("utf-8-sig"), "new")
+
+    def test_restore_conflict(self):
+        self.change("base")
+        git(self.root, "switch", "-qc", "other")
+        self.change("other")
+        git(self.root, "switch", "-q", "main")
+        self.change("main")
+        with self.assertRaises(subprocess.CalledProcessError):
+            git(self.root, "merge", "other")
+        with self.assertRaisesRegex(ValueError, "конфликт"):
+            self.call("restoreHead", paths=["note.txt"], stamps={})
+        self.assertTrue(git(self.root, "ls-files", "-u"))
+
+    def test_restore_partial_failure(self):
+        self.change("base")
+        self.file.write_bytes(b"draft")
+        run = git_workspace.run
+        def fail(root, args, *a, **kw):
+            if args[0] == "restore":
+                self.file.write_bytes(b"base")
+                raise ValueError("failure")
+            return run(root, args, *a, **kw)
+        with patch.object(git_workspace, "run", side_effect=fail), self.assertRaisesRegex(ValueError, "могли измениться"):
+            self.call("restoreHead", paths=["note.txt"],
+                      stamps={"note.txt": git_workspace.file_stamps([self.file], content=True)})
+        self.assertEqual(next(self.workspace.runtime.glob("git-restore/*/worktree/note.txt")).read_bytes(), b"draft")
+
+    def test_empty_identity(self):
+        for role in ("author", "committer"):
+            with self.subTest(role=role), self.assertRaisesRegex(ValueError, "имя и почту"):
+                git_workspace.run(self.root, ["var", "GIT_AUTHOR_IDENT"], identities={role: ""})
 
     def test_project_template_commit(self):
         folder = self.repo / "new"

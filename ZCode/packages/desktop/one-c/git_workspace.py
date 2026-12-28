@@ -3,7 +3,7 @@
 from language import tr
 from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import nullcontext, suppress
-from hashlib import sha256
+from hashlib import file_digest, sha256
 import json
 import os
 from pathlib import Path
@@ -11,9 +11,11 @@ import re
 import subprocess
 from threading import Lock
 from time import monotonic
+from uuid import uuid4
 from weakref import WeakValueDictionary
 
 import git_ops
+import storage
 from git_command import git_command, status_rows
 from git_connection import RULES, connect, project_folder, repository
 from git_publish import create_github, creation_offer
@@ -81,7 +83,7 @@ def run(root, args, data=None, worker=False, diff=False, limit=LIMIT, gone=None,
     if identities:
         for role in ("author", "committer"):
             value = identities.get(role)
-            if not value:
+            if role not in identities:
                 continue
             match = isinstance(value, str) and re.fullmatch(r"([^<>]+) <([^<>\s]+)>", value)
             if not match or not value.isprintable() or not match[1].strip():
@@ -105,7 +107,7 @@ def run(root, args, data=None, worker=False, diff=False, limit=LIMIT, gone=None,
         raise ValueError(safe_error(error))
     if len(result.stdout) > limit:
         raise ValueError(tr("Ответ Git больше {value} МБ.", {'value': format(limit // (1024 * 1024))}))
-    return result.stdout.decode("utf8", errors)
+    return result.stdout.decode("utf8", errors) if errors else result.stdout
 
 
 def initialize_project(project, initial_commit):
@@ -142,10 +144,15 @@ def safe_error(text):
     return re.sub(r"(?:https?|ssh)://\S+", tr("[адрес]"), text.strip())[:1200] or tr("Ошибка Git")
 
 
-def file_stamps(paths):
+def file_stamps(paths, *, content=False):
     values = []
     for path in paths:
         try:
+            if content:
+                if not path.is_file() or path.resolve() != path:
+                    raise FileNotFoundError
+                with path.open("rb") as stream:
+                    values.append(file_digest(stream, "sha256").hexdigest())
             info = os.stat(path)
             values.append(f"{info.st_mtime_ns}.{info.st_ino}.{info.st_size}")
         except OSError:
@@ -515,7 +522,7 @@ def file_versions(root, body, scoped_file, git, revision):
         raise ValueError(tr("Файл не в кодировке UTF-8. Сравнение текста недоступно.")) from None
 
 
-def restore_head(git, paths):
+def restore_head(git, paths, root, stamps, workspace):
     # A directory pathspec or a path missing in HEAD must never erase new files.
     head = git("rev-parse", "--verify", "--quiet", "HEAD", diff=True).strip()
     if not head:
@@ -523,12 +530,46 @@ def restore_head(git, paths):
     data = b"".join(path.encode("utf8") + b"\0" for path in paths)
     scope = paths if len(data) < 12000 else ["."]
     records = git("ls-tree", "-rz", head, "--", *scope, limit=STATUS_LIMIT, errors="strict")
-    files = {row.partition("\t")[2] for row in records.split("\0") if row.startswith(("100644 ", "100755 "))}
+    files = {row.partition("\t")[2]: row.partition("\t")[0].split()[-1]
+             for row in records.split("\0") if row.startswith(("100644 ", "100755 "))}
+    index = {}
+    for row in git("ls-files", "--stage", "-z", "--", *scope, limit=STATUS_LIMIT).split("\0"):
+        record, _, name = row.partition("\t")
+        if name in files:
+            mode, oid, stage = record.split()
+            if stage != "0" and name in paths:
+                raise ValueError(tr("Сначала разрешите конфликт в файле {path}.", {"path": name}))
+            index[name] = oid
     for path in paths:
+        file = root / path
+        for parent in file.parents:
+            if parent == root:
+                break
+            if parent.exists() and not parent.is_dir():
+                raise ValueError(tr("Вместо папки найден файл {path}.", {"path": str(parent)}))
         if path not in files:
             raise ValueError(tr("В HEAD нет файла «{path}». Выбранные файлы не изменены.", {"path": path}))
-    git("restore", "--source=" + head, "--staged", "--worktree", "--overlay",
-        "--pathspec-from-file=-", "--pathspec-file-nul", data=data)
+        if (not isinstance(stamps, dict) or stamps.get(path) != file_stamps([file], content=True)
+                or (file.exists() and (not file.is_file() or stamps[path] == "-"))):
+            raise ValueError(tr("Файл {path} изменился. Обновите состояние Git.", {"path": path}))
+
+    backup = storage.checked(workspace.runtime / "git-restore" / uuid4().hex)
+    for path in paths:
+        file = root / path
+        if file.is_file():
+            target = backup / "worktree" / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            storage.copy_exclusive(file, target)
+        if path in index and index[path] != files[path]:
+            storage.atomic_write(backup / "index" / path, git("cat-file", "blob", index[path], errors=None, limit=STATUS_LIMIT))
+    for path in paths:
+        if stamps[path] != file_stamps([root / path], content=True):
+            raise ValueError(tr("Файл {path} изменился. Обновите состояние Git.", {"path": path}))
+    try:
+        git("restore", "--source=" + head, "--staged", "--worktree", "--overlay",
+            "--pathspec-from-file=-", "--pathspec-file-nul", data=data)
+    except ValueError as error:
+        raise ValueError(tr("Часть файлов и индекс могли измениться. {error}", {"error": str(error)})) from None
     return {}
 
 
@@ -592,7 +633,7 @@ def _execute(workspace, body, project, root, gone):
             raise ValueError(tr("Выберите файлы для изменения индекса."))
         paths = list(dict.fromkeys(scoped_file(name, literal=True) for name in rows))
         if op == "restoreHead":
-            return restore_head(git, paths)
+            return restore_head(git, paths, root, body.get("stamps"), workspace)
         add = op in ("stageProject", "stage")
         if not add:
             # 重命名在面板只占一行，但取消暂存必须同时恢复同一项目中的旧路径。
@@ -675,6 +716,9 @@ def _execute(workspace, body, project, root, gone):
                     changes.append(dict(workspaceRelativePath=name, isUntracked=True, isStaged=False,
                                         added=0, removed=0))
             changes.sort(key=lambda row: row["workspaceRelativePath"])
+            result["stamps"] = {name: file_stamps([root / name], content=True)
+                                for name in {row["workspaceRelativePath"] for row in changes + result["stagedChanges"]
+                                             if not row.get("isUntracked")}}
             result["refs"] = git("for-each-ref", "--format=%(refname:short)", "refs/tags", "refs/remotes").splitlines()
             result["remotes"] = git("remote").splitlines()
             stashes = git("stash", "list", "--format=%H%x00%gd %s").splitlines()
