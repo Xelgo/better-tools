@@ -375,8 +375,13 @@ class GitWindow(Browser):
                 with self.subTest(source=source):
                     compare("Расчеты", source, other)
                     expect(result).to_have_text("Файл не найден")
+            # Git may normalize CRLF on commit. The second comparison reads the same file twice.
+            blob = subprocess.check_output(["git", "-C", str(self.root), "show", "HEAD:" + COMMON])
+            working = (self.root / COMMON).read_bytes()
+            self.assertEqual(blob.replace(b"\r\n", b"\n"), working.replace(b"\r\n", b"\n"))
             compare(COMMON)
-            expect(page.locator("#gitPreviewCount")).to_have_text("Нет различий")
+            expected = "Нет различий" if blob == working else "Текст совпадает. Отличаются BOM или переводы строк."
+            expect(page.locator("#gitPreviewCount")).to_have_text(expected)
             compare(COMMON, "file", COMMON)
             expect(page.locator("#gitPreviewCount")).to_have_text("Нет различий")
             with (self.root / COMMON).open("a", encoding="utf-8") as file:

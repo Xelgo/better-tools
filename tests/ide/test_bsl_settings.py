@@ -35,7 +35,7 @@ class ModulePreferences(Browser):
         with self.session() as page:
             page.evaluate("ideSettings.open('modules')")
             expect(page.locator("#bslScope")).to_be_visible()
-            expect(page.locator("#wsDialog")).to_contain_text(str(path))
+            expect(page.locator("#wsDialog")).to_contain_text(str(path.resolve()))
             self.assertEqual(path.read_bytes(), b"{")
             page.get_by_text("Сбросить настройки файла").click()
             page.click("#wsApply")
@@ -49,7 +49,7 @@ class ModulePreferences(Browser):
         path.write_text(json.dumps(dict(bsl_settings.HEADER, future=1, formatting=dict(tabSize=3, extra=1),
             validation=dict(profiles=[dict(name="Old", rules={"Future": False, "LineLength": False},
                 parameters={"LineLength": {"future": 1, "maxLineLength": 150}})]))), "utf8")
-        data = bsl_settings.read(None, dict(id="main", path=str(self.root), kind="configuration"))
+        data = bsl_settings.read(None, dict(id="main", path=str(self.root.resolve()), kind="configuration"))
         self.assertEqual(data["formatting"], dict(bsl_settings.DEFAULTS["formatting"], tabSize=3))
         self.assertEqual(bsl_settings.profile(data), dict(name="Old", rules={"LineLength": False},
                          parameters={"LineLength": {"maxLineLength": 150}}))
