@@ -109,6 +109,51 @@ class FormTyping(unittest.TestCase):
                 self.assertTrue(page.evaluate("!canvas.isConnected && before === port().scrollTop"))
             browser.close()
 
+    def test_save_during_draft_cancellation(self):
+        with TemporaryDirectory() as temp, sync_playwright() as tools:
+            root = Path(temp).resolve() / "Проект"
+            data = project(root, '<InputField name="Поле" id="1"/>')
+            file = root / data["path"] / "Ext/Form.xml"
+            browser = launch(tools)
+            with reader(root) as url:
+                page = browser.new_page()
+                page.goto(url)
+                page.wait_for_selector("#tree .row")
+                page.evaluate("path => openReference(path)", data["path"] + ".xml")
+                preview = page.frame_locator("#preview iframe").locator('[data-name="Поле"]').first
+                preview.click()
+                page.evaluate("""() => {
+                    const fetch = window.apiFetch;
+                    window.apiFetch = (op, options) => {
+                        if (op !== "preview" || !JSON.parse(options.body).renderDraft) return fetch(op, options);
+                        window.apiFetch = fetch;
+                        window.pendingDraft = options.signal;
+                        return new Promise((resolve, reject) => {
+                            window.finishAbort = () => reject(pendingDraft.reason);
+                        });
+                    };
+                    const title = active.byId.get(active.ref).props.find(p => p.key === "Title");
+                    window.editTitle = value => {
+                        const field = $("prop-" + title.id);
+                        field.value = value;
+                        field.dispatchEvent(new Event("input"));
+                    };
+                    editTitle("Черновой");
+                }""")
+                page.wait_for_function("!!window.pendingDraft")
+                page.evaluate("""async () => {
+                    editTitle("Итоговый");
+                    if (!pendingDraft.aborted) throw Error("Не отменён предыдущий запрос");
+                    await saveActive();
+                    finishAbort();
+                }""")
+                expect(preview).to_contain_text("Итоговый")
+                self.assertFalse(page.evaluate("active.dirty || !!active.saving"))
+                saved = file.read_text("utf-8-sig")
+                self.assertIn("Итоговый", saved)
+                self.assertNotIn("Черновой", saved)
+            browser.close()
+
     def test_tumbler_selects_field_without_rebuilding_trees(self):
         options = "".join(
             '<xr:Item><xr:Value xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" '
@@ -213,6 +258,14 @@ class FormTyping(unittest.TestCase):
                 page.evaluate('typeTitle("Сумма")')
                 page.evaluate('$("undoDraft").click()')
                 self.assertFalse(page.evaluate("active.dirty"))
+                # Таймер 300 мс ещё не сработал. После отмены выбор сохраняет обе панели.
+                self.assertTrue(page.evaluate("""() => {
+                    const rows = [$("outline").firstChild, $("formData").firstChild];
+                    const previous = active.ref;
+                    selectItem(active, "0");
+                    selectItem(active, previous);
+                    return rows.every(row => row.isConnected);
+                }"""))
                 page.evaluate('$("redoDraft").click()')
                 expect(preview).to_contain_text("Сумма")
                 draws = page.evaluate("draws")

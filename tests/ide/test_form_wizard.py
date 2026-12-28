@@ -129,6 +129,30 @@ class FormWizard(Browser):
                 self.assertEqual(table.findtext("DataPath"), "Список")
                 self.assertEqual(table.findtext("ChoiceMode") == "true", purpose == "CHOICE")
 
+    def test_other_catalog_refresh_with_form_draft(self):
+        path = ORDER[:-4] + "/Forms/Форма"
+        write(self.root, ORDER, descriptor("Document", "Заказ", "<Form>Форма</Form>"))
+        write(self.root, path + ".xml", descriptor("Form", "Форма"))
+        write(self.root, path + "/Ext/Form.xml", """<Form version="2.20" xmlns:v8="v8">
+            <ChildItems><InputField name="Код" id="1"/></ChildItems>
+            <Attributes><Attribute name="Товар" id="1"><Type><v8:Type>cfg:CatalogObject.Товары</v8:Type>
+            </Type></Attribute></Attributes></Form>""")
+        with self.session() as page:
+            page.evaluate("path => openReference(path)", path + ".xml")
+            page.click('#formData [data-expand="Товар"]')
+            expect(page.locator("#formData")).to_contain_text("Артикул")
+            page.locator("#outline .part").get_by_text("Код", exact=True).click()
+            page.click("#removeFormElement")
+            self.assertTrue(page.evaluate("active.dirty && active.removed.length === 1"))
+            page.evaluate('window.beforeRefresh = $("outline").firstElementChild')
+            write(self.root, GOODS, descriptor("Catalog", "Товары", field("НоваяЦена", "xs:decimal")))
+            page.evaluate("path => refreshBorrowedMetadata(projects.forPath(path), [path])", GOODS)
+            expect(page.locator("#formData")).to_contain_text("НоваяЦена")
+            expect(page.locator("#formData")).not_to_contain_text("Артикул")
+            self.assertTrue(page.evaluate("beforeRefresh.isConnected && active.dirty && active.removed.length === 1"))
+            page.click("#undoDraft")
+            expect(page.locator("#outline .part").get_by_text("Код", exact=True)).to_be_visible()
+
     def test_owner_refresh_during_drag(self):
         with self.session() as page:
             box = self.wizard(page, GOODS, "CHOICE")

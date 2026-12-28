@@ -235,6 +235,49 @@ class AttributeSelection(unittest.TestCase):
         expect(self.picked).to_have_count(0)
         expect(page.locator("#formData .picked")).to_have_count(1)
 
+    def test_drag_after_quick_selection(self):
+        page = self.open_form()
+        page.wait_for_function("!active.loadingAttributeSources")
+        number = self.row(page, "Number")
+        date = self.row(page, "Date")
+        number.locator("[data-field]").click()
+        page.evaluate("""() => {
+            window.rowsBeforeDrag = [...$("formData").querySelectorAll(".dataRow")];
+            for (const key of ["ArrowDown", "ArrowUp"]) {
+                document.activeElement.dispatchEvent(new KeyboardEvent("keydown",
+                    {key, code: key, shiftKey: key === "ArrowUp", bubbles: true, cancelable: true}));
+            }
+        }""")
+        expect(page.locator("#formData .picked")).to_have_count(2)
+        self.assertTrue(page.evaluate("rowsBeforeDrag.every(row => row.isConnected)"))
+        date.drag_to(self.root)
+        expect(self.picked).to_have_text(["Номер", "Дата1"])
+        expect(page.frame_locator("#preview iframe").locator(".controlSelected")).to_have_count(2)
+
+    def test_reused_item_id_gets_new_control(self):
+        page = self.open_form()
+        self.row(page, "Date").drag_to(self.root)
+        expect(self.picked).to_have_text("Дата1")
+        ref = self.picked.get_attribute("data-ref")
+        preview = page.frame_locator("#preview iframe")
+        picked = preview.locator(f'.controlSelected[data-control="{ref}"]')
+        expect(picked).to_have_attribute("data-name", "Дата1")
+        item_id = picked.get_attribute("data-id")
+        self.assertTrue(item_id)
+        page.click("#removeFormElement")
+        expect(preview.locator(f'[data-control="{ref}"]')).to_have_count(0)
+        self.row(page, "Number").drag_to(self.root)
+        expect(self.picked).to_have_text("Номер")
+        self.assertEqual(self.picked.get_attribute("data-ref"), ref)
+        expect(picked).to_have_attribute("data-name", "Номер")
+        expect(picked).to_have_attribute("data-id", item_id)
+        self.root.click()
+        expect(picked).to_have_count(0)
+        preview.locator(f'[data-control="{ref}"]').first.click()
+        expect(self.picked).to_have_text("Номер")
+        expect(page.locator("#subject")).to_contain_text("Номер")
+        expect(picked).to_have_attribute("data-name", "Номер")
+
     def test_visible_selection_and_focus(self):
         page = self.open_form()
         picked = page.locator("#formData .picked")
