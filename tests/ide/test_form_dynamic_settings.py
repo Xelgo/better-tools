@@ -739,9 +739,18 @@ class ListEditor(McpArea):
         self.assertTrue(saved.value.ok)
         page.wait_for_function("!active.saving && !!window.releaseList", polling=50)
         expect(title).to_be_focused()
+
+        def check_selection():
+            expect(kinds).to_be_enabled()
+            selection = panel.evaluate("""() => {
+                const field = document.querySelector('#palette [data-key="Title"] :is(input,textarea)');
+                return [field === document.activeElement, field.selectionStart, field.selectionEnd, field.selectionDirection];
+            }""")
+            self.assertEqual(selection, [True, 2, 5, "backward"])
+
         page.evaluate("window.releaseList()")
-        expect(kinds).to_be_enabled()
-        self.assertEqual(title.evaluate("""el => [el === el.ownerDocument.activeElement,
-            el.selectionStart, el.selectionEnd, el.selectionDirection]"""), [True, 2, 5, "backward"])
+        check_selection()
+        page.evaluate("() => refreshBorrowedMetadata(projects.forPath(active.path), [active.path])")
+        check_selection()
         self.assertEqual(xml(self.file).findtext(f".//LabelField[@name='{column}']/Title/item/content"),
                          "Номер документа")
