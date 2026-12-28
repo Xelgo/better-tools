@@ -43,6 +43,14 @@ FIELDS = {
     "GeographicalSchemaField": tr.mark("Поле географической схемы"), "PlannerField": tr.mark("Поле планировщика"),
 }
 DECORATIONS = {"LabelDecoration": tr.mark("Надпись"), "PictureDecoration": tr.mark("Картинка")}
+_FIXED_KINDS = {
+    "UsualGroup": tr.mark("Обычная группа"), "Page": tr.mark("Страница"), "Pages": tr.mark("Страницы"),
+    "CommandBar": tr.mark("Командная панель"), "Popup": tr.mark("Подменю"),
+    "ButtonGroup": tr.mark("Группа кнопок"), "ColumnGroup": tr.mark("Группа колонок"),
+    "SearchStringAddition": tr.mark("Отображение строки поиска"),
+    "ViewStatusAddition": tr.mark("Отображение состояния просмотра"),
+    "SearchControlAddition": tr.mark("Управление поиском"),
+}
 _LEGACY = {"LableField": "LabelField", "LableDecoration": "LabelDecoration"}
 ELEMENT_TYPES = {
     **dict.fromkeys(FIELDS, tr.mark("Поле")), **dict.fromkeys(DECORATIONS, tr.mark("Декорация")),
@@ -57,7 +65,6 @@ _SPECIALIZED = {
     "Picture": "PictureField", "Chart": "ChartField", "GanttChart": "GanttChartField",
     "Dendrogram": "DendrogramField", "FlowchartContextType": "GraphicalSchemaField",
     "GeographicalSchema": "GeographicalSchemaField", "Planner": "PlannerField",
-    "StandardPeriod": "PeriodField",
 }
 _COLUMNS = {"InputField", "LabelField", "CheckBoxField", "PictureField", "ProgressBarField"}
 _PRIMITIVE_KINDS = {
@@ -65,7 +72,9 @@ _PRIMITIVE_KINDS = {
     "decimal": ("CheckBoxField", "RadioButtonField", "PictureField", "ProgressBarField", "TrackBarField"),
     "dateTime": ("CalendarField",),
     "boolean": ("CheckBoxField", "PictureField"),
-    "Color": (), "Font": (), "Null": (),
+    "StandardPeriod": ("PeriodField",),
+    "Color": (), "Font": (), "Null": (), "Border": (), "TypeDescription": (),
+    "StandardBeginningDate": (), "ValueListType": (), "Field": (),
 }
 
 
@@ -77,19 +86,23 @@ def kinds_for(info):
     value = types[0].split(":")[-1] if len(types) == 1 else {
         "Дата": "dateTime", "Строка": "string", "Число": "decimal", "Булево": "boolean",
     }.get(info.get("dataType"))
-    if value in ("ValueTable", "ValueTree", "DynamicList"):
+    if value == "SettingsComposer":
+        return {}
+    if value in ("ValueTable", "ValueTree", "DynamicList", "Filter"):
         return {} if info.get("table") else {"Table": tr("Таблица")}
-    if value == "FormattedString":
+    if value in ("FormattedString", "UUID", "Type"):
         kinds = ["LabelField"]
     elif value in _SPECIALIZED:
         kinds = [_SPECIALIZED[value]]
-    elif len(types) > 1 or (value and value.endswith("Ref")):
+    elif len(types) > 1 or (value and (value.endswith("Ref") or value.startswith("Characteristic."))):
         kinds = ["InputField", "LabelField"]
     else:
         if not value and info["kind"] == "CheckBoxField":
             value = "boolean"
         kinds = ["InputField", "LabelField", *_PRIMITIVE_KINDS.get(value, ("RadioButtonField",))]
     result = {key: tr(FIELDS[key]) for key in kinds if not info.get("table") or key in _COLUMNS}
+    if info.get("table") and value == "decimal" and not info.get("listField"):
+        result.pop("ProgressBarField", None)
     if value == "ValueListType" and not info.get("table"):
         result["Table"] = tr("Таблица")
     return result
@@ -100,7 +113,7 @@ def choice_types(path, available):
     if not path:
         return values
     data = available.get(path, {})
-    types = data.get("types") or [{"Строка": "xs:string", "Булево": "xs:boolean",
+    types = data.get("baseTypes") or data.get("types") or [{"Строка": "xs:string", "Булево": "xs:boolean",
                                     "Число": "xs:decimal", "Дата": "xs:dateTime"}.get(data.get("dataType"))]
     return tuple(t for t in values if t in types)
 
@@ -117,10 +130,12 @@ def describe(doc):
             continue
         family = ELEMENT_TYPES[kind]
         node["elementType"] = tr(family, meaning="form" if family == "Группа" else None)
-        if kind not in FIELDS and kind not in DECORATIONS:
-            continue
         editable = stored == kind and node["support"] and node.get("extensionOrigin") not in ("source", "borrowed")
-        if stored != kind:
+        if kind in _FIXED_KINDS:
+            choices = {kind: tr(_FIXED_KINDS[kind])}
+        elif kind not in FIELDS and kind not in DECORATIONS:
+            continue
+        elif stored != kind:
             choices = {stored: tr((FIELDS | DECORATIONS)[kind])}
         elif kind in DECORATIONS:
             choices = {key: tr(label) for key, label in DECORATIONS.items()}

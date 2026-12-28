@@ -112,6 +112,23 @@ class KindChanges(unittest.TestCase):
         self.assertEqual(paths["Code"]["types"], ["cfg:DefinedType.Code"])
         self.assertEqual(paths["Code"]["kinds"], paths["Text"]["kinds"])
 
+    def test_special_fields_and_settings(self):
+        types = dict(Period="v8:StandardPeriod", Key="v8:UUID", Style="v8ui:Border",
+                     Char="cfg:Characteristic.Example", Options="dcsset:SettingsComposer",
+                     Selection="dcsset:Filter", Codes="v8:ValueListType")
+        paths = self.form("", "".join(field(k, t) for k, t in types.items()))["formPaths"]
+        self.assertEqual(list(paths["Period"]["kinds"]), ["InputField", "LabelField", "PeriodField"])
+        self.assertEqual(paths["Period"]["kind"], "InputField")
+        self.assertEqual(list(paths["Key"]["kinds"]), ["LabelField"])
+        for key in ("Style", "Char"):
+            self.assertEqual(list(paths[key]["kinds"]), ["InputField", "LabelField"])
+        self.assertEqual(list(paths["Codes"]["kinds"]), ["InputField", "LabelField", "Table"])
+        self.assertFalse(paths["Options"]["kinds"])
+        for key in ("Selection", "Options.Settings"):
+            self.assertEqual(list(paths[key]["kinds"]), ["Table"])
+        self.apply(dict(element=dict(dataPath="Options.Settings")))
+        self.assertEqual(xml(self.file).findtext("ChildItems/Table/DataPath"), "Options.Settings")
+
     def test_create_and_rebind(self):
         doc = self.form('<InputField name="Sample" id="8"/>')
         self.assertEqual(prop(doc, "Sample", "DataPath")["kind"], "dataPath")

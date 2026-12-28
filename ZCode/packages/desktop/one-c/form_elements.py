@@ -51,9 +51,8 @@ def base_types(types, dump, cache):
     """Resolve local type sets without changing the type declaration used for saving."""
     seen = set()
     while len(types) == 1 and dump and not dump.external:
-        key, _, name = types[0].split(":")[-1].partition(".")
-        kind = {"DefinedType": "DefinedType", "Characteristic": "ChartOfCharacteristicTypes"}.get(key)
-        if not kind or not name.isidentifier() or (kind, name) in seen:
+        kind, _, name = types[0].split(":")[-1].partition(".")
+        if kind != "DefinedType" or not name.isidentifier() or (kind, name) in seen:
             break
         seen.add((kind, name))
         if (kind, name) not in cache:
@@ -137,6 +136,9 @@ def data_paths(root, owner, dump=None, *, only=None):
         if obj_type is None or attr.findtext("MainAttribute") != "true":
             collection = bool(columns) or datatype.split(":")[-1] in ("ValueTable", "ValueTree", "DynamicList")
             add(prefix, attr, collection=collection)
+        if datatype.split(":")[-1] == "SettingsComposer":
+            add(prefix + ".Settings", collection=True)
+            result[prefix + ".Settings"].update(title=tr("Настройки"), controlName=prefix[:60] + "Настройки")
         if datatype.split(":")[-1] == "ValueListType":
             for key, title, value in (("Check", "Пометка", "xs:boolean"), ("Value", "Значение", None),
                                       ("Presentation", "Представление", "xs:string"), ("Picture", "Картинка", "v8ui:Picture")):

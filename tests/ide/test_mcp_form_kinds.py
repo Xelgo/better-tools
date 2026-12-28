@@ -45,7 +45,7 @@ class McpFormKinds(McpArea):
         self.assertEqual(list(state["dataPaths"][main + ".Date"]["kinds"]),
                          ["InputField", "LabelField", "CalendarField"])
         self.assertEqual(list(state["dataPaths"][main + "." + self.data["table"] + ".LineNumber"]["kinds"]),
-                         ["InputField", "LabelField", "CheckBoxField", "PictureField", "ProgressBarField"])
+                         ["InputField", "LabelField", "CheckBoxField", "PictureField"])
         before = files(self.root)
         key = name()
         self.request(ADD, revision=state["revision"], name=key, kind="RadioButtonField", dataPath=self.path)

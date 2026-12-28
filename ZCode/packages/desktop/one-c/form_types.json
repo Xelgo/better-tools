@@ -39,6 +39,7 @@
     "v8:TypeDescription": "ОписаниеТипов",
     "v8ui:Picture": "Картинка",
     "v8ui:Color": "Цвет",
+    "v8ui:Border": "Рамка",
     "v8ui:Font": "Шрифт",
     "v8:StandardBeginningDate": "СтандартнаяДатаНачала",
     "v8:StandardPeriod": "СтандартныйПериод",
