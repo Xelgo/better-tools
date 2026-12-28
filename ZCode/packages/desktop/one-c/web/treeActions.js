@@ -5,6 +5,17 @@ function treeSelection(n = selected) {
   return n;
 }
 
+function locateActive() {
+  // 分支尚未返回时，active 仍然是上一个对象。不能用它覆盖刚选中的行。
+  if (openingBranch?.serial === treeRequest) return void showInTree(openingBranch.n);
+  if (!active) return;
+  const n = active.n;
+  const nested =
+    active.mode === "object" && walkTree(n.children || [], (c) => c.ref === active.ref);
+  void showInTree(nested || n);
+}
+$("locate").onclick = locateActive;
+
 window.installTreeActions = function installTreeActions() {
   tree.oncontextmenu = async (e) => {
     const row = e.target.closest(".row");
@@ -315,6 +326,12 @@ window.runTreeCommand = async id => {
   if (!n || n.project || !rows.some(row => row.n === n)) return;
   projects.focus(n);
   try {
+    // F9 先等本次选择打开对象，否则递增 treeRequest 会取消打开。
+    const opening = openingBranch;
+    if (id === "treeCopy" && opening?.serial === treeRequest && opening.n === n) {
+      await opening.ready;
+      if (openingBranch !== opening || treeSelection() !== n) return;
+    }
     const request = ++treeRequest;
     if (branch(n) && !n.children) await bslContext.expandMetadata(n);
     if (request !== treeRequest || treeSelection() !== n ||

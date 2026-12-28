@@ -86,6 +86,63 @@ class SaveConfiguration(McpArea):
             expect(target).to_have_attribute("title", str(other.with_suffix(".cf")))
             self.assertTrue(target.evaluate("e => e.scrollLeft + e.clientWidth >= e.scrollWidth - 1"))
 
+    def test_desktop_file_picker(self):
+        with self.page() as page:
+            self.open(page)
+            target = page.locator("#wsTarget")
+            default = str(project_data(self.main, self.ws) / "bin/Учёт.cf")
+            expect(target).to_have_value(default)
+            page.evaluate("""() => {
+                window.requests = [];
+                window.oneCChooseFile = async (mode, path) => {
+                    requests.push([mode, path]);
+                    return mode === "cf" ? "" : "Проверка.cfe";
+                };
+            }""")
+            page.click('[data-browse="cf"]')
+            expect(target).to_have_value(default)
+            page.select_option("#wsSource", "Прокат")
+            proposed = str(project_data(self.addon, self.ws) / "bin/Аренда.cfe")
+            expect(target).to_have_value(proposed)
+            page.click('[data-browse="cfe"]')
+            expect(target).to_have_value("Проверка.cfe")
+            self.assertEqual(page.evaluate("requests"), [["cf", default], ["cfe", proposed]])
+            self.assertFalse(self.calls)
+
+    def test_chosen_file_requires_confirmation(self):
+        picked = self.folder / "Моя копия.cf"
+        picked.write_bytes(b"old")
+        with self.page() as page:
+            self.open(page)
+            target = page.locator("#wsTarget")
+            button = page.locator('[data-browse="cf"]')
+            page.evaluate("""() => {
+                window.oneCChooseFile = () => new Promise(resolve => { window.chooseResult = resolve; });
+            }""")
+            button.click()
+            expect(button).to_be_disabled()
+            page.evaluate("file => chooseResult(file)", str(picked))
+            expect(target).to_have_value(str(picked))
+            expect(target).to_be_focused()
+            page.click("#wsApply")
+            expect(page.locator("#wsReplace")).to_be_visible()
+            self.assertEqual(picked.read_bytes(), b"old")
+            self.assertFalse(self.calls)
+            page.check("#wsReplace")
+            button.click()
+            page.evaluate("() => chooseResult('')")
+            expect(target).to_be_focused()
+            expect(target).to_have_value(str(picked))
+            expect(page.locator("#wsReplace")).to_be_checked()
+            button.click()
+            page.evaluate("file => chooseResult(file)", str(picked))
+            expect(page.locator("#wsReplace")).not_to_be_checked()
+            page.click("#wsApply")
+            expect(page.locator("#wsReplace")).to_be_visible()
+            page.check("#wsReplace")
+            self.assertEqual(self.start(page)["state"], "done")
+            self.assertEqual(picked.read_bytes(), b"first")
+
     def test_configuration_and_extensions(self):
         file = project_data(self.main, self.ws) / "bin/Учёт.cf"
         addon = project_data(self.addon, self.ws) / "bin/Аренда.cfe"

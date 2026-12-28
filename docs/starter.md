@@ -104,7 +104,7 @@ sudo chown root:root '…/chrome-sandbox' && sudo chmod 4755 '…/chrome-sandbox
 
 ### macOS
 
-Пакеты подходят для Mac с Apple Silicon и macOS 13 или новее. Установка проверяется на macOS 15.
+Пакеты рассчитаны на Mac с Apple Silicon. Для работы в IDE нужна macOS 13 или новее. Это [требование Electron 44](https://www.electronjs.org/blog/electron-44-0). Сам стартер собран для macOS 11 и новее, поэтому на macOS 11 и 12 он может открыться, но запустить эту версию IDE не получится. Установку проверяем на macOS 15.
 
 1. Скачайте архив `mac-arm64`, распакуйте его и откройте **Better Tools Starter**.
 2. У приложений нет подписи Apple Developer ID, поэтому macOS остановит первый запуск. В macOS 14 появится сообщение **Файл "Better Tools Starter.app" невозможно открыть, так как Apple не может проверить его на наличие вредоносного ПО.** Нажмите **ОК**. Затем откройте **Системные настройки** → **Конфиденциальность и безопасность**, найдите сообщение о Better Tools Starter, нажмите **Всё равно открыть** и подтвердите запуск. Соглашайтесь, только если скачали архив из [выпусков Better Tools](https://github.com/Xelgo/better-tools/releases). [Инструкция Apple](https://support.apple.com/ru-ru/guide/mac-help/mh40616/mac).

@@ -1,9 +1,7 @@
 const tree = $("tree"),
   filter = $("filter"),
   tabs = [];
-let selected,
-  active,
-  rows = [];
+let selected, active, rows = [];
 const esc = (v) =>
   String(v ?? "")
     .replaceAll("&", "&amp;")
@@ -222,7 +220,7 @@ function refreshChildren(t, refreshed) {
   t.n.children = link(reconcileTree(t.n.children || [], refreshed), t.n);
   paint();
   if (active?.ready && active.mode === "form" && active.n.parent?.parent === t.n)
-    paintOutline(active);
+    $("formData").refreshSource?.(t.n);
 }
 async function expand(n) {
   await bslContext.expandMetadata(n);
@@ -241,7 +239,7 @@ async function resolveFileNode(path) {
   }
   return node;
 }
-let treeRequest = 0, activationRequest = 0;
+let treeRequest = 0, activationRequest = 0, openingBranch;
 async function choose(n, arrow = false, raw = false) {
   const serial = ++treeRequest;
   selected = n;
@@ -280,7 +278,8 @@ async function choose(n, arrow = false, raw = false) {
       await show(n, n.kind);
       return;
     }
-    await expand(n);
+    openingBranch = { serial, n, ready: expand(n) };
+    await openingBranch.ready;
     if (serial !== treeRequest) return;
     const mod = n.children.find((x) => (n.kind === "CommonModule" ? isInlineModule(x) : x.kind === "bsl"));
     const sheet = n.children.find((x) => x.kind === "sheet" || x.kind === "dcs" || templateModes.includes(x.kind));
@@ -296,6 +295,7 @@ async function choose(n, arrow = false, raw = false) {
   } catch (e) {
     status(e.message, true);
   } finally {
+    if (openingBranch?.serial === serial) openingBranch = null;
     paint();
   }
 }
@@ -727,14 +727,6 @@ async function activate(t, jump = false, restoring = false) {
   }
 }
 $("config").onclick = () => show(configuration, "object");
-function locateActive() {
-  if (!active) return;
-  const n = active.n;
-  const nested =
-    active.mode === "object" && walkTree(n.children || [], (c) => c.ref === active.ref);
-  void showInTree(nested || n);
-}
-$("locate").onclick = locateActive;
 window.addEventListener("beforeunload", (e) => {
   if (ideLanguage.hasDrafts() || $("replaceProgress") || projects.busy() || supportEditor.dirty() || treeProperties.dirty() || tabs.some((t) => (t.dirty && !ideLanguage.kept(t)) || t.replacedDraft || t.saving)) {
     e.preventDefault();
@@ -779,7 +771,10 @@ async function init() {
     api("breakpoints").catch(() => status(tr("Не удалось загрузить точки останова. Изменения в них не сохранятся."), true)),
     projects.init(),
   ]);
+  // 恢复布局会移动面板，浏览器会把已经获得的焦点退回到 body。
+  const focused = document.querySelector(".dock :focus");
   initPanels(layout);
+  if (document.activeElement === document.body) focused?.focus({ preventScroll: true });
   debugTools.init(breakpoints);
   window.watchMetadata();
   paint();
@@ -795,4 +790,5 @@ async function init() {
   refreshActions();
   notice(tr("Выберите объект в навигаторе"));
 }
-init().finally(ideLanguage.restore).catch((e) => notice(e.message));
+init().finally(ideLanguage.restore).then(() => window.oneCOpenDocument?.(tabBar.openDocument))
+  .catch((e) => notice(e.message));

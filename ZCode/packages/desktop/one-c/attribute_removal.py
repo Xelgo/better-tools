@@ -44,7 +44,9 @@ def checked_patch(raw, changes, orders, data, mode, removals=(), *, dump=None):
         moved = set(orders) | set(orders.values()) | set(removals)
         for n in nodes:
             if not n["support"] and (n["id"] in moved or any(p["id"] in changes for p in n["props"])):
-                raise ValueError(tr("Изменение вложенного объекта запрещено правилами поддержки"))
+                if nodes[0]["kind"] == "Form":
+                    raise ValueError(tr("Изменение вложенного объекта запрещено правилами поддержки"))
+                raise ValueError(tr("Изменение вложенного объекта запрещено правилами поддержки. Выберите доступный для изменения элемент."))
     return patch_xml(raw, changes, orders, removals, title_languages=languages)
 
 

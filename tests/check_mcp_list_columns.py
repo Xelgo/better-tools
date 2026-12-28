@@ -53,6 +53,20 @@ def verify_xml(root, catalog, form, column_keys):
     ]
 
 
+def replace_choice(client, root, catalog, attribute):
+    address = f"Catalog.{catalog}.Form.Подбор"
+    layout = client.call("get_form_layout_snapshot", formPath=address)
+    table, = [n for n in layout["children"] if n["kind"] == "Table"]
+    removed = client.call("remove_form_elements", formPath=address, refs=[table["ref"]], revision=layout["revision"])
+    added = client.call("add_form_element", formPath=address, dataPath="Список", revision=removed["revision"])
+    assert client.call("get_form_layout_snapshot", formPath=address)["revision"] == added["revision"]
+    table = form_xml(root, catalog, "Подбор").find("ChildItems/Table")
+    assert table.findtext("ChoiceMode") == "true"
+    assert [col.findtext("DataPath") for col in table.find("ChildItems")] == [
+        "Список.Description", "Список.Code", "Список." + attribute,
+    ]
+
+
 def exercise(client, root, catalog, attribute, form):
     catalog_fqn = "Catalog." + catalog
     forms = catalog_fqn + ".Form."
@@ -142,6 +156,7 @@ def exercise(client, root, catalog, attribute, form):
     table = form_xml(root, catalog, "Подбор").find("ChildItems/Table")
     assert table.findtext("ChoiceMode") == "true"
     assert [col.findtext("DataPath") for col in table.findall("ChildItems/*")] == ["Список." + key for key in keys]
+    replace_choice(client, root, catalog, attribute)
     document_list = document + ".Form.Журнал"
     create(document_list, "LIST")
     table, = snapshot(document_list)["children"]
@@ -212,6 +227,7 @@ def check(base, designer, catalog, attribute, form):
             workspace.close()
 
         with mcp(source) as client:
+            replace_choice(client, source, catalog, attribute)
             address = "Catalog." + catalog + ".Form.ПрямоеОткрытие"
             client.call("create_metadata", fqn=address, formType="LIST", formFields=[attribute, "Код"])
             layout = client.call("get_form_layout_snapshot", formPath=address)

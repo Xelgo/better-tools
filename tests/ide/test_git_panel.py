@@ -601,6 +601,13 @@ class GitPanel(Tree):
             expect(page.locator("#gitConnect")).to_be_hidden()
             expect(self.subjects(page)).to_have_text(["Первый коммит"])
 
+    def pick_remote(self, page, selector):
+        folder = str(self.folder / "Мой репозиторий")
+        page.evaluate("path => { window.oneCChooseFolder = async () => path; }", folder)
+        page.click(selector + " + [data-browse=folder]")
+        expect(page.locator(selector)).to_have_value(folder)
+        expect(page.locator(selector)).to_be_focused()
+
     def test_unsaved_tab_named_before_connecting(self):
         (self.root / ".git").rename(self.folder / "git")
         with self.session() as page:
@@ -611,7 +618,9 @@ class GitPanel(Tree):
             page.click("#gitConnect")
             page.click("#gitNewRepo")
             page.fill("#wsNewGitRoot", str(self.folder / "new"))
+            self.pick_remote(page, "#wsNewGitOrigin")
             page.click("#wsApply")
+            self.pick_remote(page, "#wsGitOrigin")
             page.click("#wsApply")
             expect(page.locator("#wsError")).to_contain_text(f'"{title}"')
 

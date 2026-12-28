@@ -1,16 +1,20 @@
-"""Edit external managed forms through the same MCP tools as configuration forms."""
+"""Проверки MCP для внешних объектов и их управляемых форм."""
 
 from unittest.mock import patch
 
 from test_mcp_modules import McpArea
+from test_mcp_extension import PURPOSE, configuration
+from test_mcp_reference import help_file
 from check_forms import name
 from project_setup import create_external_folder
 from storage import workspace_scope
 
 
-class ExternalForms(McpArea):
+class ExternalObjects(McpArea):
     def setUp(self):
         super().setUp()
+        # Здесь проверяем XML. Фоновая сборка может занять платформу до подключения следующего проекта.
+        self.enterContext(patch.object(self.ws.platform, "enqueue_build", return_value=None))
         self.shared = self.folder / name()
         self.report, self.processor, self.form = name(), name(), name()
         with workspace_scope(self.ws):
@@ -34,6 +38,115 @@ class ExternalForms(McpArea):
     def snapshot(self, member, project=None):
         return self.ok("get_form_layout_snapshot", project or member, formPath=self.paths[member])
 
+
+class ExternalMetadata(ExternalObjects):
+    def test_platform_help_without_main_configuration(self):
+        extension = self.folder / name()
+        configuration(extension, extension.name, PURPOSE)
+        self.attach("extension", extension)
+        latest, selected = "8.5.1.1664", "8.3.27.2130"
+        versions = {v: self.folder / v for v in (latest, selected)}
+        for folder in versions.values():
+            folder.mkdir()
+            (folder / "shcntx_ru.hbk").write_bytes(help_file())
+        with patch.object(self.ws.platform, "versions", versions):
+            query = dict(query="Таблица.Добавить")
+            for project in (self.report, self.processor, self.shared.name, extension.name):
+                default = self.ok("get_syntax_help", project, **query)
+                self.assertEqual(default["version"], latest if project == extension.name else selected)
+                override = self.ok("get_syntax_help", project, version=latest, **query)
+                self.assertEqual(override["version"], latest)
+            self.assertIn("projectName", self.ask("get_syntax_help", name(), **query)["error"])
+
+    def test_batch_and_attribute_removal(self):
+        for member, path in self.paths.items():
+            with self.subTest(member=member):
+                owner = path.partition(".Form.")[0]
+                field = owner + ".Attribute." + name()
+                title = name()
+                create = dict(action="create", fqn=field, properties=[dict(name="type", value="String(20)")])
+                modify = dict(action="modify", fqn=owner, properties=[dict(name="Synonym", value=title)])
+                result = self.ok("apply_metadata_changes", member, operations=[create, modify])
+                self.assertEqual([item["fqn"] for item in result["completed"]], [field, owner])
+                doc, attribute = self.ok("get_metadata_details", member, objectFqns=[owner, field])["objects"]
+                self.assertEqual(doc["properties"]["Synonym"], title)
+                self.assertEqual(attribute["fqn"], field)
+                review = self.ok("review_attribute_removal", member, fqn=field)
+                proof = dict(fqn=field, revision=review["revision"], reviewToken=review["reviewToken"])
+                self.assertTrue(self.ask("remove_object_attribute", member, **proof).keys() & {"error", "refused"})
+                other = self.processor if member == self.report else self.report
+                self.assertIn("error", self.ask("remove_object_attribute", other, confirmed=True, **proof))
+                stale = dict(proof, reviewToken="old")
+                self.assertIn("error", self.ask("remove_object_attribute", member, confirmed=True, **stale))
+                self.ok("remove_object_attribute", member, confirmed=True, **proof)
+                updated, = self.ok("get_metadata_details", member, objectFqns=[owner])["objects"]
+                self.assertNotIn(field.split(".")[-1], [row["name"] for row in updated["children"]])
+                self.assertFalse((self.shared / member / ".metadata").exists())
+                self.assertFalse((self.shared / member / ".build").exists())
+
+    def test_batch_stops_at_wrong_owner(self):
+        owner = self.paths[self.processor].partition(".Form.")[0]
+        other = self.paths[self.report].partition(".Form.")[0]
+        title = name()
+        change = dict(action="modify", fqn=owner, properties=[dict(name="Synonym", value=title)])
+        steps = [change, dict(change, fqn=other), dict(change, properties=[dict(name="Synonym", value=name())])]
+        self.assertIn("Выполнено: 1", self.ask("apply_metadata_changes", self.processor, operations=steps)["error"])
+        for member, address in ((self.processor, owner), (self.report, other)):
+            doc, = self.ok("get_metadata_details", member, objectFqns=[address])["objects"]
+            self.assertEqual(doc["properties"]["Synonym"] == title, member == self.processor)
+
+    def test_template_hints(self):
+        fqn = self.paths[self.report].partition(".Form.")[0] + ".Template." + name()
+        schema = dict(fqn=fqn, properties=[dict(name="TemplateType", value="DataCompositionSchema")])
+        self.assertNotIn("create_external_report_dcs", self.ask("create_metadata", self.processor, **schema)["error"])
+        processor = self.paths[self.processor].partition(".Form.")[0]
+        wrong = dict(schema, fqn=processor + ".Template." + name())
+        self.assertIn("выберите внешний отчёт", self.ask("create_metadata", self.processor, **wrong)["error"])
+        self.assertIn("create_external_report_dcs", self.ask("create_metadata", self.report, **schema)["error"])
+        self.ok("create_external_report_dcs", self.report, fqn=fqn)
+        message = self.ask("create_metadata", self.report, **schema)["error"]
+        self.assertNotIn("create_external_report_dcs", message)
+        self.assertIn("read_dcs", message)
+        self.ok("read_dcs", self.report, fqn=fqn)
+        for member, path in self.paths.items():
+            sheet = path.partition(".Form.")[0] + ".Template." + name()
+            for template in ("TextDocument", "HTMLDocument"):
+                reason = self.ask("create_metadata", member, fqn=sheet,
+                                  properties=[dict(name="TemplateType", value=template)])["error"]
+                self.assertIn("SpreadsheetDocument", reason)
+            self.ok("create_metadata", member, fqn=sheet,
+                    properties=[dict(name="TemplateType", value="SpreadsheetDocument")])
+            doc, = self.ok("get_metadata_details", member, objectFqns=[sheet])["objects"]
+            self.assertEqual(doc["properties"]["TemplateType"], "SpreadsheetDocument")
+            self.assertIn("IDE", self.ask("read_sheet_template", member, fqn=sheet)["error"])
+
+    def test_project_guidance(self):
+        for project in (self.shared.name, self.report, self.processor):
+            self.assertIn("list_projects", self.ask("list_subsystems", project)["error"])
+            self.assertIn("расширение", self.ask("get_extension_properties", project)["error"])
+        for member, path in self.paths.items():
+            self.assertIn("метод", self.ask("find_usages", member, fqn=path)["error"])
+            sheet = path.partition(".Form.")[0] + ".Template." + name()
+            self.assertIn("IDE", self.ask("read_sheet_template", member, fqn=sheet)["error"])
+            edit = dict(fqn=sheet, revision="0" * 64, operations=[dict(op="setCell", row=1, column=1,
+                                                                         type="Text", value=name())])
+            self.assertIn("IDE", self.ask("edit_sheet_template", member, **edit)["error"])
+            self.assertIn("get_metadata_details", self.ask("get_metadata_catalog", member)["error"])
+        guide, = self.call(("get_tool_guide", dict(toolName="list_modules")))
+        self.assertIn("externalFolder", guide["description"])
+
+    def test_debug_project_hint(self):
+        for project in (self.shared.name, self.report, self.processor):
+            state = self.ok("debug_read", project)
+            self.assertFalse(state["connected"])
+            self.assertIn("projectName", state["next"])
+            self.assertNotIn("F5", state["next"])
+            for tool, args in (("debug_control", dict(action="over", stopId="1")),
+                               ("debug_breakpoints", dict(action="set", modulePath="Ext/Module.bsl", line=1))):
+                self.assertIn("list_projects", self.ask(tool, project, **args)["error"])
+
+
+class ExternalForms(ExternalObjects):
     def test_events(self):
         for member in self.paths:
             with self.subTest(member=member):

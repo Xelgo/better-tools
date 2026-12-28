@@ -119,6 +119,26 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 3
+      # Run against the archive on each build host. The clean Ubuntu containers have no Playwright.
+      - name: Запуск с файлом и проверка диалогов в готовой IDE
+        run: |
+          python -m pip install -r ci/requirements.txt
+          export NODE_PATH="$(node -p 'require("node:path").resolve("ZCode/packages/desktop/node_modules")')"
+          exe=$(PYTHONPATH=packaging python -B - <<'PY'
+          import hashlib, os, sys
+          from pathlib import Path
+          from distribution import TARGET, executable, extract
+          temp = Path(os.environ["RUNNER_TEMP"])
+          archive, = (temp / "packages").glob(f"better-tools-ide-*-{TARGET}.zip")
+          with archive.open("rb") as stream:
+              assert hashlib.file_digest(stream, "sha256").hexdigest() == archive.with_suffix(".zip.sha256").read_text().split()[0]
+          extract(archive, temp / "desktop")
+          sys.stdout.write(str(temp / "desktop" / executable("ide")))
+          PY
+          )
+          prefix=()
+          if [[ $RUNNER_OS == Linux ]]; then prefix=(xvfb-run -a); fi
+          "${prefix[@]}" node tests/check_desktop_files.cjs "$exe"
       # macOS machines are scarce, so the check runs here, for Windows too. Linux packages are checked in clean containers below.
       - name: Install and open the packages
         if: runner.os != 'Linux'

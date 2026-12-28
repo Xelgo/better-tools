@@ -266,8 +266,19 @@ class FoldModule(Browser):
         point = self.point(page, line, gutter)
         page.mouse.click(point["x"], point["y"], button="right")
         expect(self.item(page, "Сворачивание")).to_be_visible()
-        # The menu ignores the mouse for a moment after it appears.
-        page.wait_for_timeout(200)
+
+    def watch_menu(self, page):
+        # Первый mouseup только снимает подсветку. Обработчик команды Monaco подключает
+        # с задержкой, когда ссылка уже есть в пункте меню.
+        page.evaluate("""() => {
+            const add = HTMLLIElement.prototype.addEventListener;
+            HTMLLIElement.prototype.addEventListener = function(type, ...args) {
+                add.call(this, type, ...args);
+                if (type !== "mouseup") return;
+                const link = this.querySelector(":scope > .action-menu-item");
+                if (link) link.dataset.mouseReady = "true";
+            };
+        }""")
 
     def submenu(self, page, keys):
         names = ("Свернуть", "Развернуть", "Свернуть всё", "Развернуть всё")
@@ -276,10 +287,12 @@ class FoldModule(Browser):
 
     def choose(self, page, line, name, gutter=False):
         self.open_menu(page, line, gutter)
-        self.item(page, "Сворачивание").click()
-        page.wait_for_timeout(200)
-        page.locator(".monaco-submenu .action-menu-item").filter(
-            has=page.get_by_text(name, exact=True)).click()
+        parent = self.item(page, "Сворачивание")
+        expect(parent).to_have_attribute("data-mouse-ready", "true")
+        parent.click()
+        item = page.locator(".monaco-submenu .action-menu-item").filter(has=page.get_by_text(name, exact=True))
+        expect(item).to_have_attribute("data-mouse-ready", "true")
+        item.click()
         expect(page.locator(".monaco-menu")).to_have_count(0)
 
     def test_folds_and_unfolds_block_by_block(self):
@@ -392,6 +405,7 @@ class FoldModule(Browser):
             open_module(page, COMMON)
             # Modules of configurations on support are read-only.
             page.evaluate("editor.updateOptions({readOnly: true, domReadOnly: true})")
+            self.watch_menu(page)
             self.open_menu(page, 6)
             self.item(page, "Сворачивание").hover()
             self.submenu(page, keys)

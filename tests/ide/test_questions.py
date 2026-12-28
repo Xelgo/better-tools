@@ -288,6 +288,30 @@ class Questions(Browser):
             expect(page.locator("#mergeDialog")).to_be_hidden()
             expect(page.locator("dialog.question")).to_have_count(0)
             self.assertIn("из другой выгрузки", module.read_text("utf-8-sig"))
+            expect(page.locator("#status")).to_contain_text("Объединено файлов · 1")
+
+    def test_merge_reloads_an_open_module_through_electron(self):
+        other = shutil.copytree(self.root, self.folder / "other")
+        write(other, COMMON, "// После объединения")
+        with self.session() as page:
+            open_module(page, COMMON)
+            page.evaluate("""() => {
+                window.oneCReload = () => {
+                    sessionStorage.setItem("reloadRequested", "yes");
+                    location.reload();
+                };
+            }""")
+            page.locator(".projectRow").first.click(button="right")
+            page.get_by_role("menuitem", name="Сравнить и объединить…").click()
+            page.fill("#wsCompareFolder", str(other))
+            page.click("#wsApply")
+            page.locator(".mergeRow.leaf input").check()
+            page.click("#mergeApply")
+            self.answer(self.question(page, "Объединение с проектом"), "Применить")
+            expect(page.locator("#status")).to_contain_text("Объединено файлов · 1")
+            self.assertEqual(page.evaluate("sessionStorage.getItem('reloadRequested')"), "yes")
+            self.assertEqual(page.evaluate("active.path"), COMMON)
+            self.assertEqual(page.evaluate("active.model.getValue()"), "// После объединения")
 
     def test_priority_keeps_the_directive_but_not_the_module_header(self):
         other = shutil.copytree(self.root, self.folder / "other")

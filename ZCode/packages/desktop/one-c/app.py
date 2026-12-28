@@ -73,7 +73,7 @@ from storage import (checked, project_data, project_lock, publication_dir, publi
                      workspace_scope, write_json)
 import syntax_help
 from platform1c import choose_path
-from properties import configuration_changes, inspect_xml, translate_properties
+from properties import clean_external_fields, configuration_changes, inspect_xml, translate_properties
 from base_changes import PAGE
 from bsl_service import project_files, search_code
 from bsl_host import ElectronHost
@@ -539,6 +539,14 @@ def module_update(raw, body):
     return encode_text(raw, text, empty_eol="\r\n", keep_lines=True), None
 
 
+def read_only_message(rel):
+    if rel.endswith("/Ext/Form.xml"):
+        return tr("Объект не редактируется по правилам поддержки")
+    if rel.endswith(".bsl"):
+        return tr("По правилам поддержки модуль доступен только для чтения. Выберите модуль, который можно изменить.")
+    return tr("Объект не редактируется по правилам поддержки. Выберите объект, который можно изменять.")
+
+
 def save(dump, body, preview=False):
     rel = body.get('path')
     if not isinstance(rel, str) or not rel or Path(rel).is_absolute():
@@ -623,7 +631,7 @@ def save(dump, body, preview=False):
         else:
             model = predefined.Predefined(dump, rel)
         if not model.mode:
-            raise ValueError(model.support.error or tr('Объект не редактируется по правилам поддержки'))
+            raise ValueError(model.support.error or read_only_message(rel))
         raw = model.raw
         if body.get('revision') != model.revision(raw):
             raise Conflict(conflict)
@@ -641,7 +649,7 @@ def save(dump, body, preview=False):
             raise Conflict(conflict)
         data = dump.support
         if not dump.permission(rel, None, data)[0]:
-            raise ValueError(tr("Модуль недоступен по правилам поддержки"))
+            raise ValueError(read_only_message(rel))
         updated, lines = module_update(codecs.BOM_UTF8, body)
         commit(dump, rel, path, None, updated, data, conflict)
         return dict(document(dump, rel, updated), **({"method": lines} if lines else {}))
@@ -682,7 +690,7 @@ def save(dump, body, preview=False):
             raw = attribute_removal.checked_patch(raw, body["changes"], {}, data, mode)
         return member_clipboard.copy_members(dump, rel, raw, body["copyMembers"])
     if not mode:
-        raise ValueError(data.error or tr('Объект не редактируется по правилам поддержки'))
+        raise ValueError(data.error or read_only_message(rel))
     if sheet_owner is not None:
         updated = sheet_template.patch(raw, body['sheetChanges'], dump)
         commit(dump, rel, path, raw, updated, data, conflict, sheet_owner)
@@ -768,6 +776,8 @@ def save(dump, body, preview=False):
             extension_forms.check_items(projected, removals, body.get("moveFormItem"))
         updated = attribute_removal.checked_patch(projected, body.get("changes"), body.get("orders", {}),
                                                   data, mode, removals, dump=dump)
+        if rel == dump.external:
+            updated = clean_external_fields(raw, updated)
         if isinstance(body.get("structure"), dict):
             updated = creation.attribute_order(updated, body["structure"], raw)
     if path.suffix.lower() == '.xml':
@@ -1528,7 +1538,10 @@ class Handler(BaseHTTPRequestHandler):
                     content = ide_settings.page(self.server.workspace, content, self.preferred_language())
                 self.reply(content,200,mimetypes.guess_type(file.name)[0] or 'application/octet-stream')
         except FileNotFoundError as exc:
-            self.failure(exc, 404 if path in ("/api/branch", "/api/document", "/api/text") else 400)
+            if path == "/api/document":
+                self.failure(exc, 404, tr("Файл не найден."))
+            else:
+                self.failure(exc, 404 if path in ("/api/branch", "/api/text") else 400)
         except (OSError,ValueError,IndexError,AttributeError,ET.ParseError) as exc:
             self.failure(exc)
         except Exception as exc:
@@ -1589,7 +1602,7 @@ def run(root,port=None,stdio_parent=False,electron_bsl=False):
         server = WorkspaceServer(('127.0.0.1',port),Handler)
     except OSError as exc:
         raise ValueError(tr("Порт MCP {port} занят или недоступен. Проверьте настройки рабочей области (F2).", {'port': format(port)})) from exc
-    with server, workspace_mcp.reader_lock(dump.root) if managed else nullcontext():
+    with server, workspace_mcp.reader_lock(dump.root, desktop=electron_bsl) if managed else nullcontext():
         server.workspace_key = root_key(dump.root)
         server.mcp_enabled = enabled
         host = ElectronHost() if electron_bsl else None

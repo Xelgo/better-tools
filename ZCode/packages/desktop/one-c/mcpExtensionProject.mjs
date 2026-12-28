@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { metadataProject } from "./mcpModules.mjs";
+import { objectProject } from "./mcpModules.mjs";
 import { api } from "./mcpReader.mjs";
 
 export function registerExtensionProjectTools(tool, briefProperties) {
@@ -52,6 +52,6 @@ export function registerExtensionProjectTools(tool, briefProperties) {
       const doc = await project.api("document");
       return { revision: doc.revision, properties: briefProperties(doc.nodes[0].props) };
     },
-    metadataProject,
+    objectProject,
   );
 }

@@ -451,15 +451,7 @@ window.gitTools = (() => {
   }
 
   const input = (id, label, value = "", list = "") =>
-    '<label class="wsField"><span>' +
-    label +
-    '</span><input required id="' +
-    id +
-    '" value="' +
-    esc(value) +
-    '" list="' +
-    list +
-    '"></label>';
+    `<label class="wsField"><span>${esc(label)}</span><input required id="${id}" value="${esc(value)}" list="${list}"></label>`;
   const selectField = (id, label, values) =>
     '<label class="wsField"><span>' +
     label +
@@ -515,8 +507,7 @@ window.gitTools = (() => {
       fields += selectField("gitRemote", tr("Удалённый репозиторий"), remotes);
       if (op !== "fetch") fields += input("gitTarget", tr("Удалённая ветка"), summary.branchName);
     } else if (op === "remoteAdd") {
-      fields =
-        input("gitRemote", tr("Имя"), "origin") + input("gitAddress", tr("HTTPS, SSH или локальная папка"));
+      fields = input("gitRemote", tr("Имя"), "origin") + window.gitAddressField();
     } else if (op === "deleteBranch" || op === "switch") {
       const branches = snapshot.branches.filter((branch) => !branch.isCurrent).map((branch) => branch.name);
       if (!branches.length) return message(tr("Нет других локальных веток."));

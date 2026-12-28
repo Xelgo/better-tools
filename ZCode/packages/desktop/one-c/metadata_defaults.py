@@ -149,8 +149,11 @@ DESCRIPTORS = {
 }
 
 
+EXTERNAL_OWNERS = {"ExternalReport": "Report", "ExternalDataProcessor": "DataProcessor"}
+
+
 def data_field(kind, owner, name, in_section):
-    transient = owner in ("Report", "DataProcessor")
+    transient = EXTERNAL_OWNERS.get(owner, owner) in ("Report", "DataProcessor")
     hierarchical = owner in ("Catalog", "ChartOfCharacteristicTypes")
     if kind == "TabularSection":
         values = dict(ToolTip="", FillChecking="DontCheck")
