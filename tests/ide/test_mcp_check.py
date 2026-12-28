@@ -141,7 +141,7 @@ class McpCheck(unittest.TestCase):
             with self.subTest(count=len(rules)):
                 if len(rules) == 1:
                     self.assertEqual(result["state"], "checked")
-                    self.assertEqual(result.get("disabledRules"), ["LineLength"])
+                    self.assertEqual(result.get("disabledByIDE"), ["LineLength"])
                 else:
                     self.refused(result, "skipped")
                     self.assertIn("выключены", result["message"])
@@ -414,8 +414,51 @@ class McpCheck(unittest.TestCase):
                          {self.root / name for name in (".git", "build", ".vscode")})
         self.assertEqual(settings["diagnostics"]["parameters"], dict(MagicNumber=False, LineLength=False))
         self.assertEqual(json.loads(config.read_bytes())["diagnostics"]["parameters"], dict(MagicNumber=False))
+
+    def json_override(self, original, *, direct=False):
+        import bsl_settings
+        self.serve(self.root if direct else None)
+        self.write("ОШИБКА")
+        check_forms.write(self.root, "build/hidden.bsl", "ОШИБКА")
+        config = self.root / (".bsl-language-server.json" if direct else ".bsl-analyzer.json")
+        config.write_bytes(json.dumps(original).encode())
+        profile = dict(name="Local", rules=dict(MagicNumber=True), parameters=dict(LineLength=dict(maxLineLength=155)))
+        prefs = dict(bsl_settings.HEADER, validation=dict(selected=0, profiles=[profile]))
+        request = dict(op="read", revision=self.ws.state["revision"])
+        stamps = bsl_settings.command(self.ws, request)["stamps"]
+        bsl_settings.command(self.ws, dict(request, op="save", changes={"": prefs}, stamps=stamps))
+        self.assertEqual(self.codes(self.check()), ["ОШИБКА"])
+        uri = next(row["root"] for row in self.log() if row["method"] == "initialize")
+        root = Path(url2pathname(urlsplit(uri).path))
+        self.assertEqual(json.loads(config.read_bytes()), original)
+        self.assertTrue((root / config.name).is_file(), root)
+        data = json.loads((root / config.name).read_bytes())
+        self.assertEqual(data["diagnostics"]["parameters"], dict(MagicNumber=True, LineLength=dict(maxLineLength=155)))
+        source = Path(data["configurationRoot"])
+        self.assertTrue(source.is_relative_to(self.ws.runtime))
+        self.assertFalse((source / "build").exists())
+        self.assertFalse((source / ".metadata").exists())
+        self.assertEqual((source / self.module).read_bytes(), (self.root / self.module).read_bytes())
+        self.write("Изменение")
+        self.language.assist(dict(action="dependents", path=self.module))
+        self.assertEqual((source / self.module).read_bytes(), (self.root / self.module).read_bytes())
+        (self.root / self.module).unlink()
+        self.language.assist(dict(action="projectFiles", rebuild=True))
+        self.assertFalse((source / self.module).exists())
+        return data
+
+    def test_json_fields_with_exclusions(self):
+        original = dict(language="en", targetPlatformVersion="8.3.27", minPlatformVersion="8.3.21",
+                        compatibilityMode="Version8_3_21", platformHelp=dict(source="bundled"), features={})
+        data = self.json_override(original)
+        self.assertEqual({k: data[k] for k in original}, original)
+
+    def test_json_fields_direct(self):
+        self.assertEqual(self.json_override(dict(language="ru"), direct=True)["language"], "ru")
+
+    def test_json_rules_other_volume(self):
         with patch.object(bsl_service, "same_volume", return_value=False):
-            self.assertEqual(self.start(), (self.root, None))
+            self.json_override(dict(diagnostics=dict(parameters=dict(MagicNumber=False))))
 
     def test_own_settings_stay_in_force(self):
         self.serve()

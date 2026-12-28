@@ -81,7 +81,7 @@ export async function checkModule(api, { projectName, modulePath, includeAll, of
   return {
     ...file,
     state: "checked",
-    ...(reply.disabledRules && { disabledRules: reply.disabledRules }),
+    ...(reply.disabledByIDE && { disabledByIDE: reply.disabledByIDE }),
     ...(reply.platform?.source === "builtin" && {
       message: `Справка установленной платформы 1С недоступна, использованы встроенные сведения анализатора о ${reply.platform.version}.`,
     }),
