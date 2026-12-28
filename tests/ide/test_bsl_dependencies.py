@@ -45,6 +45,44 @@ EndFunction''')), {"а", "example"})
                 calls.add("a", "Проверки.Искать();")
                 self.assertFalse(calls.find([("проверки", "найти")]))
 
+    def test_body_and_rebuild(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            file = root / SOURCE
+            file.parent.mkdir(parents=True)
+            file.write_text(OLD, "utf8")
+            (root / "caller.bsl").write_text(USE, "utf8")
+            index = Dependencies(Dump(root), lambda: [SOURCE, "caller.bsl"])
+            index._build()
+            file.write_text(OLD.replace("Конец", "А = 1;\nКонец"), "utf8")
+            self.assertFalse(index.dependents(SOURCE))
+            (root / "caller.bsl").write_text("// no call", "utf8")
+            index._build(reset=True)
+            file.write_text(NEW, "utf8")
+            self.assertFalse(index.dependents(SOURCE))
+
+    def test_search_failure_keeps_signature(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            file = root / SOURCE
+            file.parent.mkdir(parents=True)
+            file.write_text(NEW, "utf8")
+            (root / "caller.bsl").write_text(USE, "utf8")
+            index = Dependencies(Dump(root), lambda: ["caller.bsl"])
+            index.remember(SOURCE, OLD)
+            with patch.object(index, "files", side_effect=OSError), self.assertRaises(OSError):
+                index.dependents(SOURCE)
+            self.assertEqual(index.dependents(SOURCE), ["caller.bsl"])
+
+    def test_discard_after_project_check(self):
+        with TemporaryDirectory() as tmp, patch("bsl_dependencies.CallIndex", PythonCalls):
+            for close in (True, False):
+                index = Dependencies(Dump(Path(tmp).resolve()), lambda: [])
+                index.draft(SOURCE, NEW, OLD)
+                index.remember("caller.bsl", USE)
+                with self.subTest(close=close):
+                    self.assertEqual((index.close if close else index.draft)(SOURCE, OLD), ["caller.bsl"])
+
     def test_draft_disk_and_return(self):
         with TemporaryDirectory() as tmp, patch("bsl_dependencies.CallIndex", PythonCalls):
             # 与 Dump 一样使用规范路径，避免 Windows 临时目录的短名或大小写影响目录排除。

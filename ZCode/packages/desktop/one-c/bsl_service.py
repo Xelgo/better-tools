@@ -841,6 +841,8 @@ class LanguageServer:
         if action in ('diagnostic', 'projectFiles', 'checkFile') and not self.diagnostics:
             return dict(state='unsupported')
         if action == 'projectFiles':
+            if body.get('rebuild') and not self.skip_checks:
+                self.callers._build(reset=True)
             return dict(paths=[] if self.skip_checks else sorted(project_files(self.dump)))
         path = self.dump.path(body['path'])
         if action == 'dependents' and (path.suffix.lower() == '.bsl' or DESCRIPTOR.fullmatch(body['path'])):

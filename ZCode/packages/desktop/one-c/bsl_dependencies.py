@@ -107,24 +107,46 @@ class Dependencies:
         self.drafts = {}
         self.saved = {}
         self.live = CallIndex()
+        self.checked = CallIndex()
+        self.baseline = {}
         self.disk = None
         self.lock = threading.Lock()
-        self.disk_lock = threading.Lock()
+        self.disk_lock = threading.RLock()
         self.stopped = threading.Event()
         self.started = False
 
-    def _build(self):
+    def _build(self, *, reset=False):
         # Never hold the editor lock while walking the dump. Watcher updates serialize
         # with this initial snapshot, including files first created during the walk.
         with self.disk_lock:
+            if reset:
+                self.disk = None
+                with self.lock:
+                    self.baseline.clear()
+                    self.saved = {p: s for p, s in self.saved.items() if p in self.drafts}
+                    self.checked = CallIndex()
             if self.disk is not None or self.stopped.is_set():
                 return
-            index = CallIndex()
+            index, baseline = CallIndex(), {}
             files = iter(self.files())
             while batch := list(islice(files, 128)):
                 if self.stopped.is_set():
                     return
-                index.extend([(path, self.dump.root / path) for path in batch])
+                others = []
+                for path in batch:
+                    file = self.dump.root / path
+                    if not COMMON.fullmatch(path):
+                        others.append((path, file))
+                        continue
+                    try:
+                        text = file.read_text("utf-8-sig")
+                    except (OSError, UnicodeError):
+                        continue
+                    baseline[path] = interface(text)
+                    index.add(path, text)
+                index.extend(others)
+            with self.lock:
+                self.baseline = baseline
             self.disk = index
 
     def draft(self, path, text, initial=None):
@@ -139,12 +161,16 @@ class Dependencies:
             if not self.started and current and CallIndex is not PythonCalls:
                 self.started = True
                 threading.Thread(target=in_workspace(self._build), daemon=True).start()
-            return self._open(path, names)
+            return self._open(path, names, discarded=previous != self.saved[path])
 
-    def _open(self, path, names):
+    def _open(self, path, names, *, discarded=False):
         if not names:
             return []
-        return [p for p in self.live.find(list(names)) if p in self.drafts and p != path]
+        hits = {p for p in self.live.find(list(names)) if p in self.drafts}
+        if discarded:
+            hits.update(p for p in self.checked.find(list(names)) if p not in self.drafts)
+        hits.discard(path)
+        return sorted(hits)
 
     def close(self, path, text=None):
         with self.lock:
@@ -154,9 +180,12 @@ class Dependencies:
             self.live.add(path, "")
             if text is None:
                 return []
-            return self._open(path, changed_names(self.dump, path, previous, interface(text)))
+            return self._open(path, changed_names(self.dump, path, previous, interface(text)), discarded=True)
 
     def remember(self, path, text):
+        with self.lock:
+            if any(signature != self.saved.get(p) for p, signature in self.drafts.items()):
+                self.checked.add(path, text)
         if path not in self.saved:
             signature = interface(text)
             with self.lock:
@@ -182,21 +211,29 @@ class Dependencies:
                 if self.disk is not None:
                     self.disk.add(path, text)
                 with self.lock:
-                    previous = self.saved.get(path)
-                    self.saved[path] = current
+                    previous = self.saved.get(path, self.baseline.get(path))
                 names = changed_names(self.dump, path, previous or {}, current)
-                # An external editor may have deleted a method before this module was ever opened.
-                if previous is None and (common := COMMON.fullmatch(path)):
-                    names.add((common[1].lower(), ""))
-        if not names:
-            return []
-        self._build()
-        with self.disk_lock:
-            hits = set(self.disk.find(list(names))) if self.disk is not None else set()
-        with self.lock:
-            hits.difference_update(self.drafts)
-            if path not in self.drafts:
-                hits.update(self._open(path, names))
+                if previous is None:
+                    # No snapshot yet. Only open or previously checked modules have reports to refresh.
+                    if common := COMMON.fullmatch(path):
+                        names.add((common[1].lower(), ""))
+                    with self.lock:
+                        hits = self._open(path, names, discarded=True)
+                        self.saved[path] = current
+                        return hits
+            if names:
+                self._build()
+                if self.disk is None:
+                    return []
+                hits = set(self.disk.find(list(names)))
+            else:
+                hits = set()
+            with self.lock:
+                hits.difference_update(self.drafts)
+                if path not in self.drafts:
+                    hits.update(self._open(path, names))
+                if not descriptor:
+                    self.saved[path] = current
         # Client/server availability can also change the checks of the module itself.
         if descriptor and source.is_file():
             hits.add(module)
