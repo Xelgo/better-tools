@@ -71,6 +71,8 @@ _PRIMITIVE_KINDS = {
 
 def kinds_for(info):
     """Keep Designer order. XML prefixes for platform types can be generated per document."""
+    if info.get("listPart"):
+        return {"Table": tr("Таблица"), "InputField": tr("Поле ввода")}
     if info["kind"] == "Table":
         return {"Table": tr("Таблица")}
     types = info.get("types", ())
@@ -361,8 +363,11 @@ def template(root, spec, available, source_names=()):
             parts.append(choice_forms.binding(key, field["choice"]))
         elif main_list:
             parts.append(main_list_binding(key))
-        elif field.get("listPart") and kind == "Table":
-            parts.append(settings_table_binding(key, field["listPart"]))
+        elif field.get("listPart"):
+            if kind == "Table":
+                parts.append(settings_table_binding(key, field["listPart"]))
+            else:
+                parts.append(f"<DataPath>{escape(key)}</DataPath><ExtendedEditMultipleValues>true</ExtendedEditMultipleValues>")
         elif secondary:
             parts.append("<UseAlternationRowColorBWA>true</UseAlternationRowColorBWA>"
                          f"<EnableStartDrag>true</EnableStartDrag><DataPath>{escape(key)}</DataPath>")

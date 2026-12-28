@@ -497,7 +497,16 @@ window.formElementsDraft = (() => {
       if (dataPaths.length) {
         const element = dataPaths.length > 1 || skipped.length ? { dataPaths } : { dataPath: dataPaths[0] };
         const doc = t.doc;
-        if (element.dataPath && doc.formPaths?.[element.dataPath]?.dynamicList) {
+        const info = doc.formPaths?.[element.dataPath];
+        if (info?.listPart) {
+          projects.modal(tr("Вид элемента"), '<select id="listPartKind"></select>', tr("Добавить"), async () => {
+            if (t.doc !== doc) throw Error(tr("Форма изменилась. Повторите действие."));
+            await change(t, { element: { ...element, ...position, kind: $("listPartKind").value } });
+          });
+          for (const [value, label] of Object.entries(info.kinds)) $("listPartKind").add(new Option(label, value));
+          return;
+        }
+        if (info?.dynamicList) {
           projects.modal(tr("Колонки динамического списка"), '<details id="newListColumns" open></details>',
             tr("Добавить"), async () => {
               if (t.doc !== doc) throw Error(tr("Форма изменилась. Повторите действие."));

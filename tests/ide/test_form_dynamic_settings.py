@@ -215,6 +215,11 @@ class ListEditor(McpArea):
             self.assertEqual(saved.findtext("Autofill"), "true")
             self.assertEqual(saved.findtext("Representation"), "Tree" if part in ("Parameters", "Filter") else "List")
             self.assertIsNone(saved.find("RowPictureDataPath"))
+            field = name()
+            state = self.request("add_form_element", revision=state["revision"], name=field, dataPath=path, kind="InputField")
+            saved = xml(self.file).find(f".//InputField[@name='{field}']")
+            self.assertEqual(saved.findtext("DataPath"), path)
+            self.assertEqual(saved.findtext("ExtendedEditMultipleValues"), "true")
         self.assertIn(column, [e.text for e in xml(self.file).iter("DataPath")])
 
     def test_add_columns_together(self):
