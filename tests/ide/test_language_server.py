@@ -344,7 +344,10 @@ class ReaderWindows(browser.Browser):
     def test_copy_during_open(self):
         self.copy_dialog(hold_branch=True)
 
-    def copy_dialog(self, hold_branch=False):
+    def test_copy_before_branch_reply(self):
+        self.copy_dialog(hold_branch=True, early_key=True)
+
+    def copy_source(self):
         from test_copy_objects import configuration, descriptor, object_path, write
 
         self.root = self.folder / "copy"
@@ -352,24 +355,58 @@ class ReaderWindows(browser.Browser):
         write(self.root, "AccumulationRegisters/Остатки.xml", descriptor("AccumulationRegister", "Остатки"))
         write(self.root, object_path("HTTPService", "Выгрузка"),
               descriptor("HTTPService", "Выгрузка", properties="<RootURL>api</RootURL>"))
+
+    def test_late_copy_preview(self):
+        self.copy_source()
+        with self.window() as page:
+            tree = page.locator("#tree")
+            page.fill("#filter", "Выгрузка")
+            tree.get_by_text("Выгрузка", exact=True).first.click()
+            page.wait_for_function("active?.ready && active.n.label === 'Выгрузка'")
+            held = []
+            page.route("**/api/objects", held.append, times=1)
+            page.evaluate("""() => {
+                const run = window.runTreeCommand;
+                window.runTreeCommand = id => {
+                    window.runTreeCommand = run;
+                    window.firstCopy = run(id);
+                };
+            }""")
+            with page.expect_request("**/api/objects"):
+                tree.press("F9")
+            page.fill("#filter", "Остатки")
+            tree.get_by_text("Остатки", exact=True).first.click()
+            page.wait_for_function("active?.ready && active.n.label === 'Остатки'")
+            tree.press("F9")
+            fields = page.locator("#wsFields")
+            ui.expect(fields).to_contain_text("Cannot paste.")
+            route, = held
+            route.fulfill(response=route.fetch())
+            page.evaluate("() => window.firstCopy")
+            ui.expect(fields).to_contain_text("Cannot paste.")
+            ui.expect(page.locator("#wsApply")).to_be_hidden()
+
+    def copy_dialog(self, hold_branch=False, early_key=False):
+        self.copy_source()
         with self.window() as page:
             tree = page.locator("#tree")
             for name, message in (("Остатки", 'Copy the register "Остатки"'), ("Выгрузка", 'Root URL "Выгрузка1"')):
                 page.fill("#filter", name)
                 row = tree.get_by_text(name, exact=True).first
-                if hold_branch and name == "Выгрузка":
+                delay = hold_branch and name == "Выгрузка"
+                if delay:
                     held = []
                     page.route("**/api/branch?*", held.append, times=1)
-                    row.click()
-                    page.click("#locate")
-                    # Ветка пришла после команды "Показать в дереве", но до F9.
+                row.click()
+                page.click("#locate")
+                if delay:
+                    if early_key:
+                        tree.press("F9")
                     route, = held
                     route.fulfill(response=route.fetch())
                     page.wait_for_function("active?.ready && active.n.label === 'Выгрузка'")
-                else:
-                    row.click()
-                    page.click("#locate")
-                tree.press("F9")
+                if not (delay and early_key):
+                    tree.press("F9")
                 ui.expect(page.locator("#wsDialog")).to_be_visible()
                 ui.expect(page.locator("#wsFields")).to_contain_text(message)
                 if name == "Остатки":

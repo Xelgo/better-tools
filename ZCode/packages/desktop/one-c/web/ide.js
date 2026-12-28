@@ -239,7 +239,7 @@ async function resolveFileNode(path) {
   }
   return node;
 }
-let treeRequest = 0, activationRequest = 0;
+let treeRequest = 0, activationRequest = 0, openingBranch;
 async function choose(n, arrow = false, raw = false) {
   const serial = ++treeRequest;
   selected = n;
@@ -278,7 +278,8 @@ async function choose(n, arrow = false, raw = false) {
       await show(n, n.kind);
       return;
     }
-    await expand(n);
+    openingBranch = { serial, n, ready: expand(n) };
+    await openingBranch.ready;
     if (serial !== treeRequest) return;
     const mod = n.children.find((x) => (n.kind === "CommonModule" ? isInlineModule(x) : x.kind === "bsl"));
     const sheet = n.children.find((x) => x.kind === "sheet" || x.kind === "dcs" || templateModes.includes(x.kind));
@@ -294,6 +295,7 @@ async function choose(n, arrow = false, raw = false) {
   } catch (e) {
     status(e.message, true);
   } finally {
+    if (openingBranch?.serial === serial) openingBranch = null;
     paint();
   }
 }
@@ -725,14 +727,6 @@ async function activate(t, jump = false, restoring = false) {
   }
 }
 $("config").onclick = () => show(configuration, "object");
-function locateActive() {
-  if (!active) return;
-  const n = active.n;
-  const nested =
-    active.mode === "object" && walkTree(n.children || [], (c) => c.ref === active.ref);
-  void showInTree(nested || n);
-}
-$("locate").onclick = locateActive;
 window.addEventListener("beforeunload", (e) => {
   if (ideLanguage.hasDrafts() || $("replaceProgress") || projects.busy() || supportEditor.dirty() || treeProperties.dirty() || tabs.some((t) => (t.dirty && !ideLanguage.kept(t)) || t.replacedDraft || t.saving)) {
     e.preventDefault();

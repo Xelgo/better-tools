@@ -51,7 +51,10 @@ window.objectClipboard = (() => {
     const path = duplicate ? container(n).path : target(n, project).path;
     const group = n.kind === "group" && !n.project && n.type !== "General" ? n.type : undefined;
     const request = duplicate ? {path, duplicate:{kind:n.kind, name:n.label}} : {path, paste, group};
+    const serial = treeRequest;
     let plan = await post({...request, op:"preview"});
+    // 旧预览不能替换新窗口的内容和提交操作。
+    if (serial !== treeRequest || $("wsDialog").open) return;
     saved([plan.path]);
     const blocked = plan.blocked.length > 0;
     const note = `<p>${esc(tr("Подсистемы, права ролей и планы обмена останутся без изменений."))}</p>`;
