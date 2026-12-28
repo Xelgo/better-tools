@@ -1,9 +1,7 @@
 const tree = $("tree"),
   filter = $("filter"),
   tabs = [];
-let selected,
-  active,
-  rows = [];
+let selected, active, rows = [];
 const esc = (v) =>
   String(v ?? "")
     .replaceAll("&", "&amp;")
@@ -779,7 +777,10 @@ async function init() {
     api("breakpoints").catch(() => status(tr("Не удалось загрузить точки останова. Изменения в них не сохранятся."), true)),
     projects.init(),
   ]);
+  // 恢复布局会移动面板，浏览器会把已经获得的焦点退回到 body。
+  const focused = document.querySelector(".dock :focus");
   initPanels(layout);
+  if (document.activeElement === document.body) focused?.focus({ preventScroll: true });
   debugTools.init(breakpoints);
   window.watchMetadata();
   paint();
