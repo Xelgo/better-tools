@@ -113,12 +113,15 @@ class FormPreview(unittest.TestCase):
         page, _ = self.properties(detached=False)
         field = page.locator('#palette input[id^="fieldName-"]')
         field.fill("Номер")
+        field.evaluate("el => el.setSelectionRange(2, 2)")
         self.assertFalse(page.evaluate("active.dirty"))
         with page.expect_response("**/api/save") as saved:
             field.press("ControlOrMeta+s")
         self.assertTrue(saved.value.ok)
         page.evaluate("active.saving")
         self.assertEqual(xml(self.source).find("ChildItems/InputField").get("name"), "Номер")
+        expect(field).to_be_focused()
+        self.assertEqual(field.evaluate("el => [el.selectionStart, el.selectionEnd]"), [2, 2])
 
     def test_save_name_and_title_in_panel(self):
         page, panel, _ = self.inspector()
@@ -126,6 +129,7 @@ class FormPreview(unittest.TestCase):
         name.fill("Номер")
         self.save_from_panel(page, name, "ControlOrMeta+s")
         self.assertEqual(xml(self.source).find("ChildItems/InputField").get("name"), "Номер")
+        expect(name).to_be_focused()
 
     def test_rejected_name_stops_save(self):
         page, panel, _ = self.inspector()
@@ -179,6 +183,10 @@ class FormPreview(unittest.TestCase):
         message.press("Meta+Shift+z" if sys.platform == "darwin" else "Control+y")
         expect(message).to_have_value("draft")
         self.assertTrue(page.evaluate("active.dirty"))
+        message.evaluate("el => el.setSelectionRange(3, 3)")
+        self.save_from_panel(page, message, "ControlOrMeta+s")
+        expect(message).to_be_focused()
+        self.assertEqual(message.evaluate("el => [el.selectionStart, el.selectionEnd]"), [3, 3])
 
     def test_save_restores_property_selection(self):
         page, _, field = self.inspector()

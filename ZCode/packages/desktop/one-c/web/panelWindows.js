@@ -106,8 +106,6 @@ window.createPanelWindows = (main, tabs, render, restoreTab) => {
   function documentKey(e, id) {
     if (e.defaultPrevented || e.isComposing || document.querySelector("dialog[open]")) return;
     if (ideSettings.matches(e, "save")) {
-      // Поля с обработчиком change должны передать значение до проверки кнопки сохранения.
-      if (!e.repeat && !e.target.commitName && e.target.matches?.("input,textarea,select,[contenteditable]")) e.target.blur();
       ideSettings.dispatch(e);
       return;
     }

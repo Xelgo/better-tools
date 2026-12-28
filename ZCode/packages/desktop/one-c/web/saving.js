@@ -17,6 +17,40 @@ function borrowStatus(t, {formWarning, listWarning, languageWarning}, message, e
   return true;
 }
 
+window.saveFromPanel = function saveFromPanel(field) {
+  const t = active;
+  if (!t || t.saving || !$("gitDiff").hidden) return;
+  if (!field.matches("input,textarea,select,[contenteditable]")) return $("save").click();
+  const doc = field.ownerDocument, ref = t.ref;
+  const {selectionStart, selectionEnd, selectionDirection} = field;
+  // При первой записи свойства вместо временного адреса появляется путь к узлу XML.
+  const panel = field.closest("#inspector, #structure");
+  const key = field.closest("[data-key]")?.dataset.key;
+  const selector = key && `[data-key="${CSS.escape(key)}"] ${field.localName}`;
+  const index = selector && [...panel.querySelectorAll(selector)].indexOf(field);
+  function restore() {
+    if (active !== t || t.ref !== ref || !panel.isConnected || panel.ownerDocument !== doc ||
+        doc.activeElement !== doc.body) return;
+    const current = field.isConnected ? field :
+      selector ? panel.querySelectorAll(selector)[index] : doc.getElementById(field.id);
+    if (!current || current.disabled || current.type !== field.type || !panel.contains(current)) return;
+    current.focus({preventScroll: true});
+    if (selectionStart != null) current.setSelectionRange(selectionStart, selectionEnd, selectionDirection);
+  }
+  async function save() {
+    if (active !== t) return;
+    await saveActive();
+    const dialog = $("wsDialog");
+    if (dialog.open && $("formItemUses")) dialog.addEventListener("close", restore, {once: true});
+    else restore();
+  }
+  if (field.commitName) return field.commitName(save);
+  // Обработчики change должны передать значение до проверки черновика.
+  field.blur();
+  restore();
+  return save();
+};
+
 async function saveActive() {
   const t = active;
   if (t?.previewing) {
