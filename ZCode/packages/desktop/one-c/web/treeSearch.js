@@ -89,6 +89,8 @@ self.createTreeSearch = function createTreeSearch() {
   let query = "";
   let hits, memberHits, term, requestedId, resolving;
   const shortcut = filter.parentElement.querySelector("kbd");
+  // The field accepts a query before the projects arrive.
+  const { promise: ready, resolve: started } = Promise.withResolvers();
   let nextHint = 0;
   const pending = new Map();
   function ranks(kind, term) {
@@ -99,13 +101,15 @@ self.createTreeSearch = function createTreeSearch() {
     });
   }
   const members = search => metadataMembers(search, ranks);
-  const hints = createTreeHints(update, shortcut, members, ranks);
+  const hints = createTreeHints(update, shortcut, members, ranks, ready);
 
   async function submit() {
     timer = undefined;
+    const request = ++revision;
+    await ready;
+    if (request !== revision) return;
     const query = normalized(filter.value);
     const search = query.includes(".") ? metadataQuery(query, metadataSearchTypes()) : { term: query };
-    const request = ++revision;
     if (!search.path) {
       worker.postMessage({ revision: request, query, ...search });
       return;
@@ -199,7 +203,7 @@ self.createTreeSearch = function createTreeSearch() {
 
   const hit = (n) => memberHits ? memberHits.get(n) : hits?.[n.searchId];
   return {
-    link,
+    link, started,
     showShortcut() {
       if (document.activeElement !== filter)
         shortcut.textContent = ideSettings.hint("searchTree")?.replace(/^Ctrl\+P$/, "Ctrl P") || "";
@@ -217,7 +221,7 @@ self.createTreeSearch = function createTreeSearch() {
   };
 };
 
-function createTreeHints(update, shortcut, members, ranks) {
+function createTreeHints(update, shortcut, members, ranks, ready) {
   const list = $("treeHints");
   let choices = [], current = 0, generation = 0;
   let queued;
@@ -272,11 +276,13 @@ function createTreeHints(update, shortcut, members, ranks) {
     close();
     const query = normalized(filter.value);
     if (!explicit && !query.includes(".")) return;
+    const ticket = generation;
+    if (explicit) queued = [];
+    await ready;
+    if (ticket !== generation) return;
     const types = metadataSearchTypes();
     const search = metadataQuery(query, types);
     if (!explicit && !search.kind) return;
-    const ticket = generation;
-    if (explicit) queued = [];
     const matches = await (search.path ? members(search) : objectChoices(types, search));
     if (ticket !== generation || document.activeElement !== filter) return;
     const keys = queued || [];

@@ -739,7 +739,7 @@ window.projects = (() => {
   }
   async function init() {
     showPanel = panelDock.bindApplications(apps);
-    await Promise.all([render(await api("workspace")), ideSettings.init({ field, select })]);
+    await api("workspace").then(next => Promise.all([render(next), ideSettings.init({ field, select })])).finally(treeSearch.started);
     $("addProject").onclick = () => settings();
     $("wsAdd").onclick = () => bind();
     $("wsSearch").oninput = apps;
