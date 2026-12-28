@@ -3,7 +3,9 @@
 from language import tr
 from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import nullcontext, suppress
+from datetime import datetime, timezone
 from hashlib import file_digest, sha256
+import shutil
 import json
 import os
 from pathlib import Path
@@ -69,7 +71,7 @@ def run_until(gone, args, data, options, limit):
 
 
 def run(root, args, data=None, worker=False, diff=False, limit=LIMIT, gone=None, index=None, errors="replace",
-        english=False, identities=None, work_base=None):
+        english=False, identities=None, work_base=None, output=None):
     if work_base:
         # A staged deletion hides the working file from git diff. Use a private index for this pair.
         with temporary_directory(prefix="git-pair-") as folder:
@@ -105,12 +107,15 @@ def run(root, args, data=None, worker=False, diff=False, limit=LIMIT, gone=None,
     try:
         options = dict(cwd=root, env=env, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         result = (run_until(gone, args, data or b"", options, limit) if gone else
-                  subprocess.run(args, input=data or b"", capture_output=True, timeout=TIMEOUT, **options))
+                  subprocess.run(args, input=data or b"", stdout=output or subprocess.PIPE,
+                                 stderr=subprocess.PIPE, timeout=TIMEOUT, **options))
     except (OSError, subprocess.TimeoutExpired):
         raise ValueError(tr("Не удалось запустить Git или превышено время ожидания. Обновите состояние.")) from None
     if result.returncode and not (diff and result.returncode == 1):
-        error = (result.stderr or result.stdout).decode("utf8", "replace")
+        error = (result.stderr or result.stdout or b"").decode("utf8", "replace")
         raise ValueError(safe_error(error))
+    if output is not None:
+        return
     if len(result.stdout) > limit:
         raise ValueError(tr("Ответ Git больше {value} МБ.", {'value': format(limit // (1024 * 1024))}))
     return result.stdout.decode("utf8", errors) if errors else result.stdout
@@ -540,6 +545,46 @@ def file_versions(root, body, scoped_file, git, revision):
         raise ValueError(tr("Файл не в кодировке UTF-8. Сравнение текста недоступно.")) from None
 
 
+RESTORE_LIMIT = 20
+
+
+def backup_index(git, staged, folder):
+    # Spool one batch in workspace storage. Keep memory independent of the total blob size.
+    folder.mkdir()
+    spool = folder.parent / "batch"
+    with spool.open("x+b") as stream:
+        git("cat-file", "--batch", data="".join(oid + "\n" for oid in staged.values()).encode(), output=stream)
+        stream.seek(0)
+        for number, oid in staged.items():
+            header = stream.readline(128).split()
+            if len(header) != 3 or header[:2] != [oid.encode(), b"blob"] or not header[2].isdigit():
+                raise ValueError(tr("Не удалось сохранить копию индекса Git."))
+            remaining = int(header[2])
+            with (folder / number).open("xb") as target:
+                while remaining:
+                    part = stream.read(min(remaining, 1024 * 1024))
+                    if not part:
+                        raise ValueError(tr("Не удалось сохранить копию индекса Git."))
+                    target.write(part)
+                    remaining -= len(part)
+            if stream.read(1) != b"\n":
+                raise ValueError(tr("Не удалось сохранить копию индекса Git."))
+    spool.unlink()
+
+
+def finish_backup(backup):
+    # Only rotate completed copies made by this version. Leave earlier archives alone.
+    with suppress(OSError, ValueError):
+        (backup / "complete").touch(exist_ok=False)
+        copies = sorted(path for path in backup.parent.iterdir()
+                        if re.fullmatch(r"\d{8}-\d{6}-\d{6}-[a-f0-9]{8}", path.name)
+                        and storage.checked(path).is_dir() and (path / "complete").is_file()
+                        and (path / "manifest.json").is_file())
+        for old in copies[:-RESTORE_LIMIT]:
+            if old != backup:
+                shutil.rmtree(old)
+
+
 def restore_head(git, paths, root, stamps, workspace):
     # A directory pathspec or a path missing in HEAD must never erase new files.
     head = git("rev-parse", "--verify", "--quiet", "HEAD", diff=True).strip()
@@ -551,7 +596,11 @@ def restore_head(git, paths, root, stamps, workspace):
     files = {row.partition("\t")[2]: row.partition("\t")[0].split()[-1]
              for row in records.split("\0") if row.startswith(("100644 ", "100755 "))}
     index = {}
-    for row in git("ls-files", "--stage", "-z", "--", *scope, limit=STATUS_LIMIT).split("\0"):
+    def index_state():
+        return git("ls-files", "--stage", "-z", "--", *scope, limit=STATUS_LIMIT, errors="strict")
+
+    previous = index_state()
+    for row in previous.split("\0"):
         record, _, name = row.partition("\t")
         if name in files:
             mode, oid, stage = record.split()
@@ -571,24 +620,46 @@ def restore_head(git, paths, root, stamps, workspace):
                 or (file.exists() and (not file.is_file() or stamps[path] == "-"))):
             raise ValueError(tr("Файл {path} изменился. Обновите состояние Git.", {"path": path}))
 
-    backup = storage.checked(workspace.runtime / "git-restore" / uuid4().hex)
-    for path in paths:
-        file = root / path
-        if file.is_file():
-            target = backup / "worktree" / path
-            target.parent.mkdir(parents=True, exist_ok=True)
-            storage.copy_exclusive(file, target)
-        if path in index and index[path] != files[path]:
-            storage.atomic_write(backup / "index" / path, git("cat-file", "blob", index[path], errors=None, limit=STATUS_LIMIT))
-    for path in paths:
-        if stamps[path] != file_stamps([root / path], content=True):
-            raise ValueError(tr("Файл {path} изменился. Обновите состояние Git.", {"path": path}))
+    now = datetime.now(timezone.utc)
+    backup = storage.checked(workspace.runtime / "git-restore" / (now.strftime("%Y%m%d-%H%M%S-%f-") + uuid4().hex[:8]))
+    names = {str(i): path for i, path in enumerate(paths, 1)}
+    staged = {i: index[path] for i, path in names.items() if path in index and index[path] != files[path]}
+
+    def unchanged():
+        return (previous == index_state()
+                and all(stamps[path] == file_stamps([root / path], content=True) for path in paths))
+
+    backup.mkdir(parents=True)
+    try:
+        for number, path in names.items():
+            file = root / path
+            if file.is_file():
+                target = backup / "worktree" / number
+                target.parent.mkdir(exist_ok=True)
+                storage.copy_exclusive(file, target)
+        if staged:
+            backup_index(git, staged, backup / "index")
+        storage.write_json(backup / "manifest.json", dict(project=str(root), created=now.isoformat(), paths=names))
+        if not unchanged():
+            raise ValueError(tr("Файлы или индекс изменились. Обновите состояние Git."))
+    except Exception:
+        shutil.rmtree(backup)
+        raise
     try:
         git("restore", "--source=" + head, "--staged", "--worktree", "--overlay",
             "--pathspec-from-file=-", "--pathspec-file-nul", data=data)
     except ValueError as error:
-        raise ValueError(tr("Часть файлов и индекс могли измениться. {error}", {"error": str(error)})) from None
-    return {}
+        same = False
+        with suppress(OSError, ValueError):
+            same = unchanged()
+        if same:
+            shutil.rmtree(backup)
+            raise
+        finish_backup(backup)
+        raise ValueError(tr("Часть файлов и индекс могли измениться. Копия сохранена в {path}. {error}",
+                            {"path": str(backup), "error": str(error)})) from None
+    finish_backup(backup)
+    return dict(backup=str(backup))
 
 
 def _execute(workspace, body, project, root, gone):

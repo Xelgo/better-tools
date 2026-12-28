@@ -3696,6 +3696,7 @@
   "Файловая": "File",
   "Файлы": "Files",
   "Файлы восстановления": "Recovery files",
+  "Файлы заменены. Копия сохранена в {path}": "Files replaced. Backup saved in {path}",
   "Файлы и записи в составе выбираются вместе. При переименовании отмечаются оба имени.": "Files and their entries are selected together. Renaming selects both names.",
   "Файлы останутся на месте.": "Files will stay in place.",
   "Файлы проекта оставлены как есть.": "Project files left as is.",

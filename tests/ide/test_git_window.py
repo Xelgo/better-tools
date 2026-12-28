@@ -250,6 +250,7 @@ class GitWindow(Browser):
                 page.click("dialog.question .yes")
             self.assertTrue(answer.value.ok, answer.value.text())
             self.assertIn("restoreHead", asked)
+            expect(page.locator("#gitStatus")).to_contain_text(answer.value.json()["backup"])
             self.git("diff", "--exit-code", "HEAD", "--", COMMON, MANAGER)
             self.assertTrue((self.root / paths[2]).is_file())
 
