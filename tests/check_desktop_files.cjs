@@ -186,6 +186,11 @@ async function check() {
   const desktop = await open(path.join(root, module));
   try {
     const page = await desktop.firstWindow();
+    await fs.access(path.join(profile, "one-c/direct"));
+    const [userData, sessionData] = await desktop.evaluate(({ app }) =>
+      [app.getPath("userData"), app.getPath("sessionData")]);
+    assert.equal(path.dirname(userData), path.join(profile, "one-c/windows"));
+    assert.equal(sessionData, userData);
     page.on("pageerror", error => console.error(error));
     const activeTab = (file, mode) => page.waitForFunction(([file, mode]) =>
       typeof active !== "undefined" && active?.ready && active.path === file && active.mode === mode, [file, mode]);

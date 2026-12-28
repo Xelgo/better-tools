@@ -11,6 +11,8 @@ import { chooseWorkspaceFolder, isOneCWindow, prepareLanguage, tr, oneCDebugMenu
 app.setName(workspaceBrand.name);
 app.setAppUserModelId(workspaceBrand.appId);
 const profile = process.env.ZCODE_DATA_BASE_DIR ||= join(app.getPath("appData"), "BetterTools");
+// Electron начинает писать кеш до ready. Для прямого запуска область станет известна после выбора папки или поиска файла.
+app.setPath("userData", process.env.ZCODE_DESKTOP_USER_DATA_DIR || join(profile, "one-c/direct"));
 // В режиме разработки до каталога приложения могут идти параметры Electron.
 const paths = process.argv.slice(1).filter(arg => !arg.startsWith("-"));
 const argument = paths[app.isPackaged ? 0 : 1];
