@@ -400,6 +400,25 @@ class ModulePreferences(Browser):
         self.assertFalse((self.root / ".metadata").exists())
         self.assertFalse((self.root / ".build").exists())
 
+    def test_threshold_respects_disabled_rule(self):
+        import app
+        import bsl_settings
+        import tomllib
+        from storage import workspace_scope
+        self.enterContext(patch.dict(os.environ, ZCODE_DATA_BASE_DIR=str(self.folder / "profile")))
+        ws = app.Workspace(app.Dump(self.root))
+        self.addCleanup(ws.close)
+        self.enterContext(workspace_scope(ws))
+        (self.root / "bsl-analyzer.toml").write_bytes(b"[diagnostics.parameters]\nLineLength = false\n")
+        profile = dict(name="Local", rules={}, parameters={"LineLength": {"maxLineLength": 150}})
+        settings = dict(bsl_settings.HEADER, validation=dict(selected=0, profiles=[profile]))
+        request = dict(op="read", revision=ws.state["revision"])
+        stamps = bsl_settings.command(ws, request).get("stamps")
+        bsl_settings.command(ws, dict(request, op="save", changes={"": settings}, stamps=stamps))
+        root = ws.language(ws.resolve(COMMON)[0])._analysis_root()
+        params = tomllib.loads((root / "bsl-analyzer.toml").read_text("utf8"))["diagnostics"]["parameters"]
+        self.assertIs(params["LineLength"], False)
+
     def test_all_native_parameters(self):
         import app
         import bsl_settings

@@ -65,7 +65,7 @@ export async function checkModule(api, { projectName, modulePath, includeAll, of
   // Without a result there is no total: an agent must not read it as a module without errors.
   if (!reply.items || reply.skipped) {
     const state = reply.skipped ? "skipped" : reply.state;
-    return { ...file, state, message: reply.disabled ? MESSAGES.disabled : MESSAGES[state] ?? MESSAGES.failed };
+    return { ...file, state, message: reply.disabled ? MESSAGES.disabled : (reply.skipped && reply.reason) || MESSAGES[state] || MESSAGES.failed };
   }
   const rows = reply.items.map(({ range, severity, code, message }) => ({
     line: range.start.line + 1,
@@ -81,6 +81,7 @@ export async function checkModule(api, { projectName, modulePath, includeAll, of
   return {
     ...file,
     state: "checked",
+    ...(reply.disabledRules && { disabledRules: reply.disabledRules }),
     ...(reply.platform?.source === "builtin" && {
       message: `Справка установленной платформы 1С недоступна, использованы встроенные сведения анализатора о ${reply.platform.version}.`,
     }),

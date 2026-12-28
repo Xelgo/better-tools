@@ -164,10 +164,13 @@ def profile(settings):
     return config["profiles"][config["selected"]]
 
 
-def overrides(settings):
+def overrides(settings, project=None):
     selected = profile(settings)
     rules = selected["rules"].copy()
+    native = activation(project) if project and selected.get("parameters") else {}
     for code, values in selected.get("parameters", {}).items():
+        if code not in rules and native.get(code) is False:
+            rules[code] = False
         if values and rules.get(code) is not False:
             rules[code] = values.copy()
     return rules
@@ -259,7 +262,7 @@ def command(workspace, body):
             current = base | read(workspace, project)
             dump = workspace.dumps.get(key)
             server = workspace.languages.get(dump)
-            rules = overrides(current)
+            rules = overrides(current, project)
             severity = profile(current).get("severity", {})
             recheck = server is not None and (server.rules != rules or server.severity != severity)
             restart = recheck and not server.update_local_rules(rules, severity)

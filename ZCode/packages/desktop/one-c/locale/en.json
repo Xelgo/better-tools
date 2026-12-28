@@ -2368,6 +2368,7 @@
   "Проверка состава объекта и ссылок устарела. Повторите проверку перед удалением.": "Object content and reference check outdated. Check again before deleting.",
   "Проверка установленного файла": "Checking installed file",
   "Проверка файла анализатора": "Checking analyzer file",
+  "Проверки выключены в настройках модулей BSL.": "Checks are disabled in BSL module settings.",
   "Проверьте .gitignore": "Check .gitignore",
   "Проверьте git status и повторите git {value} --abort. {error}": "Check git status and retry git {value} --abort. {error}",
   "Проверьте авторегистрацию объекта {ref}": "Check autoregistration of object {ref}",

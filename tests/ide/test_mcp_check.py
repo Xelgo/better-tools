@@ -127,6 +127,25 @@ class McpCheck(unittest.TestCase):
         file = self.control / "log"
         return [json.loads(line) for line in file.read_text("utf-8").splitlines()] if file.exists() else []
 
+    def test_disabled_checks(self):
+        import bsl_settings
+        self.serve()
+        self.write("Чисто")
+        project = self.ws.state["projects"][0]
+        for rules in (dict(LineLength=False), dict.fromkeys(bsl_settings.RULES, False)):
+            data = dict(bsl_settings.HEADER, validation=dict(selected=0, profiles=[dict(name="Test", rules=rules)]))
+            request = dict(op="read", revision=self.ws.state["revision"])
+            stamps = bsl_settings.command(self.ws, request).get("stamps")
+            bsl_settings.command(self.ws, dict(request, op="save", changes={project["id"]: data}, stamps=stamps))
+            result = self.check()
+            with self.subTest(count=len(rules)):
+                if len(rules) == 1:
+                    self.assertEqual(result["state"], "checked")
+                    self.assertEqual(result.get("disabledRules"), ["LineLength"])
+                else:
+                    self.refused(result, "skipped")
+                    self.assertIn("выключены", result["message"])
+
     def test_saved_module(self):
         self.serve()
         self.write("\n  СОВЕТ\n  ВНИМАНИЕ\nОШИБКА СВЕДЕНИЯ")

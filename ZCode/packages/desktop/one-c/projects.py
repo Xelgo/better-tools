@@ -598,7 +598,7 @@ class Workspace:
                 owner = next((p for p in self.state["projects"] if p["id"] == project["owner"]), {})
                 prefs = bsl_settings.read(self) | bsl_settings.read(self, project)
                 self.languages[dump] = LanguageServer(dump, self.analyzer_host, tuple(dependencies),
-                                                       rules=bsl_settings.overrides(prefs),
+                                                       rules=bsl_settings.overrides(prefs, project),
                                                        severity=bsl_settings.profile(prefs).get("severity"),
                                                        install=self.analyzer, events=self.events,
                                                        configuration=project["kind"] == "configuration",

@@ -779,6 +779,8 @@ class LanguageServer:
             result = dict(self._diagnose(uri, rel, text), revision=sha256(raw).hexdigest(), platform=self.platform)
             if saved:
                 result["textHash"] = sha256(lines(text).encode()).hexdigest()
+                if self.disabled:
+                    result["disabledRules"] = sorted(self.disabled)
             return result
         finally:
             if not self.skip_analyzer and not version:
@@ -832,6 +834,8 @@ class LanguageServer:
         action = body['action']
         if action == 'status':
             return self.status()
+        if self.skip_checks and action == 'checkFile' and body.get('saved'):
+            return dict(skipped=True, reason=tr("Проверки выключены в настройках модулей BSL."))
         if self.state != 'ready':
             return dict(state=self.state, reason=render(self.reason))
         if action in ('diagnostic', 'projectFiles', 'checkFile') and not self.diagnostics:
