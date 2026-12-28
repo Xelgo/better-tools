@@ -1,4 +1,4 @@
-#attributeReview {
+.attributeDialog {
   width: min(820px, 94vw);
   max-height: 90vh;
   border: 1px solid var(--line);
@@ -9,24 +9,24 @@
   padding: 0;
   box-shadow: 0 12px 45px #0003;
 }
-#attributeReview::backdrop {
+.attributeDialog::backdrop {
   background: #10223c55;
 }
-#attributeReview header,
-#attributeReview footer,
-#attributePaging {
+.attributeDialog header,
+.attributeDialog footer,
+:is(#attributePaging, #renamePaging) {
   display: flex;
   align-items: center;
   gap: 10px;
 }
-#attributeReview header,
-#attributeReview footer {
+.attributeDialog header,
+.attributeDialog footer {
   padding: 12px 18px;
   background: var(--sidebg);
   justify-content: space-between;
   border-bottom: 1px solid var(--line);
 }
-#attributeReview footer {
+.attributeDialog footer {
   height: auto;
   font: inherit;
   color: var(--fg);
@@ -34,11 +34,11 @@
   border-bottom: 0;
   border-top: 1px solid var(--line);
 }
-#attributeReview section {
+.attributeDialog section {
   padding: 16px 18px;
   overflow-wrap: anywhere;
 }
-#attributeReview p {
+.attributeDialog p {
   line-height: 1.5;
   margin: 8px 0;
 }
@@ -60,7 +60,7 @@
   overflow-wrap: anywhere;
 }
 #attributeList button:hover,
-#attributePaging button:hover {
+:is(#attributePaging, #renamePaging) button:hover {
   background: var(--active);
 }
 #attributeList code {
@@ -75,11 +75,11 @@
 #attributeList .possible {
   color: var(--muted);
 }
-#attributePaging {
+:is(#attributePaging, #renamePaging) {
   justify-content: center;
   margin: 8px 0;
 }
-#attributePaging button,
+:is(#attributePaging, #renamePaging) button,
 #attributeClose {
   padding: 4px;
 }
@@ -90,19 +90,121 @@
 #attributeError {
   color: #d14b42;
 }
-#attributeReview footer button {
+.attributeDialog footer button {
   padding: 7px 12px;
   border: 1px solid var(--line);
   border-radius: 5px;
 }
-#attributeReview #attributeConfirm {
+.attributeDialog #attributeConfirm {
   background: #b62932;
   color: white;
   border-color: #b62932;
 }
-#attributeReview #attributeConfirm:disabled {
+.attributeDialog #attributeConfirm:disabled {
   opacity: 0.45;
 }
-#attributeReview #attributeConfirm:enabled:hover {
+.attributeDialog #attributeConfirm:enabled:hover {
   background: #971b25;
 }
+
+.renameNames, .renameTools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 12px;
+}
+.renameNames label { flex: 1; min-width: 0; }
+.renameNames input, .renameTools button {
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 6px 8px;
+}
+.renameNames input { display: block; width: 100%; margin-top: 4px; background: var(--bg); }
+#renameOld, #renameStatus, #renameList small { color: var(--muted); }
+#renameAttribute .renameTools { flex-wrap: wrap; gap: 6px; }
+.renameTools button { display: inline-flex; align-items: center; gap: 5px; }
+.renameTools button:disabled { opacity: .5; }
+#renameCount { margin: 0 6px; }
+#renameKeys { color: var(--muted); }
+#renamePreview { margin-left: auto; }
+#renamePreview[aria-pressed=true], .renameTools button:enabled:hover { background: var(--active); color: var(--accent); }
+#renameSkip { margin-bottom: 8px; color: var(--accent); }
+#renameAttribute { width: min(1540px, 96vw); max-height: 96vh; }
+#renameAttribute[open] { display: flex; flex-direction: column; height: min(1050px, 94vh); }
+#renameAttribute > section {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  overflow: auto;
+  padding-block: 10px;
+}
+#renameAttribute > header, #renameAttribute > footer { flex: none; padding-block: 9px; }
+#renameAttribute .renameNames, #renameAttribute .renameTools { margin-top: 6px; }
+#renameAttribute .renameNames label { display: flex; gap: 10px; align-items: center; white-space: nowrap; }
+#renameAttribute .renameNames input { min-width: 0; margin: 0; }
+#renameStatus { margin: 5px 0; }
+#renameList { min-height: 85px; flex: 2 1 0; overflow: auto; }
+#renameList > div {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 9px;
+  border-top: 1px solid var(--line);
+}
+#renameList button {
+  display: grid;
+  grid-template-columns: minmax(0, 36%) minmax(0, 1fr);
+  gap: 12px;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+  padding: 6px 0;
+  text-align: left;
+  white-space: normal;
+  color: var(--fg);
+}
+#renameList > div:hover { background: var(--hover); }
+#renameList > div:has(button[aria-pressed=true]) { background: var(--active); }
+#renameList > div[aria-current] { box-shadow: inset 3px 0 var(--accent); }
+#renameList button:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
+#renameList > div:has(:checked) small { color: var(--accent); }
+#renameList input { flex: none; accent-color: var(--accent); }
+#renameList code { white-space: pre-wrap; overflow-wrap: anywhere; }
+#renameList mark { color: inherit; background: color-mix(in srgb, var(--accent) 20%, transparent); }
+#renameList ins { color: var(--accent); font-weight: bold; text-decoration: none; }
+#renameError { color: #d14b42; }
+#renameError:empty { display: none; }
+#renameApply { background: var(--accent); color: white; }
+#renameApply:disabled { opacity: .5; }
+
+#renameCompare:not([hidden]) {
+  flex: 3 1 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 210px;
+  border: 1px solid var(--line);
+  margin-top: 6px;
+}
+#renameBar, #renameTitles {
+  display: flex;
+  flex: none;
+  align-items: center;
+  border-bottom: 1px solid var(--line);
+  background: var(--sidebg);
+}
+#renameBar { padding: 3px 8px; gap: 6px; }
+#renamePath { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#renameBar button { padding: 3px; }
+#renameBar button:disabled { opacity: .4; }
+#renameLint { color: var(--muted); }
+#renameLint[data-state=error] { color: #d14b42; }
+#renameTitles span { padding: 4px 10px; }
+#renameTitles span:first-child { flex: 0 0 var(--split, 50%); border-right: 1px solid var(--line); }
+#renameDiff { flex: 1; min-height: 0; overflow: hidden; }
+@media (max-width: 760px) {
+  #renameAttribute .renameNames label { display: block; }
+  #renameList button { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+}
+#renameDiff .renameFocus { outline: 1px solid var(--accent); outline-offset: 1px; }

@@ -199,6 +199,24 @@ class McpCheck(unittest.TestCase):
         self.assertEqual(self.draft("ВНИМАНИЕ"), ["ВНИМАНИЕ"])
         self.assertEqual(sum(row["method"] == "initialize" for row in self.log()), 1)
 
+    def test_rename_preview_restores_analyzer_buffer(self):
+        self.serve()
+        self.check()
+        server = self.language
+        uri = (self.root / self.module).as_uri()
+        preview = dict(action="diagnostic", path=self.module, preview=True, text="ОШИБКА")
+        self.assertEqual([d["code"] for d in server.assist(preview)["items"]], ["ОШИБКА"])
+        self.assertNotIn(uri, server.versions)
+        self.assertEqual(self.draft("ВНИМАНИЕ"), ["ВНИМАНИЕ"])
+        self.assertEqual([d["code"] for d in server.assist(preview)["items"]], ["ОШИБКА"])
+        self.assertEqual(server.versions[uri][1], "ВНИМАНИЕ")
+        with patch.object(server, "_diagnose", side_effect=TimeoutError()), self.assertRaises(TimeoutError):
+            server.assist(preview)
+        self.assertEqual(server.versions[uri][1], "ВНИМАНИЕ")
+        with patch.object(server, "_request", return_value={"contents": "type"}):
+            server.assist(dict(preview, action="hover", line=0, character=1))
+        self.assertEqual(server.versions[uri][1], "ВНИМАНИЕ")
+
     def test_open_tab_without_changes(self):
         self.serve()
         self.write("Чисто", self.other)

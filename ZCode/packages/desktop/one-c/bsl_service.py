@@ -18,7 +18,7 @@ import threading
 import tomllib
 from queue import SimpleQueue
 import weakref
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 
 EXCLUDED_DIRS = frozenset({'.git', '.build', '.bettertools', '.metadata', '.better-tools', '.local', 'node_modules'})
 # The files that the analyzer reads itself, the first one found wins.
@@ -786,6 +786,48 @@ class LanguageServer:
             elif not self.skip_analyzer and draft != text:
                 self._sync(uri, draft)
 
+    def receiver_types(self, path, text, positions):
+        """Read hovers from one saved module without replacing an editor draft."""
+        uri = path.as_uri()
+        with self.requests:
+            lock = self.documents.setdefault(uri, threading.Lock())
+        with lock:
+            _, draft = self.versions.get(uri, (0, None))
+            if draft is not None and draft.replace("\r\n", "\n") != text.replace("\r\n", "\n"):
+                return {}
+            if draft is None:
+                self._sync(uri, text)
+            try:
+                result = {}
+                for index, position in positions:
+                    reply = self._request("textDocument/hover", dict(textDocument=dict(uri=uri), position=position))
+                    if not reply or reply.get("range", {}).get("start") != position:
+                        continue
+                    contents = reply.get("contents")
+                    value = contents.get("value", "") if isinstance(contents, dict) else ""
+                    match = re.search(r"^\*\*(?:Тип|Type):\*\* +([^\r\n]+)$", value, re.M)
+                    if match:
+                        result[index] = match[1].strip()
+                return result
+            finally:
+                if draft is None:
+                    self._close_document(uri)
+
+    @contextmanager
+    def _preview_buffer(self, uri, preview):
+        # 预览和普通编辑器共用 URI。只在文档锁内临时切换文本，异常时也要恢复编辑器的草稿。
+        if not preview:
+            yield
+            return
+        _, draft = self.versions.get(uri, (0, None))
+        try:
+            yield
+        finally:
+            if draft is None:
+                self._close_document(uri)
+            else:
+                self._sync(uri, draft)
+
     def assist(self, body):
         action = body['action']
         if action == 'status':
@@ -825,7 +867,8 @@ class LanguageServer:
         # check must not hold up completion in an unrelated editor.
         with self.requests:
             lock = self.documents.setdefault(uri, threading.Lock())
-        with lock:
+        preview = body.get('preview') is True and action in ('diagnostic', 'hover')
+        with lock, self._preview_buffer(uri, preview):
             if action == 'close':
                 self._close_document(uri)
                 if body.get('track'):
@@ -851,7 +894,7 @@ class LanguageServer:
                     # even when the called module has a different public interface.
                     self._sync(uri, text, force=not self.pull and body.get('force') is True)
                 result = self._diagnose(uri, body['path'], text)
-                if body.get('track'):
+                if not preview and body.get('track'):
                     result['paths'] = self.callers.draft(body['path'], text, body.get('initial'))
                 return result
             line, char = body['line'], body['character']

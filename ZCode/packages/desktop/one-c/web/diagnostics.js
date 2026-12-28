@@ -28,6 +28,28 @@ window.bslDiagnostics = (() => {
     disabled: tr("Проверки выключены в настройках модулей BSL."),
   };
 
+  function markerData(d) {
+    const { start, end } = d.range;
+    return {
+      code: String(d.code ?? ""),
+      message: d.message,
+      tags: d.tags,
+      startLineNumber: start.line + 1,
+      startColumn: start.character + 1,
+      endLineNumber: end.line + 1,
+      endColumn: end.character + 1,
+    };
+  }
+
+  function editorMarker(d) {
+    const { Error: errorLevel, Warning, Info, Hint } = monaco.MarkerSeverity;
+    return {
+      ...markerData(d),
+      source: bslContext.engineName,
+      severity: [errorLevel, Warning, Info, Hint][d.severity - 1] ?? errorLevel,
+    };
+  }
+
   function replace(path, items = []) {
     const markers = [];
     const previous = reports.get(path);
@@ -40,26 +62,9 @@ window.bslDiagnostics = (() => {
     if (items.length) {
       const report = view.describe(path);
       report.items = items.map((d) => {
-        const { start, end } = d.range;
         const severity = [1, 2, 3, 4].includes(d.severity) ? d.severity : 1;
-        const code = String(d.code ?? "");
-        const marker = {
-          code,
-          message: d.message,
-          tags: d.tags,
-          startLineNumber: start.line + 1,
-          startColumn: start.character + 1,
-          endLineNumber: end.line + 1,
-          endColumn: end.character + 1,
-        };
-        if (model) {
-          const { Error: errorLevel, Warning, Info, Hint } = monaco.MarkerSeverity;
-          markers.push({
-            ...marker,
-            source: bslContext.engineName,
-            severity: [errorLevel, Warning, Info, Hint][severity - 1],
-          });
-        }
+        const marker = markerData(d), { code } = marker;
+        if (model) markers.push(editorMarker(d));
         if (severity <= 2) counts[severity - 1]++;
         return {
           ...marker,
@@ -478,5 +483,5 @@ window.bslDiagnostics = (() => {
     context.state = "failed";
     tools();
   }
-  return { scanProcess, attach, detach, saved, selectionChanged, forgetProject, recheckProject, filesChanged, serverFailed };
+  return { editorMarker, scanProcess, attach, detach, saved, selectionChanged, forgetProject, recheckProject, filesChanged, serverFailed };
 })();
