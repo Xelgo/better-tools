@@ -260,6 +260,93 @@ function bslCompletions(model, position, source) {
   return { suggestions };
 }
 
+// Monaco 在窗口边缘会把两个浮窗放到同一侧。只平移参数提示，保留补全列表的锚点和键盘焦点。
+function arrangeParameterHints(instance) {
+  let hint, list, layer;
+  // Monaco 会吞掉滚轮事件。先让外层受限的窗口滚动，到达边界后再滚动内部文档。
+  function scrollHint(event) {
+    if (!hint.style.height) return;
+    const remaining = hint.scrollHeight - hint.clientHeight - hint.scrollTop;
+    if (event.deltaY > 0 ? remaining > 1 : hint.scrollTop > 0) event.stopPropagation();
+  }
+  function layout() {
+    if (!hint) return;
+    let translate = "", height = "";
+    if (hint.matches(".visible") && list?.matches(".visible") && hint.offsetHeight && list.offsetHeight) {
+      const box = list.getBoundingClientRect();
+      const gap = 6, width = hint.offsetWidth;
+      // offset 坐标不包含上一次的平移，收窄窗口时用内容的原始高度重新选择位置。
+      const left = hint.offsetLeft, top = hint.offsetTop;
+      const full = hint.style.height ? hint.scrollHeight + 2 : hint.offsetHeight;
+      if (left < box.right && left + width > box.left && top < box.bottom && top + full > box.top) {
+        const position = instance.getPosition();
+        const line = position && instance.getScrolledVisiblePosition(position);
+        if (!line) return;
+        const row = instance.getDomNode().getBoundingClientRect().top + line.top;
+        const below = box.top >= row;
+        const aboveEnd = Math.min(row, box.top) - gap;
+        const belowStart = Math.max(row + line.height, box.bottom) + gap;
+        const aboveSpace = aboveEnd - gap, belowSpace = innerHeight - belowStart - gap;
+        const fitsRight = box.right + width + 2 * gap <= innerWidth;
+        let x = left, y, size = full;
+        if ((below ? aboveSpace : belowSpace) >= full) {
+          y = below ? aboveEnd - full : belowStart;
+        } else if (fitsRight || box.left >= width + 2 * gap) {
+          x = fitsRight ? box.right + gap : box.left - gap - width;
+          y = below ? box.top : box.bottom - full;
+        } else {
+          size = Math.min(full, Math.floor(Math.max(aboveSpace, belowSpace, 1)));
+          if (size < full) height = size + "px";
+          y = aboveSpace > belowSpace ? aboveEnd - size : belowStart;
+        }
+        x = Math.max(0, Math.min(innerWidth - width, x));
+        y = Math.max(0, Math.min(innerHeight - size, y));
+        translate = Math.round(x - left) + "px" + (y === top ? "" : " " + Math.round(y - top) + "px");
+      }
+    }
+    if (hint.style.translate !== translate) hint.style.translate = translate;
+    if (hint.style.height !== height) {
+      hint.style.height = height;
+      hint.style.overflowY = height ? "auto" : "";
+    }
+  }
+
+  // 仅监听当前模型的浮窗，不扫描代码行。切换模型时 Monaco 会重建浮窗容器。
+  const bounds = new ResizeObserver(layout);
+  const visibility = new MutationObserver(layout);
+  function watchWidgets() {
+    visibility.disconnect();
+    bounds.disconnect();
+    hint?.removeEventListener("wheel", scrollHint, true);
+    hint = layer?.querySelector(".parameter-hints-widget");
+    hint?.addEventListener("wheel", scrollHint, { capture: true, passive: true });
+    list = layer?.querySelector(".suggest-widget");
+    for (const widget of [hint, list]) {
+      if (!widget) continue;
+      visibility.observe(widget, { attributeFilter: ["class", "style"] });
+      bounds.observe(widget);
+    }
+    layout();
+  }
+  const widgets = new MutationObserver(watchWidgets);
+  function watchModel() {
+    widgets.disconnect();
+    layer = instance.getDomNode()?.querySelector(".overflowingContentWidgets");
+    if (layer) widgets.observe(layer, { childList: true });
+    watchWidgets();
+  }
+  instance.onDidChangeModel(watchModel);
+  instance.onDidDispose(() => {
+    widgets.disconnect();
+    visibility.disconnect();
+    bounds.disconnect();
+    hint?.removeEventListener("wheel", scrollHint, true);
+    window.removeEventListener("resize", layout);
+  });
+  window.addEventListener("resize", layout);
+  watchModel();
+}
+
 async function createEditor() {
   const tm = window.vscodetextmate;
   const binary = await fetch("vendor/vscode-oniguruma/release/onig.wasm");
@@ -331,6 +418,7 @@ async function createEditor() {
     provideSignatureHelp: bslContext.signature,
   });
   applyBslAppearance();
+  monaco.editor.onDidCreateEditor(arrangeParameterHints);
   editor = monaco.editor.create($("editor"), {
     model: null,
     readOnly: true,
