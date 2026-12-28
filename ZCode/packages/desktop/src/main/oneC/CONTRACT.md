@@ -1,5 +1,8 @@
 # 1C workspace
 
+The reader owns the per-module platform method registry. Editor diagnostics, MCP checks and form
+handler creation share its name checks. Only an explicit database command runs Designer /CheckModules.
+
 The optional Rust reader extension performs read-only, bounded scans, SHA-256 and comparison.
 The Python reader owns path policy, workspace storage, cancellation and merge permissions.
 The navigator worker owns the incremental search index, including its optional Wasm instance.

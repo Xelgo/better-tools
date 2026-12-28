@@ -670,7 +670,7 @@ class Workspace:
         key = body["id"]
         if isinstance(key, str) and key.startswith("listed:"):
             if body["op"] == "run" and body["command"] not in (
-                "launch", "designer", "cf", "backup", "restore", "check", "integrity",
+                "launch", "designer", "cf", "backup", "restore", "check", "checkModules", "integrity",
             ):
                 raise ValueError(tr("Сначала привяжите базу к конфигурации"))
             for base in connections():

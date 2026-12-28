@@ -705,6 +705,23 @@ class ObjectCheck(unittest.TestCase):
         write(self.root, DOCUMENT, self.files[DOCUMENT].replace("<Form>Карточка</Form>", ""))
         self.assertEqual([f["severity"] for f in self.check("Subsystem.Продажи", dump)["findings"]], ["warning"])
 
+    def test_conflicts_in_owned_modules(self):
+        for slot, name in (("Object", "Записать"), ("Manager", "CreateDocument")):
+            write(self.root, f"Documents/Заказ/Ext/{slot}Module.bsl", f"Функция {name}()\nКонецФункции")
+        result = self.check("Document.Заказ")
+        self.assertEqual([(f["code"], f["severity"], f["line"]) for f in result["findings"]],
+                         [("BuiltinMethodConflict", "error", 1)] * 2)
+
+    def test_external_object_context_comes_from_descriptor(self):
+        folder = self.root.parent / "reports"
+        rel = "Проба 1.0/Ext/ObjectModule.bsl"
+        write(folder, rel, "Procedure ComposeResult()\nEndProcedure")
+        for kind in ("ExternalReport", "ExternalDataProcessor"):
+            write(folder, "Проба 1.0.xml", descriptor(kind, "Проба"))
+            result = self.check(f"{kind}.Проба", app.Dump(folder, external="Проба 1.0.xml"))
+            self.assertEqual([f["path"] for f in result["findings"] if f["code"] == "BuiltinMethodConflict"],
+                             [rel] if kind == "ExternalReport" else [])
+
     def test_external_object(self):
         folder = self.root.parent / "external"
         names = {"Catalog.Склады": "Catalog.Чужой", "Document.Заказ": "ExternalDataProcessor.Заказ",

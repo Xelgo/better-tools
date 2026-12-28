@@ -21,6 +21,8 @@ from extension_forms import borrowed_items, original
 from form_events import CATALOG, definitions, form_types, table_source
 from metadata import EXTERNAL_FORMATS
 from module_methods import ENDINGS, Module, line_number
+from module_rules import builtin_conflicts, conflict_message
+from module_slots import SLOTS, builtin_methods
 from object_kinds import KINDS, LABELS, object_path, plural
 from properties import _STANDARD_NAMES
 from rights import TYPES as RIGHTS
@@ -310,6 +312,27 @@ class Check:
         if self.exists(predefined := rel[:-4] + "/Ext/Predefined.xml"):
             self.predefined(predefined, label)
         self.methods(rel, obj, label)
+        # IDE 模块检查使用实时缓冲区，避免再用磁盘版本重复报告。
+        if not self.ide:
+            self.builtin_names(rel, kind, label)
+
+    def builtin_names(self, descriptor, kind, label):
+        slots = ("ObjectModule",) if kind in EXTERNAL_FORMATS else SLOTS.get(kind, ())
+        for slot in slots:
+            rel = f"{descriptor[:-4]}/Ext/{slot}.bsl"
+            names = builtin_methods(rel, self.dump)
+            if not names or not self.exists(rel):
+                continue
+            try:
+                source = self.texts.get(rel)
+                if source is None:
+                    source = self.dump.path(rel).read_text(encoding="utf-8-sig")
+            except (ValueError, OSError) as error:
+                self.add("warning", "module", rel, None, label, str(error))
+                continue
+            for start, _, name in builtin_conflicts(source, names):
+                self.add("error", "BuiltinMethodConflict", rel, None, label, conflict_message(name),
+                         line=line_number(source, start))
 
     def unique(self, value, rel, node, label, what="UUID", owner=None):
         if not GUID.fullmatch(value):

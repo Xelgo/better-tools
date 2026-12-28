@@ -48,6 +48,8 @@ def exercise(tmp):
         return next(n["id"] for n in doc()["nodes"] if n["name"] == key)
 
     dump = base
+    reject(event="OnOpen", handler="оТкРыТь", createHandler=True)
+    reject(command=name(), handler="Close", createHandler=True, generation="server")
     plain = dict(event="OnOpen", handler=name(), createHandler=True)
     reject(**plain, callType="before")
     bind(**plain, generation="serverNoContext")

@@ -162,6 +162,30 @@ class McpCheck(unittest.TestCase):
         self.assertEqual([[d[k] for k in ("code", "line", "column", "severity")] for d in reply["diagnostics"]],
                          [["AwaitOutsideAsync", 2, 2, "error"]])
 
+    def test_external_form_builtin(self):
+        self.serve()
+        root = self.folder / "Обработки"
+        form = "Проба/Forms/Карточка/Ext/Form/Module.bsl"
+        check_forms.write(root, "Проба.xml", check_forms.descriptor("ExternalDataProcessor", "Проба", "<Form>Карточка</Form>"))
+        check_forms.write(root, "Проба/Forms/Карточка.xml", check_forms.descriptor("Form", "Карточка"))
+        check_forms.write(root, "Проба/Forms/Карточка/Ext/Form.xml", "<Form/>")
+        check_forms.write(root, form, "&НаКлиенте\nПроцедура Открыть(Команда)\nКонецПроцедуры")
+        self.attach("external", root / "Проба.xml", owner=self.ws.state["projects"][0]["id"])
+        options = dict(projectName=self.ws.state["projects"][-1]["label"], modulePath=form)
+        brief, full, obj = self.ask(options, dict(options, includeAll=True),
+                                    dict(options, fqn="ExternalDataProcessor.Проба"))
+        for reply in (brief, full):
+            self.assertEqual(self.codes(reply), ["BuiltinMethodConflict"])
+            self.assertEqual([reply["diagnostics"][0][k] for k in ("line", "column", "severity")], [2, 11, "error"])
+        self.assertEqual([(f["path"], f["line"]) for f in obj["findings"] if f["code"] == "BuiltinMethodConflict"],
+                         [(form, 2)])
+
+    def test_builtin_in_direct_draft(self):
+        self.serve(self.root)
+        self.check()
+        self.assertEqual(self.draft("Procedure Write()\nEndProcedure"), ["BuiltinMethodConflict"])
+        self.assertEqual(self.codes(self.check()), [])
+
     def test_draft_is_kept(self):
         self.serve()
         self.write("ОШИБКА")
