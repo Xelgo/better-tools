@@ -94,7 +94,8 @@ def kinds_for(info):
         kinds = ["LabelField"]
     elif value in _SPECIALIZED:
         kinds = [_SPECIALIZED[value]]
-    elif len(types) > 1 or (value and (value.endswith("Ref") or value.startswith("Characteristic."))):
+    elif len(types) > 1 or (not types and not info.get("dataType")) or (
+            value and (value.endswith("Ref") or value.startswith("Characteristic."))):
         kinds = ["InputField", "LabelField"]
     else:
         if not value and info["kind"] == "CheckBoxField":

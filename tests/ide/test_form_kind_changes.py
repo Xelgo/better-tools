@@ -102,9 +102,10 @@ class KindChanges(unittest.TestCase):
         doc = self.form("", field("Any", "cfg:AnyIBRef") + field("Catalogs", "cfg:CatalogRef")
                         + field("One", "cfg:CatalogRef.Goods") + field("Pretty", "v8ui:FormattedString")
                         + field("Color", "v8ui:Color") + field("Code", "cfg:DefinedType.Code")
-                        + field("Mixed", "xs:string</Type><Type>xs:decimal"))
+                        + field("Mixed", "xs:string</Type><Type>xs:decimal")
+                        + '<Attribute name="Arbitrary"><Type/></Attribute>')
         paths = doc["formPaths"]
-        for path in ("Any", "Catalogs", "Mixed", "Color"):
+        for path in ("Any", "Catalogs", "Mixed", "Color", "Arbitrary"):
             self.assertEqual(list(paths[path]["kinds"]), ["InputField", "LabelField"])
             self.reject(dict(element=dict(kind="RadioButtonField", dataPath=path)))
         self.assertIn("RadioButtonField", paths["One"]["kinds"])
