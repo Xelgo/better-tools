@@ -43,7 +43,7 @@ window.initPanels = function initPanels(saved) {
   const edges = Object.keys(labels);
   const vertical = edge => edge === "left" || edge === "right";
   const dock = edge => main.querySelector('[data-dock-edge="' + edge + '"] .dock');
-  const {panels, layouts, presets, named, changedOnly} = readDockLayouts(saved, edges, dock);
+  const {panels, layouts, presets, named, changedOnly, linkWithEditor} = readDockLayouts(saved, edges, dock);
   const splits = {
     form: ["structure", "elementsPane", "formDivider", "--elements", false],
     preview: ["work", "structure", "splitter", "--above", true],
@@ -78,10 +78,19 @@ window.initPanels = function initPanels(saved) {
   });
   let saving = Promise.resolve();
   gitTree.initFilter(changedOnly, save);
+  const linkButton = $("linkWithEditor");
+  linkButton.ariaPressed = String(!!linkWithEditor);
+  linkButton.onclick = () => {
+    const enabled = linkButton.ariaPressed !== "true";
+    linkButton.ariaPressed = String(enabled);
+    if (enabled && active) locate(tabTreeNode(active));
+    save();
+  };
   function save() {
     layout.visible = visible();
     const {development, ...perspectives} = layouts;
-    const body = JSON.stringify({...development, perspectives, named, changedOnly: gitTree.changedOnly || undefined});
+    const body = JSON.stringify({...development, perspectives, named, changedOnly: gitTree.changedOnly || undefined,
+      linkWithEditor: linkButton.ariaPressed === "true" || undefined});
     saving = saving.then(async () => {
       const response = await apiFetch("layout", {
         method: "POST", keepalive: new Blob([body]).size < 60000, body,

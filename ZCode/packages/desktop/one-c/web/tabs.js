@@ -156,9 +156,10 @@ window.createTabBar = function createTabBar(closeOwners) {
     return true;
   }
   async function resolve({ path, module, mode }, stale) {
-    const n = await resolveFileNode(path);
+    // Loading a restored tab must not expand collapsed branches in the navigator.
+    const n = await resolveFileNode(path, false);
     if (!n) return;
-    if ((mode === "form" || mode === "object") && n.kind !== "Configuration") await expand(n);
+    if ((mode === "form" || mode === "object") && n.kind !== "Configuration") await bslContext.expandMetadata(n);
     // Two clicks can share the same branch request. Only the last may bind the tab.
     if (stale?.()) return;
     if (mode === "form" && !n.children?.some(c => c.kind === "xml")) return;
