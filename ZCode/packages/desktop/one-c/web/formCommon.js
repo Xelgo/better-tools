@@ -120,7 +120,25 @@ globalThis.formControlProperties = (() => {
   };
 })();
 
+// При выборе размещённой колонки путь по ссылке может ещё не быть раскрыт в дереве.
+globalThis.formListReference = (node, paths) => {
+  const path = node?.props.find(p => p.key === "DataPath")?.value;
+  if (typeof path !== "string" || !paths || Object.hasOwn(paths, path)) return;
+  const parent = path.slice(0, path.lastIndexOf("."));
+  if (paths[parent]?.reference && !paths[parent].loaded) return parent;
+};
+
+globalThis.formListColumnKinds = (node, paths) => {
+  const path = node?.props.find(p => p.kind === "dataPath")?.value;
+  const field = paths?.[path];
+  if (!field?.nested || !field.kinds || !Object.hasOwn(field.kinds, node.kind)) return node;
+  const props = node.props.map(p => p.key === "ElementKind" && Object.keys(field.kinds).length > 1
+    ? { ...p, kind: "choice", choices: field.kinds } : p);
+  return { ...node, props };
+};
+
 globalThis.formPaletteNode = (node, paths, changes) => {
+  node = globalThis.formListColumnKinds(node, paths);
   const layout = globalThis.stringFieldLayout(node, paths, changes);
   return layout ? {...node, props: globalThis.formControlProperties(node.props, layout)} : node;
 };

@@ -290,6 +290,11 @@ export function registerFormTools(register, { fqn, properties, fieldNames, resol
       if (doc.revision !== revision) throw Error("Версия формы изменилась");
       if (changes?.length) checkFormSource(doc, { refs });
       const byId = new Map(doc.nodes.map((n) => [n.id, n]));
+      const reference = refs.length === 1 && globalThis.formListReference(byId.get(refs[0]), doc.formPaths);
+      if (reference) {
+        const { fields } = await api("preview", file, { revision, listReference: reference });
+        Object.assign(doc.formPaths, fields);
+      }
       const selected = [...new Set(refs)].map((id) => {
         const node = globalThis.formPaletteNode(byId.get(id), doc.formPaths);
         // Keep the MCP contract limited to actual translations, without editor-only helpers.

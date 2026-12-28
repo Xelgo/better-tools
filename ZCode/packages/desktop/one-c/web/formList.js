@@ -99,7 +99,7 @@ window.formList = (() => {
       group.ontoggle = async () => {
         if (!group.open || group.childElementCount > 1) return;
         try {
-          const children = info.loaded ? Object.fromEntries(options.filter(([key]) => key.startsWith(path + ".")))
+          const children = info.loaded ? Object.fromEntries(Object.entries(t.doc.formPaths).filter(([key]) => key.startsWith(path + ".")))
             : await expand(t, path);
           if (!children || !group.isConnected || group.childElementCount > 1) return;
           for (const [child, entry] of Object.entries(children)) add(group, child, entry);

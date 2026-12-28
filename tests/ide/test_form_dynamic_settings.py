@@ -109,7 +109,17 @@ class ListEditor(McpArea):
         state = self.request(SNAPSHOT)
         item = next(i for i in state["children"] if i["name"] == table)
         column = next(i for i in item["children"] if i.get("data") == nested)
-        self.request(PROPERTIES, revision=state["revision"], refs=[column["ref"]],
+        self.assertNotIn(nested, state["dataPaths"])
+        props = self.request(PROPERTIES, revision=state["revision"], refs=[column["ref"]])
+        kinds = next(p for p in props["properties"] if p["key"] == "ElementKind")
+        self.assertIn("InputField", kinds["choices"])
+        self.assertFalse(kinds["readOnly"])
+        changed = self.request(PROPERTIES, revision=state["revision"], refs=[column["ref"]],
+                               changes=[dict(name="ElementKind", value="InputField")])
+        self.assertEqual(xml(self.file).findtext(f".//Table[@name='{table}']//InputField/DataPath"), nested)
+        changed = self.request(PROPERTIES, revision=changed["revision"], refs=[column["ref"]],
+                               changes=[dict(name="ElementKind", value="LabelField")])
+        self.request(PROPERTIES, revision=changed["revision"], refs=[column["ref"]],
                      changes=[dict(name="HeaderPicture", value="StdPicture.Print"), dict(name="CellHyperlink", value=True)])
         element = xml(self.file).find(f".//Table[@name='{table}']")
         self.assertEqual(element.findtext("RowsPicture/Ref"), "StdPicture.Print")

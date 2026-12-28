@@ -485,6 +485,13 @@ window.formPropertyGroups = (() => {
       .replace(/ ([А-ЯЁ])(?=[а-яё])/g, (_, l) => " " + l.toLowerCase());
   }
   function properties(t, node, layout) {
+    const reference = formListReference(node, t.doc.formPaths);
+    if (reference) {
+      formList.expand(t, reference).then(fields => {
+        if (fields && t.ref === node.id) paintPalette(t);
+      }).catch(error => status(error.message, true));
+    }
+    node = formListColumnKinds(node, t.doc.formPaths);
     if (!t.formMember && node.extensionOrigin === "source") $("propHelp").textContent = formOrigin(node);
     const info = t.doc.bindingInfo;
     const root = node.kind === "Form";
