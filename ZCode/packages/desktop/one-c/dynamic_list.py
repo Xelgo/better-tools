@@ -50,6 +50,8 @@ def apply_settings(old, patch):
             or not all(isinstance(value, type(old[key])) for key, value in patch.items())):
         raise ValueError(tr("Проверьте настройки динамического списка"))
     spec = old | patch
+    if old["manual"] and not spec["manual"] and "autoFill" not in patch:
+        spec["autoFill"] = True
     if spec["table"] and spec["table"] != old["table"]:
         spec["keyType"] = patch.get("keyType", "")
         spec["keys"] = patch.get("keys", [])
