@@ -77,7 +77,7 @@ class ExternalWindow(McpArea):
         self.assertNotIn("error", reply)
         return f"@{key}/Обмен/Forms/Карточка.xml"
 
-    def test_folder_context(self):
+    def external_folder(self):
         self.extend()
         extension = self.ws.state["projects"][-1]["id"]
         folder = self.folder / "Внешние"
@@ -86,6 +86,41 @@ class ExternalWindow(McpArea):
         for kind, name in (("processor", "Обмен"), ("report", "Остатки")):
             write(folder, f"{name}/{name}.xml", external_xml(kind, name))
         self.attach("externalFolder", folder, owner="main")
+        return folder, extension
+
+    def test_folder_during_layout_restore(self):
+        folder, _ = self.external_folder()
+        with self.page() as page:
+            for menu_open in (False, True):
+                with self.subTest(menu_open=menu_open):
+                    held = []
+                    page.route("**/api/layout?*", held.append, times=1)
+                    page.reload()
+                    page.wait_for_selector("#wsPanel:not([hidden])")
+                    page.mouse.move(120, 300)
+                    page.mouse.wheel(0, 3000)
+                    row = page.locator(".projectRow").filter(has_text=folder.name)
+                    expect(row).to_be_in_viewport()
+                    # Курсор остаётся в верхней части строки, пока меняется высота панели.
+                    y = row.bounding_box()["y"] + 6
+                    page.mouse.move(120, y)
+                    if menu_open:
+                        page.mouse.click(120, y, button="right")
+                    handle = row.element_handle()
+                    route, = held
+                    route.fulfill(response=route.fetch())
+                    page.wait_for_function("!!panelDock.refresh")
+                    self.assertTrue(handle.evaluate("el => el.isConnected"))
+                    self.assertAlmostEqual(handle.bounding_box()["y"] + 6, y, delta=1)
+                    if not menu_open:
+                        page.mouse.click(120, y, button="right")
+                    expect(page.locator("#wsMenu button").first).to_be_focused()
+                    expect(page.locator(".projectRow.selected")).to_contain_text(folder.name)
+                    page.locator("#wsMenu").get_by_text("Настроить контекст…").click()
+                    expect(page.locator("#wsTitle")).to_have_text("Контекст · " + folder.name)
+
+    def test_folder_context(self):
+        folder, extension = self.external_folder()
         with self.page() as page:
             for enabled in (True, False):
                 page.evaluate("$('tree').scrollTop = $('tree').scrollHeight")
