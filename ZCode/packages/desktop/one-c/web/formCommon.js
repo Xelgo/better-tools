@@ -209,7 +209,9 @@ globalThis.formControlLayout = (() => {
   return (node, paths, changes = {}) => {
     if (!node?.elementType) return;
     const values = new Map(node.props.map(p => [p.key, changes[p.id] ?? p.value]));
-    const layout = sections(node, paths?.[values.get("DataPath")], values);
+    const dataPath = values.get("DataPath");
+    const path = paths?.[dataPath];
+    const layout = sections(node, path, values);
     if (!layout) return;
     const order = new Map();
     for (const section of [0, 4, 1, 2, 3]) {
@@ -220,7 +222,11 @@ globalThis.formControlLayout = (() => {
     const handlers = events[node.kind]?.split(" ");
     return {
       order,
-      disabled: key => key === "FileDragMode" && values.get("EnableDrag") !== "true",
+      disabled: key => {
+        if (key === "FileDragMode") return values.get("EnableDrag") !== "true";
+        return key === "Autofill" && node.kind === "Table" && path?.types?.some(t => t.endsWith(":ValueTable")) &&
+          !Object.values(paths).some(column => column.table === dataPath);
+      },
       events: list => handlers ? list.slice().sort((a, b) => handlers.indexOf(a.event) - handlers.indexOf(b.event)) : list,
     };
   };

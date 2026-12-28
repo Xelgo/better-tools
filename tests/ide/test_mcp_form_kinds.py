@@ -450,6 +450,32 @@ class McpFormKinds(McpArea):
         self.request(PROPS, **args, changes=[dict(name="Visible", value=False)])
         self.assertIn(b"<ShowInFooter>false</ShowInFooter><!--keep--><Unknown>old</Unknown>", source.read_bytes())
 
+    def test_designer_labels_and_empty_value_table(self):
+        self.fixture('<Table name="Grid" id="1"><DataPath>Rows</DataPath></Table>'
+                     '<TrackBarField name="Slider" id="2"/>'
+                     '<PlannerField name="Plan" id="3"/>'
+                     '<InputField name="Tags" id="4"><DataPath>Values</DataPath></InputField>')
+        source = self.root / self.data["path"] / "Ext/Form.xml"
+        attrs = (b'<Attribute name="Rows" id="2"><Type><Type>v8:ValueTable</Type></Type></Attribute>'
+                 b'<Attribute name="Values" id="3"><Type><Type>v8:ValueListType</Type></Type></Attribute>')
+        source.write_bytes(source.read_bytes().replace(b"</Attributes>", attrs + b"</Attributes>"))
+        self.attach("configuration", self.root)
+        state = self.request(SNAPSHOT)
+        labels = {}
+        for item in state["children"]:
+            args = dict(refs=[item["ref"]], revision=state["revision"])
+            props = {p["key"]: p for p in self.request(PROPS, **args)["properties"]}
+            labels.update({key: p["label"] for key, p in props.items()})
+            if item["name"] == "Grid":
+                self.assertTrue(props["Autofill"]["readOnly"])
+                self.assertFalse(props["InitialListView"]["readOnly"])
+        self.assertEqual(labels["Step"], "Шаг")
+        self.assertEqual(labels["DimensionItemHyperlink"], "Гиперссылка элемента измерения")
+        self.assertEqual(labels["InitialListView"], "Начальное отображение списка")
+        self.assertEqual(labels["InitialTreeView"], "Начальное отображение дерева")
+        self.assertEqual(labels["MultipleValuePictureShape"], "Фигура картинки множественного значения")
+        self.assertEqual(labels["MultipleValuePictureSize"], "Размер картинки множественного значения")
+
     def test_numeric_input_and_switch_palette(self):
         self.fixture('<InputField name="Count" id="1"><DataPath>Number</DataPath></InputField>'
                      '<RadioButtonField name="Radio" id="2"><DataPath>Number</DataPath></RadioButtonField>')
