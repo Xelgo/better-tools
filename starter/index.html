@@ -84,6 +84,8 @@
         <span id="hashHint">от 1 до 32</span>
         <input id="hashThreads" type="number" title="По умолчанию 16. Изменения применятся при следующем запуске рабочей области." required min="1" max="32" step="1" aria-describedby="hashHint">
       </div>
+      <label class="check"><input id="designerPasswordInArgs" type="checkbox" aria-describedby="designerPasswordHint">Передавать пароль 1С через /P</label>
+      <p id="designerPasswordHint">При пакетном запуске Конфигуратора пароль будет виден в командной строке и может попасть в системный журнал. Изменение вступит в силу при следующем открытии рабочей области.</p>
       <div class="mcp">
         <label class="check"><input id="mcpEnabled" type="checkbox">Включить MCP</label>
         <label for="mcpPort">Порт</label>
