@@ -105,3 +105,22 @@ class CompactPreview(unittest.TestCase):
         }""")
         self.assertGreater(counts[0], 1)
         self.assertEqual(counts[1:], [counts[0], counts[0], True, True])
+        # Один список уже открывали. При той же версии формы надо заметить изменение
+        # общего набора и исключения, даже если остальные свойства узлов совпали.
+        checks = page.evaluate("""async path => {
+            const raw = await (await apiFetch("document?path=" + encodeURIComponent(path),
+                {headers: {"X-Better-Tools-Form": "compact-v1"}})).json();
+            const link = doc => doc.nodes.flatMap(n => n.props).find(p => p.key === "TypeLink");
+            function snapshot(change) {
+                const doc = structuredClone(raw);
+                change(doc);
+                formCoreBridge.expand(doc);
+                return formCoreBridge.nodeSnapshot(doc.nodes);
+            }
+            const initial = formCoreBridge.nodeSnapshot(active.doc.nodes);
+            void link(active.doc).choices;
+            return [initial === formCoreBridge.nodeSnapshot(active.doc.nodes),
+                initial !== snapshot(doc => doc.linkTargets.push("ЕщёОдин")),
+                initial !== snapshot(doc => { link(doc).choices[1] = "Другой"; })];
+        }""", path)
+        self.assertEqual(checks, [True, True, True])

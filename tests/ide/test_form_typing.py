@@ -107,6 +107,21 @@ class FormTyping(unittest.TestCase):
                 }""")
                 expect(field).to_contain_text("Подпись внизу")
                 self.assertTrue(page.evaluate("!canvas.isConnected && before === port().scrollTop"))
+
+                # До отложенной перерисовки вернули прежний текст и ушли в модуль.
+                page.evaluate("""() => {
+                    change("Title", "Другая подпись");
+                    change("Title", "Подпись внизу");
+                    $("formModule").click();
+                }""")
+                page.wait_for_function("active.mode === 'bsl' && active.ready")
+                page.evaluate('$("formDesign").click()')
+                page.wait_for_function("active.mode === 'form' && trace().path === 'reuse'")
+                self.assertTrue(page.evaluate("""() => {
+                    const rows = [$("outline").firstChild, $("formData").firstChild];
+                    selectItem(active, "0");
+                    return rows.every(row => row.isConnected);
+                }"""))
             browser.close()
 
     def test_save_during_draft_cancellation(self):
