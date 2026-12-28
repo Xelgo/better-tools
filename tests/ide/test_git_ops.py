@@ -143,6 +143,36 @@ class Operations(Repository):
         self.assertEqual(self.file.read_text("utf-8-sig"), "edit")
         self.assertEqual((self.root / paths[1]).read_text("utf-8-sig"), "new")
 
+    def test_restore_stale_matching_mtime(self):
+        self.change("old")
+        self.file.write_bytes(b"first")
+        info = self.file.stat()
+        stamp = git_workspace.restore_stamp(self.file)
+        self.file.write_bytes(b"later")
+        os.utime(self.file, ns=(info.st_atime_ns, info.st_mtime_ns))
+        with self.assertRaisesRegex(ValueError, "изменился"):
+            self.call("restoreHead", paths=["note.txt"], stamps={"note.txt": stamp})
+        self.assertEqual(self.file.read_bytes(), b"later")
+
+    def test_status_defers_hash_on_precise_posix_filesystems(self):
+        self.change("old")
+        self.file.write_bytes(b"new")
+        info = self.file.stat()
+        with patch.object(git_workspace, "time_ns", return_value=info.st_ctime_ns + 2_000_000_000):
+            with patch.object(git_workspace, "file_digest", wraps=git_workspace.file_digest) as digest:
+                stamp = git_workspace.restore_stamp(self.file)
+                self.assertEqual(digest.called, os.name != "posix" or info.st_ctime_ns % 1_000_000 == 0)
+            self.call("restoreHead", paths=["note.txt"], stamps={"note.txt": stamp})
+
+    def test_status_hashes_only_candidates(self):
+        self.change("base")
+        rows = [dict(workspaceRelativePath="note.txt", x="M"), dict(workspaceRelativePath="a", x="A"),
+                dict(workspaceRelativePath="b", x="R"), dict(workspaceRelativePath="c", isConflicted=True)]
+        run = git_workspace.run
+        with patch.object(git_workspace, "run", side_effect=lambda *a, **kw:
+                          json.dumps(dict(stagedChanges=rows, unstagedChanges=[])) if kw.get("worker") else run(*a, **kw)):
+            self.assertEqual(set(self.call("status")["stamps"]), {"note.txt"})
+
     def test_restore_conflict(self):
         self.change("base")
         git(self.root, "switch", "-qc", "other")

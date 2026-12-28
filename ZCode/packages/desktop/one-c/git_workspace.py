@@ -12,7 +12,7 @@ from pathlib import Path
 import re
 import subprocess
 from threading import Lock
-from time import monotonic
+from time import monotonic, time_ns
 from uuid import uuid4
 from weakref import WeakValueDictionary
 
@@ -169,6 +169,19 @@ def file_stamps(paths, *, content=False):
         except OSError:
             values.append("-")
     return " ".join(values)
+
+
+def restore_stamp(path):
+    # On Windows ctime denotes creation, not modification. Also hash on coarse
+    # filesystems and while another write could still fall in the same clock tick.
+    if os.name == "posix":
+        try:
+            info = path.stat()
+        except OSError:
+            return "-"
+        if info.st_ctime_ns % 1_000_000 and info.st_ctime_ns < time_ns() - 1_000_000_000:
+            return f"stat:{info.st_dev}.{info.st_ino}.{info.st_size}.{info.st_mtime_ns}.{info.st_ctime_ns}"
+    return file_stamps([path], content=True)
 
 
 def tree_stamps(workspace):
@@ -607,6 +620,7 @@ def restore_head(git, paths, root, stamps, workspace):
             if stage != "0" and name in paths:
                 raise ValueError(tr("Сначала разрешите конфликт в файле {path}.", {"path": name}))
             index[name] = oid
+    verified = {}
     for path in paths:
         file = root / path
         for parent in file.parents:
@@ -616,8 +630,10 @@ def restore_head(git, paths, root, stamps, workspace):
                 raise ValueError(tr("Вместо папки найден файл {path}.", {"path": str(parent)}))
         if path not in files:
             raise ValueError(tr("В HEAD нет файла «{path}». Выбранные файлы не изменены.", {"path": path}))
-        if (not isinstance(stamps, dict) or stamps.get(path) != file_stamps([file], content=True)
-                or (file.exists() and (not file.is_file() or stamps[path] == "-"))):
+        stamp = stamps.get(path) if isinstance(stamps, dict) else None
+        verified[path] = file_stamps([file], content=True)
+        current = restore_stamp(file) if isinstance(stamp, str) and stamp.startswith("stat:") else verified[path]
+        if stamp != current or (file.exists() and (not file.is_file() or verified[path] == "-")):
             raise ValueError(tr("Файл {path} изменился. Обновите состояние Git.", {"path": path}))
 
     now = datetime.now(timezone.utc)
@@ -627,7 +643,7 @@ def restore_head(git, paths, root, stamps, workspace):
 
     def unchanged():
         return (previous == index_state()
-                and all(stamps[path] == file_stamps([root / path], content=True) for path in paths))
+                and all(verified[path] == file_stamps([root / path], content=True) for path in paths))
 
     backup.mkdir(parents=True)
     try:
@@ -805,9 +821,9 @@ def _execute(workspace, body, project, root, gone):
                     changes.append(dict(workspaceRelativePath=name, isUntracked=True, isStaged=False,
                                         added=0, removed=0))
             changes.sort(key=lambda row: row["workspaceRelativePath"])
-            result["stamps"] = {name: file_stamps([root / name], content=True)
-                                for name in {row["workspaceRelativePath"] for row in changes + result["stagedChanges"]
-                                             if not row.get("isUntracked")}}
+            candidates = {row["workspaceRelativePath"] for row in changes + result["stagedChanges"]
+                          if not row.get("isUntracked") and not row.get("isConflicted") and row.get("x") not in ("A", "R")}
+            result["stamps"] = {name: restore_stamp(root / name) for name in candidates}
             result["refs"] = git("for-each-ref", "--format=%(refname:short)", "refs/tags", "refs/remotes").splitlines()
             result["remotes"] = git("remote").splitlines()
             stashes = git("stash", "list", "--format=%H%x00%gd %s").splitlines()
