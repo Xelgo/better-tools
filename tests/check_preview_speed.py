@@ -143,11 +143,11 @@ def bench(page, path, look, count, only):
             out[k] = [round(statistics.median(values), 2), round(values[math.ceil(.95 * len(values)) - 1], 2)]
         return dict(op=op, n=len(rows), look=look, **out)
 
-    for op in ("open", "preview", "tree", "arrow", "width", "title", "page", "look", "resize", "step"):
+    for op in ("open", "preview", "tree", "arrow", "width", "title", "page", "look", "resize", "step", "same"):
         measured = not only or op in only
         if not measured and op != "open":
             continue
-        if op == "step" and "step" not in only:
+        if op in ("same", "step") and op not in only:
             continue
         rounds = count if measured else 0
         values, undo = [], []

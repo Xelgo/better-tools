@@ -49,7 +49,7 @@
       if (tabs.length) throw Error("Вкладка осталась открытой");
     } else if (op === "arrow" || op === "step") {
       row("formData", "field", attrs[0]).click();
-    } else if (op === "width" || op === "title") {
+    } else if (op === "width" || op === "title" || op === "same") {
       row("outline", "ref", refs[0]).click();
     }
     await tick();
@@ -64,6 +64,10 @@
       $("formLook").value = look;
       action = () => window.openReference(path);
       check = () => active?.ready && !!root();
+    } else if (op === "same") {
+      const target = root().querySelector('[data-control="' + CSS.escape(refs[0]) + '"]');
+      action = () => target.click();
+      check = () => active.ref === refs[0];
     } else if (op === "preview" || op === "tree") {
       const target = op === "tree" ? row("outline", "ref", ref) :
         root().querySelector('[data-control="' + CSS.escape(ref) + '"]');
