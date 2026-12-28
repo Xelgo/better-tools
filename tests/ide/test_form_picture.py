@@ -378,6 +378,23 @@ class FormPicture(unittest.TestCase):
         self.assertEqual(form.findtext("Commands/Command/Picture/Ref"), COMMON)
         self.assertEqual(form.findtext("ChildItems/PictureDecoration/Picture/Ref"), PRINT)
 
+    def test_picture_chosen_before_its_thumbnail(self):
+        page = self.editor()
+        page.locator("#outline .part").get_by_text("Знак", exact=True).click()
+        photo = page.frame_locator("#preview iframe").locator('[data-name="Знак"]')
+        expect(photo.locator("img")).to_be_visible()
+        before = photo.locator("img").get_attribute("src")
+        held = []
+        page.route("**/api/thumbnail?*", held.append, times=1)
+        with page.expect_request("**/api/thumbnail?*"):
+            page.locator("#palette .pictureRef input").click()
+        page.locator(f'.picturePicker button[title="{COMMON}"]').click()
+        expect(page.locator(".picturePicker")).to_have_count(0)
+        self.assertEqual(len(held), 1)
+        held[0].continue_()
+        expect(page.locator("#palette .pictureRef input")).to_have_value(COMMON)
+        expect(photo.locator("img")).not_to_have_attribute("src", before)
+
     def test_locked(self):
         support(self.root, FORM + ".xml", 0)
         page = self.editor()

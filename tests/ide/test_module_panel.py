@@ -61,6 +61,15 @@ class Browser(unittest.TestCase):
             reader.wait()
             reader.stdout.close()
 
+    @contextmanager
+    def polled(self, page, url, answer):
+        """Answer repeated requests and wait for the last one: the page must not close under its handler."""
+        page.route(url, answer)
+        try:
+            yield
+        finally:
+            page.unroute_all(behavior="wait")
+
     def layout(self, page, **body):
         url = page.url + "api/layout"
         if not body:

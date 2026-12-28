@@ -169,7 +169,9 @@ class McpMetadataOrder(McpArea):
               f'1,0,{config},{config},0,0,{locked},{locked},0,0,0,1,0,0,0,1,0,1,0,1,1,1,1}}')
         before = snapshot(main)
         state = self.details(MAIN)
-        self.assertIn("поддержки", self.reorder(MAIN, state, SECOND, FIRST, THIRD)["error"])
+        reason = self.reorder(MAIN, state, SECOND, FIRST, THIRD)["error"]
+        self.assertIn("поддержки", reason)
+        self.assertIn("Выберите", reason)
         self.assertEqual(snapshot(main), before)
         self.assertEqual(self.reorder(MAIN, state, THIRD, SECOND, FIRST)["order"], [THIRD, SECOND, FIRST])
 

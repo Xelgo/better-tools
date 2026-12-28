@@ -2,6 +2,11 @@
 import { findProject } from "./mcpCheck.mjs";
 
 export async function debug(api, action, { projectName, action: what, ...args }) {
-  const { id } = await findProject(api, projectName);
+  const { id, kind } = await findProject(api, projectName);
+  if (kind === "external" || kind === "externalFolder") {
+    const next = "Для отладки укажите в projectName конфигурацию или связанное с ней расширение из list_projects.";
+    if (action === "read" && !args.stopId) return { connected: false, next };
+    throw Error(next);
+  }
   return api("debug", undefined, { op: "agent", action, project: id, do: what, ...args });
 }

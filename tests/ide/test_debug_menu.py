@@ -17,6 +17,10 @@ import app
 from check_forms import descriptor, expect, sync_playwright, write
 
 KEYS = {"dbgStart": "F5", "dbgContinue": "F5", "dbgStep": "F10", "dbgIn": "F11", "dbgOut": "Shift+F11"}
+NATIVE = dict(KEYS)
+if sys.platform == "darwin":
+    KEYS.update(dbgStep="F10 / ⌃⌘6", dbgIn="F11 / ⌃⌘7", dbgOut="Shift+F11 / ⌃⌘8")
+    NATIVE.update(dbgStep="Ctrl+Meta+6", dbgIn="Ctrl+Meta+7", dbgOut="Ctrl+Meta+8")
 SECRETS = ("ПарольИзПараметра", "ИмяВхода", "server-name", "ПсевдонимБазы", "ИмяПрофиля")
 PROFILE = dict(name=SECRETS[4], client="thin", auth="named", user=SECRETS[1], parameter="token=" + SECRETS[0],
                url=f"http://{SECRETS[2]}:1550", alias=SECRETS[3])
@@ -193,7 +197,7 @@ class DebugMenu(unittest.TestCase):
             self.assign(page, "debug", "F6")
             # The menu is already open when the new combinations are applied.
             page.evaluate("document.querySelector('#dbgMenu').showPopover()")
-            expect(page.locator("#dbgStep kbd")).to_have_text("F10")
+            expect(page.locator("#dbgStep kbd")).to_have_text(KEYS["dbgStep"])
             page.evaluate("document.querySelector('#wsApply').click()")
             expect(page.locator("#dbgStep kbd")).to_have_text("F8")
             expect(page.locator("#dbgMenu")).to_be_visible()
@@ -324,7 +328,7 @@ class DebugMenu(unittest.TestCase):
             expect(result).to_contain_text("занято: Начать или завершить замер.")
             self.apply(page)
             self.assertEqual(page.evaluate(SHOWN), {
-                "dbgStart": "F5", "dbgContinue": "F5", "dbgStep": "F10", "dbgIn": "Ctrl+F8"})
+                "dbgStart": "F5", "dbgContinue": "F5", "dbgStep": KEYS["dbgStep"], "dbgIn": "Ctrl+F8"})
             saved = self.settings(page)
             self.assertEqual(saved["profiles"], [])
             self.assertNotIn("dbgFuture", saved["bindings"])
@@ -381,7 +385,7 @@ class DebugMenu(unittest.TestCase):
             self.ready(page)
             page.wait_for_function("window.looks?.keys")
             self.assertEqual(page.evaluate(SHOWN), KEYS)
-            self.assertEqual(page.evaluate("looks.keys"), dict(KEYS, save="⌘S" if sys.platform == "darwin" else "Ctrl+S"))
+            self.assertEqual(page.evaluate("looks.keys"), dict(NATIVE, save="⌘S" if sys.platform == "darwin" else "Ctrl+S"))
             self.assertIn("(F5)", page.locator("#wsDebug").get_attribute("title"))
 
 

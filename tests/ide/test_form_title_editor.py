@@ -49,6 +49,40 @@ class FormTitleEditor(unittest.TestCase):
                 self.assertEqual(errors, [])
                 browser.close()
 
+    def test_picture_chosen_before_its_thumbnail(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp) / "project"
+            path, label, texts, picture = fixture(root)
+            with reader(root) as url, sync_playwright() as pw:
+                browser = launch(pw)
+                page = browser.new_page(viewport={"width": 1600, "height": 990})
+                page.goto(url)
+                page.wait_for_selector("#tree .row")
+                page.evaluate("path => window.openReference(path)", path + ".xml")
+                page.locator("#outline .part").get_by_text(label, exact=True).click()
+                if not page.locator("#palette").is_visible():
+                    page.dispatch_event("#panelToggle", "click")
+                caption = page.frame_locator("#preview iframe").locator(".fp-label-decoration")
+                expect(caption.locator("img")).to_have_js_property("naturalWidth", 1)
+                page.locator('#palette [data-key="Title"] .chooseTitle').click()
+                editor = page.locator("#wsDialog .formTitleEditor [data-lang=ru]")
+                text = editor.locator("[contenteditable=true]")
+                text.fill("Icon")
+                text.press("End")
+                held = []
+                page.route("**/api/thumbnail?*", held.append, times=1)
+                with page.expect_request("**/api/thumbnail?*"):
+                    editor.locator("button[data-tag=img]").click()
+                page.locator(f'.picturePicker button[title="CommonPicture.{picture}"]').click()
+                expect(page.locator(".picturePicker")).to_have_count(0)
+                self.assertEqual(len(held), 1)
+                held[0].continue_()
+                expect(text.locator("img")).to_have_js_property("naturalWidth", 1)
+                page.click("#wsApply")
+                expect(caption).to_have_text("Icon")
+                expect(caption.locator("img")).to_have_js_property("naturalWidth", 1)
+                browser.close()
+
     def exercise(self, page, root, path, label, texts, picture):
         source = root / path / "Ext/Form.xml"
         original = source.read_bytes()

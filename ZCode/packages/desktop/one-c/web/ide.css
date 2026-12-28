@@ -7,6 +7,11 @@
 body.dark .monaco-editor span.serverCall {
   color: var(--server-call-dark);
 }
+.dialogHandle {
+  cursor: move;
+  touch-action: none;
+  user-select: none;
+}
 dialog.question {
   background: var(--bg);
   color: var(--fg);
