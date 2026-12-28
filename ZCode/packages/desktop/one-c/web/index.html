@@ -203,6 +203,11 @@
               </select>
               <input id="gitRef" list="gitRefs" placeholder="Ссылка или хеш" aria-label="Ссылка или хеш" hidden>
               <datalist id="gitRefs"></datalist>
+              <div id="gitDiffModes" class="gitDiffModes" role="group" aria-label="Вид сравнения" hidden>
+                <button value="git" aria-pressed="false" title="Единый патч Git">Git</button>
+                <button value="text" aria-pressed="false" title="Сравнение текстов">Тексты</button>
+                <button value="object" aria-pressed="false" title="Сравнение объектов">Объекты</button>
+              </div>
               <button id="gitCompare">Сравнить</button>
               <button id="gitRestore">Заменить…</button>
             </div>
@@ -226,10 +231,29 @@
                 <button id="gitShowHistory"><span data-icon="history"></span>История</button>
               </div>
             </div>
-            <pre id="gitPatch" tabindex="0"></pre>
+            <pre id="gitPatch" class="gitPatch" tabindex="0"></pre>
+            <div id="gitPreview" hidden>
+              <div id="gitPreviewHeader">
+                <strong id="gitPreviewLeft"></strong>
+                <strong id="gitPreviewRight"></strong>
+                <span id="gitPreviewCount" role="status"></span>
+                <button id="gitPreviewPrev" data-icon="arrow-up" title="Предыдущее различие" aria-label="Предыдущее различие"></button>
+                <button id="gitPreviewNext" data-icon="arrow-down" title="Следующее различие" aria-label="Следующее различие"></button>
+              </div>
+              <div id="gitPreviewEditor"></div>
+            </div>
+            <div id="gitObjects" class="gitObjects" hidden>
+              <div class="gitLegend">
+                <span class="added">Добавлено</span>
+                <span class="changed">Изменено</span>
+                <span class="removed">Удалено</span>
+              </div>
+              <div id="gitObjectView" class="gitObjectView"></div>
+            </div>
             <div id="gitPair" hidden>
               <div class="gitRow">
                 <strong id="gitPairTitle"></strong><small id="gitPairSides"></small>
+                <div class="gitDiffModes" role="group" aria-label="Вид сравнения" hidden></div>
                 <button id="gitPairClose">К сравнению файлов</button>
               </div>
               <div id="gitRestorePlan" class="gitRow" hidden>
@@ -241,6 +265,10 @@
               </div>
               <div id="gitPairMessage" role="status"></div>
               <div id="gitPairEditor"></div>
+              <pre class="gitPatch" tabindex="0"></pre>
+              <div class="gitObjects" hidden>
+                <div class="gitObjectView"></div>
+              </div>
             </div>
           </div>
           <div id="tools">
@@ -450,6 +478,8 @@
                 <b id="panelTitle">Свойства</b>
                 <div class="fill"></div>
                 <button id="foldMethods" title="Свернуть все группы" data-icon="fold-vertical" hidden></button>
+                <button id="changedMethodsOnly" title="Только незакоммиченные изменения"
+                  aria-label="Только незакоммиченные изменения" data-icon="git-compare" aria-pressed="false" hidden></button>
                 <button id="changedPropsOnly" title="Показать только изменённые свойства"
                   aria-label="Показать только изменённые свойства" data-icon="filter" aria-pressed="false" hidden></button>
                 <button
@@ -1472,6 +1502,7 @@
     <script src="attributeRemoval.js"></script>
     <script src="palette.js"></script>
     <script src="treeSearch.js"></script>
+    <script src="moduleStructure.js"></script>
     <script src="treeProperties.js"></script>
     <script src="objectClipboard.js"></script>
     <script src="memberClipboard.js"></script>
@@ -1497,6 +1528,8 @@
     <script src="gitOps.js"></script>
     <script src="git.js"></script>
     <script src="gitConnect.js"></script>
+    <script src="gitObjectDiff.js"></script>
+    <script src="gitFileDiff.js"></script>
     <script src="debugInspector.js"></script>
     <script src="debugValues.js"></script>
     <script src="debugPoints.js"></script>

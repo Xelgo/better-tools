@@ -329,7 +329,7 @@ window.gitTools = (() => {
     const token = ++sequence;
     snapshot = files = null;
     $("gitPaths").replaceChildren();
-    $("gitPatch").textContent = "";
+    gitFileDiff.clear();
     render();
     if (!project) return message(tr("Откройте проект 1С"));
     if (!$("gitConnect").hidden) return message(tr("Проект ещё не подключён к Git."));
@@ -351,38 +351,35 @@ window.gitTools = (() => {
     const token = ++sequence;
     panel("gitDiff");
     gitHistory.closePair();
+    gitFileDiff.clear();
     $("gitPatch").textContent = tr("Сравнение…");
     try {
-      const untracked = snapshot.unstagedChanges.some(
-        (c) => c.isUntracked && c.workspaceRelativePath === path(),
-      );
+      const file = path(), source = ref(), other = $("gitRef").value.trim();
+      const language = !hash && gitFileDiff.languageFor(file);
+      if (language) {
+        const params = { path: file, source, other };
+          const loadPatch = () => request("filePair", { ...params, asPatch: true });
+          // 二进制、大文件和未合并的索引条目仍可使用 Git 补丁。
+          const [pair] = await Promise.all([request("filePair", params), window.editorReady]).catch(() => []);
+        if (token !== sequence) return;
+          if (pair) {
+            $("gitPatch").textContent = "";
+            gitFileDiff.show(pair, source, other, language, loadPatch);
+          } else {
+            const result = await loadPatch();
+            if (token === sequence) gitFileDiff.showPatch(result);
+          }
+        return;
+      }
+      const untracked = snapshot.unstagedChanges.some(c => c.isUntracked && c.workspaceRelativePath === file);
       const result = hash
         ? await projects.post({ project, op: "patch", hash, parent }, "git-history")
-        : ref() === ":staged" || (ref() === ":index" && untracked)
-          ? await request("fileDiff", { path: path(), staged: ref() === ":staged" })
-          : ref() === "file"
-            ? await request("compare", { path: path(), other: $("gitRef").value })
-            : await request("diff", { path: path(), ref: ref() });
-      if (token !== sequence) return;
-      // 先统一 Windows 换行，避免着色标签将 CR 和 LF 分开而多出空行。
-      const output = result.text?.replace(/\r\n/g, "\n") || tr("Нет различий");
-      $("gitPatch").innerHTML =
-        output.length > 500000
-          ? esc(output)
-          : output
-              .split("\n")
-              .map((line) => {
-                const color = line.startsWith("+")
-                  ? "added"
-                  : line.startsWith("-")
-                    ? "removed"
-                    : line.startsWith("@@")
-                      ? "hunk"
-                      : "";
-                return color ? '<span class="' + color + '">' + esc(line) + "</span>" : esc(line);
-              })
-              .join("\n");
-      $("gitPatch").scrollTo(0, 0);
+        : source === ":staged" || (source === ":index" && untracked)
+          ? await request("fileDiff", { path: file, staged: source === ":staged" })
+          : source === "file"
+            ? await request("compare", { path: file, other })
+            : await request("diff", { path: file, ref: source });
+      if (token === sequence) gitFileDiff.showPatch(result);
     } catch (e) {
       if (token === sequence) $("gitPatch").textContent = e.message;
     }
@@ -653,7 +650,9 @@ window.gitTools = (() => {
     if (unavailable(id)) return;
     const op = exchange[id] || { gitCreate: "create", gitCommit: "commit", gitCompare: "compare" }[id];
     const title = control(id).title || control(id).textContent;
-    if ($("gitBar").hidden) select(commandProject().workspaceId, null, op, title);
+    if ($("gitBar").hidden && id === "gitCompare" && gitFileDiff.languageFor(active?.path))
+      select(commandProject().workspaceId, active.path);
+    else if ($("gitBar").hidden) select(commandProject().workspaceId, null, op, title);
     else if (exchange[id]) action(op, title).catch((error) => message(error.message, true));
     else if (id === "gitCommit" && !$("gitMessage").value.trim()) {
       panel("gitChanges");
@@ -755,7 +754,7 @@ window.gitTools = (() => {
   }
   function clearPreview() {
     if (snapshot) ++sequence;
-    $("gitPatch").textContent = "";
+    gitFileDiff.clear();
     controls();
   }
   $("gitSource").onchange = () => {

@@ -439,6 +439,7 @@ window.watchMetadata = () => {
       await projects.syncWorkspace({ revision: changes.workspaceRevision });
     void gitTree.refresh(changes, manual);
     gitBlame.sync(changes.git);
+    gitMethodFilter.sync(changes.git);
     usageSearch.sync(changes);
     gitHistory.follow(changes.history);
     debugTools.syncPoints(changes.points);

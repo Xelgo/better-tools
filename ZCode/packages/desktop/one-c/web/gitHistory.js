@@ -452,11 +452,13 @@ window.gitHistory = (() => {
     if (restoring?.writing) return;
     running.pair?.abort();
     restoring = null;
+    gitFileDiff.history.clear();
     $("gitPair").hidden = true;
   }
 
   function openPair(title, path, sides) {
     gitTools.showComparison();
+    gitFileDiff.history.clear();
     restoring = null;
     $("gitRestorePlan").hidden = true;
     $("gitPair").hidden = false;
@@ -566,9 +568,17 @@ window.gitHistory = (() => {
       $("gitPairMessage").textContent = pair.note || (pair.left === pair.right ? tr("Содержимое файла не изменилось") : "");
       if (pair.left === undefined) return true;
       $("gitPairEditor").hidden = false;
+      if (op === "pair") {
+        gitFileDiff.history.show({
+          pair: { left: request.path ? pair.right : null, right: request.old ? pair.left : null },
+          current: request.path ? short(request.hash) : tr("пусто"),
+          base: !request.old || !request.parent ? tr("пусто") : short(request.parent),
+          patch: () => ask("pair", "pair", { ...request, asPatch: true }),
+        });
+      }
       diff ??= window.createReadOnlyDiff($("gitPairEditor"));
       const before = diff.getModel();
-      const language = file.path.endsWith(".bsl") ? "bsl" : file.path.endsWith(".xml") ? "xml" : "plaintext";
+      const language = gitFileDiff.languageFor(file.path) || "plaintext";
       diff.setModel({
         original: monaco.editor.createModel(pair.left, language), modified: monaco.editor.createModel(pair.right, language),
       });

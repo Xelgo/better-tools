@@ -25,7 +25,8 @@ from storage import EXTERNAL_FOLDER_MARKER, add_ignore_rules, temporary_director
 
 WORKER = Path(__file__).resolve().parents[1] / "out/main/oneCGit.js"
 SERVICE = {"status", "fileDiff", "stage", "unstage", "commit", "push", "create", "switch"}
-READ = {"pushInfo", "capabilities", "status", "files", "fileDiff", "diff", "patch", "compare", "blame", "historyOptions"}
+READ = {"pushInfo", "capabilities", "status", "files", "fileDiff", "diff", "patch", "compare", "blame", "historyOptions",
+        "filePair", "moduleHead"}
 TIMEOUT = 120
 LIMIT = 8 * 1024 * 1024
 STATUS_LIMIT = 64 * 1024 * 1024
@@ -420,6 +421,90 @@ def execute(workspace, body, *, gone=None):
     return _execute(workspace, body, project, root, gone)
 
 
+def file_versions(root, body, scoped_file, git, revision):
+    """None denotes a missing side, distinct from an empty file."""
+    path = scoped_file(body.get("path"), literal=True)
+    if body["op"] == "moduleHead" and not path.lower().endswith(".bsl"):
+        raise ValueError(tr("Выберите модуль BSL"))
+    if not path.lower().endswith((".bsl", ".xml", ".mdo")):
+        raise ValueError(tr("Выберите файл BSL, XML или MDO"))
+
+    source = body.get("source", "HEAD")
+    if body["op"] == "filePair" and body.get("asPatch"):
+        options = ["--no-ext-diff", "--no-textconv", "--no-color"]
+        if source == "file":
+            other = scoped_file(body.get("other"), literal=True)
+            return dict(text=git("diff", "--no-index", *options, "--", other, path, diff=True))
+        if source == ":staged":
+            return dict(text=git("diff", "--cached", *options, "--", path))
+        revisions = []
+        if source == ":index":
+            present = git("ls-files", "--", path)
+        else:
+            commit = git("rev-parse", "--verify", "--quiet", "HEAD", diff=True).strip() if source == "HEAD" else revision(source)
+            present = commit and git("ls-tree", "-z", commit, "--", path)
+            revisions.append(commit)
+        if not present and (root / path).is_file():
+            return dict(text=git("diff", "--no-index", *options, "--", "/dev/null", path, diff=True))
+        if not present:
+            raise ValueError(tr("Файл не найден"))
+        return dict(text=git("diff", *options, *revisions, "--", path))
+
+    def working(name):
+        file = root / name
+        if not file.is_file():
+            return None
+        with file.open("rb") as stream:
+            raw = stream.read(LIMIT + 1)
+        if len(raw) > LIMIT:
+            raise ValueError(tr("Файл больше 8 МБ."))
+        return raw.decode("utf-8")
+
+    def stored(ref):
+        # Resolve the scoped path in the project directory, even for a nested project.
+        if ref == ":index":
+            record = git("ls-files", "--stage", "-z", "--", path)
+            if not record:
+                return None
+            mode, oid, stage = record.partition("\t")[0].split()
+            if stage != "0":
+                raise ValueError(tr("В индексе есть конфликт. Выберите версию HEAD."))
+        else:
+            commit = git("rev-parse", "--verify", "--quiet", "HEAD", diff=True).strip() if ref == "HEAD" else revision(ref)
+            if not commit:
+                return None
+            record = git("ls-tree", "-z", commit, "--", path)
+            if not record:
+                return None
+            mode, _, oid = record.partition("\t")[0].split()
+        if mode not in ("100644", "100755"):
+            raise ValueError(tr("Укажите файл без символических ссылок"))
+        return git("cat-file", "blob", oid, errors="strict")
+
+    def text(value):
+        if value is None:
+            return None
+        if "\0" in value:
+            raise ValueError(tr("Двоичный файл. Сравнение текста недоступно."))
+        return value.removeprefix("\ufeff").replace("\r\n", "\n")
+
+    try:
+        if body["op"] == "moduleHead":
+            return {"text": text(stored("HEAD")) or ""}
+        left = stored(":index") if source == ":staged" else working(path)
+        if source == "file":
+            right = working(scoped_file(body.get("other"), literal=True))
+            if left is None or right is None:
+                raise ValueError(tr("Файл не найден"))
+        else:
+            right = stored("HEAD" if source == ":staged" else source)
+        if left is None and right is None:
+            raise ValueError(tr("Файл не найден"))
+        return dict(left=text(left), right=text(right))
+    except UnicodeDecodeError:
+        raise ValueError(tr("Файл не в кодировке UTF-8. Сравнение текста недоступно.")) from None
+
+
 def _execute(workspace, body, project, root, gone):
     external = Path(project["path"]) if project["kind"] == "external" else None
     scope = [external.name, external.stem] if external else ["."]
@@ -458,6 +543,8 @@ def _execute(workspace, body, project, root, gone):
     if op not in READ and op not in ("ours", "theirs", "stage", "stageProject", "unstage", "unstageProject"):
         if getattr(workspace, "git_pending", None) and op != "connect" and git_ops.Operations(workspace, git, in_project).pending():
             raise ValueError(tr(git_ops.BUSY))
+    if op in ("filePair", "moduleHead"):
+        return file_versions(root, body, scoped_file, git, revision)
     if op == "blame":
         path = scoped_file(body.get("path"), literal=True)
         return blame(git, root / path, path, body, gone)
