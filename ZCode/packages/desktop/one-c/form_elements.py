@@ -986,11 +986,11 @@ def project(dump, rel, raw, structure, draft, support, mode, renames=None, pictu
         elif "changeChoices" in step:
             raw, name = change_choices(raw, step["changeChoices"], available, support, mode, dump, owner)
         elif "appearance" in step:
-            source = extension_forms.original(dump, rel) if b"<BaseForm" in raw else None
+            appearance_source = extension_forms.original(dump, rel) if b"<BaseForm" in raw else None
             spec = step["appearance"]
             parts = spec.get("parts") if isinstance(spec, dict) else None
-            fields = appearance_fields(dump, rel, raw, draft, source) if isinstance(parts, dict) and "filter" in parts else None
-            raw = form_appearance.update(raw, spec, support, mode, source, fields)
+            fields = appearance_fields(dump, rel, raw, draft, appearance_source) if isinstance(parts, dict) and "filter" in parts else None
+            raw = form_appearance.update(raw, spec, support, mode, appearance_source, fields)
             name = None
         elif "dynamicList" in step:
             spec = step["dynamicList"]
@@ -1030,13 +1030,12 @@ def project(dump, rel, raw, structure, draft, support, mode, renames=None, pictu
             available = owner_paths(dump, rel, raw, owner)
         elif "renameItem" in step:
             spec = step["renameItem"]
-            raw, changes = form_rename.rename(dump, rel, raw, spec, support, mode)
-            for key in list(pictures):
-                owner, filename = key
-                if owner in changes:
-                    pictures[changes[owner], filename] = pictures.pop(key)
+            raw, renamed = form_rename.rename(dump, rel, raw, spec, support, mode)
+            for picture_owner, filename in list(pictures):
+                if picture_owner in renamed:
+                    pictures[renamed[picture_owner], filename] = pictures.pop((picture_owner, filename))
             if renames is not None:
-                renames.append((spec, changes))
+                renames.append((spec, renamed))
             name = spec["newName"]
         elif "move" in step:
             raw = move(raw, step["move"], support, mode)
