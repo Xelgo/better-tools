@@ -122,7 +122,10 @@ process passes it to nativeTheme and repaints the window background. Before the 
 theme from .BetterTools itself. The reader writes the same choice into data-theme of the page.
 The preload exposes oneCSaveSettings(name, text). Electron owns the save dialog and the write.
 It returns canceled, error or an empty object.
-Settings files are read and checked by the renderer, see exported() and imported().
+General settings files are read and checked by the renderer, see exported() and imported().
+The BSL settings dialog exports better-tools-bsl.json through the same file picker. The reader
+validates imports and writes profile and project preferences via /api/bsl-settings. It builds
+the analyzer configuration in workspace storage and invalidates only affected language servers.
 Tree commands are scoped to the focused navigator. Their shortcuts may overlap editor-only
 commands, but never global commands. Menu hints and keyboard dispatch share one command
 list. The reader validates named keys and the same conflict rules within each workspace.

@@ -102,6 +102,7 @@ window.ideSettings = (() => {
     ["keys", tr("Горячие клавиши"), "keyboard", shortcuts],
     ["interface", tr("Интерфейс"), "layout-dashboard", appearance],
     ["editor", tr("Редактор"), "code", editorSettings],
+    ["modules", tr("Модули BSL"), "file-code", (host, draft) => bslSettings.open(host, draft, saveFile)],
     ["debug", tr("Отладка"), "bug", profiles],
     ["transfer", tr("Импорт и экспорт"), "arrow-left-right", transfer],
   ];
@@ -742,7 +743,8 @@ window.ideSettings = (() => {
       const own = Object.entries(draft.bindings).filter(([id, key]) => key !== defaults[id] ? key || bindings[id] || id in saved.bindings
         : !recentKey.test(key));
       if (!checkedEditor(draft.editor)) delete draft.editor;
-      const { toolbar: buttons, serverCalls: calls, gitColors, theme, language, ...settings } = draft;
+      const { toolbar: buttons, serverCalls: calls, gitColors, theme, language, modules, ...settings } = draft;
+      if (modules) await bslSettings.save(modules);
       apply(await projects.post({ settings: { ...settings, bindings: Object.fromEntries(own) } }, "ide-settings"));
       if (active?.ready && active.mode === "bsl" && !$("inspector").hidden) paintPalette(active);
       if (buttons) await buttonBar.replace(buttons).catch(error => {

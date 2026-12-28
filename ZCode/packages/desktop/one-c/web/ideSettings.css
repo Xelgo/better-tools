@@ -208,3 +208,88 @@ body[data-density="large"] :is(#wsDialog, #wsOwnerDialog, .dbgInspector) {
   color: var(--accent);
   padding-block: var(--ui-gap);
 }
+
+#wsDialog:has(#bslPreferences) {
+  width: min(96vw, 1080px);
+}
+.idePreferences:has(#bslPreferences) {
+  height: min(74vh, 650px);
+}
+#bslPreferences {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-gap);
+  min-height: 100%;
+}
+#bslPreferences .wsField {
+  grid-template-columns: minmax(120px, 1fr) minmax(120px, 1.2fr);
+}
+.bslRow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--ui-gap);
+  margin-bottom: var(--ui-gap);
+}
+#wsFields .bslRow :is(input:not([type="checkbox"]), select) {
+  flex: 1 1 150px;
+}
+.bslTabs {
+  border-bottom: 1px solid var(--line);
+  padding-bottom: var(--ui-gap);
+}
+.bslTabs .wsCheck {
+  margin-left: auto;
+}
+#bslBody {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+  flex: 1;
+}
+.bslSplit {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  gap: var(--ui-inset);
+  margin-top: var(--ui-inset);
+}
+#wsFields #bslPreview, #bslRuleList {
+  background: var(--bg);
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  overflow: auto;
+  white-space: pre;
+}
+#wsFields #bslPreview {
+  line-height: 1.6;
+}
+#bslRuleList {
+  height: min(38vh, 338px);
+  white-space: normal;
+}
+#bslRuleList summary {
+  padding: var(--ui-pad);
+  cursor: pointer;
+  font-weight: 600;
+}
+#bslRuleList label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: var(--ui-pad) 4px var(--ui-pad) 24px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+#bslRuleList code {
+  margin-left: auto;
+  color: var(--muted);
+  max-width: 48%;
+}
+#bslRuleList label:hover, #bslRuleList summary:hover {
+  background: var(--active);
+}
+#bslResult {
+  color: var(--muted);
+}

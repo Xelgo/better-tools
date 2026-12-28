@@ -17,6 +17,7 @@ from base_status import BaseStatus
 from event_log import EventLog
 import ibcmd_auth
 import ide_settings
+import bsl_settings
 from metadata import Dump, EXTERNAL_FORMATS
 from metadata_merge import Comparison
 from extension_borrow import borrow, original_location, refresh_form
@@ -596,6 +597,8 @@ class Workspace:
                         continue
                 owner = next((p for p in self.state["projects"] if p["id"] == project["owner"]), {})
                 self.languages[dump] = LanguageServer(dump, self.analyzer_host, tuple(dependencies),
+                                                       rules=bsl_settings.overrides(
+                                                           bsl_settings.read(self) | bsl_settings.read(self, project)),
                                                        install=self.analyzer, events=self.events,
                                                        configuration=project["kind"] == "configuration",
                                                        platform_version=project.get("version") or owner.get("version", ""))
@@ -639,7 +642,15 @@ class Workspace:
             if base.pop("protectedPassword", None):
                 base["hasPassword"] = True
         roots = {}
+        bsl_defaults = bsl_settings.read(self)
         for p in data["projects"]:
+            if p["kind"] != EXTERNAL_FOLDER:
+                preferences = bsl_defaults | bsl_settings.read(self, p)
+                if bsl_settings.disabled(preferences):
+                    p["bslChecksDisabled"] = True
+                formatting = preferences.get("formatting")
+                if formatting:
+                    p["bslFormatting"] = formatting
             p["prefix"] = prefix(p["id"])
             folder = project_folder(p)
             try:

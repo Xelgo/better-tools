@@ -242,7 +242,12 @@ class LanguageServer:
         return getattr(dump, "sheet_configuration" if getattr(dump, "external", None) else "base_dump", None)
 
     def __init__(self, dump, analyzer_host=None, dependencies=(), *, install=None, events=None,
-                 configuration=False, platform_version=""):
+                 configuration=False, platform_version="", rules=None):
+        from bsl_settings import ANALYZER_CODES
+        self.rules = rules or {}
+        self.disabled = frozenset(code for code, enabled in self.rules.items() if not enabled)
+        self.analyzer_rules = {k: v for k, v in self.rules.items() if k in ANALYZER_CODES}
+        self.skip_analyzer = ANALYZER_CODES <= self.disabled
         self.install = install or AnalyzerInstall(runtime(dump.root), analyzer_host is not None)
         self.events = events
         self.reason = ""
@@ -275,6 +280,20 @@ class LanguageServer:
         self.version = ''
         self.diagnostics = False
         self.quick_fixes = False
+
+    @property
+    def skip_checks(self):
+        from module_rules import CODES
+        return self.skip_analyzer and all(code in self.disabled for code in CODES)
+
+    def update_local_rules(self, rules):
+        # The Rust configuration is fixed at startup. Local checks read one immutable set per request.
+        from bsl_settings import ANALYZER_CODES
+        if self.analyzer_rules != {k: v for k, v in rules.items() if k in ANALYZER_CODES}:
+            return False
+        self.disabled = frozenset(code for code, enabled in rules.items() if not enabled)
+        self.rules = rules
+        return True
 
     def status(self):
         with self.lifecycle:
@@ -369,16 +388,17 @@ class LanguageServer:
         # Without a main configuration the analyzer needs the folder of an extension itself as its root.
         # An external object then gets only the version: the names of its configuration are not visible.
         known = self.configuration or self.base_dump is not None
-        tuned = not self._own_settings() and (
+        own = self._own_settings()
+        tuned = not own and (
             known and UNRESOLVED_NAME or (known or self.dump.external) and self.platform_version)
         # The analyzer skips these folders itself only in its own root. Settings cannot exclude another volume.
         skipped = [folder / name for name in (".git", "build", ".vscode")] if self.configuration else []
         temp = temp_parent()
         if temp and not same_volume(folder, temp) and any(path.exists() for path in skipped):
             tuned = False
-        if self.base_dump is None and not excluded and not tuned:
+        if self.base_dump is None and not excluded and not tuned and not self.analyzer_rules:
             return folder
-        alone = tuned and not known
+        alone = (tuned or bool(self.analyzer_rules)) and not known
 
         self.analysis_dir = temporary_directory(prefix="better-tools-bsl-", ignore_cleanup_errors=True)
         root = Path(self.analysis_dir.name).resolve()
@@ -397,13 +417,27 @@ class LanguageServer:
         elif alone:
             excluded = []
 
+        # JSON has no extends. Keep the native JSON settings when only the selected rules
+        # require a temporary root. TOML remains necessary for workspace exclusions and edges.
+        if own and own.suffix == ".json" and self.analyzer_rules and not excluded and self.configuration:
+            data = json.loads(checked(own).read_text("utf-8-sig"))
+            if not isinstance(data, dict):
+                raise ValueError(tr("Не удалось прочитать настройки модулей BSL."))
+            diagnostics = data.setdefault("diagnostics", {})
+            parameters = diagnostics.setdefault("parameters", {}) if isinstance(diagnostics, dict) else None
+            if not isinstance(parameters, dict):
+                raise ValueError(tr("Не удалось прочитать настройки модулей BSL."))
+            parameters.update(self.analyzer_rules)
+            data["configurationRoot"] = base.as_posix()
+            (root / own.name).write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+            return root
+
         config = folder / "bsl-analyzer.toml"
         settings = f"extends = {quoted(config)}\n" if config.is_file() else ""
-        if tuned:
-            if self.platform_version:
-                settings += f'min_platform_version = "{self.platform_version}"\n'
-            if same_volume(folder, root):
-                excluded += skipped
+        if tuned and self.platform_version:
+            settings += f'min_platform_version = "{self.platform_version}"\n'
+        if (tuned or self.analyzer_rules) and same_volume(folder, root):
+            excluded += skipped
         settings += "[source]\n" if alone else f"[source]\nroot = {quoted(base)}\n"
         if self.base_dump is not None or alone:
             # Never import another project's own edges. Each process receives
@@ -435,8 +469,12 @@ class LanguageServer:
             # exclude 只接受相对配置文件的目录。服务目录和临时配置始终在工作区的同一卷上。
             paths = [Path(os.path.relpath(path, root)).as_posix() for path in excluded]
             settings += f"exclude = {json.dumps(paths, ensure_ascii=False)}\n"
-        if tuned and known:
-            settings += f"[diagnostics.parameters]\nUnresolvedName = {str(UNRESOLVED_NAME).lower()}\n"
+        parameters = {"UnresolvedName": UNRESOLVED_NAME} if tuned and known else {}
+        parameters.update(self.analyzer_rules)
+        if parameters:
+            settings += "[diagnostics.parameters]\n"
+            for code, enabled in sorted(parameters.items()):
+                settings += f"{code} = {str(enabled).lower()}\n"
         (root / "bsl-analyzer.toml").write_text(settings, encoding="utf-8")
         return root
 
@@ -671,6 +709,8 @@ class LanguageServer:
     def _diagnose(self, uri, rel, text):
         from module_rules import check
         from module_slots import filter_diagnostics
+        if self.skip_analyzer:
+            return dict(items=check(text, rel, self.dump, disabled=self.disabled))
         if self.pull:
             report = self._request('textDocument/diagnostic', dict(textDocument=dict(uri=uri)), 60)
             items = report.get('items') if isinstance(report, dict) else None
@@ -684,7 +724,7 @@ class LanguageServer:
         fixes = self._fixable(uri, items)
         # The analyzer has no quick fixes for our own rules.
         return dict(items=[dict({k: d[k] for k in ('range','severity','message','code','tags') if k in d},
-                                quickFix=self._key(d) in fixes) for d in items + check(text, rel, self.dump)])
+                                quickFix=self._key(d) in fixes) for d in items + check(text, rel, self.dump, disabled=self.disabled)])
 
     def _check_file(self, uri, rel, path, saved=False):
         """MCP checks disk under the document lock. The last LSP buffer may lag even a clean tab."""
@@ -699,16 +739,17 @@ class LanguageServer:
         if version and lines(draft) == text:
             text = draft
         # The last report may be older than changes in other modules.
-        self._sync(uri, text, force=True)
+        if not self.skip_analyzer:
+            self._sync(uri, text, force=True)
         try:
             result = dict(self._diagnose(uri, rel, text), revision=sha256(raw).hexdigest(), platform=self.platform)
             if saved:
                 result["textHash"] = sha256(lines(text).encode()).hexdigest()
             return result
         finally:
-            if not version:
+            if not self.skip_analyzer and not version:
                 self._close_document(uri)
-            elif draft != text:
+            elif not self.skip_analyzer and draft != text:
                 self._sync(uri, draft)
 
     def assist(self, body):
@@ -720,7 +761,7 @@ class LanguageServer:
         if action in ('diagnostic', 'projectFiles', 'checkFile') and not self.diagnostics:
             return dict(state='unsupported')
         if action == 'projectFiles':
-            return dict(paths=sorted(project_files(self.dump)))
+            return dict(paths=[] if self.skip_checks else sorted(project_files(self.dump)))
         path = self.dump.path(body['path'])
         if (action not in ('completion','signatureHelp','hover','close','diagnostic','checkFile')
                 or path.suffix.lower() != '.bsl'):
@@ -730,6 +771,8 @@ class LanguageServer:
             missing(self.dump,body['path'])
         document = self.external_root / path.relative_to(self.dump.root) if self.external_root else path
         uri = document.as_uri()
+        if self.skip_checks and (action == 'diagnostic' or action == 'checkFile' and not body.get('saved')):
+            return dict(skipped=True, items=[])
         if self.external_root and action in ('close','checkFile'):
             self._refresh_external()
         if (action == 'diagnostic' or action == 'checkFile' and not body.get('saved')) and not self.dump.permission(
@@ -756,7 +799,8 @@ class LanguageServer:
             if not isinstance(text,str):
                 raise ValueError(tr('Неверный текст модуля'))
             if action == 'diagnostic':
-                self._sync(uri, text)
+                if not self.skip_analyzer:
+                    self._sync(uri, text)
                 return self._diagnose(uri,body['path'],text)
             line, char = body['line'], body['character']
             if not all(isinstance(n,int) and n>=0 for n in (line,char)):

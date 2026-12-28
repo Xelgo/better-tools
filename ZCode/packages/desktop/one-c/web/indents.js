@@ -2,6 +2,13 @@
 window.bslIndents = (() => {
   const leading = line => line.match(/^[ \t]*/)[0];
   const writable = model => model?.getLanguageId() === "bsl" && !editor.getOption(monaco.editor.EditorOption.readOnly);
+  const options = path => projects.forPath(path)?.project.bslFormatting;
+  function configure({ model, path }) {
+    const prefs = options(path);
+    if (prefs?.mode === "custom")
+      model.updateOptions({ tabSize: prefs.tabSize, indentSize: prefs.tabSize, insertSpaces: prefs.spaces });
+    else model.detectIndentation(false, 4);
+  }
   function unit(model) {
     const { insertSpaces, tabSize } = model.getOptions();
     return insertSpaces ? " ".repeat(tabSize) : "\t";
@@ -11,13 +18,15 @@ window.bslIndents = (() => {
   function continuation(model, line) {
     const previous = model.getLineContent(line), text = previous.trimStart();
     if (text.startsWith("#")) return;
+    const fmt = options(active?.path || "");
+    const indentMethod = fmt?.mode !== "custom" || fmt.indentMethod;
     let extra = 0, start, wrapped;
     const string = codeFolding.scan(text, (word, keyword) => {
       const end = codeFolding.headerEnd(word);
       if (keyword && keyword.role !== "close") start = keyword.kind;
       if (end && start !== end) wrapped = end;
       if (keyword?.role === "close") extra = Math.max(0, extra - 1);
-      else if (end || keyword?.kind === "method" || keyword?.kind === "try" || word === "иначе" || word === "else") {
+      else if (end || (indentMethod && keyword?.kind === "method") || keyword?.kind === "try" || word === "иначе" || word === "else") {
         if (keyword?.role === "mid") extra = Math.max(1, extra);
         else extra++;
       }
@@ -118,13 +127,21 @@ window.bslIndents = (() => {
   async function formatBlock() {
     const model = editor.getModel();
     if (!writable(model)) return;
+    const fmt = options(active.path);
+    if (fmt?.mode === "off") {
+      status(tr("Форматирование выключено в настройках модулей BSL."));
+      return;
+    }
     const selection = editor.getSelection();
     let first = selection.startLineNumber, last = lastLine(selection);
     if (selection.isEmpty()) {
       const { routines } = bslOutline(model);
       const method = routines.findLast(m => m.line <= first && first <= m.end);
       const version = model.getVersionId();
-      const answer = await ask(method ? tr("Где выровнять отступы?") : tr("Выровнять отступы во всём модуле?"), {
+      const question = fmt?.mode === "custom"
+        ? (method ? tr("Что форматировать?") : tr("Форматировать весь модуль?"))
+        : (method ? tr("Где выровнять отступы?") : tr("Выровнять отступы во всём модуле?"));
+      const answer = await ask(question, {
         title: tr("Форматирование"), yes: tr("Форматировать"),
         choice: method && { label: tr("Код"), options: [tr("Текущий метод ({name})", { name: (method.name) + "" }), tr("Весь модуль")] },
       });
@@ -138,7 +155,14 @@ window.bslIndents = (() => {
         last = Math.min(last, method.end, next ? next.line - 1 : last);
       }
     }
-    const lines = model.getLinesContent(), levels = codeFolding.indentLevels(lines);
+    const lines = model.getLinesContent();
+    if (fmt?.mode === "custom") {
+      const range = new monaco.Range(first, 1, last, model.getLineMaxColumn(last));
+      const text = bslFormatter.format(lines, fmt, first, last).join(model.getEOL());
+      if (model.getValueInRange(range) !== text) apply([{ range, text }]);
+      return;
+    }
+    const levels = codeFolding.indentLevels(lines);
     const step = unit(model), { tabSize } = model.getOptions(), edits = [];
     for (let line = first; line <= last; line++) {
       const start = levels[line]?.start;
@@ -175,5 +199,5 @@ window.bslIndents = (() => {
       });
     }
   }
-  return { install };
+  return { install, configure };
 })();
