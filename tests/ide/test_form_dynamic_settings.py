@@ -380,3 +380,189 @@ class ListEditor(McpArea):
         page.wait_for_function("""path => active.doc.nodes.some(n => n.props.some(
             p => p.key === 'DataPath' && p.value === path))""", arg=nested)
         self.assertEqual(original, self.file.read_bytes())
+
+    def source_fixture(self, settings, always=""):
+        raw = self.fixture("<ListSettings/>")
+        body = f'<Settings xsi:type="DynamicList">{settings}<ListSettings/></Settings>'
+        if always:
+            body = f"<UseAlways><Field>{always}</Field></UseAlways>" + body
+        raw = raw.replace(list_settings(self.table).encode(), body.encode())
+        self.file.write_bytes(raw)
+        return raw
+
+    def dialog(self):
+        url = self.enterContext(reader(self.root))
+        browser = self.enterContext(sync_playwright()).chromium.launch()
+        self.addCleanup(browser.close)
+        page = browser.new_page(viewport={"width": 1510, "height": 960})
+        page.goto(url)
+        page.wait_for_selector("#tree .row")
+        page.evaluate("path => window.openReference(path)", self.data["path"] + ".xml")
+        page.locator(f'#formData [data-form-path="{self.list_name}"] [data-field]').dblclick()
+        return page
+
+    def test_reference_snapshot_and_revision(self):
+        from check_forms import descriptor, write
+        from xml.etree import ElementTree
+
+        target = name()
+        path = f"Catalogs/{target}.xml"
+        write(self.root, path, descriptor("Catalog", target))
+        attrs = "".join(f"<Attribute><Properties><Name>{k}</Name><Type><Type>cfg:CatalogRef.{target}</Type></Type>"
+                        "</Properties></Attribute>" for k in ("Первый", "Второй"))
+        file = self.root / f"Documents/{self.data['doc']}.xml"
+        file.write_bytes(file.read_bytes().replace(b"<ChildObjects>", b"<ChildObjects>" + attrs.encode(), 1))
+        original = self.fixture("<ListSettings/>")
+        self.attach("configuration", self.root)
+        first, second = (self.list_name + "." + k for k in ("Первый", "Второй"))
+        with mock.patch.object(ElementTree, "parse", wraps=ElementTree.parse) as parse:
+            def reads():
+                return sum(str(c.args[0]) == str(self.root / path) for c in parse.call_args_list)
+
+            direct = self.request(SNAPSHOT)["dataPaths"]
+            self.assertIn(first, direct)
+            self.assertNotIn(first + ".Description", direct)
+            self.assertEqual(reads(), 0)
+            children = self.request(SNAPSHOT, listReference=first)["dataPaths"]
+            self.assertIn(first + ".Description", children)
+            self.assertNotIn(second + ".Description", children)
+            self.assertIn(second + ".Code", self.request(SNAPSHOT, listReference=second)["dataPaths"])
+            self.assertEqual(reads(), 1)
+            extra = "<Attribute><Properties><Name>Цвет</Name></Properties></Attribute>"
+            write(self.root, path, descriptor("Catalog", target, extra))
+            self.assertIn(first + ".Цвет", self.request(SNAPSHOT, listReference=first)["dataPaths"])
+            self.assertEqual(reads(), 2)
+        self.assertEqual(original, self.file.read_bytes())
+
+    def test_always_checks_only_added_paths(self):
+        unknown = self.list_name + ".ОбщееПоле"
+        raw = self.source_fixture(f"<MainTable>{self.table}</MainTable>", unknown)
+        new = self.list_name + ".Date"
+        saved = self.edit(raw, sections=dict(always=[unknown, new]))
+        self.assertEqual([e.text for e in xml(saved).iterfind(".//UseAlways/Field")], [unknown, new])
+        with self.assertRaisesRegex(ValueError, "Колонка"):
+            self.edit(saved, sections=dict(always=[unknown, self.list_name + ".Чужое"]))
+        self.assertEqual(self.file.read_bytes(), raw)
+
+    def manual_source(self, *, off=False, keyed=False):
+        return (("<AutoFillAvailableFields>false</AutoFillAvailableFields>" if off else "") +
+                "<ManualQuery>true</ManualQuery><QueryText>ВЫБРАТЬ Т.Дата КАК Дата "
+                "{ВЫБРАТЬ Дата} ИЗ Документ." + self.data["doc"] + " КАК Т</QueryText>" +
+                ("<KeyType>FieldValue</KeyType><KeyField>Дата</KeyField>" if keyed else ""))
+
+    def test_off_is_unchecked(self):
+        raw = self.source_fixture(self.manual_source(off=True), self.list_name + ".Дата")
+        state = self.edit(raw, sections=dict(order=[]))
+        self.assertEqual(state, raw)
+        self.attach("configuration", self.root)
+        item = self.request(SNAPSHOT)["dataPaths"][self.list_name]
+        self.assertTrue(item["unchecked"])
+        self.assertEqual(item["lostAlways"], [])
+
+    def test_only_auto_save_changes_with_existing_key(self):
+        raw = self.source_fixture(self.manual_source(off=True, keyed=True) +
+                                  "<AutoSaveUserSettings>false</AutoSaveUserSettings>")
+        self.attach("configuration", self.root)
+        args = dict(name=self.list_name, revision=self.request(SNAPSHOT)["revision"])
+        state = self.request(TOOL, **args, settings=dict(autoSave=True))
+        expected = raw.replace(b"<AutoSaveUserSettings>false</AutoSaveUserSettings>", b"")
+        self.assertEqual(self.file.read_bytes(), expected)
+        invalid = self.ask(TOOL, self.root.name, formPath=self.form, name=self.list_name,
+                           revision=state["revision"], settings=dict(keys=["Другая"]))
+        self.assertIn("error", invalid)
+        self.assertEqual(self.file.read_bytes(), expected)
+
+    def test_apply_preserves_hidden_settings(self):
+        original = self.source_fixture(f"<AutoFillAvailableFields>false</AutoFillAvailableFields><MainTable>{self.table}</MainTable>")
+        page = self.dialog()
+        expect(page.locator("#listAutoFill")).to_be_hidden()
+        page.click("#wsApply")
+        expect(page.locator("#wsDialog")).to_be_hidden()
+        self.assertFalse(page.evaluate("active.dirty"))
+        self.assertEqual(original, self.file.read_bytes())
+
+    def test_apply_and_edit_without_main_table(self):
+        original = self.source_fixture(self.manual_source() + "<AutoSaveUserSettings>false</AutoSaveUserSettings>")
+        page = self.dialog()
+        page.click("#wsApply")
+        expect(page.locator("#wsDialog")).to_be_hidden()
+        self.assertFalse(page.evaluate("active.dirty"))
+        self.assertEqual(original, self.file.read_bytes())
+        page.locator(f'#formData [data-form-path="{self.list_name}"] [data-field]').dblclick()
+        page.check("#listAutoSave")
+        page.click("#wsApply")
+        expect(page.locator("#wsDialog")).to_be_hidden()
+        self.assertEqual(page.evaluate("active.structure.formSteps.at(-1).dynamicList.settings"), dict(autoSave=True))
+        page.evaluate("saveActive()")
+        page.wait_for_function("!active.dirty && !active.saving")
+        self.assertEqual(self.file.read_bytes(), original.replace(b"<AutoSaveUserSettings>false</AutoSaveUserSettings>", b""))
+
+    def test_timestamp_width(self):
+        raw = self.fixture("<ListSettings/>")
+        for date in ("2026-1-1T1:1:1", "2026-02-29T13:30:00", "2026-01-01T01:01:01Z"):
+            with self.subTest(date=date), self.assertRaisesRegex(ValueError, "дату"):
+                self.edit(raw, sections=dict(parameters=[dict(name="Дата", type="xs:dateTime", value=date)]))
+        valid = dict(name="Дата", type="xs:dateTime", value="2024-02-29T23:59:59")
+        self.assertIn(valid["value"].encode(), self.edit(raw, sections=dict(parameters=[valid])))
+
+    def test_auto_clears_key_in_mcp(self):
+        raw = self.source_fixture(self.manual_source(keyed=True))
+        self.attach("configuration", self.root)
+        self.request(TOOL, name=self.list_name, revision=self.request(SNAPSHOT)["revision"], settings=dict(keyType="Auto"))
+        self.assertEqual(self.file.read_bytes(), raw.replace("<KeyType>FieldValue</KeyType><KeyField>Дата</KeyField>".encode(), b""))
+
+    def test_auto_clears_key_in_dialog(self):
+        raw = self.source_fixture(self.manual_source(keyed=True))
+        page = self.dialog()
+        page.select_option("#listKeyType", "")
+        page.click("#wsApply")
+        expect(page.locator("#wsDialog")).to_be_hidden()
+        page.evaluate("saveActive()")
+        page.wait_for_function("!active.dirty && !active.saving")
+        self.assertEqual(self.file.read_bytes(), raw.replace("<KeyType>FieldValue</KeyType><KeyField>Дата</KeyField>".encode(), b""))
+
+    def test_xml_characters(self):
+        raw = self.fixture("<ListSettings/>")
+        for char in ("\uffff", "\ufffe", "\ud800", "\x01"):
+            with self.subTest(char=char), self.assertRaisesRegex(ValueError, "настроек списка"):
+                self.edit(raw, sections=dict(calculated=[dict(name="Поле", expression=char)]))
+        valid = "Я\t\n\U00010000\ufffd"
+        self.assertIn(valid.encode(), self.edit(raw, sections=dict(calculated=[dict(name="Поле", expression=valid)])))
+        self.assertEqual(raw, self.file.read_bytes())
+
+    def test_prefixed_sections_and_neighbours(self):
+        marker = ("<dcsset:viewMode>Normal</dcsset:viewMode>"
+                  "<dcsset:userSettingID>63939c34-3cab-415d-8911-556efae72486</dcsset:userSettingID>")
+        body = ('<ListSettings xmlns:dcsset="http://v8.1c.ru/8.1/data-composition-system/settings">'
+                f'<dcsset:filter>{marker}</dcsset:filter><!-- keep -->\n<dcsset:order/></ListSettings>')
+        raw = self.fixture(body)
+        for newline in (b"\n", b"\r\n"):
+            original = raw.replace(b"\r\n", b"\n").replace(b"\n", newline)
+            order = self.edit(original, sections=dict(order=[dict(field="Date", direction="Asc")]))
+            left, right = original.split(b"<dcsset:order/>")
+            self.assertEqual(left, order.split(b"<dcsset:order>")[0])
+            self.assertEqual(right, order.split(b"</dcsset:order>")[1])
+            rule = dict(field="Date", comparison="Filled", type="", value="")
+            filtered = self.edit(order, sections=dict(filter=[rule]))
+            left, right = order.split(b"<dcsset:filter>")
+            self.assertEqual(left, filtered.split(b"<dcsset:filter>")[0])
+            self.assertEqual(right, marker.encode() + filtered.split(marker.encode())[1])
+            self.assertEqual(xml(filtered).findtext(".//filter/item/left"), "Date")
+            changed = self.edit(filtered, settings=dict(read=False), sections=dict(order=[dict(field="Date", direction="Desc")]))
+            self.assertEqual(changed, filtered.replace(b">Asc<", b">Desc<").replace(
+                b"<DynamicDataRead>true", b"<DynamicDataRead>false"))
+
+    def test_kept_table_blocks_removing_its_list(self):
+        from app import revision, save
+
+        raw = self.source_fixture(f"<MainTable>{self.table}</MainTable>", self.list_name + ".ОбщееПоле")
+        table = f'<Table name="{name()}" id="100"><DataPath>{self.list_name}</DataPath></Table>'
+        raw = raw.replace(b"<ChildItems>", b"<ChildItems>" + table.encode(), 1)
+        self.file.write_bytes(raw)
+        steps = [dict(dynamicList=dict(name=self.list_name, sections=dict(
+            always=[self.list_name + ".ОбщееПоле", self.list_name + ".Date"]))), dict(removeAttribute=dict(name=self.list_name))]
+        body = dict(path=self.rel, revision=revision(raw), changes={}, structure=dict(formSteps=steps))
+        for preview in (True, False):
+            with self.subTest(preview=preview), self.assertRaisesRegex(ValueError, "DataPath"):
+                save(Dump(self.root), body, preview=preview)
+            self.assertEqual(raw, self.file.read_bytes())

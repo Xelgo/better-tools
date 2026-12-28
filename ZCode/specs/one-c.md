@@ -2514,6 +2514,12 @@ diagnostics. Never invent XML event bindings for object or manager procedures.
 - Structural previews update the navigator and an open form's owner attributes immediately. Undo, redo, discard and save keep them consistent. Preserve independent form edits.
 - Delete and the form element context menu remove selected controls in the form draft. Undo and redo work before save. Both the editor and MCP remove_form_elements use a revision-checked XML patch that preserves owner attributes, form data, commands and module code. Reject protected nodes, invalid selections and implicit subtree deletion.
 
+### Динамические списки формы (#381)
+- При открытии формы снимок содержит прямые поля списка, параметры и разделы настроек. Раскрытие ссылки в IDE или `listReference` в `get_form_layout_snapshot` → проверка ревизии формы в службе чтения → поля одной ссылки. IDE принимает ответ только для того же черновика. Кеш разбора XML принадлежит проекту и учитывает версию файла объекта.
+- IDE и MCP передают изменённые свойства. Применение без правок сохраняет файл побайтно. Выбор автоматического ключа очищает тип и поля ключа. При выключенном автозаполнении редактор помечает состав полей как непроверенный. Проверка совместимости ключа с автозаполнением срабатывает при отключении автозаполнения или изменении ключа.
+- В "Использовать всегда" проверять принадлежность только добавленных путей. Сохранять соседние разделы с их префиксами и настройками пользователя. Для даты требуется формат `ГГГГ-ММ-ДДTчч:мм:сс` и действительное время. Для текста допустимы символы XML 1.0.
+- Проверить снимок и раскрытие ссылок, повторное чтение после правки целевого объекта, выбор ключа в обоих клиентах и отказ при удалении реквизита, на который ссылается таблица.
+
 ### Копирование элементов формы
 - В дереве элементов и на предпросмотре Ctrl+C и Ctrl+V (⌘C и ⌘V на macOS) и контекстное меню работают с выделением. Текстовые поля и модуль используют обычный буфер.
 - Если браузер вернул NotAllowedError при чтении или записи, IDE подсказывает, как разрешить сайту доступ к буферу. Выделение и черновик сохраняются. Правило действует для элементов формы, реквизитов и объектов.
