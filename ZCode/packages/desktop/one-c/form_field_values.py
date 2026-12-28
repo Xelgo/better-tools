@@ -7,7 +7,7 @@ from language import tr
 from xml_schema import Field
 
 
-PICTURES = {"ChoiceButtonPicture", "ValuesPicture", "HeaderPicture"}
+PICTURES = {"ChoiceButtonPicture", "ValuesPicture", "HeaderPicture", "RowsPicture"}
 NESTED = PICTURES | {"Border", "TypeLink"}
 _CONTROL_TYPE = "{http://www.w3.org/2001/XMLSchema-instance}type"
 _BORDERS = {

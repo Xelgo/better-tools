@@ -94,9 +94,15 @@ class ListEditor(McpArea):
         for command in ("ListSettings", "SetDateInterval", "Post", "UndoPosting"):
             self.assertIn(command, props["CommandSet"]["choices"])
         self.assertFalse(props["AutoRefresh"]["readOnly"])
+        self.assertEqual(props["RowsPicture"]["kind"], "picture")
+        self.assertFalse(props["RowPictureDataPath"]["readOnly"])
         self.assertFalse(props["UserSettingsGroup"]["readOnly"])
         self.assertNotIn("ViewMode", props)
-        result = self.request(PROPERTIES, **args, changes=[dict(name="CommandSet", value=["Refresh"])])
+        result = self.request(PROPERTIES, **args, changes=[dict(name="RowsPicture", value="StdPicture.Print")])
+        state = self.request(SNAPSHOT)
+        item = next(i for i in state["children"] if i["name"] == table)
+        result = self.request(PROPERTIES, refs=[item["ref"]], revision=result["revision"],
+                              changes=[dict(name="CommandSet", value=["Refresh"])])
         self.request("add_form_element", revision=result["revision"], parent=table, dataPath=nested)
         state = self.request(SNAPSHOT)
         item = next(i for i in state["children"] if i["name"] == table)
@@ -104,6 +110,7 @@ class ListEditor(McpArea):
         self.request(PROPERTIES, revision=state["revision"], refs=[column["ref"]],
                      changes=[dict(name="HeaderPicture", value="StdPicture.Print"), dict(name="CellHyperlink", value=True)])
         element = xml(self.file).find(f".//Table[@name='{table}']")
+        self.assertEqual(element.findtext("RowsPicture/Ref"), "StdPicture.Print")
         self.assertEqual(element.findtext(".//HeaderPicture/Ref"), "StdPicture.Print")
         self.assertEqual(element.findtext(".//CellHyperlink"), "true")
         self.assertEqual(element.findtext("CommandSet/ExcludedCommand"), "Refresh")
