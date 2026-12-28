@@ -222,7 +222,7 @@ function refreshChildren(t, refreshed) {
   t.n.children = link(reconcileTree(t.n.children || [], refreshed), t.n);
   paint();
   if (active?.ready && active.mode === "form" && active.n.parent?.parent === t.n)
-    paintOutline(active);
+    $("formData").refreshSource?.(t.n);
 }
 async function expand(n) {
   await bslContext.expandMetadata(n);

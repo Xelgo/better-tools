@@ -52,6 +52,7 @@ export async function api(route, path = "Configuration.xml", body) {
   const data = JSON.parse(Buffer.concat(chunks).toString("utf8"));
   if (response.statusCode !== 200) {
     const error = Error(data.error || "HTTP " + response.statusCode);
+    error.status = response.statusCode;
     if (data.missingTypeReference) error.missingTypeReference = data.missingTypeReference;
     throw error;
   }

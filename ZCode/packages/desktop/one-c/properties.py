@@ -20,7 +20,7 @@ import configuration_fields as configuration
 from subscriptions import source_tag
 from form_resources import local_picture, picture_folder
 
-from metadata import LABELS, object_path, type_summary, validate_name, xml
+from metadata import EXTERNAL_FORMATS, LABELS, indexed, object_path, type_summary, validate_name, xml
 from data_types import adopted_types, attribute_source, read_types
 from metadata_defaults import HTTP_DEFAULTS, INPUT_ATTRIBUTES
 from xml_schema import COLLECTIONS, Field, _LOCALIZED, _SWITCHES, form_fields, initial_fields, metadata_field
@@ -622,6 +622,56 @@ def _picture_ref(field, item=None):
     return field.findtext("Ref", "")
 
 
+# Конфигуратор отбрасывает только эти свойства. Неизвестные узлы оставляем в файле.
+_STORAGE_FIELDS = {"Indexing", "FullTextSearch", "DataHistory"}
+_EXTERNAL_EXCLUDED = {
+    ("Attribute", False): _STORAGE_FIELDS | {"FillFromFillingValue", "FillValue"},
+    ("Attribute", True): _STORAGE_FIELDS,
+    ("TabularSection", False): {"LineNumberLength"},
+}
+
+
+def _external_legacy(raw):
+    owner = xml(raw)[0]
+    if owner.tag not in EXTERNAL_FORMATS:
+        return
+    pending = {}
+
+    def collect(parent, parent_ref, table=""):
+        for item, ref in indexed(parent, parent_ref, "ChildObjects"):
+            excluded = _EXTERNAL_EXCLUDED.get((item.tag, bool(table)))
+            if not excluded:
+                continue
+            name = item.findtext("Properties/Name")
+            for props, slot in indexed(item, ref):
+                if props.tag != "Properties":
+                    continue
+                bad = {key for child, key in indexed(props, slot) if child.tag in excluded}
+                if bad:
+                    identity = item.get("uuid") or (table, item.tag, name)
+                    pending[slot] = identity, bad
+            if item.tag == "TabularSection" and name:
+                collect(item, ref, name)
+
+    collect(owner, "0.0")
+    if pending:
+        for slot, (start, end) in _spans(raw, pending, whole=True).items():
+            identity, bad = pending[slot]
+            yield identity, raw[start:end], bad
+
+
+def clean_external_fields(original, updated):
+    # Сравниваем только Properties по идентификатору. Перемещение и правка соседей не меняют реквизит.
+    if original == updated:
+        return updated
+    legacy = list(_external_legacy(updated))
+    if not legacy:
+        return updated
+    before = {(key, raw) for key, raw, _ in _external_legacy(original)}
+    removed = {slot for key, raw, slots in legacy if (key, raw) not in before for slot in slots}
+    return _patch_sparse(updated, {}, removed, {}) if removed else updated
+
+
 def _project(raw, changes=(), *, explicit=False, title_languages=()):
     # Element indices are shared with Expat's start/end events during patching.
     if b"<!DOCTYPE" in raw or b"\x00" in raw:
@@ -804,8 +854,13 @@ def _project(raw, changes=(), *, explicit=False, title_languages=()):
             add(el, "UUID", el.get("uuid"), category="Служебные", suffix="@uuid")
         if "id" in el.attrib:
             add(el, "ID", el.get("id"), category="Служебные", suffix="@id")
+        excluded = ()
+        if metadata_settings and root[0].tag in EXTERNAL_FORMATS:
+            excluded = _EXTERNAL_EXCLUDED.get((el.tag, parent != ids[root[0]]), ())
         for field in prop_root:
             key = field.tag
+            if key in excluded:
+                continue
             mapping = schema.get(key) if form else metadata_field(el.tag, key) if metadata_settings else None
             if key in root_fields:
                 mapping = root_fields[key][2]
