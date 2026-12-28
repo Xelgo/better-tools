@@ -20,8 +20,23 @@ window.formCoreBridge = (() => {
     </style>
     <script src="formCore/core.min.js"></script></head><body><div id="form-preview"></div></body></html>`;
 
+  // Сверка расширения не должна читать choices у каждого поля. Сравниваем общий
+  // список один раз и учитываем исключение даже у уже открытых в палитре полей.
+  const compactLinks = new WeakMap();
+  function nodeSnapshot(nodes) {
+    const compact = compactLinks.get(nodes);
+    if (!compact) return JSON.stringify(nodes);
+    function property(p) {
+      const choices = compact.choices.get(p);
+      if (!choices) return p;
+      return Object.fromEntries(Object.keys(p).map(key => [key, key === "choices" ? choices : p[key]]));
+    }
+    return JSON.stringify([compact.targets, nodes.map(n => ({ ...n, props: n.props.map(property) }))]);
+  }
+
   function expand(doc) {
     const { propertyTemplates, linkTargets } = doc;
+    const choices = doc.baseFormAttributes && linkTargets ? new Map() : null;
     for (const { id, props } of doc.nodes) {
       for (let i = 0; i < props.length; i++) {
         const entry = props[i];
@@ -29,6 +44,7 @@ window.formCoreBridge = (() => {
           const template = propertyTemplates[entry];
           props[i] = { ...template, id: id + template.id };
         } else if (entry.key === "TypeLink" && Array.isArray(entry.choices)) {
+          choices?.set(entry, entry.choices);
           const [empty, exclude] = entry.choices;
           // Полный список нужен при показе свойств выбранного поля.
           Object.defineProperty(entry, "choices", {
@@ -42,6 +58,7 @@ window.formCoreBridge = (() => {
         }
       }
     }
+    if (choices?.size) compactLinks.set(doc.nodes, { targets: linkTargets, choices });
     delete doc.linkTargets;
     delete doc.propertyTemplates;
   }
@@ -506,5 +523,5 @@ window.formCoreBridge = (() => {
     const frame = $("preview").firstElementChild;
     if (frame?.t === t) cancel(frame);
   }
-  return { expand, show, invalidate, leave, reusable, panels: (t, times) => panelTimes.set(t, times), traces: () => traces.slice() };
+  return { expand, nodeSnapshot, show, invalidate, leave, reusable, panels: (t, times) => panelTimes.set(t, times), traces: () => traces.slice() };
 })();

@@ -263,7 +263,8 @@ window.watchMetadata = () => {
         const keys = ["layout", "bindingInfo", "formPaths", "mainPaths", "documentPurpose", "baseFormAttributes", "baseFormMembers", "extensionForm"];
         if (doc.baseFormAttributes || n.doc.baseFormAttributes) keys.push("nodes");
         for (const key of keys) {
-          if (JSON.stringify(n.doc[key]) === JSON.stringify(doc[key])) continue;
+          const snapshot = key === "nodes" ? formCoreBridge.nodeSnapshot : JSON.stringify;
+          if (snapshot(n.doc[key]) === snapshot(doc[key])) continue;
           n.doc[key] = doc[key];
           if (key === "nodes") {
             n.byId = new Map(doc.nodes.map(node => [node.id, node]));
