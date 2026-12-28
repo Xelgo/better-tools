@@ -154,11 +154,12 @@ globalThis.formControlLayout = (() => {
     return [basic, use, style, size, [data[kind]]];
   }
 
-  function table(v) {
+  function table(v, path, key) {
     return [
       ["Name Title DataPath TitleLocation Visible UserVisible Enabled ReadOnly Autofill SkipOnInput DefaultItem ChoiceMode MultipleChoice DisplayImportance", server],
       ["CommandBarLocation ChangeRowSet ChangeRowOrder CommandSet Representation RowInputMode SelectionMode RowSelectionMode RowActionsShowType",
         "Header Footer Output AutoInsertNewRow AutoAddIncomplete AutoMarkIncomplete SearchOnInput Shortcut", drag, tooltip,
+        path?.composerParent && key.endsWith(".UserSettings") ? "ViewMode ComplexSettingsViewMode" : "",
         "RowPictureDataPath RowsPicture HorizontalScrollBar VerticalScrollBar InitialListView InitialTreeView InitialRowActivation",
         "SearchStringLocation ViewStatusLocation SearchControlLocation HierarchyPanelLocation RefreshRequest CurrentRowUse BehaviorOnHorizontalCompression"],
       [v.has("HorizontalLinesBWA") ? "HorizontalLinesBWA VerticalLinesBWA UseAlternationRowColorBWA" : "HorizontalLines VerticalLines UseAlternationRowColor",
@@ -176,7 +177,7 @@ globalThis.formControlLayout = (() => {
       const [basic, use, style, size] = groups[kind];
       return [["Name Title ElementKind", basic], [use], [style], [size]];
     }
-    if (kind === "Table" && !path?.types?.some(t => t.endsWith(":DynamicList")) && !path?.mainList) return table(v);
+    if (kind === "Table" && !path?.types?.some(t => t.endsWith(":DynamicList")) && !path?.mainList) return table(v, path, v.get("DataPath"));
     if (kind === "Button") return [
       ["Name Title Type CommandName Visible UserVisible Enabled Representation Picture DefaultButton SkipOnInput DefaultItem",
         "Check RepresentationInContextMenu DisplayImportance LocationInCommandBar CommandUniqueness", server],

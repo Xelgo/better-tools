@@ -109,6 +109,36 @@ class McpFormKinds(McpArea):
         form = xml(self.root / self.data["path"] / "Ext/Form.xml")
         self.assertEqual(form.findtext("ChildItems/Table/SearchStringAddition/Enabled"), "false")
 
+    def test_composer_table_palette_and_attribute_tree(self):
+        self.fixture('<Table name="User" id="1"><DataPath>Composer.UserSettings</DataPath></Table>'
+                     '<Table name="Fixed" id="2"><DataPath>Composer.FixedSettings</DataPath></Table>')
+        source = self.root / self.data["path"] / "Ext/Form.xml"
+        composer = (b'<Attribute name="Composer" id="2"><Type><v8:Type>dcsset:SettingsComposer</v8:Type>'
+                    b'</Type></Attribute>')
+        source.write_bytes(source.read_bytes().replace(b'version="2.20"', b'version="2.21"')
+                           .replace(b"</Attributes>", composer + b"</Attributes>"))
+        self.attach("configuration", self.root)
+        state = self.request(SNAPSHOT)
+        for table in state["children"]:
+            props = self.request(PROPS, refs=[table["ref"]], revision=state["revision"])["properties"]
+            for key in ("ViewMode", "ComplexSettingsViewMode"):
+                self.assertEqual(any(p["key"] == key for p in props), table["name"] == "User")
+        self.assertEqual(state["dataPaths"]["Composer.UserSettings.Use"]["kind"], "CheckBoxField")
+        with reader(self.root) as url, sync_playwright() as playwright:
+            browser = launch(playwright, headless=True)
+            try:
+                page = browser.new_page(viewport={"width": 1520, "height": 950})
+                page.goto(url)
+                page.wait_for_selector("#tree .row")
+                page.evaluate("path => window.openReference(path)", self.data["path"] + ".xml")
+                tree = page.locator("#formData")
+                tree.locator('[data-expand="Composer"]').click()
+                tree.locator('[data-expand="Composer.UserSettings"]').click()
+                expect(tree.locator('[data-form-path="Composer.UserSettings.Use"]')).to_be_visible()
+                expect(tree.locator('[data-form-path="Composer"]')).to_have_count(0)
+            finally:
+                browser.close()
+
     def test_attribute_types_and_default_views(self):
         self.attach("configuration", self.root)
         state = self.request(SNAPSHOT)

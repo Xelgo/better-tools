@@ -6,7 +6,7 @@ window.formElementsDraft = (() => {
   // Read the shared navigator branch, including attributes added after the form was opened.
   function paths(t) {
     const result = new Map(
-      Object.entries(t.doc.formPaths || {}).filter(([, item]) => !item.member),
+      Object.entries(t.doc.formPaths || {}).filter(([, item]) => !item.member && (!item.kinds || Object.keys(item.kinds).length)),
     );
     for (const [path, field] of Object.entries(t.doc.mainPaths || {})) result.set(path, field);
     function members(obj, prefix, table = "") {

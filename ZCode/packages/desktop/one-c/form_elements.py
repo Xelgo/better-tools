@@ -13,6 +13,7 @@ import designer_xml
 import extension_forms
 import form_appearance
 import form_clipboard
+import form_composer
 import form_controls
 import form_events
 import form_rename
@@ -136,9 +137,10 @@ def data_paths(root, owner, dump=None, *, only=None):
         if obj_type is None or attr.findtext("MainAttribute") != "true":
             collection = bool(columns) or datatype.split(":")[-1] in ("ValueTable", "ValueTree", "DynamicList")
             add(prefix, attr, collection=collection)
+            if attr.find("Type") is None and not collection:
+                result[prefix]["baseTypes"] = ["xs:string"]
         if datatype.split(":")[-1] == "SettingsComposer":
-            add(prefix + ".Settings", collection=True)
-            result[prefix + ".Settings"].update(title=tr("Настройки"), controlName=prefix[:60] + "Настройки")
+            result.update(form_composer.paths(prefix))
         if datatype.split(":")[-1] == "ValueListType":
             for key, title, value in (("Check", "Пометка", "xs:boolean"), ("Value", "Значение", None),
                                       ("Presentation", "Представление", "xs:string"), ("Picture", "Картинка", "v8ui:Picture")):
@@ -172,7 +174,9 @@ def data_paths(root, owner, dump=None, *, only=None):
             if base == ["xs:boolean"]:
                 info["kind"] = "CheckBoxField"
         kinds = info["kinds"] = form_controls.kinds_for(info)
-        if "Table" in kinds:
+        if not kinds:
+            info["kind"] = ""
+        elif "Table" in kinds:
             info["kind"] = "Table"
         if kinds and info["kind"] not in kinds:
             info["kind"] = next(iter(kinds))

@@ -103,7 +103,7 @@ class KindChanges(unittest.TestCase):
                         + field("One", "cfg:CatalogRef.Goods") + field("Pretty", "v8ui:FormattedString")
                         + field("Color", "v8ui:Color") + field("Code", "cfg:DefinedType.Code")
                         + field("Mixed", "xs:string</Type><Type>xs:decimal")
-                        + '<Attribute name="Arbitrary"><Type/></Attribute>')
+                        + '<Attribute name="Arbitrary"><Type/></Attribute><Attribute name="DefaultText"/>')
         paths = doc["formPaths"]
         for path in ("Any", "Catalogs", "Mixed", "Color", "Arbitrary"):
             self.assertEqual(list(paths[path]["kinds"]), ["InputField", "LabelField"])
@@ -112,6 +112,7 @@ class KindChanges(unittest.TestCase):
         self.assertEqual(paths["Pretty"]["kind"], "LabelField")
         self.assertEqual(paths["Code"]["types"], ["cfg:DefinedType.Code"])
         self.assertEqual(paths["Code"]["kinds"], paths["Text"]["kinds"])
+        self.assertEqual(paths["DefaultText"]["kinds"], paths["Text"]["kinds"])
 
     def test_special_fields_and_settings(self):
         types = dict(Period="v8:StandardPeriod", Key="v8:UUID", Style="v8ui:Border",
@@ -125,10 +126,32 @@ class KindChanges(unittest.TestCase):
             self.assertEqual(list(paths[key]["kinds"]), ["InputField", "LabelField"])
         self.assertEqual(list(paths["Codes"]["kinds"]), ["InputField", "LabelField", "Table"])
         self.assertFalse(paths["Options"]["kinds"])
-        for key in ("Selection", "Options.Settings"):
+        for key in ("Selection", "Options.Settings", "Options.UserSettings", "Options.FixedSettings"):
             self.assertEqual(list(paths[key]["kinds"]), ["Table"])
-        self.apply(dict(element=dict(dataPath="Options.Settings")))
-        self.assertEqual(xml(self.file).findtext("ChildItems/Table/DataPath"), "Options.Settings")
+        self.assertEqual(sum(bool(p.get("composerParent")) for p in paths.values()), 26)
+        self.assertEqual(paths["Options.Settings.HasFilter"]["kind"], "CheckBoxField")
+        self.assertEqual(paths["Options.FixedSettings.ReportStructurePicture"]["kind"], "PictureField")
+        self.assertEqual(list(paths["Options.UserSettings.Value"]["kinds"]), ["InputField", "LabelField"])
+        first = dict(element=dict(name="Normal", dataPath="Options.Settings"))
+        second = dict(element=dict(name="User", dataPath="Options.UserSettings"))
+        self.reject(dict(element=dict(dataPath="Options")))
+        self.reject(first, dict(element=dict(parent="Normal", dataPath="Options.UserSettings.Setting")))
+        self.apply(first, second, dict(element=dict(parent="User", dataPath="Options.UserSettings.Setting")))
+        normal, user = xml(self.file).findall("ChildItems/Table")
+        self.assertEqual(normal.findtext("Representation"), "Tree")
+        self.assertIsNone(normal.find("ChildItems"))
+        self.assertEqual(user.findtext("ViewMode"), "All")
+        self.assertIsNone(user.find("ComplexSettingsViewMode"))
+        self.assertEqual(user.findtext("ChildItems/InputField/DataPath"), "Options.UserSettings.Setting")
+
+    def test_object_containers_are_not_fields(self):
+        refs = dict(Owner="cfg:CatalogObject.Goods", Report="cfg:ReportObject", Constants="cfg:ConstantsSet")
+        doc = self.form("", "".join(field(k, t) for k, t in refs.items()))
+        for key in refs:
+            info = doc["formPaths"][key]
+            self.assertFalse(info["kinds"])
+            self.assertFalse(info["kind"])
+            self.reject(dict(element=dict(dataPath=key)))
 
     def test_create_and_rebind(self):
         doc = self.form('<InputField name="Sample" id="8"/>')

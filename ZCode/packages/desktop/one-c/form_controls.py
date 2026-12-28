@@ -3,6 +3,8 @@ from language import tr
 from xml.sax.saxutils import escape
 
 import choice_forms
+import form_composer
+from data_types import FORM_GROUPS
 from creation import validate_name
 
 
@@ -86,7 +88,8 @@ def kinds_for(info):
     value = types[0].split(":")[-1] if len(types) == 1 else {
         "Дата": "dateTime", "Строка": "string", "Число": "decimal", "Булево": "boolean",
     }.get(info.get("dataType"))
-    if value == "SettingsComposer":
+    kind = (value or "").partition(".")[0]
+    if value in ("SettingsComposer", "ConstantsSet") or (kind.endswith("Object") and kind in FORM_GROUPS):
         return {}
     if value in ("ValueTable", "ValueTree", "DynamicList", "Filter"):
         return {} if info.get("table") else {"Table": tr("Таблица")}
@@ -305,6 +308,8 @@ def template(root, spec, available, source_names=()):
         main_list = field.get("mainList", False)
         if field.get("choice"):
             parts.append(choice_forms.binding(key, field["choice"]))
+        elif kind == "Table" and field.get("composerParent"):
+            parts.append(form_composer.binding(key, root.get("version")))
         elif main_list:
             parts.append(main_list_binding(key))
         elif key:
