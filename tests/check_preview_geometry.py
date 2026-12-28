@@ -26,7 +26,10 @@ SNAPSHOT = """async () => {
   try {
     for (let i = 0; i < 120 && quiet < 4; i++) {
       await tick();
-      quiet++;
+      // Пока действует задержка изменения размера, DOM старой сцены тоже неподвижен.
+      const frame = view.frameElement;
+      if (frame.request || frame.resizeRequest) quiet = 0;
+      else quiet++;
     }
     if (quiet < 4) throw Error("Разметка продолжает меняться");
   } finally {
