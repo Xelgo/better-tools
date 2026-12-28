@@ -220,6 +220,12 @@ def batch(app, projects, body, autonomous=False):
         if not plan or len(loaded) != len(ids):
             raise ValueError(tr("Проверьте состав обновляемых проектов"))
         return plan
+    if cmd == "checkModules":
+        return [(tr("Проверка модулей"), [
+            "/CheckModules", "-ThinClient", "-WebClient", "-Server", "-ExternalConnection",
+            "-ExternalConnectionServer", "-ThickClientManagedApplication", "-ThickClientServerManagedApplication",
+            "-ThickClientOrdinaryApplication", "-ThickClientServerOrdinaryApplication",
+        ])]
     if cmd == "check":
         return [(tr("Проверка конфигурации"), ["/CheckConfig", "-ConfigLogicalIntegrity"])]
     if cmd == "integrity":
