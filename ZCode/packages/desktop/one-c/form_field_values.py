@@ -13,6 +13,7 @@ PICTURES = {"ChoiceButtonPicture", "ValuesPicture", "HeaderPicture", "FooterPict
             "MultipleValuesPicture", "BackPicture"}
 NESTED = PICTURES | {"Border", "TypeLink"}
 _CONTROL_TYPE = "{http://www.w3.org/2001/XMLSchema-instance}type"
+_NIL = "{http://www.w3.org/2001/XMLSchema-instance}nil"
 _BORDERS = {
     "WithoutBorder": tr.mark("Нет рамки"), "Single": tr.mark("Одинарная"),
     "Double": tr.mark("Двойная"), "Embossed": tr.mark("Выпуклая"),
@@ -145,24 +146,30 @@ def stored_value(field, spec, ids):
     if any((len(node) and (node.text or "").strip()) or (node is not field and (node.tail or "").strip())
            for node in field.iter()):
         return None
+
+    def target(node):
+        return ids[node], node.get(_CONTROL_TYPE, "").strip().split(":")[-1]
+
+    # Показываем все значения, но один xsi:nil запрещает правку и сброс всего свойства.
+    locked = any(node.get(_NIL, "").strip() in ("true", "1") for node in field.iter())
     leaves = [node for node in field.iter() if not len(node)]
     if len(leaves) == 1:
-        return leaves[0].text or "", ids[leaves[0]]
+        return leaves[0].text or "", None if locked else target(leaves[0])
     parts = {f"{i}.{node.tag}": node for i, node in enumerate(leaves)}
     value = json.dumps({key: node.text or "" for key, node in parts.items()}, ensure_ascii=False, indent=2)
-    return value, {key: ids[node] for key, node in parts.items()}
+    return value, None if locked else {key: target(node) for key, node in parts.items()}
 
 
-def stored_text(value, paths):
-    if isinstance(paths, str):
-        return {paths: escape(value).encode()}
+def stored_parts(value, paths):
+    if isinstance(paths, tuple):
+        return {paths: value}
     try:
         parts = json.loads(value)
     except ValueError:
         parts = None
     if not isinstance(parts, dict) or parts.keys() != paths.keys() or not all(isinstance(v, str) for v in parts.values()):
         raise ValueError(tr("Сохраните ключи объекта JSON и укажите значения строками."))
-    return {path: escape(parts[key]).encode() for key, path in paths.items()}
+    return {target: parts[key] for key, target in paths.items()}
 
 
 def set_importance(raw, start, end, value):

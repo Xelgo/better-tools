@@ -1044,7 +1044,10 @@ def _project(raw, changes=(), *, explicit=False, title_languages=()):
                 stored = form_field_values.stored_value(field, mapping, ids)
                 if stored is not None:
                     value, paths = stored
-                    editor = "text" if isinstance(paths, str) else "multiline"
+                    if paths is None:
+                        add(field, key, value, mapping=mapping)
+                        continue
+                    editor = "multiline" if isinstance(paths, dict) else "text"
                     spec = Field(editor, default="", label=mapping.label if mapping else key)
                     add(field, key, value, editor, mapping=spec, reset=ids[field])
                     if ids[field] in changes:
@@ -1523,7 +1526,10 @@ def _apply_values(raw, editable, changes, sparse):
         if kind != "Comment" and len(value) > 65535:
             raise ValueError(tr("Превышен размер текстового свойства"))
         if kind == "formValue":
-            wanted.update(form_field_values.stored_text(value, insert_locale))
+            for (ref, datatype), part in form_field_values.stored_parts(value, insert_locale).items():
+                if datatype in ("decimal", "dateTime", "boolean") and not valid_choice("xs:" + datatype, part):
+                    raise ValueError(tr("Недопустимое значение {key}: {value}", {"key": datatype, "value": part}))
+                wanted[ref] = escape(part).encode()
             continue
         if key in sparse and tag == "EnableContentChange":
             value = form_field_values.content_change(value)
