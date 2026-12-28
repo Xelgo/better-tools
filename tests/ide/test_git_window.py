@@ -305,7 +305,22 @@ class GitWindow(Browser):
             compare(MANAGER)
             expect(page.locator("#gitPreviewLeft")).to_contain_text("нет файла")
 
+    def test_patch_remains_available_when_text_cannot_be_read(self):
+        with self.window() as (page, _):
+            (self.root / COMMON).write_bytes(b"\x00\xff")
+            page.select_option("#gitSource", "HEAD")
+            page.fill("#gitPath", COMMON)
+            page.click("#gitCompare")
+            result = page.locator("#gitPatch")
+            expect(result).to_contain_text("Binary files")
+            expect(page.locator("#gitPreview")).to_be_hidden()
+            (self.root / COMMON).write_text("Процедура Тест()\nКонецПроцедуры\n", encoding="utf-8")
+            page.click("#gitCompare")
+            expect(page.locator("#gitPreview")).to_be_visible()
+            expect(result).to_be_hidden()
+
     def test_disconnected_project_is_not_read(self):
+
         with self.window() as (page, _):
             read = []
             page.on("request", lambda request: read.append(request.url) if "git-history" in request.url else None)

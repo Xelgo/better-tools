@@ -358,10 +358,17 @@ window.gitTools = (() => {
       const language = !hash && gitFileDiff.languageFor(file);
       if (language) {
         const params = { path: file, source, other };
-        const [pair] = await Promise.all([request("filePair", params), window.editorReady]);
+          const loadPatch = () => request("filePair", { ...params, asPatch: true });
+          // 二进制、大文件和未合并的索引条目仍可使用 Git 补丁。
+          const [pair] = await Promise.all([request("filePair", params), window.editorReady]).catch(() => []);
         if (token !== sequence) return;
-        $("gitPatch").textContent = "";
-        gitFileDiff.show(pair, source, other, language, () => request("filePair", { ...params, asPatch: true }));
+          if (pair) {
+            $("gitPatch").textContent = "";
+            gitFileDiff.show(pair, source, other, language, loadPatch);
+          } else {
+            const result = await loadPatch();
+            if (token === sequence) gitFileDiff.showPatch(result);
+          }
         return;
       }
       const untracked = snapshot.unstagedChanges.some(c => c.isUntracked && c.workspaceRelativePath === file);
