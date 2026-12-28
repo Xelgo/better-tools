@@ -17,26 +17,33 @@ function borrowStatus(t, {formWarning, listWarning, languageWarning}, message, e
   return true;
 }
 
-window.saveFromPanel = function saveFromPanel(field) {
-  const t = active;
-  if (!t || t.saving || !$("gitDiff").hidden) return;
-  if (!field.matches("input,textarea,select,[contenteditable]")) return $("save").click();
+window.rememberPanelFocus = function rememberPanelFocus(t, field, {keepName = false} = {}) {
+  if (!field.matches("input,textarea,select,[contenteditable]")) return;
   const doc = field.ownerDocument, ref = t.ref;
   const {selectionStart, selectionEnd, selectionDirection} = field;
+  const name = keepName && field.commitName && !field.readOnly ? field.value : null;
   // При первой записи свойства вместо временного адреса появляется путь к узлу XML.
   const panel = field.closest("#inspector, #structure");
   const key = field.closest("[data-key]")?.dataset.key;
   const selector = key && `[data-key="${CSS.escape(key)}"] ${field.localName}`;
   const index = selector && [...panel.querySelectorAll(selector)].indexOf(field);
-  function restore() {
+  return function restore() {
     if (active !== t || t.ref !== ref || !panel.isConnected || panel.ownerDocument !== doc ||
         doc.activeElement !== doc.body) return;
     const current = field.isConnected ? field :
       selector ? panel.querySelectorAll(selector)[index] : doc.getElementById(field.id);
     if (!current || current.disabled || current.type !== field.type || !panel.contains(current)) return;
+    if (name !== null && current.commitName) current.value = name;
     current.focus({preventScroll: true});
     if (selectionStart != null) current.setSelectionRange(selectionStart, selectionEnd, selectionDirection);
-  }
+  };
+};
+
+window.saveFromPanel = function saveFromPanel(field) {
+  const t = active;
+  if (!t || t.saving || !$("gitDiff").hidden) return;
+  const restore = window.rememberPanelFocus(t, field);
+  if (!restore) return $("save").click();
   async function save() {
     if (active !== t) return;
     await saveActive();

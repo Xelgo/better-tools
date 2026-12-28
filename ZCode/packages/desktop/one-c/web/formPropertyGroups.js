@@ -493,8 +493,14 @@ window.formPropertyGroups = (() => {
   function properties(t, node, layout) {
     const reference = formListReference(node, t.doc.formPaths);
     if (reference) {
+      const doc = t.doc;
       formList.expand(t, reference).then(fields => {
-        if (fields && t.ref === node.id) paintPalette(t);
+        if (!fields || active !== t || t.doc !== doc || t.ref !== node.id || t.multi || t.formMember) return;
+        // 引用字段可能在保存后才返回。重绘前记录当前焦点，避免覆盖用户的新选择。
+        const palette = $("palette"), field = palette.ownerDocument.activeElement;
+        const restore = palette.contains(field) && window.rememberPanelFocus(t, field, {keepName: true});
+        paintPalette(t);
+        if (restore) restore();
       }).catch(error => status(error.message, true));
     }
     node = formListColumnKinds(node, t.doc.formPaths);
