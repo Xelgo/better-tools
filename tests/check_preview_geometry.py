@@ -1,5 +1,7 @@
 """Снять или сверить геометрию одной и той же выборки на двух версиях IDE.
 
+Эталон для Ubuntu 24.04 снят на a355cbbf в Chromium из ci/requirements.txt.
+Для обновления на проверенной версии укажите --sizes 50 с --write.
 python tests/check_preview_geometry.py --write reference.json --app <каталог исходной IDE>
 python tests/check_preview_geometry.py --compare reference.json --app <каталог новой IDE>
 """
@@ -76,7 +78,9 @@ def main():
     mode.add_argument("--compare", type=Path)
     parser.add_argument("--app", type=Path, default=APP)
     parser.add_argument("--root", type=Path)
-    parser.add_argument("--sample", type=Path)
+    cases_arg = parser.add_mutually_exclusive_group()
+    cases_arg.add_argument("--sample", type=Path)
+    cases_arg.add_argument("--sizes", default="50,300,1500")
     parser.add_argument("--widths", default="1280,1900")
     parser.add_argument("--looks", default=",".join(LOOKS))
     args = parser.parse_args()
@@ -87,7 +91,7 @@ def main():
     with TemporaryDirectory() as tmp, sync_playwright() as pw:
         work = Path(tmp).resolve()
         browser = pw.chromium.launch()
-        cases = json.loads(args.sample.read_text(encoding="utf8")) if args.sample else [50, 300, 1500]
+        cases = json.loads(args.sample.read_text(encoding="utf8")) if args.sample else [int(v) for v in args.sizes.split(",")]
         for size in ([0] if args.sample else cases):
             root = args.root or work / str(size)
             paths = cases if args.sample else [fixture(root, size)]

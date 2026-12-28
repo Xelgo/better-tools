@@ -64,6 +64,9 @@ jobs:
           node tests/check_rust_search.cjs "$RUNNER_TEMP/reader-workspace/.metadata/BetterTools/rust-core/tree_search.wasm"
       - name: Native starter
         run: bash ci/starter.sh
+      - name: Геометрия предпросмотра на двух страницах в трёх режимах
+        timeout-minutes: 1
+        run: python -B tests/check_preview_geometry.py --sizes 50 --compare tests/preview_geometry.json
       - name: Static checks, integration, browser and coverage
         run: python ci/check.py
       - name: SonarQube Quality Gate
