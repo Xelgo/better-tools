@@ -90,6 +90,18 @@ class PreviewWorker(Browser):
             self.open(page, "Вторая")
             self.drawn(page, "Вторая")
 
+    def test_pagehide_stops_calculation(self):
+        with self.session() as page:
+            self.stall(page)
+            page.evaluate("""() => {
+                const view = $("preview").firstElementChild.contentWindow;
+                view.dispatchEvent(new view.PageTransitionEvent("pagehide"));
+            }""")
+            self.assertTrue(page.evaluate("!!window.stopped"))
+            self.assertIsNone(page.evaluate('$("preview").firstElementChild.request'))
+            self.open(page, "Вторая")
+            self.drawn(page, "Вторая")
+
     def test_switch_from_hung_form(self):
         with self.session() as page:
             self.stall(page)
