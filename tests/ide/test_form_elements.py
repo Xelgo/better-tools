@@ -125,7 +125,7 @@ class FormElements(unittest.TestCase):
                         page.fill("#formButtonCommand", command)
                         page.click("#wsApply")
                         expect(page.locator("#wsDialog")).to_be_hidden()
-                        shown = page.locator(f"#preview [data-control='{page.evaluate('active.ref')}']")
+                        shown = page.frame_locator("#preview iframe").locator(f"[data-control='{page.evaluate('active.ref')}']")
                         (expect(shown).not_to_have_class if command else expect(shown).to_have_class)(re.compile("noCommand"))
                     page.evaluate("saveActive()")
                     page.wait_for_function("!active.dirty && !active.saving")
@@ -166,8 +166,9 @@ class FormElements(unittest.TestCase):
                     page.goto(url)
                     page.wait_for_selector("#tree .row")
                     page.evaluate("path => window.openReference(path)", data["path"] + ".xml")
-                    expect(page.locator("#preview .primary").first).to_be_visible()
-                    expect(page.locator("#preview").get_by_text("Создать на основании ▾")).to_have_count(0)
+                    preview = page.frame_locator("#preview iframe")
+                    expect(preview.get_by_role("button", name="Записать", exact=True)).to_be_visible()
+                    expect(preview.get_by_text("Создать на основании")).to_have_count(0)
                     expand = page.locator("#formData .mainAttribute [data-expand]")
                     expand.click()
                     field = page.locator(f'#formData [data-form-path="{data["main"]}.Date"]')
@@ -245,7 +246,7 @@ class AttributeSelection(unittest.TestCase):
         date.drag_to(page.locator('#outline [title^="Дата"]'), target_position={"x": 8, "y": 3})
         expect(self.picked).to_have_text(["Номер", "Дата1"])
         # Both are marked in the preview as well, also when it is painted again.
-        expect(page.locator("#preview .controlSelected")).to_have_count(2)
+        expect(page.frame_locator("#preview iframe").locator(".controlSelected")).to_have_count(2)
         self.assertEqual(page.evaluate("active.doc.layout.children.map(n => n.name)"), ["Номер", "Дата1", "Дата"])
         page.evaluate("historyStep(false)")
         self.assertEqual(page.evaluate("active.doc.layout.children.map(n => n.name)"), ["Дата"])
@@ -301,7 +302,7 @@ class AttributeSelection(unittest.TestCase):
         expect(page.locator("#newDataPath")).to_have_value(path + ".Уточнение")
         page.click("#wsApply")
         expect(self.picked).to_have_text("Уточнение")
-        header = page.locator("#preview th").last
+        header = page.frame_locator("#preview iframe").locator("th").last
         expect(header).to_have_text("Уточнение")
         column.click()
         page.click('#palette [data-key="Name"] button')
@@ -340,9 +341,9 @@ class AttributeSelection(unittest.TestCase):
         first.click()
         page.keyboard.press("ControlOrMeta+a")
         page.evaluate("""() => {
-            const render = window.renderForm;
+            const render = window.formCoreBridge.show;
             window.renders = 0;
-            window.renderForm = (...args) => { window.renders++; return render(...args); };
+            window.formCoreBridge.show = (...args) => { window.renders++; return render(...args); };
         }""")
         first.drag_to(self.root)
         expect(self.picked).to_have_count(300)

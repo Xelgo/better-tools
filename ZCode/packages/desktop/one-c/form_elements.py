@@ -765,6 +765,22 @@ def change_visibility(dump, raw, spec, support, mode):
     return write_control_property(raw, root, item, ref, "UserVisible", text), spec["name"]
 
 
+def _choice_caption(field, source, title):
+    captions = {}
+    if source is not None:
+        for entry in field[source].find("Value/Presentation"):
+            captions[entry[0].text] = entry[1].text or ""
+    if title:
+        captions["ru"] = title
+    else:
+        captions.pop("ru", None)
+    if not captions:
+        return "<Presentation/>"
+    items = "".join(f"<v8:item><v8:lang>{escape(lang)}</v8:lang>"
+                    f"<v8:content>{escape(text)}</v8:content></v8:item>" for lang, text in captions.items())
+    return f"<Presentation>{items}</Presentation>".replace("\r", "&#13;")
+
+
 def change_choices(raw, spec, available, support, mode):
     if not isinstance(spec, dict) or spec.keys() != {"name", "items"} or not isinstance(spec["items"], list):
         raise ValueError(tr("Укажите элемент формы и новое значение"))
@@ -777,15 +793,16 @@ def change_choices(raw, spec, available, support, mode):
         raise ValueError(tr("Сложное содержимое свойства доступно только для просмотра"))
     rows = []
     for index, row in enumerate(spec["items"], 1):
-        if (not isinstance(row, dict) or row.keys() != {"type", "value", "title"}
+        source = row.get("sourceIndex") if isinstance(row, dict) else None
+        if (not isinstance(row, dict) or row.keys() - {"sourceIndex"} != {"type", "value", "title"}
+                or ("sourceIndex" in row and (type(source) is not int or not 0 <= source < len(existing)))
                 or not all(isinstance(v, str) and len(v) <= 65535 and not re.search(
-                    r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]", v) for v in row.values())
+                    r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]", v)
+                    for v in (row["type"], row["value"], row["title"]))
                 or row["type"] not in allowed or not valid_choice(row["type"], row["value"])):
             raise ValueError(tr("Проверьте тип и значение в строке {index} списка выбора", {"index": index}))
-        title = escape(row["title"]).replace("\r", "&#13;")
+        caption = _choice_caption(field, source, row["title"])
         value = escape(row["value"]).replace("\r", "&#13;")
-        caption = (f"<Presentation><v8:item><v8:lang>ru</v8:lang><v8:content>{title}</v8:content>"
-                   "</v8:item></Presentation>") if title else "<Presentation/>"
         rows.append('<xr:Item><xr:Presentation/><xr:CheckState>0</xr:CheckState>'
                     f'<xr:Value xsi:type="FormChoiceListDesTimeValue">{caption}'
                     f'<Value xsi:type="{row["type"]}">{value}</Value></xr:Value></xr:Item>')

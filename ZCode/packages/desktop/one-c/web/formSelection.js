@@ -102,6 +102,10 @@ window.formSelection = (() => {
 
 function paintForm(t, focus = false) {
   if (!t.doc.layout) return;
+  if (t.doc.formPreview && window.formCoreBridge.show(t, focus, previewLook(t.doc.layout))) return;
+  paintFallbackForm(t, focus);
+}
+function paintFallbackForm(t, focus) {
   const layout = structuredClone(t.doc.layout);
   const look = previewLook(layout);
   const commands = new Map(t.doc.nodes.filter(n => n.kind === "Command").map(n => [n.name, n]));
@@ -126,6 +130,8 @@ function paintForm(t, focus = false) {
         const commandPicture = inherited ? t.changes[inherited.id] ?? x.commandPicture : x.commandPicture;
         x.picture = (t.changes[own.id] ?? x.ownPicture) || commandPicture;
       }
+      // Localized properties arrive with the primary translation first.
+      const translations = new Set();
       for (const p of node.props) {
         if (p.key === "TitleFormatted") {
           x.formattedTitle = valueOfProp(t, p) === "true";
@@ -153,8 +159,10 @@ function paintForm(t, focus = false) {
           else x[p.key] = color;
           continue;
         }
-        if (!["bool", "number", "choice"].includes(p.kind) &&
-            !["InputHint","NonselectedPictureText","EditFormat","Format","ToolTip","FooterText"].includes(p.key)) continue;
+        if (["InputHint","NonselectedPictureText","EditFormat","Format","ToolTip","FooterText"].includes(p.key)) {
+          if (translations.has(p.key)) continue;
+          translations.add(p.key);
+        } else if (!["bool", "number", "choice"].includes(p.kind)) continue;
         x[p.key] = valueOfProp(t, p);
       }
     }
@@ -189,6 +197,7 @@ const chosenControls = (pane, ids) =>
 function highlightControl(t, focus) {
   const pane = $("preview").firstElementChild;
   if (!pane) return;
+  if (pane.highlightForm) return pane.highlightForm(t, focus);
   const marked = new Set(chosenControls(pane, t.multi));
   const el = pane.revealControl?.(t.ref, focus) || pane.querySelector('[data-control="' + t.ref + '"]');
   marked.add(el);

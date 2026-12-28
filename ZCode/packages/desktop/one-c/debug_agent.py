@@ -266,8 +266,8 @@ def whole(row, offset):
 
 def source(workspace, path):
     dump, rel, _ = workspace.resolve(path)
-    if dump.external or rel.rpartition("Ext/")[2][:-4] not in PROPERTIES:
-        raise ValueError("Точку останова можно поставить только в модуль конфигурации или расширения")
+    if rel.rpartition("Ext/")[2][:-4] not in PROPERTIES:
+        raise ValueError("Точку останова можно поставить только в модуль BSL")
     file = dump.path(rel)
     if not file.is_file():
         raise ValueError("Нет такого модуля: " + rel)
@@ -354,7 +354,7 @@ def send(workspace, session, ids):
 def listed(workspace, body):
     key, offset = body["project"], body.get("offset", 0)
     scopes = {prefix(p["id"]) for p in workspace.state["projects"]
-              if key == p["id"] or p["kind"] == "extension" and p.get("owner") == key}
+              if key == p["id"] or p["kind"] in ("extension", "external") and p.get("owner") == key}
     rows, texts, saved = [], {}, breakpoints.read(workspace)
     hidden = {point["id"] for point in saved}
     for point in saved:

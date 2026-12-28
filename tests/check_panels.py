@@ -3,6 +3,7 @@ from contextlib import contextmanager
 from pathlib import Path
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -56,6 +57,43 @@ def move_onto(page, handle, destination):
     rect = box(page, destination)
     with commit(page):
         drag(page, handle, rect["x"] + rect["width"] / 2, rect["y"] + rect["height"] / 2)
+
+
+def temporary_panels(page):
+    page.evaluate("panelDock.show('dbgMeasurePanel')")
+    panel = page.locator("#dbgMeasurePanel")
+    tab = panel.locator(".dockTab[aria-selected=true]")
+    height = panel.bounding_box()["height"]
+    tab.dblclick()
+    expect(panel).to_have_class(re.compile(r"\bpanelZoom\b"))
+    assert panel.bounding_box()["height"] >= box(page, "main")["height"] - 1
+    page.keyboard.press("Escape")
+    assert panel.bounding_box()["height"] == height
+    panel.locator(".panelExpand").click()
+    panel.locator(".panelExpand").click()
+    assert panel.bounding_box()["height"] == height
+    page.fill("#filter", "Проба")
+    with page.expect_popup() as opened:
+        page.click("#navigator .panelDetach")
+    nav = opened.value
+    expect(nav.locator("#filter")).to_have_value("Проба")
+    nav.fill("#filter", "Из окна")
+    assert page.evaluate("$('filter').value") == "Из окна"
+    with page.expect_popup() as opened:
+        panel.locator(".panelDetach").click()
+    measures = opened.value
+    expect(measures.locator("#dbgMeasurePanel")).to_be_visible()
+    page.evaluate("panelDock.switchTo('debug')")
+    page.evaluate("panelDock.show('dbgMeasurePanel')")
+    expect(measures.locator("#dbgMeasurePanel")).to_be_visible()
+    page.evaluate("panelDock.switchTo('development')")
+    nav.locator(".panelDetach").click()
+    expect(page.locator("#filter")).to_have_value("Из окна")
+    page.fill("#filter", "")
+    measures.close()
+    expect(panel).to_be_visible()
+    expect(page.locator('.dockTab[data-panel="dbgMeasurePanel"]')).to_have_count(1)
+    page.evaluate("panelDock.show('dbgMeasurePanel', false)")
 
 
 def debug_layout(page):
@@ -184,6 +222,138 @@ def tab_areas(browser, root, profile):
         expect(p.locator(bases)).to_be_in_viewport()
 
 
+def panel_layouts(browser, base, profile, external):
+    root = base / ("workspace" if external else "direct")
+    root.mkdir()
+    xml = "<MetaDataObject><Configuration><Properties><Name>Test</Name></Properties><ChildObjects/></Configuration></MetaDataObject>"
+    (root / "Configuration.xml").write_text(xml, "utf8")
+    outside = base / "outside"
+    with session(browser, root, profile) as p:
+        if external:
+            outside.mkdir()
+            (outside / "Configuration.xml").write_text(xml.replace("Test", "Another"), "utf8")
+            state = p.request.get(p.url + "api/workspace").json()
+            reply = p.request.post(p.url + "api/workspace", headers={"Origin": p.url.rstrip("/"), "X-1C-Editor": "1"},
+                                   data={"op": "project", "path": str(outside), "kind": "configuration",
+                                         "revision": state["revision"]})
+            assert reply.ok, reply.text()
+            p.reload()
+            expect(p.locator(".projectRow")).to_have_count(2)
+        with commit(p):
+            drag(p, '[data-dock-edge="left"] .dockGrip', 645, 350)
+        p.evaluate("""() => {
+            panelDock.show("wsBasesPanel", false);
+            for (const id of ["wsPanel", "searchPanel", "processes"]) panelDock.show(id);
+        }""")
+        header = "#processes .panelHandle"
+        r = box(p, "#navigator")
+        p.hover(header)
+        p.mouse.down()
+        p.mouse.move(220, r["y"] + r["height"] * .86, steps=8)
+        expect(p.locator("#dockCompass [data-side]")).to_have_count(5)
+        expect(p.locator("#dockCompass [data-side=bottom]")).to_have_class(re.compile("chosen"))
+        p.keyboard.press("Escape")
+        p.mouse.up()
+        expect(p.locator("#dockCompass")).to_be_hidden()
+        expect(p.locator('[data-dock-edge="bottom"] #processes')).to_be_visible()
+        with commit(p):
+            drag(p, header, 220, r["y"] + r["height"] * .86)
+        expect(p.locator('[data-dock-edge="bottom"]')).to_be_hidden()
+        expect(p.locator("#processes .dockTab:visible")).to_have_text(["Приложения", "Процессы", "Поиск"])
+        r = box(p, "#processes")
+        assert r["x"] == 0 and r["y"] > box(p, "#navigator")["y"]
+        assert .29 < r["height"] / box(p, "#middle")["height"] < .31
+        assert box(p, "#middle > section")["height"] == box(p, "main")["height"]
+        with commit(p):
+            drag(p, '[data-dock-edge=left] .areaGrip', 250, 400)
+        r = box(p, "#processes")
+        with commit(p):
+            drag(p, '[data-panel="searchPanel"]', r["width"] - 14, r["y"] + r["height"] / 2)
+        assert box(p, "#searchPanel")["x"] > box(p, "#processes")["x"]
+        r = box(p, "#searchPanel")
+        with commit(p):
+            drag(p, '[data-panel="wsPanel"]', r["x"] + r["width"] / 2, r["y"] + r["height"] - 15)
+        assert box(p, "#wsPanel")["y"] > box(p, "#searchPanel")["y"]
+        split = '[data-dock-edge=left] .dockSplit[data-axis=x] > .areaGrip'
+        before = box(p, "#processes")["width"]
+        with commit(p):
+            p.locator(split).press("ArrowRight")
+        width = box(p, "#processes")["width"]
+        assert width > before
+        p.click(header)
+        with commit(p):
+            p.locator("#panelMenu").get_by_text("Автоматически скрывать", exact=True).click()
+        rail = '.dockRail [data-peek="processes"]'
+        expect(p.locator("#processes")).to_be_hidden()
+        p.click(rail)
+        expect(p.locator("#dockFlyout #processes")).to_be_visible()
+        p.keyboard.press("Escape")
+        expect(p.locator("#processes")).to_be_hidden()
+        p.click("#toggleProcesses")
+        expect(p.locator("#dockFlyout #processes")).to_be_visible()
+        p.click("#middle > section")
+        expect(p.locator("#processes")).to_be_hidden()
+        p.click("#layoutButton")
+        p.fill("#layoutName", "Код")
+        with commit(p):
+            p.press("#layoutName", "Enter")
+        p.click("#layoutButton")
+        with commit(p):
+            p.click("#layoutReset")
+        expect(p.locator(rail)).to_have_count(0)
+        p.click("#perspective button[value=debug]")
+        p.click("#layoutButton")
+        expect(p.locator("#layoutList button")).to_have_count(0)
+        p.keyboard.press("Escape")
+        p.click("#perspective button[value=development]")
+        p.click("#layoutButton")
+        with commit(p):
+            p.locator("#layoutList").get_by_text("Код", exact=True).click()
+        expect(p.locator(rail)).to_be_visible()
+    with session(browser, root, profile) as p:
+        p.click(rail)
+        with commit(p):
+            p.click("#processes .dockPin")
+        expect(p.locator(rail)).to_have_count(0)
+        assert abs(box(p, "#processes")["width"] - width) < 2
+        assert box(p, "#wsPanel")["y"] > box(p, "#searchPanel")["y"]
+        with p.expect_popup() as opened:
+            p.click("#processes .panelDetach")
+        opened.value.close()
+        expect(p.locator("#processes")).to_be_visible()
+        move_onto(p, '[data-panel="wsPanel"]', "#searchPanel")
+        expect(p.locator(".dockSplit[data-axis=y]")).to_have_count(0)
+        move_onto(p, "#wsPanel .panelHandle", "#processes")
+        expect(p.locator(".dockSplit")).to_have_count(0)
+        expect(p.locator("#wsPanel .dockTab:visible")).to_have_count(3)
+        url = p.url + "api/layout"
+        state = p.request.get(url).json()
+        assert state["version"] == 3
+        snapshot = state["named"][0]["layout"]
+        snapshot["docks"]["left"][1]["children"][0]["tabs"].append("navigator")
+        assert p.request.post(url, data=state, headers={"Origin": p.url.rstrip("/"), "X-1C-Editor": "1"}).status == 400
+        p.click("#layoutButton")
+        p.click("#layoutList .removeLayout")
+        with commit(p):
+            p.click("#layoutList .removeLayout")
+        expect(p.locator("#layoutList button")).to_have_count(0)
+        p.keyboard.press("Escape")
+        with commit(p):
+            p.evaluate("panelDock.show('journal')")
+        expect(p.locator('[data-dock-edge=left] #journal')).to_be_visible()
+        # The placement command is an alternative to dragging a whole group.
+        p.click("#journal .panelHandle")
+        with commit(p):
+            p.locator("#panelMenu").get_by_text("Снизу", exact=True).click()
+        p.click("#journal .panelHandle")
+        with commit(p):
+            p.locator("#panelMenu").get_by_text("Перенести группу под навигатор", exact=True).click()
+        expect(p.locator('[data-dock-edge=bottom]')).to_be_hidden()
+        assert box(p, "#journal")["y"] > box(p, "#navigator")["y"]
+    if external:
+        assert not (outside / ".metadata").exists()
+
+
 def document_panels(browser, root, profile):
     from check_forms import open_document, project
     data = project(root)
@@ -198,7 +368,7 @@ def document_panels(browser, root, profile):
         p.keyboard.press("F4")
         assert box(p, "#inspector")["x"] == 0
         p.locator("#tabs .tab").filter(has_text=data["form"]).first.click()
-        p.wait_for_selector("#preview .field")
+        p.frame_locator("#preview iframe").locator("#form-preview [data-id]").first.wait_for()
         move_onto(p, "#elementsPane .panelHandle", "#dataPane")
         move_onto(p, "#dataPane .panelHandle", "#preview")
         assert box(p, "#dataPane")["x"] < box(p, "#elementsPane")["x"]
@@ -223,7 +393,7 @@ def document_panels(browser, root, profile):
         open_document(p, data)
         assert box(p, "#inspector")["x"] == 0
         p.locator("#tabs .tab").filter(has_text=data["form"]).first.click()
-        p.wait_for_selector("#preview .field")
+        p.frame_locator("#preview iframe").locator("#form-preview [data-id]").first.wait_for()
         assert box(p, "#dataPane")["x"] < box(p, "#elementsPane")["x"]
         assert box(p, "#preview")["y"] < box(p, "#structure")["y"]
         assert box(p, "#elementsPane")["width"] > width
@@ -238,6 +408,10 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
             "<ChildObjects/></Configuration></MetaDataObject>", "utf8",
         )
     browser = launch(pw)
+    for external in (False, True):
+        panel_layouts(browser, Path(tmp), profile, external)
+    with session(browser, a, Path(tmp) / "panel-profile") as p:
+        temporary_panels(p)
     with session(browser, a, profile) as p:
         original = box(p, "#navigator")["width"]
         drag(p, "#navigator b", 1470, 410, cancel=True)

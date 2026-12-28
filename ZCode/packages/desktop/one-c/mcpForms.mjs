@@ -10,6 +10,7 @@ const choiceList = z.array(z.strictObject({
   type: z.enum(["xs:string", "xs:decimal", "xs:boolean", "xs:dateTime"]),
   value: z.string().describe("Точный текст значения. Для дат ГГГГ-ММ-ДДTчч:мм:сс, для булевых true или false."),
   title: z.string(),
+  sourceIndex: z.number().int().nonnegative().optional().describe("Сохраните sourceIndex строки при изменении, копировании и перемещении, чтобы перенести переводы. Для новой строки пропустите."),
 }));
 const visibility = z.strictObject({ common: z.boolean(), roles: z.record(z.string(), z.boolean()) });
 const commandSet = z.array(z.string().min(1)).describe("Исключённые команды из choices без повторов. [] возвращает все команды.");

@@ -318,7 +318,7 @@ window.runTreeCommand = async id => {
     const request = ++treeRequest;
     if (branch(n) && !n.children) await bslContext.expandMetadata(n);
     if (request !== treeRequest || treeSelection() !== n ||
-        document.activeElement !== tree && !document.activeElement?.closest("#context .treeOptions")) return;
+        tree.ownerDocument.activeElement !== tree && !tree.ownerDocument.activeElement?.closest("#context .treeOptions")) return;
     const items = treeMenu(n).flatMap(item => item?.children || item).filter(Boolean);
     if (id === "treeAdd" && !items.some(i => i.primary)) {
       const choice = metadataTools.additions(n).at(-1);
@@ -334,6 +334,9 @@ window.runTreeCommand = async id => {
 
 function showTreeMenu(n, e) {
   const menu = $("context");
+  const doc = tree.ownerDocument;
+  if (menu.ownerDocument !== doc) doc.body.append(menu);
+  const { innerWidth, innerHeight } = doc.defaultView;
   const main = document.createElement("div");
   main.className = "treeOptions";
   menu.replaceChildren(main);

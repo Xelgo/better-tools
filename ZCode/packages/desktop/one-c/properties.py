@@ -534,7 +534,7 @@ def valid_choice(kind, value):
 
 
 def literal_choices(field):
-    """Only simple typed Designer rows, with either no caption or a single Russian caption."""
+    """Keep a reference to translated captions when editing the Russian title."""
     xsi = "{http://www.w3.org/2001/XMLSchema-instance}type"
 
     def tree(el, tags, attrs=None):
@@ -558,10 +558,20 @@ def literal_choices(field):
         kind = value.get(xsi)
         if not leaf(value, {xsi: kind}) or not valid_choice(kind, value.text or ""):
             return None
-        if not tree(title, []) and not (tree(title, ["item"]) and tree(title[0], ["lang", "content"])
-                                        and leaf(title[0][0]) and title[0][0].text == "ru" and leaf(title[0][1])):
+        if not tree(title, ["item"] * len(title)):
             return None
-        rows.append(dict(type=kind, value=value.text or "", title=title.findtext("item/content", "")))
+        captions = {}
+        for entry in title:
+            if not tree(entry, ["lang", "content"]) or not all(map(leaf, entry)):
+                return None
+            lang = entry[0].text
+            if not lang or not lang.strip() or lang in captions:
+                return None
+            captions[lang] = entry[1].text or ""
+        row = {"type": kind, "value": value.text or "", "title": captions.get("ru", "")}
+        if captions.keys() - {"ru"}:
+            row["sourceIndex"] = len(rows)
+        rows.append(row)
     return rows
 
 

@@ -5,6 +5,8 @@ import unittest
 from test_mcp_modules import McpArea, PURPOSE
 from check_forms import descriptor, expect, write
 from metadata import xml
+from project_setup import create_external_folder, external_xml
+from storage import workspace_scope
 
 SCHEMA = "ОсновнаяСхемаКомпоновкиДанных"
 FORM = "Обмен/Forms/Карточка/Ext/Form.xml"
@@ -73,6 +75,67 @@ class ExternalWindow(McpArea):
         reply = self.ask("create_metadata", "Обмен", fqn="ExternalDataProcessor.Обмен.Form.Карточка")
         self.assertNotIn("error", reply)
         return f"@{key}/Обмен/Forms/Карточка.xml"
+
+    def test_folder_context(self):
+        self.extend()
+        extension = self.ws.state["projects"][-1]["id"]
+        folder = self.folder / "Внешние"
+        with workspace_scope(self.ws):
+            create_external_folder(folder, "8.3.27.2130")
+        for kind, name in (("processor", "Обмен"), ("report", "Остатки")):
+            write(folder, f"{name}/{name}.xml", external_xml(kind, name))
+        self.attach("externalFolder", folder, owner="main")
+        with self.page() as page:
+            for enabled in (True, False):
+                page.evaluate("$('tree').scrollTop = $('tree').scrollHeight")
+                page.locator(".projectRow").filter(has_text=folder.name).click(button="right")
+                page.locator("#wsMenu").get_by_text("Настроить контекст…").click()
+                box = page.locator("#wsFields input[type=checkbox]")
+                self.assertEqual(box.is_checked(), not enabled)
+                box.set_checked(enabled)
+                page.click("#wsApply")
+                expect(page.locator("#wsDialog")).to_be_hidden()
+                projects = [p for p in self.ws.state["projects"] if p["kind"].startswith("external")]
+                self.assertEqual(len(projects), 3)
+                for p in projects:
+                    self.assertEqual(p.get("visibleExtensions", []), [extension] if enabled else [])
+                    if p["kind"] == "external":
+                        dump = self.ws.resolve(f"@{p['id']}/{p['label']}.xml")[0]
+                        server = self.ws.language(dump)
+                        self.assertIs(server.base_dump, self.ws.dumps["main"])
+                        self.assertEqual(len(server.dependencies), int(enabled))
+
+    def test_empty_module_and_form_archive(self):
+        for kind, name in [("ExternalDataProcessor", "Обмен"), ("ExternalReport", "Остатки")]:
+            key = self.external(kind, name)
+            for form in ("Первая", "Вторая"):
+                result = self.ask("create_metadata", name, fqn=f"{kind}.{name}.Form.{form}")
+                self.assertNotIn("error", result)
+            path = f"{name}/Forms/Вторая"
+            module = self.folder / path / "Ext/Form/Module.bsl"
+            with self.page() as page:
+                page.evaluate("path => window.openReference(path)", f"@{key}/{path}.xml")
+                expect(page.locator("#formModule")).to_be_enabled()
+                page.click("#formModule")
+                page.wait_for_function("active.ready && active.mode === 'bsl'")
+                self.assertFalse(module.exists())
+                self.assertEqual(page.evaluate("editor.getValue()"), "")
+                code = "Процедура Пример()\nКонецПроцедуры"
+                page.evaluate("s => editor.setValue(s)", code)
+                page.evaluate("saveActive()")
+                self.assertEqual(module.read_text("utf-8-sig"), code)
+                page.click("#formDesign")
+                self.menu(page, "Вторая", "Удалить форму…")
+                expect(page.locator("#attributeConfirm")).to_be_enabled()
+                page.click("#attributeConfirm")
+                expect(page.locator("#attributeReview")).to_be_hidden()
+                self.assertFalse(module.exists())
+                self.assertFalse((self.folder / (path + ".xml")).exists())
+                self.assertTrue((self.folder / name / "Forms/Первая.xml").is_file())
+                obj = xml(self.folder / (name + ".xml"))[0]
+                self.assertEqual([i.text for i in obj.findall("ChildObjects/Form")], ["Первая"])
+                backup = next(self.ws.runtime.rglob("Removed/*/" + path + "/Ext/Form/Module.bsl"))
+                self.assertEqual(backup.read_text("utf-8-sig"), code)
 
     def types(self, page, path):
         page.evaluate("path => window.openReference(path)", path)

@@ -96,7 +96,7 @@ class FormReads(Browser):
                     pass
             self.assertEqual(paths.count(XML), 2)
             page.click("#formDesign")
-            expect(page.locator("#preview")).to_contain_text("Особое примечание", timeout=8000)
+            expect(page.frame_locator("#preview iframe").locator("#form-preview")).to_contain_text("Особое примечание", timeout=8000)
 
     def test_failed_first_hint_skips_idle_refresh(self):
         with self.session() as page:

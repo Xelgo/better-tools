@@ -1,0 +1,113 @@
+// node ci/import-form-preview.mjs <checkout>/packages/1c-preview-core
+// Browser-only MIT renderer, upstream snapshot 675299c5d46e2dd667467e0023b395b6b9c100c7.
+import { readFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import { transformSync } from "esbuild";
+
+const source = process.argv[2];
+const output = new URL("../ZCode/packages/desktop/one-c/web/formCore/", import.meta.url);
+const read = name => readFileSync(join(source, name), "utf8").replaceAll("\r\n", "\n");
+const browser = name => read("browser/" + name);
+const manifest = JSON.parse(read("assets.manifest.json"));
+// The desktop adapters consult the property types and defaults during measurement.
+// Keep this a required dependency even though the upstream public viewer can
+// start without the generated schema. XML serialization order belongs to the editor.
+await import(pathToFileURL(resolve(source, "browser/form-item-properties.js")).href);
+const kinds = {};
+for (const [key, {props}] of Object.entries(globalThis.FormItemProperties.kinds)) {
+  kinds[key] = { props: Object.fromEntries(Object.entries(props).map(([name, p]) =>
+    [name, { kind: p.kind, type: p.type, default: p.default }])) };
+}
+if (!kinds.InputField?.props.Width || !kinds.UsualGroup?.props.Group)
+  throw Error("Incomplete form-item-properties.js");
+const modules = manifest.scripts.filter(name => name.startsWith("layout-") ||
+  ["xml-util.js", "form-context.js", "providers.js", "edt-form-converter.js", "edt-metadata-converter.js",
+    "bsl-form-analysis.js", "form-preview.js", "form-scene.js", "form-chart-pictures.js"].includes(name));
+const notice = "/*! 1c-preview-core + CDT 41, MIT. See ../dcs/LICENSE-preview-core.txt and ../dcs/LICENSE-CDT.txt. */";
+mkdirSync(output, { recursive: true });
+function bundle(loader, code) {
+  const result = transformSync(code, { loader, minify: true, target: "es2022", charset: "utf8", legalComments: "inline" });
+  writeFileSync(new URL("core.min." + loader, output), notice + "\n" + result.code);
+}
+
+// Use the renderer's SVG fallbacks without proprietary bitmap libraries, fonts or a platform installation.
+const scripts = modules.map(browser).join("\n;\n")
+  .replace(/return 'std-pictures\/' \+ stdPictureFileBase\(ru\).*?;/, "return '';")
+  .replace(/if \(fallbackName === 'data-history' && !isInterface85Context\(ctx\)\) \{[^}]+\}/, "")
+  // A hidden editor tab has no viewport. Keep the last real measurements.
+  .replace("var fittedHeight = body.clientHeight;", "var fittedHeight = body.clientHeight, suspended = false;")
+  .replace("if (!body.isConnected) return;\n        if (body.clientWidth === fittedWidth",
+    `if (!body.isConnected || !body.clientWidth || !body.clientHeight) { suspended = true; return; }
+        if (suspended) {
+            suspended = false;
+            // On resume the body's transient size includes the old scrollbar gutters.
+            // The outer observer handles any actual change to the model's viewport.
+            if (body.parentNode.dataset.fpLayoutPath === 'model') {
+                fittedWidth = body.clientWidth;
+                fittedHeight = body.clientHeight;
+                return;
+            }
+        }
+        if (body.clientWidth === fittedWidth`)
+  .replace("if (container.clientWidth === size.width &&", "if (!container.clientWidth || !container.clientHeight) return; if (container.clientWidth === size.width &&")
+  // Share the renderer's picture decoder and platform detection with the layout worker.
+  .replace("root.LayoutModel = { layout:", "root.LayoutModel = { pictureResource, pictureVariantsNow, pictureVariantsLater, layout:")
+  // An inspector edit changes the form XML, usually none of the referenced
+  // metadata. Retain only the previous batch, with a fresh copy for transforms.
+  .replace("function parseRefMetas(map) {", `
+    let referenceCache = new Map();
+    function parseRefMetas(map) {
+        const previous = referenceCache;
+        referenceCache = new Map();`)
+  .replace("var parsed = parseObjectMeta(map[key]);", `
+        const xml = map[key];
+        const parsed = previous.has(xml) ? structuredClone(previous.get(xml)) : parseObjectMeta(xml);
+        referenceCache.set(xml, previous.has(xml) ? previous.get(xml) : structuredClone(parsed));`)
+  // Late ZIPs and fonts can also request a render inside the renderer.
+  .replace("function render(model, container, options) {\n    options = options || {};\n    if (container._fpCtx",
+    `function render(model, container, options) {
+        const restore = options?.preserveScroll?.();
+        renderContent(model, container, options);
+        if (restore) restore();
+    }
+    function renderContent(model, container, options) {
+    options = options || {};
+    if (container._fpCtx`)
+  // Replace just the prepared scene when the controls themselves have not changed.
+  .replace("return function stop() {\n        observer.disconnect();", "function stop() {\n        observer.disconnect();")
+  .replace("place(host, null, true);\n    };", `place(host, null, true);
+    }
+    stop.update = function (next) {
+        if (pending) cancelAnimationFrame(pending);
+        prepared = host._sceneScenePrepared = next;
+        run();
+    };
+    return stop;`)
+  .replace("container._fpLayoutModelStop = function () { keepStop(); if (watch) watch.disconnect(); };", `
+    container._fpLayoutModelStop = function () { keepStop(); if (watch) watch.disconnect(); };
+    container._fpLayoutModelStop.update = function (next) {
+        container._fpLayoutModelResult = container._fpLayoutModelMade.result = next;
+        container._fpLayoutModelPlacement = next.placement;
+        keepStop.update(geometry.prepare(clientScene(next.scene, profile)));
+        parser.fitTableColumns(container, null);
+        parser.fitPageTabs(container);
+    };`)
+  // Keep tabs and collapsed groups across editor switches without retaining removed iframes.
+  .replace("root.FormPreview = {", `root.FormPreview = {
+    isInterface85Mode, isPlatform85Model,
+    bindViewState: function (state) {
+        activePageIdByPagesKey = state.pages;
+        collapsedGroupByKey = state.groups;
+    },`);
+if (scripts.includes("return 'std-pictures/'") || scripts.includes("platform-data-history.png") ||
+    !scripts.includes("bindViewState:") || !scripts.includes("{ pictureResource, pictureVariantsNow") ||
+    !scripts.includes("referenceCache.set(") || !scripts.includes("options?.preserveScroll") || !scripts.includes("suspended = true") ||
+    !scripts.includes("stop.update =") || !scripts.includes("keepStop.update(") ||
+    !scripts.includes("return; if (container.clientWidth === size.width") || !modules.includes("layout-model.js"))
+  throw Error("Check the upstream manifest and the standard picture fallback");
+bundle("js", "window.FormItemProperties = " + JSON.stringify({kinds}) + ";\n" +
+  scripts + "\n;window.formIcons = " + JSON.stringify(browser("icons.svg")) + ";");
+bundle("css", ["viewer.css", "form-preview-85.css"].map(browser).join("\n")
+  .replaceAll('url("std-pictures/Nayti.png")', "none"));
+console.log("Imported", modules.length, "browser modules and", Object.keys(kinds).length, "form element types");

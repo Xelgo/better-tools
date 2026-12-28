@@ -170,10 +170,15 @@ window.projects = (() => {
     if (external) $("config").title = tr("Свойства · {value}", { value: externalName(p) });
     apps();
   }
+  function buildApp(p) {
+    const folder = p.externalFolder ? data.projects.find((item) => item.id === p.externalFolder) : p;
+    const selected = folder?.buildApplicationId;
+    return selected ? data.apps.find((a) => a.id === selected && a.owner === folder.owner) : appFor(p.owner);
+  }
   function externalBuild(p) {
     const folder = p.externalFolder ? data.projects.find((item) => item.id === p.externalFolder) : p;
     const selected = folder?.buildApplicationId;
-    const app = selected ? data.apps.find((a) => a.id === selected && a.owner === folder.owner) : appFor(p.owner);
+    const app = buildApp(p);
     if (app) return tr("база сборки «{value}»", { value: app.base.name });
     if (selected) return tr("приложение сборки недоступно");
     return p.externalFolder ? (p.owner ? tr("назначьте приложение") : tr("без ИБ")) : tr("без сборки");
@@ -270,6 +275,7 @@ window.projects = (() => {
         [tr("Подключить XML, EPF или ERF…"), "files", () => assistant.externalMember(p, true), busy()],
         ...(p.gitRoot ? [[tr("Открыть в Гит"), "git-compare", () => gitTools.select(p.id)]] : []),
         null,
+        [tr("Настроить контекст…"), "settings-2", () => contextSettings(p), !!n.error || busy()],
         [tr("Настроить папку…"), "settings", () => settings(n)],
         [tr("Удалить проект…"), "trash-2", () => assistant.detach(n)],
       ]);
@@ -277,6 +283,10 @@ window.projects = (() => {
     }
     menuAt(e, [
       [tr("Открыть свойства"), "settings-2", () => show(n.cfg, "object"), !!n.error],
+      ...(p.kind === "external" ? [[tr("Собрать и запустить с отладкой"), "bug", () => {
+        focus(n);
+        debugLaunch.external(buildApp(p), p.id).catch(alertError);
+      }, !!n.error || busy() || debugTools.connected()]] : []),
       ...(!window.objectCheck || p.kind === "external" ? [] : [[objectCheck.title, "list-checks", () => objectCheck.run(n.cfg), !!n.error]]),
       [tr("Создать объект…"), "plus", () => $("createObject").click(), !!n.error || p.kind === "external"],
       ...objectClipboard.actions(n),
@@ -315,7 +325,10 @@ window.projects = (() => {
     $("wsApply").hidden = !button;
     $("wsApply").disabled = false;
     $("wsError").textContent = "";
-    if (!dialog.open) dialog.showModal();
+    if (!dialog.open) {
+      if (popup.ownerDocument !== document) window.focus();
+      dialog.showModal();
+    }
     $("wsFields").scrollTop = 0;
     const submit = async (e) => {
       e.preventDefault();
@@ -659,6 +672,7 @@ window.projects = (() => {
   const currentApp = () => owner && appFor(owner.workspaceId);
   const debugLaunch = window.createDebugLaunch({
     post, progress, currentApp, revision: () => data.revision, modal, note, busy, alertError,
+    selectedExternal: () => current?.project.kind === "external" && current.project.id,
   });
   function defaultAction(action) {
     const app = currentApp();
@@ -706,7 +720,8 @@ window.projects = (() => {
     if (processes.update(job, chains.filter(running))) timer = setTimeout(refreshProgress, 800);
     debugTools.basesUpdated(chains.map(item => (
       { ...item, base: data.apps.find(app => app.id === item.applicationId)?.base.name })));
-    debugLaunch.observe(chains);
+    debugTools.externalUpdated(job.externalBuilds);
+    debugLaunch.observe(chains, job.externalBuilds);
     apps();
   }
   async function refreshProgress() {

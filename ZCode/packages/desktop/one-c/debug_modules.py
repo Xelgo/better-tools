@@ -5,6 +5,7 @@ import re
 from collections import defaultdict
 
 from breakpoints import check_condition
+from debug_external import ExternalSources
 from metadata import Dump, Support, object_path, xml
 
 PROPERTIES = {
@@ -29,7 +30,14 @@ class Modules:
         self.paths = {}
         self.indices = {}
         self.scanned_sources = set()
+        self.external = ExternalSources(projects)
         for project in projects:
+            if project["kind"] == "external" and project.get("owner") == owner:
+                prefix = "@" + project["id"] + "/"
+                dump = self.external.add(prefix, project)
+                if dump:
+                    self.roots[prefix] = (dump, "")
+                continue
             if project["id"] != owner and not (
                 project["kind"] == "extension" and project.get("owner") == owner
             ):
@@ -61,21 +69,29 @@ class Modules:
             obj = dump.owner_id(rel)
             if slot not in PROPERTIES or not obj or type(row["line"]) is not int or row["line"] < 1:
                 raise ValueError(tr("Не удалось сопоставить точку с модулем · {path}", {'path': path}))
-            key = (ext, obj, PROPERTIES[slot])
-            self.paths[key] = path
+            if dump.external:
+                key = self.external.address(prefix, rel, obj, PROPERTIES[slot], slot)
+            else:
+                key = (ext, obj, PROPERTIES[slot])
+                self.paths[key] = path
             groups[key].append((row["line"], row["condition"].strip()))
         return groups
+
+    def rebuilt(self, project):
+        self.external.rebuilt("@" + project + "/")
 
     def resolve(self, module):
         ext = module.findtext("extensionName", "")
         obj = module.findtext("objectID", "").lower()
         prop = module.findtext("propertyID", "").lower()
+        if module.findtext("type") == "ExtMDModule":
+            return self.external.resolve(self.roots, module, obj, prop, SLOTS.get(prop))
         key = (ext, obj, prop)
         if key in self.paths:
             return self.paths[key]
         slot = SLOTS.get(prop)
         for prefix, (dump, name) in self.roots.items():
-            if not obj or not slot or name != ext:
+            if dump.external or not obj or not slot or name != ext:
                 continue
             relative = ""
             if dump.owner_id("Configuration.xml") == obj:

@@ -260,6 +260,7 @@ class Incremental(unittest.TestCase):
         ws.state = dict(revision=1, projects=self.projects, apps=[self.app], defaults={})
         ws.guard, ws.writer = threading.RLock(), threading.Lock()
         ws.parallel, ws.sources = [], None
+        ws.external_builds = {}
         ws.analyzer = SimpleNamespace(activity=None)
         ws.languages, ws.dumps = {}, {}
         platform = ws.platform = Platform(ws.guard)

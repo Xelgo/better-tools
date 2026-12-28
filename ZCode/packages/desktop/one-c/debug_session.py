@@ -2,6 +2,7 @@
 
 from language import error_text, localized, render, tr
 from contextlib import ExitStack
+from queue import SimpleQueue
 from subprocess import TimeoutExpired
 from threading import Condition, Event, RLock, Thread
 from time import monotonic, sleep, time
@@ -59,6 +60,7 @@ class DebugSession:
         self.alias = alias
         self.resources = ExitStack()
         self.modules = Modules(app["owner"], projects)
+        self.rebuilt = SimpleQueue()
         self.client = None
         self.base = app["base"].copy()
         self.application = self.base["name"]
@@ -254,6 +256,12 @@ class DebugSession:
                     if self.done.is_set():
                         return
                     self.listener_error = ""
+                    # 发布回调持有工作区锁，网络请求只由调试线程发起。
+                    while not self.rebuilt.empty():
+                        project = self.rebuilt.get()
+                        if "@" + project + "/" in self.modules.roots:
+                            self.modules.rebuilt(project)
+                            self.restore_pending = True
                     self.restore_points()
                     self.failures.clear()
                     for event in reply.findall("result"):

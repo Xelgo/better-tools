@@ -248,11 +248,60 @@ export async function showOneCWindow(root?: OneCWorkspace["root"], refreshMenu?:
     });
     if (choice === 1) event.preventDefault();
   });
-  win.webContents.setWindowOpenHandler(({ url }) => {
+  const panels = new Map<string, BrowserWindow>();
+  win.webContents.ipc.on("one-c:panel-action", (event, id: unknown, action: unknown) => {
+    if (event.senderFrame !== win.webContents.mainFrame || win !== current || typeof id !== "string") return;
+    const panel = panels.get(id);
+    if (!panel || panel.isDestroyed()) return;
+    if (action === "focus") {
+      if (panel.isMinimized()) panel.restore();
+      panel.show();
+      panel.focus();
+    } else if (action === "pin" || action === "unpin") {
+      panel.setAlwaysOnTop(action === "pin");
+    }
+  });
+  win.webContents.setWindowOpenHandler(({ url, frameName }) => {
+    if (url === "about:blank" && /^bt-panel-[a-zA-Z][a-zA-Z0-9]{0,47}$/.test(frameName) &&
+        win === current && !panels.has(frameName.slice(9))) {
+      return {
+        action: "allow",
+        overrideBrowserWindowOptions: {
+          minWidth: 350, minHeight: 220, resizable: true, maximizable: true, minimizable: true,
+          backgroundColor: background(), icon: workspaceBrand.icon, autoHideMenuBar: true,
+          webPreferences: { sandbox: true, nodeIntegration: false, contextIsolation: true },
+        },
+      };
+    }
     if (url === "https://github.com/itrous/bsl-analyzer/releases/tag/v0.4.10") {
       void shell.openExternal(url).catch(() => dialog.showErrorBox("BSL Analyzer", url));
     }
     return { action: "deny" };
+  });
+  win.webContents.on("did-create-window", (child, details) => {
+    const id = details.frameName.slice(9);
+    panels.set(id, child);
+    child.setMenu(null);
+    child.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+    child.webContents.on("will-navigate", event => event.preventDefault());
+    child.once("closed", () => panels.delete(id));
+  });
+  const relocatePanels = () => {
+    for (const child of panels.values()) {
+      if (child.isDestroyed()) continue;
+      const bounds = child.getNormalBounds();
+      if (screen.getAllDisplays().some(({ workArea: area }) =>
+        bounds.y >= area.y && bounds.y < area.y + area.height - 24 &&
+        bounds.x < area.x + area.width - 64 && bounds.x + bounds.width > area.x + 64)) continue;
+      const area = screen.getDisplayMatching(win.getBounds()).workArea;
+      child.setBounds({ x: area.x, y: area.y, width: Math.min(area.width, bounds.width),
+        height: Math.min(area.height, bounds.height) });
+    }
+  };
+  screen.on("display-removed", relocatePanels);
+  win.once("closed", () => {
+    screen.off("display-removed", relocatePanels);
+    for (const child of panels.values()) if (!child.isDestroyed()) child.destroy();
   });
   win.webContents.on("will-navigate", (event) => event.preventDefault());
   const script = join(app.getAppPath(), "one-c", "app.py");

@@ -63,7 +63,7 @@ class FormTitleEditor(unittest.TestCase):
         select()
         row = page.locator('#palette [data-key="Title"]')
         edit = row.locator(".chooseTitle")
-        caption = page.locator(".paper .formattedTitle")
+        caption = page.frame_locator("#preview iframe").locator(".fp-label-decoration")
         helper = page.locator("#wsDialog .formTitleEditor")
         en = helper.locator('[data-lang=en] [contenteditable=true]')
         ru = helper.locator('[data-lang=ru] [contenteditable=true]')
@@ -82,7 +82,11 @@ class FormTitleEditor(unittest.TestCase):
         edit.click()
         expect(helper.locator("input[value=formatted]")).to_be_checked()
         for block in (row, caption, ru, en):
-            expect(block.locator(".form-link")).to_have_count(2)
+            if block is caption:
+                # The renderer combines adjacent links with the same destination.
+                expect(block.locator(".fp-rich-link")).to_have_text("Список (0)")
+            else:
+                expect(block.locator(".form-link")).to_have_count(2)
             image = block.locator("img")
             expect(image).to_be_visible()
             expect(image).to_have_js_property("naturalWidth", 1)
@@ -119,7 +123,7 @@ class FormTitleEditor(unittest.TestCase):
         helper.locator("[data-lang=ru] textarea").fill("<b>Plain</>")
         page.click("#wsApply")
         expect(row.locator(".formattedIndicator")).to_have_count(0)
-        expect(page.locator(".paper .caption")).to_have_text("<b>Plain</>")
+        expect(caption).to_have_text("<b>Plain</>")
         page.evaluate("historyStep(false)")
         expect(caption.locator("img")).to_have_js_property("naturalWidth", 1)
         self.assertFalse(page.evaluate("active.dirty"))
@@ -145,7 +149,7 @@ class FormTitleEditor(unittest.TestCase):
         page.reload()
         select()
         expect(row.locator("textarea")).to_have_value("Plain <link 2>text</>")
-        expect(page.locator(".paper .caption")).to_have_text("Plain <link 2>text</>")
+        expect(caption).to_have_text("Plain <link 2>text</>")
         edit.click()
         expect(helper.locator("input[value=plain]")).to_be_checked()
         helper.locator("input[value=formatted]").check()

@@ -1,5 +1,8 @@
 import { contextBridge, ipcRenderer } from "electron";
 
+contextBridge.exposeInMainWorld("oneCPanelAction", (id: string, action: string) =>
+  ipcRenderer.send("one-c:panel-action", id, action));
+
 contextBridge.exposeInMainWorld("oneCChooseFolder", (path = "") => ipcRenderer.invoke("one-c:choose-folder", path));
 contextBridge.exposeInMainWorld("oneCChooseFile", (mode: string, name = "") =>
   ipcRenderer.invoke("one-c:choose-file", mode, name));

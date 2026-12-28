@@ -419,7 +419,7 @@ def check_styles(page, name):
         assert css(".caption", "color") == "rgb(51, 51, 51)"
     elif name == "Флажки":
         assert css(".check", "color", "::before") == "rgb(0, 150, 70)"
-        assert "✓" in css(".check", "content", "::before")
+        assert css(".check", "content", "::before") == '""'
         assert css(".switcher", "width", "::before") == "34px"
         assert css(".switcher", "height", "::before") == "20px"
     elif name == "Переключатели":
@@ -434,8 +434,8 @@ def check_styles(page, name):
         assert css(".usualButton", "paddingLeft") == "13.5px"
     elif name == "ПоведениеГрупп":
         assert css(".sectionToggle", "fontSize") == "16px"
-        assert css(".sectionToggle", "textDecorationLine") == "underline"
-        assert css(".sectionToggle", "content", "::before") == "none"
+        assert css(".sectionToggle", "textDecorationLine") == "none"
+        assert css(".sectionToggle", "transform", "::before") != "none"
     elif name == "СтраницыСверху":
         assert css(".sheet", "borderColor") == "rgb(179, 179, 179)"
     elif name == "ГруппыКолонок":
@@ -1051,11 +1051,11 @@ class Taxi(unittest.TestCase):
                     inside()
 
             flexible = dict(way="HorizontalIfPossible")
-            with self.subTest("An 810 px row stays horizontal in a narrow preview"):
+            with self.subTest("An 810 px flexible row stacks in a narrow preview"):
                 show(page, "Группы", [across("Ряд", fixed("А"), fixed("Б"), **flexible)], room=600)
                 first, second = boxes(".horizontal>.vertical")
-                self.assertEqual(first["y"], second["y"])
-                self.assertGreater(second["x"], first["x"])
+                self.assertGreater(second["y"], first["y"])
+                self.assertEqual(second["x"], first["x"])
                 inside()
                 resize(1000)
                 first, second = boxes(".horizontal>.vertical")
@@ -1068,9 +1068,9 @@ class Taxi(unittest.TestCase):
                 self.assertEqual(first["y"], last["y"])
                 self.assertEqual(last["width"], 411)
                 inside()
-            with self.subTest("Fields shrink in a row below the screen threshold"):
+            with self.subTest("A mandatory horizontal row shrinks its fields"):
                 show(page, "Поля", [across("Ряд", group("А", field("Имя", TitleLocation="None")),
-                                           group("Б", field("Адрес", TitleLocation="None")), **flexible)], room=633)
+                                           group("Б", field("Адрес", TitleLocation="None")))], room=633)
                 first, second = boxes(".input")
                 self.assertEqual(first["y"], second["y"])
                 self.assertLessEqual(abs(first["width"] - 311.5), 1)
@@ -1125,7 +1125,8 @@ class Taxi(unittest.TestCase):
                 wide = tabs()
                 resize(700)
                 narrow = tabs()
-                self.assertEqual(narrow, wide)
+                self.assertEqual(narrow[0], narrow[1])
+                self.assertGreater(narrow[0], wide[0])
                 resize(1700)
                 self.assertEqual(tabs(), wide)
 
@@ -1168,7 +1169,7 @@ class Taxi(unittest.TestCase):
                 self.assertLessEqual(abs(bar["y"] + bar["height"] + 1 - cells["y"] - cells["height"]), 1)
             browser.close()
 
-    def test_drop_and_resize(self):
+    def test_fallback_drop_and_resize(self):
         for look in ("taxi", "light", "dark"):
             with self.subTest(look=look):
                 self.drop_and_resize(look)
@@ -1193,6 +1194,8 @@ class Taxi(unittest.TestCase):
             with reader(root) as url, sync_playwright() as tools:
                 browser = tools.chromium.launch(ignore_default_args=["--hide-scrollbars"])
                 page = browser.new_page(viewport={"width": 1900, "height": 1000})
+                # Exercise the built-in fitRows renderer when the external bundle fails to load.
+                page.route("**/formCore/core.min.js", lambda route: route.abort())
                 page.goto(url)
                 page.wait_for_selector("#tree .row")
                 page.evaluate("path => window.openReference(path)", data["path"] + ".xml")
@@ -1279,7 +1282,9 @@ class Taxi(unittest.TestCase):
                         runs.push(count);
                     }
                     count = marked = 0;
-                    paintForm(active);
+                    // The failed bundle load was checked above. Measure only the fallback pass,
+                    // without waiting for a second asynchronous network error within four frames.
+                    paintFallbackForm(active, false);
                     for (let i = 0; i < 4; i++) await frame();
                     formSizing.fitRows = fit;
                     return [runs, count, marked];
@@ -1470,7 +1475,41 @@ class Interface85(unittest.TestCase):
         self.assertEqual(style("th", "height"), "34px")
         self.assertEqual(style("tbody td", "height"), "31px")
 
-    def test_workspace(self):
+    def test_preview_workspace(self):
+        with TemporaryDirectory() as temp, sync_playwright() as tools:
+            root = Path(temp).resolve() / "Проект"
+            data = project(root)
+            file = root / data["path"] / "Ext/Form.xml"
+            original = file.read_bytes()
+            browser = tools.chromium.launch()
+            with reader(root) as url:
+                page = browser.new_page(viewport={"width": 1600, "height": 990})
+                page.goto(url)
+                page.wait_for_selector("#tree .row")
+                page.evaluate("path => window.openReference(path)", data["path"] + ".xml")
+                frame = page.frame_locator("#preview iframe")
+                table = frame.locator('[data-tag="Table"]')
+                height = table.bounding_box()["height"]
+                taller = """h => document.querySelector('#preview iframe').contentDocument
+                    .querySelector('[data-tag="Table"]').offsetHeight > h + 100"""
+                page.set_viewport_size({"width": 1600, "height": 1490})
+                page.wait_for_function(taller, arg=height)
+                tabs = frame.locator(".fp-pages-tab")
+                expect(tabs).to_have_count(2)
+                name = tabs.last.get_attribute("data-page-source-name")
+                tabs.last.click()
+                for look in ("dark", "light", "taxi"):
+                    page.select_option("#formLook", look)
+                    page.wait_for_function("look => document.querySelector('#preview iframe').drawn?.look === look", arg=look)
+                    expect(tabs.last).to_have_attribute("aria-selected", "true")
+                self.assertFalse(page.evaluate("!!active.dirty"))
+                tabs.last.drag_to(tabs.first, target_position={"x": 6, "y": 4})
+                expect(tabs.first).to_have_attribute("data-page-source-name", name)
+                self.assertTrue(page.evaluate("active.dirty"))
+                self.assertEqual(file.read_bytes(), original)
+            browser.close()
+
+    def test_fallback_workspace(self):
         with TemporaryDirectory() as temp, sync_playwright() as tools:
             root = Path(temp).resolve() / "Проект"
             data = project(root)
@@ -1479,6 +1518,7 @@ class Interface85(unittest.TestCase):
             browser = tools.chromium.launch()
             with reader(root) as url:
                 page = browser.new_page(viewport={"width": 1200, "height": 900})
+                page.route("**/formCore/core.min.js", lambda route: route.abort())
                 page.goto(url)
                 page.wait_for_selector("#tree .row")
                 page.evaluate("path => window.openReference(path)", data["path"] + ".xml")
@@ -1597,11 +1637,12 @@ class Interface85(unittest.TestCase):
                                             (extension["prefix"], own, ("8.5 светлая", "8.5 тёмная"))):
                     page.evaluate("path => window.openReference(path)", prefix + form["path"] + ".xml")
                     expect(auto).to_have_text("Авто: " + looks[0])
-                    page.locator(".paper .input").first.click()
+                    preview = page.frame_locator("#preview iframe")
+                    preview.locator('[data-tag="InputField"]').first.click()
                     selected = page.evaluate("active.ref")
                     configuration("Version8_5", "Dark" if looks[1].endswith("тёмная") else "Light")
                     expect(auto).to_have_text("Авто: " + looks[1], timeout=15000)
-                    expect(page.locator(".controlSelected")).to_have_attribute("data-control", selected)
+                    expect(preview.locator(".controlSelected")).to_have_attribute("data-control", selected)
                     self.assertFalse(page.evaluate("!!active.dirty"))
                 page.evaluate(connect, dict(id=extension["id"], path=str(target), owner=""))
                 expect(auto).to_have_text("Авто: Такси", timeout=15000)

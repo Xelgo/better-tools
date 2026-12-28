@@ -1,9 +1,10 @@
 // A continuation is local to the initiating window. Never reconstruct it from process history.
-window.createDebugLaunch = ({ post, progress, currentApp, revision, modal, note, busy, alertError }) => {
+window.createDebugLaunch = ({ post, progress, currentApp, selectedExternal, revision, modal, note, busy, alertError }) => {
   let pending;
 
   function valid(request) {
-    return revision() === request.revision && currentApp()?.id === request.app.id &&
+    const selected = request.externalProject ? selectedExternal() === request.externalProject : currentApp()?.id === request.app.id;
+    return revision() === request.revision && selected &&
       !debugTools.connected();
   }
 
@@ -14,6 +15,10 @@ window.createDebugLaunch = ({ post, progress, currentApp, revision, modal, note,
     let params = {};
     if (command === "debug") params = debugTools.quickOptions(profile);
     else if (command === "update") params = { syncMode: "auto", confirm: app.id };
+    if (request.externalProject) {
+      params.externalProject = request.externalProject;
+      params.buildId = request.buildId;
+    }
     pending = { request, command };
     try {
       const result = await post({ op: "run", id: app.id, command, ...params });
@@ -21,6 +26,7 @@ window.createDebugLaunch = ({ post, progress, currentApp, revision, modal, note,
         progress(result);
         await debugTools.started(params.debugSettings);
         pending = undefined;
+        if (result.openReport) status(tr("Откройте отчёт в клиенте 1С через «Файл → Открыть» · {path}", { path: result.openReport }), true);
       } else {
         if (command === "update" && $("debugSkipUpdate")) $("wsDialog").close();
         pending.chain = result.selectedChain;
@@ -57,7 +63,43 @@ window.createDebugLaunch = ({ post, progress, currentApp, revision, modal, note,
     };
   }
 
-  function observe(chains) {
+  async function external(app, externalProject) {
+    if (pending || debugTools.connected()) return;
+    if (!app) throw Error(tr("Проверьте приложение сборки внешнего объекта."));
+    if (unsavedTabs([externalProject]).length) throw Error(tr("Сохраните внешний объект перед отладкой."));
+    const profile = ideSettings.profile();
+    if (profile?.client === "attach") throw Error(tr("Выберите профиль с запуском клиента 1С."));
+    if (app.base.kind === "server" && !profile?.url) {
+      ideSettings.open("debug");
+      $("wsError").textContent = tr("Укажите сервер отладки в конфигурации запуска.");
+      return;
+    }
+    const request = { app, profile, externalProject, revision: revision() };
+    pending = { request };
+    try {
+      const job = await post({ op: "buildForDebug", id: app.id, externalProject });
+      request.buildId = job.externalBuilds[externalProject].buildId;
+      progress(job, true);
+    } catch (error) {
+      pending = undefined;
+      throw error;
+    }
+  }
+
+  function observe(chains, builds) {
+    const launch = pending?.request;
+    if (launch?.buildId && !pending.command) {
+      const result = builds?.[launch.externalProject];
+      if (result?.buildId === launch.buildId && ["queued", "running"].includes(result.state)) return;
+      pending = undefined;
+      if (result?.buildId !== launch.buildId || result.state !== "done") return;
+      if (unsavedTabs([launch.externalProject]).length) {
+        alertError(Error(tr("Сохраните внешний объект перед отладкой.")));
+        return;
+      }
+      submit(launch, "debug").catch(alertError);
+      return;
+    }
     if (!pending?.chain) return;
     const { chain, request, command } = pending;
     const job = chains.find(item => item.chainId === chain);
@@ -91,5 +133,5 @@ window.createDebugLaunch = ({ post, progress, currentApp, revision, modal, note,
     submit(request, "debugCheck").catch(alertError);
   }
 
-  return { start, observe };
+  return { start, external, observe };
 };

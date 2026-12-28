@@ -94,7 +94,7 @@ def project_files(dump, *, include_form_slots=False, include_locked=False, skip=
     locked = set(skip)
     if not include_locked:
         locked.update(support.locked_folders(root))
-    for candidate in _candidates(root, locked, include_form_slots and not dump.external):
+    for candidate in _candidates(root, locked, include_form_slots):
         module = Path(candidate).relative_to(dump.root)
         if module.name == "Form.xml":
             # 空的表单模块在平台导出中没有文件。只给模块列表补上可写槽位，搜索仍读取实际文件。
@@ -237,6 +237,10 @@ def search_code(dump, query, case_sensitive, limit, skip=(), *, panel=None, scop
 
 
 class LanguageServer:
+    @staticmethod
+    def configuration_dump(dump):
+        return getattr(dump, "sheet_configuration" if getattr(dump, "external", None) else "base_dump", None)
+
     def __init__(self, dump, analyzer_host=None, dependencies=(), *, install=None, events=None,
                  configuration=False, platform_version=""):
         self.install = install or AnalyzerInstall(runtime(dump.root), analyzer_host is not None)
@@ -247,7 +251,7 @@ class LanguageServer:
         self.dump = dump
         self.analyzer_host = analyzer_host
         self.dependencies = dependencies
-        self.base_dump = dependencies[0].base_dump if dependencies else getattr(dump, "base_dump", None)
+        self.base_dump = self.configuration_dump(dump) or (dependencies[0].base_dump if dependencies else None)
         self.configuration = configuration
         # The analyzer would read a short version such as 8.3 as 8.3.0.
         self.platform_version = platform_version if re.fullmatch(r"\d+(\.\d+){2,3}", platform_version) else ""
@@ -387,7 +391,7 @@ class LanguageServer:
                 return self._configuration_snapshot(path, root / name)
             return path
 
-        if self.dump.external and self.dependencies:
+        if self.dump.external and self.base_dump is not None:
             base = analysis_path(base, "base")
             excluded = []
         elif alone:

@@ -304,6 +304,7 @@ window.debugTools = (() => {
     if (!row?.path) return;
     const node = await resolveFileNode(row.path);
     if (token !== undefined && token !== generation) return;
+    if (!automatic) panelDock.focusEditor?.();
     const t = await show(
       node || {
         kind: "bsl",
@@ -514,6 +515,21 @@ window.debugTools = (() => {
     }
   }
 
+  const builds = new Map();
+  function externalUpdated(jobs) {
+    for (const [id, job] of Object.entries(jobs || {})) {
+      const known = builds.get(id);
+      if (known?.id !== job.buildId) builds.set(id, { id: job.buildId, texts: tracker.texts() });
+      const batch = builds.get(id);
+      if (!batch.texts || ["running", "queued"].includes(job.state)) continue;
+      if (state.session && job.state === "done") {
+        tracker.begin(batch.texts, path => projects.forPath(path)?.workspaceId === id);
+        sendPoints();
+      }
+      delete batch.texts;
+    }
+  }
+
   function togglePoint(line, condition = false) {
     if (active?.mode !== "bsl" || active.model !== editor.getModel()) return;
     const path = active.path;
@@ -522,10 +538,10 @@ window.debugTools = (() => {
     if (added) points.push(added);
     else if (!condition) tracker.remove(old);
     pointsChanged();
-    if (added && projects.forPath(path)?.project.kind === "external")
-      status(tr("Отладчик пока не останавливается во внешних обработках и отчётах"), true);
-    else if (state.session && added && !tracker.baseLine(added))
-      status(tr("Этой строки ещё нет в базе. Точка сработает после обновления базы и нового запуска отладки."), true);
+    if (state.session && added && !tracker.baseLine(added))
+      status(projects.forPath(path)?.project.kind === "external"
+        ? tr("После сборки заново откройте файл в 1С.")
+        : tr("Этой строки ещё нет в базе. Точка сработает после обновления базы и нового запуска отладки."), true);
     if (condition) {
       panel("points");
       bodies.points.querySelector(`[data-condition="${points.indexOf(old || added)}"]`).focus();
@@ -830,7 +846,7 @@ window.debugTools = (() => {
   }
 
   return {
-    init, launchDialog, quickOptions, started, startOrContinue, editorCommand, moduleReady, basesUpdated,
+    init, launchDialog, quickOptions, started, startOrContinue, editorCommand, moduleReady, basesUpdated, externalUpdated,
     attach: tracker.attach, saved: tracker.saved, replaced: tracker.replaced, sourcesChanged: tracker.sourcesChanged,
     syncPoints, pointsSeen: () => seen ?? "", flushed: () => saving,
     connected: () => !!state.session,

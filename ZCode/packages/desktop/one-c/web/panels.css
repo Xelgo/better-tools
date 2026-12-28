@@ -70,6 +70,31 @@ main > [data-dock-edge] .dock > aside { min-height: 170px; }
   cursor: grab;
 }
 .dock .dockInactive { display: none !important; }
+.dock > .panel.panelZoom {
+  position: fixed;
+  inset: var(--panel-inset);
+  z-index: 12;
+  width: auto;
+  height: auto;
+  max-width: none;
+  max-height: none;
+  background: var(--bg);
+}
+.dock .panelBar :is(.panelDetach, .panelExpand, .panelPin) {
+  color: var(--muted);
+  flex: none;
+  padding: 4px;
+}
+.dock .panelBar :is(.panelDetach, .panelExpand, .panelPin):hover,
+.dock .panelPin[aria-pressed=true] { color: var(--accent); }
+.panelWindow .dock { height: 100vh; }
+.panelWindow .dock .panelBar, .panelWindow .dock .dockTab { cursor: default; }
+.panelWindow .panelBar :is(.panelHandle, .panelHide) { display: none; }
+.panelWindow .dock > .panel { width: 100%; height: 100%; }
+.panelWindow .dock .dockTab { box-shadow: none; }
+@container (width < 380px) {
+  .dock :is(#navigator, #inspector) .panelBar { flex-wrap: wrap; height: auto; }
+}
 .dockTabs {
   display: flex;
   align-items: stretch;
@@ -106,7 +131,7 @@ main > [data-dock-edge] .dock > aside { min-height: 170px; }
   touch-action: none;
   background: linear-gradient(to right, transparent 2px, var(--line) 2px 3px, transparent 3px);
 }
-#middle .areaGrip {
+.areaGrip[aria-orientation="horizontal"] {
   cursor: row-resize;
   background: linear-gradient(transparent 2px, var(--line) 2px 3px, transparent 3px);
 }
@@ -167,6 +192,8 @@ main > [data-dock-edge] .dockGrip {
 }
 .panelHandle:hover { color: var(--accent); }
 .panelMenu {
+  max-height: 92vh;
+  overflow-y: auto;
   position: fixed;
   inset: auto;
   margin: 0;
@@ -220,6 +247,114 @@ main > [data-dock-edge] .dockGrip {
   color: var(--fg);
 }
 .movingPanel, .movingPanel * { cursor: grabbing !important; user-select: none; }
+
+#middle .dockSplit[data-axis="x"] { flex-direction: row; }
+.dockSplit[data-axis="y"] { flex-direction: column; }
+.dock .dockSplit {
+  flex: 1 0 0;
+  min-width: 180px;
+  min-height: 145px;
+}
+.dockSplit[data-axis="x"] > .panel { min-width: 180px; }
+.dockSplit[data-axis="y"] > .panel { min-height: 145px; }
+#dockCompass {
+  position: fixed;
+  pointer-events: none;
+  z-index: 101;
+  transform: translate(-50%, -50%);
+  display: grid;
+  grid-template: ". top ." "left center right" ". bottom ." / 32px 32px 32px;
+  gap: 2px;
+}
+#dockCompass > span {
+  display: grid;
+  place-items: center;
+  height: 32px;
+  border-radius: 6px;
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  box-shadow: 0 2px 6px #0003;
+}
+#dockCompass [data-side="top"] { grid-area: top; }
+#dockCompass [data-side="left"] { grid-area: left; }
+#dockCompass [data-side="center"] { grid-area: center; }
+#dockCompass [data-side="right"] { grid-area: right; }
+#dockCompass [data-side="bottom"] { grid-area: bottom; }
+#dockCompass .chosen {
+  color: var(--accent);
+  background: var(--active);
+  border-color: var(--accent);
+}
+#dockCompass:not([hidden]) + #panelPreview::before {
+  justify-self: start;
+  align-self: end;
+  margin: 5px;
+}
+.dockRail {
+  display: flex;
+  flex: none;
+  gap: 3px;
+  padding: 2px;
+  background: var(--sidebg);
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.dockRail button {
+  flex: none;
+  font-size: var(--control);
+  padding: 4px 8px;
+}
+.dockRail button[aria-expanded="true"] { background: var(--active); color: var(--accent); }
+#middle .dockRail { flex-direction: column; }
+#middle .dockRail button {
+  writing-mode: vertical-rl;
+  padding: 8px 4px;
+}
+#middle .dockRail[data-edge="left"] button { transform: rotate(180deg); }
+#middle .dockRail[data-edge="left"] svg { transform: rotate(180deg); }
+#dockFlyout {
+  position: fixed;
+  z-index: 10;
+  border: 1px solid var(--line);
+  box-shadow: 0 6px 22px #0003;
+  background: var(--sidebg);
+}
+.dock .panelBar .dockPin { display: none; }
+#dockFlyout .panelBar .dockPin { display: inline-flex; padding: 4px; color: var(--accent); }
+#layoutMenu {
+  width: min(340px, 95vw);
+  padding: 8px;
+  max-height: 80vh;
+  overflow: auto;
+}
+#layoutHeading { display: block; padding: 4px 6px 8px; }
+#layoutList > div, #layoutForm { display: flex; gap: 4px; }
+#layoutList button, #layoutStore { border: 0; border-radius: 4px; }
+#layoutList button:first-child {
+  min-width: 0;
+  display: block;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#layoutList .removeLayout, #layoutStore { width: auto; flex: none; }
+#layoutList .removeLayout { color: var(--muted); }
+#layoutList .removeLayout[data-confirm] { color: var(--dirty); }
+#layoutForm { margin: 6px 0 8px; }
+#layoutName {
+  min-width: 0;
+  flex: 1;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--sidebg);
+  color: var(--fg);
+}
+#layoutStore { color: var(--accent); background: var(--active); }
+#layoutHint { margin: 0 4px 8px; color: var(--muted); }
+#layoutReset { padding-top: 8px; }
 
 /* Document panes only change visual order within their own editor. */
 #work.withForm.flip-preview #preview,

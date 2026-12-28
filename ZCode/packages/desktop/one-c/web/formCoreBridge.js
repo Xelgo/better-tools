@@ -1,0 +1,433 @@
+// The renderer owns its CSS, DOM and layout state. BetterTools owns all edits and XML serialization.
+window.formCoreBridge = (() => {
+  const viewStates = new WeakMap();
+  const shell = `<!doctype html><html lang="ru"><head><meta charset="utf-8">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src data: blob:; font-src data:">
+    <link rel="stylesheet" href="formCore/core.min.css">
+    <style>
+      #form-preview { display:flex; width:100%; height:100% }
+      .fp-scene-viewport, .fp-body { overflow-anchor:none }
+      .noCommand {opacity:.65}
+      /* Disabled preview widgets swallow clicks. Hit their selectable wrapper instead. */
+      [data-control] :is(button, input, select, textarea):disabled {pointer-events:none}
+      [data-control]:hover:not(:has([data-control]:hover)) {outline:1px dotted #5391c4;outline-offset:-1px}
+      [data-control].controlSelected {outline:2px solid #2879c9;outline-offset:-2px}
+      [data-form-drop=inside] {outline:2px dashed #2879c9}
+      [data-form-drop=before] {box-shadow:inset 0 3px #2879c9}
+      [data-form-drop=after] {box-shadow:inset 0 -3px #2879c9}
+      [data-form-drop=left] {box-shadow:inset 3px 0 #2879c9}
+      [data-form-drop=right] {box-shadow:inset -3px 0 #2879c9}
+    </style>
+    <script src="formCore/core.min.js"></script></head><body><div id="form-preview"></div></body></html>`;
+
+  function pictures(layout, source) {
+    const result = Object.create(null);
+    for (const [key, value] of Object.entries(layout.pictures || {})) {
+      const match = /^data:([^;,]+);base64,/.exec(value);
+      const ref = source.inline?.[key] || key.replace(/^CommonPicture\./, "").replace(/^\d+:/, "@id:");
+      if (match) result[ref] = { mime: match[1], data: value.slice(match[0].length) };
+    }
+    return result;
+  }
+
+  // A minimal extension omits the inherited controls entirely. Merge only in
+  // a temporary DOM, letting the core resolve attributes and commands itself.
+  function withInheritedControls(xml, base) {
+    const parse = text => new DOMParser().parseFromString(text, "application/xml").documentElement;
+    const form = parse(xml);
+    const child = (parent, tag) => Array.from(parent.children).find(node => node.localName === tag);
+    function merge(target, original) {
+      for (const item of original.children) {
+        const tag = item.localName;
+        if (["BaseForm", "Events", "Commands", "Attributes"].includes(tag)) continue;
+        let own = child(target, tag);
+        if (tag === "ChildItems" || tag === "AutoCommandBar") {
+          if (!own) {
+            own = item.cloneNode(false);
+            target.append(own);
+          }
+          if (tag === "AutoCommandBar") merge(own, item);
+          else {
+            const list = item.cloneNode(true);
+            for (const control of list.querySelectorAll("[id]")) control.id = "source-" + control.id;
+            own.prepend(...list.children);
+          }
+        } else if (!own) target.append(item.cloneNode(true));
+      }
+    }
+    merge(form, parse(base));
+    return new XMLSerializer().serializeToString(form);
+  }
+
+  // XML ids survive a reorder. The inspector uses paths into the uncommitted document instead.
+  function index(t, model) {
+    const refs = new Map(), ids = new Map(), names = new Map(), unbound = new Set();
+    function visit(node) {
+      if (!node) return;
+      if (node.name && node.ref) names.set(node.name, node.ref);
+      for (const child of [...node.children || [], ...node.bar || []]) visit(child);
+    }
+    visit(t.doc.layout);
+    const commands = new Map(model.commands.map(cmd => ["Form.Command." + cmd.name, cmd.properties]));
+    for (const node of t.doc.nodes) {
+      if (node.kind.endsWith("Addition") || node.kind === "AutoCommandBar") names.set(node.name, node.id);
+    }
+    const inputs = new Map();
+    function connect(item, table = false) {
+      if (!item) return;
+      const ref = names.get(item.name);
+      if (ref && item.id != null) {
+        if (item.tag === "InputField" && !table && item.authoredProperties) {
+          const width = t.byId.get(ref)?.props.find(p => p.key === "Width");
+          if (width) inputs.set(width.id, item);
+        }
+        refs.set(String(item.id), ref);
+        ids.set(ref, String(item.id));
+        // The viewer omits unbound fields. Keep newly inserted controls selectable
+        // in the designer without persisting a binding in the form XML.
+        if (item.tag.endsWith("Field") && !item.properties.DataPath && !item.childItems?.length)
+          item.properties.DataPath = item.name;
+        // Show an explicitly chosen icon while editing, even when the runtime
+        // would leave an unsized decoration empty.
+        if (item.tag === "PictureDecoration" && item.properties.Picture?.startsWith("StdPicture.") &&
+            !item.properties.PictureSize && t.byId.get(ref)?.props.some(p => p.key === "Picture" && p.id in t.changes))
+          item.properties.PictureSize = "RealSize";
+        if (item.tag === "Button" && !item.properties.Picture) {
+          const command = commands.get(item.properties.CommandName);
+          if (command?.Picture) item.properties.Picture = command.Picture;
+        }
+        if (item.tag === "Button" && item.properties.CommandName === "0" && !item.properties.Title) {
+          item.properties.Title = item.name;
+          unbound.add(ref);
+        }
+      }
+      for (const child of item.childItems || []) connect(child, table || item.tag === "Table");
+      connect(item.autoCommandBar);
+      connect(item.searchStringAddition);
+      connect(item.searchControlAddition);
+      connect(item.viewStatusAddition);
+    }
+    connect(model.autoCommandBar);
+    for (const item of model.childItemsRoot) connect(item);
+    return { refs, ids, names, unbound, inputs };
+  }
+
+  function mark(frame) {
+    const { root, t, map } = frame;
+    if (!map) return;
+    for (const el of root.querySelectorAll("[data-id],[data-page-source-name]")) {
+      const ref = map.names.get(el.dataset.pageSourceName) || map.refs.get(el.dataset.id);
+      if (!ref) continue;
+      el.dataset.control = ref;
+      el.classList.toggle("noCommand", map.unbound.has(ref));
+      el.draggable = !!t.byId.get(ref)?.orderGroup;
+      el.classList.toggle("controlSelected", ref === t.ref || !!t.multi?.has(ref));
+    }
+  }
+
+  // Only virtual paths are exposed to the shared resolver. The server checks
+  // every file against the project of the open document, including extensions.
+  function resolver(frame, t) {
+    const batch = async (files, exists, limit, filter) => {
+      if (!frame.isConnected) return files.map(() => null);
+      const response = await metadataTools.post("preview", {
+        path: t.path, formContext: { files, exists, limit, filter },
+      });
+      return response.items.map(item => {
+        if (exists || item == null) return item;
+        const bytes = atob(item);
+        const result = new Uint8Array(bytes.length);
+        for (let i = 0; i < bytes.length; i++) result[i] = bytes.charCodeAt(i);
+        return result;
+      });
+    };
+    const io = {
+      existsMany: files => batch(files, true),
+      readMany: (files, limit, filter) => batch(files, false, limit, filter),
+      exists: async file => (await batch([file], true))[0],
+      readBytes: async (file, limit) => (await batch([file], false, limit))[0],
+    };
+    return frame.contentWindow.FormContext.createResolver(io);
+  }
+
+  function connect(frame) {
+    const doc = frame.contentDocument;
+    const view = frame.contentWindow;
+    if (!view.FormPreview || !view.LayoutModel) throw Error("1c-preview-core");
+    doc.body.insertAdjacentHTML("afterbegin", view.formIcons);
+    frame.root = doc.getElementById("form-preview");
+    frame.api = view.FormPreview;
+    const observer = new MutationObserver(() => mark(frame));
+    observer.observe(frame.root, { childList: true, subtree: true });
+    formDrag.connectPreview(doc);
+    doc.addEventListener("contextmenu", event => {
+      const rect = frame.getBoundingClientRect();
+      formRemoval.context({
+        target: event.target, currentTarget: $("preview"), preventDefault: () => event.preventDefault(),
+        clientX: rect.left + event.clientX, clientY: rect.top + event.clientY,
+      });
+    });
+    doc.addEventListener("click", event => {
+      if (event.target.closest("a")) event.preventDefault();
+      frame.click = event;
+      setTimeout(() => { if (frame.click === event) frame.click = null; }, 0);
+    }, true);
+    doc.addEventListener("keydown", event => {
+      if (event.key === "Escape") return;
+      if (event.key === "Delete" || event.ctrlKey || event.metaKey) {
+        const forwarded = new KeyboardEvent("keydown", event);
+        if (!$("preview").dispatchEvent(forwarded)) event.preventDefault();
+      }
+    });
+    frame.highlightForm = (t, focus) => {
+      if (t !== frame.t || !frame.map) return;
+      if (focus) frame.api.highlight(frame.root, frame.map.ids.get(t.ref) || "");
+      mark(frame);
+    };
+    frame.fitPages = () => {
+      // LayoutModel observes the preview itself. Avoid duplicating its resize pass.
+      if (frame.map && frame.root.dataset.fpLayoutPath !== "model") frame.api.reflow(frame.root);
+    };
+  }
+
+  function create(t) {
+    const frame = document.createElement("iframe");
+    frame.className = "formCore";
+    frame.title = t.n.label;
+    frame.t = t;
+    frame.ready = new Promise((resolve, reject) => {
+      frame.onload = () => {
+        try { connect(frame); resolve(); }
+        catch (error) { reject(error); }
+      };
+    });
+    frame.srcdoc = shell;
+    $("preview").replaceChildren(frame);
+    return frame;
+  }
+
+  const traces = [];
+  function record(request, path) {
+    const entry = { path, nodes: request.doc.nodes.length, ...request.times, totalMs: performance.now() - request.start };
+    for (const key in entry) if (typeof entry[key] === "number") entry[key] = Math.round(entry[key] * 10) / 10;
+    traces.push(entry);
+    if (traces.length > 100) traces.shift();
+    performance.measure("form.preview." + path, { start: request.start, detail: entry });
+    performance.clearMeasures("form.preview." + path);
+  }
+
+  function current(frame, request) {
+    return frame.request === request && frame.isConnected && active === frame.t;
+  }
+
+  // One active job per iframe, superseded edits skip their turn. Creating the
+  // worker in the frame also ties its lifetime to that preview.
+  async function measure(frame, request, model, edits) {
+    const { root } = frame;
+    while (frame.job) {
+      await frame.job;
+      if (!current(frame, request)) return;
+    }
+    if (frame.noWorker) return;
+    const width = root.clientWidth, height = root.clientHeight;
+    if (!width || !height) return;
+    const start = performance.now();
+    try {
+      const worker = frame.worker ||= new frame.contentWindow.Worker(new URL("formCoreWorker.js", document.baseURI));
+      const commonPictures = Object.fromEntries(Object.entries(model.commonPictures || {}).map(
+        ([key, value]) => [key, value && { mime: value.mime, data: value.data }]));
+      const job = new Promise((resolve, reject) => {
+        worker.onmessage = event => event.data.error ? reject(Error(event.data.error)) : resolve(event.data);
+        worker.onerror = event => reject(Error(event.message));
+        worker.onmessageerror = () => reject(Error("Layout message"));
+        // Structured cloning preserves each edit's reference into model.
+        worker.postMessage({ width, height, model: { ...model, commonPictures }, edits });
+      });
+      frame.job = job.catch(() => {});
+      const { result, layoutMs, picturesMs } = await job;
+      Object.assign(request.times, { layoutMs, picturesMs, workerMs: performance.now() - start });
+      if (current(frame, request)) {
+        if (width === root.clientWidth && height === root.clientHeight) return result;
+        request.times.resized = true;
+      }
+    } catch (error) {
+      console.warn("Form layout worker", error);
+      frame.noWorker = true;
+      frame.worker?.terminate();
+    } finally {
+      frame.job = null;
+    }
+  }
+
+  function scrollPorts(frame) {
+    const nodes = new Map([["root", frame.root], ["document", frame.contentDocument.scrollingElement]]);
+    for (const el of frame.root.querySelectorAll(".fp-body,[data-fp-scene-viewport],[role=tabpanel]")) {
+      const name = el.dataset.fpSceneViewport;
+      if (name != null) nodes.set("scene:" + name, el);
+      else if (el.classList.contains("fp-body")) nodes.set("body", el);
+      else nodes.set("panel:" + (el.dataset.id ?? el.dataset.name ?? el.id), el);
+    }
+    return nodes;
+  }
+
+  function preserveScroll(frame) {
+    const positions = [];
+    for (const [key, node] of scrollPorts(frame))
+      if (node && (node.scrollLeft || node.scrollTop)) positions.push([key, node.scrollLeft, node.scrollTop]);
+    return () => {
+      if (!positions.length) return;
+      const ports = scrollPorts(frame);
+      for (const [key, x, y] of positions) ports.get(key)?.scrollTo(x, y);
+    };
+  }
+
+  // A width-only draft of a regular input changes geometry but neither the
+  // form context nor its DOM. Leave table columns and inherited sizing to XML.
+  function widthEdits(frame, request) {
+    const prev = frame.drawn;
+    if (!prev || request.doc !== prev.doc || request.settings !== prev.settings ||
+        frame.root.dataset.fpLayoutPath !== "model" || request.doc.extensionForm?.minimal) return;
+    const keys = new Set([...Object.keys(prev.changes), ...Object.keys(request.changes)]);
+    const diff = [...keys].filter(k => prev.changes[k] !== request.changes[k]);
+    const edits = [];
+    for (const id of diff) {
+      const prop = frame.t.props.get(id), item = frame.map.inputs.get(id);
+      if (prop?.key !== "Width" || prop.kind !== "number" || !item || item.properties.MaxWidth) return;
+      const value = request.changes[id] ?? prop.value;
+      if (!/^[1-9]\d{0,3}$/.test(value)) return;
+      edits.push({ item, value });
+    }
+    return edits.length ? edits : null;
+  }
+
+  async function resizeFields(frame, request, edits) {
+    const { model } = frame.drawn;
+    const output = await measure(frame, request, model, edits);
+    if (!current(frame, request)) return true;
+    if (!output?.complete || output.scene.nodes.length < 2 || !frame.root._fpLayoutModelStop?.update) return false;
+    const start = performance.now();
+    const restore = preserveScroll(frame);
+    for (const { item, value } of edits) item.properties.Width = item.authoredProperties.Width = value;
+    frame.root._fpLayoutModelStop.update(output);
+    restore();
+    if (request.focus) frame.highlightForm(frame.t, true);
+    request.times.background = true;
+    request.times.applyMs = performance.now() - start;
+    frame.drawn = { ...request, model };
+    record(request, "width");
+    return true;
+  }
+
+  async function render(frame, t, request) {
+    const { formPreview: source, layout } = request.doc;
+    const edits = widthEdits(frame, request);
+    if (edits && await resizeFields(frame, request, edits)) return;
+    if (!current(frame, request)) return;
+    const draft = t.removed.length || Object.keys(t.changes).length || Object.keys(t.orders).length;
+    const [, data] = await Promise.all([frame.ready, draft ? metadataTools.post("preview", {
+      path: t.path, revision: t.revision, structure: t.structure, changes: t.changes,
+      orders: t.orders, removed: t.removed, renderDraft: true, ownerDraft: formElementsDraft.ownerDraft(t),
+    }) : source]);
+    if (!current(frame, request)) return;
+    const loaded = performance.now();
+    const api = frame.api;
+    const providers = frame.contentWindow.PreviewProviders;
+    const xml = source.base && t.doc.extensionForm?.minimal ? withInheritedControls(data.xml, source.base) : data.xml;
+    if (!frame.resolver) frame.resolver = resolver(frame, t);
+    if (frame.xml !== xml) {
+      frame.context = frame.resolver.resolve(source.file, xml);
+      frame.xml = xml;
+    }
+    const context = await frame.context;
+    if (!current(frame, request)) return;
+    const resolved = performance.now();
+    if (!viewStates.has(t)) viewStates.set(t, { pages: Object.create(null), groups: Object.create(null) });
+    api.bindViewState(viewStates.get(t));
+    const { look } = request;
+    const {model, error} = providers.parse(providers.byId("form"), xml, {
+      ...context,
+      objectMeta: context.objectMeta || source.owner,
+      baseForm: source.base || context.baseForm,
+      commonPictures: { ...pictures(layout, source), ...context.commonPictures },
+      interfaceMode: look === "taxi" ? "Taxi" : "Version85",
+    });
+    if (error) throw Error(error);
+    // The renderer caches intrinsic dimensions and decoded ZIPs on each
+    // resource. Replacing identical ones schedules another full render.
+    const previous = frame.drawn;
+    if (previous?.look === look) {
+      for (const [key, picture] of Object.entries(model.commonPictures || {})) {
+        const old = previous.model.commonPictures?.[key];
+        if (old && old.mime === picture?.mime && old.data === picture?.data) model.commonPictures[key] = old;
+      }
+    }
+    const map = index(t, model);
+    Object.assign(request.times, { draftMs: loaded - request.start, contextMs: resolved - loaded, parseMs: performance.now() - resolved });
+    const output = await measure(frame, request, model);
+    if (!current(frame, request)) return;
+    request.times.background = !!output;
+    const start = performance.now();
+    frame.map = map;
+    const onSelect = item => {
+      const ref = frame.map.names.get(item.name) || frame.map.refs.get(String(item.id));
+      if (ref && active === t && frame.isConnected) selectItem(t, ref, false, true, frame.click);
+    };
+    api.render(model, frame.root, {
+      theme85: look, windowTitle: source.title, onSelect, madeLayout: output,
+      preserveScroll: () => preserveScroll(frame),
+    });
+    frame.highlightForm(t, request.focus);
+    request.times.domMs = performance.now() - start;
+    frame.drawn = { ...request, model };
+    record(request, "full");
+  }
+
+  function matches(state, doc, settings, key) {
+    return state?.doc === doc && state.settings === settings && state.key === key;
+  }
+
+  function settingsOf(t, look) {
+    return JSON.stringify([look, t.orders, t.removed, formElementsDraft.ownerDraft(t)]);
+  }
+
+  function reusable(t) {
+    const frame = $("preview").firstElementChild;
+    return frame?.t === t && matches(frame.drawn, t.doc,
+      settingsOf(t, previewLook(t.doc.layout)), JSON.stringify(t.changes));
+  }
+
+  const panelTimes = new WeakMap();
+  function show(t, focus, look) {
+    const pane = $("preview").firstElementChild;
+    const frame = pane?.t === t ? pane : create(t);
+    const settings = settingsOf(t, look);
+    const key = JSON.stringify(t.changes);
+    const times = panelTimes.get(t) || {};
+    panelTimes.delete(t);
+    const request = { doc: t.doc, changes: { ...t.changes }, settings, key, look, focus, start: performance.now(), times };
+    if (matches(frame.drawn, t.doc, settings, key)) {
+      frame.request = null;
+      frame.highlightForm(t, focus);
+      record(request, "reuse");
+      return true;
+    }
+    if (matches(frame.request, t.doc, settings, key)) {
+      frame.request.focus ||= focus;
+      return true;
+    }
+    frame.request = request;
+    render(frame, t, request).catch(error => {
+      if (!current(frame, request)) return;
+      console.warn("1c-preview-core", error);
+      paintFallbackForm(t, focus);
+    }).finally(() => {
+      if (frame.request === request) frame.request = null;
+    });
+    return true;
+  }
+  function invalidate(t) {
+    const frame = $("preview").firstElementChild;
+    if (frame?.t === t) frame.request = null;
+  }
+  return { show, invalidate, reusable, panels: (t, times) => panelTimes.set(t, times), traces: () => traces.slice() };
+})();

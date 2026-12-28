@@ -40,7 +40,7 @@ window.createDebugMeasures = ({ body, request, navigate, label, serverTypes, emp
     const ids = new Set(items.map((item) => item.id));
     for (const id of selected) if (!ids.has(id)) selected.delete(id);
     if (!ids.has(cursor)) cursor = items[0]?.id;
-    const list = $("dbgMeasureList"), focused = list.contains(document.activeElement);
+    const list = $("dbgMeasureList"), focused = list.contains(list.ownerDocument.activeElement);
     const top = list.scrollTop;
     list.innerHTML = items.length ? table([tr("Название"), tr("Дата и время"), tr("Приложение"), tr("Длительность, с"), tr("Строк")],
       items.map((item) => `<tr data-measure="${item.id}">${cell(item.name)}${cell(date.format(item.date * 1000))}

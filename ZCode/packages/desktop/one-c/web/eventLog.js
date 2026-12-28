@@ -154,12 +154,13 @@ window.eventLog = (() => {
   const refresh = () => reading ??= read().finally(() => { reading = null; });
   function watch() {
     clearInterval(timer);
-    if (!panelDock.isActive(panel) || document.hidden) return;
+    if (!panelDock.isActive(panel) || panel.ownerDocument.hidden) return;
     refresh();
     timer = setInterval(refresh, 2000);
   }
   new MutationObserver(watch).observe(panel, {attributes: true, attributeFilter: ["hidden", "class"]});
   document.addEventListener("visibilitychange", watch);
+  panel.addEventListener("panelvisibility", watch);
   function show(open) {
     panel.hidden = !open;
     panelDock.refresh?.(open ? panel.id : null);

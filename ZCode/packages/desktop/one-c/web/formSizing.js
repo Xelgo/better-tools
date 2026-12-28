@@ -188,6 +188,7 @@ window.formSizing = (() => {
     }
     function align(el, column, left) {
       if (el.classList.contains("options")) {
+        if (el.classList.contains("tumbler")) return;
         // Options without a title of their own.
         el.firstElementChild.classList.add("aligned");
         column.option = Math.max(column.option, captionWidth(el.firstElementChild.textContent, 1, measure) + 24);
@@ -380,7 +381,7 @@ window.formSizing = (() => {
     if (!node.parts) return;
     const { el, parts, row, frame, gaps } = node;
     room = (node.width || room) - frame;
-    if (!row) {
+    if (!row || (el.classList.contains("wrapToFit") && widthAt(node, 1) > room + frame + 1)) {
       if (el.classList.contains("horizontal")) {
         el.classList.add("stackGroup");
         for (const part of parts) part.el.style.flexBasis = "";
@@ -431,11 +432,13 @@ window.formSizing = (() => {
   }
   // Measure the fixed part once. Side-by-side columns and pages share the same vertical space.
   // Returns whether tables and multiline fields have grown.
-  function fitHeight(pane) {
+  function fitHeight(pane, frames = []) {
     const bodies = [...pane.querySelectorAll(".stretchHeight")].filter(body => !body.closest("[hidden],.groupOverlay"));
     const groups = [...pane.querySelectorAll(".growDown:not([hidden] *,.groupOverlay *)")];
     for (const el of pane.querySelectorAll(".heightDivider")) el.classList.remove("heightDivider");
-    if (!bodies.length && !groups.length) return false;
+    const scrolling = frames.filter(({ el, sheets }) => el.parentElement === pane &&
+      !el.classList.contains("sideTabs") && sheets.some(sheet => sheet.classList.contains("scrollPage")));
+    if (!bodies.length && !groups.length && !scrolling.length) return false;
     const containers = new Set();
     for (const body of bodies) {
       for (let el = body.parentElement; el !== pane && !containers.has(el); el = el.parentElement)
@@ -455,9 +458,19 @@ window.formSizing = (() => {
     // A form with a Height of its own shares this height, not only the room below it.
     const least = pane.style.minHeight;
     pane.style.minHeight = "";
-    const extra = Math.max(room, parseFloat(least) || 0) - pane.getBoundingClientRect().height;
+    const available = Math.max(room, parseFloat(least) || 0);
+    let extra = available - pane.getBoundingClientRect().height;
+    // A long scrollable page must not push the other tabs beyond the preview.
+    if (extra < 0 && scrolling.length) {
+      const heights = scrolling.map(frame => frame.body().offsetHeight);
+      scrolling.forEach(({ sheets }, i) => {
+        const limit = Math.max(120, heights[i] + extra / scrolling.length);
+        for (const sheet of sheets) if (sheet.classList.contains("scrollPage")) sheet.style.maxHeight = limit + "px";
+      });
+      extra = available - pane.getBoundingClientRect().height;
+    }
     pane.style.minHeight = least;
-    if (extra <= 0) return false;
+    if (extra <= 0 || (!bodies.length && !groups.length)) return false;
     function growth(el) {
       if (el.stretch) {
         const { base, limit } = el.stretch;
@@ -494,13 +507,15 @@ window.formSizing = (() => {
       const { el, sheets } = frame;
       if ((frame.room && frame.room === room && !frame.elastic) || !pane.contains(el) || el.closest("[hidden]")) continue;
       // In a row the neighbours depend on the largest page, not on the open one.
-      frame.elastic ??= Boolean(el.closest(".horizontal")) || sheets.some(sheet => sheet.querySelector(".stretchHeight,.growDown"));
+      frame.elastic ??= Boolean(el.closest(".horizontal")) || sheets.some(sheet =>
+        sheet.classList.contains("scrollPage") || sheet.querySelector(".stretchHeight,.growDown"));
       frame.least ??= el.style.minWidth;
       el.style.minWidth = frame.least;
       el.classList.remove("widePages");
       el.classList.add("measuringPages");
       for (const sheet of sheets) {
         sheet.style.minHeight = "";
+        if (sheet.classList.contains("scrollPage")) sheet.style.maxHeight = "";
         if (sheet.parentElement !== el) el.append(sheet);
       }
       opened.push(frame);

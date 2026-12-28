@@ -50,8 +50,8 @@ def asset_digest(folder, *, remember_root=None):
 class ObjectTarget(Target):
     def __init__(self, dump, rel, raw, edit, data, mode, *, search=False):
         parts = Path(rel).parts
-        form = len(parts) >= 4 and parts[-2] == "Forms"
-        if dump.external or (not form and len(parts) != 2) or (not search and not mode):
+        form = (len(parts) == 3 if dump.external else len(parts) >= 4) and parts[-2] == "Forms"
+        if (not form and (dump.external or len(parts) != 2)) or (not search and not mode):
             raise ValueError(tr("Выберите редактируемый объект конфигурации"))
         self.source = rel
         self.path = dump.path(rel)
@@ -61,6 +61,8 @@ class ObjectTarget(Target):
         name = creation.validate_name(obj.findtext("Properties/Name"))
         kind = obj.tag
         self.rel = "/".join(parts[:-2]) + ".xml" if form else "Configuration.xml"
+        if dump.external and self.rel != dump.external:
+            raise ValueError(tr("Форма не принадлежит этому объекту"))
         self.cfg = dump.path(self.rel)
         self.raw = self.cfg.read_bytes()
         cfg = xml(self.raw)[0]

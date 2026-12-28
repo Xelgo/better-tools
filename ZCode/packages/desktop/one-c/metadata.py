@@ -936,7 +936,7 @@ class Dump:
         layout=self.path(base+"/Ext/Form.xml").is_file()
         for name,label,kind in [('Form/Module.bsl',tr('Модуль формы'),'bsl'),('Form.xml',tr('Описание формы'),'xml')]:
             rel=f'{base}/Ext/{name}'
-            if self.path(rel).is_file() or kind=="bsl" and not self.external and layout:
+            if self.path(rel).is_file() or kind=="bsl" and layout:
                 result.append(node(label,kind,path=rel,inline=layout))
         return result
 
@@ -1204,7 +1204,7 @@ class Dump:
                 break
         return {"Version85": "light", "Taxi": "taxi"}.get(selected, default)
 
-    def form(self, rel, raw=None, *, source=..., picture_sources=None, copied=None, minimal=False):
+    def form(self, rel, raw=None, *, source=..., picture_sources=None, copied=None, minimal=False, preview=None):
         root=xml(self.path(rel) if raw is None else raw)
         if root.tag!='Form': raise ValueError(tr('Нет описания управляемой формы'))
         reader = self
@@ -1327,6 +1327,8 @@ class Dump:
             if filename and item.get("name"):
                 folder = picture_folder(item)
                 ref = "Items." + folder if folder else "Commands." + filename
+                if preview is not None:
+                    preview.setdefault("inline", {})[ref] = "@item:" + item.get("name") + "/" + filename
                 if ref not in pictures and len(pictures) < 128:
                     original = picture_sources.get(folder, folder) if picture_sources else folder
                     data = copied.get((folder, filename)) if copied else None
@@ -1373,7 +1375,7 @@ class Dump:
                 'PagesRepresentation','VerticalStretch','MaxWidth','AutoMaxWidth','TitleHeight','OpenButton','Autofill',
                 'MinWidth','MaxHeight','AutoMaxHeight','Behavior','Collapsed','ControlRepresentation','ShowLeftMargin','HorizontalLocation','GroupHorizontalAlign',
                 'SpinButton','ClearButton','ToolTipRepresentation','SearchStringLocation','ViewStatusLocation',
-                'ColumnsCount','RadioButtonType','HorizontalScrollBar','VerticalScrollBar',
+                'ColumnsCount','RadioButtonType','HorizontalScrollBar','VerticalScrollBar','ScrollOnCompress',
                 'SearchControlLocation','HeightControlVariant','HeightInTableRows','MaxRowsCount','HeaderHeight',
                 'ChoiceButtonRepresentation','CreateButton','ChangeRowSet','ChangeRowOrder','ChoiceMode',
                 'RowPictureDataPath','PictureSize','RepresentationInContextMenu','Footer',
@@ -1415,6 +1417,8 @@ class Dump:
                 fields['commandRepresentation']=command.findtext('Representation','Auto')
             own = item_picture(x)
             inherited = item_picture(command)
+            if x.find("HeaderPicture") is not None:
+                fields["HeaderPicture"] = item_picture(x, "HeaderPicture")
             if x.tag in ("PictureField", "InputField"):
                 key = "ValuesPicture" if x.tag == "PictureField" else "ChoiceButtonPicture"
                 reference = item_picture(x, key)
@@ -1517,10 +1521,13 @@ class Dump:
             owner = self.path(object_path(*source))
         else:
             owner = self.path(owner_path[0]+'.xml') if owner_path[1] else None
+        owner_xml = None
         if owner is not None:
             owner_xml = reader.owner(owner.relative_to(self.root).as_posix()) if reader is not self else (
                 xml(owner) if owner.is_file() else None)
             if owner_xml is not None:
+                if preview is not None:
+                    preview["owner"] = ET.tostring(owner_xml, encoding="unicode")
                 type_sources.append(owner_xml)
                 props=owner_xml.find('*/Properties')
                 if props is not None:

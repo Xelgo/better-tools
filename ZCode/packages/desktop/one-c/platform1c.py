@@ -422,7 +422,7 @@ class Platform:
                 'title': activity.title}),
         }
 
-    def start(self, app, projects, body, update=None, *, publish=None, debug_execution=None):
+    def start(self, app, projects, body, update=None, *, publish=None, debug_execution=None, external_file=None):
         base = update.base if update else command_connection(app["base"], body)
         folder = self.platform_folder(base)
         cmd = body["command"]
@@ -444,6 +444,8 @@ class Platform:
             if cmd == "debug":
                 address = body.get("debugUrl", "").strip()
                 alias = body.get("debugAlias", "").strip()
+                if external_file and body.get("attachOnly"):
+                    raise ValueError(tr("Выберите профиль с запуском клиента 1С."))
             if cmd == "debug" and not body.get("attachOnly"):
                 kind = profile["client"] if profile else "thin"
                 execution = debug_execution or execution_for(app["base"], None)
@@ -471,6 +473,9 @@ class Platform:
                 session = DebugSession(alias, app, projects, on_stop=self.on_debug_stop, agent=agent)
                 address = session.start(server, body["debugSettings"], body.get("debugPassword", ""))
                 args += ["/Debug", "-http", "/DebuggerURL", address]
+                # /Execute 把 ERF 当成处理打开，导致空白窗体。报表由客户端的“打开”命令加载。
+                if external_file and external_file.suffix.lower() == ".epf":
+                    args += ["/Execute", str(external_file)]
             if cmd == "debug" and body.get("attachOnly"):
                 self.debug_session = session
                 self.progress = dict(state="done", message=tr("{value} · отладчик подключён {address}", {'value': base["name"], 'address': address}))
@@ -937,6 +942,7 @@ class Platform:
                         report("error", results[source]["message"])
 
     def build_external(self, source, base, on_return=None, *, root=None, version="", bound=False, on_publish=None):
+        from base_sessions import designer_busy
         from metadata import EXTERNAL_FORMATS, external_object
         from sources import external_folder, external_member, external_tree
 
@@ -968,24 +974,36 @@ class Platform:
             raise ValueError(tr("Зарезервированное имя bin уже занято"))
         destination = target / (source.stem + suffix)
         with temporary_directory(prefix="bt-build-") as tmp:
-            output = Path(tmp) / destination.name
-            log = Path(tmp) / "build.log"
-            args = [folder / program("1cv8"), "DESIGNER", *connection_args,
-                    "/DisableStartupDialogs", "/DisableStartupMessages",
-                    "/LoadExternalDataProcessorOrReportFromFiles", source, output, "/Out", log]
-            try:
-                process = reader_processes.run_batch(args, cwd=tmp, timeout=180, client_base=base)
-            except subprocess.TimeoutExpired:
-                raise ValueError(tr("Истекло время ожидания сборки")) from None
-            if on_return:
-                on_return(process.returncode)
-            if process.returncode or not output.is_file() or not output.stat().st_size:
-                details = client_auth.redact(base, log.read_text("utf-8-sig", errors="replace"))[-2500:] if log.is_file() else ""
+            # A second Designer cannot open the same infobase. Only retry that
+            # particular failure, in a clean directory and without credentials.
+            for session in ([base, None] if base else [None]):
+                work = Path(tmp) / ("bound" if session else "standalone")
+                work.mkdir()
+                output, log = work / destination.name, work / "build.log"
+                args = [folder / program("1cv8"), "DESIGNER", *(connection_args if session else []),
+                        "/DisableStartupDialogs", "/DisableStartupMessages",
+                        "/LoadExternalDataProcessorOrReportFromFiles", source, output, "/Out", log]
+                try:
+                    process = reader_processes.run_batch(args, cwd=work, timeout=180, client_base=session)
+                except subprocess.TimeoutExpired:
+                    raise ValueError(tr("Истекло время ожидания сборки")) from None
+                success = not process.returncode and output.is_file() and output.stat().st_size
+                details = log.read_text("utf-8-sig", errors="replace") if not success and log.is_file() else ""
+                if session and designer_busy(details):
+                    self._event("warning", tr("База открыта в Конфигураторе. Повторная сборка без подключения к базе."))
+                    continue
+                if on_return:
+                    on_return(process.returncode)
+                if success:
+                    break
+                details = client_auth.redact(session, details)[-2500:]
                 check_windows_login(args, details)
                 message = tr("1С не создала {name} · код {returncode} {details}", {
                     "name": destination.name, "returncode": process.returncode, "details": details})
                 if not base:
                     message += " " + tr("Для типов конфигурации выберите базовую конфигурацию в настройках папки.")
+                elif not session:
+                    message += " " + tr("База занята Конфигуратором. Сборка без базы не удалась. Если нужны типы конфигурации, освободите базу или выберите другое приложение сборки.")
                 raise ValueError(message)
             with self.guard:
                 # 新保存已排队时丢弃旧产物，保留上次成功的文件。

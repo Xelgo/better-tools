@@ -943,7 +943,7 @@ class BorrowForm(McpArea):
             self.assertIn("Проба", page.inner_text("#formData"))
             table = page.locator("#outline [data-ref]").filter(has_text="Таблица")
             ref = table.get_attribute("data-ref")
-            self.assertTrue(page.locator(f'#preview [data-control="{ref}"]').count())
+            page.frame_locator("#preview iframe").locator(f'[data-control="{ref}"]').first.wait_for()
             self.assertLess(page.inner_text("#outline").index("Командная панель"), page.inner_text("#outline").index("Таблица"))
             if not page.locator("#palette").is_visible():
                 page.dispatch_event("#panelToggle", "click")
