@@ -2,6 +2,7 @@
 
 from base64 import b64decode
 from pathlib import Path
+import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
@@ -14,7 +15,7 @@ from test_thumbnails import png
 
 
 class FormPreview(unittest.TestCase):
-    def open_form(self, controls, save=None, pictures=None):
+    def open_form(self, controls, save=None, pictures=None, *, git=False, module=None):
         self.root = Path(self.enterContext(TemporaryDirectory())).resolve() / "Проект"
         extra = ""
         for name, image in (pictures or {}).items():
@@ -25,6 +26,14 @@ class FormPreview(unittest.TestCase):
             (folder / "Picture.png").write_bytes(image)
         data = project(self.root, controls, extra)
         self.source = self.root / data["path"] / "Ext/Form.xml"
+        if "{main}" in controls:
+            # Поле имени в палитре доступно у элемента, связанного со строковым реквизитом.
+            form = self.source.read_text("utf-8-sig").replace(controls, controls.format(**data))
+            self.source.write_text(form, "utf-8-sig")
+        if module:
+            write(self.root, data["path"] + "/Ext/Form/Module.bsl", module)
+        if git:
+            subprocess.run(["git", "init", "-q", str(self.root)], check=True)
         url = self.enterContext(reader(self.root))
         browser = launch(self.enterContext(sync_playwright()))
         self.addCleanup(browser.close)
@@ -68,14 +77,19 @@ class FormPreview(unittest.TestCase):
         optional = {"bsl-system-enums.js", "bsl-form-item-names.js", "query-builder-core.js"}
         self.assertEqual([(name, status) for name, status in self.responses if name in optional and status >= 400], [])
 
-    def inspector(self, save=None):
-        page = self.open_form('<InputField name="Поле" id="1"><DataPath>Данные</DataPath></InputField>', save)
+    def properties(self, save=None, *, detached=True, **options):
+        page = self.open_form('<InputField name="Поле" id="1"><DataPath>{main}.{attr}</DataPath></InputField>', save, **options)
         page.locator("#outline .part").get_by_text("Поле", exact=True).click()
         if not page.locator("#palette").is_visible():
             page.keyboard.press("F4")
+        if not detached:
+            return page, page
         with page.expect_popup() as popup:
             page.click("#inspector .panelDetach")
-        panel = popup.value
+        return page, popup.value
+
+    def inspector(self, save=None, **options):
+        page, panel = self.properties(save, **options)
         field = panel.locator('#palette [data-key="Title"] :is(input,textarea)').first
         field.fill("Новый заголовок")
         self.assertTrue(page.evaluate("active.dirty"))
@@ -94,6 +108,85 @@ class FormPreview(unittest.TestCase):
         page, panel, field = self.inspector()
         self.save_from_panel(page, field, "ControlOrMeta+s")
         self.assertFalse(panel.is_closed())
+
+    def test_save_name_alone_in_main_window(self):
+        page, _ = self.properties(detached=False)
+        field = page.locator('#palette input[id^="fieldName-"]')
+        field.fill("Номер")
+        self.assertFalse(page.evaluate("active.dirty"))
+        with page.expect_response("**/api/save") as saved:
+            field.press("ControlOrMeta+s")
+        self.assertTrue(saved.value.ok)
+        page.evaluate("active.saving")
+        self.assertEqual(xml(self.source).find("ChildItems/InputField").get("name"), "Номер")
+
+    def test_save_name_and_title_in_panel(self):
+        page, panel, _ = self.inspector()
+        name = panel.locator('#palette input[id^="fieldName-"]')
+        name.fill("Номер")
+        self.save_from_panel(page, name, "ControlOrMeta+s")
+        self.assertEqual(xml(self.source).find("ChildItems/InputField").get("name"), "Номер")
+
+    def test_rejected_name_stops_save(self):
+        page, panel, _ = self.inspector()
+        original = self.source.read_bytes()
+        name = panel.locator('#palette input[id^="fieldName-"]')
+        name.fill("1 поле")
+        name.press("ControlOrMeta+s")
+        expect(page.locator("#status.error")).to_contain_text("Имя должно начинаться")
+        expect(name).to_have_value("1 поле")
+        self.assertIn("Имя должно начинаться", name.evaluate("el => el.validationMessage"))
+        self.assertTrue(page.evaluate("active.dirty && !active.saving"))
+        self.assertEqual(self.source.read_bytes(), original)
+        self.assertFalse(any(url == "save" for url, _ in self.responses))
+        name.fill("Исправлено")
+        self.save_from_panel(page, name, "ControlOrMeta+s")
+        self.assertEqual(xml(self.source).find("ChildItems/InputField").get("name"), "Исправлено")
+
+    def test_save_waits_for_module_review(self):
+        module = "Процедура Тест()\n    Элементы.Поле.Видимость = Истина;\nКонецПроцедуры\n"
+        page, panel, _ = self.inspector(module=module)
+        name = panel.locator('#palette input[id^="fieldName-"]')
+        for cancel in (True, False):
+            name.fill("Номер")
+            name.press("ControlOrMeta+s")
+            expect(page.locator("#formItemUses")).to_be_visible()
+            self.assertFalse(any(url == "save" for url, _ in self.responses))
+            if cancel:
+                page.click("#wsCancel")
+                expect(page.locator("#wsDialog")).to_be_hidden()
+            else:
+                self.save_from_panel(page, page.locator("#wsApply"), "Enter")
+        self.assertEqual(xml(self.source).find("ChildItems/InputField").get("name"), "Номер")
+        self.assertIn("Элементы.Номер.", (self.source.with_suffix("") / "Module.bsl").read_text("utf-8-sig"))
+
+    def test_detached_git_message_history(self):
+        from test_toolbar import SNAPSHOT
+
+        page, _, _ = self.inspector(detached=False, git=True)
+        page.route("**/api/git", lambda route: route.fulfill(json=SNAPSHOT))
+        page.click("#perspective button[value=git]")
+        expect(page.locator("#gitMessage")).to_be_enabled()
+        with page.expect_popup() as popup:
+            page.click("#gitChanges .panelDetach")
+        page.evaluate('panelDock.switchTo("development")')
+        self.assertTrue(page.evaluate('$("gitDiff").hidden && active.dirty'))
+        message = popup.value.locator("#gitMessage")
+        message.press_sequentially("draft")
+        message.press("ControlOrMeta+z")
+        self.assertTrue(page.evaluate("active.dirty"))
+        expect(message).to_have_value("")
+        message.press("Meta+Shift+z" if sys.platform == "darwin" else "Control+y")
+        expect(message).to_have_value("draft")
+        self.assertTrue(page.evaluate("active.dirty"))
+
+    def test_save_restores_property_selection(self):
+        page, _, field = self.inspector()
+        field.evaluate('el => el.setSelectionRange(2, 6, "backward")')
+        self.save_from_panel(page, field, "ControlOrMeta+s")
+        expect(field).to_be_focused()
+        self.assertEqual(field.evaluate("el => [el.selectionStart, el.selectionEnd, el.selectionDirection]"),
+                         [2, 6, "backward"])
 
     def test_panel_history_and_reassigned_save(self):
         page, panel, field = self.inspector("Ctrl+Alt+S")
