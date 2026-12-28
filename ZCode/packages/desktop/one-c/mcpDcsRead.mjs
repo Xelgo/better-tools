@@ -308,7 +308,7 @@ async function load(api, projectName, fqn) {
   }
   const path = prefix + base + (common ? "" : "/Templates/" + template) + "/Ext/Template.xml";
   const doc = await api("document", path).catch((error) => {
-    throw /\[(?:Errno 2|WinError [23])\]/.test(error.message) ? Error("Макет не найден: " + fqn) : error;
+    throw error.status === 404 ? Error("Макет не найден: " + fqn) : error;
   });
   if (typeof doc.schema !== "string") throw Error("Макет не является схемой компоновки данных: " + fqn);
   return { path, doc };

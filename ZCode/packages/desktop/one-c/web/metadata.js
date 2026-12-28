@@ -497,7 +497,7 @@ window.metadataTools = (() => {
         fields.hidden = !names;
         if (names) {
           const checked = t.n.kind === "Document" || purpose !== "OBJECT";
-          const optional = purpose.endsWith("CHOICE") ? t.doc.optionalChoiceFields : [];
+          const optional = purpose === "LIST" || purpose.endsWith("CHOICE") ? t.doc.optionalChoiceFields : [];
           catalogFormFields.render(fields, names, t.doc, checked, optional);
         }
         showField("Default", form && !["CUSTOM","RECORD_SET"].includes(purpose));

@@ -325,6 +325,11 @@ function formDataRows(t, groups, focus) {
   const entries = (groups.get("0")?.get(tab) || []).filter(n => !attr || n.kind === "Attribute");
   if (attr) entries.push(...(t.doc.baseFormAttributes || []));
   else entries.push(...(t.doc.baseFormMembers || []).filter(n => n.kind === (cmd ? "Command" : "Parameter")));
+  // Обновление ветки владельца меняет только поля связанных реквизитов.
+  // Замена строк дерева под мышью прерывает перенос.
+  host.refreshSource = source => {
+    if (attr && entries.some(n => formAttributeSource(t, n) === source)) formDataRows(t, groups, false);
+  };
   const main = n => formProp(t,n,"MainAttribute")==="true";
   const listed = attr && formProp(t,t.doc.nodes[0],"SaveDataInSettings") === "UseList";
   entries.sort((a,b)=>Number(main(b))-Number(main(a)) || a.name.localeCompare(b.name,"ru"));

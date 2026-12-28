@@ -143,19 +143,19 @@ class ObjectProblems(Browser):
                     data.update(events.pop())
                 route.fulfill(response=response, json=data)
 
-            page.route("**/api/source-changes?*", changes)
-            marks = "() => [...objectCheck.results.values()].filter(r => r.items.some(i => i.code === 'stale')).length"
-            page.wait_for_function(f"() => ({marks})() === 1")
-            self.assertEqual(page.evaluate("batches.filter(Boolean)"), [1000])
-            for event in (dict(roots=["main"]), dict(reset=True)):
-                events.append(event)
-                page.wait_for_function(f"() => ({marks})() === 7")
-                page.evaluate("objectCheck.run(configuration)")
-                self.assertEqual(page.evaluate(marks), 0)
-            config = (self.root / "Configuration.xml").read_text("utf-8-sig")
-            write(self.root, "Configuration.xml", config.replace(f"<Document>{DOCUMENT}</Document>", ""))
-            page.wait_for_function("path => !objectCheck.results.has(path)", arg=DOC)
-            expect(page.locator("#problemErrors")).to_have_text("0")
+            with self.polled(page, "**/api/source-changes?*", changes):
+                marks = "() => [...objectCheck.results.values()].filter(r => r.items.some(i => i.code === 'stale')).length"
+                page.wait_for_function(f"() => ({marks})() === 1")
+                self.assertEqual(page.evaluate("batches.filter(Boolean)"), [1000])
+                for event in (dict(roots=["main"]), dict(reset=True)):
+                    events.append(event)
+                    page.wait_for_function(f"() => ({marks})() === 7")
+                    page.evaluate("objectCheck.run(configuration)")
+                    self.assertEqual(page.evaluate(marks), 0)
+                config = (self.root / "Configuration.xml").read_text("utf-8-sig")
+                write(self.root, "Configuration.xml", config.replace(f"<Document>{DOCUMENT}</Document>", ""))
+                page.wait_for_function("path => !objectCheck.results.has(path)", arg=DOC)
+                expect(page.locator("#problemErrors")).to_have_text("0")
 
     def test_all_and_stop(self):
         with self.session() as page:

@@ -35,9 +35,14 @@ window.thumbnails = (() => {
     reader.readAsDataURL(blob);
   });
 
-  async function load(path) {
+  function load(path) {
     const entry = { src: null, stamp: undefined, stale: false };
     loading.set(path, entry);
+    entry.ready = read(path, entry);
+    return entry.ready;
+  }
+
+  async function read(path, entry) {
     try {
       const response = await apiFetch("thumbnail?path=" + encodeURIComponent(path));
       entry.stamp = response.headers.get("ETag")?.slice(1, -1);
@@ -55,6 +60,14 @@ window.thumbnails = (() => {
     cache.set(path, entry);
     for (const [row, other] of shown) if (other === path) show(row, entry);
     pump();
+  }
+
+  /** The picture as a data URL, or null when it has no thumbnail. */
+  async function source(path) {
+    const known = cache.get(path);
+    if (loading.has(path)) await loading.get(path).ready;
+    else if (!known?.src || known.stale) await load(path);
+    return cache.get(path).src;
   }
 
   function pump() {
@@ -102,7 +115,7 @@ window.thumbnails = (() => {
   }
 
   return {
-    observe, prune,
+    observe, prune, source,
     paint(rows) {
       prune();
       for (const row of box.querySelectorAll(".row[data-i]")) {

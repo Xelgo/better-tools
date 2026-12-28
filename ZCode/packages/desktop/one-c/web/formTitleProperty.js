@@ -41,11 +41,12 @@ window.formTitleProperty = function formTitleProperty(t, node, p, row, field) {
   function choosePicture(insert) {
     pictureEditor.chooseReference(t, "", async (_ref, path, src) => {
       try {
-        const doc = await api("document", path);
+        // A picture may be chosen before its thumbnail is shown. The form preview accepts only a data URL.
+        const [doc, data] = await Promise.all([api("document", path), src || thumbnails.source(path)]);
         const uid = doc.nodes[0].props.find(item => item.key === "UUID")?.value;
         if (!uid) throw Error(tr("Картинка не найдена"));
         const key = "0:" + uid;
-        pictures[key] = src || "/api/thumbnail?path=" + encodeURIComponent(path);
+        if (data) pictures[key] = data;
         insert(key);
       } catch (error) {
         $("wsError").textContent = error.message;

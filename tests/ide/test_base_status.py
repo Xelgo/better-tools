@@ -455,7 +455,11 @@ class BaseStatusTest(unittest.TestCase):
             page.keyboard.press("Escape")
             expect(dialog).to_be_hidden()
             expect(button).to_be_focused()
-            page.keyboard.press(key)
+            page.keyboard.down(key)
+            if key == "Space":
+                # Браузер открывает окно на отпускании пробела. Между событиями пришёл ответ о ходе операции.
+                page.evaluate("fetch('/api/progress').then(r => r.json()).then(value => projects.progress(value))")
+            page.keyboard.up(key)
             expect(dialog).to_be_visible()
 
         # Окно открыли снова раньше, чем пришло событие о закрытии.
@@ -470,7 +474,7 @@ class BaseStatusTest(unittest.TestCase):
         expect(dialog).to_be_visible()
 
         # Перерисовка строк при открытом окне и без него не теряет фокус.
-        redraw = "fetch('/api/progress').then(r => r.json()).then(value => projects.progress(value))"
+        redraw = "projects.focus(projects.nodes[0], true)"
         page.evaluate(redraw)
         page.keyboard.press("Escape")
         expect(button).to_be_focused()
