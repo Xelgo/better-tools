@@ -10,6 +10,7 @@ from uuid import uuid4
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from check_forms import descriptor, expect, reader, sync_playwright, write
+from clean_dump import wait_for_ide
 from test_module_panel import Browser, COMMON, DOCUMENT, FORM, MANAGER, open_module
 from test_git_tree import git, start
 from test_questions import supported
@@ -82,10 +83,54 @@ class SearchTab(unittest.TestCase):
         self.field = self.page.locator("#filter")
         self.hints = self.page.locator("#treeHints")
         self.choices = self.hints.locator("[role=option]")
-        expect(self.field).to_be_enabled()
+        # The field is enabled from the first moment, long before the projects arrive.
+        wait_for_ide(self.page)
 
     def tearDown(self):
         self.assertEqual(self.errors, [])
+
+    def reload_and_hold(self):
+        """Open the page again and hold the answer with the projects."""
+        held = []
+        self.page.route("**/api/workspace?*", held.append, times=1)
+        with self.page.expect_request("**/api/workspace?*"):
+            self.page.reload()
+        self.assertEqual(len(held), 1)
+        return held[0]
+
+    def test_hints_requested_before_the_projects(self):
+        answer = self.reload_and_hold()
+        self.field.fill("Справочник.Валюты.")
+        self.field.press("Control+Space")
+        answer.continue_()
+        expect(self.choices).to_have_text(["Реквизиты."])
+
+    def test_tab_pressed_before_the_projects(self):
+        answer = self.reload_and_hold()
+        self.field.fill("Справочник.Валюты.")
+        self.field.press("Control+Space")
+        self.press_tab()
+        expect(self.field).to_be_focused()
+        answer.continue_()
+        expect(self.field).to_have_value("Справочник.Валюты.Реквизиты.")
+        expect(self.choices).to_have_text(["Кратность", "Курс"])
+
+    def test_filter_typed_before_the_projects(self):
+        answer = self.reload_and_hold()
+        self.field.fill("Справочник.Валюты")
+        # Let the pause after typing pass, so that the search itself starts too early.
+        self.page.wait_for_timeout(500)
+        answer.continue_()
+        expect(self.page.locator("#tree .row").filter(has_text="Валюты")).to_be_visible()
+
+    def test_failed_start_does_not_keep_the_tab_key(self):
+        answer = self.reload_and_hold()
+        self.field.fill("Справочник.Валюты.")
+        self.field.press("Control+Space")
+        answer.fulfill(status=500, json={"error": "Проверочный отказ"})
+        expect(self.page.locator("#notice")).to_have_text("Проверочный отказ")
+        self.press_tab()
+        expect(self.field).not_to_be_focused()
 
     def press_tab(self):
         # The keyboard of the page, unlike the locator, does not bring the focus back to the field.

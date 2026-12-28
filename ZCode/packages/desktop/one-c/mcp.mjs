@@ -118,8 +118,12 @@ tool(
   "Допустимые виды объектов и их состав для конфигурации или расширения из list_projects. kinds — виды верхнего уровня, children — встроенные элементы, descriptors — отдельные XML. При создании дополнительно проверяются ограничения записи.",
   {},
   // 与 IDE 一样读取所选项目的 XML 格式和目录，避免扩展使用主配置的目录。
-  (_args, project) => project.api("metadata"),
-  metadataProject,
+  (_args, project) => {
+    if (project.external || project.externalFolder)
+      throw Error("Каталог видов доступен для конфигурации и расширения. Для внешнего отчёта или обработки укажите имя объекта в projectName и вызовите get_metadata_details по FQN из get_metadata_objects.");
+    return project.api("metadata");
+  },
+  objectProject,
 );
 tool("get_configuration_properties", "Свойства основной конфигурации.", {}, async () => {
   const doc = await api("document");
@@ -243,7 +247,7 @@ const fieldNames = z.array(z.string().min(1).max(80)).min(1).max(128);
 const formOptions = {
   formFields: fieldNames
     .optional()
-    .describe("Поля новой формы элемента (OBJECT) или колонки новой формы списка (LIST) справочника в указанном порядке. Для новой формы документа (OBJECT) укажите имена реквизитов и табличных частей в нужном порядке. Для каждой выбранной табличной части создаются таблица и её колонки. Для формы выбора (CHOICE) или выбора группы (FOLDER_CHOICE) передайте имена колонок в formFields, например [\"Код\", \"Наименование\"]. Без formFields форма выбора пустая, у документа остаются дата и номер."),
+    .describe("Поля новой формы элемента справочника (OBJECT) или колонки новой формы списка (LIST) справочника или плана счетов в указанном порядке. Для новой формы документа (OBJECT) укажите имена реквизитов и табличных частей в нужном порядке. Для каждой выбранной табличной части создаются таблица и её колонки. Для формы выбора (CHOICE) или выбора группы (FOLDER_CHOICE) передайте имена колонок в formFields, например [\"Код\", \"Наименование\"]. Без formFields форма выбора пустая, у документа остаются дата и номер."),
   formType: z
     .enum([
       "OBJECT",
@@ -264,7 +268,7 @@ const numberTypeGuide = 'Для неотрицательного числа пе
 const referenceHintGuide = " Если тип ссылается на объект, доступный для заимствования из связанной конфигурации, ошибка покажет её имя и вызов borrow_metadata. Выполните его и повторите операцию.";
 tool(
   "create_metadata",
-  "Создать по FQN, например Catalog.Товары.Form.Карточка. Во внешнем отчёте или обработке доступны Form и Attribute внутри выбранного объекта. Для основной формы задайте formType=OBJECT и setAsDefault=true. properties — пары name/value, например type=String(50), Number(15,2), Boolean или DateTime. В конфигурациях также доступны ссылки, например CatalogRef.Имя. " + numberTypeGuide + " Дубликаты запрещены. В расширении итоговое имя с префиксом возвращается в fqn." + referenceHintGuide,
+  "Создать по FQN, например Catalog.Товары.Form.Карточка. Во внешнем отчёте или обработке доступны Form, Attribute и TabularSection. Для колонки сначала создайте табличную часть, затем укажите, например, ExternalReport.Итоги.TabularSection.Строки.Attribute.Сумма. Для основной формы задайте formType=OBJECT и setAsDefault=true. Для табличного макета укажите Template с TemplateType=SpreadsheetDocument, для основной СКД отчёта вызовите create_external_report_dcs. properties — пары name/value, например type=String(50), Number(15,2), Boolean или DateTime. В конфигурациях также доступны ссылки, например CatalogRef.Имя. " + numberTypeGuide + " Дубликаты запрещены. В расширении итоговое имя с префиксом возвращается в fqn." + referenceHintGuide,
   { ...edit, ...formOptions },
   (args, project) => change(args, true, project),
   changedObjectProject,
@@ -303,7 +307,7 @@ tool(
 );
 tool(
   "apply_metadata_changes",
-  "Выполнить create/modify последовательно до первой ошибки. Уже выполненные шаги сохраняются.",
+  "Выполнить create/modify последовательно до первой ошибки. Уже выполненные шаги сохраняются. Для внешнего отчёта или обработки укажите имя объекта в projectName. Действуют правила create_metadata и modify_metadata.",
   {
     operations: z
       .array(z.strictObject({ action: z.enum(["create", "modify"]), ...edit, ...formOptions }))
@@ -321,7 +325,7 @@ tool(
     }
     return { completed };
   },
-  changedProject,
+  changedObjectProject,
 );
 const review = (project, node, report) => ({
   ...report,
@@ -356,8 +360,10 @@ tool(
 );
 async function objectAttribute(address, project) {
   const result = await resolve(await project.api("metadata"), address, project);
-  if (result.kind !== "Attribute" || !result.node.support || result.doc.layout)
+  if (result.kind !== "Attribute" || result.doc.layout)
     throw Error("Нужен изменяемый реквизит объекта");
+  if (!result.node.support)
+    throw Error("Правила поддержки запрещают удалять этот реквизит. Выберите доступный для изменения реквизит.");
   return result;
 }
 tool(
@@ -376,7 +382,7 @@ tool(
     if (report.fqn !== address) throw Error("Проверьте имя реквизита");
     return review(project, node, report);
   },
-  metadataProject,
+  objectProject,
 );
 tool(
   "remove_object_attribute",
@@ -391,7 +397,7 @@ tool(
     });
     return { fqn: address, revision: saved.revision };
   },
-  changedProject,
+  changedObjectProject,
 );
 registerMetadataOrderTools(tool, { fqn, resolve });
 registerFormTools(tool, { fqn, properties, fieldNames, resolve, dataType });
@@ -484,7 +490,7 @@ tool(
 const moduleAddress = { projectName: z.string(), modulePath };
 tool(
   "list_modules",
-  "Доступные модули BSL, пути относительно выгрузки. Инструменты модулей принимают в projectName любое имя из list_projects, в ответе project - вид проекта.",
+  "Доступные модули BSL, пути относительно выгрузки. В projectName укажите имя конфигурации, расширения или внешнего объекта из list_projects. Для общей папки (externalFolder) выберите отчёт или обработку внутри неё. Поле project показывает вид проекта.",
   {
     projectName: z.string(),
     nameFilter: z.string().default(""),
@@ -652,7 +658,7 @@ tool(
   },
   async ({ searchId = randomUUID(), ...args }, project, { mcpReq }) => {
     const parts = args.fqn?.split(".");
-    if (parts?.length > 2) {
+    if (parts?.length > 2 && project.kind !== "external") {
       const scope = await metadataProject(api, args.projectName);
       const { node, kind } = await resolve(await scope.api("metadata"), args.fqn, scope);
       if (!["Attribute", "TabularSection", "Form"].includes(kind))
@@ -686,7 +692,8 @@ tool(
       .describe("По умолчанию версия проекта или последняя установленная."),
     offset: page.offset,
   },
-  (args) => syntaxHelp(api, args),
+  (args, project) => syntaxHelp(api, { ...args, version: args.version ?? project.version ?? "" }),
+  findProject,
 );
 tool(
   "get_common_picture",

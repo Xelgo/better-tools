@@ -200,6 +200,7 @@ class McpModules(McpArea):
                                ("edit_module_method", dict(action="delete", name="Свой"))):
                 reply = self.ask(tool, modulePath=path, revision=doc["revision"], **args)
                 self.assertIn("правилам поддержки", reply["error"])
+                self.assertIn("Выберите", reply["error"])
             self.assertTrue(self.ask("read_module_source", modulePath=EMPTY)["readOnly"])
         writable = self.ask("search_in_code", query="свой")
         self.assertEqual(writable["results"], [dict(modulePath=COMMON, line=1, text="Процедура Свой() Экспорт")])

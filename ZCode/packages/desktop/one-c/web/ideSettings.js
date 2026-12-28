@@ -148,14 +148,16 @@ window.ideSettings = (() => {
 
   const aliases = ["save", "locate", "toggleProblems", "searchModules", "replaceModules"];
   if (mac) aliases.push("searchTree", "sidebar");
+  const steps = mac ? { dbgStep: "Ctrl+Meta+6", dbgIn: "Ctrl+Meta+7", dbgOut: "Ctrl+Meta+8" } : {};
   function commandAlias(id, keys = bindings) {
-    if (keys[id] !== defaults[id] || !aliases.includes(id)) return;
-    // An explicit binding takes precedence over a default alias.
-    const key = defaults[id].replace(/^Ctrl\+(Shift\+)?/, "$1Meta+");
-    if (!Object.values(keys).includes(key)) return key;
+    if (keys[id] !== defaults[id]) return;
+    const key = steps[id] || (aliases.includes(id) && defaults[id].replace(/^Ctrl\+(Shift\+)?/, "$1Meta+"));
+    if (key && !Object.values(keys).includes(key)) return key;
   }
-
-  const hint = (id, keys = bindings) => displayKey((showCommand(keys[id]) && commandAlias(id, keys)) || keys[id]);
+  function hint(id, keys = bindings) {
+    const alias = showCommand(keys[id]) && commandAlias(id, keys);
+    return alias && steps[id] ? displayKey(keys[id]) + " / " + displayKey(alias) : displayKey(alias || keys[id]);
+  }
 
   function dispatch(e) {
     if (e.key === "Alt" && !e.repeat) altUsed = false;
@@ -220,8 +222,7 @@ window.ideSettings = (() => {
       $("filter").select();
     } else if (editorAction(id)) {
       if (editor?.getModel()) editor.getAction((id.endsWith("All") ? "editor." : "one-c.") + id).run();
-    }
-    else if (id === "point" || id === "watch") debugTools.editorCommand(id);
+    } else if (id === "point" || id === "watch") debugTools.editorCommand(id);
     else if (id.startsWith("git")) gitTools.run(id);
     else $(button || id).click();
   }
@@ -260,7 +261,7 @@ window.ideSettings = (() => {
       const id = ["dbgStart", "dbgContinue"].includes(button.id) ? "debug" : button.id;
       button.querySelector("kbd")?.remove();
       if (!bindings[id]) continue;
-      keys[button.id] = bindings[id].replace(signKey, name => signs[name][1]).replace("Arrow", "");
+      keys[button.id] = (commandAlias(id) || bindings[id]).replace(signKey, name => signs[name][1]).replace("Arrow", "");
       const kbd = document.createElement("kbd");
       kbd.textContent = hint(id);
       button.append(kbd);

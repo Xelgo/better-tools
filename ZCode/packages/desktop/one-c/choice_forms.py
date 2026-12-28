@@ -21,6 +21,20 @@ STANDARD = {
     "Task": ("Number", "Description", "Date", "Executed", "BusinessProcess", "RoutePoint"),
     "BusinessProcess": ("Number", "Date", "Completed", "HeadTask", "Started"),
 }
+# Designer uses a different set and order when adding columns to a dropped list.
+DROP_COLUMNS = {
+    "Catalog": ("Description", "Code"),
+    "Document": ("Date", "Number"),
+    "Enum": ("Ref",),
+    "ChartOfAccounts": ("Code", "Description", "Type", "OffBalance"),
+    "ChartOfCharacteristicTypes": ("Code", "Description", "ValueType"),
+    "ChartOfCalculationTypes": ("Code", "Description"),
+    "ExchangePlan": ("Code", "Description", "ExchangeDate"),
+    "Task": ("Date", "Number", "Description", "Executed", "BusinessProcess", "RoutePoint"),
+    "BusinessProcess": ("Date", "Number", "Started", "Completed", "HeadTask"),
+    "Table": (),
+}
+DROP_NAMES = {"HeadTask": "ВедущаяЗадача", "BusinessProcess": "БизнесПроцесс"}
 
 
 def fields(owner, source):
@@ -31,7 +45,7 @@ def fields(owner, source):
     standard = STANDARD.get(owner.tag, ("Code", "Description"))
     result = [available[k][0] for k in standard if k in available]
     for child in owner.findall("ChildObjects/*"):
-        if child.tag in ("Attribute", "AddressingAttribute", "Field", "AccountingFlag"):
+        if child.tag in ("Attribute", "AddressingAttribute", "Field"):
             props = child.find("Properties")
             if props is not None and not any(t.text == "v8:ValueStorage" for t in props.findall("Type/Type")):
                 name = props.findtext("Name")
@@ -55,7 +69,11 @@ def optional_fields(owner):
         "ExchangePlan": ("Ref", "DeletionMark", "ThisNode", "SentNo", "ReceivedNo", "ExchangeDate"),
         "Table": ("Ref",),
     }
-    return [available[k][0] for k in optional.get(owner.tag, ("Ref", "DeletionMark")) if k in available]
+    keys = optional.get(owner.tag, ("Ref", "DeletionMark"))
+    if owner.tag == "ChartOfAccounts":
+        # Designer offers account flags unchecked. Extra dimension flags belong to a different table.
+        keys += tuple(p.text for p in owner.findall("ChildObjects/AccountingFlag/Properties/Name"))
+    return [available[k][0] for k in keys if k in available]
 
 
 def list_settings(folder):
@@ -81,8 +99,8 @@ def settings_group():
             f'<ExtendedTooltip name="{USER_GROUP}РасширеннаяПодсказка" id="2"/></UsualGroup></ChildItems>')
 
 
-def options(owner, folder, *, wizard=False):
-    return dict(folder=folder, wizard=wizard, kind=owner.tag,
+def options(owner, folder, *, wizard=False, choice_mode=True):
+    return dict(folder=folder, wizard=wizard, kind=owner.tag, choiceMode=choice_mode,
                 hierarchical=owner.findtext("Properties/Hierarchical") == "true")
 
 
@@ -93,47 +111,87 @@ def mark_main(form, owner, reference, name, available):
     if props is None:
         return
     # A form that also serves as the list must open the card on a double click.
-    if props.findtext("DefaultListForm", "").casefold() == target:
-        return
+    list_form = props.findtext("DefaultListForm", "").casefold() == target
     choice = props.findtext("DefaultChoiceForm", "").casefold() == target
-    folder = not choice and props.findtext("DefaultFolderChoiceForm", "").casefold() == target
+    folder = not (list_form or choice) and props.findtext("DefaultFolderChoiceForm", "").casefold() == target
     for attr in form.findall("Attributes/Attribute"):
         key = attr.get("name")
         if (key not in available or attr.findtext("MainAttribute") != "true"
                 or attr.findtext("Settings/MainTable", "").casefold() != reference.casefold()
-                or attr.findtext("Type/Type", "").split(":")[-1] != "DynamicList"
-                or any(t.findtext("DataPath") == key for t in form.iter("Table"))):
+                or attr.findtext("Type/Type", "").split(":")[-1] != "DynamicList"):
             continue
-        # An unassigned, empty wizard form retains its opening mode and list settings.
+        # An unassigned wizard form retains its opening mode and list settings.
         settings = attr.find("Settings/ListSettings")
-        if not (choice or folder):
+        if not (list_form or choice or folder):
             if (form.findtext("WindowOpeningMode") != "LockOwner" or settings is None
                     or settings.findtext("itemsUserSettingID") != ITEMS_ID):
                 continue
             folder = settings.findtext("filter/item/left") == "IsFolder"
-        available[key].update(mainList=True, choice=options(owner, folder))
+        available[key]["dropList"] = options(owner, folder, choice_mode=not list_form)
+
+
+def drop_columns(form, key, kind, available):
+    """Keep an explicit query's projection. For automatic queries omit service fields."""
+    from standard_attributes import DEFAULTS
+
+    columns = {path.removeprefix(key + "."): field for path, field in available.items() if field["table"] == key}
+    attr = next(a for a in form.findall("Attributes/Attribute") if a.get("name") == key)
+    if attr.findtext("Settings/ManualQuery") == "true":
+        return columns
+    standard = DEFAULTS.get(kind, ("Ref",))
+    names = [*DROP_COLUMNS[kind], *(name for name in columns if name not in standard)]
+    return {name: columns[name] for name in names
+            if name in columns and columns[name].get("dataType") != "ХранилищеЗначения"}
+
+
+def for_placement(form, available, paths):
+    """The paths can outlive several edits. Only the current draft knows whether the list is already placed."""
+    for key in paths:
+        choice = available.get(key, {}).get("dropList")
+        if not choice or any(t.findtext("DataPath", "").casefold() == key.casefold() for t in form.iter("Table")):
+            continue
+        selected = {path: field for path, field in available.items() if field["table"] != key}
+        selected[key] = dict(available[key], choice=choice, title="")
+        for name, field in drop_columns(form, key, choice["kind"], available).items():
+            label = DROP_NAMES.get(name, field.get("listField", name))
+            selected[key + "." + name] = dict(field, title="", controlName=label, editOnInput=True)
+        return selected
+    return available
+
+
+def table_options(choice):
+    folder = choice["folder"]
+    tree = "<Representation>Tree</Representation>" if folder else ""
+    if not choice["wizard"]:
+        # A drop in Designer resets ChoiceMode. Keep the choice and folder semantics here.
+        mode = "<ChoiceMode>true</ChoiceMode>" if choice["choiceMode"] else ""
+        return tree + mode + "<UseAlternationRowColorBWA>true</UseAlternationRowColorBWA>"
+    mode = tree or ("" if choice["hierarchical"] else "<Representation>List</Representation>")
+    header = "<Header>false</Header>" if folder or choice["kind"] == "Enum" else ""
+    lines = "<HorizontalLinesBWA>false</HorizontalLinesBWA><VerticalLinesBWA>false</VerticalLinesBWA>" if folder else ""
+    return (f"{mode}<CommandBarLocation>None</CommandBarLocation><DefaultItem>true</DefaultItem>"
+            f"<ChoiceMode>true</ChoiceMode>{header}{lines}<InitialTreeView>ExpandTopLevel</InitialTreeView>")
 
 
 def binding(path, choice):
     folder = choice["folder"]
     tree = choice["hierarchical"]
     enum = choice["kind"] == "Enum"
-    mode = "<Representation>Tree</Representation>" if folder else (
-        "" if tree else "<Representation>List</Representation>")
-    header = "<Header>false</Header>" if folder or enum else ""
-    lines = "<HorizontalLinesBWA>false</HorizontalLinesBWA><VerticalLinesBWA>false</VerticalLinesBWA>" if folder else ""
+    wizard = choice["wizard"]
     drag = "<EnableDrag>true</EnableDrag>" if tree or choice["kind"] == "ChartOfAccounts" else ""
     picture = ("~" if enum else "") + escape(path) + ".DefaultPicture"
-    group = f"<UserSettingsGroup>{USER_GROUP}</UserSettingsGroup>" if choice["wizard"] else ""
+    group = f"<UserSettingsGroup>{USER_GROUP}</UserSettingsGroup>" if wizard else ""
+    items = "Folders" if folder else "Items"
+    selection = f"<ChoiceFoldersAndItems>{items}</ChoiceFoldersAndItems>" if choice["choiceMode"] else ""
     return (
-        f"{mode}<CommandBarLocation>None</CommandBarLocation><DefaultItem>true</DefaultItem>"
-        f"<ChoiceMode>true</ChoiceMode>{header}{lines}<InitialTreeView>ExpandTopLevel</InitialTreeView>"
+        f"{table_options(choice)}"
         f"<EnableStartDrag>true</EnableStartDrag>{drag}<DataPath>{escape(path)}</DataPath>"
         f'<RowPictureDataPath>{picture}</RowPictureDataPath>{EXCLUDE_CREATE if folder else ""}'
-        '<ShowCommandBar>false</ShowCommandBar><AutoRefresh>false</AutoRefresh><AutoRefreshPeriod>60</AutoRefreshPeriod>'
+        f'<ShowCommandBar>{"false" if wizard else "auto"}</ShowCommandBar>'
+        '<AutoRefresh>false</AutoRefresh><AutoRefreshPeriod>60</AutoRefreshPeriod>'
         '<Period><v8:variant xsi:type="v8:StandardPeriodVariant">Custom</v8:variant>'
         '<v8:startDate>0001-01-01T00:00:00</v8:startDate><v8:endDate>0001-01-01T00:00:00</v8:endDate></Period>'
-        f'<ChoiceFoldersAndItems>{"Folders" if folder else "Items"}</ChoiceFoldersAndItems>'
+        f'{selection}'
         '<RestoreCurrentRow>false</RestoreCurrentRow><TopLevelParent xsi:nil="true"/><ShowRoot>true</ShowRoot>'
         f'<AllowRootChoice>{str(folder).lower()}</AllowRootChoice><UpdateOnDataChange>Auto</UpdateOnDataChange>'
         f'{group}<AllowGettingCurrentRowURL>true</AllowGettingCurrentRowURL>'

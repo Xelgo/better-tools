@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { changedProject, metadataProject } from "./mcpModules.mjs";
+import { changedObjectProject, objectProject } from "./mcpModules.mjs";
 
 const row = z.int().min(1).max(100000);
 const column = z.int().min(1).max(16384);
@@ -29,6 +29,8 @@ const operation = z.discriminatedUnion("op", [
 
 export function registerSheetTemplateTools(tool, { fqn, resolve }) {
   async function template(address, project) {
+    if (project.external || project.externalFolder)
+      throw Error("Откройте табличный макет внешнего отчёта или обработки в IDE. В MCP выберите конфигурацию или расширение из list_projects.");
     if (!/^(?:CommonTemplate\.[^.]+|.+\.Template\.[^.]+)$/u.test(address))
       throw Error("Укажите CommonTemplate.Имя или, например, Document.Имя.Template.Печать.");
     const { path, kind } = await resolve(await project.api("metadata"), address, project);
@@ -50,7 +52,7 @@ export function registerSheetTemplateTools(tool, { fqn, resolve }) {
       const path = await template(address, project);
       return { fqn: address, ...(await project.api("document", path, { range, areaOffset, areaLimit, textLimit })) };
     },
-    metadataProject,
+    objectProject,
   );
 
   tool(
@@ -61,6 +63,6 @@ export function registerSheetTemplateTools(tool, { fqn, resolve }) {
       const path = await template(address, project);
       return { fqn: address, ...(await project.api("save", path, { revision, sheetChanges: operations })) };
     },
-    changedProject,
+    changedObjectProject,
   );
 }

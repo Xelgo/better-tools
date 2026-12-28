@@ -577,13 +577,17 @@ window.projects = (() => {
     }
     if (owner === project && bound?.owner === project.workspaceId) return after?.(bound);
   }
+  function appButtons() {
+    const app = currentApp();
+    $("wsUpdate").disabled = !app || busy(app);
+    $("wsLaunch").disabled = !owner || !data.apps.some(a => a.owner === owner.workspaceId) || busy();
+    $("wsDebug").disabled = $("wsLaunch").disabled || debugTools.connected();
+  }
   function apps() {
     $("wsAdd").disabled = !owner;
     listedBases();
-    const app = currentApp();
-    $("wsUpdate").disabled = !app || busy(app);
+    appButtons();
     if (!owner) {
-      $("wsLaunch").disabled = $("wsDebug").disabled = true;
       $("wsOwner").textContent = "";
       $("wsApps").innerHTML = note(current?.project.kind === "extension"
         ? tr("Для обновления базы привяжите расширение к конфигурации в настройках проекта.")
@@ -595,8 +599,6 @@ window.projects = (() => {
     const key = owner.workspaceId;
     $("wsOwner").textContent = owner.label;
     const currentApps = data.apps.filter((a) => a.owner === key);
-    $("wsLaunch").disabled = !currentApps.length || busy();
-    $("wsDebug").disabled = $("wsLaunch").disabled || debugTools.connected();
     const host = $("wsApps");
     const focused = host.contains(document.activeElement) && document.activeElement;
     const position = focused && [focused.parentElement.dataset.app, focused.className];
@@ -721,7 +723,8 @@ window.projects = (() => {
       { ...item, base: data.apps.find(app => app.id === item.applicationId)?.base.name })));
     debugTools.externalUpdated(job.externalBuilds);
     debugLaunch.observe(chains, job.externalBuilds);
-    apps();
+    // Если заменить кнопку между нажатием и отпусканием пробела, браузер потеряет щелчок.
+    appButtons();
   }
   async function refreshProgress() {
     const previous = job;
@@ -736,7 +739,7 @@ window.projects = (() => {
   }
   async function init() {
     showPanel = panelDock.bindApplications(apps);
-    await Promise.all([render(await api("workspace")), ideSettings.init({ field, select })]);
+    await api("workspace").then(next => Promise.all([render(next), ideSettings.init({ field, select })])).finally(treeSearch.started);
     $("addProject").onclick = () => settings();
     $("wsAdd").onclick = () => bind();
     $("wsSearch").oninput = apps;

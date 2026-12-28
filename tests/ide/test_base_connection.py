@@ -77,7 +77,15 @@ class BaseConnection(unittest.TestCase):
 
     def workspace(self, area=None):
         ws = app.Workspace(app.Dump(area or self.root))
-        self.addCleanup(ws.close)
+
+        def close():
+            ws.close()
+            # При выходе сервера ожидание ограничено. Перед удалением временной папки
+            # дождёмся, пока фоновый поток закроет structure.sqlite3.
+            if ws.base_status:
+                ws.base_status.worker.join()
+
+        self.addCleanup(close)
         if area and not ws.state["projects"]:
             self.change(ws, op="project", kind="configuration", path=str(self.root))
         return ws

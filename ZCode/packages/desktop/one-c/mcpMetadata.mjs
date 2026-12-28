@@ -1,13 +1,29 @@
 import { z } from "zod";
 import { api } from "./mcpReader.mjs";
-import { borrowReferenceHint } from "./mcpModules.mjs";
+import { borrowReferenceHint, canBorrow } from "./mcpModules.mjs";
 
 // Only an extension has own and borrowed objects. The answers about a configuration stay without the field.
 const origin = (project, node) =>
   project.extension && {
     origin: node?.props.some((p) => p.key === "ObjectBelonging" && p.value === "Adopted") ? "borrowed" : "own",
   };
-async function resolve(schema, address, { api: read, missing } = { api }) {
+async function borrowAdvice(project, address, fallback) {
+  // Проверяем план в службе IDE. Например, команду нельзя заимствовать отдельно по FQN.
+  if (await canBorrow(resolve, project, address).catch(() => false))
+    return "Добавьте его в расширение через borrow_metadata.";
+  return fallback;
+}
+
+async function resolve(schema, address, project = { api }) {
+  const { api: read, missing } = project;
+  async function absent() {
+    if (missing) return missing(address);
+    if (project.extension) {
+      const advice = await borrowAdvice(project, address, "Проверьте имя объекта в get_metadata_objects и его состав в get_metadata_details.");
+      return `В расширении "${project.name}" нет ${address}. ${advice}`;
+    }
+    return "Объект не найден: " + address;
+  }
   const external = schema.externalObject;
   if (!address && !external)
     return { path: "Configuration.xml", kind: "Configuration", revision: schema.revision };
@@ -23,15 +39,15 @@ async function resolve(schema, address, { api: read, missing } = { api }) {
       node = doc.nodes[0];
     } else if (i === 0 ? Object.hasOwn(schema.kinds, key) : schema.descriptors[kind]?.includes(key)) {
       path = (path ? path.slice(0, -4) + "/" : "") + schema.fileFolders[key] + "/" + name + ".xml";
-      doc = await read("document", path).catch((error) => {
-        throw missing && /\[(?:Errno|WinError) [23]\]/.test(error.message) ? Error(missing(address)) : error;
+      doc = await read("document", path).catch(async (error) => {
+        throw error.status === 404 ? Error(await absent()) : error;
       });
       node = doc.nodes[0];
     } else if (schema.children[kind]?.includes(key)) {
       node = doc.nodes.find((n) => n.parent === node.id && n.kind === key && n.name === name);
     } else throw Error("Недопустимый вид метаданных: " + key);
     if (node?.kind !== key || node.name !== name)
-      throw Error(missing ? missing(address) : "Объект не найден: " + address);
+      throw Error(await absent());
     kind = key;
   }
   return { path, doc, node, kind, revision: doc.revision };
@@ -133,18 +149,35 @@ async function change(
     address = kind + "." + name;
   }
   const ownerFqn = parts.slice(0, -2).join(".");
-  if (project.external && create && parts.length === 4 && parts[0] === "ExternalReport" && kind === "Template")
-    throw Error("Для первой основной СКД внешнего отчёта используйте create_external_report_dcs.");
-  if (project.external && create && (parts.length !== 4 || !["Form", "Attribute"].includes(kind)))
-    throw Error("Создайте форму или реквизит внутри выбранного внешнего объекта.");
+  if (project.external && create && parts.length === 4 && kind === "Template") {
+    const owner = await resolve(schema, ownerFqn, project);
+    const type = fields.find((p) => p.name.toLowerCase() === "templatetype")?.value;
+    if (type === "DataCompositionSchema") {
+      if (owner.kind !== "ExternalReport")
+        throw Error("Для создания основной СКД выберите внешний отчёт из list_projects.");
+      const current = owner.node.props.find((p) => p.key === "MainDataCompositionSchema")?.value;
+      if (current) throw Error(`Основная СКД уже назначена. Прочитайте ${current} через read_dcs.`);
+      throw Error("Если в отчёте ещё нет СКД, создайте первую через create_external_report_dcs. Укажите свободное имя макета.");
+    }
+    if (type !== "SpreadsheetDocument")
+      throw Error("Для табличного макета укажите TemplateType=SpreadsheetDocument.");
+  }
+  if (project.external && create) {
+    const member = parts.length === 4 && ["Form", "Attribute", "TabularSection", "Template"].includes(kind);
+    const column = parts.length === 6 && parts[2] === "TabularSection" && kind === "Attribute";
+    if (!member && !column)
+      throw Error("Укажите форму, макет, реквизит или табличную часть внешнего объекта. Для колонки используйте TabularSection.Имя.Attribute.Имя.");
+  }
   const owner = await resolve(schema, create ? ownerFqn : address, project);
   const borrowed = origin(project, owner.node)?.origin === "borrowed";
   if (create && borrowed) {
     const { members } = await project.original(owner).catch((error) => {
       throw Error(`Нельзя добавить ${kind}.${name} в заимствованный объект ${ownerFqn}, оригинал не проверен. ${error.message}`);
     });
-    if (members.some((member) => member.toLowerCase() === `${kind}.${name}`.toLowerCase()))
-      throw Error(`${address} есть в основной конфигурации. Добавьте его в расширение через borrow_metadata.`);
+    if (members.some((member) => member.toLowerCase() === `${kind}.${name}`.toLowerCase())) {
+      const advice = await borrowAdvice(project, address, "Для собственного элемента расширения выберите другое имя.");
+      throw Error(`${address} есть в основной конфигурации. ${advice}`);
+    }
   }
   const body = { revision: revision ?? owner.revision, changes: {} };
   if ((formType || setAsDefault) && (!create || kind !== "Form"))
@@ -152,10 +185,11 @@ async function change(
   if (formFields) {
     const supported =
       (["CHOICE", "FOLDER_CHOICE"].includes(formType) && schema.choiceFormFields) ||
+      (owner.kind === "ChartOfAccounts" && formType === "LIST" && schema.accountListFormFields) ||
       (owner.kind === "Catalog" && schema.catalogFormFields) ||
       (owner.kind === "Document" && schema.documentFormFields);
     if (!create || kind !== "Form" || !supported)
-      throw Error("Поля доступны при создании формы выбора, формы элемента или списка справочника и формы документа. Проверьте версию службы Better Tools.");
+      throw Error("Поля можно выбрать для формы выбора, элемента или списка справочника, документа и списка счетов. Проверьте версию службы Better Tools.");
   }
   const spec = { kind, name, formType, formFields, setAsDefault, createRights: kind === "Role" };
   if (create && kind === "Form" && !formType && owner.kind === "Catalog") spec.formType = "OBJECT";
@@ -167,6 +201,7 @@ async function change(
     if (project.external && !(
       k === "synonym" || k === "comment" ||
       (kind === "Attribute" && k === "type") ||
+      (create && kind === "Template" && k === "templatetype" && v === "SpreadsheetDocument") ||
       (!create && parts.length === 2 && k === "defaultform")
     )) throw Error("Свойство недоступно для изменения во внешнем объекте: " + field.name);
     if (project.external && k === "defaultform") {
