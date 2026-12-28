@@ -44,6 +44,7 @@
     "v8:StandardPeriod": "СтандартныйПериод",
     "v8ui:FormattedString": "ФорматированнаяСтрока",
     "v8:ValueListType": "СписокЗначений",
+    "cfg:DynamicList": "ДинамическийСписок",
     "v8:ValueTable": "ТаблицаЗначений",
     "v8:ValueTree": "ДеревоЗначений",
     "mxl:SpreadsheetDocument": "ТабличныйДокумент",

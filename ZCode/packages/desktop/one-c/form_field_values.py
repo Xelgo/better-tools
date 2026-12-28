@@ -7,7 +7,7 @@ from language import tr
 from xml_schema import Field
 
 
-PICTURES = {"ChoiceButtonPicture", "ValuesPicture"}
+PICTURES = {"ChoiceButtonPicture", "ValuesPicture", "HeaderPicture", "RowsPicture"}
 NESTED = PICTURES | {"Border", "TypeLink"}
 _CONTROL_TYPE = "{http://www.w3.org/2001/XMLSchema-instance}type"
 _BORDERS = {
@@ -46,8 +46,27 @@ def link_targets(root):
     return result
 
 
-def schema_for(item, schema, targets):
+def list_groups(root):
+    lists = {attr.get("name") for attr in root.findall("Attributes/Attribute")
+             if attr.findtext("Type/Type", "").split(":")[-1] == "DynamicList"}
+    if not lists:
+        return {}
+    choices = {"": tr.mark("Не задано")}
+    for group in root.findall("ChildItems//UsualGroup"):
+        name = group.get("name", "")
+        if name.isidentifier():
+            choices[name] = name
+    # dict.fromkeys 会让所有列表共享同一个可变选项字典，修改一个列表会影响其他列表。
+    return {name: choices.copy() for name in lists}
+
+
+def schema_for(item, schema, targets, groups, *, column):
     replacements = {}
+    if item.tag == "Table" and "UserSettingsGroup" in schema and len(item.findall("DataPath")) == 1:
+        choices = groups.get(item.findtext("DataPath"))
+        if choices and len(item.findall("UserSettingsGroup")) <= 1:
+            replacements["UserSettingsGroup"] = Field("choice", default="", choices=choices,
+                                                       label=schema["UserSettingsGroup"].label)
     if item.tag in ("LabelField", "PictureField") and "Border" in schema:
         default = "Single" if item.tag == "PictureField" else "WithoutBorder"
         replacements["Border"] = Field("choice", default=default, choices=_BORDERS, label=schema["Border"].label)
@@ -58,6 +77,8 @@ def schema_for(item, schema, targets):
             choices.pop(current, None)
         replacements["TypeLink"] = Field("choice", default="", choices=choices, label=schema["TypeLink"].label)
     for key in PICTURES.intersection(schema):
+        if key == "HeaderPicture" and not column:
+            continue
         replacements[key] = Field("picture", default="", label=schema[key].label)
     return schema | replacements if replacements else schema
 

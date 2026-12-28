@@ -685,6 +685,7 @@ def _project(raw, changes=(), *, explicit=False, title_languages=()):
     nodes, editable, sparse = [], {}, {}
     form = root.tag == "Form"
     link_targets = form_field_values.link_targets(root) if form else {}
+    list_groups = form_field_values.list_groups(root) if form else {}
     available_languages = dict.fromkeys(code for code in title_languages if form_titles.valid_code(code))
     if form:
         available_languages.update((lang.text, None) for lang in root.iter("lang") if form_titles.valid_code(lang.text))
@@ -706,7 +707,7 @@ def _project(raw, changes=(), *, explicit=False, title_languages=()):
             marked = {ref for ref, (start, end) in _spans(raw, containers, whole=True).items()
                       if b"<!" in raw[start:end] or b"<?" in raw[start:end]}
 
-    def visit(el, parent, group, order_group=None):
+    def visit(el, parent, group, order_group=None, *, column=False):
         prop_root = el.find("Properties")
         if prop_root is None:
             prop_root = el
@@ -717,7 +718,7 @@ def _project(raw, changes=(), *, explicit=False, title_languages=()):
         node_id = ids[el]
         schema = form_fields(version, el.tag) if form else {}
         if schema:
-            schema = form_field_values.schema_for(el, schema, link_targets)
+            schema = form_field_values.schema_for(el, schema, link_targets, list_groups, column=column)
         root_fields = configuration.fields(el, version) if el.tag == "Configuration" and parent is None else {}
         standard = el.tag == "StandardAttribute"
         metadata_settings = root.tag == "MetaDataObject" and not standard and el.tag != "Configuration"
@@ -1229,7 +1230,8 @@ def _project(raw, changes=(), *, explicit=False, title_languages=()):
                 elif child.tag in _FORM_GROUPS:
                     for item in child:
                         visit(item, node_id, _FORM_GROUPS[child.tag],
-                              ids[child] if child.tag == "ChildItems" else None)
+                              ids[child] if child.tag == "ChildItems" else None,
+                              column=child.tag == "ChildItems" and el.tag in ("Table", "ColumnGroup"))
                 elif el.tag == "AdditionalColumns" and child.tag == "Column":
                     visit(child, node_id, "Колонки")
                 elif child.tag in ("SelectedItemsActionsPanel", "RowActionsPanel", "SearchStringAddition",
@@ -1288,9 +1290,12 @@ def translate_properties(nodes):
                 prop["label"] = lookup(title, title) + " (" + suffix
             else:
                 prop["label"] = lookup(label, label)
+            # 命令集合保存命令标识符列表，不能把它当作可翻译的枚举字典。
+            if form and prop.get("kind") == "commandSet":
+                continue
             # A large form has many thousands of simple fields. Only its enums need another lookup.
             if form and "display" not in prop:
-                if prop["key"] == "TypeLink" and "choices" in prop:
+                if prop["key"] in ("TypeLink", "UserSettingsGroup") and "choices" in prop:
                     # Attribute names stay verbatim even if they coincide with translated property names.
                     prop["choices"] = {**prop["choices"], "": tr("Не задано")}
                     continue

@@ -118,6 +118,24 @@ window.formPropertyGroups = (() => {
         MoveUp: tr("Вверх"),
         MoveDown: tr("Вниз"),
         Find: tr("Найти"),
+        FindByCurrentValue: tr("Найти по текущему значению"),
+        SearchHistory: tr("История поиска"),
+        CancelSearch: tr("Отменить поиск"),
+        ListSettings: tr("Настроить список"),
+        LoadDynamicListSettings: tr("Выбрать настройки"),
+        SaveDynamicListSettings: tr("Сохранить настройки"),
+        DynamicListStandardSettings: tr("Установить стандартные настройки"),
+        Refresh: tr("Обновить"),
+        ShowMultipleSelection: tr("Выбрать несколько"),
+        Create: tr("Создать"),
+        SetDeletionMark: tr("Пометить на удаление"),
+        SetDateInterval: tr("Установить период"),
+        Post: tr("Провести"),
+        UndoPosting: tr("Отменить проведение"),
+        ChangeHistory: tr("История изменений"),
+        GetURL: tr("Получить ссылку"),
+        DeselectAll: tr("Снять выделение"),
+        SearchEverywhere: tr("Искать везде"),
         OutputList: tr("Вывести список"),
         Print: tr("Печать"),
         PrintImmediately: tr("Печать сразу"),
@@ -467,6 +485,13 @@ window.formPropertyGroups = (() => {
       .replace(/ ([А-ЯЁ])(?=[а-яё])/g, (_, l) => " " + l.toLowerCase());
   }
   function properties(t, node, layout) {
+    const reference = formListReference(node, t.doc.formPaths);
+    if (reference) {
+      formList.expand(t, reference).then(fields => {
+        if (fields && t.ref === node.id) paintPalette(t);
+      }).catch(error => status(error.message, true));
+    }
+    node = formListColumnKinds(node, t.doc.formPaths);
     if (!t.formMember && node.extensionOrigin === "source") $("propHelp").textContent = formOrigin(node);
     const info = t.doc.bindingInfo;
     const root = node.kind === "Form";

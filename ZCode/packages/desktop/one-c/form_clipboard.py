@@ -7,6 +7,7 @@ from xml.dom import minidom
 from xml.sax.saxutils import quoteattr
 
 import clipboard_data
+import dynamic_list
 import extension_forms
 import form_commands
 import form_controls
@@ -451,6 +452,8 @@ def paste(dump, rel, raw, spec, available, pictures):
         if original:
             controls.extend(form_rename.controls(xml(original[1])))
     names = _allocate(items, controls)
+    bindings = (_text(node) for item in items for node in item.getElementsByTagName("*") if node.localName.endswith("DataPath"))
+    available = dynamic_list.with_references(dump, available, bindings)
     cleared = _resolve(dump, rel, root, parent, items, names, available, source, spec)
     for old, filename, encoded in source["pictures"]:
         name = names[old.casefold()]

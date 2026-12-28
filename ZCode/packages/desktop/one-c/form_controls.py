@@ -4,6 +4,7 @@ from xml.sax.saxutils import escape
 
 import choice_forms
 from creation import validate_name
+from designer_xml import namespaces
 
 
 LAYOUT = ("UsualGroup", "InvisibleGroup", "Pages", "CommandBar", "InputField", "Button", "Table",
@@ -70,6 +71,8 @@ _PRIMITIVE_KINDS = {
 
 def kinds_for(info):
     """Keep Designer order. XML prefixes for platform types can be generated per document."""
+    if info.get("listPart"):
+        return {"Table": tr("Таблица"), "InputField": tr("Поле ввода")}
     if info["kind"] == "Table":
         return {"Table": tr("Таблица")}
     types = info.get("types", ())
@@ -100,6 +103,29 @@ def choice_types(path, available):
     return tuple(t for t in values if t in types)
 
 
+_LIST_ONLY = frozenset("""
+    AutoRefresh AutoRefreshPeriod Period ChoiceFoldersAndItems RestoreCurrentRow TopLevelParent
+    ShowRoot AllowRootChoice AllowGettingCurrentRowURL UpdateOnDataChange UserSettingsGroup
+""".split())
+_OTHER_TABLES = frozenset("""
+    ViewMode ComplexSettingsViewMode SettingsNamedItemDetailedRepresentation RowFilter TreeSpecialSearch
+""".split())
+
+
+def table_properties(node, paths):
+    path = next((p["value"] for p in node["props"] if p["key"] == "DataPath"), "")
+    info = paths.get(path)
+    if not info:
+        return
+    if info.get("dynamicList"):
+        hidden = _OTHER_TABLES
+    elif info.get("listPart") or info.get("types") in (["v8:ValueTable"], ["v8:ValueTree"], ["v8:ValueListType"]) or info.get("member"):
+        hidden = _LIST_ONLY
+    else:
+        return
+    node["props"] = [p for p in node["props"] if p["key"] not in hidden]
+
+
 def describe(doc):
     """Attach structural properties to the outgoing snapshot, never to the generic XML patcher."""
     doc["formFieldKinds"] = {key: tr(label) for key, label in FIELDS.items()}
@@ -112,6 +138,8 @@ def describe(doc):
             continue
         family = ELEMENT_TYPES[kind]
         node["elementType"] = tr(family, meaning="form" if family == "Группа" else None)
+        if kind == "Table":
+            table_properties(node, doc["formPaths"])
         if kind not in FIELDS and kind not in DECORATIONS:
             continue
         editable = stored == kind and node["support"] and node.get("extensionOrigin") not in ("source", "borrowed")
@@ -125,6 +153,9 @@ def describe(doc):
                 paths[0]["kind"] = "dataPath"
             path = paths[0]["value"] if paths else ""
             column = nodes.get(node["parent"], {}).get("kind") in ("Table", "ColumnGroup")
+            if not column:
+                node["props"] = [p for p in node["props"] if p["key"] not in (
+                    "CellHyperlink", "CellHyperlinkRepresentation", "CellHyperlinkDisplayVariant", "HeaderPicture")]
             if path:
                 choices = {k: label for k, label in doc["formPaths"].get(path, {}).get("kinds", {}).items()
                            if k in FIELDS}
@@ -149,6 +180,38 @@ def main_list_binding(path):
     # The form supplies the commands and search for its main list.
     return ("<Representation>List</Representation><CommandBarLocation>None</CommandBarLocation>"
             f"<DefaultItem>true</DefaultItem><DataPath>{escape(path)}</DataPath><ShowCommandBar>false</ShowCommandBar>")
+
+
+def settings_table_binding(path, part):
+    tree = part in ("Filter", "Parameters")
+    layout = "Tree" if tree else "List"
+    parts = [f"<Representation>{layout}</Representation><Autofill>true</Autofill>"]
+    if part == "ConditionalAppearance":
+        parts.append("<RowSelectionMode>Row</RowSelectionMode>")
+    elif part == "Parameters":
+        parts.append("<Width>50</Width><SelectionMode>SingleRow</SelectionMode>")
+    else:
+        parts.append("<Width>60</Width>")
+    if tree:
+        parts.append("<InitialTreeView>ExpandAllLevels</InitialTreeView>")
+    if part != "Parameters":
+        parts.append("<EnableStartDrag>true</EnableStartDrag><EnableDrag>true</EnableDrag>")
+    parts.append(f"<DataPath>{escape(path)}</DataPath><ShowCommandBar>auto</ShowCommandBar>")
+    if part == "Filter":
+        parts.append("<ViewMode>All</ViewMode>")
+    if part in ("Filter", "ConditionalAppearance"):
+        parts.append("<SettingsNamedItemDetailedRepresentation>false</SettingsNamedItemDetailedRepresentation>")
+    return "".join(parts)
+
+
+def list_table_defaults():
+    return ('<AutoRefresh>false</AutoRefresh><AutoRefreshPeriod>60</AutoRefreshPeriod>'
+            f'<Period{namespaces("v8 xsi", "2.20")}><v8:variant xsi:type="v8:StandardPeriodVariant">Custom</v8:variant>'
+            '<v8:startDate>0001-01-01T00:00:00</v8:startDate><v8:endDate>0001-01-01T00:00:00</v8:endDate></Period>'
+            '<ChoiceFoldersAndItems>Items</ChoiceFoldersAndItems><RestoreCurrentRow>false</RestoreCurrentRow>'
+            f'<TopLevelParent{namespaces("xsi", "2.20")} xsi:nil="true"/><ShowRoot>true</ShowRoot>'
+            '<AllowRootChoice>false</AllowRootChoice><UpdateOnDataChange>Auto</UpdateOnDataChange>'
+            '<AllowGettingCurrentRowURL>true</AllowGettingCurrentRowURL>')
 
 
 def table_command_bar(attrs, main_list):
@@ -212,7 +275,7 @@ def check_placement(working, parent, available, path, kind, *, borrowed):
 
 
 def template(root, spec, available, source_names=()):
-    if not isinstance(spec, dict) or not all(isinstance(v, str) for k, v in spec.items() if k != "dataPaths"):
+    if not isinstance(spec, dict) or not all(isinstance(v, str) for k, v in spec.items() if k not in ("dataPaths", "columns")):
         raise ValueError(tr("Проверьте параметры элемента формы"))
     working = controls(root)
     parent = find(working, spec["parent"]) if spec.get("parent") else root
@@ -225,6 +288,20 @@ def template(root, spec, available, source_names=()):
     available = choice_forms.for_placement(root, available, paths or [path])
     kind = spec.get("kind") or available.get(path, {}).get("kind")
     base = root.find("BaseForm")
+    selected = spec.get("columns")
+    if "columns" in spec:
+        if not path and parent.tag in ("Table", "ColumnGroup") and not spec.keys() - {"columns", "parent", "before"}:
+            table = next((c for c in working if c.tag == "Table" and parent in c.iter()), None)
+            source_path = table.findtext("DataPath") if table is not None else None
+            paths = selected
+            if not paths:
+                raise ValueError(tr("Проверьте колонки динамического списка"))
+        else:
+            source_path = path if kind == "Table" and not paths else None
+        if (not available.get(source_path, {}).get("dynamicList") or not isinstance(selected, list)
+                or not all(isinstance(p, str) and available.get(p, {}).get("table") == source_path for p in selected)
+                or len(set(selected)) != len(selected)):
+            raise ValueError(tr("Проверьте колонки динамического списка"))
     if not paths:
         check_placement(working, parent, available, path, kind, borrowed=base is not None)
     source = spec.get("source", "")
@@ -282,10 +359,22 @@ def template(root, spec, available, source_names=()):
         tag = {"InvisibleGroup": "UsualGroup", "FormItemAddition": ADDITIONS[addition][0]}.get(kind, kind)
         parts = [f"<{tag} {tag_name(candidate)}>"]
         main_list = field.get("mainList", False)
+        # 保存后的主列表不一定保留向导标记，不能套用附加列表的选择设置。
+        secondary = field.get("dynamicList") and not field.get("mainAttribute") and not main_list
         if field.get("choice"):
             parts.append(choice_forms.binding(key, field["choice"]))
         elif main_list:
             parts.append(main_list_binding(key))
+        elif field.get("listPart"):
+            if kind == "Table":
+                parts.append(settings_table_binding(key, field["listPart"]))
+            else:
+                parts.append(f"<DataPath>{escape(key)}</DataPath><ExtendedEditMultipleValues>true</ExtendedEditMultipleValues>")
+        elif secondary:
+            parts.append("<UseAlternationRowColorBWA>true</UseAlternationRowColorBWA>"
+                         f"<EnableStartDrag>true</EnableStartDrag><DataPath>{escape(key)}</DataPath>")
+            if field["mainTable"]:
+                parts.append(f"<RowPictureDataPath>{escape(key)}.DefaultPicture</RowPictureDataPath>")
         elif key:
             parts.append(f"<DataPath>{escape(key)}</DataPath>")
         if field.get("editOnInput"):
@@ -312,6 +401,8 @@ def template(root, spec, available, source_names=()):
             parts.append("<Representation>None</Representation><ShowTitle>false</ShowTitle>")
         if field.get("enum") and kind == "InputField":
             parts.append("<DropListButton>true</DropListButton><QuickChoice>true</QuickChoice>")
+        if secondary:
+            parts.append(list_table_defaults())
         parts.append(auxiliary(kind, candidate, main_list))
         if field.get("editOnInput"):
             highest += 1  # Designer leaves one ID between successive list columns.
@@ -323,8 +414,10 @@ def template(root, spec, available, source_names=()):
             if key:
                 if field.get("dropList") and field.get("choice"):
                     highest += 8  # Designer reserves eight IDs after the search controls on drop.
-                columns = [build(meta["kind"], col)[0] for col, meta in available.items()
-                           if meta["table"] == key and not meta.get("standard") and meta.get("kinds", True)]
+                keys = selected if selected is not None else [
+                    col for col, meta in available.items() if meta["table"] == key and not meta.get("standard")
+                    and not meta.get("nested") and meta.get("kinds", True)]
+                columns = [build(available[col]["kind"], col)[0] for col in keys]
                 if columns:
                     parts.extend(["<ChildItems>", *columns, "</ChildItems>"])
         parts.append(f"</{tag}>")
@@ -342,6 +435,8 @@ def template(root, spec, available, source_names=()):
                 check_placement(working, parent, available, key, field.get("kind"), borrowed=base is not None)
                 fragment, name = build(field["kind"], key)
             except ValueError as error:
+                if selected is not None:
+                    raise
                 skipped.append(f"{key} — {error}")
                 continue
             fragments.append(fragment)
