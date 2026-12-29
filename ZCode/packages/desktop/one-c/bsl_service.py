@@ -93,6 +93,14 @@ def project_module(dump, rel, *, skip=()):
             or any(part.lower() in EXCLUDED_DIRS for part in path.relative_to(root).parts[:-1])):
         raise ValueError(tr("Недопустимый путь модуля"))
 
+    # On case-insensitive volumes (notably macOS), different spellings can
+    # reach the same nested project even when Path.is_relative_to is false.
+    nested_ids = set()
+    for folder in skip:
+        with suppress(FileNotFoundError, NotADirectoryError):
+            entry = os.stat(folder)
+            nested_ids.add((entry.st_dev, entry.st_ino))
+
     # Like _candidates, reject links and Windows reparse points at every level.
     current = root
     for part in path.relative_to(root).parts:
@@ -102,6 +110,7 @@ def project_module(dump, rel, *, skip=()):
         except FileNotFoundError:
             break  # module_slots.missing verifies the registered owner before use.
         if (stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+                or (info.st_dev, info.st_ino) in nested_ids
                 or (current == path and not stat.S_ISREG(info.st_mode))):
             raise ValueError(tr("Недопустимый путь модуля"))
     return path

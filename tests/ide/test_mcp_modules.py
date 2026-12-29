@@ -338,6 +338,23 @@ class McpModules(McpArea):
                         self.assertTrue("error" in reply or reply.get("refused") == ["modulePath"], reply)
         self.assertEqual(self.text(self.extension), method("Свой"))
 
+    def test_missing_module_descriptor_hides_absolute_path(self):
+        (self.extension / COMMON).unlink()
+        (self.extension / "CommonModules/Общий.xml").unlink()
+        reply = self.ask("read_module_source", modulePath=COMMON)
+        self.assertEqual(reply["error"], "Файл не найден.")
+
+    def test_nested_project_directory_identity(self):
+        inner = self.extend("Учёт/Вложение")
+        alias = self.main / "ДругойПуть"
+        write(alias, COMMON, method("Свой"))
+        # Simulate two spellings of one directory even on a case-sensitive test volume.
+        lstat = Path.lstat
+        with patch.object(Path, "lstat", lambda path: lstat(inner if path == alias else path)):
+            self.assertIn("error", self.ask("read_module_source", "Учёт", modulePath=alias.name + "/" + COMMON))
+        self.assertEqual(self.ask("read_module_source", "Учёт", modulePath=alias.name + "/" + COMMON)["source"],
+                         method("Свой"))
+
     def test_projects_inside_another_project(self):
         """Their modules belong only to them."""
         inner = self.extend("Учёт/Расширения/Вложенное")
@@ -347,6 +364,9 @@ class McpModules(McpArea):
             self.assertEqual(self.ask("search_in_code", "Учёт", query=word)["results"], [])
         outer = "Расширения/Вложенное/" + COMMON
         revision = self.revision("Вложенное")
+        variant = "расширения/вложенное/" + COMMON
+        self.assertIn("error", self.ask("read_module_source", "Учёт", modulePath=variant))
+        self.assertIn("error", self.ask("write_module_source", "Учёт", modulePath=variant, revision=revision, source=""))
         self.assertIn("error", self.ask("read_module_source", "Учёт", modulePath=outer))
         self.assertIn("error", self.ask("write_module_source", "Учёт", modulePath=outer, revision=revision, source=""))
         self.assertEqual(self.text(inner), method("Свой"))
