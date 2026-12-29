@@ -61,7 +61,7 @@ class ElectronHost:
         self.writer = threading.Lock()
         self.closed = False
 
-    def open(self, provider, executable):
+    def open(self, provider, executable, cache=None):
         with self.guard:
             if self.closed:
                 raise RuntimeError("Electron closed")
@@ -69,7 +69,9 @@ class ElectronHost:
             channel = self.channels[key] = AnalyzerChannel(self, key)
         try:
             args = [provider, str(executable)]
-            if current.get() == "en":
+            if cache:
+                args.extend([current.get(), str(cache)])
+            elif current.get() == "en":
                 args.append("en")
             request = json.dumps(args).encode()
             self.send(key, b"start " + b64encode(request))
