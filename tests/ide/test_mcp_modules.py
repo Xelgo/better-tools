@@ -140,7 +140,8 @@ class McpModules(McpArea):
         args = dict(projectName="Учёт", modulePath=COMMON)
         path = self.main / COMMON
         with patch.object(app, "project_files", return_value=[]) as inventory, \
-                patch.object(bsl_service, "_candidates", return_value=[]) as walk:
+                patch.object(bsl_service, "_candidates", return_value=[]) as walk, \
+                patch.object(self.ws, "view", wraps=self.ws.view) as full_workspace:
             first = self.call(("read_module_source", args))[0]
             inventory.assert_not_called()
             self.assertEqual(first["source"], method("Основной"))
@@ -160,6 +161,7 @@ class McpModules(McpArea):
             self.assertIn("revision", saved)
             inventory.assert_not_called()
             walk.assert_not_called()
+            full_workspace.assert_not_called()
 
     def test_exact_module_path_exclusions_and_virtual_form(self):
         form = self.data["path"] + "/Ext/Form/Module.bsl"

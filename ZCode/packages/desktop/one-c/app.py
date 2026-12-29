@@ -67,7 +67,7 @@ import tree_properties
 import subscriptions
 import standalone
 import stop_rules
-from projects import Workspace, qualify
+from projects import Workspace, prefix, qualify
 from sources import configuration_descriptor, encode_text
 from storage import (checked, project_data, project_lock, publication_dir, publish_new, remember_source, root_key, temporary_directory,
                      workspace_scope, write_json)
@@ -908,6 +908,11 @@ class Handler(BaseHTTPRequestHandler):
         workspace=self.server.workspace
         if path == '/api/workspace':
             return workspace.view()
+        if path == '/api/module-projects':
+            # Name resolution needs no Git probes, platform settings or database list.
+            with workspace.guard:
+                return [dict(id=p["id"], label=p["label"], kind=p["kind"], prefix=prefix(p["id"]))
+                        for p in workspace.state["projects"]]
         if path in ('/api/workspaces', '/api/current-workspace') and 'X-Better-Tools-Workspace' in self.headers:
             root = Path(workspace.state["workspacePath"])
             return workspace_mcp.workspaces(root) if path == '/api/workspaces' else workspace_mcp.current_workspace(root)
