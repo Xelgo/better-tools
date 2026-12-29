@@ -646,6 +646,78 @@ class McpCheck(unittest.TestCase):
         self.assertIn(self.ws.runtime, {(root / path).resolve() for path in settings["source"]["exclude"]})
         self.assertNotIn("min_platform_version", self.start()[1])
 
+    def test_slow_help_extraction(self):
+        self.turn("extract")
+        self.serve()
+        self.write("ОШИБКА")
+        cache = self.ws.runtime / "platform-help"
+        other = cache / "work/.hbk-extract-existing"
+        other.mkdir(parents=True)
+        with patch.object(bsl_service, "INITIALIZE_IDLE", 2, create=True), \
+                patch.object(bsl_service, "INITIALIZE_POLL", 0.1, create=True):
+            reply = self.check(waitSeconds=3)
+            self.refused(reply, "starting")
+            self.assertIn("справка платформы", reply["message"])
+            self.assertIn("справка платформы", self.language.status()["reason"])
+            self.assertGreaterEqual(reply["elapsedSeconds"], 2)
+            self.turn("extract", "off")
+            self.assertEqual(self.codes(self.check()), ["ОШИБКА"])
+        self.assertTrue(other.is_dir())
+        self.assertFalse((self.root / ".metadata").exists())
+
+    def test_stalled_help_and_cleanup(self):
+        from storage import exclusive_lock
+        self.serve(self.root)
+        self.write("ОШИБКА")
+        self.turn("extract")
+        self.turn("stalled")
+        work = self.ws.runtime / "platform-help/work"
+        live, empty, stale = (work / f".hbk-extract-1-0-{i}" for i in range(3))
+        for folder in (live, empty, stale):
+            folder.mkdir(parents=True)
+            (folder / ".lock").write_bytes(b"" if folder == empty else b"locked")
+        with exclusive_lock(live / ".lock", ""), patch.object(bsl_service, "INITIALIZE_IDLE", 1), \
+                patch.object(bsl_service, "INITIALIZE_POLL", 0.1):
+            self.refused(self.check(waitSeconds=5), "failed")
+            self.assertIn("Истекло время", self.language.status()["reason"])
+            self.ws.release_indexer(self.ws.resolve(self.module)[0])
+            self.turn("extract", "off")
+            self.assertEqual(self.codes(self.check()), ["ОШИБКА"])
+            self.assertEqual(set(work.iterdir()), {live, empty})
+
+    def test_two_projects_prepare_one_cache(self):
+        self.serve()
+        self.write("ОШИБКА")
+        other = self.folder / "Второй"
+        doc = check_forms.project(other)["doc"]
+        self.attach("configuration", other)
+        request = dict(projectName=self.ws.state["projects"][-1]["label"],
+                       modulePath=f"Documents/{doc}/Ext/ObjectModule.bsl")
+        self.turn("extract")
+        self.refused(self.check(waitSeconds=1), "starting")
+        self.assertIn("Другой проект", self.check(waitSeconds=1, **request)["reason"])
+        self.assertEqual(len(self.log()), 1)
+        self.turn("extract", "off")
+        self.assertEqual(self.codes(self.check()), ["ОШИБКА"])
+        self.codes(self.check(**request))
+        starts = [r["help"] for r in self.log() if r["method"] == "initialize"]
+        self.assertEqual(starts, [str(self.ws.runtime / "platform-help")] * 2)
+
+    def test_cancel_only_the_waiting_launch(self):
+        from storage import exclusive_lock
+        self.serve()
+        self.write("ОШИБКА")
+        with exclusive_lock(self.ws.runtime / "platform-help/initialize.lock", ""):
+            reply = self.check(waitSeconds=1)
+            self.assertIn("Другой проект", reply["reason"])
+            self.assertIsNone(self.language.process)
+            token = self.language.activity.snapshot["process"]["stopToken"]
+            self.ws.change(dict(op="stopOperation", token=token, revision=self.ws.state["revision"]))
+            self.refused(self.check(), "cancelled")
+        self.ws.retry_analyzer(False)
+        self.assertEqual(self.codes(self.check()), ["ОШИБКА"])
+        self.assertFalse(self.language.cancel_start(token))
+
     def test_platform_data(self):
         self.serve()
         self.write("ОШИБКА")
@@ -690,6 +762,7 @@ class McpCheck(unittest.TestCase):
             stdin=subprocess.DEVNULL, capture_output=True, encoding="utf8", timeout=40)
         data = [line.split()[2] for line in result.stdout.splitlines() if line.startswith("1 data ")]
         self.assertEqual(b64decode("".join(data)).decode(), str(self.ws.runtime / "platform-help"), result.stderr)
+        self.assertTrue(any(line.startswith("1 pid ") for line in result.stdout.splitlines()))
         exits = [line.split()[2] for line in result.stdout.splitlines() if line.startswith("1 exit ")]
         self.assertEqual([json.loads(b64decode(data)) for data in exits], [["BSL Analyzer", "0", None]])
 

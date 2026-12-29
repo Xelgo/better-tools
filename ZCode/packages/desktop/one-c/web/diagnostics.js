@@ -20,6 +20,7 @@ window.bslDiagnostics = (() => {
   let additions = [];
   const errors = {
     starting: tr("Запуск сервера BSL…"),
+    cancelled: tr("Запуск BSL Analyzer отменён."),
     missing: tr("Сервер BSL не найден или отключён"),
     unsupported: tr("Сервер не поддерживает запрос диагностики"),
     failed: tr("Сервер BSL недоступен"),
@@ -148,7 +149,7 @@ window.bslDiagnostics = (() => {
   function tools() {
     const details = $("bslDetails");
     if (!context) return;
-    details.hidden = scan?.running || !["missing", "failed"].includes(context.state);
+    details.hidden = scan?.running || !["missing", "failed", "cancelled"].includes(context.state);
     if (!details.hidden) {
       details.textContent = bslContext.actionLabel(context.path);
       details.onclick = () => bslContext.details(context.path);

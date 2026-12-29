@@ -321,6 +321,36 @@ class IncomingSupport(unittest.TestCase):
         (self.remote / RULES).write_bytes(rules(1).replace(b"Vendor", b"Other"))
         self.assertTrue(next(r for r in self.compare().rows if r["file"] == RULES)["locked"])
 
+    def test_no_deliveries(self):
+        from git_restore import check_support
+        file = self.local / RULES
+        marker = b"\xef\xbb\xbf{6,0,0,0,1,0}"
+        file.write_bytes(marker)
+        dump = Dump(self.local)
+        details = dump.support_details()
+        self.assertEqual(details["error"], "")
+        self.assertFalse(details["present"])
+        self.assertEqual(dump.permission(MODULE)[0], 2)
+        check_support(dump, {MODULE: (b"// original", b"// edit")}, None)
+        with self.assertRaises(ValueError):
+            save_support(dump, dict(revision=details["revision"], changes={OBJ: 1}))
+        (self.remote / RULES).unlink()
+        (self.remote / MODULE).write_bytes(b"// incoming")
+        for review in (self.compare(False), self.compare(), self.compare(only={MODULE}, baseline={})):
+            self.assertEqual([row["file"] for row in review.rows], [MODULE])
+            self.assertFalse(review.rows[0]["locked"])
+        review.apply([0])
+        self.assertEqual(file.read_bytes(), marker)
+        self.assertEqual((self.local / MODULE).read_bytes(), b"// incoming")
+        self.assertEqual(Support(marker[3:]).mode(OBJ), 2)
+        for bad in (b"", marker[:-1], marker + b"x", b"{6,1,0,0,1,0}", b"{6,0,0,1,1,0}"):
+            file.write_bytes(bad)
+            self.assertTrue(dump.support.error)
+            self.assertEqual(dump.permission(MODULE)[0], 0)
+        file.write_bytes(rules().replace(b"{6,0,1,", b"{6,0,2,"))
+        self.assertIn("нескольк", dump.support.error.lower())
+        self.assertEqual(dump.permission(MODULE)[0], 0)
+
     def test_partial(self):
         def index(version):
             return VersionIndex(f'<ConfigDumpInfo><ConfigVersions><Metadata name="Configuration.Sample" '

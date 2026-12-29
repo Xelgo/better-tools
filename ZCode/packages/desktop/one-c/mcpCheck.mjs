@@ -65,6 +65,10 @@ export async function checkModule(api, { projectName, modulePath, includeAll, of
   // Without a result there is no total: an agent must not read it as a module without errors.
   if (!reply.items || reply.skipped) {
     const state = reply.skipped ? "skipped" : reply.state;
+    if (state === "starting" && reply.reason)
+      return { ...file, state, reason: reply.reason, elapsedSeconds: reply.elapsedSeconds,
+        message: reply.reason + ". Модуль ещё не проверен. Повторите вызов." };
+    if (state === "cancelled") return { ...file, state, message: reply.reason };
     return { ...file, state, message: reply.disabled ? MESSAGES.disabled : (reply.skipped && reply.reason) || MESSAGES[state] || MESSAGES.failed };
   }
   const rows = reply.items.map(({ range, severity, code, message }) => ({

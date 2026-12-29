@@ -125,7 +125,7 @@ window.createProcesses = ({ modal, post, progress, refreshProgress, openReview }
       const [select, cancel] = row.children;
       let action = row.querySelector(".bslAction");
       const path = item.bslProject && projects.nodes.find(p => p.workspaceId === item.bslProject)?.cfg?.path;
-      if (path && item.state === "error" && !bslContext.installing) {
+      if (path && ["error", "cancelled"].includes(item.state) && !bslContext.installing) {
         if (!action) {
           action = document.createElement("button");
           action.className = "bslAction";
@@ -159,6 +159,7 @@ window.createProcesses = ({ modal, post, progress, refreshProgress, openReview }
       cancel.disabled = (!request && !item.cancel) || waiting;
       cancel.setAttribute("aria-label", tr("Остановить операцию · {textContent}", { textContent: (title.textContent) + "" }));
       cancel.title = item.cancel ? tr("Остановить") : item.cache ? tr("Остановить расчёт кеша") : tr("Остановить принудительно. Возможна частичная запись изменений.");
+      if (item.bslProject) cancel.title = tr("Отменить запуск BSL Analyzer");
       cancel.onclick = item.cancel || (() => stop(item));
       select.onclick = () => render(snapshot, item);
       row.oncontextmenu = finished(item) ? event => projects.menuAt(event, [[tr("Очистить"), "trash-2", () => {

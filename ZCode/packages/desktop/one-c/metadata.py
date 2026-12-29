@@ -44,6 +44,10 @@ def existing_name(value):
 _GUID = rb'[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}'
 _RULE = re.compile(rb'([012]),(-1|[012]),(' + _GUID + rb'),(' + _GUID + rb'),')
 _TEXT = rb'"(?:[^"]|"")*"'
+# 设计器取消支持后仍保留完整的零供应商记录。不能只看数量，否则截断的文件也会解锁。
+_EMPTY_PARENT = b'{6,0,0,0,1,0}'
+NO_DELIVERIES = (_EMPTY_PARENT, b'\xef\xbb\xbf' + _EMPTY_PARENT)
+_MULTIPLE = re.compile(rb'(?:\xef\xbb\xbf)?\{6,[01],(?:[2-9]|[1-9]\d+),')
 _HEADER = re.compile(rb'(?:\xef\xbb\xbf)?\{6,([01]),1,(' + _GUID + rb'),([01]),(' + _GUID
                      + rb'),(' + _TEXT + rb',' + _TEXT + rb',' + _TEXT + rb'),(\d+),')
 _TOKEN = re.compile(rb'(' + _TEXT + rb'|[^,{}"]+)(,|\})')
@@ -94,10 +98,12 @@ class Support:
         self.update_available = False
         self._error = ''
         self.version = self.vendor = self.name = ''
-        if raw is None:
+        if raw is None or raw in NO_DELIVERIES:
             return
         header = _HEADER.match(raw)
         if not header:
+            if _MULTIPLE.match(raw):
+                raise ValueError(tr.shared('В конфигурации несколько поставок. IDE поддерживает только одну.'))
             raise ValueError(tr.shared('Ожидается одна поставка формата 6.'))
         # File state and storage mode are independent. Changing the mode cannot create the supplier CF.
         self.file_state = 'Normal' if header[1] == b'0' else 'Distributive'

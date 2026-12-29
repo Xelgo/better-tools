@@ -11,6 +11,7 @@ from xml.etree import ElementTree as ET
 from incremental import FullPlan, PartialPlan, VersionIndex, apply_step, command_line_plan, module_plan
 from incoming import emptied_modules, missing_files, selected_files, selection
 from merge_support import RULES, matches_snapshot
+from metadata import NO_DELIVERIES
 from metadata_merge import Comparison, changed_files, read
 from platform1c import command_connection, extension_name, update_targets
 from process_log import PlatformFailure
@@ -587,8 +588,8 @@ class Update:
                 raw = read(root, RULES)
                 tracked = any(row[0] == current.configuration[1] + ".ParentConfigurations"
                               for row in current.rows.values())
-                if ((raw is not None) != tracked
-                        or not matches_snapshot(raw, self.baselines[name].get("files"))):
+                mismatch = (raw is not None) != tracked and raw not in NO_DELIVERIES
+                if mismatch or not matches_snapshot(raw, self.baselines[name].get("files")):
                     paths = None
             if paths:
                 proof = partial, paths, self.baselines[name]["files"], activity.control.stopped
