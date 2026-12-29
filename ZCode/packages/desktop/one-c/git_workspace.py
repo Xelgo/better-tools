@@ -3,7 +3,7 @@
 from language import tr
 from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import nullcontext, suppress
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from hashlib import file_digest, sha256
 import shutil
 import json
@@ -162,7 +162,7 @@ def file_stamps(paths, *, content=False):
             if content:
                 if not path.is_file() or path.resolve() != path:
                     raise FileNotFoundError
-                with path.open("rb") as stream:
+                with storage.open_shared(path) as stream:
                     values.append(file_digest(stream, "sha256").hexdigest())
             info = os.stat(path)
             values.append(f"{info.st_mtime_ns}.{info.st_ino}.{info.st_size}")
@@ -585,17 +585,44 @@ def backup_index(git, staged, folder):
     spool.unlink()
 
 
-def finish_backup(backup):
-    # Only rotate completed copies made by this version. Leave earlier archives alone.
+def remove_backup(folder):
+    # Windows 会把源文件的只读属性带到副本。只修改副本，清理失败时保留原来的错误。
+    def retry(function, path, error):
+        if function is os.unlink and isinstance(error[1], PermissionError) and not os.path.islink(path):
+            os.chmod(path, 0o600)
+            function(path)
+        else:
+            raise error[1]
+
     with suppress(OSError, ValueError):
+        shutil.rmtree(folder, onerror=retry)
+
+
+def finish_backup(backup):
+    # 只按同一项目的完整清单计数，未完成或无法读取的备份不参与轮换。
+    def manifest(path):
+        return json.loads(storage.checked(path / "manifest.json").read_bytes())
+
+    try:
         (backup / "complete").touch(exist_ok=False)
-        copies = sorted(path for path in backup.parent.iterdir()
-                        if re.fullmatch(r"\d{8}-\d{6}-\d{6}-[a-f0-9]{8}", path.name)
-                        and storage.checked(path).is_dir() and (path / "complete").is_file()
-                        and (path / "manifest.json").is_file())
-        for old in copies[:-RESTORE_LIMIT]:
-            if old != backup:
-                shutil.rmtree(old)
+        project = manifest(backup)["project"]
+        folders = list(backup.parent.iterdir())
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        return
+    copies = []
+    for path in folders:
+        if not re.fullmatch(r"\d{8}-\d{6}-\d{6}-[a-f0-9]{8}", path.name):
+            continue
+        with suppress(OSError, ValueError, KeyError, TypeError, RecursionError):
+            if storage.checked(path / "complete").is_file():
+                data = manifest(path)
+                created = datetime.fromisoformat(data["created"])
+                if data["project"] == project and created.tzinfo:
+                    copies.append((created, path))
+    cutoff = datetime.now(timezone.utc) - timedelta(days=7)
+    for created, path in sorted(copies)[:-RESTORE_LIMIT]:
+        if created <= cutoff and path != backup:
+            remove_backup(path)
 
 
 def restore_head(git, paths, root, stamps, workspace):
@@ -609,21 +636,31 @@ def restore_head(git, paths, root, stamps, workspace):
     files = {row.partition("\t")[2]: row.partition("\t")[0].split()[-1]
              for row in records.split("\0") if row.startswith(("100644 ", "100755 "))}
     index = {}
+    selected = set(paths)
+    parents = {parent.as_posix() for path in paths for parent in Path(path).parents}
+    # ls-files -- a/b 看不到索引里的文件 a。按顶层目录查询，再排除无关的同级路径。
+    index_scope = {path.partition("/")[0] for path in scope}
 
     def index_state():
-        return git("ls-files", "--stage", "-z", "--", *scope, limit=STATUS_LIMIT, errors="strict")
+        return git("ls-files", "--stage", "-z", "--", *index_scope, limit=STATUS_LIMIT, errors="strict")
 
     previous = index_state()
     for row in previous.split("\0"):
         record, _, name = row.partition("\t")
-        if name in files:
+        if name in parents or any(name[:m.start()] in selected for m in re.finditer("/", name)):
+            raise ValueError(tr("Файлы или индекс изменились. Обновите состояние Git."))
+        if name in selected:
             mode, oid, stage = record.split()
-            if stage != "0" and name in paths:
+            if stage != "0":
                 raise ValueError(tr("Сначала разрешите конфликт в файле {path}.", {"path": name}))
+            if mode not in ("100644", "100755"):
+                raise ValueError(tr("Укажите файл без символических ссылок"))
             index[name] = oid
     verified = {}
     for path in paths:
         file = root / path
+        if file.is_symlink():
+            raise ValueError(tr("Укажите файл без символических ссылок"))
         for parent in file.parents:
             if parent == root:
                 break
@@ -644,7 +681,8 @@ def restore_head(git, paths, root, stamps, workspace):
 
     def unchanged():
         return (previous == index_state()
-                and all(verified[path] == file_stamps([root / path], content=True) for path in paths))
+                and all(not (root / path).is_symlink() and verified[path] == file_stamps([root / path], content=True)
+                        for path in paths))
 
     backup.mkdir(parents=True)
     try:
@@ -660,7 +698,7 @@ def restore_head(git, paths, root, stamps, workspace):
         if not unchanged():
             raise ValueError(tr("Файлы или индекс изменились. Обновите состояние Git."))
     except Exception:
-        shutil.rmtree(backup)
+        remove_backup(backup)
         raise
     try:
         git("restore", "--source=" + head, "--staged", "--worktree", "--overlay",
@@ -670,7 +708,7 @@ def restore_head(git, paths, root, stamps, workspace):
         with suppress(OSError, ValueError):
             same = unchanged()
         if same:
-            shutil.rmtree(backup)
+            remove_backup(backup)
             raise
         finish_backup(backup)
         raise ValueError(tr("Часть файлов и индекс могли измениться. Копия сохранена в {path}. {error}",
@@ -680,7 +718,7 @@ def restore_head(git, paths, root, stamps, workspace):
     if not staged:
         with suppress(OSError, ValueError):
             if unchanged():
-                shutil.rmtree(backup)
+                remove_backup(backup)
                 return {}
     finish_backup(backup)
     return dict(backup=str(backup))

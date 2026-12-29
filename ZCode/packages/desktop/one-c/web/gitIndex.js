@@ -245,7 +245,7 @@ window.createGitIndex = ({ change, inspect }) => {
       paths.some(path => side.entries.get(path).x === "R") ? tr("Снимите выделение с переименованных файлов") :
       !snapshot.commits.length ? tr("Нет коммитов") : missing ? tr("Нет версии в HEAD") : "";
     const restore = () => change("restoreHead", { paths, stamps: Object.fromEntries(paths.map(p => [p, before.stamps[p]])) }, {
-      text: tr("Заменить выбранные файлы версией HEAD? Копии файлов и версий из индекса останутся в .metadata/BetterTools/git-restore. Файлов: {count}",
+      text: tr("Заменить выбранные файлы версией HEAD? В .metadata/BetterTools/git-restore сохраняются последние 20 копий рабочих файлов и версий из индекса для каждого проекта, а также все копии моложе 7 дней. Файлов выбрано {count}.",
         { count: String(paths.length) }) + "\n" + paths.slice(0, 5).join("\n") + (paths.length > 5 ? "\n…" : ""),
       title: tr("Заменить на HEAD-ревизию"), yes: tr("Заменить"), danger: true,
     });

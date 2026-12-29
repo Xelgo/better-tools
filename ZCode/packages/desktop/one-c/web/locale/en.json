@@ -1062,7 +1062,7 @@
   "Заменить «{value}» {side}?": "Replace \"{value}\" with {side}?",
   "Заменить «{value}» версией {value2}? Несохранённые в Git изменения файла будут потеряны.": "Replace \"{value}\" with the version from {value2}? Uncommitted changes to the file will be lost.",
   "Заменить в модулях": "Replace in modules",
-  "Заменить выбранные файлы версией HEAD? Копии файлов и версий из индекса останутся в .metadata/BetterTools/git-restore. Файлов: {count}": "Replace selected files with HEAD? Working and staged copies will remain in .metadata/BetterTools/git-restore. Files: {count}",
+  "Заменить выбранные файлы версией HEAD? В .metadata/BetterTools/git-restore сохраняются последние 20 копий рабочих файлов и версий из индекса для каждого проекта, а также все копии моложе 7 дней. Файлов выбрано {count}.": "Replace the selected files with HEAD? For each project, .metadata/BetterTools/git-restore keeps the last 20 backups of working and staged files and all backups less than 7 days old. Selected files: {count}.",
   "Заменить выбранный вариант": "Replace selected variant",
   "Заменить на": "Replace with",
   "Заменить на HEAD-ревизию": "Replace with HEAD",
