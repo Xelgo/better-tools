@@ -3,11 +3,13 @@
 from copy import deepcopy
 from html import escape
 import json
+import os
 import re
 
 import language
 from language import tr
-from storage import checked, write_json
+from platform_paths import available, program
+from storage import checked, root_key, write_json
 
 
 FORM_LOOKS = ("auto", "taxi", "light", "dark")
@@ -138,6 +140,38 @@ def stored(workspace, name):
         return None
 
 
+def import_mode(workspace, body):
+    """Keep export and post-import choices independent, keyed by the base in this workspace."""
+    keys = {"useStandalone": "", "workStandalone": "work:", "keepConnection": "keep:"}
+    if any(name in body and type(body[name]) is not bool for name in keys):
+        raise ValueError(tr("Проверьте формат настроек IDE"))
+    if "folder" in body:
+        folder = body["folder"]
+        if (not isinstance(folder, str) or not os.path.isabs(folder) or "\0" in folder
+                or "server" in body or "ref" in body):
+            raise ValueError(tr("Проверьте формат настроек IDE"))
+        key = root_key(os.path.normpath(folder))
+        default = True
+    else:
+        server, ref = body.get("server"), body.get("ref")
+        if not all(isinstance(v, str) and v.strip() and "\0" not in v for v in (server, ref)):
+            raise ValueError(tr("Проверьте формат настроек IDE"))
+        key = root_key(f"server\0{server.strip().casefold()}\0{ref.strip().casefold()}")
+        keys = {"keepConnection": "keep:"}
+        default = False
+    modes = stored(workspace, "importModes")
+    if not isinstance(modes, dict):
+        modes = {}
+    # Keep the original boolean entries readable by earlier versions.
+    changes = {prefix + key: body[name] for name, prefix in keys.items() if name in body}
+    if changes:
+        modes.update(changes)
+        write_json(workspace.file.with_name("importModes.json"), {"importModes": modes})
+    result = {name: modes[prefix + key] for name, prefix in keys.items() if type(modes.get(prefix + key)) is bool}
+    result.setdefault("useStandalone", default)
+    return result
+
+
 def stored_toolbar(workspace):
     sets = stored(workspace, "toolbar")
     return sets if valid_toolbar(sets) else {}
@@ -177,6 +211,9 @@ def page(workspace, html, preferred=""):
     attributes = f'data-language="{choice}" '
     if language.resolve(choice, preferred) == "en":
         html = language.english(html)
+    if platform := getattr(workspace, "platform", None):
+        builds = [v for v, folder in platform.versions.items() if available(folder / program("ibcmd"))]
+        attributes += f'data-ibcmd-versions="{escape(" ".join(builds))}" '
     theme, toolbar = stored(workspace, "theme"), stored_toolbar(workspace)
     if theme in ("light", "dark"):
         attributes += f'data-theme="{theme}" '

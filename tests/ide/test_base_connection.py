@@ -75,7 +75,7 @@ class BaseConnection(unittest.TestCase):
                               ("infobase_sync.Update.compare_only", check)):
             self.enterContext(patch(target, value))
 
-    def workspace(self, area=None):
+    def workspace(self, area=None, *, cleanup=None):
         ws = app.Workspace(app.Dump(area or self.root))
 
         def close():
@@ -85,7 +85,7 @@ class BaseConnection(unittest.TestCase):
             if ws.base_status:
                 ws.base_status.worker.join()
 
-        self.addCleanup(close)
+        (cleanup or self.addCleanup)(close)
         if area and not ws.state["projects"]:
             self.change(ws, op="project", kind="configuration", path=str(self.root))
         return ws
@@ -604,6 +604,9 @@ class BaseConnection(unittest.TestCase):
         page.click("#wsApply")
         expect(page.locator("#wsDialog")).to_be_hidden()
         self.assertEqual(self.flags(ws), {"First": True, "Second": False})
+        self.held(ws, "First")
+        self.assertFalse(self.sessions[-1].autonomous)
+        self.assertIs(self.check(ws, ws.state["apps"][0]["id"]).session, self.sessions[-1])
         self.properties(page, "Second")
         expect(boxes[0]).to_be_checked()
         expect(boxes[1]).not_to_be_checked()
