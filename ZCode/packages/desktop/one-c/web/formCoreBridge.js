@@ -573,12 +573,7 @@ window.formCoreBridge = (() => {
     }
     const map = index(t, model, request.doc);
     Object.assign(request.times, { draftMs: loaded - request.start, contextMs: resolved - loaded, parseMs: performance.now() - resolved });
-    const output = await measure(frame, request, model);
-    request.prepared?.();
-    if (!current(frame, request)) return;
-    request.times.background = !!output;
-    const start = performance.now();
-    frame.map = map;
+    const measuring = measure(frame, request, model);
     const onSelect = item => {
       const ref = frame.map.names.get(item.name) || frame.map.refs.get(String(item.id));
       if (!ref || active !== t || !frame.isConnected) return;
@@ -588,26 +583,44 @@ window.formCoreBridge = (() => {
         frame.highlightForm(t, false);
       }
     };
+    const options = { theme85: look, windowTitle: source.title, onSelect, preserveScroll: () => preserveScroll(frame) };
+    let place, building = 0;
+    const prepare = request.doc.firstView && !frame.noWorker;
+    if (prepare) {
+      const start = performance.now();
+      frame.style.visibility = "hidden";
+      api.render(model, frame.root, { ...options, preparePlacement: apply => { place = apply; } });
+      building = performance.now() - start;
+    }
+    const output = await measuring;
+    request.prepared?.();
+    if (!current(frame, request)) return;
+    request.times.background = !!output;
+    const start = performance.now();
+    frame.map = map;
     const restore = frame.drawn ? preserveScroll(frame) : null;
-    api.render(model, frame.root, {
-      theme85: look, windowTitle: source.title, onSelect, madeLayout: output,
-      preserveScroll: () => preserveScroll(frame),
-    });
+    if (place) place(output);
+    else if (!prepare) api.render(model, frame.root, { ...options, madeLayout: output });
+    frame.style.visibility = "";
     restore?.();
     frame.highlightForm(t, request.focus);
-    request.times.domMs = performance.now() - start;
+    request.times.domMs = building + performance.now() - start;
     frame.drawn = { ...request, model };
     record(request, request.doc.firstView ? "first" : "full");
   }
 
-  // Load the inspector after measurement, so that it cannot hold up the worker.
-  // Only the preview has access to the partial response.
-  async function first(t, doc, prepared, bases) {
+  function start(t) {
     const frame = create(t);
-    frame.bases = bases;
-    // Parse the worker bundle while the iframe loads its resources.
+    // Load both copies of the renderer alongside the request for XML.
+    frame.ready.catch(() => {}); // render awaits the same promise and handles errors
     try { worker ||= new Worker(new URL("formCoreWorker.js", document.baseURI)); }
     catch { frame.noWorker = true; }
+    return frame;
+  }
+
+  async function first(frame, doc, prepared, bases) {
+    const t = frame.t;
+    frame.bases = bases;
     const look = previewLook(doc.layout);
     const request = { doc, look, prepared, changes: {}, times: {}, start: performance.now() };
     frame.request = request;
@@ -624,6 +637,7 @@ window.formCoreBridge = (() => {
       frame.commandsChanged = complete.commonCommands !== initial.commonCommands;
     } catch (error) {
       if (current(frame, request)) {
+        frame.style.visibility = "";
         console.warn("Form preview", error);
         refreshContext(t);
         frame.commandsChanged = true;
@@ -722,5 +736,5 @@ window.formCoreBridge = (() => {
     const frame = $("preview").firstElementChild;
     if (frame?.t === t) cancel(frame);
   }
-  return { headers, expand, expandRows, nodeSnapshot, first, attach, show, refreshContext, invalidate, leave, reusable, panels: (t, times) => panelTimes.set(t, times), traces: () => traces.slice() };
+  return { headers, expand, expandRows, nodeSnapshot, start, first, attach, show, refreshContext, invalidate, leave, reusable, panels: (t, times) => panelTimes.set(t, times), traces: () => traces.slice() };
 })();

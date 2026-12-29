@@ -44,13 +44,14 @@ window.formOpening = (() => {
       signal.throwIfAborted();
       return result;
     }
+    const frame = formCoreBridge.start(t);
     const view = await request("open-v1");
     if (!view.firstView) return view;
     const prepared = Promise.withResolvers();
     controller.prioritize = prepared.resolve;
     const index = bases(t, signal);
     if (Object.hasOwn(view.layout, "pendingBases")) index.start();
-    const visible = formCoreBridge.first(t, view, prepared.resolve, index);
+    const visible = formCoreBridge.first(frame, view, prepared.resolve, index);
     const aborted = () => prepared.reject(signal.reason);
     signal.addEventListener("abort", aborted, { once: true });
     try { await prepared.promise; }
