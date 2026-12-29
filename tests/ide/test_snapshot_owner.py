@@ -252,6 +252,7 @@ class SnapshotOwner(unittest.TestCase):
         key = app["id"]
         other = Update(ws, dict(app, id=uuid4().hex), ws.state["projects"], {"command": "update"})
         other.loading("")
+        other_mark = other.pending_file("")
         for standalone, host in ((False, "localhost"), (True, "localhost"), (True, "127.0.0.1")):
             with self.subTest(standalone=standalone, host=host):
                 original = self.job(ws, key)
@@ -261,7 +262,7 @@ class SnapshotOwner(unittest.TestCase):
                 original.loaded("")
                 mark = original.pending_file("")
                 app["base"]["useStandalone"] = standalone
-                app["base"]["database"]["server"] = host
+                app["base"]["database"] = dict(app["base"]["database"], server=host)
                 changed = self.job(ws, key)
                 self.assertNotEqual(mark, changed.pending_file(""))
                 self.assertTrue(changed.saved("")["pendingApply"])
@@ -275,7 +276,7 @@ class SnapshotOwner(unittest.TestCase):
                 else:
                     self.assertEqual(len(self.db.applies), 1)
                 self.assertFalse(mark.exists())
-                self.assertTrue(other.pending_file("").is_file())
+                self.assertTrue(other_mark.is_file())
         ws.close()
 
     def test_server_rereads_after_load_failure(self):

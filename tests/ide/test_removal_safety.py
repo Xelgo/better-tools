@@ -346,11 +346,20 @@ class RemovalSafety(unittest.TestCase):
             with self.subTest(counted=counted):
                 self.base = Path(self.enterContext(TemporaryDirectory())).resolve()
                 self.root = self.base / name()
-                with patch("project_removal.rename_new", side_effect=OSError(errno.ENOTSUP, "rename")):
-                    ws, record = self.pending_volume(counted)
+                if counted:
+                    with patch("project_removal.rename_new", side_effect=OSError(errno.ENOTSUP, "rename")):
+                        ws, record = self.pending_volume(True)
+                else:
+                    ws, record = self.pending_volume(False)
                 paths = ws.removals.active_paths()
                 self.assertTrue(paths)
-                self.other_volume(self.root)
+                # Change the old device in the journal. stat and lstat must see the same live volume.
+                data = json.loads(record.read_bytes())
+                for item in data["targets"]:
+                    item["identity"][0] += 1
+                    if "container" in item:
+                        item["container"][0] += 1
+                record.write_text(json.dumps(data), "utf8")
                 self.assertEqual(ws.removals.active_paths(), paths)
                 other = Workspace(Dump(Path(ws.state["workspacePath"])), ws.index)
                 self.addCleanup(other.close)

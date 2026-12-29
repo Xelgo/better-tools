@@ -609,6 +609,7 @@ class ServerDatabase(unittest.TestCase):
             self.check_diagnostic(caught.exception)
             self.assertIn("CommonForms/Search.xml", caught.exception.details)
             update = Update.__new__(Update)
+            update.baselines = {}
             args = (self.folder, base, session.root, 0, "", "", SimpleNamespace(text="<Index/>"), None)
             self.assertIsNone(update.agent_changes(*args))
             self.assertIn("--get-changes", commands[-1])
