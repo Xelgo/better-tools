@@ -538,7 +538,7 @@ class LanguageServer:
                     # Stop the writer before releasing its cache to the next project.
                     self._start_failed(exc)
                     return
-            if self.closed:
+            if self.closed or reply is None:
                 return
             self.pull = (reply.get('capabilities') or {}).get('diagnosticProvider') is not None
             self.quick_fixes = bool((reply.get('capabilities') or {}).get('codeActionProvider'))
@@ -565,7 +565,8 @@ class LanguageServer:
 
     def _initialize(self, executable):
         with self.lifecycle:
-            if self.closed:
+            # cancel_start 在调用 close 前已经发布了取消状态，不能再启动进程。
+            if self.closed or self.state != "starting":
                 return None
             self.preparing = None
             if self.activity:
@@ -599,8 +600,8 @@ class LanguageServer:
     def _wait_initialize(self, future, idle):
         cache = help_cache()
         started = progress = time.monotonic()
-        peak = 0
-        # 首次解压可能超过 180 秒。只有本进程的工作目录增长才重新计算空闲时间。
+        previous = None
+        limit = idle
         while not future.done():
             try:
                 return future.result(INITIALIZE_POLL)
@@ -611,11 +612,15 @@ class LanguageServer:
                 now = time.monotonic()
                 if future.done():
                     break
-                if current > peak:
-                    peak = current
-                    self._preparing(tr.mark("Готовится справка платформы"), started)
-                    progress = now
-                if now - progress >= idle:
+                if current is not None and current != previous:
+                    scratch, _ = current
+                    # 0.4.10 解压后只读解析页面，再删除目录并发布 auto。解析期间无写入，仍须限制挂起时间。
+                    limit = 3 * idle if scratch else idle
+                    if previous is not None or scratch:
+                        self._preparing(tr.mark("Готовится справка платформы"), started)
+                        progress = now
+                    previous = current
+                if now - progress >= limit:
                     raise RuntimeError(tr.shared("Истекло время ожидания ответа BSL Analyzer.")) from None
         return future.result()
 

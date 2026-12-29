@@ -1,6 +1,7 @@
 """Workspace-local startup of the platform help extractor in BSL Analyzer."""
 
 from contextlib import contextmanager, ExitStack, suppress
+import errno
 import os
 from pathlib import Path
 import re
@@ -21,12 +22,20 @@ def help_cache():
 EXTRACTION = re.compile(r"\.hbk-extract-([1-9][0-9]*)-[0-9]+-[0-9]+")
 
 
+def directory(path):
+    # Path.is_dir() 在 Python 3.14 也会把权限错误当成目录不存在。
+    try:
+        return stat.S_ISDIR(path.stat(follow_symlinks=False).st_mode)
+    except FileNotFoundError:
+        return False
+
+
 def extractions(cache):
     work = checked(cache / "work")
-    if work.is_dir():
+    if directory(work):
         for path in work.iterdir():
             match = EXTRACTION.fullmatch(path.name)
-            if match and not path.is_symlink() and path.is_dir() and path.resolve() == path:
+            if match and directory(path) and path.resolve() == path:
                 yield path, match[1]
 
 
@@ -50,24 +59,33 @@ def remove_abandoned(cache):
 
 
 def size(folder):
-    total = 0
+    total = 1  # Count the directory itself, even before the first file appears.
     with os.scandir(folder) as entries:
         for entry in entries:
-            with suppress(FileNotFoundError):
-                if entry.is_file(follow_symlinks=False):
-                    total += entry.stat(follow_symlinks=False).st_size + 1
-                elif entry.is_dir(follow_symlinks=False):
-                    total += size(checked(Path(entry.path)))
+            info = entry.stat(follow_symlinks=False)
+            if stat.S_ISREG(info.st_mode):
+                total += info.st_size + 1
+            elif stat.S_ISDIR(info.st_mode):
+                total += size(checked(Path(entry.path)))
     return total
 
 
 def extracted(cache, process):
-    """Only this child can extend the deadline, never a different workspace or a stale directory."""
+    """Measure scratch and publication separately. A partial scan is not a change."""
     pid = getattr(process, "pid", None)
     if cache and pid:
-        with suppress(FileNotFoundError):
-            return sum(size(path) for path, owner in extractions(cache) if owner == str(pid))
-    return 0
+        with suppress(OSError, ValueError):
+            scratch = sum(size(path) for path, owner in extractions(cache) if owner == str(pid))
+            auto = checked(cache / "auto")
+            return scratch, size(auto) if directory(auto) else 0
+    return None
+
+
+def lock_unsupported(error):
+    return isinstance(error, OSError) and (
+        error.errno in (errno.ENOTSUP, errno.ENOLCK, errno.ENOSYS)
+        or getattr(error, "winerror", None) in (36, 50)
+    )
 
 
 @contextmanager
@@ -82,12 +100,17 @@ def initializing(cache, stopped, waiting):
                 stack.enter_context(exclusive_lock(cache / "initialize.lock", tr("Не удалось занять кеш справки платформы.")))
                 break
             except ValueError as exc:
+                if lock_unsupported(exc.__cause__):
+                    # 无法持锁时仍可启动，但不能清理其他进程的目录。
+                    yield
+                    return
                 if not isinstance(exc.__cause__, (BlockingIOError, PermissionError)):
                     raise
                 waiting()
                 if stopped.wait(0.5):
                     raise RuntimeError(tr.shared("Запуск BSL Analyzer отменён."))
-        remove_abandoned(cache)
+        with suppress(OSError, ValueError):
+            remove_abandoned(cache)
         try:
             yield
         finally:
