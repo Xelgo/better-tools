@@ -59,6 +59,8 @@ class ImportWindowFixture(unittest.TestCase):
         self.ws = self.workspace(self.outside, cleanup=self.ide.callback)
         self.ws.platform.versions = {"8.3.27.2490": self.folder}
         server = app.WorkspaceServer(("127.0.0.1", 0), app.Handler)
+        # Let server_close finish /api/local-platform before removing the workspace used by PowerShell.
+        server.daemon_threads = False
         self.ide.callback(server.server_close)
         server.workspace, server.writer = self.ws, self.ws.writer
         server.workspace_key, server.mcp_enabled = root_key(self.outside), True
