@@ -6,6 +6,7 @@ its last text stays. Files changed on disk are not noticed otherwise.
 Files with "on" in the control folder change the answers.
 """
 
+from hashlib import sha256
 import json
 import os
 import sys
@@ -117,15 +118,17 @@ while True:
                 time.sleep(0.02)
         if enabled("package"):
             slot = Path(os.environ["BSL_PLATFORM_HELP_CACHE_DIR"]) / "auto"
-            if not (slot / "current").is_file():
-                log(method="unpack")
-                package = slot / ("a" * 64)
-                package.mkdir(parents=True)
-                version = Path(os.environ["BSL_PLATFORM_PATH"]).name
-                (package / "manifest.json").write_text(json.dumps(dict(platform_version=version)))
+            platform = Path(os.environ["BSL_PLATFORM_PATH"])
+            key = sha256(str(platform).encode() + (platform / "shlang_ru.hbk").read_bytes()).hexdigest()
+            current = slot / "current"
+            if not current.is_file() or current.read_text() != key:
+                log(method="unpack", version=platform.name)
+                package = slot / key
+                package.mkdir(parents=True, exist_ok=True)
+                (package / "manifest.json").write_text(json.dumps(dict(platform_version=platform.name)))
                 (package / "platform_data.json").write_bytes(b"corpus")
                 (package / "source.json").write_bytes(b"identity")
-                (slot / "current").write_text(package.name)
+                current.write_text(key)
         send(id=message["id"], result=dict(serverInfo=dict(version="0.4.10"), capabilities={}))
     elif method == "initialized":
         threading.Thread(target=loaded, daemon=True).start()

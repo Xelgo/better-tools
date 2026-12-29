@@ -1,6 +1,6 @@
 import { spawn, type ChildProcessByStdio } from "node:child_process";
 import { availableParallelism } from "node:os";
-import { isAbsolute } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import type { Readable, Writable } from "node:stream";
 
 type Analyzer = ChildProcessByStdio<Writable, Readable, null>;
@@ -40,7 +40,10 @@ export function createBslHost(
     if (children.has(id)) return;
     // 旧版在 Windows 上总是启动 .node，导致已验证的官方应用无法运行。
     // 只有私有 reader 管道能指定已解析的文件，命令参数由宿主固定。
-    const [provider, file, language, cache] = JSON.parse(Buffer.from(value, "base64").toString("utf8"));
+    // 没有工作区时 reader 不传缓存路径，保留原来的启动目录。
+    const [provider, file, language, cache = join(dirname(temp), "platform-help")] = JSON.parse(
+      Buffer.from(value, "base64").toString("utf8"),
+    );
     const tr = translator(cwd, language);
     if (!["module", "upstream", "legacy", "override"].includes(provider) || !isAbsolute(file) || !isAbsolute(cache)) {
       throw new Error(tr("Неверная команда запуска BSL Analyzer"));

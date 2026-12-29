@@ -26,7 +26,7 @@ import app
 import bsl_service
 import check_forms
 from projects import prefix
-from storage import root_key
+from storage import exclusive_lock, root_key
 
 FAKE = Path(__file__).with_name("fake_analyzer.py")
 # The tool itself needs the SDK, which the CI does not install. The rest of the way is real.
@@ -50,8 +50,10 @@ createBslHost(output, folder, temp, translator).receive(
 class McpCheck(unittest.TestCase):
     def setUp(self):
         self.folder = Path(self.enterContext(TemporaryDirectory(ignore_cleanup_errors=True))).resolve()
-        self.enterContext(
-            patch.dict(os.environ, ZCODE_DATA_BASE_DIR=str(self.folder / "profile"), ONEC_NO_LSP=""))
+        empty = self.folder / "empty"
+        empty.mkdir()
+        self.enterContext(patch.dict(os.environ, ZCODE_DATA_BASE_DIR=str(self.folder / "profile"),
+                                     BSL_PLATFORM_PATH=str(empty), BSL_PLATFORM_HELP_CORPUS="", ONEC_NO_LSP=""))
         self.control = self.folder / "control"
         self.control.mkdir()
         fake_args = ["-X", "utf8", str(FAKE), str(self.control)]
@@ -486,7 +488,6 @@ class McpCheck(unittest.TestCase):
         self.assertFalse((self.root / ".metadata").exists())
 
     def test_stalled_help_and_cleanup(self):
-        from storage import exclusive_lock
         self.serve(self.root)
         self.write("ОШИБКА")
         self.turn("extract")
@@ -524,7 +525,6 @@ class McpCheck(unittest.TestCase):
         self.assertEqual(starts, [str(self.ws.runtime / "platform-help")] * 2)
 
     def test_cancel_only_the_waiting_launch(self):
-        from storage import exclusive_lock
         self.serve()
         self.write("ОШИБКА")
         with exclusive_lock(self.ws.runtime / "platform-help/initialize.lock", ""):
@@ -573,7 +573,9 @@ class McpCheck(unittest.TestCase):
             self.skipTest("Links need a privilege on Windows")
         self.refused(self.check(), "failed")
 
-    def installed_help(self):
+    def installed_help(self, *, upstream=True):
+        if upstream:
+            self.enterContext(patch.object(bsl_service.AnalyzerInstall, "select", return_value=("upstream", sys.executable)))
         self.turn("package")
         platform = self.folder / "8.5.1.100"
         platform.mkdir()
@@ -588,6 +590,8 @@ class McpCheck(unittest.TestCase):
         self.serve()
         self.codes(self.check())
         self.assertFalse((self.root / ".metadata").exists())
+        self.assertEqual(self.language.help_dir, self.ws.runtime / "platform-help")
+        self.assertTrue((self.language.help_dir / "auto/current").is_file())
         self.serve(self.root)
         self.codes(self.check())
         self.assertEqual(sum(r["method"] == "unpack" for r in self.log()), 1)
@@ -631,20 +635,88 @@ class McpCheck(unittest.TestCase):
         self.assertEqual(shared.read_bytes(), b"unavailable")
         shared.unlink()
         self.start()
-        self.assertTrue(list(shared.glob("*/auto/current")))
+        self.assertFalse(list(shared.glob("*/ready")))
+        self.assertEqual(sum(r["method"] == "unpack" for r in self.log()), 1)
+        self.serve(self.root)
+        self.start()
+        self.assertTrue(list(shared.glob("*/ready")))
 
     def test_shared_help_full_during_publication(self):
         shared = self.installed_help()
         self.serve()
         with patch("bsl_help.atomic_write", side_effect=OSError(errno.ENOSPC, "full")) as publish:
-            self.codes(self.check())
+            for _ in range(3):
+                self.start()
+            self.assertEqual(sum(r["method"] == "unpack" for r in self.log()), 1)
             publish.assert_called_once()
-        local = self.ws.runtime / "platform-help/auto/current"
-        self.assertTrue(local.is_file())
+        self.assertTrue((self.ws.runtime / "platform-help/auto/current").is_file())
         self.assertFalse(list(shared.glob("*/ready")))
+
+    def test_shared_help_profile_permissions(self):
+        shared = self.installed_help()
+        self.serve()
+        with patch("storage.os.replace", wraps=os.replace) as replace:
+            self.start()
+        copies = [(Path(src), Path(dst)) for (src, dst), _ in replace.call_args_list if Path(dst).is_relative_to(shared)]
+        self.assertEqual({dst.name for _, dst in copies},
+                         {"manifest.json", "source.json", "platform_data.json", "current", "ready"})
+        for src, dst in copies:
+            self.assertEqual(src.parent, dst.parent)
+
+    def test_shared_help_without_profile_locks(self):
+        shared = self.installed_help()
+        self.serve()
+        local = self.ws.runtime / "platform-help"
+        stale = local / "work/.hbk-extract-123-0-1"
+        stale.mkdir(parents=True)
+        (stale / ".lock").write_bytes(b"locked")
+
+        def lock(file, message):
+            if file.is_relative_to(shared):
+                raise ValueError(message) from OSError(errno.ENOTSUP, "unsupported")
+            return exclusive_lock(file, message)
+
+        with patch("bsl_help.exclusive_lock", lock):
+            with exclusive_lock(local / "initialize.lock", ""):
+                self.assertIn("Другой проект", self.check(waitSeconds=1).get("reason", ""))
+                self.assertTrue(stale.exists())
+            self.codes(self.check())
+        self.assertFalse(stale.exists())
+        self.assertFalse(list(shared.glob("*/ready")))
+
+    def test_shared_help_cancel_owner_and_clean_on_return(self):
+        shared = self.installed_help()
+        self.serve()
+        session = self.ws, self.server, self.name
+        local = self.ws.runtime / "platform-help"
+        self.turn("extract")
+        self.refused(self.check(waitSeconds=1), "starting")
+        scratch = next(self.language.help_dir.glob("work/.hbk-extract-*"))
+        token = self.language.activity.snapshot["process"]["stopToken"]
+        # Electron may still hold the scratch lock after cancellation.
+        with exclusive_lock(scratch / ".lock", ""):
+            self.assertTrue(self.language.cancel_start(token))
+            self.turn("extract", "off")
+            self.serve(self.root)
+            self.start()
+            self.assertTrue(list(shared.glob("*/ready")))
+            self.assertTrue(scratch.exists())
+        self.ws, self.server, self.name = session
+        self.ws.retry_analyzer(False)
+        with exclusive_lock(local / "initialize.lock", ""):
+            self.codes(self.check())
+            self.assertTrue(self.language.help_dir.is_relative_to(shared))
+            self.assertTrue(scratch.exists())
         self.start()
-        self.assertTrue(local.is_file())
-        self.assertTrue(list(shared.glob("*/ready")))
+        self.assertFalse(scratch.exists())
+        self.assertEqual(sum(r["method"] == "unpack" for r in self.log()), 1)
+
+    def test_shared_help_unknown_build_stays_local(self):
+        shared = self.installed_help(upstream=False)
+        self.serve()
+        self.start()
+        self.assertEqual(self.language.help_dir, self.ws.runtime / "platform-help")
+        self.assertFalse(shared.exists())
 
     def test_shared_help_cancel_waiter(self):
         self.installed_help()
@@ -675,7 +747,7 @@ class McpCheck(unittest.TestCase):
             self.assertEqual(self.language.platform["version"], second.name)
         self.start()
         self.assertEqual(self.language.platform["version"], first.name)
-        self.assertEqual(sum(r["method"] == "unpack" for r in self.log()), 2)
+        self.assertEqual([r["version"] for r in self.log() if r["method"] == "unpack"], [first.name, second.name])
         self.assertEqual(len(list(shared.glob("*/auto/current"))), 2)
 
     def test_shared_help_damage_and_archive_change(self):
@@ -686,6 +758,7 @@ class McpCheck(unittest.TestCase):
         self.assertEqual(len(sources), 1)
         source = sources[0]
         source.write_bytes(b"bad")
+        self.serve(self.root)
         self.start()
         self.assertEqual(source.read_bytes(), b"identity")
         archive = self.folder / "8.5.1.100/shlang_ru.hbk"
@@ -700,6 +773,10 @@ class McpCheck(unittest.TestCase):
         self.serve()
         (self.folder / "lsp").write_text("process.stdout.write(process.env.BSL_PLATFORM_HELP_CACHE_DIR)")
         cache = self.folder / "profile" / "Справка"
+        self.electron_cache(cache, cache)
+        self.electron_cache(None, self.ws.runtime / "platform-help")
+
+    def electron_cache(self, cache, expected):
         pipe = app.ElectronHost()
         with patch.object(pipe, "send") as send:
             pipe.open("override", shutil.which("node"), cache)
@@ -709,7 +786,7 @@ class McpCheck(unittest.TestCase):
             ["node", "--input-type=module", "-e", HOST, host.as_uri(), str(self.folder), str(self.ws.runtime / "tmp"), frame],
             stdin=subprocess.DEVNULL, capture_output=True, encoding="utf8", timeout=40)
         data = [line.split()[2] for line in result.stdout.splitlines() if line.startswith("1 data ")]
-        self.assertEqual(b64decode("".join(data)).decode(), str(cache), result.stderr)
+        self.assertEqual(b64decode("".join(data)).decode(), str(expected), result.stderr)
         self.assertTrue(any(line.startswith("1 pid ") for line in result.stdout.splitlines()))
         exits = [line.split()[2] for line in result.stdout.splitlines() if line.startswith("1 exit ")]
         self.assertEqual([json.loads(b64decode(data)) for data in exits], [["BSL Analyzer", "0", None]])

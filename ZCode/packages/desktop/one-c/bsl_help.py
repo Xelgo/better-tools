@@ -10,10 +10,9 @@ import re
 import shutil
 import stat
 import sys
-from uuid import uuid4
 
 from language import tr
-from storage import atomic_write, checked, exclusive_lock, profile, temp_parent
+from storage import atomic_write, checked, exclusive_lock, file_version, profile, temp_parent
 
 
 def help_cache():
@@ -152,14 +151,13 @@ def digest(path):
         return file_digest(stream, "sha256").hexdigest()
 
 
-def shared_cache(executable, version):
+def shared_cache(version):
     home = profile()
     if not home.is_dir() or not (pair := archives()) or not shutil.disk_usage(home).free:
         return None
-    # For overrides the version in serverInfo is known only after startup.
     folder = pair[0].parent
     platform = folder.parent.name if folder.name.lower() == "bin" else folder.name
-    identity = [platform, version, digest(executable) if executable else None]
+    identity = [platform, version]
     identity.extend((str(file.resolve()), digest(file)) for file in pair)
     key = sha256(json.dumps(identity).encode()).hexdigest()[:32]
     base = checked(home / "tools/bsl-analyzer/platform-help")
@@ -196,76 +194,61 @@ def ready(cache):
         return False
 
 
-def publish(stage, cache):
-    # Only a fresh extraction, never a package supplied by an opened project.
-    source = package(stage)
+def package_state(cache):
+    current = file_version(checked(cache / "auto/current"))
+    if current is None:
+        return None
+    folder = package(cache)
+    return current, folder.name, tuple(file_version(checked(folder / name)) for name in PACKAGE_FILES)
+
+
+def publish(local, cache):
+    source = package(local)
     stamp = fingerprint(source)
     target = checked(cache / "auto" / source.name)
     target.mkdir(parents=True, exist_ok=True)
     # The queue excludes readers. An interrupted copy has no valid completion stamp.
     checked(cache / "ready").unlink(missing_ok=True)
     for name in PACKAGE_FILES:
-        atomic_write(target / name, checked(source / name).read_bytes())
-    atomic_write(target.parent / "current", source.name.encode("ascii"))
-    atomic_write(cache / "ready", stamp.encode("ascii"))
+        atomic_write(target / name, checked(source / name).read_bytes(), in_target=True)
+    atomic_write(target.parent / "current", source.name.encode("ascii"), in_target=True)
+    atomic_write(cache / "ready", stamp.encode("ascii"), in_target=True)
 
 
 @contextmanager
-def cold_start(local, shared, stopped):
-    for old in local.glob("extract-*"):
-        if re.fullmatch("extract-[0-9a-f]{32}", old.name):
-            with suppress(OSError, ValueError):
-                remove_abandoned(checked(old))
-    stage = checked(local / ("extract-" + uuid4().hex))
-    stage.mkdir(mode=0o700)
-    try:
-        yield stage
-        if not stopped.is_set():
-            try:
-                publish(stage, shared)
-            except (OSError, ValueError):
-                # Out of space at publication time. Preserve the completed package locally
-                # without replacing an older workspace cache.
-                with suppress(OSError, ValueError):
-                    if not checked(local / "auto").exists():
-                        checked(stage / "auto").rename(local / "auto")
-            with suppress(OSError, ValueError):
-                shutil.rmtree(checked(stage / "auto"))
-    finally:
-        # Electron can still be stopping its child. Never recursively remove work.
-        with suppress(OSError, ValueError):
-            remove_abandoned(stage)
-            if directory(stage / "work"):
-                (stage / "work").rmdir()
-            stage.rmdir()
-
-
-@contextmanager
-def startup_cache(local, executable, version, stopped, waiting):
+def startup_cache(local, version, stopped, waiting):
     """0.4.10 puts work and auto under one root. Only completed auto packages leave the workspace."""
     with ExitStack() as stack:
         shared = None
         if local and version:
             with suppress(OSError, ValueError, RuntimeError):
-                shared = shared_cache(executable, version)
+                shared = shared_cache(version)
         if shared:
             try:
-                locked = stack.enter_context(initializing(shared, stopped, waiting))
+                if not stack.enter_context(initializing(shared, stopped, waiting)):
+                    shared = None
             except (OSError, ValueError):
                 shared = None
-            else:
-                if not locked:
-                    yield local, False
-                    return
-                if ready(shared):
-                    yield shared, True
-                    return
+        if shared and ready(shared):
+            # 上次取消时子进程可能还持有锁。复用公共包时也尝试清理，但不等待本地启动。
+            with suppress(OSError, ValueError):
+                with exclusive_lock(local / "initialize.lock", ""):
+                    remove_abandoned(local)
+            yield shared, True
+            return
         locked = stack.enter_context(initializing(local, stopped, waiting))
         if not locked:
             stack.close()
             yield local, False
-        elif shared:
-            with cold_start(local, shared, stopped) as stage:
-                yield stage, True
-        else:
-            yield local, True
+            return
+        # 沿用分析器自己的本地缓存。即使磁盘已满无法发布，下次也无需重新解压。
+        if shared:
+            try:
+                before = package_state(local)
+            except (OSError, ValueError):
+                shared = None
+        yield local, True
+        if shared and not stopped.is_set():
+            with suppress(OSError, ValueError):
+                if package_state(local) != before:
+                    publish(local, shared)

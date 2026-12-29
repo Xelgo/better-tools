@@ -534,9 +534,9 @@ class LanguageServer:
             def waiting():
                 self._preparing(tr.mark("Другой проект готовит справку платформы"), started)
 
-            version = VERSION if self._default_help() else None
-            custom = executable if self.provider != "upstream" else None
-            with startup_cache(cache, custom, version, self.callers.stopped, waiting) as selected:
+            # 自定义构建只能在 initialize 之后确认版本，不能按可执行文件为每次编译保存一份帮助。
+            version = VERSION if self.provider == "upstream" and self._default_help() else None
+            with startup_cache(cache, version, self.callers.stopped, waiting) as selected:
                 self.help_dir, self.track_publication = selected
                 try:
                     reply = self._initialize(executable)

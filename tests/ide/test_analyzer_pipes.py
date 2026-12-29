@@ -17,7 +17,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ZCode/packages/desktop/one-c"))
-from bsl_help import archives, initializing, startup_cache
+from bsl_help import archives, extracted, initializing, startup_cache
 from bsl_service import BslActivity, LanguageServer
 
 
@@ -131,7 +131,7 @@ class AnalyzerStartup(unittest.TestCase):
         with patch("bsl_help.shared_cache", return_value=self.cache / "shared"), \
                 patch(lock, side_effect=OSError(errno.ENOTSUP, "unsupported")), \
                 patch("bsl_help.remove_abandoned") as cleanup:
-            with startup_cache(self.cache, None, "0.4.10", threading.Event(), self.fail) as selected:
+            with startup_cache(self.cache, "0.4.10", threading.Event(), self.fail) as selected:
                 self.server.help_dir, self.server.track_publication = selected
                 self.assertEqual(self.server.help_dir, self.cache)
                 auto = self.cache / "auto"
@@ -140,6 +140,28 @@ class AnalyzerStartup(unittest.TestCase):
                     self.initialize(200, lambda seconds: (auto / "current").write_bytes(bytes(seconds)))
                 self.assertEqual(self.clock.seconds, 180)
             cleanup.assert_not_called()
+
+    def test_local_help_path_and_repaired_package(self):
+        shared = self.cache / "shared"
+        local = self.cache / "platform-help"
+        slot = local / "auto"
+        package = slot / ("a" * 64)
+        package.mkdir(parents=True)
+        (slot / "current").write_text(package.name)
+        (package / "manifest.json").write_bytes(b"manifest")
+        (package / "source.json").write_bytes(b"source")
+        with patch("bsl_help.shared_cache", return_value=shared):
+            with startup_cache(local, "0.4.10", threading.Event(), self.fail) as (cache, locked):
+                self.assertTrue(locked)
+                self.assertEqual(cache, local)
+                scratch = cache / "work/.hbk-extract-123-0-1/shcntx"
+                deep = scratch / ("x" * max(1, 240 - len(str(scratch))))
+                deep.mkdir(parents=True)
+                self.assertGreater(extracted(cache, SimpleNamespace(pid=123))[0], 0)
+                # The analyzer repaired an incomplete package without changing current.
+                (package / "platform_data.json").write_bytes(b"new")
+        self.assertEqual((shared / "auto" / package.name / "platform_data.json").read_bytes(), b"new")
+        self.assertTrue((shared / "ready").is_file())
 
     def test_latest_installed_archives(self):
         with patch.dict(os.environ, ProgramFiles=str(self.cache), BSL_PLATFORM_PATH=""), \
