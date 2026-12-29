@@ -1,9 +1,12 @@
-"""Fixed ibcmd operations on local file bases only."""
+"""Stock ibcmd commands for file bases and explicitly isolated server databases."""
 
 from language import tr
 import re
+import subprocess
 from pathlib import Path
 from storage import temporary_directory
+import fast_ibcmd
+import server_database
 import ibcmd_auth
 from platform_paths import available, build_number, program
 from metadata import object_path, xml
@@ -23,6 +26,8 @@ def command_output(result):
 
 
 def run(folder, base, *operation, on_return=None, timeout=None):
+    if server_database.autonomous(base):
+        return _server(folder, base, operation, on_return, timeout)
     if base["kind"] != "file":
         raise ValueError(tr("Автономный сервер требует файловую базу"))
     exe = folder / program("ibcmd")
@@ -84,6 +89,88 @@ def run(folder, base, *operation, on_return=None, timeout=None):
     return [line.replace(password.decode(), "[скрыто]") for line in warnings] if password else warnings
 
 
+def read_server(folder, base, operation, *, target=None, extension="", on_return=None):
+    """The import preference only grants access to the three reader operations."""
+    if not server_database.direct(base) or operation not in ("generation-id", "extension list", "export"):
+        raise ValueError(tr("Недопустимая операция чтения СУБД."))
+    flags = ["config", *operation.split()]
+    if extension:
+        flags.append("--extension=" + extension)
+    if target is not None:
+        flags.append(target)
+    return _server(folder, base, flags, on_return, 60 if target is None else None, reading=True)
+
+
+def _server(folder, base, flags, on_return, timeout, *, reading=False):
+    def failure(message):
+        if reading:
+            return server_database.failure("ibcmd · " + message)
+        return server_database.work_error("ibcmd", message)
+
+    server_database.validate_stock(base, "ibcmd", reading=reading)
+    operation = tuple(flags[:2])
+    if operation == ("config", "apply"):
+        # Refuse dynamic updates, session termination and automatic approval of warnings.
+        flags = ["config", "apply", *(arg for arg in flags if arg.startswith("--extension=")),
+                 "--dynamic=disable", "--session-terminate=disable"]
+    exe = folder / program("ibcmd")
+    if not available(exe):
+        raise failure(tr("В выбранной версии платформы нет ibcmd"))
+    try:
+        params, secret = server_database.parameters(base)
+        password = ibcmd_auth.password_bytes(base) or b""
+    except ValueError as exc:
+        raise failure(str(exc)) from None
+    login_error = tr("Укажите пользователя 1С и проверьте пароль в параметрах подключения.")
+    with temporary_directory(prefix="bt-ibcmd-") as data:
+        args = [exe, *flags, *params, "--data=" + data, "--user=" + base["user"]]
+        try:
+            result = reader_processes.run_batch(args, capture_output=True, cwd=data, db_password=secret,
+                                                password=password, timeout=timeout)
+        except ibcmd_auth.LoginError as exc:
+            if on_return:
+                on_return(exc.code)
+            raise failure(login_error) from None
+        except (OSError, subprocess.TimeoutExpired):
+            raise failure(tr("Не удалось получить ответ ibcmd.")) from None
+        if on_return:
+            on_return(result.returncode)
+    output = command_output(result)
+    # Never pass raw DBMS output to the operation, its diagnostic window or the journal.
+    if result.returncode or re.search(r"\[(?:ERROR|FATAL|WARN)\s*\]", output, re.I) or ibcmd_auth.DENIED.search(output):
+        if message := server_database.problem(output, reading=reading):
+            raise failure(message)
+        if ibcmd_auth.DENIED.search(output):
+            raise failure(login_error)
+        if not reading and operation in (("config", "generation-id"), ("config", "export")):
+            from infobase_sync import missing_extension, requires_full_dump
+
+            name = next((arg[12:] for arg in flags if str(arg).startswith("--extension=")), "")
+            if name and missing_extension(name, output):
+                raise PlatformFailure(str(failure(tr("Расширение конфигурации не найдено."))), "", reason="ExtensionNotFound")
+            if requires_full_dump(output):
+                raise PlatformFailure(str(failure(tr("Требуется полная выгрузка конфигурации."))), "full export is required")
+        if result.returncode:
+            raise failure(tr("Код завершения {code}. Проверьте состояние базы.", {"code": result.returncode}))
+        raise failure(tr("Платформа сообщила об ошибке или предупреждении. Проверьте состояние базы."))
+    if operation == ("config", "generation-id"):
+        matches = re.findall(r"(?im)^[ \t]*([0-9a-f]{40})[ \t]*$", output)
+        if len(matches) != 1:
+            raise failure(tr("ibcmd не вернул версию конфигурации."))
+        return matches[0].lower()
+    if tuple(flags) == ("config", "extension", "list"):
+        lines = [line for line in output.splitlines() if not ibcmd_auth.PROMPT.search(line)]
+        names = server_database.extension_names("\n".join(lines))
+        if names is None:
+            raise failure(tr("Не удалось прочитать список расширений ibcmd"))
+        return names
+    if reading and operation == ("config", "export"):
+        files = (Path(flags[-1]) / file for file in ("Configuration.xml", "ConfigDumpInfo.xml"))
+        if not all(file.is_file() and file.stat().st_size for file in files):
+            raise failure(tr("ibcmd не выгрузил все файлы конфигурации."))
+    return []
+
+
 def export_args(target, *, extension=""):
     args = ["config", "export"]
     if extension:
@@ -92,11 +179,16 @@ def export_args(target, *, extension=""):
 
 
 def export(folder, base, target, index=False, *, extension="", on_return=None):
-    if index:
+    if server_database.direct(base):
+        if index:
+            raise ValueError(tr("Недопустимая операция чтения СУБД."))
+        if extension or not fast_ibcmd.export(folder, base, target, on_return):
+            read_server(folder, base, "export", target=target, extension=extension, on_return=on_return)
+    elif index:
         target.mkdir()
         options = ["--extension=" + extension] if extension else []
         run(folder, base, "config", "export", "info", *options, "--out=" + str(target), on_return=on_return)
-    else:
+    elif extension or not fast_ibcmd.export(folder, base, target, on_return):
         run(folder, base, *export_args(target, extension=extension), on_return=on_return)
 
 

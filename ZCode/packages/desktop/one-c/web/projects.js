@@ -537,15 +537,7 @@ window.projects = (() => {
           op: "bind",
           id: app?.id,
           owner: key,
-          base: {
-            name: val("BaseName"),
-            kind: val("Storage"),
-            folder: val("Folder"),
-            server: val("Server"),
-            ref: val("Ref"),
-            version: val("Version"),
-            ...login.values(),
-          },
+          base: applicationBase(),
         }, path => {
           $("wsFolder").value = path;
           login.resetSecret();
@@ -567,6 +559,9 @@ window.projects = (() => {
     };
     $("wsStorage").onchange();
     login.reset({ ...b, kind: val("Storage") }, app?.id);
+    const applicationBase = window.serverApplication({
+      field, select, post, val, login, windowsSupported: data.windowsAuthSupported, entry: b, id: app?.id,
+    });
   }
   function listedApp(base) {
     return data.apps.find(a => a.owner === owner?.workspaceId && base.applicationIds.includes(a.id));

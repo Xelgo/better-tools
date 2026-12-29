@@ -194,8 +194,7 @@
   overflow-wrap: anywhere;
   font-size: var(--control);
 }
-#wsLabelError,
-#wsFields :is(#wsEngineHint, #wsWorkHint) {
+.wsExport #wsLabelError {
   margin-left: 173px;
 }
 .wsExportBase {
@@ -273,8 +272,7 @@
     grid-template-columns: 1fr;
   }
   .wsWizard .wsCheck,
-  #wsLabelError,
-  #wsFields :is(#wsEngineHint, #wsWorkHint),
+  .wsExport #wsLabelError,
   .wsWizard #wsDestination {
     margin-left: 0;
   }
@@ -299,4 +297,146 @@
   #wsCandidates {
     max-height: 42vh;
   }
+}
+
+#wsDialog:has(.wsImport) {
+  width: min(94vw, 640px);
+}
+#wsForm:has(.wsImport) > :is(.wsBar, #wsFields, .wsFoot) {
+  padding: 20px;
+  gap: 8px;
+}
+#wsForm:has(.wsImport) #wsTitle {
+  white-space: normal;
+}
+.wsImport,
+.wsImport #wsWork,
+.wsConnectionFields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+#wsFields .wsImport :is(.wsField, .wsCheck, p, hr, input[type="checkbox"]) {
+  margin: 0;
+}
+.wsImport hr {
+  height: 0;
+  border: 0;
+  box-shadow: 0 0 0 0.5px var(--line);
+}
+.wsImport :is(#wsLabelError, #wsExtensions):empty {
+  display: none;
+}
+.wsImport .wsCheck,
+.wsImport .wsInput {
+  gap: 8px;
+}
+.wsImport .wsInput button {
+  padding: 4px;
+}
+#wsFields .wsImport :is(input:not([type="checkbox"]), select) {
+  min-height: 26px;
+}
+.wsImport .wsCheck {
+  min-height: 20px;
+}
+.wsImport .wsCheck input {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+.wsImport .wsCheck:has(:disabled) {
+  color: var(--muted);
+}
+.wsImport #wsConnection summary {
+  padding: 0;
+  line-height: 20px;
+}
+.wsConnectionFields {
+  margin: 8px 0 0 24px;
+}
+#wsFields .wsImport :is(.wsField:has(#wsLabel), #wsLabelError, label:has(#wsBind), label:has(#wsKeepConnection), #wsEngineHint) {
+  margin-left: 24px;
+}
+.wsImport #wsWork {
+  margin-left: 48px;
+}
+.wsImport :is(.wsConnectionFields > .wsField, .wsField:has(#wsLabel)) {
+  grid-template-columns: 141px minmax(0, 1fr);
+}
+.wsCredentials {
+  position: relative;
+  display: grid;
+  grid-template-columns: 141px minmax(0, 1fr) auto minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+}
+.wsImport .wsCredentials .wsField {
+  grid-column: span 2;
+  grid-template-columns: subgrid;
+}
+#wsPasswordHelp {
+  padding: 0;
+  border: 1.5px solid;
+  border-radius: 50%;
+  width: 18px;
+  height: 18px;
+  justify-content: center;
+  font-weight: bold;
+}
+.wsCredentials #wsLoginHint {
+  visibility: hidden;
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  max-width: min(100%, 320px);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  box-shadow: 0 5px 15px #081e3526;
+  padding: 8px;
+  z-index: 1;
+}
+#wsPasswordHelp:is(:hover, :focus) + #wsLoginHint {
+  visibility: visible;
+}
+.wsImport .wsSelectionBar {
+  padding: 0;
+  gap: 8px;
+}
+.wsImport #wsReadExtensions {
+  padding: 0;
+}
+@media (max-width: 700px) {
+  .wsImport .wsField,
+  .wsImport :is(.wsConnectionFields > .wsField, .wsField:has(#wsLabel)),
+  .wsImport .wsCredentials .wsField {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .wsImport .wsCredentials .wsField {
+    grid-column: auto;
+  }
+  .wsCredentials {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+    align-items: end;
+  }
+  #wsPasswordHelp {
+    align-self: end;
+    margin-bottom: 5px;
+  }
+}
+
+#wsDatabaseFields:not([hidden]) {
+  display: grid;
+  gap: 8px;
+  margin-inline-start: 24px;
+}
+#wsFields #wsDatabaseFields > * {
+  margin: 0;
+}
+#wsCheckDatabase {
+  justify-self: start;
+}
+#wsDatabaseStatus:empty {
+  display: none;
 }

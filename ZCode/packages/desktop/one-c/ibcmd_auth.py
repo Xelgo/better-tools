@@ -6,6 +6,7 @@ import ctypes as ct
 import os
 import re
 import sys
+from contextlib import nullcontext
 from concurrent.futures import ThreadPoolExecutor
 from threading import Lock
 
@@ -14,13 +15,22 @@ class Blob(ct.Structure):
     _fields_ = [("size", ct.c_uint32), ("data", ct.c_void_p)]
 
 
-def _crypt(base, data, protect):
+def _scope(base):
+    if "dbms" in base:
+        return "\0".join(("BetterTools/dbms", base["dbms"], base["server"], base["name"], base["user"])).encode()
     if base["kind"] == "server":
         scope = "\0".join(("BetterTools/server", base["server"], base["ref"], base["user"])).encode()
     else:
         # Preserve the entropy used by existing ibcmd bindings.
         scope = ("BetterTools/ibcmd\0" + os.path.normcase(base["folder"]) + "\0" + base["user"]).encode()
-    return crypt(scope, data, protect)
+    return scope
+
+
+def saving_passwords(state, previous=None):
+    if sys.platform == "darwin":
+        import mac_credentials
+        return mac_credentials.saving(state, previous, _scope)
+    return nullcontext()
 
 
 def crypt(scope, data, protect):
@@ -50,17 +60,28 @@ def set_password(base, password):
         raise ValueError(tr("Укажите имя пользователя 1С для входа с паролем"))
     if not isinstance(password, str) or any(c in password for c in "\0\r\n") or len(password) > 1024:
         raise ValueError(tr("Недопустимый пароль 1С"))
-    base["protectedPassword"] = base64.b64encode(_crypt(base, password.encode(), True)).decode("ascii")
+    if sys.platform == "darwin":
+        import mac_credentials
+        base["protectedPassword"] = mac_credentials.Pending(_scope(base), password.encode())
+    else:
+        base["protectedPassword"] = base64.b64encode(crypt(_scope(base), password.encode(), True)).decode("ascii")
 
 
 def password_bytes(base):
     if not base.get("protectedPassword"):
         return None
+    if sys.platform == "darwin":
+        import mac_credentials
+        pending = base["protectedPassword"]
+        if isinstance(pending, mac_credentials.Pending) and pending.scope == _scope(base):
+            return pending.password
     try:
         data = base64.b64decode(base["protectedPassword"], validate=True)
     except (ValueError, TypeError):
         raise ValueError(tr("Повреждён сохранённый пароль 1С. Введите его заново.")) from None
-    return _crypt(base, data, False)
+    if sys.platform == "darwin":
+        return mac_credentials.read(_scope(base), data)
+    return crypt(_scope(base), data, False)
 
 
 PROMPT = re.compile(
@@ -88,8 +109,8 @@ class LoginError(ValueError):
     def __init__(self, code):
         self.code = code
         super().__init__(
-            tr("ibcmd · Не удалось войти в базу. Проверьте логин и пароль 1С. "
-            "Для доменной авторизации снимите флажок автономного сервера и выберите «Вход Windows».")
+            tr("ibcmd · Не удалось войти в базу. Проверьте логин и пароль 1С в свойствах приложения. "
+            "Для доменной авторизации снимите флажок автономного сервера и выберите \"Вход Windows\".")
         )
 
 
@@ -100,11 +121,13 @@ def decode(raw):
         return raw.decode("oem" if os.name == "nt" else "cp866", errors="replace")
 
 
-def communicate(process, password, timeout, *, user=None):
+def communicate(process, password, timeout, *, user=None, db_password=None):
     # stdin 为 NUL 时 ibcmd 会不停输出无换行的登录提示。必须在进程退出前同时读取两条管道。
     lock = Lock()
     # session --pid 不支持 --user。它按顺序询问用户名和密码，空密码也要单独占一行。
     expected = ["user", "password"] if user else (["password"] if password is not None else [])
+    if db_password is not None:
+        expected.insert(0, "password")
     rejected = False
 
     def read(stream):
@@ -136,12 +159,15 @@ def communicate(process, password, timeout, *, user=None):
         out = pool.submit(read, process.stdout)
         err = pool.submit(read, process.stderr)
         try:
-            if user or password is not None:
+            if user or password is not None or db_password is not None:
                 try:
                     with process.stdin:
+                        if db_password is not None:
+                            process.stdin.write(db_password + b"\n")
                         if user:
                             process.stdin.write(user.encode() + b"\n")
-                        process.stdin.write((password or b"") + b"\n")
+                        if user or password is not None:
+                            process.stdin.write((password or b"") + b"\n")
                 except BrokenPipeError:
                     pass
             process.wait(timeout=timeout)

@@ -16,6 +16,7 @@ from bsl_service import LanguageServer
 from base_status import BaseStatus
 from event_log import EventLog
 import ibcmd_auth
+import server_database
 import ide_settings
 import bsl_settings
 from metadata import Dump, EXTERNAL_FORMATS
@@ -43,7 +44,7 @@ from project_setup import create_file_base, export_paths, export_xml, file_base_
 from project_setup import destination, export_projects, import_generation, import_layout, list_extensions, new_project, export_supplier
 from project_setup import EXTERNAL, create_external_folder, external_destination, import_external_member
 from project_removal import SourceRemovals, removal_targets
-from reader_processes import BatchControl, OperationStopped
+from reader_processes import BatchControl, OperationStopped, current_activity
 from storage import checked, in_workspace, is_service_path, local_dir, prepare_private_dir, runtime, workspace_method
 from storage import initialize_registry, open_registry, prepare_source, profile, publish_registry, root_key, save_registry, write_json
 
@@ -241,7 +242,10 @@ class Workspace:
         owner = None
         concurrent = False
         for worker in self.platforms():
-            same = worker.sync_app and database_address(worker.sync_app["base"]) == address
+            other = worker.sync_app and worker.sync_app["base"]
+            same = other and (database_address(other) == address or (
+                server_database.autonomous(other) and server_database.autonomous(update.base)
+                and server_database.endpoint(other) == server_database.endpoint(update.base)))
             if same:
                 owner = worker
             if not worker.busy() and not worker.progress.get("review"):
@@ -267,6 +271,8 @@ class Workspace:
         kept = self.kept_base(app)
         if kept and session_identity(kept) == session_identity(update.base):
             if self.connection_used(kept):
+                if server_database.held(kept):
+                    raise server_database.work_error("ibsrv", tr("Постоянное соединение занято другой базой. Завершите её операцию или отладку."))
                 self.events.add("warning", tr("1С"), tr("{value} · Постоянное соединение занято другой базой. Используется пакетный режим.", {
                     'value': kept["name"]}))
             else:
@@ -473,10 +479,22 @@ class Workspace:
 
     def release_connection(self, base):
         held = self.main_connection.base
-        if held and database_address(held) == database_address(base):
+        if held and (database_address(held) == database_address(base) or (
+                server_database.autonomous(held) and server_database.endpoint(held) == server_database.endpoint(base))):
+            debug = self.platform.debug_session
+            if server_database.autonomous(held) and debug and debug.agent and debug.active():
+                raise server_database.work_error("ibsrv", tr("Сначала отключите активный отладчик"))
             self.main_connection.pause()
 
     def debug_execution(self, base):
+        if server_database.held(base):
+            if self.connection_used(base):
+                raise server_database.work_error("ibsrv", tr("Постоянное соединение занято другой базой. Завершите её операцию или отладку."))
+            selected = command_connection(base, {"command": "update"})
+            session = self.main_connection.ensure(self.platform.platform_folder(selected), selected)
+            if not session:
+                raise server_database.hold_error()
+            return execution_for(selected, session)
         held = self.main_connection.base
         session = None
         if held and database_address(held) == database_address(base):
@@ -648,8 +666,9 @@ class Workspace:
             data = deepcopy(self.state)
         for app in data["apps"]:
             base = app["base"]
-            if base.pop("protectedPassword", None):
-                base["hasPassword"] = True
+            for login in (base, base.get("database", {})):
+                if login.pop("protectedPassword", None):
+                    login["hasPassword"] = True
         roots = {}
         bsl_defaults = bsl_settings.read(self)
         for p in data["projects"]:
@@ -706,6 +725,7 @@ class Workspace:
 
     def requested_base(self, row):
         base = connection(row)
+        server_database.configure(base, row, lambda key: self.require(self.state["apps"], key)["base"])
         if base.get("windowsAuth"):
             return base
         if row.get("password"):
@@ -754,7 +774,9 @@ class Workspace:
                                        for base in (previous, held)):
             # Сравнение устарело после сохранения и не должно занимать соединение.
             self.platform.discard_review()
-            self.start_main_connection()
+            activity = current_activity()
+            if not (activity and activity.importing):
+                self.start_main_connection()
 
     def save(self, state, *, on_commit=None):
         self.check_debugged_base(state)
@@ -763,7 +785,8 @@ class Workspace:
         existing = {p["path"] for p in self.state["projects"]}
         self.prepare_projects(p for p in state["projects"] if p["path"] not in existing)
         state["revision"] += 1
-        save_registry(self.index, self.file, state, self.state)
+        with ibcmd_auth.saving_passwords(state, self.state):
+            save_registry(self.index, self.file, state, self.state)
         def watched(projects):
             return [(p["id"], p["path"]) for p in projects]
 
@@ -1110,7 +1133,8 @@ class Workspace:
             address = database_address(base)
             if any(database_address(app["base"]) == address for app in state["apps"]):
                 raise ValueError("Эта файловая ИБ уже привязана к проекту рабочей области. Проверьте list_projects.")
-        self.release_connection(base)
+        if not server_database.direct(base) or base["database"].get("isolated"):
+            self.release_connection(base)
         bind = main and body.get("bind", True)
         application = base
         if bind and (work := body.get("application")):
@@ -1121,6 +1145,9 @@ class Workspace:
         create = body.get("createBase") is True
 
         def import_database(activity):
+            activity.importing = True
+            if server_database.direct(base):
+                activity.event("info", tr("Экспериментальный режим, возможны сбои"))
             if create:
                 create_file_base(folder, application, activity)
             # 导出和计算校验和只操作独立副本，持有工作区锁会阻塞其他项目的读写。
@@ -1141,6 +1168,8 @@ class Workspace:
                         import_ticket["imported"] = dict(projectId=key, applicationId=app["id"],
                                                          configurationPath=path.relative_to(parent).as_posix())
                 revision = self.publish_import(state, activity, projects[index:], base, generations)
+                if bind and not create and len(paths) == 1 and activity.fast_exported and not activity.fast_export_failed:
+                    activity.event("info", tr("Логин и пароль проверит 1С при первом обновлении базы или запуске"))
             # 注册完成后，通知窗口或创建 Git 仓库失败不能回滚已登记的目录。
             if import_ticket is not None:
                 import_ticket["imported"].update(self.initialize_git(projects[index], import_ticket["options"]))
@@ -1315,16 +1344,26 @@ class Workspace:
                 raise ValueError(tr("Настройки уже изменены. Перечитайте рабочую область."))
             if self.busy() or (self.extension_query and not self.extension_query[1].stopped.is_set()):
                 raise ValueError(tr("Дождитесь завершения команды платформы"))
-            if b.get("id"):
+            checking = b["op"] == "checkDatabase"
+            if checking:
+                base = self.requested_base(b["base"])
+                if not server_database.direct(base):
+                    raise ValueError(tr("Заполните параметры СУБД или выберите Конфигуратор."))
+            elif b.get("id"):
                 app = self.command_app(b)
                 base = command_connection(app["base"], dict(b, command="importExtension"))
             else:
                 base = self.requested_base(b["base"])
-            self.release_connection(base)
+            if not server_database.direct(base) or base["database"].get("isolated"):
+                self.release_connection(base)
             control = BatchControl()
             self.extension_query = request_id, control
         # 连接期间释放工作区锁，允许取消和读取状态。旧请求结束时不能清理新的请求。
         try:
+            if checking:
+                from project_setup import check_database
+                control.run(check_database, self.platform, base)
+                return {}
             return dict(extensions=control.run(list_extensions, self.platform, base))
         except OperationStopped:
             return dict(extensions=[], stopped=True)
@@ -1344,7 +1383,7 @@ class Workspace:
             if not file_base_exists(Path(base["folder"]), existing_only=True):
                 raise ValueError(tr("В папке нет файла 1Cv8.1CD. Выберите папку файловой базы."))
             return base
-        if op in ("listExtensions", "cancelExtensionList"):
+        if op in ("listExtensions", "cancelExtensionList", "checkDatabase"):
             return self.extension_list(b)
         binding = op == "bind" or (op == "databaseImport" and b.get("bind", True) and b.get("importConfiguration", True))
         if b.get("createBase") is True:

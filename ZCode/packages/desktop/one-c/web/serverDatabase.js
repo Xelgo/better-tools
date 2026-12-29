@@ -1,0 +1,152 @@
+// A server import uses the DBMS login independently of the application's 1C login.
+window.mountServerDatabase = (anchor, { field, select, post, changed, request, windowsSupported }) => {
+  const root = document.createElement("div");
+  root.id = "wsDatabaseFields";
+  root.hidden = true;
+  root.innerHTML = `<p class="warning" id="wsDbWarning">${esc(tr("Экспериментальный режим, возможны сбои"))}</p>` +
+    select(tr("СУБД"), "Dbms", [
+    ["MSSQLServer", "Microsoft SQL Server"], ["PostgreSQL", "PostgreSQL"],
+    ]) +
+    field(tr("Сервер СУБД"), "DbServer") +
+    field(tr("Имя базы в СУБД"), "DbName") +
+    `<label class="wsCheck"><input type="checkbox" id="wsDbWindows">${esc(tr("Вход Windows в SQL Server"))}</label>` +
+    field(tr("Пользователь СУБД"), "DbUser") +
+    `<label class="wsField"><span>${esc(tr("Пароль СУБД"))}</span><span class="wsInput">` +
+    '<input id="wsDbPassword" type="password" autocomplete="new-password" maxlength="1024"></span></label>' +
+    `<label class="wsCheck"><input type="checkbox" id="wsKeepDbPassword">${esc(tr("Использовать сохранённый пароль СУБД"))}</label>` +
+    `<label class="wsCheck"><input type="checkbox" id="wsDbIsolated">` +
+    esc(tr("База отключена от кластера 1С и других автономных серверов")) + "</label>" +
+    `<span>${esc(tr("Для ibcmd и ibsrv это обязательно. Одновременная работа с кластером может повредить базу."))}</span>` +
+    `<span id="wsDbDebug" hidden>${esc(tr("Для отладки через ibsrv выберите тонкий клиент той же версии. Оставьте адрес и псевдоним пустыми. Для толстого клиента и подключения к запущенному сеансу нужен кластер."))}</span>` +
+    `<button type="button" id="wsCheckDatabase">${esc(tr("Проверить подключение"))}</button>` +
+    '<span role="status" id="wsDatabaseStatus"></span>';
+  anchor.after(root);
+  const dbms = $("wsDbms"), server = $("wsDbServer"), name = $("wsDbName"), user = $("wsDbUser");
+  const windows = $("wsDbWindows"), password = $("wsDbPassword"), keep = $("wsKeepDbPassword");
+  const button = $("wsCheckDatabase"), status = $("wsDatabaseStatus");
+  let savedId, sourceId, selected, pending;
+  const integrated = () => windowsSupported && dbms.value === "MSSQLServer" && windows.checked;
+  function refresh() {
+    windows.closest("label").hidden = !windowsSupported || dbms.value !== "MSSQLServer";
+    user.closest("label").hidden = password.closest("label").hidden = integrated();
+    keep.closest("label").hidden = integrated() || !savedId;
+    password.disabled = keep.checked;
+    password.placeholder = keep.checked ? tr("Пароль сохранён") : "";
+    server.placeholder = dbms.value === "MSSQLServer" ? tr("Хост или хост,порт") : tr("Хост или хост:порт");
+    status.textContent = "";
+    if (pending) {
+      post({ op: "cancelExtensionList", requestId: pending }).catch(() => {});
+      pending = null;
+    }
+    button.disabled = false;
+  }
+  function forget() {
+    $("wsDbIsolated").checked = false;
+    savedId = undefined;
+    keep.checked = false;
+    password.value = "";
+    refresh();
+  }
+  root.oninput = ({ target }) => {
+    if (target === keep || target === windows) password.value = "";
+    if ([server, name, dbms, user].includes(target)) forget();
+    else refresh();
+    changed();
+  };
+  button.onclick = async () => {
+    const requestId = crypto.randomUUID();
+    pending = requestId;
+    button.disabled = true;
+    status.textContent = tr("Проверяем подключение…");
+    try {
+      const result = await post({ op: "checkDatabase", requestId, base: { ...request(), directRead: true, useStandalone: false } });
+      if (pending === requestId && !result.stopped) status.textContent = tr("Подключение установлено. Конфигурация доступна для чтения.");
+    } catch (error) {
+      if (pending === requestId) status.textContent = error.message;
+    } finally {
+      if (pending === requestId) {
+        pending = null;
+        button.disabled = false;
+      }
+    }
+  };
+  $("wsDialog").addEventListener("close", forget, { once: true });
+  return {
+    reset(entry, id) {
+      selected = entry?.kind === "server";
+      const db = selected && entry.database;
+      sourceId = db && id;
+      savedId = db?.hasPassword && id;
+      dbms.value = db?.dbms || "MSSQLServer";
+      server.value = db?.server || (selected && entry.server || "").split(":")[0];
+      name.value = db?.name || (selected && entry.ref || "");
+      user.value = db?.user || "";
+      windows.checked = !!db?.windowsAuth;
+      $("wsDbIsolated").checked = !!db?.isolated;
+      keep.checked = !!savedId;
+      password.value = "";
+      refresh();
+    },
+    show(enabled, held) {
+      $("wsDbDebug").hidden = !held;
+      const hidden = !selected || !enabled;
+      if (hidden !== root.hidden) refresh();
+      root.hidden = hidden;
+    },
+    forget,
+    values(directRead) {
+      if (!selected) return {};
+      if (root.hidden) return { directRead: false, database: undefined, databaseFrom: sourceId || undefined };
+      const db = { dbms: dbms.value, server: server.value.trim(), name: name.value.trim() };
+      if ($("wsDbIsolated").checked) db.isolated = true;
+      if (integrated()) db.windowsAuth = true;
+      else {
+        db.user = user.value.trim();
+        if (keep.checked) db.passwordFrom = savedId;
+        else db.password = password.value;
+      }
+      return { directRead, database: db };
+    },
+  };
+};
+
+// Application properties have their own selector for reading a server base.
+window.serverApplication = ({ field, select, post, val, login, windowsSupported, entry, id }) => {
+  const label = document.createElement("label");
+  label.className = "wsCheck";
+  label.innerHTML = `<input type="checkbox" id="wsReadServer">${esc(tr("Импортировать через автономный сервер"))}`;
+  $("wsUseStandalone").closest("label").before(label);
+  const read = $("wsReadServer"), work = $("wsUseStandalone");
+  const request = () => ({
+    name: val("BaseName"), kind: val("Storage"), folder: val("Folder"),
+    server: val("Server"), ref: val("Ref"), version: val("Version"), ...login.values(), ...db.values(read.checked),
+  });
+  const db = window.mountServerDatabase(label, {
+    field, select, post, request, windowsSupported, changed: () => { $("wsError").textContent = ""; },
+  });
+  const keep = $("wsKeepConnection");
+  const show = () => db.show(read.checked || work.checked, work.checked && keep.checked);
+  function reset() {
+    label.hidden = val("Storage") !== "server";
+    const same = entry.kind === val("Storage") && entry.server === val("Server") && entry.ref === val("Ref");
+    read.checked = same && !!entry.directRead;
+    db.reset(same ? entry : { kind: val("Storage"), server: val("Server"), ref: val("Ref") }, same && id);
+    show();
+  }
+  read.onchange = show;
+  work.addEventListener("change", show);
+  keep.addEventListener("change", show);
+  $("wsStorage").addEventListener("change", reset);
+  for (const [from, to] of [["Server", "DbServer"], ["Ref", "DbName"]]) {
+    const source = $("ws" + from), target = $("ws" + to);
+    const guess = () => source.value.split(":")[0];
+    let previous = guess();
+    source.addEventListener("input", () => {
+      db.forget();
+      if (target.value === previous) target.value = guess();
+      previous = guess();
+    });
+  }
+  reset();
+  return request;
+};

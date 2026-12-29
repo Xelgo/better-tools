@@ -361,25 +361,33 @@ window.createPlatformLogin = (field, val, dialog, supportsWindowsAuth, { note, p
       `${esc(tr("Использовать автономный сервер"))}</label>` +
       '<label class="wsCheck"><input type="checkbox" id="wsKeepConnection">' +
       `${esc(tr("Держать соединение с базой"))}</label>` : "") +
+    `<label class="wsCheck" hidden><input type="checkbox" id="wsFastExport" checked>` +
+      `${esc(tr("Быстрая выгрузка конфигурации (ibcmd-rs)"))}</label>` +
     `<label class="wsCheck"><input type="checkbox" id="wsWindowsAuth">${esc(tr("Вход Windows (в том числе доменный)"))}</label>` +
+    (application ? "" : '<div class="wsCredentials">') +
     field(tr("Пользователь 1С"), "User", "", "", tr("По умолчанию")) +
     `<label class="wsField"><span>${esc(tr("Пароль 1С"))}</span><span class="wsInput">` +
     '<input id="wsPassword" type="password" autocomplete="new-password" maxlength="1024"></span></label>' +
+    (application ? "" : '<button type="button" id="wsPasswordHelp" aria-describedby="wsLoginHint" ' +
+      `aria-label="${esc(tr("Сохранение пароля 1С"))}">!</button><span role="tooltip" id="wsLoginHint"></span></div>`) +
     `<label class="wsCheck"><input type="checkbox" id="wsKeepPassword">${esc(tr("Использовать сохранённый пароль"))}</label>` +
-    `<p id="wsLoginHint">${esc(tr("Пароль будет зашифрован для текущего пользователя."))}</p>`;
+    (application ? `<p id="wsLoginHint">${esc(tr("Пароль будет зашифрован для текущего пользователя."))}</p>` : "");
 
   // The import assistant has no application checkboxes and passes usesStandalone instead.
   function loginControls(changed, usesStandalone) {
     const engine = $("wsUseStandalone"), windows = $("wsWindowsAuth"), user = $("wsUser");
+    const fast = $("wsFastExport");
     const password = $("wsPassword"), keep = $("wsKeepPassword"), connection = $("wsKeepConnection");
     const standalone = usesStandalone || (() => !engine.closest("label").hidden && engine.checked);
-    let savedId, selected;
+    let savedId, selected, file;
     function show() {
       const active = standalone();
+      fast.closest("label").hidden = !active || !file;
       windows.closest("label").hidden = !supportsWindowsAuth() || active || !selected;
       const explicit = selected && (active || !windows.checked);
       user.closest("label").hidden = !explicit;
       password.closest("label").hidden = $("wsLoginHint").hidden = !explicit;
+      if (usesStandalone) password.closest(".wsCredentials").hidden = !explicit;
       keep.closest("label").hidden = !explicit || !savedId;
       password.disabled = keep.checked;
       password.placeholder = keep.checked ? tr("Пароль сохранён") : "";
@@ -402,8 +410,10 @@ window.createPlatformLogin = (field, val, dialog, supportsWindowsAuth, { note, p
     return {
       reset(entry, id) {
         selected = !!entry;
+        file = entry?.kind === "file";
+        fast.checked = entry?.fastExport !== false;
         if (engine) {
-          engine.closest("label").hidden = entry?.kind !== "file";
+          engine.closest("label").hidden = !selected;
           engine.checked = entry?.useStandalone === true;
           connection.checked = entry?.keepConnection === true;
         }
@@ -419,6 +429,7 @@ window.createPlatformLogin = (field, val, dialog, supportsWindowsAuth, { note, p
       values() {
         const windowsAuth = !standalone() && windows.checked;
         const params = { windowsAuth, user: windowsAuth ? "" : val("User") };
+        params.fastExport = fast.checked;
         if (engine) Object.assign(params, { useStandalone: standalone(), keepConnection: connection.checked });
         if (selected && !windowsAuth) {
           if (keep.checked) params.passwordFrom = savedId;

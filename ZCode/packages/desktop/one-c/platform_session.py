@@ -19,6 +19,7 @@ from xml.etree import ElementTree as ET
 
 import client_auth
 import ibcmd_auth
+import server_database
 from platform_paths import executable, program
 from process_log import PlatformFailure
 import reader_processes
@@ -86,9 +87,13 @@ def active_session(base):
 
 
 def identity(base):
-    return tuple(os.path.normcase(str(base.get(k, ""))) if k == "folder" else base.get(k)
+    database = base.get("database") or {}
+    key = tuple(os.path.normcase(str(base.get(k, ""))) if k == "folder" else base.get(k)
                  for k in ("kind", "folder", "server", "ref", "version", "useStandalone",
                            "windowsAuth", "user", "protectedPassword"))
+    if server_database.autonomous(base):
+        key += tuple(database.get(k) for k in (*server_database.IDENTITY, "isolated", "protectedPassword"))
+    return key
 
 
 @contextmanager
@@ -210,6 +215,12 @@ class PlatformSession:
     def start(self):
         from platform1c import arguments
 
+        db_password = None
+        if server_database.autonomous(self.base):
+            server_database.validate_stock(self.base, "ibsrv")
+            database, db_password = server_database.parameters(self.base)
+        elif self.autonomous:
+            database = ["--db-path=" + self.base["folder"]]
         self.transport = DesignerTransport(self.root)
         key = self.root / "host.pem"
         self.transport.request(key=str(key))
@@ -217,15 +228,19 @@ class PlatformSession:
             reservation.bind(("127.0.0.1", 0))
             port = reservation.getsockname()[1]
             if self.autonomous:
-                args = self.autonomous_arguments(port, key)
+                args = self.autonomous_arguments(port, key, database)
             else:
                 args = [self.folder / program("1cv8"), "DESIGNER", *arguments(self.base)[:2], "/AgentMode",
                         "/AgentPort", str(port), "/AgentListenAddress", "127.0.0.1", "/AgentSSHHostKey", key,
                         "/AgentBaseDir", self.root]
-        self.process = reader_processes.start_service(args, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        stdin = subprocess.PIPE if db_password is not None else subprocess.DEVNULL
+        self.process = reader_processes.start_service(args, stdin=stdin, stderr=subprocess.DEVNULL,
                                                      stdout=subprocess.PIPE if self.autonomous else subprocess.DEVNULL,
                                                      cwd=self.root,
                                                      env=java_environment() if self.autonomous else None)
+        if db_password is not None:
+            with self.process.stdin as stream:
+                stream.write(db_password + b"\n")
         if self.autonomous:
             self.wait_autonomous_ready(self.process)
         password = ibcmd_auth.password_bytes(self.base) or b""
@@ -257,9 +272,7 @@ class PlatformSession:
         marker.rmdir()
         return marker.parent
 
-    def autonomous_arguments(self, ssh_port, key):
-        if self.base["kind"] != "file":
-            raise ValueError(tr("Автономный сервер требует файловую базу"))
+    def autonomous_arguments(self, ssh_port, key, database):
         self.files = checked(self.root / "users")
         with socket.socket() as http, socket.socket() as debug, socket.socket() as monitor:
             http.bind(("127.0.0.1", 0))
@@ -269,7 +282,7 @@ class PlatformSession:
             monitor_port = monitor.getsockname()[1]
         self.client_url = f"http://127.0.0.1:{http_port}"
         self.debug_url = f"http://127.0.0.1:{debug_port}"
-        return [self.folder / program("ibsrv"), "--name=" + self.debug_alias, "--db-path=" + self.base["folder"],
+        return [self.folder / program("ibsrv"), "--name=" + self.debug_alias, *database,
                 "--data=" + str(self.root), "--users-data=" + str(self.files), "--schedule-jobs=no",
                 "--disable-direct-gate", "--enable-http-gate", "--http-address=127.0.0.1", f"--http-port={http_port}",
                 "--debug=http", "--debug-address=127.0.0.1", f"--debug-port={debug_port}",
@@ -359,6 +372,26 @@ class PlatformSession:
         self.generations.pop(name, None)
 
     def execute(self, flags, timeout=None):
+        if not server_database.autonomous(getattr(self, "base", {})):
+            return self._execute(flags, timeout)
+        try:
+            output = self._execute(flags, timeout)
+        except PlatformFailure as exc:
+            message = server_database.problem(exc.output, reading=False)
+            error = server_database.work_error("ibsrv", message or tr("Платформа отклонила команду. Проверьте состояние базы."))
+            if exc.reason == "ExtensionNotFound":
+                raise PlatformFailure(str(error), "", reason=exc.reason) from None
+            raise error from None
+        except (OSError, ValueError, subprocess.TimeoutExpired):
+            raise server_database.hold_error() from None
+        if flags[0] == "/GetConfigGenerationID":
+            values = set(_GENERATION.findall(output))
+            if len(values) != 1:
+                raise server_database.work_error("ibsrv", tr("Не удалось прочитать поколение конфигурации."))
+            return values.pop()
+        return ""
+
+    def _execute(self, flags, timeout):
         if not self.alive():
             raise OSError(tr("Сеанс агента 1С завершён"))
         name = option(flags, "-Extension", "")
@@ -370,7 +403,8 @@ class PlatformSession:
             return self.command("config generation-id" + extension, timeout)
         if action == "/UpdateDBCfg":
             self.invalidate_generation(name)
-            termination = "force" if option(flags, "-SessionTerminate") == "force" else "disable"
+            force = option(flags, "-SessionTerminate") == "force" and not server_database.autonomous(self.base)
+            termination = "force" if force else "disable"
             output = self.command("config update-db-cfg --dynamic-disable --session-terminate=" + termination
                                   + extension, timeout)
             self.cache_generation(name, output)
@@ -481,6 +515,10 @@ class WorkspaceConnection:
                 return self.session
             except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
                 self.release()
+                if server_database.autonomous(base):
+                    if isinstance(exc, server_database.WorkError):
+                        raise
+                    raise server_database.hold_error() from None
                 self.events.add("warning", tr("1С"), tr("Не удалось удержать соединение с базой. Используется пакетный режим."), str(exc))
             except BaseException:
                 self.release()

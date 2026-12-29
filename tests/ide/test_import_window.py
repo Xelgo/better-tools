@@ -4,6 +4,7 @@ import json
 import os
 import threading
 import unittest
+from itertools import product
 from pathlib import Path
 from unittest.mock import patch
 
@@ -12,10 +13,12 @@ import test_snapshot_owner as snapshots
 import app
 from check_forms import expect, sync_playwright
 from clean_dump import wait_for_ide
+from platform_paths import program
 from storage import root_key
 
-WAY, WORK = "Забрать из базы через", "Работать с базой через"
-BIND, KEEP = "Начать разработку на этой информационной базе", "Держать соединение с базой"
+WAY = "Использовать автономный сервер"
+WORK = "После импорта взаимодействовать с базой, используя автономный сервер"
+BIND, KEEP = "Начать разработку на этой информационной базе", "Держать соединение с базой (держит ОЗУ)"
 SECRET = "protected"
 
 
@@ -45,6 +48,8 @@ class ImportWindow(unittest.TestCase):
         }.items():
             self.enterContext(patch(target, value))
         self.ws = self.workspace(self.outside)
+        self.ws.platform.versions = {"8.3.27.2490": self.folder}
+        (self.folder / program("ibcmd")).touch(mode=0o755)
         server = app.WorkspaceServer(("127.0.0.1", 0), app.Handler)
         self.addCleanup(server.server_close)
         server.workspace, server.writer = self.ws, self.ws.writer
@@ -64,8 +69,7 @@ class ImportWindow(unittest.TestCase):
         self.addCleanup(lambda: self.assertEqual(errors, []))
 
     def field(self, label):
-        role = "combobox" if label in (WAY, WORK) else "checkbox"
-        return self.page.get_by_role(role, name=label, exact=True, include_hidden=True)
+        return self.page.get_by_role("checkbox", name=label, exact=True, include_hidden=True)
 
     def choose(self, name):
         self.page.fill("#wsBase", name)
@@ -96,6 +100,10 @@ class ImportWindow(unittest.TestCase):
         application = self.ws.state["apps"][-1]
         self.assertEqual(application["owner"], self.ws.state["projects"][-1]["id"])
         base = application["base"]
+        stored = json.loads(self.ws.file.read_bytes())["apps"][-1]
+        self.assertEqual(stored["id"], application["id"])
+        for key in ("useStandalone", "keepConnection"):
+            self.assertEqual(stored["base"].get(key), base.get(key))
         return base.get("useStandalone", False), base.get("keepConnection", False)
 
     def shots(self, name):
@@ -120,7 +128,8 @@ class ImportWindow(unittest.TestCase):
         page.get_by_role("button", name="Выбрать папку файловой базы").click()
         expect(page.locator("#wsLabel")).to_have_value(base["name"])
         expect(self.field(BIND)).to_be_checked()
-        self.field(WAY).select_option("ibcmd")
+        expect(self.field(WAY)).to_be_checked()
+        self.field(WORK).check()
         self.shots("folder")
         page.click("#wsConnection summary")
         page.fill("#wsUser", "Тест")
@@ -186,7 +195,8 @@ class ImportWindow(unittest.TestCase):
         page.press("#wsBase", "Enter")
         expect(page.locator("#wsLabel")).to_have_value(base["name"])
         expect(page.locator("#wsError")).to_be_empty()
-        expect(self.field(WAY)).to_have_value("designer")
+        expect(self.field(WAY)).to_be_checked()
+        self.field(WAY).uncheck()
         page.click("#wsReadExtensions")
         expect(page.locator("#wsAllExtensions")).to_be_visible()
         self.assertFalse(self.submit()[1])
@@ -268,52 +278,222 @@ class ImportWindow(unittest.TestCase):
         expect(button).to_be_enabled()
         expect(page.locator("#wsLabel")).to_have_value("Вторая")
 
+    def test_fast_export(self):
+        self.window("Файловая")
+        self.page.click("#wsConnection summary")
+        fast = self.field("Быстрая выгрузка конфигурации (ibcmd-rs)")
+        self.field(WAY).uncheck()
+        expect(fast).to_be_hidden()
+        self.field(WAY).check()
+        expect(fast).to_be_visible()
+        expect(fast).to_be_checked()
+        fast.uncheck()
+        request, _ = self.submit()
+        self.assertFalse(request["base"]["fastExport"])
+        self.assertFalse(self.ws.state["apps"][-1]["base"]["fastExport"])
+
+    def test_default_export_after_import(self):
+        self.window("Файловая")
+        expect(self.field(WAY)).to_be_checked()
+        expect(self.field(WORK)).not_to_be_checked()
+        self.assertTrue(self.submit()[1])
+        self.assertEqual(self.saved(), (False, False))
+        self.window("Файловая")
+        expect(self.field(WAY)).to_be_checked()
+        expect(self.field(WORK)).not_to_be_checked()
+
     def test_file_base(self):
-        for number, (way, work, keep, expected, hint) in enumerate((
-            ("designer", None, False, (False, False), "Конфигуратор, "),
-            ("designer", "ibcmd", True, (True, True), "Автономный сервер ibsrv, "),
-            ("ibcmd", None, False, (True, False), "ibcmd, "),
-            ("ibcmd", "designer", True, (False, True), "Агент Конфигуратора, "),
-        )):
+        for number, (way, (work, keep)) in enumerate(product((False, True), (
+            (False, False), (True, False), (True, True),
+        ))):
             with self.subTest(way=way, work=work, keep=keep):
                 self.window("Файловая")
-                expect(self.field(WAY)).to_be_visible()
-                expect(self.page.locator("#wsUseStandalone")).to_have_count(0)
                 expect(self.field(BIND)).to_be_checked()
-                expect(self.field(KEEP)).not_to_be_checked()
-                self.field(WAY).select_option(way)
-                expect(self.field(WORK)).to_have_value(way)
+                self.field(WAY).set_checked(way)
+                self.field(WORK).set_checked(work)
                 if work:
-                    self.field(WORK).select_option(work)
-                self.field(KEEP).set_checked(keep)
-                expect(self.page.locator("#wsWorkHint")).to_contain_text(hint)
+                    self.field(KEEP).set_checked(keep)
+                else:
+                    expect(self.page.locator("#wsKeepConnection")).to_be_hidden()
+                expect(self.page.locator("#wsWorkHint")).to_have_count(0)
+                with patch("projects.list_extensions", return_value=[]) as read:
+                    self.page.click("#wsReadExtensions")
+                    expect(self.page.locator("#wsApply")).to_be_enabled()
+                    self.assertEqual(read.call_args.args[1].get("useStandalone", False), way)
                 self.page.fill("#wsLabel", f"Проект {number}")
-                if not number:
-                    self.shots("file-bound")
                 expect(self.page.locator("#wsApply")).to_be_in_viewport(ratio=1)
                 expect(self.page.locator("#wsCancel")).to_be_in_viewport(ratio=1)
                 request, standalone = self.submit()
-                self.assertEqual(standalone, way == "ibcmd")
-                self.assertEqual((request["bind"], request["application"]),
-                                 (True, dict(useStandalone=expected[0], keepConnection=expected[1])))
-                self.assertEqual(self.saved(), expected)
+                self.assertEqual(standalone, way)
+                self.assertTrue(request["bind"])
+                self.assertEqual(request["application"], dict(useStandalone=work, keepConnection=keep))
+                self.assertEqual(self.saved(), (work, keep))
+
+    def restricted(self, reason):
+        for label in (WAY, WORK):
+            expect(self.field(label)).to_be_visible()
+            expect(self.field(label)).not_to_be_checked()
+            expect(self.field(label)).to_be_disabled()
+            expect(self.field(label)).to_have_attribute("aria-describedby", "wsEngineHint")
+        expect(self.page.locator("#wsEngineHint")).to_contain_text(reason)
+        expect(self.page.locator("#wsKeepConnection")).to_be_hidden()
 
     def test_server_base(self):
         self.window("Серверная")
-        expect(self.field(WAY)).to_be_visible()
-        expect(self.field(WAY)).to_have_value("designer")
-        expect(self.field(WAY).locator("option[value=ibcmd]")).to_be_disabled()
-        expect(self.page.locator("#wsEngineHint")).to_contain_text("только Конфигуратор")
-        expect(self.field(WORK)).to_be_hidden()
-        self.shots("server-bound")
-        self.field(BIND).uncheck()
-        self.shots("server-unbound")
-        self.field(BIND).check()
-        self.field(KEEP).check()
-        expect(self.page.locator("#wsWorkHint")).to_contain_text("Агент Конфигуратора")
+        expect(self.field(WAY)).to_be_enabled()
+        expect(self.field(WAY)).not_to_be_checked()
+        expect(self.page.locator("#wsDatabaseFields")).to_be_hidden()
+        expect(self.field(WORK)).to_be_enabled()
+        expect(self.field(WORK)).not_to_be_checked()
         self.assertFalse(self.submit()[1])
-        self.assertEqual(self.saved(), (False, True))
+        self.assertEqual(self.saved(), (False, False))
         self.assertEqual(self.ws.state["apps"][-1]["base"]["kind"], "server")
+
+    def test_database_fields(self):
+        self.window("Серверная")
+        page = self.page
+        self.field(WAY).check()
+        warning = page.locator("#wsDbWarning")
+        expect(warning).to_be_visible()
+        expect(warning).to_have_text("Экспериментальный режим, возможны сбои")
+        expect(page.locator("#wsDbServer")).to_have_value("localhost")
+        expect(page.locator("#wsDbName")).to_have_value("demo")
+        expect(page.locator("#wsDbms")).to_have_value("MSSQLServer")
+        expect(page.locator("#wsDbPassword")).to_have_attribute("type", "password")
+        positions = page.evaluate("""() => [...document.querySelectorAll(
+            'label:has(#wsEngine), #wsDatabaseFields > *')].filter(e => e.offsetHeight)
+            .map(e => { const r = e.getBoundingClientRect(); return [r.left, r.top, r.bottom]; })""")
+        self.assertGreaterEqual(len(positions), 8)
+        for prior, current in zip(positions, positions[1:]):
+            self.assertAlmostEqual(current[0] - positions[0][0], 24, delta=1)
+            self.assertAlmostEqual(current[1] - prior[2], 8, delta=1)
+        page.select_option("#wsDbms", "PostgreSQL")
+        page.fill("#wsDbServer", "db:5432")
+        page.fill("#wsDbName", "sample")
+        page.fill("#wsDbUser", "Reader")
+        page.fill("#wsDbPassword", "demo-db-secret")
+        with patch("project_setup.server_generation", return_value="a" * 40) as gen:
+            page.click("#wsCheckDatabase")
+            expect(page.locator("#wsDatabaseStatus")).to_contain_text("Подключение установлено")
+            self.assertEqual(gen.call_args.args[1]["database"]["protectedPassword"], SECRET)
+            request, _ = self.submit()
+        self.assertTrue(request["base"]["directRead"])
+        saved = self.ws.state["apps"][-1]["base"]
+        self.assertEqual(saved["database"], dict(dbms="PostgreSQL", server="db:5432", name="sample",
+                                                 user="Reader", protectedPassword=SECRET))
+        for output in (self.ws.file.read_text("utf8"), str(self.ws.view()), str(self.ws.events.read(0))):
+            self.assertNotIn("demo-db-secret", output)
+        self.assertNotIn(SECRET, str(self.ws.view()))
+        page.reload()
+        wait_for_ide(page)
+        for button in ("#addProject", "#wsAssistant", "#wsDatabaseImport"):
+            page.click(button)
+        self.choose("Серверная")
+        expect(self.field(WAY)).to_be_checked()
+        expect(page.locator("#wsDbUser")).to_have_value("Reader")
+        expect(page.locator("#wsKeepDbPassword")).to_be_checked()
+        self.field(WAY).uncheck()
+        expect(warning).to_be_hidden()
+        self.choose("Файловая")
+        expect(page.locator("#wsDatabaseFields")).to_be_hidden()
+
+    def test_server_work(self):
+        self.window("Серверная")
+        page = self.page
+        self.field(WORK).check()
+        expect(page.locator("#wsDbWarning")).to_be_visible()
+        expect(self.field(WAY)).not_to_be_checked()
+        expect(page.locator("#wsDbDebug")).to_be_hidden()
+        self.field(KEEP).check()
+        expect(page.locator("#wsDbDebug")).to_be_visible()
+        expect(page.locator("#wsDbDebug")).to_contain_text("тонкий клиент")
+        self.field(KEEP).uncheck()
+        expect(page.locator("#wsDbDebug")).to_be_hidden()
+        page.fill("#wsDbUser", "Test")
+        page.check("#wsDbIsolated")
+        page.click("#wsConnection summary")
+        page.fill("#wsUser", "Developer")
+        expect(page.locator("#wsFastExport")).to_be_hidden()
+        # Choosing direct import and then changing one's mind must not reset the working mode.
+        self.field(WAY).check()
+        self.field(WAY).uncheck()
+        expect(self.field(WORK)).to_be_checked()
+        expect(page.locator("#wsDbWarning")).to_be_visible()
+        request, way = self.submit()
+        self.assertFalse(way)
+        self.assertFalse(request["base"]["directRead"])
+        self.assertEqual(self.saved(), (True, False))
+        base = self.ws.state["apps"][-1]["base"]
+        self.assertEqual((base["database"]["user"], base["user"]), ("Test", "Developer"))
+        self.assertNotIn("directRead", base)
+
+    def test_database_properties(self):
+        base = dict(kind="server", server="localhost:1541", ref="demo", name="Server")
+        self.change(self.ws, op="bind", owner="main", base=base)
+        page = self.page
+        page.goto(self.url)
+        wait_for_ide(page)
+        def properties():
+            connection.BaseConnection.properties(self, page, "Server")
+        properties()
+        expect(page.locator("#wsDbWarning")).to_be_hidden()
+        page.check("#wsReadServer")
+        expect(page.locator("#wsDbWarning")).to_have_text("Экспериментальный режим, возможны сбои")
+        expect(page.locator("#wsDbWarning")).to_be_visible()
+        expect(page.locator("#wsDbServer")).to_have_value("localhost")
+        page.fill("#wsDbUser", "Reader")
+        page.fill("#wsDbPassword", "demo-db-secret")
+        page.click("#wsApply")
+        expect(page.locator("#wsDialog")).to_be_hidden()
+        properties()
+        expect(page.locator("#wsKeepDbPassword")).to_be_checked()
+        expect(page.locator("#wsDbPassword")).to_have_value("")
+        page.check("#wsUseStandalone")
+        page.uncheck("#wsReadServer")
+        page.check("#wsKeepConnection")
+        expect(page.locator("#wsDbDebug")).to_be_visible()
+        page.uncheck("#wsKeepConnection")
+        expect(page.locator("#wsDbWarning")).to_be_visible()
+        expect(page.locator("#wsFastExport")).to_be_hidden()
+        page.fill("#wsUser", "Developer")
+        page.check("#wsDbIsolated")
+        page.click("#wsApply")
+        expect(page.locator("#wsDialog")).to_be_hidden()
+        properties()
+        expect(page.locator("#wsReadServer")).not_to_be_checked()
+        expect(page.locator("#wsUseStandalone")).to_be_checked()
+        expect(page.locator("#wsDbIsolated")).to_be_checked()
+        page.fill("#wsDbServer", "other")
+        expect(page.locator("#wsDbIsolated")).not_to_be_checked()
+        expect(page.locator("#wsKeepDbPassword")).to_be_hidden()
+        expect(page.locator("#wsDbPassword")).to_be_enabled()
+
+    def test_platform_without_ibcmd(self):
+        self.ws.platform.versions["8.3.1"] = self.outside
+        self.window("Файловая")
+        self.field(WORK).check()
+        self.field(KEEP).check()
+        self.page.click("#wsConnection summary")
+        self.page.select_option("#wsVersion", "8.3.1")
+        self.restricted("нет ibcmd")
+        self.page.select_option("#wsVersion", "8.3.27.2490")
+        for label in (WAY, WORK, KEEP):
+            expect(self.field(label)).to_be_checked()
+        self.page.select_option("#wsVersion", "8.3.1")
+        self.assertFalse(self.submit()[1])
+        self.assertEqual(self.saved(), (False, False))
+
+    def test_preserve_designer_agent(self):
+        self.change(self.ws, op="bind", owner="main", base=self.base("Файловая", keepConnection=True))
+        existing = self.ws.state["apps"][0]["base"].copy()
+        self.window("Файловая")
+        expect(self.field(WORK)).not_to_be_checked()
+        expect(self.page.locator("#wsKeepConnection")).to_be_hidden()
+        request, _ = self.submit()
+        self.assertFalse(request["application"]["keepConnection"])
+        self.assertEqual(self.saved(), (False, False))
+        self.assertEqual(self.ws.state["apps"][0]["base"], existing)
+        self.assertTrue(existing["keepConnection"])
 
     def test_without_binding(self):
         self.window("Файловая")
@@ -327,7 +507,6 @@ class ImportWindow(unittest.TestCase):
         expect(self.page.locator("#wsPassword")).to_have_value("secret")
         for label in (WORK, KEEP):
             expect(self.field(label)).to_be_hidden()
-        expect(self.page.locator("#wsWorkHint")).to_contain_text("без приложения")
         self.page.click("#wsConnection summary")
         self.shots("file-unbound")
         request, _ = self.submit()
@@ -341,11 +520,11 @@ class ImportWindow(unittest.TestCase):
         self.change(self.ws, op="bind", owner=self.ws.state["projects"][0]["id"], base=self.base("Вторая"))
         before = self.ws.state["apps"][0]["base"]
         self.window("Файловая")
-        self.field(WAY).select_option("ibcmd")
+        expect(self.field(WAY)).to_be_checked()
         self.page.uncheck("#wsImportConfiguration")
         for label in (BIND, WORK, KEEP):
             expect(self.field(label)).to_be_hidden()
-        expect(self.page.locator("#wsWorkHint")).to_be_hidden()
+        expect(self.page.locator("#wsLabel")).to_be_hidden()
         self.page.click("#wsReadExtensions")
         self.page.check("#wsAllExtensions")
         request, standalone = self.submit()
@@ -360,32 +539,144 @@ class ImportWindow(unittest.TestCase):
         self.change(self.ws, op="bind", owner=self.ws.state["projects"][0]["id"],
                     base=self.base("Вторая", useStandalone=True, keepConnection=True))
         self.window("Файловая")
-        self.field(WORK).select_option("ibcmd")
-        self.field(KEEP).check()
-        self.choose("Серверная")
+        self.assertEqual(self.page.locator("#wsEngine").get_attribute("type"), "checkbox")
+        expect(self.field(WAY)).to_be_checked()
+        expect(self.field(WORK)).not_to_be_checked()
+        self.field(WORK).check()
         expect(self.field(KEEP)).not_to_be_checked()
-        expect(self.field(WAY)).to_have_value("designer")
-        expect(self.field(WORK)).to_be_hidden()
-        expect(self.page.locator("#wsWorkHint")).to_contain_text("Конфигуратор, ")
-        # Режим привязанной базы предлагается и для импорта, и для работы.
+        self.field(KEEP).check()
+        self.field(WAY).uncheck()
+        expect(self.field(WORK)).to_be_checked()
+        self.choose("Серверная")
+        expect(self.field(WAY)).to_be_enabled()
+        expect(self.field(WAY)).not_to_be_checked()
+        expect(self.page.locator("#wsDatabaseFields")).to_be_hidden()
+        expect(self.field(WORK)).to_be_enabled()
+        expect(self.field(WORK)).not_to_be_checked()
         self.choose("Вторая")
-        for label in (WAY, WORK):
-            expect(self.field(label)).to_have_value("ibcmd")
+        for label in (WAY, WORK, KEEP):
+            expect(self.field(label)).to_be_checked()
+        self.choose("Файловая")
+        expect(self.field(WAY)).not_to_be_checked()
+        expect(self.field(WORK)).to_be_checked()
         expect(self.field(KEEP)).to_be_checked()
-        expect(self.field(WAY).locator("option[value=ibcmd]")).to_be_enabled()
-        expect(self.page.locator("#wsEngineHint")).to_be_hidden()
-        # Работа следует за способом импорта, пока её не выбрали отдельно.
-        self.field(WAY).select_option("designer")
-        expect(self.field(WORK)).to_have_value("designer")
-        self.field(WORK).select_option("designer")
-        self.field(WAY).select_option("ibcmd")
-        expect(self.field(WORK)).to_have_value("designer")
+        self.field(WORK).uncheck()
+        expect(self.page.locator("#wsKeepConnection")).to_be_hidden()
+        self.page.click("#wsCancel")
+        self.window("Файловая")
+        expect(self.field(WAY)).not_to_be_checked()
+        expect(self.field(WORK)).not_to_be_checked()
+        self.field(WORK).check()
+        expect(self.field(WAY)).not_to_be_checked()
+        expect(self.field(KEEP)).to_be_checked()
+        self.field(WORK).uncheck()
+        self.submit()
+        self.assertEqual(self.saved(), (False, False))
+
+    def test_import_layout(self):
+        page = self.page
+        page.set_viewport_size(dict(width=1280, height=800))
+        self.enterContext(patch("projects.connections", return_value=[
+            dict(name="Прокат", kind="file", folder=str(Path(self.folder.anchor, "Demo", "Rental")), version=""),
+        ]))
+        self.enterContext(patch("projects.list_extensions", return_value=[]))
+        self.window("Прокат")
+        page.fill("#wsPath", str(Path(self.folder.anchor, "Demo", "Projects")))
+        self.field(WORK).press("Space")
+        self.field(KEEP).press("Space")
+        summary = page.locator("#wsConnection summary")
+        summary.press("Enter")
+        page.fill("#wsUser", "admin")
+        summary.press("Enter")
+        expect(summary).to_contain_text("8.3.27.2490 · admin")
+        summary.press("Enter")
+        page.click("#wsReadExtensions")
+        expect(page.locator("#wsApply")).to_be_enabled()
+        expect(page.locator("#wsError")).to_be_empty()
+        expect(page.locator("#wsExtensions")).to_be_empty()
+        hint = page.locator("#wsLoginHint")
+        help_button = page.locator("#wsPasswordHelp")
+        expect(hint).to_be_hidden()
+        help_button.hover()
+        expect(hint).to_be_visible()
+        page.mouse.move(0, 0)
+        expect(hint).to_be_hidden()
+        page.focus("#wsPassword")
+        page.keyboard.press("Tab")
+        expect(help_button).to_be_focused()
+        expect(hint).to_be_visible()
+        expect(help_button).to_have_accessible_description("Пароль будет зашифрован для текущего пользователя.")
+        help_button.press("Tab")
+        expect(hint).to_be_hidden()
+
+        def rect(selector):
+            return page.locator(selector).bounding_box()
+
+        def space(first, second, expected=8):
+            a, b = rect(first), rect(second)
+            self.assertAlmostEqual(b["y"] - a["y"] - a["height"], expected, delta=0.5, msg=second)
+
+        dialog = rect("#wsDialog")
+        for selector in ("#wsTitle", ".wsDatabase > .wsField:first-child", "#wsBack"):
+            self.assertAlmostEqual(rect(selector)["x"] - dialog["x"], 20, delta=1)
+        for selector in ("#wsBaseFolder", "#wsCancel"):
+            item = rect(selector)
+            self.assertAlmostEqual(dialog["x"] + dialog["width"] - item["x"] - item["width"], 20, delta=1)
+        for parent, child in (("#wsImportConfiguration", "#wsBind"), ("#wsBind", "#wsWorkEngine"),
+                              ("#wsWorkEngine", "#wsKeepConnection")):
+            self.assertEqual(rect(child)["x"] - rect(parent)["x"], 24)
+        self.assertAlmostEqual(rect("#wsTitle")["y"] - dialog["y"], 20, delta=1)
+        button = rect("#wsCancel")
+        self.assertAlmostEqual(dialog["y"] + dialog["height"] - button["y"] - button["height"], 20, delta=1)
+        self.assertEqual(rect("#wsUser")["y"], rect("#wsPassword")["y"])
+        password = rect("#wsPassword")
+        self.assertEqual(rect("#wsPasswordHelp")["x"] - password["x"] - password["width"], 8)
+        space("#wsBase", "#wsPath")
+        space("#wsPath", "label:has(#wsEngine)")
+        space("#wsVersion", "label:has(#wsFastExport)")
+        space("label:has(#wsFastExport)", "#wsUser")
+        space("label:has(#wsWorkEngine)", "label:has(#wsKeepConnection)")
+        space("#wsConnection", "label:has(#wsImportConfiguration)", 16)
+        space("label:has(#wsKeepConnection)", ".wsDatabase .wsSelectionBar", 16)
+        for selector in ("#wsDialog", "#wsFields"):
+            self.assertTrue(page.locator(selector).evaluate(
+                "e => e.scrollHeight <= e.clientHeight && e.scrollWidth <= e.clientWidth"))
+        page.evaluate("document.activeElement.blur()")
+        for theme in ("light", "dark"):
+            page.emulate_media(color_scheme=theme)
+            if folder := os.environ.get("BT_IMPORT_SHOTS"):
+                page.locator("#wsDialog").screenshot(path=str(Path(folder) / f"{theme}.png"))
+        page.set_viewport_size(dict(width=770, height=509))
+        for selector in ("#wsDialog", "#wsFields"):
+            self.assertTrue(page.locator(selector).evaluate("e => e.scrollWidth <= e.clientWidth"))
+        for selector in ("#wsApply", "#wsCancel"):
+            expect(page.locator(selector)).to_be_in_viewport(ratio=1)
+
+    def test_login_error(self):
+        page = self.page
+        self.window("Файловая")
+        self.field(WORK).check()
+        self.field(KEEP).check()
+        page.click("#wsConnection summary")
+        for key, text in (("User", "Тест"), ("Password", "secret"), ("Label", "Копия")):
+            page.fill("#ws" + key, text)
+        with patch("projects.list_extensions", side_effect=ValueError("Не удалось войти в базу")):
+            page.click("#wsReadExtensions")
+            expect(page.locator("#wsError")).to_contain_text("Не удалось войти")
+        with patch("projects.ibcmd_auth.set_password", side_effect=ValueError("Ошибка входа в 1С")):
+            page.click("#wsApply")
+            expect(page.locator("#wsError")).to_contain_text("Ошибка входа")
+        expect(page.locator("#wsUser")).to_have_value("Тест")
+        expect(page.locator("#wsPassword")).to_have_value("secret")
+        expect(page.locator("#wsLabel")).to_have_value("Копия")
+        for label in (WAY, WORK, KEEP):
+            expect(self.field(label)).to_be_checked()
 
     def test_saved_password(self):
         key = self.change(self.ws, op="bind", owner=self.ws.state["projects"][0]["id"],
                           base=self.base("Файловая", user="Тест", password="secret"))["apps"][0]["id"]
         self.window("Файловая")
-        self.field(WORK).select_option("ibcmd")
+        self.field(WORK).check()
         request, _ = self.submit()
         self.assertEqual(request["base"]["passwordFrom"], key)
         self.assertNotIn("password", request["base"])
@@ -403,15 +694,15 @@ class ImportWindow(unittest.TestCase):
         self.page.route("**/api/workspace?*", windows)
         self.window("Файловая")
         self.page.click("#wsConnection summary")
+        self.field(WAY).uncheck()
         self.page.check("#wsWindowsAuth")
         expect(self.page.locator("#wsUser")).to_be_hidden()
         self.page.click("#wsReadExtensions")
         expect(self.page.locator("#wsAllExtensions")).to_be_visible()
         # Автономный сервер не входит в базу под пользователем Windows.
-        self.field(WORK).select_option("ibcmd")
+        self.field(WORK).check()
         expect(self.page.locator("#wsWindowsAuth")).to_be_hidden()
         expect(self.page.locator("#wsUser")).to_be_visible()
-        expect(self.page.locator("#wsWorkHint")).to_contain_text("Вход Windows")
         # Расширения прочитаны под другим пользователем.
         expect(self.page.locator("#wsAllExtensions")).to_have_count(0)
         self.field(BIND).uncheck()
@@ -552,7 +843,7 @@ class ImportWindow(unittest.TestCase):
     def test_choose_during_import(self):
         folder = self.empty_folder()
         self.window("Файловая")
-        self.field(WORK).select_option("ibcmd")
+        self.field(WORK).check()
         self.field(KEEP).check()
         self.page.fill("#wsLabel", "Копия")
         other = str(self.folder / "Вторая")
@@ -561,7 +852,7 @@ class ImportWindow(unittest.TestCase):
         self.page.locator("#wsMissingBase").get_by_text("Выбрать другую папку").click()
         expect(self.page.locator("#wsLabel")).to_have_value("Копия")
         expect(self.field(KEEP)).to_be_checked()
-        expect(self.field(WORK)).to_have_value("ibcmd")
+        expect(self.field(WORK)).to_be_checked()
         self.assertEqual(self.submit()[0]["base"]["folder"], other)
         self.assertEqual(self.ws.view()["bases"][0]["folder"], str(folder))
 
@@ -570,7 +861,7 @@ class ImportWindow(unittest.TestCase):
                     base=self.base("Файловая", user="Тест", password="secret"))
         folder = self.empty_folder()
         self.window("Файловая")
-        self.field(WORK).select_option("ibcmd")
+        self.field(WORK).check()
         self.assertTrue(self.page.is_checked("#wsKeepPassword"))
         self.page.click("#wsApply")
         prompt = self.page.locator("#wsMissingBase")

@@ -21,6 +21,7 @@ from metadata_merge import Comparison
 from platform_execution import DesignerBatch
 from process_log import PlatformFailure
 
+COMPARE_ONLY = Update.compare_only
 MODULE = "Catalogs/Товары/Ext/ObjectModule.bsl"
 OTHER = "Catalogs/Склады/Ext/ObjectModule.bsl"
 EXTENSION = "<ConfigurationExtensionPurpose>Customization</ConfigurationExtensionPurpose>"
@@ -217,6 +218,57 @@ class SnapshotOwner(unittest.TestCase):
                 self.assertEqual([row["file"] for row in ws.platform.review.rows], [MODULE])
                 self.assertEqual(self.database(), REMOTE)
                 ws.close()
+
+    def test_server_rereads_after_load_failure(self):
+        ws = self.workspace(self.outside)
+        base = dict(kind="server", name="Demo", server="localhost", ref="Sample", user="Developer",
+                    database=dict(dbms="PostgreSQL", name="copy", server="localhost", user="Tester", isolated=True))
+        project = self.load(ws, bind=True, base=base, application=dict(useStandalone=True))
+        key = ws.state["apps"][-1]["id"]
+        write(Path(project["path"]), MODULE, LOCAL)
+        with patch("standalone.run", side_effect=ValueError("ibcmd · 42")) as command:
+            self.assertEqual(self.update(ws, key)[0], "error")
+            self.assertEqual(command.call_args.args[2:4], ("config", "import"))
+            self.assertEqual(command.call_count, 1)
+            self.assertIn("42", ws.platform.progress["message"])
+            self.assertFalse(ws.platform.progress.get("synchronized"))
+            write(self.db.trees[""], MODULE, REMOTE)
+            with patch("infobase_sync.generation_id", wraps=self.db.generation) as read:
+                self.assertEqual(self.update(ws, key)[0], "review")
+                self.assertTrue(read.called)
+                self.assertEqual(read.call_args.args[1]["database"]["name"], "copy")
+            self.assertEqual(command.call_count, 1)
+            self.assertEqual(self.database(), REMOTE)
+        ws.close()
+
+    def test_stock_dump_and_delta_after_mac_import(self):
+        import fast_ibcmd
+        from process_log import ProcessLog
+
+        ws = self.workspace(self.outside)
+        tree = self.db.trees[""]
+        obj = "Catalogs/Товары.xml"
+        raw = self.database(obj).replace("<Comment/>", "<Comment/><Shortcut>Cmd+Option+F</Shortcut>")
+        write(tree, obj, raw)
+
+        def fast(folder, base, output, **options):
+            self.db.export(folder, base, output, **options)
+            write(output, obj, raw.replace("Cmd+Option+", "Ctrl+Alt+"))
+            fast_ibcmd.mac_shortcuts(output)
+
+        with patch("project_setup.export", fast):
+            project = self.load(ws, bind=True, base=self.base("db", useStandalone=True))
+        self.assertEqual((Path(project["path"]) / obj).read_bytes(), (tree / obj).read_bytes())
+        key = ws.state["apps"][-1]["id"]
+        job = self.job(ws, key)
+        self.db.exports.clear()
+        self.assertIsNone(COMPARE_ONLY(job, self.folder, job.base, ProcessLog(lambda _: None, "compare", 1)))
+        self.assertEqual(self.db.exports, [""])
+        write(tree, MODULE, REMOTE)
+        with patch("infobase_sync.export_delta", wraps=self.db.delta) as delta:
+            self.assertEqual(self.update(ws, key), ("review", []))
+        delta.assert_called_once()
+        self.assertEqual([row["file"] for row in ws.platform.review.rows], [MODULE])
 
     def test_import_of_an_extension(self):
         ws = self.workspace(self.outside)

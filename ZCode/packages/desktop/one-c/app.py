@@ -1293,7 +1293,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply(dict(writes=project_writes.unfinished(workspace)))
                 return
             # 取消不写入项目，不能在合并写锁后面等待。
-            if self.path == '/api/workspace' and body.get('op') in ('stopOperation', 'listExtensions', 'cancelExtensionList'):
+            if self.path == '/api/workspace' and body.get('op') in ('stopOperation', 'listExtensions', 'cancelExtensionList', 'checkDatabase'):
                 self.reply(workspace.change(body))
                 return
             if self.path == '/api/workspace' and body.get('op') != 'finishWrite':
