@@ -57,7 +57,8 @@ def check_link_fallback(base):
     activity = ProcessLog(lambda _: None, "Import", 1)
     source = b"<MetaDataObject><Configuration><Properties><Name>Sample</Name></Properties></Configuration></MetaDataObject>"
 
-    def fast(db, work, out, log):
+    def fast(family, db, work, out, log):
+        assert family == "8.3.27"
         out.mkdir()
         (out / "Configuration.xml").write_bytes(source)
         (out / "ConfigDumpInfo.xml").write_bytes(b"index")
@@ -87,7 +88,7 @@ def check_link_fallback(base):
         assert set(files) == {"Configuration.xml"}
 
     with (workspace_scope(SimpleNamespace(runtime=base)),
-          patch.object(fast_ibcmd, "check_reader"),
+          patch.object(fast_ibcmd, "check_reader", return_value="8.3.27"),
           patch.object(fast_ibcmd, "read_generation", return_value="a" * 40),
           patch.object(fast_ibcmd, "parallel_export", fast),
           patch("standalone.run", stock)):
@@ -172,6 +173,10 @@ def module_search(base):
     drafts = {scope + rel: text() for rel in names[2::3]}
     drafts[scope + names[3]] = ""
     dump = Dump(root)
+    # Exercise the populated directory index even on freshly generated data.
+    for folder in root.rglob("*"):
+        if folder.is_dir():
+            os.utime(folder, (1700000000, 1700000000))
     dump.module_index = core.ModuleIndex()
     with ThreadPoolExecutor(max_workers=2) as pool:
         sources.inventory(root, full_copy=True, pool=pool, modules=dump.module_index)

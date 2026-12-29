@@ -7,7 +7,10 @@ use std::fs::{self, Metadata};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
+
+// Cover even a filesystem with a two-second modification-time resolution.
+pub const STAMP_MARGIN: Duration = Duration::from_secs(2);
 
 pub fn linked(info: &Metadata) -> bool {
     #[cfg(windows)]
@@ -32,8 +35,12 @@ impl Stamp {
     fn new(info: &Metadata) -> Option<Self> {
         #[cfg(unix)]
         use std::os::unix::fs::MetadataExt;
+        let modified = info.modified().ok()?;
+        if modified.elapsed().ok()? < STAMP_MARGIN {
+            return None;
+        }
         Some(Self {
-            modified: info.modified().ok()?,
+            modified,
             #[cfg(unix)]
             identity: (info.dev(), info.ino(), info.ctime(), info.ctime_nsec()),
             #[cfg(windows)]

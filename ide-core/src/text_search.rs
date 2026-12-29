@@ -1,7 +1,7 @@
 // Search UTF-8 without allocating Python strings for files or nonmatching lines.
 // Worker threads never call Python, including after cancellation.
-use crate::hashes::stamp;
-use crate::module_index::{linked, Misses, ModuleIndex};
+use crate::hashes::search_stamp;
+use crate::module_index::{linked, Misses, ModuleIndex, STAMP_MARGIN};
 use memchr::memmem::Finder;
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::*;
@@ -12,7 +12,7 @@ use std::io;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 const TICK: Duration = Duration::from_millis(25);
 type Lines = Vec<(usize, String, bool)>;
@@ -50,6 +50,7 @@ fn pool() -> &'static Pool {
 struct Query {
     index: ModuleIndex,
     misses: Misses,
+    cutoff: SystemTime,
     root: PathBuf,
     canonical: PathBuf,
     excluded: HashSet<String>,
@@ -215,7 +216,7 @@ impl Query {
         let before = if self.drafts.contains_key(rel) {
             None
         } else {
-            stamp(&path).ok().flatten()
+            search_stamp(&path, self.cutoff)
         };
         if let Some(key) = &before {
             if self.misses.lock().unwrap().get(&path) == Some(key) {
@@ -247,7 +248,7 @@ impl Query {
         let hits = self.lines(source);
         if hits.is_empty() {
             if let Some(key) = before {
-                if stamp(&path).ok().flatten().as_ref() == Some(&key) {
+                if search_stamp(&path, self.cutoff).as_ref() == Some(&key) {
                     self.misses.lock().unwrap().insert(path, key);
                 }
             }
@@ -480,6 +481,7 @@ impl ModuleIndex {
         let query = Arc::new(Query {
             index: self.clone(),
             misses: self.misses(&needle, sensitive, panel),
+            cutoff: SystemTime::now() - STAMP_MARGIN,
             canonical: py.detach(|| fs::canonicalize(&root))?,
             root,
             excluded,
