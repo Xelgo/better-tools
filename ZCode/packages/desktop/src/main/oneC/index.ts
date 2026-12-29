@@ -379,7 +379,7 @@ export async function showOneCWindow(root?: OneCWorkspace["root"], refreshMenu?:
       if (line === "debug error") {
         errorPending = true;
         win.webContents.send("one-c:debug-error-pending");
-      } else if (!win.isFocused()) {
+      } else if (win.isMinimized() || !win.isVisible() || !win.isFocused()) {
         void raiseDebugWindow();
       }
     });
