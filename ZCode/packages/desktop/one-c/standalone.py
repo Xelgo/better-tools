@@ -156,9 +156,12 @@ def _server(folder, base, flags, on_return, timeout, *, reading=False):
                 raise PlatformFailure(str(failure(tr("Расширение конфигурации не найдено."))), "", reason="ExtensionNotFound")
             if requires_full_dump(output):
                 raise PlatformFailure(str(failure(tr("Требуется полная выгрузка конфигурации."))), "full export is required")
-        if result.returncode:
-            raise failure(tr("Код завершения {code}. Проверьте состояние базы.", {"code": result.returncode}))
-        raise failure(tr("Платформа сообщила об ошибке или предупреждении. Проверьте состояние базы."))
+        message = (tr("Код завершения {code}. Проверьте состояние базы.", {"code": result.returncode})
+                   if result.returncode else tr("Платформа сообщила об ошибке или предупреждении. Проверьте состояние базы."))
+        if reading:
+            raise failure(message)
+        details = server_database.diagnostic(base, output, passwords=(secret, password))
+        raise PlatformFailure(str(failure(message)) + "\n" + details[-1400:], details, details=details[-4000:])
     if operation == ("config", "generation-id"):
         matches = re.findall(r"(?im)^[ \t]*([0-9a-f]{40})[ \t]*$", output)
         if len(matches) != 1:
@@ -195,8 +198,15 @@ def export(folder, base, target, index=False, *, extension="", on_return=None):
     if server_database.direct(base):
         if index:
             raise ValueError(tr("Недопустимая операция чтения СУБД."))
-        if extension or not fast_ibcmd.export(folder, base, target, on_return):
+
+        def stock():
             read_server(folder, base, "export", target=target, extension=extension, on_return=on_return)
+
+        if extension:
+            stock()
+        else:
+            fast_ibcmd.server_read(lambda: fast_ibcmd.export(folder, base, target, on_return),
+                                   stock, reader_processes.current_activity())
     elif index:
         target.mkdir()
         options = ["--extension=" + extension] if extension else []

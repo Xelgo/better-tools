@@ -37,6 +37,7 @@ class ProcessLog:
         self.event = event
         self.importing = False
         self.fast_export_failed = False
+        self.fast_export_reason = ""
         self.fast_exported = False
         self.publish = publish
         self.title = title

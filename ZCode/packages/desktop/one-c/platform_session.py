@@ -62,7 +62,8 @@ def import_failure(label, base, name, scratch, error):
     for prefix in (scratch.as_posix(), "local:///" + scratch.name):
         output = output.replace(prefix + "/input/", "")
     output = output.replace(str(scratch / "input") + os.sep, "")
-    output = client_auth.redact(base, output)
+    output = (server_database.diagnostic(base, output) if server_database.autonomous(base)
+              else client_auth.redact(base, output))
     context = tr("Расширение {name}", {'name': name}) if name else tr("Основная конфигурация")
     if error.reason:
         context += " · " + error.reason
@@ -377,13 +378,27 @@ class PlatformSession:
         try:
             output = self._execute(flags, timeout)
         except PlatformFailure as exc:
+            from infobase_sync import requires_full_dump
+
+            output = server_database.diagnostic(self.base, exc.output)
+            details = server_database.diagnostic(self.base, exc.details) if exc.details else output
             message = server_database.problem(exc.output, reading=False)
             error = server_database.work_error("ibsrv", message or tr("Платформа отклонила команду. Проверьте состояние базы."))
-            if exc.reason == "ExtensionNotFound":
-                raise PlatformFailure(str(error), "", reason=exc.reason) from None
-            raise error from None
-        except (OSError, ValueError, subprocess.TimeoutExpired):
+            reason = "FullExportRequired" if requires_full_dump(exc.output) else exc.reason
+            safe_reason = reason if reason in ("FullExportRequired", "ExtensionNotFound") else None
+            summary = (str(error) + "\n" + output[-1400:]).strip()
+            raise PlatformFailure(summary, output, reason=safe_reason, details=details[-4000:]) from None
+        except (OSError, subprocess.TimeoutExpired):
+            if flags[0] in ("/LoadConfigFromFiles", "/UpdateDBCfg"):
+                if not self.alive():
+                    message = (tr("Сервер завершился во время загрузки. Проверьте состояние базы.")
+                               if flags[0] == "/LoadConfigFromFiles" else tr("Сервер завершился во время применения. Проверьте состояние базы."))
+                else:
+                    message = tr("Не удалось завершить запись. Проверьте состояние базы.")
+                raise server_database.work_error("ibsrv", message) from None
             raise server_database.hold_error() from None
+        except ValueError as exc:
+            raise server_database.work_error("ibsrv", server_database.diagnostic(self.base, str(exc))) from None
         if flags[0] == "/GetConfigGenerationID":
             values = set(_GENERATION.findall(output))
             if len(values) != 1:

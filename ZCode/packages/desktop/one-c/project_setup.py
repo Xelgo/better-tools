@@ -251,14 +251,17 @@ EXTENSION_TIMEOUT = 60
 
 
 def server_generation(folder, base, name, activity, label):
+    def stock():
+        if activity:
+            activity.step(tr("{label} · Поколение", {"label": label}),
+                          server_database.command(base, "ibcmd", "generation-id"))
+        return standalone.read_server(folder, base, "generation-id", extension=name,
+                                      on_return=activity.returned if activity else None)
+
     # The pinned reader only implements generation-id for the main configuration.
-    if not name and (value := fast_ibcmd.generation(folder, base, activity, label)):
-        return value
-    if activity:
-        activity.step(tr("{label} · Поколение", {"label": label}),
-                      server_database.command(base, "ibcmd", "generation-id"))
-    return standalone.read_server(folder, base, "generation-id", extension=name,
-                                  on_return=activity.returned if activity else None)
+    if name:
+        return stock()
+    return fast_ibcmd.server_read(lambda: fast_ibcmd.generation(folder, base, activity, label), stock, activity)
 
 
 def check_database(platform, base):
@@ -268,8 +271,8 @@ def check_database(platform, base):
 def list_extensions(platform, base):
     folder = platform.platform_folder(base)
     if server_database.direct(base):
-        names = fast_ibcmd.extensions(folder, base)
-        return names if names is not None else standalone.read_server(folder, base, "extension list")
+        return fast_ibcmd.server_read(lambda: fast_ibcmd.extensions(folder, base),
+                                      lambda: standalone.read_server(folder, base, "extension list"))
     if base.get("useStandalone"):
         try:
             # 顶层 extension list 不支持 --user，必须用 config 子命令才能按绑定的用户登录。

@@ -58,9 +58,15 @@ def check_reader(folder, base):
         raise Unavailable(tr("программа недоступна"))
     if os.path.lexists(BINARY.with_name("ibcmd-rs.toml")):
         raise Unavailable(tr("рядом с программой есть ibcmd-rs.toml"))
-    size = 0 if server_database.direct(base) else (Path(base["folder"]) / "1Cv8.1CD").stat().st_size
-    # Estimate peak usage from the file size and reserve 1 GiB for the system.
-    if available_memory() < max(1 << 30, size * 3 // 2) + (1 << 30):
+    # Round a measured 3.2 GB peak for a large server export up to 4 GiB. Reserve 1 GiB for the OS.
+    if server_database.direct(base):
+        peak = 4 << 30
+    else:
+        size = (Path(base["folder"]) / "1Cv8.1CD").stat().st_size
+        peak = max(1 << 30, size * 3 // 2)
+    if available_memory() < peak + (1 << 30):
+        if server_database.direct(base):
+            raise Unavailable(tr("для быстрой выгрузки серверной базы нужно 5 ГиБ доступной памяти"))
         raise Unavailable(tr("недостаточно свободной памяти"))
 
 
@@ -97,21 +103,43 @@ def _read(base, work, target, on_return, *, extensions=False):
     streams = result.stdout, result.stderr
     if result.returncode or any(re.search(rb"\[(?:ERROR|FATAL)\s*\]", stream, re.I) for stream in streams):
         if direct:
-            server_database.check_error(b"\n".join(streams).decode("utf8", errors="replace"))
-            if result.returncode:
-                raise Unavailable(server_database.exit_message("ibcmd-rs", result.returncode))
+            server_database.check_error(base, b"\n".join(streams).decode("utf8", errors="replace"))
         if result.returncode:
             raise Unavailable(tr("код завершения {code}", {"code": result.returncode}))
         raise Unavailable(tr("программа сообщила об ошибке"))
     return result.stdout
 
 
-def fallback(activity, reason):
+def server_read(fast, stock, activity=None):
+    """Keep the reason for a fallback even in requests without a process log."""
+    try:
+        result = fast()
+    except Unavailable as exc:
+        reader_processes.check_batch()
+        reason = str(exc)
+    else:
+        if result is not None and result is not False:
+            return result
+        reason = activity.fast_export_reason if activity else ""
+    try:
+        return stock()
+    except ValueError as exc:
+        if not reason:
+            raise
+        raise ValueError("ibcmd-rs · " + reason + "\n" + str(exc)) from None
+
+
+def fallback(base, activity, reason):
     reader_processes.check_batch()
     if activity:
         activity.fast_export_failed = True
+        activity.fast_export_reason = reason
         if activity.event:
+            if server_database.direct(base):
+                reason = str(server_database.failure(reason))
             activity.event("info", tr("Вместо ibcmd-rs используется ibcmd · {reason}", {"reason": reason}))
+    elif server_database.direct(base):
+        raise Unavailable(reason)
 
 
 def ready(folder, base, activity):
@@ -123,9 +151,9 @@ def ready(folder, base, activity):
         check_reader(folder, base)
         return True
     except Unavailable as exc:
-        fallback(activity, str(exc))
+        fallback(base, activity, str(exc))
     except (OSError, ValueError, subprocess.TimeoutExpired):
-        fallback(activity, tr("не удалось проверить доступность программы или памяти"))
+        fallback(base, activity, tr("не удалось проверить доступность программы или памяти"))
     return False
 
 
@@ -135,15 +163,24 @@ def extensions(folder, base):
     try:
         with temporary_directory(prefix="bt-extensions-") as work:
             raw = _read(base, work, None, None, extensions=True)
-            return server_database.extension_names(raw.decode("utf-8-sig"))
-    except (Unavailable, OSError, UnicodeError, subprocess.TimeoutExpired):
+            names = server_database.extension_names(raw.decode("utf-8-sig"))
+            if names is not None:
+                return names
+    except (OSError, UnicodeError, subprocess.TimeoutExpired):
         reader_processes.check_batch()
-        return None
+    raise Unavailable(tr("не удалось прочитать список расширений"))
 
 
 def generation(folder, base, activity, label):
     if not ready(folder, base, activity):
         return None
+    if activity is None and server_database.direct(base):
+        import sql_certificate
+
+        db = base["database"]
+        if (db["dbms"] == server_database.SQL_SERVER and not db.get("trustServerCertificate")
+                and sql_certificate.untrusted(db["server"])):
+            raise server_database.failure("ibcmd-rs · " + server_database.certificate_error())
     if activity:
         activity.step(tr("{label} · Поколение", {"label": label}), server_database.command(base, "ibcmd-rs", "generation-id"))
     try:
@@ -153,9 +190,9 @@ def generation(folder, base, activity, label):
                 raise Unavailable(tr("не удалось прочитать версию конфигурации"))
             return raw.decode("ascii").lower()
     except Unavailable as exc:
-        fallback(activity, str(exc))
+        fallback(base, activity, str(exc))
     except (OSError, subprocess.TimeoutExpired):
-        fallback(activity, tr("не удалось получить версию конфигурации"))
+        fallback(base, activity, tr("не удалось получить версию конфигурации"))
     return None
 
 
@@ -237,8 +274,12 @@ def restore_form(folder, base, root, rel, guid, activity, on_return):
 
 def export(folder, base, target, on_return=None):
     activity = reader_processes.current_activity()
-    if target.exists() or not ready(folder, base, activity):
+    if not ready(folder, base, activity):
         return False
+    existing = target.exists()
+    if existing and (not checked(target).is_dir() or any(target.iterdir())):
+        raise ValueError(tr("Выберите новую или пустую папку XML · {path}", {"path": str(target)}))
+    publishing = False
     if activity:
         activity.command(server_database.command(base, "ibcmd-rs", "export"))
         if server_database.direct(base) and activity.event:
@@ -255,14 +296,17 @@ def export(folder, base, target, on_return=None):
             for rel, guid in unknown.items():
                 restore_form(folder, base, out, rel, guid, activity, on_return)
             reader_processes.check_batch()
-            move_verified(out, target)
+            publishing = True
+            if existing:
+                for child in list(out.iterdir()):
+                    move_verified(child, target / child.name)
+            else:
+                move_verified(out, target)
     except (Unavailable, OSError, subprocess.TimeoutExpired) as exc:
-        if target.exists():
+        if publishing or (target.exists() and (not existing or any(checked(target).iterdir()))):
             raise
         reason = str(exc) if isinstance(exc, Unavailable) else tr("не удалось выполнить выгрузку")
-        if server_database.direct(base):
-            reason = str(server_database.failure(reason))
-        fallback(activity, reason)
+        fallback(base, activity, reason)
         if activity:
             activity.step(activity.current["title"], server_database.command(base, "ibcmd", "export")
                           if server_database.direct(base) else "ibcmd config export")
