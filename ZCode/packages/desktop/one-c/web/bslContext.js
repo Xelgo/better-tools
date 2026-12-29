@@ -33,7 +33,7 @@ window.bslContext = (() => {
     badge.disabled = !unavailable(info);
     if (info.state === "ready") {
       badge.textContent = engineName + " " + (info.version || "");
-      badge.title = tr("Ctrl+Пробел — подсказки");
+      badge.title = active.support === 0 ? badge.textContent : tr("Ctrl+Пробел — подсказки");
     } else if (info.state === "starting") {
       badge.textContent = info.reason || tr("{engineName} · запуск…", { engineName: (engineName) + "" });
       badge.title = badge.textContent;
@@ -161,6 +161,7 @@ window.bslContext = (() => {
     models.set(t.model,t);
     if (t.support === 0) {
       window.bslDiagnostics?.detach(t);
+      if (!projects.forPath(t.path)?.data.delivery.error) void ensureStarted(t.path);
       return;
     }
     ensureStarted(t.path);
@@ -179,10 +180,13 @@ window.bslContext = (() => {
   async function request(action,model,pos,token) {
     const t=models.get(model);
     const server=t && serverFor(t.path);
-    if (!t || t.support === 0 || server?.state !== "ready" || token.isCancellationRequested) return;
+    if (!t || server?.state !== "ready" || token.isCancellationRequested) return;
+    const locked = t.support === 0;
+    if (locked && action !== "hover" && action !== "signatureHelp") return;
+    // 只读模块没有诊断订阅。借用预览缓冲区，让读端在请求结束时关闭文档或恢复草稿。
     const version=model.getVersionId();
-    const {result}=await rpc({action,path:t.path,preview:t.preview,text:model.getValue(),line:pos.lineNumber-1,character:pos.column-1});
-    if (t.support && server===serverFor(t.path) && !model.isDisposed() && version===model.getVersionId() && !token.isCancellationRequested) return result;
+    const {result}=await rpc({action,path:t.path,preview:t.preview || locked,text:model.getValue(),line:pos.lineNumber-1,character:pos.column-1});
+    if (locked === (t.support === 0) && server===serverFor(t.path) && !model.isDisposed() && version===model.getVersionId() && !token.isCancellationRequested) return result;
   }
   function group(type, source) {
     return projects.contextGroup(type, source);
@@ -706,7 +710,7 @@ window.bslContext = (() => {
     if (!bslCodePrefix(before)) return {suggestions:[]};
     const t = scope ? await scope.tab : models.get(model);
     const server = t && serverFor(t.path);
-    const cancelled = () => model.isDisposed() || token.isCancellationRequested ||
+    const cancelled = () => model.isDisposed() || token.isCancellationRequested || (!scope && t?.support === 0) ||
       (t && server !== serverFor(t.path)) ||
       (scope && (!scope.valid() || t?.model?.isDisposed()));
     if (cancelled() || model.getVersionId() !== version || (scope?.requireSource && !t)) return {suggestions:[]};

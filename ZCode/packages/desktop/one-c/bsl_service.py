@@ -45,8 +45,9 @@ def same_volume(first, second):
 def analyzer_environment(cache):
     # 大型配置启动时并行读取会造成磁盘访问峰值。只限制本次分析器进程。
     env = os.environ.copy()
-    workers = str(min(4, os.cpu_count() or 1))
-    env.setdefault('BSL_VFS_READERS', '2')
+    cores = os.cpu_count() or 1
+    workers = str(max(1, min(8, (cores - 2) // 2)))
+    env.setdefault('BSL_VFS_READERS', '2' if cores <= 8 else '4')
     env.setdefault('BSL_LSP_WORKERS', workers)
     env.setdefault('RAYON_NUM_THREADS', workers)
     if cache:
@@ -866,7 +867,7 @@ class LanguageServer:
         finally:
             self.pending.pop(key,None)
 
-    def _sync(self, uri, text, *, force=False):
+    def _sync(self, uri, text, *, force=False, collect=True):
         version, previous = self.versions.get(uri, (0, None))
         if not force and text == previous:
             return
@@ -876,7 +877,7 @@ class LanguageServer:
             self.reports.pop((uri, version), None)
             self.document_serial += 1
             version = self.document_serial
-            if not self.pull:
+            if collect and not self.pull:
                 self.reports[uri, version] = Future()
         doc = dict(uri=uri, version=version)
         if not opened:
@@ -1060,7 +1061,7 @@ class LanguageServer:
         # check must not hold up completion in an unrelated editor.
         with self.requests:
             lock = self.documents.setdefault(uri, threading.Lock())
-        preview = body.get('preview') is True and action in ('diagnostic', 'hover')
+        preview = body.get('preview') is True and action in ('diagnostic', 'hover', 'signatureHelp')
         with lock, self._preview_buffer(uri, preview):
             if action == 'close':
                 self._close_document(uri)
@@ -1093,7 +1094,7 @@ class LanguageServer:
             line, char = body['line'], body['character']
             if not all(isinstance(n,int) and n>=0 for n in (line,char)):
                 raise ValueError(tr('Неверная позиция'))
-            self._sync(uri, text)
+            self._sync(uri, text, collect=not preview)
             params = dict(textDocument=dict(uri=uri), position=dict(line=line,character=char))
             if action == 'completion':
                 params['context']=dict(triggerKind=1)

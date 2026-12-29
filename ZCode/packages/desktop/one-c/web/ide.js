@@ -591,7 +591,7 @@ function ensureLoaded(t) {
 function updateEditorAccess(t) {
   // The user goes on typing during an automatic save.
   const locked = t.mode === "xml" || (!!t.saving && !t.quiet) || t.support === 0;
-  $("bslStatus").hidden = t.mode !== "bsl" || locked;
+  $("bslStatus").hidden = t.mode !== "bsl" || !!projects.forPath(t.path)?.data.delivery.error;
   editor.updateOptions({ readOnly: locked, domReadOnly: locked });
 }
 function refreshDocumentAccess(t) {
