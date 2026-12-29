@@ -73,6 +73,10 @@
 
 ## Как начать
 
+Видео на 5 минут, со звуком: установка, импорт из базы, первая правка в расширении и отладчик.
+
+https://github.com/user-attachments/assets/aa9fd1b1-81f3-491f-93a1-717e4b3bd31e
+
 1. Для Windows x64 скачайте [Better Tools Starter](https://github.com/Xelgo/better-tools/releases/latest), распакуйте ZIP и запустите `Better Tools Starter.exe`.
 2. Откройте **Настройки**, нажмите **Проверить обновления** и в окне **Версии** установите IDE. Вход в GitHub и GitHub CLI для этого не нужны (начиная со стартера 1.1.5).
 3. Там же в настройках нажмите **Скачать** в строке [BSL Analyzer](docs/starter.md#bsl-analyzer). Это можно сделать ещё до установки IDE, файл будет доступен во всех рабочих областях профиля.
@@ -102,8 +106,6 @@
 - Синхронизация IDE с базой 1С, видео: [YouTube](https://www.youtube.com/watch?v=sTx9H8XTOJs) · [Rutube](https://rutube.ru/video/6d55b4a9ae1bfeacba8791f54b440af2/)
 - [Статья о Better Tools на Инфостарте](https://infostart.ru/1c/articles/2886609/)
 - [Группа обсуждения в Telegram](https://t.me/BetterTools_1c)
-
-<!-- место для видео -->
 
 ## Разработчикам проекта
 
