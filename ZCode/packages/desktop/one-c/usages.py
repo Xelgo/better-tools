@@ -655,43 +655,11 @@ class Object:
             return None
         return MEMBER if before.endswith(".") or rel.endswith(FIELD_FILES) else None
 
-    def restriction(self, text, match, owner):
-        before = text[:match.start()].rstrip()
-        if self.reference(text, match.start()):
-            return "запрос"
-        if self.kind in ("SessionParameter", "FunctionalOption"):
-            if before.endswith("&"):
-                return "запрос" if self.kind == "SessionParameter" else POSSIBLE
-            return None
-        if before.endswith(("&", "#")) or re.search(r"\b(?:КАК|AS)\s*$", before, re.I):
-            return None
-        if self.kind in FIELDS:
-            prefix = re.search(r"(\w+)\s*\.$", before)
-            if prefix and prefix[1].casefold() in KIND_BY_NAME:
-                return None
-            return MEMBER
-        if before.endswith("."):
-            return None
-        own = owner.casefold().split(".")[:2] == [self.kind.casefold(), self.key]
-        if before.count('"') % 2:
-            # A template can receive the restricted table as a string parameter.
-            return "запрос" if own and re.search(r"#\w+\s*\([^)]*$", before) else None
-        qualifier = text[match.end():].lstrip().startswith(".")
-        if own and (not before or qualifier):
-            return "запрос"
-        # Another restriction can refer to the implicit name of a table in a subquery.
-        if qualifier and any(KIND_BY_NAME.get(kind.casefold().replace("ё", "е")) == self.kind
-                             and name.casefold() == self.key and not alias for kind, name, alias in TABLE.findall(text)):
-            return "запрос"
-        return None
-
     def markup(self, rel, text, match, stack, extends):
         tag, tags = stack[-1][0], {t for t, _ in stack}
         call = self.calls.get(match.group().casefold())
         if call:
             return POSSIBLE if call.markup(rel, text, match, stack, False) == POSSIBLE else None
-        if tag == "condition" and rel.endswith("/Ext/Rights.xml") and match.group().casefold() == self.key:
-            return self.restriction(text, match, stack[-2][1] if stack[-2][0] == "object" else "")
         if match.group().lower() not in self.ids and not self.reference(text, match.start()):
             return self.unqualified(rel, text, match, tag, tags)
         if "BaseForm" in tags:
@@ -843,8 +811,6 @@ class Member:
             form = self.qualified.search(text, max(0, match.start() - 256), match.start())
             if not form or not form[1]:
                 return None
-        elif "condition" in tags and rel.endswith("/Ext/Rights.xml"):
-            return self.query(text[:match.start()], text[match.end():])
         elif tags & QUERIES:
             before = text[text.rfind(">", 0, match.start()) + 1:match.start()]
             if commented(before.split("\n")[-1]):
@@ -906,9 +872,73 @@ def role_owner(text, markup, pos):
         size *= 2
 
 
+CONDITION_TOKEN = re.compile(r"\w+|\S")
+DOT = re.compile(r"\s*\.")
+BRANCH = words("Тогда Then Иначе Else")
+
+
+def condition_words(query, matches):
+    """Read each gap once. Parentheses inside quoted arguments do not close the call."""
+    offset, prev, last, quoted, call = 0, "", "", False, 0
+    for match in matches:
+        for token in CONDITION_TOKEN.finditer(query, offset, match.start()):
+            word = token[0].casefold()
+            if word == '"':
+                quoted = not quoted
+            elif not quoted and word == "(" and (call or prev == "#"):
+                call += 1
+            elif not quoted and word == ")" and call:
+                call -= 1
+            prev, last = last, word
+        yield match, prev, last, quoted, call
+        offset = match.start()
+
+
+def restriction_filter(target, query, context):
+    """Classify a name by its neighbours and the owner of this condition."""
+    tag, owner = context
+    field = isinstance(target, Member)
+    obj = target.owner if field else target
+    parts = owner.casefold().split(".", 2)
+    own = tag == "restrictionTemplate" or parts[:2] == [obj.kind.casefold(), obj.key]
+    other = parts[1] if not own and len(parts) > 1 else None
+    implicit = not field and not own and any(
+        KIND_BY_NAME.get(k.casefold().replace("ё", "е")) == obj.kind and n.casefold() == obj.key and not alias
+        for k, n, alias in TABLE.findall(query))
+
+    def classify(match, prev, last, quoted, call):
+        if not field and obj.reference(query, match.start()):
+            return "запрос"
+        if not field and obj.kind in ("SessionParameter", "FunctionalOption"):
+            kind = "запрос" if obj.kind == "SessionParameter" else POSSIBLE
+            return kind if last == "&" else None
+        prefix = prev if last == "." else ""
+        if last in ("#", "&", "как", "as") or prefix.replace("ё", "е") in OWNER_KIND:
+            return None
+        # 子查询的来源不能决定外层字段的归属。只有明确属于其他对象时才排除。
+        if field:
+            return None if prefix and prefix == other else QUERY_FIELD
+        if obj.kind in FIELDS:
+            return None if obj.kind == "Constant" and last == "." else MEMBER
+        if last == ".":
+            return None
+        if quoted:
+            return "запрос" if own and call else None
+        start = not last or prev == "#" and last in BRANCH
+        qualifier = (own or implicit) and DOT.match(query, match.end())
+        return "запрос" if own and start or qualifier else None
+
+    return classify
+
+
+def restriction_title(context):
+    tag, owner = context
+    return tr("шаблон {name}", {"name": owner}) if tag == "restrictionTemplate" else owner
+
+
 class ConditionMatch:
-    def __init__(self, match, raw, offsets, start):
-        self.match = match
+    def __init__(self, match, raw, offsets, start, context):
+        self.match, self.context = match, context
         first, last = offsets[match.start()], offsets[match.end() - 1]
         self.pos = start + first
         end = raw.index(";", last) + 1 if raw.startswith("&#", last) else last + 1
@@ -1143,15 +1173,22 @@ class Search:
         query, offsets = xml_text(raw)
         if "//" in query or "/*" in query:
             query = QUERY_COMMENT.sub(mask_comment, query)
-        owner = None
-        for match in self.pattern.finditer(query):
-            if owner is None:
-                tag, owner = role_owner(text, markup, part.start())
-                title = tr("шаблон {name}", {"name": owner}) if tag == "restrictionTemplate" else owner
-                stack = [("Rights", ""), (tag, owner), ("condition", "")]
-            kind = self.target.markup(rel, query, match, stack, extends)
+        if not self.pattern.search(query):
+            return
+        context = role_owner(text, markup, part.start())
+        title = restriction_title(context)
+        stack = [("Rights", ""), context, ("condition", "")]
+        target = self.target
+        field = isinstance(target, Member) and target.field
+        classify = restriction_filter(target, query, context) if field or isinstance(target, Object) else None
+        key = target.words[0].casefold()
+        for match, prev, last, quoted, call in condition_words(query, self.pattern.finditer(query)):
+            if classify and match[0].casefold() == key:
+                kind = classify(match, prev, last, quoted, call)
+            else:
+                kind = target.markup(rel, query, match, stack, extends)
             if kind:
-                yield ConditionMatch(match, raw, offsets, part.start(1)), kind, title, ""
+                yield ConditionMatch(match, raw, offsets, part.start(1), context), kind, title, ""
 
     def markup(self, rel, text, extends):
         if extends and self.target.adopted(rel) and "<ObjectBelonging>Adopted<" in text:

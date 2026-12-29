@@ -7,6 +7,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 from uuid import uuid4
+from xml.sax.saxutils import escape
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ZCode/packages/desktop/one-c"))
@@ -52,6 +53,88 @@ class RenameRights(unittest.TestCase):
     def review(self, ws, suffix=""):
         return attribute_rename.run(ws, dict(path=CARD, fqn="Catalog.Товары" + suffix,
                                              wizard=True, objectRename=not suffix))
+
+    def check_conditions(self, cases, suffix=".Attribute.Артикул", owner="Catalog.Товары"):
+        ws = self.workspace()
+        for query, count in cases:
+            with self.subTest(query=query):
+                encoded = escape(query, {'"': "&quot;"})
+                write(self.root, ROLE, rights(encoded).replace("<name>Catalog.Товары</name>", f"<name>{owner}</name>"))
+                rows = [r for r in self.review(ws, suffix)["attention"] if r["path"] == ROLE]
+                self.assertEqual(len(rows), count, rows)
+
+    def test_outer_field_after_subquery(self):
+        self.check_conditions([
+            ("Т ГДЕ Ссылка В (ВЫБРАТЬ Н.Объект ИЗ РегистрСведений.Настройки КАК Н ГДЕ Н.Польз = &Польз) И Артикул = 1", 1),
+            ('Т ГДЕ Ссылка В (ВЫБРАТЬ Н.Объект ИЗ РегистрСведений.Настройки КАК Н ГДЕ Вид = "x") И Артикул = 1', 1),
+            ("Т ГДЕ Ссылка В (ВЫБРАТЬ Н.Объект ИЗ РегистрСведений.Настройки КАК Н ГДЕ К <> 1) И Артикул = 1", 1),
+            ('#Ш("ИЗ Справочник.Другие КАК Д", "Артикул")', 1),
+            ("Т ГДЕ Ссылка В (ВЫБРАТЬ Т.Объект ИЗ РегистрСведений.Настройки КАК Т ГДЕ Т.Польз = &Польз) И Т.Артикул = 1", 1),
+        ])
+
+    def test_ambiguous_fields(self):
+        self.check_conditions([
+            ("ГДЕ Артикул В (ВЫБРАТЬ Н.Код ИЗ РегистрСведений.Настройки КАК Н)", 1),
+            ("ИЗ Справочник.Другие КАК Д, Справочник.Товары КАК Т ГДЕ Артикул=1", 1),
+            ("Справочник.Артикул", 0), ("#Артикул(", 0), ("&Артикул", 0),
+            ("Код КАК Артикул", 0), ("Code AS Артикул", 0),
+            ("// Артикул\nТ.Артикул /* Артикул */", 1),
+        ])
+        self.check_conditions([("Заказ ГДЕ Заказ.Артикул", 0), ("Заказ ГДЕ Т.Артикул", 1)], owner="Document.Заказ")
+
+    def test_bare_tables(self):
+        self.check_conditions([
+            ("#Если &А #Тогда Товары #Иначе Товары #КонецЕсли", 2),
+            ("#If &A #Then Товары #Else Товары #EndIf", 2),
+            ("#Если &А #Тогда Т #ИначеЕсли &Б #Тогда Товары #КонецЕсли", 1),
+            ('#Ш("ЗначениеРазрешено(Склад)", "Товары.Артикул")', 1),
+            ('Т ГДЕ Т.Код = "Товары.Артикул"', 0),
+            ("ИЗ Документ.Заказ.Товары КАК Товары ГДЕ Товары.Номенклатура", 1),
+        ], suffix="")
+        template = "<restrictionTemplate><name>Отбор</name><condition>Товары ГДЕ Товары.Код = 1</condition></restrictionTemplate>"
+        write(self.root, ROLE, rights("Т", template))
+        rows = self.review(self.workspace())["attention"]
+        self.assertEqual([r["before"] for r in rows], ["Товары", "Товары"])
+
+    def test_constant_and_common_attribute(self):
+        ws = self.workspace()
+        dump = ws.resolve(CARD)[0]
+        for kind, expected in (("Constant", ["организация", "ОРГАНИЗАЦИЯ"]), ("CommonAttribute", ["Организация"])):
+            target = usages.Object(dump, kind + ".Организация", {(kind, "организация"): "Организация"}, [dump], set())
+            scan = usages.Search(target, [(dump, "", True)], {}, [], ws)
+            text = rights("Т.Организация = Константы.организация И Constants.ОРГАНИЗАЦИЯ = 1")
+            self.assertEqual([m.group() for m, _, _, _ in scan.markup(ROLE, text, True)], expected)
+
+    def test_language_change_after_review(self):
+        template = "<restrictionTemplate><name>Отбор</name><condition>Т.Артикул</condition></restrictionTemplate>"
+        write(self.root, ROLE, rights(RULE, template))
+        ws = self.workspace()
+        body = dict(path=CARD, fqn="Catalog.Товары.Attribute.Артикул", newName="Маркировка")
+        with using("ru"):
+            review = attribute_rename.run(ws, body)
+            self.assertIn("шаблон Отбор", review["attention"][-1]["reason"])
+        with using("en"):
+            result = attribute_rename.run(ws, dict(body, reviewToken=review["reviewToken"],
+                                          revision=review["revision"], confirmed=True), apply=True)
+        self.assertTrue(result["applied"])
+        self.assertIn("template Отбор", result["attention"][-1]["reason"])
+        self.assertEqual((self.root / ROLE).read_text("utf-8-sig"), rights(RULE, template))
+
+    def test_wizard_language_and_paging(self):
+        ws = self.workspace()
+        with using("en"):
+            review = self.review(ws)
+            self.assertIn("manually", review["attention"][0]["reason"])
+        body = dict(path=CARD, fqn="Catalog.Товары", wizard=True, objectRename=True,
+                    reviewToken=review["reviewToken"], revision=review["revision"])
+        with using("ru"):
+            page = attribute_rename.run(ws, dict(body, offset=review["changedCount"] + 1, limit=1))
+            row, = page["attention"]
+            self.assertIn("вручную", row["reason"])
+            self.assertEqual(row["column"], 23)
+            result = attribute_rename.run(ws, dict(body, newName="Изделия", selected=[], confirmed=True), apply=True)
+        self.assertTrue(result["applied"])
+        self.assertIn(RULE, (self.root / ROLE).read_text("utf-8-sig"))
 
     def test_roles_and_queries(self):
         ws = self.workspace()

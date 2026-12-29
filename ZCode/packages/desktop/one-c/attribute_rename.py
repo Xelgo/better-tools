@@ -75,11 +75,25 @@ def form_declaration(rel, text, pos):
     return name and name.start(2) <= pos < name.end(2)
 
 
-def location(rel, text, pos, before, **extra):
-    start = usages.line_start(text, pos)
-    return dict(path=rel, line=text.count("\n", 0, pos) + 1,
-                column=len(text[start:pos].encode("utf-16-le")) // 2 + 1, before=before,
-                text=text[max(start, pos-75):min(usages.line_end(text, pos), pos+100)].strip(), **extra)
+def location(rel, text, pos, before, *, previous=None, **extra):
+    offset, line, column = previous or (0, 1, 1)
+    line += text.count("\n", offset, pos)
+    start = max(text.rfind("\n", offset, pos), text.rfind("\r", offset, pos)) + 1
+    column = (1 if start else column) + len(text[max(start, offset):pos].encode("utf-16-le")) // 2
+    left = re.split(r"[\r\n]", text[max(0, pos-75):pos])[-1]
+    right = re.split(r"[\r\n]", text[pos:pos+100], 1)[0]
+    return dict(path=rel, line=line, column=column, before=before, text=(left + right).strip(), **extra)
+
+
+def attention_row(row):
+    # 译文只用于显示，不能参与复核源文件是否发生变化。
+    if not row.get("restriction"):
+        return row
+    result = row.copy()
+    owner = usages.restriction_title(result.pop("context"))
+    result["reason"] = tr("Роль {role}, {owner}. Проверьте ограничение доступа и исправьте ссылки вручную.",
+                          {"role": row["path"].split("/")[-3], "owner": owner})
+    return result
 
 
 class Plan:
@@ -358,16 +372,16 @@ class Plan:
                 continue
             scan = self.scanner.code if bsl else self.scanner.markup
             rows = []
-            for match, kind, element, note in scan(rel, text, True):
+            previous = None
+            for match, kind, _, note in scan(rel, text, True):
                 pos = match.start()
                 if (match.group().casefold() != self.name.casefold() or form_declaration(rel, text, pos)
                         or any(start <= pos < end for start, end in covered)):
                     continue
-                row = location(rel, text, pos, match.group(), kind=kind)
+                row = location(rel, text, pos, match.group(), previous=previous, kind=kind)
+                previous = pos, row["line"], row["column"]
                 if isinstance(match, usages.ConditionMatch):
-                    row.update(restriction=True, length=match.length)
-                    row["reason"] = tr("Роль {role}, {owner}. Проверьте ограничение доступа и исправьте ссылки вручную.",
-                                       {"role": rel.split("/")[-3], "owner": element})
+                    row.update(restriction=True, length=match.length, context=match.context)
                 else:
                     row["reason"] = note or usages.REASONS.get(kind) or (
                         "Проверьте тип получателя, запрос или динамический вызов" if bsl else
@@ -512,8 +526,9 @@ def run(workspace, body, *, apply=False):
 
     changes, attention = report["changes"], report["attention"]
     total = len(changes) + len(attention)
+    first = offset - len(changes)
     result.update(changedCount=len(changes), attentionCount=len(attention),
                   changes=changes[offset:offset+limit],
-                  attention=attention[max(0, offset-len(changes)):max(0, offset+limit-len(changes))],
+                  attention=[attention_row(r) for r in attention[max(0, first):max(0, first+limit)]],
                   nextOffset=offset+limit if offset+limit < total else None)
     return result
