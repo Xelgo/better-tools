@@ -67,7 +67,7 @@ import tree_properties
 import subscriptions
 import standalone
 import stop_rules
-from projects import Workspace, qualify
+from projects import Workspace, prefix, qualify
 from sources import configuration_descriptor, encode_text
 from storage import (checked, project_data, project_lock, publication_dir, publish_new, remember_source, root_key, temporary_directory,
                      workspace_scope, write_json)
@@ -75,7 +75,7 @@ import syntax_help
 from platform1c import choose_path
 from properties import clean_external_fields, configuration_changes, inspect_xml, translate_properties
 from base_changes import PAGE
-from bsl_service import project_files, search_code
+from bsl_service import project_files, project_module, search_code
 from bsl_host import ElectronHost
 from reader_core import SEARCH_WASM
 import reader_processes
@@ -908,6 +908,11 @@ class Handler(BaseHTTPRequestHandler):
         workspace=self.server.workspace
         if path == '/api/workspace':
             return workspace.view()
+        if path == '/api/module-projects':
+            # Name resolution needs no Git probes, platform settings or database list.
+            with workspace.guard:
+                return [dict(id=p["id"], label=p["label"], kind=p["kind"], prefix=prefix(p["id"]))
+                        for p in workspace.state["projects"]]
         if path in ('/api/workspaces', '/api/current-workspace') and 'X-Better-Tools-Workspace' in self.headers:
             root = Path(workspace.state["workspacePath"])
             return workspace_mcp.workspaces(root) if path == '/api/workspaces' else workspace_mcp.current_workspace(root)
@@ -976,6 +981,13 @@ class Handler(BaseHTTPRequestHandler):
             return dump.path(rel).read_text(encoding='utf-8-sig')
         if path=='/api/rights-fields':
             return rights.fields(dump,rel)
+        if path == '/api/module' or (path == '/api/document' and rel.lower().endswith('.bsl')):
+            file = (project_module(dump, rel, skip=self.server.workspace.nested(dump))
+                    if path == '/api/module' else dump.path(rel))
+            if rel.endswith(".bsl") and not file.exists():
+                key = module_slots.missing(dump, rel)
+                return dict(document(dump, rel, b""), revision=key, missing=True)
+            return document(dump, rel, file.read_bytes())
         if path=='/api/document':
             resource = templates.resource(dump, rel)
             if resource:
@@ -988,9 +1000,6 @@ class Handler(BaseHTTPRequestHandler):
                 return predefined.Predefined(dump, rel).document()
             if exchange.matches(Path(rel)):
                 return exchange.ExchangeContent(dump, rel).document()
-            if rel.endswith(".bsl") and not dump.path(rel).exists():
-                key = module_slots.missing(dump, rel)
-                return dict(document(dump,rel,b""),revision=key,missing=True)
             raw = dump.path(rel).read_bytes()
             mode = getattr(self, "headers", {}).get("X-Better-Tools-Form")
             if (rel.endswith("/Ext/Form.xml") and mode == "open-v1" and
@@ -1587,7 +1596,7 @@ class Handler(BaseHTTPRequestHandler):
                     content = ide_settings.page(self.server.workspace, content, self.preferred_language())
                 self.reply(content,200,mimetypes.guess_type(file.name)[0] or 'application/octet-stream')
         except FileNotFoundError as exc:
-            if path == "/api/document":
+            if path in ("/api/document", "/api/module"):
                 self.failure(exc, 404, tr("Файл не найден."))
             else:
                 self.failure(exc, 404 if path in ("/api/branch", "/api/text") else 400)
