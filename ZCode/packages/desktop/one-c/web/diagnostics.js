@@ -16,7 +16,7 @@ window.bslDiagnostics = (() => {
     updateCounts();
     render();
   });
-  let scan, background, redraw, context, selection, generation = 0;
+  let scan, background, redraw, context, selection, generation = 1;
   let additions = [];
   const errors = {
     starting: tr("Запуск сервера BSL…"),
@@ -155,7 +155,7 @@ window.bslDiagnostics = (() => {
     }
     if (scan?.running || background?.running) {
       run.textContent = tr("Остановить");
-      run.disabled = !!scan?.stop;
+      run.disabled = !!(scan?.running && scan.stop);
       if (!scan?.running) progress.textContent = tr("Проверено {done} из {total}",
         { done: String(background.done), total: String(background.total) });
       return;
@@ -202,7 +202,7 @@ window.bslDiagnostics = (() => {
   // The live and disk queues share a small concurrency limit. Never put interactive
   // typing, completion or navigation behind a sweep of a popular common module.
   const openQueue = new Set(), diskQueue = new Set(), diskRequests = new Map();
-  const tracking = new Set(), changedSources = new Set(), rebuilds = new Map();
+  const tracking = new Set(), changedSources = new Map(), rebuilds = new Map();
   let workers = 0, drainTimer, sourceTimer, finding = false;
 
   function schedule(paths = []) {
@@ -264,8 +264,8 @@ window.bslDiagnostics = (() => {
     }
   }
 
-  function changedSource(path) {
-    changedSources.add(path);
+  function changedSource(path, before = generation) {
+    changedSources.set(path, before);
     clearTimeout(sourceTimer);
     sourceTimer = setTimeout(findCallers, 200);
   }
@@ -275,17 +275,16 @@ window.bslDiagnostics = (() => {
     finding = true;
     try {
       while (changedSources.size) {
-        const path = changedSources.values().next().value;
+        const [path, before] = changedSources.entries().next().value;
         changedSources.delete(path);
         const id = projects.forPath(path)?.workspaceId;
         if (!tracking.has(id)) continue;
         // A notification for the previous save can race the next save and its editor timer.
         const entry = live.get(path);
         if (entry?.pending) {
-          entry.saved = true;
+          entry.saved = Math.max(entry.saved || 0, before);
           continue;
         }
-        const before = generation;
         const reply = await bslContext.rpc({ action: "dependents", path });
         if (before === generation && tracking.has(id)) schedule(reply.paths);
       }
@@ -298,7 +297,7 @@ window.bslDiagnostics = (() => {
     const entry = live.get(path);
     if (!entry) return;
     // Ctrl+S may precede the 450 ms timer. Synchronize the declaration before its callers.
-    if (entry.pending) entry.saved = true;
+    if (entry.pending) entry.saved = generation;
     else if (tracking.has(projects.forPath(path)?.workspaceId)) changedSource(path);
   }
 
@@ -338,8 +337,8 @@ window.bslDiagnostics = (() => {
     if (!current()) return;
     entry.pending = false;
     if (entry.saved) {
+      changedSource(path, entry.saved);
       entry.saved = false;
-      saved(path);
     }
     entry.failed = !reply.items;
     replace(path, reply.items);
@@ -378,7 +377,7 @@ window.bslDiagnostics = (() => {
       const before = generation;
       const reply = await bslContext.rpc({ action: "close", path, track: true });
       if (before === generation) schedule(reply.paths);
-      if (entry.saved) changedSource(path);
+      if (entry.saved) changedSource(path, entry.saved);
       if (checked.has(path) && !live.has(path)) await checkDisk(checked.get(path), path);
     };
   }
@@ -402,10 +401,8 @@ window.bslDiagnostics = (() => {
   run.onclick = async target => {
     if (background?.running || scan?.running) {
       if (target !== scan) {
+        // 停止检查后仍要让服务器更新索引，旧通知的响应不再安排检查。
         generation++;
-        changedSources.clear();
-        for (const timer of rebuilds.values()) clearTimeout(timer);
-        rebuilds.clear();
         diskQueue.clear();
         for (const [path, request] of diskRequests) if (request.owner) diskRequests.delete(path);
         if (background?.running) {
@@ -504,20 +501,19 @@ window.bslDiagnostics = (() => {
       if (projects.forPath(path)?.workspaceId === id && !(keepLive && live.has(path))) replace(path);
     if (keepLive) refresh();
   }
-  async function rebuild(id) {
+  async function rebuild(id, before) {
     rebuilds.delete(id);
     const root = projects.nodes.find(node => node.workspaceId === id);
     if (!root?.cfg || !tracking.has(id)) return;
-    const before = generation;
     const reply = await bslContext.rpc({ action: "projectFiles", path: root.cfg.path, rebuild: true });
-    if (!reply.paths || before !== generation || !tracking.has(id) || rebuilds.has(id)) return;
+    if (!reply.paths || !tracking.has(id) || rebuilds.has(id)) return;
     const files = new Set(reply.paths);
     for (const path of checked.keys()) {
       if (projects.forPath(path) !== root || files.has(path)) continue;
       checked.delete(path);
       if (!live.has(path)) replace(path);
     }
-    schedule(reply.paths.filter(path => live.has(path) || checked.has(path)));
+    if (before === generation) schedule(reply.paths.filter(path => live.has(path) || checked.has(path)));
   }
 
   /** The rows of closed modules from the last check of the project follow their files. */
@@ -526,7 +522,7 @@ window.bslDiagnostics = (() => {
       const id = root.workspaceId;
       if (!root.cfg || !tracking.has(id) || !reset(root)) continue;
       clearTimeout(rebuilds.get(id));
-      rebuilds.set(id, setTimeout(() => rebuild(id), 250));
+      rebuilds.set(id, setTimeout(rebuild, 250, id, generation));
     }
     for (const path of paths) {
       const project = projects.forPath(path);
