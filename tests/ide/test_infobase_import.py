@@ -356,19 +356,23 @@ class InfobaseImport(unittest.TestCase):
             self.assertFalse((self.root / name).exists())
 
     def test_cross_volume_verified_copy_and_cancel(self):
+        def transfer(snapshot):
+            step = snapshot["steps"][-1]
+            return step if step["title"] == "Перенос файлов в проект" and "files" in step else None
+
         snapshots = []
         activity = ProcessLog(snapshots.append, "test", 1)
         with storage.workspace_scope(self.ws), patch("project_setup.rename_new", side_effect=OSError(errno.EXDEV, "volume")):
             with self.extensions(activity, self.root):
                 self.assertEqual((self.root / "Two/Ext/Module.bsl").read_text("utf-8-sig"), "// Two")
-            counts = [(s["steps"][-1]["files"], s["steps"][-1]["fileCount"]) for s in snapshots
-                      if "files" in s["steps"][-1]]
+            counts = [(step["files"], step["fileCount"]) for s in snapshots if (step := transfer(s))]
             self.assertEqual(counts, sorted(counts))
             self.assertEqual(counts[-1], (6, 6))
             self.assertEqual({total for _, total in counts}, {6})
 
         def stop(snapshot):
-            if snapshot["steps"][-1].get("files"):
+            if (step := transfer(snapshot)) and step["files"]:
+                self.assertEqual(step["fileCount"], 6)
                 activity.control.stop()
 
         activity = ProcessLog(stop, "test", 1)
