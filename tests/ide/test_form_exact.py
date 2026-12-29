@@ -1,6 +1,6 @@
 """Порядок измерений при быстром открытии формы, #478."""
 
-from test_module_panel import Browser, write
+from test_module_panel import Browser, expect, write
 from check_forms import project
 
 
@@ -105,3 +105,57 @@ class ExactPreview(Browser):
 
     def test_standard_and_authored_help(self):
         self.assertEqual(self.render()["help"], ["_stdHelp", "Подсказка"])
+
+    def test_collapsed_group_survives_edit_and_undo(self):
+        path = self.prepare("""
+          <UsualGroup name="Шапка" id="19">
+            <Group>Vertical</Group><Representation>None</Representation><ShowTitle>false</ShowTitle>
+            <ChildItems><UsualGroup name="Параметры" id="20">
+            <Title><v8:item><v8:lang>ru</v8:lang><v8:content>Адрес</v8:content></v8:item></Title>
+            <Group>Vertical</Group><Behavior>Collapsible</Behavior><ControlRepresentation>Picture</ControlRepresentation>
+            <ChildItems>
+              <InputField name="Номер" id="21"><DataPath>{main}.Number</DataPath></InputField>
+            </ChildItems>
+            </UsualGroup></ChildItems>
+          </UsualGroup>""" + pages(CAPTIONS[:2]))
+        with self.session() as page:
+            self.open_form(page, path)
+            preview = page.frame_locator("#preview iframe")
+            toggle = preview.locator('[data-name="Параметры"] .fp-collapsible-title')
+            number = preview.locator('[data-name="Номер"][data-control]')
+            expect(number).to_be_visible()
+            toggle.click()
+            expect(number).to_be_hidden()
+            page.locator("#outline .part").get_by_text("Параметры", exact=True).click()
+            if not page.locator("#palette").is_visible():
+                page.keyboard.press("F4")
+            title = page.locator('#palette [data-key="Title"] :is(input,textarea)').first
+            title.fill("Новый адрес")
+            title.press("Tab")
+            expect(toggle).to_contain_text("Новый адрес")
+            expect(toggle).to_be_visible()
+            expect(toggle).to_have_attribute("aria-expanded", "false")
+            self.assertTrue(page.evaluate("active.dirty"))
+            preview.locator('[data-page-source-name="Контакты"]').first.click()
+            expect(preview.locator('[data-name="Поле120"][data-control]')).to_be_visible()
+            toggle.click()
+            expect(number).to_be_visible()
+            toggle.click()
+            expect(number).to_be_hidden()
+            page.evaluate("historyStep(false)")
+            expect(toggle).to_contain_text("Адрес")
+            expect(toggle).to_be_visible()
+            expect(toggle).to_have_attribute("aria-expanded", "false")
+            self.assertFalse(page.evaluate("active.dirty"))
+            toggle.click()
+            expect(number).to_be_visible()
+
+    def test_button_without_command_stays_dimmed(self):
+        path = self.prepare("""
+          <Button name="Действие" id="22"><CommandName>0</CommandName></Button>
+          <Button name="СПодписью" id="23"><CommandName>0</CommandName><Title>Ввод</Title></Button>""")
+        with self.session() as page:
+            self.open_form(page, path)
+            view = page.frame_locator("#preview iframe")
+            expect(view.locator('[data-name="Действие"][data-control]')).to_have_css("opacity", "0.65")
+            expect(view.locator('[data-name="СПодписью"][data-control]')).to_have_css("opacity", "1")

@@ -367,7 +367,6 @@ window.formCoreBridge = (() => {
     if (!current(frame, request)) return;
     const start = performance.now();
     const restore = preserveScroll(frame);
-    restorePages(root);
     setViewport(frame, width, height);
     const made = root._fpLayoutModelMade;
     // 接管画布的尺寸观察，避免引擎再次计算。页签切换时复用同一尺寸的结果。
@@ -522,7 +521,6 @@ window.formCoreBridge = (() => {
     if (made?.model === model) Object.assign(made, {
       width: frame.root.clientWidth, height: frame.root.clientHeight, result: output,
     });
-    restorePages(frame.root);
     frame.root._fpLayoutModelStop.update(output);
     restore();
     if (request.focus) frame.highlightForm(frame.t, true);
@@ -531,24 +529,6 @@ window.formCoreBridge = (() => {
     frame.drawn = { ...request, model };
     record(request, "width");
     return true;
-  }
-
-  // The renderer measures the entire form in document order. Only then
-  // remove inactive pages from subsequent selection and style passes.
-  function parkPages(root) {
-    for (const panel of root.querySelectorAll('[role="tabpanel"][hidden]')) {
-      if (!panel.isConnected || !panel.firstChild) continue;
-      const contents = panel.ownerDocument.createDocumentFragment();
-      while (panel.firstChild) contents.append(panel.firstChild);
-      panel._fpFill = () => {
-        delete panel._fpFill;
-        panel.append(contents);
-      };
-    }
-  }
-
-  function restorePages(root) {
-    for (const panel of root.querySelectorAll('[role="tabpanel"]')) panel._fpFill?.();
   }
 
   async function render(frame, t, request) {
@@ -623,7 +603,6 @@ window.formCoreBridge = (() => {
     // Command bar observers and caption checks must see the final placement
     // in their first animation frame, even when the worker is busy.
     api.render(model, frame.root, { ...options, madeLayout: output });
-    parkPages(frame.root);
     restore?.();
     frame.highlightForm(t, request.focus);
     request.times.domMs = performance.now() - start;
@@ -682,7 +661,6 @@ window.formCoreBridge = (() => {
       frame.commandsChanged = complete.commonCommands !== initial.commonCommands;
     } catch (error) {
       if (current(frame, request)) {
-        frame.style.visibility = "";
         console.warn("Form preview", error);
         refreshContext(t);
         frame.commandsChanged = true;

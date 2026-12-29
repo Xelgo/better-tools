@@ -81,11 +81,6 @@ const scripts = modules.map(browser).join("\n;\n")
   .replace("if (container.clientWidth === size.width &&", "if (!container.clientWidth || !container.clientHeight) return; if (container.clientWidth === size.width &&")
   // Share the renderer's picture decoder and platform detection with the layout worker.
   .replace("root.LayoutModel = { layout:", "root.LayoutModel = { pictureResource, pictureVariantsNow, pictureVariantsLater, layout:")
-  // The desktop parks measured content outside inactive panels. Reconnect
-  // it before switching visibility and fitting the table columns.
-  .replace("if (!target) return false;\n    panels.forEach", `if (!target) return false;
-    target._fpFill?.();
-    panels.forEach`)
   // An inspector edit changes the form XML, usually none of the referenced
   // metadata. Retain only the previous batch, with a fresh copy for transforms.
   .replace("function parseRefMetas(map) {", `
@@ -133,8 +128,7 @@ const scripts = modules.map(browser).join("\n;\n")
         activePageIdByPagesKey = state.pages;
         collapsedGroupByKey = state.groups;
     },`);
-if (!scripts.includes("target._fpFill?.()") ||
-    scripts.includes("return 'std-pictures/'") || scripts.includes("platform-data-history.png") ||
+if (scripts.includes("return 'std-pictures/'") || scripts.includes("platform-data-history.png") ||
     scripts.includes("normalizeRootCatalogActions(filtered)") || !scripts.includes("includes(representationOf(item))) forceText = false") ||
     !scripts.includes("!stdPictureUrl(raw)") || !scripts.includes("root.standardPictureUrl") || !scripts.includes("std.dataset.stdPicture") ||
     scripts.includes("resource || isInterface85Context(ctx) ? '' : stdPictureUrl(ref)") ||
