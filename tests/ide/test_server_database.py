@@ -65,6 +65,12 @@ elif "generation-id" in args:
     print(("b" if mode == "change" and (root / "exported").exists() else "a") * 40)
 elif "list" in args:
     print('name                         : "Addon"')
+elif "objects" in args:
+    assert stock and "CommonForm.Search" in args
+    out = Path(next(a[6:] for a in args if a.startswith("--out=")))
+    form = out / "CommonForms/Search/Ext/Form.xml"
+    form.parent.mkdir(parents=True)
+    form.write_bytes(b'<Form><Event name="BeforeWrite"/></Form>')
 elif "export" in args:
     path = Path(next(a for a in args if os.path.isabs(a)))
     path.mkdir()
@@ -74,6 +80,11 @@ elif "export" in args:
         (path / "partial").touch()
         os._exit(42)
     (path / "ConfigDumpInfo.xml").write_text("<ConfigDumpInfo><ConfigVersions/></ConfigDumpInfo>")
+    if mode == "events":
+        form = path / "CommonForms/Search/Ext/Form.xml"
+        form.parent.mkdir(parents=True)
+        form.write_bytes(b'<Form><Event name="fe115cc8-9e33-4684-a166-bd5136fe7a9f"/>'
+                         b'<Event name="cdf36690-e995-488f-877f-111111111111"/></Form>')
 else:
     sys.exit(70)
 '''
@@ -159,6 +170,26 @@ class ServerDatabase(unittest.TestCase):
             self.assertIn("--db-user=Read", args)
         for log in (self.events, self.activity.snapshot()):
             self.assertIn("ibcmd-rs · config export · SQL Server", str(log))
+
+    def test_form_events_without_login(self):
+        self.mode("events")
+        self.export()
+        path = "CommonForms/Search/Ext/Form.xml"
+        self.assertEqual((self.target / path).read_bytes(), b'<Form><Event name="OnChange"/>'
+                         b'<Event name="cdf36690-e995-488f-877f-111111111111"/></Form>')
+        self.assertTrue(any(e[0] == "warning" and path in e[1] for e in self.events))
+        self.assertEqual([tool for tool, _ in self.calls()], ["ibcmd-rs"] * 3)
+
+    def test_form_events_with_login(self):
+        self.mode("events")
+        self.base["user"] = "Jane"
+        self.export()
+        calls = self.calls()
+        self.assertEqual([tool for tool, _ in calls], ["ibcmd-rs", "ibcmd-rs", "ibcmd", "ibcmd-rs"])
+        self.assertEqual(calls[2][1][:3], ["config", "export", "objects"])
+        self.assertIn("--request-db-pwd", calls[2][1])
+        self.assertEqual((self.target / "CommonForms/Search/Ext/Form.xml").read_bytes(),
+                         b'<Form><Event name="BeforeWrite"/></Form>')
 
     def test_fallback(self):
         self.base.update(user="Jane")

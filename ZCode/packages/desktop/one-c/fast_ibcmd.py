@@ -12,7 +12,7 @@ from language import tr
 from platform_paths import available, build_number, program
 import reader_processes
 import server_database
-from storage import move_verified, temporary_directory
+from storage import checked, move_verified, temporary_directory
 
 BINARY = Path(__file__).resolve().parent / "native" / program("ibcmd-rs")
 PLATFORM = "8.3.27"
@@ -160,6 +160,9 @@ def generation(folder, base, activity, label):
 
 
 SHORTCUT = re.compile(rb"<!\[CDATA\[.*?\]\]>|<!--.*?-->|<Shortcut>((?:(?:Ctrl|Alt|Shift)\+)+)([^<]+)</Shortcut>", re.S)
+ON_CHANGE = b"fe115cc8-9e33-4684-a166-bd5136fe7a9f"
+EVENT = rb'<Event name="([0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})"'
+EVENT_NAME = re.compile(rb"<!\[CDATA\[.*?\]\]>|<!--.*?-->|" + EVENT, re.S)
 
 
 def _modifiers(match):
@@ -169,27 +172,67 @@ def _modifiers(match):
     return b"<Shortcut>" + keys + match[2] + b"</Shortcut>"
 
 
-def mac_shortcuts(root):
-    # Only metadata descriptors contain the command shortcuts. Leave template content intact.
+def normalize_xml(root, *, mac):
+    """Correct the staging tree before either index or snapshot can see it."""
+    unknown = {}
+
     def fail(error):
         raise error
 
-    for directory, subdirs, files in os.walk(root, onerror=fail):
+    def event(match):
+        if not match[1]:
+            return match[0]
+        if match[1].lower() == ON_CHANGE:
+            return b'<Event name="OnChange"'
+        unknown.setdefault(path.relative_to(root), match[1].decode("ascii"))
+        return match[0]
+
+    for directory, _, files in os.walk(root, onerror=fail):
         reader_processes.check_batch()
-        if "Ext" in subdirs:
-            subdirs.remove("Ext")
+        descriptors = mac and "Ext" not in Path(directory).relative_to(root).parts
         for name in files:
-            if not name.endswith(".xml") or name == "ConfigDumpInfo.xml":
+            if name != "Form.xml" and not (descriptors and name.endswith(".xml") and name != "ConfigDumpInfo.xml"):
                 continue
             reader_processes.check_batch()
             path = Path(directory) / name
             if path.is_symlink():
                 raise Unavailable(tr("в выгрузке обнаружена ссылка"))
             data = path.read_bytes()
-            if b"<Shortcut>" in data and b"<MetaDataObject" in data[:1024]:
-                normalized = SHORTCUT.sub(_modifiers, data)
-                if normalized != data:
-                    path.write_bytes(normalized)
+            normalized = data
+            if name == "Form.xml" and re.search(EVENT, data):
+                normalized = EVENT_NAME.sub(event, data)
+            if descriptors and b"<Shortcut>" in data and b"<MetaDataObject" in data[:1024]:
+                normalized = SHORTCUT.sub(_modifiers, normalized)
+            if normalized != data:
+                path.write_bytes(normalized)
+    return unknown
+
+
+def restore_form(folder, base, root, rel, guid, activity, on_return):
+    from incremental import record_name
+    import standalone
+
+    reader_processes.check_batch()
+    path = rel.as_posix()
+    if not base.get("user"):
+        if activity and activity.event:
+            activity.event("warning", tr("ibcmd-rs · Неизвестное событие {guid} в {path}. "
+                                         "Укажите логин 1С и повторите выгрузку формы.", {"guid": guid, "path": path}))
+        return
+    # The version record names the layout. The stock command takes its owning form.
+    form = record_name(path, "").removesuffix(".Form")
+    if not form or not all(part.isidentifier() for part in form.split(".")):
+        raise Unavailable(tr("не удалось определить имя формы · {path}", {"path": path}))
+    if activity:
+        activity.step(tr("Повторная выгрузка формы · {path}", {"path": path}),
+                      server_database.command(base, "ibcmd", "export objects"))
+    with temporary_directory(prefix="bt-form-") as temp:
+        out = Path(temp) / "xml"
+        standalone.export_form(folder, base, out, form, on_return)
+        source = checked(out / rel)
+        if not source.is_file() or not source.stat().st_size:
+            raise Unavailable(tr("нет файла {name}", {"name": path}))
+        (root / rel).write_bytes(source.read_bytes())
 
 
 def export(folder, base, target, on_return=None):
@@ -208,8 +251,9 @@ def export(folder, base, target, on_return=None):
                 file = out / name
                 if not file.is_file() or not file.stat().st_size or file.is_symlink():
                     raise Unavailable(tr("нет файла {name}", {"name": name}))
-            if sys.platform == "darwin":
-                mac_shortcuts(out)
+            unknown = normalize_xml(out, mac=sys.platform == "darwin")
+            for rel, guid in unknown.items():
+                restore_form(folder, base, out, rel, guid, activity, on_return)
             reader_processes.check_batch()
             move_verified(out, target)
     except (Unavailable, OSError, subprocess.TimeoutExpired) as exc:
@@ -224,5 +268,6 @@ def export(folder, base, target, on_return=None):
                           if server_database.direct(base) else "ibcmd config export")
         return False
     if activity:
-        activity.fast_exported = True
+        # A stock form export already used the credentials.
+        activity.fast_exported = not (unknown and base.get("user"))
     return True
