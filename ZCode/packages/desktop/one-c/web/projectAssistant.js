@@ -634,7 +634,9 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
       );
       $("wsVersion").value = version || state().versions[0] || "";
       db.reset(entry, saved?.id);
-      modes.select(entry, saved && !entry.listedId);
+      const bound = saved && !entry.listedId ? entry : value?.applicationIds?.length === 1
+        ? state().apps.find(a => a.id === value.applicationIds[0])?.base : null;
+      modes.select(entry, bound);
       login.reset(entry, saved?.id);
       $("wsLabel").value = entry?.name || "";
       clear();
@@ -648,7 +650,7 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
     };
     main.onchange = configuration.input.oninput = box.oninput = changed;
     if (!app) {
-      modes = window.createImportModes(state().workspacePath, importMode, clear, changed, validate, login);
+      modes = window.createImportModes(importMode, clear, changed, validate, login);
       choose = window.createBasePicker(bases, selectBase, browse, post);
       if (importApp) choose(importApp.base);
       else selectBase(null);

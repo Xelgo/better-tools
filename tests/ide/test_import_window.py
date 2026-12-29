@@ -331,6 +331,38 @@ class ImportWindow(ImportWindowFixture):
         self.page.fill("#wsLabel", "Копия")
         self.assertFalse(self.submit()[1])
 
+    def test_work_choices_survive_cancel_and_restart(self):
+        self.window("Серверная")
+        self.field(WORK).check()
+        with self.page.expect_response(lambda r: r.url.endswith("/api/import-mode")
+                                       and r.request.post_data_json.get("keepConnection")) as saved:
+            self.field(KEEP).check()
+        saved.value.finished()
+        self.page.click("#wsCancel")
+        self.ide.close()
+        self.start_ide()
+        self.window("Серверная")
+        expect(self.field(WAY)).not_to_be_checked()
+        expect(self.field(WORK)).to_be_checked()
+        expect(self.field(KEEP)).to_be_checked()
+        self.choose("Вторая")
+        expect(self.field(WORK)).not_to_be_checked()
+        expect(self.field(AGENT)).not_to_be_checked()
+
+    def test_file_application_overrides_older_import_choices(self):
+        self.window("Файловая")
+        self.field(WAY).uncheck()
+        self.field(WORK).check()
+        self.field(KEEP).check()
+        self.submit()
+        app = self.ws.state["apps"][-1]
+        self.change(self.ws, op="bind", id=app["id"], owner=app["owner"],
+                    base=self.base("Файловая", useStandalone=False, keepConnection=False))
+        self.window("Файловая")
+        expect(self.field(WAY)).not_to_be_checked()
+        expect(self.field(WORK)).not_to_be_checked()
+        expect(self.field(AGENT)).not_to_be_checked()
+
     def test_direct_project_has_its_own_export_choice(self):
         direct = self.workspace()
         folder = str(self.folder / "Вторая")
@@ -748,7 +780,7 @@ class ImportWindow(ImportWindowFixture):
         import ibcmd_auth
         page = self.page
         self.window("Файловая")
-        self.field(WAY).select_option("ibcmd")
+        self.field(WAY).check()
         self.field(BIND).uncheck()
         page.fill("#wsLabel", "Демо")
         page.click("#wsConnection summary")
@@ -762,7 +794,7 @@ class ImportWindow(ImportWindowFixture):
             page.click("#wsApply")
             expect(page.locator("#wsError")).to_be_visible()
             expect(page.locator("#wsError")).to_contain_text("Не удалось войти")
-        expect(self.field(WAY)).to_have_value("ibcmd")
+        expect(self.field(WAY)).to_be_checked()
         expect(self.field(BIND)).not_to_be_checked()
         expect(page.locator("#wsLabel")).to_have_value("Демо")
         expect(page.locator("#wsUser")).to_have_value("Тест")
@@ -1006,6 +1038,13 @@ class ImportWindow(ImportWindowFixture):
         expect(page.locator("#wsLabel")).to_have_value("Копия")
         for label in (WAY, WORK, KEEP):
             expect(self.field(label)).to_be_checked()
+
+        self.ide.close()
+        self.start_ide()
+        self.window("Файловая")
+        expect(self.field(WORK)).to_be_checked()
+        expect(self.field(KEEP)).to_be_checked()
+        expect(self.page.locator("#wsPassword")).to_have_value("")
 
     def test_saved_password(self):
         key = self.change(self.ws, op="bind", owner=self.ws.state["projects"][0]["id"],

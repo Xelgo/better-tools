@@ -141,8 +141,9 @@ def stored(workspace, name):
 
 
 def import_mode(workspace, body):
-    """Remember the export choice independently of any application bound to the same base."""
-    if any(name in body and type(body[name]) is not bool for name in ("useStandalone", "fastExport")):
+    """Keep export and post-import choices independent, keyed by the base in this workspace."""
+    keys = {"useStandalone": "", "fastExport": "fast:", "workStandalone": "work:", "keepConnection": "keep:"}
+    if any(name in body and type(body[name]) is not bool for name in keys):
         raise ValueError(tr("Проверьте формат настроек IDE"))
     if "folder" in body:
         folder = body["folder"]
@@ -161,17 +162,12 @@ def import_mode(workspace, body):
     if not isinstance(modes, dict):
         modes = {}
     # Keep the original boolean entries readable by earlier versions.
-    fast_key = "fast:" + key
-    if "useStandalone" in body:
-        modes[key] = body["useStandalone"]
-    if "fastExport" in body:
-        modes[fast_key] = body["fastExport"]
-    if "useStandalone" in body or "fastExport" in body:
+    changes = {prefix + key: body[name] for name, prefix in keys.items() if name in body}
+    if changes:
+        modes.update(changes)
         write_json(workspace.file.with_name("importModes.json"), {"importModes": modes})
-    choice = modes.get(key)
-    result = {"useStandalone": choice if type(choice) is bool else default}
-    if type(modes.get(fast_key)) is bool:
-        result["fastExport"] = modes[fast_key]
+    result = {name: modes[prefix + key] for name, prefix in keys.items() if type(modes.get(prefix + key)) is bool}
+    result.setdefault("useStandalone", default)
     return result
 
 
