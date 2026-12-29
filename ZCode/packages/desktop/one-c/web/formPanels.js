@@ -173,7 +173,11 @@ $("refreshExtensionForm").onclick = () => {
       }
     });
 };
-async function formElements(t, groups, lineage, focus, fill) {
+// 首次打开可分帧填充。后续选择、展开和拖动要在事件返回前更新行和处理函数。
+function paintPanelRows(panel) {
+  for (const { host, rows } of panel) host.innerHTML = rows.join("");
+}
+function* formElements(t, groups, lineage, focus, incremental) {
   const q = normalized(t.outlineQuery);
   const outline = $("outline");
   const scroll = outline.scrollTop;
@@ -215,9 +219,7 @@ async function formElements(t, groups, lineage, focus, fill) {
       '<span>'+esc(c.command==="1"?tr("Авто · {index}", { index: (c.index) + "" }):c.command)+'</span><small>'+esc(panels[c.panel]||c.panel)+(c.visible==="false"?tr(" · скрыта"):"")+'</small></button>').join("") || `<p>${esc(tr("Нет команд"))}</p>`;
   } else {
     const html = item(t.doc.nodes[0],0,false);
-    if (fill) {
-      if (!await fill(outline, html.split(/(?=<div class="elementLine")/))) return;
-    } else outline.innerHTML = html;
+    yield { host: outline, rows: incremental ? html.split(/(?=<div class="elementLine")/) : [html] };
   }
   outline.scrollTop = scroll;
   outline.onclick = e => {
@@ -310,10 +312,8 @@ function attributeActions(t, node, member) {
   ];
 }
 
-function panelError(error) {
-  status(error.message, true);
-}
-async function formDataRows(t, groups, focus, fill) {
+function* formDataRows(t, groups, focus) {
+  const refresh = () => paintPanelRows(formDataRows(t, groups, false));
   const host = $("formData");
   const top = host.scrollTop;
   const tab = t.dataPane;
@@ -335,7 +335,7 @@ async function formDataRows(t, groups, focus, fill) {
   // Обновление ветки владельца меняет только поля связанных реквизитов.
   // Замена строк дерева под мышью прерывает перенос.
   host.refreshSource = source => {
-    if (attr && entries.some(n => formAttributeSource(t, n) === source)) formDataRows(t, groups, false).catch(panelError);
+    if (attr && entries.some(n => formAttributeSource(t, n) === source)) refresh();
   };
   const main = n => formProp(t,n,"MainAttribute")==="true";
   const listed = attr && formProp(t,t.doc.nodes[0],"SaveDataInSettings") === "UseList";
@@ -413,12 +413,12 @@ async function formDataRows(t, groups, focus, fill) {
       // 多次重绘可等待同一个请求。只更新仍在显示的属性面板，保留元素树和预览。
       const currentRows = () => active === t && t.doc === doc && host.firstChild === head && t.openFields.has(path);
       formList.expand(t, path).then(fields => {
-        if (fields && currentRows()) formDataRows(t, groups, false).catch(panelError);
+        if (fields && currentRows()) refresh();
       }).catch(error => {
         if (!currentRows()) return;
         t.openFields.delete(path);
         status(error.message, true);
-        formDataRows(t, groups, false).catch(panelError);
+        refresh();
       });
     }
     const inner = open || t.changedFormOnly ? subs.map(c=>row(c,depth+1,path,root)).join("") : "";
@@ -455,9 +455,7 @@ async function formDataRows(t, groups, focus, fill) {
     (attr?`<span>${esc(tr("Использовать всегда"))}</span>`:"")+(listed?`<span>${esc(tr("Сохранение"))}</span>`:"")+'<span>'+(cmd?tr("Действие"):tr("Тип"))+'</span></div>';
   const rows = entries.map(n=>row(n)).filter(Boolean);
   if (!rows.length) rows.push('<p>'+(q?tr("Ничего не найдено"):tr("Нет записей"))+'</p>');
-  if (fill) {
-    if (!await fill(host, [heading, ...rows])) return;
-  } else host.innerHTML = heading + rows.join("");
+  yield { host, rows: [heading, ...rows] };
   for (const box of host.querySelectorAll("[data-partial]")) box.indeterminate = true;
   if (loading.size && t.loadingAttributeSources !== t.doc) {
     const doc = t.doc;
@@ -583,7 +581,7 @@ async function formDataRows(t, groups, focus, fill) {
     if (key) {
       if (t.openFields.has(key)) t.openFields.delete(key);
       else t.openFields.add(key);
-      formDataRows(t,groups,false).catch(panelError);
+      refresh();
       return;
     }
     const id = rowId(e);
@@ -653,8 +651,8 @@ window.paintFormPanels = (t,groups,lineage,focus,previous) => {
   t.dataPane ??= "Реквизиты";
   t.panelWork?.abort();
   if (moveFormSelection(t, previous, focus)) return;
-  const elements = fill => formElements(t,groups,lineage,focus,fill);
-  const data = fill => formDataRows(t,groups,focus,fill);
+  const elements = formElements(t, groups, lineage, focus, t.firstPanels);
+  const data = formDataRows(t, groups, focus);
   const finish = () => {
     formDrag.prepare(t);
     t.pendingOutline = false;
@@ -665,8 +663,8 @@ window.paintFormPanels = (t,groups,lineage,focus,previous) => {
     t.panelsReady = formOpening.panels(t, elements, data, finish);
     return;
   }
-  elements().catch(panelError);
-  data().catch(panelError);
+  paintPanelRows(elements);
+  paintPanelRows(data);
   finish();
 };
 for (const id of ["elementTabs","dataTabs"]) {
