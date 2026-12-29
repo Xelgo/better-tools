@@ -134,35 +134,56 @@ window.createBasePicker = (bases, onSelect, browse, post) => {
 };
 
 // 导入方式和新应用的连接方式互不影响。平台限制只影响当前显示，不覆盖用户选择。
-window.createImportModes = (workspace, clear, changed) => {
+window.createImportModes = (workspace, importMode, clear, changed, validate) => {
   const way = $("wsEngine"), work = $("wsWorkEngine"), keep = $("wsKeepConnection");
   const version = $("wsVersion"), hint = $("wsEngineHint");
   const supported = new Set(document.documentElement.dataset.ibcmdVersions?.split(" ").filter(Boolean));
   let key, base, draft;
+  const current = (selection) => draft === selection && way.isConnected && $("wsDialog").open;
   function show() {
-    const reason = !base ? "" : base.kind === "server"
+    const reason = !base ? "" : !version.value ? tr("Платформа 1С не установлена.") : base.kind === "server"
       ? tr("Для серверной базы доступен только Конфигуратор.")
       : !supported.has(version.value) ? tr("В выбранной версии платформы нет ibcmd") : "";
     hint.textContent = reason;
     hint.hidden = !reason;
-    way.disabled = work.disabled = !base || !!reason;
+    way.disabled = work.disabled = !base || !!reason || draft.export === undefined;
     way.checked = !way.disabled && draft.export;
     work.checked = !work.disabled && draft.work;
     keep.checked = draft.keep;
   }
-  function remember() {
-    sessionStorage.setItem(key, JSON.stringify(draft));
+  function rememberWork() {
+    sessionStorage.setItem(key, JSON.stringify({ work: draft.work, keep: draft.keep }));
+  }
+  function saveExport() {
+    const selection = draft;
+    const saved = importMode(base.folder, draft.export);
+    draft.saved = saved;
+    saved.catch((error) => {
+      if (current(selection) && draft.saved === saved) $("wsError").textContent = error.message;
+    });
+  }
+  // 重启后会话草稿已丢失。按工作区和库目录读取导出方式，不能从应用的连接方式推断。
+  function loadExport() {
+    const selection = draft;
+    importMode(base.folder).then((result) => {
+      if (!current(selection)) return;
+      draft.export = result.useStandalone;
+      show();
+      validate();
+    }).catch((error) => {
+      if (current(selection)) $("wsError").textContent = error.message;
+    });
   }
   for (const control of [way, work]) control.setAttribute("aria-describedby", hint.id);
   way.onchange = () => {
     draft.export = way.checked;
-    remember();
+    saveExport();
     clear();
   };
   work.onchange = keep.onchange = () => {
     draft.work = work.checked;
     draft.keep = keep.checked;
-    remember();
+    rememberWork();
     changed();
   };
   version.onchange = () => {
@@ -170,16 +191,24 @@ window.createImportModes = (workspace, clear, changed) => {
     clear();
   };
   return {
-    remember,
-    select(entry, bound) {
+    get pending() {
+      return draft.export === undefined;
+    },
+    remember() {
+      rememberWork();
+      return draft.saved;
+    },
+    select(entry) {
       base = entry;
       key = base && JSON.stringify(["import", workspace, base.folder, base.server, base.ref]);
-      draft = (key && JSON.parse(sessionStorage.getItem(key))) || {
-        export: !bound || !!base.useStandalone,
-        work: !!base?.useStandalone,
-        keep: !!base?.keepConnection,
+      const workDraft = key && JSON.parse(sessionStorage.getItem(key));
+      draft = {
+        export: base?.kind === "file" ? undefined : false,
+        work: workDraft?.work ?? !!base?.useStandalone,
+        keep: workDraft?.keep ?? !!base?.keepConnection,
       };
       show();
+      if (base?.kind === "file") loadExport();
     },
     // The missing-base dialog can redirect the current import to another folder.
     redirect(choose, target) {
@@ -187,7 +216,8 @@ window.createImportModes = (workspace, clear, changed) => {
       choose(target);
       version.value = build;
       draft = before;
-      remember();
+      rememberWork();
+      saveExport();
       show();
     },
   };

@@ -423,6 +423,14 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
     });
   }
 
+  // 关闭窗口时上次写入可能还没完成，重新打开时要等它结束再读。
+  let savingMode = Promise.resolve();
+  function importMode(folder, useStandalone) {
+    const request = () => post({ folder, useStandalone }, "import-mode");
+    const result = savingMode.then(request, request);
+    if (useStandalone !== undefined) savingMode = result;
+    return result;
+  }
   function database({ exportApp: app, importApp } = {}) {
     const same = (a, b) => a.name === b.name && a.folder === b.folder && a.ref === b.ref && a.server === b.server;
     const bases = importApp
@@ -466,7 +474,7 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
           '</div>') + '<hr>' +
         `<div class="wsSelectionBar"><strong>${esc(tr("Расширения базы"))}</strong><span id="wsCount"></span>` +
         `<button id="wsReadExtensions" type="button">${esc(tr("Обновить список"))}</button></div>` +
-        '<div id="wsExtensions"></div>' +
+        '<div id="wsExtensions" aria-live="polite"></div>' +
         '<p id="wsImportCount" aria-live="polite"></p></div>',
       app ? tr("Выгрузить") : tr("Импорт"),
       async () => {
@@ -487,7 +495,7 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
             if (!owner) return false;
           }
         }
-        modes.remember();
+        await modes.remember();
         return change({
           op: "databaseImport",
           revision,
@@ -542,7 +550,7 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
         names.set(id, (names.get(id) || 0) + 1);
       }
       const taken = app ? null : new Set(state().projects.map((p) => key(p.label)));
-      let valid = !!entry && (!!app || !!val("Path")) && chosen.length > 0 && !loading;
+      let valid = !!entry && (!!app || !!val("Path")) && chosen.length > 0 && !loading && !modes?.pending;
       for (const { box: pick, input, error } of items) {
         input.disabled = !pick.checked;
         input.required = pick.checked;
@@ -577,13 +585,14 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
         : !chosen.length ? tr("Выберите основную конфигурацию или хотя бы одно расширение.")
         : app && chosen.some((r) => !r.input.value.trim()) ? tr("Укажите папку XML для каждого выбранного объекта.")
         : valid ? app ? tr("Объектов для выгрузки: {count}", { count: chosen.length }) : tr("Новых проектов: {count}", { count: chosen.length }) : "";
-      read.disabled = !entry;
+      read.disabled = !entry || !!modes?.pending;
       $("wsApply").disabled = !valid;
       return valid;
     }
     function resetReading() {
       clearInterval(loading.timer);
       loading = null;
+      box.setAttribute("aria-busy", "false");
       read.textContent = tr("Обновить список");
     }
     function stopReading() {
@@ -611,7 +620,7 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
         (v) => !entry?.version || v === entry.version || v.startsWith(entry.version + "."),
       );
       $("wsVersion").value = version || state().versions[0] || "";
-      modes.select(entry, saved && !entry.listedId);
+      modes.select(entry);
       login.reset(entry, saved?.id);
       $("wsLabel").value = entry?.name || "";
       clear();
@@ -624,7 +633,7 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
     };
     main.onchange = configuration.input.oninput = box.oninput = changed;
     if (!app) {
-      modes = window.createImportModes(state().workspacePath, clear, changed);
+      modes = window.createImportModes(state().workspacePath, importMode, clear, changed, validate);
       choose = window.createBasePicker(bases, selectBase, browse, post);
       if (importApp) choose(importApp.base);
       else selectBase(null);
@@ -653,13 +662,15 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
       loading = { requestId, timer: setInterval(progress, 1000) };
       try {
         read.textContent = tr("Остановить");
+        // 等列表读取完毕后再播报结果，避免读屏器每秒朗读进度。
+        box.setAttribute("aria-busy", "true");
         validate();
         progress();
         const source = app ? { id: app.id, engine: exportEngine() } : { base: base() };
         const result = await post({ op: "listExtensions", requestId, ...source });
         if (!current()) return;
         if (!result.extensions.length) {
-          box.textContent = app ? tr("Расширений нет") : "";
+          box.textContent = tr("Расширений нет");
           return;
         }
         box.innerHTML =
