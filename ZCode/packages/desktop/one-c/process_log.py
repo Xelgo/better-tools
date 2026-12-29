@@ -31,9 +31,13 @@ def command_name(flags, standalone):
 
 
 class ProcessLog:
-    def __init__(self, publish, title, total, previous=None):
+    def __init__(self, publish, title, total, previous=None, *, event=None):
         previous = previous or {}
-        self.control = BatchControl()
+        self.control = BatchControl(self)
+        self.event = event
+        self.importing = False
+        self.fast_export_failed = False
+        self.fast_exported = False
         self.publish = publish
         self.title = title
         self.started = previous.get("started", time.time())
@@ -65,6 +69,11 @@ class ProcessLog:
         self.current = {"title": title, "state": "running", "started": time.time()}
         if command:
             self.current["command"] = command
+        self.publish(self.snapshot())
+
+    def command(self, name):
+        self.control.check()
+        self.current["command"] = name
         self.publish(self.snapshot())
 
     def returned(self, code):

@@ -53,6 +53,8 @@ def connection(row):
         base["folder"] = str(path)
         if row.get("useStandalone") is True:
             base["useStandalone"] = True
+        if row.get("fastExport") is False:
+            base["fastExport"] = False
     elif kind == "server":
         server, ref = text(row["server"]), text(row["ref"])
         if not re.fullmatch(r"[\w.-]+(?::\d{1,5})?", server) or any(x in ref for x in "/\\;="):
@@ -404,7 +406,7 @@ class Platform:
     def _activity(self, title, total, previous=None, **context):
         from process_log import ProcessLog
 
-        activity = ProcessLog(lambda data: self._running(data, **context), title, total, previous)
+        activity = ProcessLog(lambda data: self._running(data, **context), title, total, previous, event=self._event)
         self.active = activity.control
         return activity
 

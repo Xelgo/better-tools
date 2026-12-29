@@ -21,6 +21,7 @@ from configuration_fields import EXTENSION_PURPOSES, compatibility_modes
 from platform1c import arguments
 from platform_paths import available, build_number, program
 import client_auth
+import fast_ibcmd
 import reader_processes
 from platform_execution import current_execution
 from sources import EXTERNAL_FOLDER_MARKER, directory, external_bin, external_member_name, external_tree, identify
@@ -206,9 +207,17 @@ def generation_id(folder, base, name, activity, label, *, timeout=None):
 def import_generation(folder, base, name, activity):
     # 导出期间数据库可能被其他会话更新，不能把旧文件与导出后的新代次配对。
     label = name or tr("Основная конфигурация")
-    before = generation_id(folder, base, name, activity, label)
+
+    def generation(title):
+        if not name and current_execution(base).ibcmd:
+            value = fast_ibcmd.generation(folder, base, activity, title)
+            if value:
+                return value
+        return generation_id(folder, base, name, activity, title)
+
+    before = generation(label)
     yield before
-    if before and generation_id(folder, base, name, activity, label + " · Сверка") != before:
+    if before and generation(label + tr(" · Сверка")) != before:
         raise ValueError(tr("Во время выгрузки изменились данные в базе · {label}. Повторите импорт.", {'label': format(label)}))
 
 

@@ -61,8 +61,13 @@ class IbcmdBatch(Execution):
         return base
 
     def run(self, folder, base, common, title, flags, activity, event):
+        import fast_ibcmd
         import standalone
 
+        # Import into a new folder also uses this plan outside the import assistant.
+        if (len(flags) == 3 and flags[:2] == ["config", "export"] and isinstance(flags[2], Path)
+                and fast_ibcmd.export(folder, base, flags[2], activity.returned)):
+            return ["ibcmd-rs · " + title]
         warnings = standalone.run(folder, base, *flags, on_return=activity.returned)
         if warnings:
             event("warning", tr("Предупреждения ibcmd"), "\n".join(warnings))

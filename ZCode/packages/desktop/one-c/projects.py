@@ -43,7 +43,7 @@ from project_setup import create_file_base, export_paths, export_xml, file_base_
 from project_setup import destination, export_projects, import_generation, list_extensions, new_project, export_supplier
 from project_setup import EXTERNAL, create_external_folder, external_destination, import_external_member
 from project_removal import delete_sources, removal_targets
-from reader_processes import BatchControl, OperationStopped
+from reader_processes import BatchControl, OperationStopped, current_activity
 from storage import checked, in_workspace, is_service_path, local_dir, prepare_private_dir, runtime, workspace_method
 from storage import initialize_registry, open_registry, prepare_source, profile, publish_registry, root_key, save_registry, write_json
 
@@ -750,7 +750,9 @@ class Workspace:
                                        for base in (previous, held)):
             # Сравнение устарело после сохранения и не должно занимать соединение.
             self.platform.discard_review()
-            self.start_main_connection()
+            activity = current_activity()
+            if not (activity and activity.importing):
+                self.start_main_connection()
 
     def save(self, state, *, on_commit=None):
         self.check_debugged_base(state)
@@ -759,7 +761,8 @@ class Workspace:
         existing = {p["path"] for p in self.state["projects"]}
         self.prepare_projects(p for p in state["projects"] if p["path"] not in existing)
         state["revision"] += 1
-        save_registry(self.index, self.file, state, self.state)
+        with ibcmd_auth.saving_passwords(state, self.state):
+            save_registry(self.index, self.file, state, self.state)
         def watched(projects):
             return [(p["id"], p["path"]) for p in projects]
 
@@ -1114,6 +1117,7 @@ class Workspace:
         create = body.get("createBase") is True
 
         def import_database(activity):
+            activity.importing = True
             if create:
                 create_file_base(folder, application, activity)
             # 导出和计算校验和只操作独立副本，持有工作区锁会阻塞其他项目的读写。
@@ -1133,7 +1137,10 @@ class Workspace:
                         path = paths[""] / "Configuration.xml"
                         import_ticket["imported"] = dict(projectId=key, applicationId=app["id"],
                                                          configurationPath=path.relative_to(parent).as_posix())
-                return self.publish_import(state, activity, projects[index:], base, generations, import_ticket)
+                revision = self.publish_import(state, activity, projects[index:], base, generations, import_ticket)
+                if bind and not create and len(paths) == 1 and activity.fast_exported and not activity.fast_export_failed:
+                    activity.event("info", tr("Логин и пароль проверит 1С при первом обновлении базы или запуске"))
+                return revision
 
         def on_result(result):
             if result["state"] == "cancelled":
