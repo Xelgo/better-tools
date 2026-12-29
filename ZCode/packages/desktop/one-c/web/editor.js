@@ -60,8 +60,30 @@ function readBslVariables(text, line, children, continuing, scope) {
   return continuing;
 }
 
-window.openHandler = async function openHandler(t, name) {
+window.openHandler = async function openHandler(t, name, command = false) {
   const m = t.n.children?.find((n) => n.kind === "bsl");
+  if (command) {
+    // 先在当前模型中查找过程，避免在绑定失效时切换到空编辑器。
+    const tab = m && getDraft(m, "bsl");
+    try {
+      if (tab) await ensureLoaded(tab);
+    } catch (error) {
+      if (active === t) status(error.message, true);
+      return;
+    }
+    if (active !== t || (tab && !tabs.includes(tab))) return;
+    const method = tab && bslOutline(tab.model).methods.find(item =>
+      item.kind === "Процедура" && item.name.toLowerCase() === name.toLowerCase());
+    if (!method) {
+      const message = tr("Процедура «{name}» не обнаружена в модуле формы.", { name });
+      status(message, true);
+      return ask(message, { title: tr("Действие"), yes: tr("ОК"), no: "" });
+    }
+    tab.view = undefined;
+    await activate(tab);
+    if (active === tab) window.jumpLine(method.line, method.column);
+    return;
+  }
   if (!m) {
     status(tr("Для этого объекта модуль отсутствует"), true);
     return;

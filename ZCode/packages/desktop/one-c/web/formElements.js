@@ -63,7 +63,7 @@ window.formElementsDraft = (() => {
       throw Error(tr("Форма занята или недоступна для изменения"));
     const before = snapshot(t);
     const editingControl = operation.renameItem || operation.changeKind || operation.changeDataPath || operation.changeVisibility || operation.changeChoices ||
-      operation.changeCommandSet;
+      operation.changeCommandSet || operation.editCommand;
     const rename = operation.renameItem;
     if (rename && (t.moduleTab?.dirty || t.moduleTab?.saving || t.moduleTab?.loading))
       throw Error(tr("Сначала сохраните модуль формы."));
@@ -102,7 +102,10 @@ window.formElementsDraft = (() => {
     // 跨组移动后所有位置地址都可能变化。使用表单内唯一的元素名称恢复选择。
     const controls = new Map(doc.nodes.filter(n => n.orderGroup).map(n => [n.name, n]));
     let selected;
-    if (move) selected = move.names.map(name => controls.get(name));
+    if (operation.editCommand) {
+      const commands = doc.nodes.filter(n => n.kind === "Command");
+      selected = [doc.addedElement ? commands.find(n => n.name === doc.addedElement) : commands[0] || doc.nodes[0]];
+    } else if (move) selected = move.names.map(name => controls.get(name));
     else if (operation.element?.dataPaths || operation.element?.paste) selected = doc.addedElement.names.map(name => controls.get(name));
     else if (attribute || attributeType || renameAttribute || removeAttribute || dynamicList) {
       const table = (attribute || attributeType || renameAttribute)?.table;
@@ -178,6 +181,8 @@ window.formElementsDraft = (() => {
       else status(tr("Изменён тип реквизита «{name}» · {value}", { name: (node.name) + "", value: (ideSettings.saveHint()) + "" }));
     }
     else if (attribute) status(tr("Перетащите реквизит на форму или нажмите «Добавить элемент» · {value}", { value: (ideSettings.saveHint()) + "" }));
+    else if (operation.editCommand?.remove)
+      status(tr("Удалено с формы «{name}» · Отменить — {value}", { name: operation.editCommand.name, value: ideSettings.commandKey("Ctrl+Z") }));
     else if (editingControl)
       status(tr("Изменён элемент «{name}» · {hint}", { name: node.name, hint: ideSettings.saveHint() }));
     else if (operation.element?.kind === "Button" && !operation.element.command)
@@ -562,6 +567,7 @@ window.formElementsDraft = (() => {
     changeDataPath: (t, changeDataPath) => change(t, { changeDataPath }),
     changeVisibility: (t, changeVisibility) => change(t, { changeVisibility }),
     changeCommandSet: (t, changeCommandSet) => change(t, { changeCommandSet }),
+    editCommand: (t, editCommand) => change(t, { editCommand }),
     changeChoices: (t, changeChoices) => change(t, { changeChoices }),
     changePurpose: (t, purpose) => change(t, { purpose }) };
 })();

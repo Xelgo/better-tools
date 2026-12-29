@@ -731,6 +731,13 @@ def save(dump, body, preview=False):
             module = form_rename.module_edits(dump, rel, renames, data, revision, preview, skipped,
                                             form_revision=body["revision"], conflict=Conflict)
         steps = body["structure"]["formSteps"]
+        # 只验证最终绑定。撤销或再次选择后，早先的过程可能已经从模块中删除。
+        if not preview:
+            handlers = {s["editCommand"]["name"]: s["editCommand"].get("handler") for s in steps if "editCommand" in s}
+            if any(handlers.values()):
+                source = form_commands.module(dump, rel)[2]
+                for handler in filter(None, handlers.values()):
+                    form_commands.handler_source(source, handler, False, "НаКлиенте", "Команда")
         main = next((s["borrowMain"] for s in (steps[-1:] if preview else steps) if "borrowMain" in s), None)
         if main:
             adoption = main_attribute_plan(extension_forms.original(dump, rel)[0], dump, rel, main)

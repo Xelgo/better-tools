@@ -13,6 +13,7 @@ import designer_xml
 import extension_forms
 import form_appearance
 import form_clipboard
+import form_commands
 import form_composer
 import form_controls
 import form_events
@@ -938,7 +939,7 @@ def project(dump, rel, raw, structure, draft, support, mode, renames=None, pictu
     available = owner_paths(dump, rel, raw, owner)
     original = source = None
     source_names = ()
-    if b"<BaseForm" in raw and any(isinstance(s, dict) and "element" in s for s in steps):
+    if b"<BaseForm" in raw and any(isinstance(s, dict) and ("element" in s or "editCommand" in s) for s in steps):
         source = extension_forms.original(dump, rel)
         if source:
             original = xml(source[1])
@@ -957,7 +958,7 @@ def project(dump, rel, raw, structure, draft, support, mode, renames=None, pictu
             raw = checked_patch(raw, changes, orders, support, mode, removed, dump=dump)
         if len(step.keys() & {"move", "purpose", "attribute", "attributeType", "removeAttribute", "renameAttribute",
                               "dynamicList", "appearance", "renameItem", "element", "changeKind", "changeDataPath",
-                              "changeVisibility", "changeChoices", "changeCommandSet"}) != 1:
+                              "changeVisibility", "changeChoices", "changeCommandSet", "editCommand"}) != 1:
             raise ValueError(tr("За один шаг можно выполнить только одну операцию формы"))
         if b"<BaseForm" in raw:
             if "purpose" in step:
@@ -984,6 +985,8 @@ def project(dump, rel, raw, structure, draft, support, mode, renames=None, pictu
             raw, name = change_control(raw, spec, key, available, support, mode, dump, owner)
         elif "changeVisibility" in step:
             raw, name = change_visibility(dump, raw, step["changeVisibility"], support, mode)
+        elif "editCommand" in step:
+            raw, name = form_commands.edit(raw, step["editCommand"], support, mode, original)
         elif "changeCommandSet" in step:
             raw, name = change_command_set(raw, step["changeCommandSet"], available, support, mode)
         elif "changeChoices" in step:
