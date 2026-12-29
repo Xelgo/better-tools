@@ -1151,7 +1151,8 @@ class Workspace:
             if create:
                 create_file_base(folder, application, activity)
             # 导出和计算校验和只操作独立副本，持有工作区锁会阻塞其他项目的读写。
-            with export_projects(folder, base, parent, paths, activity, layout=layout, removing=removing) as (items, generations):
+            with (self.removals.import_lease(paths.values()),
+                  export_projects(folder, base, parent, paths, activity, layout=layout, removing=removing) as (items, generations)):
                 for name, item in zip(paths, items, strict=True):
                     item["label"] = labels[name]
                     if name:

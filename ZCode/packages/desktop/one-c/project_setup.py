@@ -13,7 +13,7 @@ import shutil
 import subprocess
 import threading
 from storage import (checked, import_staging, is_service_path, local_dir, move_verified, prepare_private_dir,
-                     prepare_external_ignores, publish_base, rename_new, temporary_directory, write_json)
+                     prepare_external_ignores, publish_base, rename_new, same_inheritance, temporary_directory, write_json)
 from uuid import uuid4
 from xml.sax.saxutils import escape
 
@@ -345,7 +345,8 @@ def publication_inventory(root, control=None):
 
 
 def rename_export(staging, target, control):
-    if staging.stat().st_dev != target.parent.stat().st_dev:
+    if (staging.stat().st_dev != target.parent.stat().st_dev
+            or not same_inheritance(staging.parent, target.parent)):
         return False
     for attempt in range(3):
         control.check()
@@ -375,7 +376,7 @@ def rollback_publication(target, published):
                 path.unlink()
 
 
-def copy_project(staging, target, inventory, published, activity):
+def copy_project(staging, target, inventory, published, activity, progress):
     files = []
     for name, stamp in inventory.items():
         if activity:
@@ -419,25 +420,29 @@ def copy_project(staging, target, inventory, published, activity):
         for name in files:
             copy(name)
         return
-    activity.files(0, len(files))
+    if progress is None:
+        def progress(done):
+            activity.files(done, len(files))
+    progress(0)
     with ThreadPoolExecutor(max_workers=8, thread_name_prefix="import-copy") as pool:
         # 限制排队数量，取消后不再提交剩余的文件。
         for start in range(0, len(files), 64):
             pending = [pool.submit(localized(copy), name) for name in files[start:start + 64]]
             for done, future in enumerate(as_completed(pending), start + 1):
                 future.result()
-                activity.files(done, len(files))
+                progress(done)
 
 
 @contextmanager
-def project_publication(staging, target, *, activity=None, retained=None):
+def project_publication(staging, target, *, activity=None, retained=None, inventory=None, progress=None):
     """Only the database import owns its export and can consume it by rename."""
-    inventory = publication_inventory(staging, activity.control if activity else None)
+    if inventory is None:
+        inventory = publication_inventory(staging, activity.control if activity else None)
     moved = activity and rename_export(staging, target, activity.control)
     published = inventory if moved else {}
     try:
         if not moved:
-            copy_project(staging, target, inventory, published, activity)
+            copy_project(staging, target, inventory, published, activity, progress)
         if activity:
             activity.control.check()
         yield published.clear
@@ -450,7 +455,11 @@ def project_publication(staging, target, *, activity=None, retained=None):
                     if retained is not None:
                         retained.add(staging)
                     rollback_publication(staging, published)
-                    if os.path.lexists(staging):
+                    try:
+                        staging.lstat()
+                    except FileNotFoundError:
+                        pass
+                    else:
                         rename_new(staging, target)
                     if retained is not None:
                         retained.discard(staging)
@@ -667,6 +676,8 @@ def import_layout(existing, paths, removing):
         folder = pending.pop()
         entries = set(checked(folder).iterdir()) - removing
         for child in entries:
+            if child.name == ".DS_Store" and checked(child).is_file():
+                continue
             if folder in paths.values() and child == local_dir(folder) and child.is_dir():
                 continue
             if not checked(child).is_dir() or not any(p.is_relative_to(child) for p in paths.values()):
@@ -676,6 +687,11 @@ def import_layout(existing, paths, removing):
     return layout
 
 
+def without_finder(layout):
+    # Finder 可能在导出期间写入视图设置。只忽略普通文件的出现与消失，不移除它。
+    return {folder: (stamp, entries - {folder / ".DS_Store"}) for folder, (stamp, entries) in layout.items()}
+
+
 def publication_parts(source, target, layout):
     if target not in layout or not layout[target][1]:
         yield source, target
@@ -683,7 +699,7 @@ def publication_parts(source, target, layout):
     # Сохраняем настройки отключённого проекта. Каждая новая цель по-прежнему создаётся исключительно.
     for child in source.iterdir():
         output = target / child.name
-        if child.name != ".BetterTools" or output not in layout[target][1]:
+        if child.name not in (".BetterTools", ".DS_Store") or output not in layout[target][1]:
             yield from publication_parts(child, output, layout)
 
 
@@ -726,13 +742,29 @@ def export_projects(folder, base, parent, paths, activity, *, layout=None, remov
                 existing.add(target)
             else:
                 destination(parent, child.name)
-        if layout != import_layout(existing, paths, removing):
+        current = import_layout(existing, paths, removing)
+        if without_finder(layout) != without_finder(current):
             raise ValueError(tr("Путь изменился после подтверждения"))
+        # 每个扩展和保留设置的子目录共用一次进度统计，不重复遍历文件。
+        parts = []
+        total = done = 0
         for child in staged:
-            for source, target in publication_parts(child, parent / child.name, layout):
-                if target in layout:
-                    published.enter_context(release_empty(target, layout[target][0]))
-                published.enter_context(project_publication(source, target, activity=activity, retained=retained))
+            for source, target in publication_parts(child, parent / child.name, current):
+                inventory = publication_inventory(source, activity.control)
+                count = sum(stat.S_ISREG(stamp[2]) for stamp in inventory.values())
+                parts.append((source, target, inventory, count))
+                total += count
+
+        def progress(offset):
+            activity.files(done + offset, total)
+
+        for source, target, inventory, count in parts:
+            if target in current:
+                published.enter_context(release_empty(target, current[target][0]))
+            published.enter_context(project_publication(source, target, activity=activity, retained=retained,
+                                                        inventory=inventory, progress=progress))
+            done += count
+            activity.files(done, total)
         yield sources, generations
 
 

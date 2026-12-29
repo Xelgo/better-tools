@@ -1447,6 +1447,7 @@
   "Не удалось сохранить настройки BSL в файл {path}. {error}": "Could not save BSL settings to {path}. {error}",
   "Не удалось сохранить пароль 1С в связке ключей.": "Could not save the 1C password in Keychain.",
   "Не удалось сохранить последний профиль отладки": "Could not save last debug profile",
+  "Не удалось удалить временную папку импорта": "Could not remove the temporary import folder",
   "Не удалось удержать соединение с базой. Используется пакетный режим.": "Could not keep the infobase connection open. Using batch mode.",
   "Не удалось удержать соединение. Проверьте вход в СУБД и 1С или снимите флажок \"Держать соединение с базой\".": "Could not keep the connection open. Check your DBMS and 1C credentials or clear \"Keep connection open\".",
   "Не удалять автоматически": "Auto delete off",

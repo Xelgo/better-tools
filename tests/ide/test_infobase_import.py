@@ -5,6 +5,7 @@ import json
 import shutil
 import os
 from pathlib import Path
+import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import threading
@@ -159,6 +160,53 @@ class InfobaseImport(unittest.TestCase):
         step, = [s for s in result["steps"] if s["title"] == "Перенос файлов в проект"]
         self.assertEqual((step["files"], step["fileCount"]), (3, 3))
 
+    if os.name == "nt":
+        def test_shared_folder_inherits_windows_access(self):
+            shared = self.root / "Shared"
+            shared.mkdir()
+
+            def acl(file):
+                raw = subprocess.check_output(["icacls", file])
+                return raw[len(os.fsencode(file)):].split()
+
+            # 一个额外的可继承读取授权。用同级新建文件作为参照，避免依赖系统语言。
+            subprocess.run(["icacls", shared, "/grant", "*S-1-5-11:(OI)(CI)(RX)"], check=True,
+                           stdout=subprocess.PIPE)
+            reference = shared / "Reference"
+            reference.mkdir()
+            sample = reference / "Configuration.xml"
+            sample.touch()
+            with storage.workspace_scope(self.ws), self.extensions(ProcessLog(lambda _: None, "test", 1), shared):
+                for name in ("One", "Two"):
+                    actual = shared / name / "Configuration.xml"
+                    self.assertEqual(acl(actual), acl(sample))
+                    self.assertEqual(acl(shared / name), acl(reference))
+
+    def test_cleanup_failure_does_not_undo_registration_or_notification(self):
+        remove = shutil.rmtree
+        locked = []
+
+        def fail(path, *args, **kwargs):
+            if Path(path).name.startswith("bt-import-"):
+                locked.append(path)
+                raise PermissionError("busy export")
+            return remove(path, *args, **kwargs)
+
+        with (patch("project_setup.rename_new", side_effect=OSError(errno.EXDEV, "volume")),
+              patch("storage.shutil.rmtree", fail),
+              patch.object(self.ws, "initialize_git", return_value={}) as git,
+              patch.object(self.ws, "notify_import") as notify,
+              patch.object(self.ws.events, "add", wraps=self.ws.events.add) as events):
+            result = self.finish(self.change())
+        self.assertEqual(result["state"], "done", result)
+        self.assertEqual(result["projectId"], self.ws.state["projects"][0]["id"])
+        self.assertTrue((self.area / result["configurationPath"]).is_file())
+        git.assert_called_once()
+        notify.assert_called_once_with(1, projectId=result["projectId"], refresh=True)
+        self.assertEqual(len(locked), 1)
+        self.assertTrue(any(call.args[0] == "warning" and "busy export" in str(call) and any(str(locked[0]) in arg for arg in call.args)
+                            for call in events.call_args_list))
+
     def test_corrupt_copy_stops_registration(self):
         with (patch("project_setup.rename_new", side_effect=OSError(errno.EXDEV, "volume")),
               patch("project_setup.file_digest") as digest):
@@ -242,8 +290,11 @@ class InfobaseImport(unittest.TestCase):
         with storage.workspace_scope(self.ws), patch("project_setup.rename_new", side_effect=OSError(errno.EXDEV, "volume")):
             with self.extensions(activity, self.root):
                 self.assertEqual((self.root / "Two/Ext/Module.bsl").read_text("utf-8-sig"), "// Two")
-            self.assertEqual(snapshots[-1]["steps"][-1]["files"], 3)
-            self.assertEqual(snapshots[-1]["steps"][-1]["fileCount"], 3)
+            counts = [(s["steps"][-1]["files"], s["steps"][-1]["fileCount"]) for s in snapshots
+                      if "files" in s["steps"][-1]]
+            self.assertEqual(counts, sorted(counts))
+            self.assertEqual(counts[-1], (6, 6))
+            self.assertEqual({total for _, total in counts}, {6})
 
         def stop(snapshot):
             if snapshot["steps"][-1].get("files"):
@@ -349,6 +400,63 @@ class InfobaseImport(unittest.TestCase):
         self.assertTrue(os.path.samestat(before, marker.stat()))
         self.assertTrue((root / "Configuration.xml").is_file())
         self.assertTrue((root / "Ext/SessionModule.bsl").is_file())
+
+    def test_finder_file_and_copy_progress_with_saved_settings(self):
+        root = self.area / "Imported/cf"
+        write(root, ".BetterTools/settings", "keep")
+        write(root, ".DS_Store", "finder")
+
+        def finder(*args, **options):
+            self.dump(*args, **options)
+            write(args[2], "Ext/SessionModule.bsl", "// source")
+            write(root.parent, ".DS_Store", "late")
+
+        self.export.side_effect = finder
+        with patch("project_setup.rename_new", side_effect=OSError(errno.EXDEV, "volume")):
+            result = self.finish(self.change())
+        self.assertEqual(result["state"], "done", result)
+        step, = [s for s in result["steps"] if s["title"] == "Перенос файлов в проект"]
+        self.assertEqual((step["files"], step["fileCount"]), (3, 3))
+        self.assertEqual((root / ".BetterTools/settings").read_text("utf-8-sig"), "keep")
+        self.assertEqual((root / ".DS_Store").read_text("utf-8-sig"), "finder")
+        self.assertEqual((root.parent / ".DS_Store").read_text("utf-8-sig"), "late")
+
+    def second_window(self):
+        old = self.ws
+        self.ws = app.Workspace(app.Dump(self.area))
+        self.addCleanup(self.ws.close)
+        self.ws.platform.versions = old.platform.versions
+        return old
+
+    def test_second_window_export_retains_old_files_separately_on_failure(self):
+        root, release = self.fail_old_removal()
+        first = self.second_window()
+
+        def exporting(*args, **options):
+            release.set()
+            first.removals.worker.join()
+            self.dump(*args, **options)
+
+        self.export.side_effect = exporting
+        result = self.finish(self.change())
+        self.assertEqual(result["state"], "done", result)
+        self.assertTrue((root / "Configuration.xml").is_file())
+        self.assertFalse((root / "Reports").exists())
+        old, = root.rglob("Old.xml")
+        self.assertIn(str(old.parent), first.progress()["removals"][0]["message"])
+
+    def test_second_window_reimports_during_removal(self):
+        root, release = self.fail_old_removal()
+        first = self.second_window()
+        try:
+            result = self.finish(self.change())
+            self.assertEqual(result["state"], "done", result)
+        finally:
+            release.set()
+        first.removals.worker.join()
+        self.assertFalse((root / "Reports").exists())
+        self.assertTrue((root / "Configuration.xml").is_file())
+        self.assertEqual(first.progress()["removals"][0]["state"], "error")
 
     def test_export_error_leaves_no_project(self):
         self.export.side_effect = OSError("Export failure")
