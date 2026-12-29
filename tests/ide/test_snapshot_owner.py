@@ -70,7 +70,7 @@ class Base:
         if index:
             output.mkdir()
         else:
-            copytree(self.trees[extension], output)
+            copytree(self.trees[extension], output, dirs_exist_ok=True)
             self.exports.append(extension)
         (output / "ConfigDumpInfo.xml").write_text(self.index(extension), "utf-8-sig")
         if self.exported and not index:

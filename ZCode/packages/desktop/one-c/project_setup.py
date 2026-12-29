@@ -14,7 +14,8 @@ import shutil
 import subprocess
 import threading
 from storage import (checked, import_staging, is_service_path, local_dir, move_verified, prepare_private_dir,
-                     prepare_external_ignores, publish_base, rename_new, same_inheritance, temporary_directory, write_json)
+                     prepare_external_ignores, publish_base, rename_new, same_inheritance, temporary_directory,
+                     workspace_runtime, write_json)
 from uuid import uuid4
 from xml.sax.saxutils import escape
 
@@ -616,7 +617,7 @@ def new_project(platform, body, target, *, compatibility=None, external_member=F
         return source
 
 
-def export_object(folder, base, output, path, name, activity):
+def export_object(folder, base, output, path, name, activity, before_write=None):
     autonomous = base.get("useStandalone") or server_database.direct(base)
     command = "ibcmd config export" if autonomous else "1cv8 DESIGNER /DumpConfigToFiles"
     if server_database.direct(base):
@@ -626,6 +627,8 @@ def export_object(folder, base, output, path, name, activity):
     else:
         activity.step(tr("Выгрузка конфигурации"), command)
     with count_export(activity, path):
+        if before_write:
+            before_write(path)
         export(folder, base, path, extension=name, on_return=activity.returned)
     return exported_source(output, path, name, activity)
 
@@ -819,10 +822,10 @@ def scan_export(folder, base, name, activity, path, before, threads, *, fast=Fal
     return inventory, files, candidates
 
 
-def prepare_export(folder, base, output, path, name, activity, threads):
+def prepare_export(folder, base, output, path, name, activity, threads, before_write=None):
     if not hasattr(core, "export_tree") or not hasattr(core, "ExportLink"):
         with import_generation(folder, base, name, activity) as generation:
-            source = export_object(folder, base, output, path, name, activity)
+            source = export_object(folder, base, output, path, name, activity, before_write)
         prepare_private_dir(local_dir(path))
         return source, generation, None, None
 
@@ -833,7 +836,7 @@ def prepare_export(folder, base, output, path, name, activity, threads):
     fast = None
     if (not name and reader_processes.current_activity() is activity
             and (server_database.direct(base) or current_execution(base).ibcmd)):
-        fast = fast_ibcmd.export(folder, base, path, activity.returned, prepare=scan_fast)
+        fast = fast_ibcmd.export(folder, base, path, activity.returned, prepare=scan_fast, before_write=before_write)
     if fast:
         generation, inventory, files, changed = fast
         if not activity.fast_exported:
@@ -852,7 +855,7 @@ def prepare_export(folder, base, output, path, name, activity, threads):
     else:
         # Штатные команды могут требовать монопольного доступа к базе.
         generation = read_import_generation(folder, base, name, activity)
-        source = export_object(folder, base, output, path, name, activity)
+        source = export_object(folder, base, output, path, name, activity, before_write)
         inventory, files, _ = scan_export(folder, base, name, activity, path, generation, threads)
     return source, generation, inventory, files
 
@@ -860,6 +863,123 @@ def prepare_export(folder, base, output, path, name, activity, threads):
 @contextmanager
 def export_projects(folder, base, parent, paths, activity, *, layout=None, removing=frozenset(),
                     hashes=None, threads=DEFAULT_HASH_THREADS):
+    layout = layout or {}
+    if (any(entries for _, entries in layout.values())
+            or any(old.is_relative_to(target) for old in removing for target in paths.values())):
+        with staged_export_projects(folder, base, parent, paths, activity, layout=layout, removing=removing,
+                                    hashes=hashes, threads=threads) as result:
+            yield result
+        return
+
+    # 先独占整批目标。用户确认后才出现的空目录也不能接管。
+    reserved = {}
+    started = {}
+    sources, generations = [], {}
+
+    def verify(path):
+        if publication_stamp(checked(path).lstat()) != reserved[path]:
+            raise ValueError(tr("Путь изменился после подтверждения"))
+
+    def before_write(path):
+        activity.control.check()
+        verify(path)
+        if any(path.iterdir()):
+            raise ValueError(tr("Путь изменился после подтверждения"))
+        started[path] = None
+
+    try:
+        for target in paths.values():
+            if is_service_path(target) or any(part.lower() == ".git" for part in target.parts):
+                raise ValueError(tr("Выберите расположение вне служебных каталогов IDE"))
+            path = parent
+            for part in target.relative_to(parent).parts:
+                path = path / part
+                if path in reserved:
+                    verify(path)
+                elif path in layout:
+                    if publication_stamp(checked(path).lstat()) != layout[path][0] or any(path.iterdir()):
+                        raise ValueError(tr("Путь изменился после подтверждения"))
+                    reserved[path] = layout[path][0]
+                else:
+                    destination(path.parent, path.name)
+                    checked(path).mkdir()
+                    reserved[path] = publication_stamp(path.lstat())
+
+        for name, path in paths.items():
+            source, generations[name], inventory, files = prepare_export(
+                folder, base, parent, path, name, activity, threads, before_write)
+            verify(path)
+            started[path] = inventory if inventory is not None else publication_inventory(path, activity.control)
+            sources.append(source)
+            if hashes is not None and files is not None:
+                hashes[name] = files
+
+        for path in reserved:
+            verify(path)
+            if path not in started and any(child not in reserved for child in path.iterdir()):
+                raise ValueError(tr("Папка уже существует. Выберите другое имя проекта или расположение."))
+        activity.control.check()
+        yield sources, generations
+    except BaseException:
+        for path, inventory in reversed(started.items()):
+            try:
+                verify(path)
+                recover_export(path, inventory, activity, keep_root=path in layout)
+            except (OSError, ValueError) as error:
+                if activity.event:
+                    activity.event("warning", tr("Не удалось вернуть файлы. Они сохранены в {path}",
+                                                 {"path": str(path)}) + " · " + str(error))
+        for path in reversed(reserved):
+            if path not in layout:
+                with suppress(OSError, ValueError):
+                    verify(path)
+                    path.rmdir()
+        raise
+
+
+def recover_export(path, inventory, activity, *, keep_root):
+    """1C has no per-file write log. Keep uncertain files in the workspace, never delete them."""
+    runtime = workspace_runtime()
+    if runtime is None:
+        return
+    recovery = checked(runtime / "imports" / uuid4().hex / path.name)
+    try:
+        if inventory is None:
+            # 中断时可能有任意名称的半成品。完整保留，已有空目录本身仍属于用户。
+            if keep_root:
+                for child in list(path.iterdir()):
+                    move_verified(child, recovery / child.name)
+            elif any(path.iterdir()):
+                move_verified(path, recovery)
+            return
+        for name, stamp in reversed(inventory.items()):
+            if not name:
+                continue
+            top = name.split(os.sep, 1)[0]
+            if (top.lower() not in METADATA_DIRS and top not in ("Configuration.xml", "ConfigDumpInfo.xml")
+                    and name not in (".BetterTools", os.path.join(".BetterTools", ".gitignore"))):
+                continue
+            file = checked(path / name)
+            try:
+                if publication_stamp(file.lstat()) != stamp:
+                    continue
+                if stat.S_ISDIR(stamp[2]):
+                    with suppress(OSError):
+                        file.rmdir()
+                else:
+                    move_verified(file, recovery / name)
+            except FileNotFoundError:
+                continue
+    finally:
+        if activity.event and recovery.exists():
+            # 日志会隐去绝对路径。相对工作区记录，便于找回中断时的文件。
+            relative = recovery.relative_to(runtime.parent.parent)
+            activity.event("warning", tr("Файлы незавершённого импорта сохранены в {path}", {"path": str(relative)}))
+
+
+@contextmanager
+def staged_export_projects(folder, base, parent, paths, activity, *, layout=None, removing=frozenset(),
+                           hashes=None, threads=DEFAULT_HASH_THREADS):
     with import_staging() as (staging, retained), ExitStack() as published:
         layout = layout or {}
         output = Path(staging) / "src"

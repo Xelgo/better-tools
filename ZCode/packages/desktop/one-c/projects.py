@@ -1154,7 +1154,7 @@ class Workspace:
                 activity.event("info", tr("Экспериментальный режим, возможны сбои"))
             if create:
                 create_file_base(folder, application, activity)
-            # 导出和计算校验和只操作独立副本，持有工作区锁会阻塞其他项目的读写。
+            # 导出期间只锁定本批项目路径。登记时再检查工作区版本，避免阻塞其他项目。
             hashes = {}
             with (self.removals.import_lease(paths.values()),
                   export_projects(folder, base, parent, paths, activity, layout=layout, removing=removing,

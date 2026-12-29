@@ -79,7 +79,7 @@ elif "objects" in args:
     form.write_bytes(b'<Form><Event name="BeforeWrite"/></Form>')
 elif "export" in args:
     path = Path(next(a for a in args if os.path.isabs(a)))
-    path.mkdir()
+    path.mkdir(exist_ok=True)
     (root / "exported").touch()
     (path / "Configuration.xml").write_bytes((root / "source.xml").read_bytes())
     if mode == "crash" or (not stock and mode == "recover"):
@@ -508,6 +508,7 @@ class ServerDatabase(unittest.TestCase):
         self.assertFalse(ws.state["apps"])
         self.no_secrets([result, ws.events.read(0)])
         self.assertFalse(list(storage.temp_parent().rglob("partial")))
+        self.assertEqual(len(list((ws.runtime / "imports").rglob("partial"))), 1)
         self.calls()
 
     def test_credential_binding(self):
