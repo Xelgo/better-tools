@@ -39,7 +39,7 @@ tool, *args = sys.argv[1:]
 stock = tool == "ibcmd"
 mode = (root / "mode").read_text("utf8")
 passwords = sys.stdin.buffer.read().splitlines()
-expected = [b"demo-database-secret"] if "--request-db-pwd" in args else []
+expected = [b"demo-database-secret"] if "--request-db-pwd" in args or "-W" in args else []
 if stock and "--user=Jane" in args:
     expected.append(b"demo-login-secret")
 with (root / "calls").open("a", encoding="utf8") as f:
@@ -59,6 +59,8 @@ if "import" in args or "apply" in args or "load" in args:
     print("success", *[s.decode() for s in passwords], flush=True)
     if mode == "crash":
         os._exit(42)
+    if mode == "help":
+        print("[WARN] Help.html: Возможно неверная ссылка в разделе внутри справки.")
     if mode == "busy":
         print("[WARN] exclusive access denied", flush=True)
 elif "generation-id" in args:
@@ -153,7 +155,8 @@ class ServerDatabase(unittest.TestCase):
             self.assertEqual(args[:2], ["infobase", "config"])
             self.assertIn("--platform=8.3.27", args)
             self.assertFalse(any(a.startswith("--user") for a in args))
-            self.assertIn("--request-db-pwd", args)
+            self.assertIn("-W", args)
+            self.assertNotIn("--trust-server-certificate", args)
             self.assertIn("--db-server=db,1433", args)
             self.assertIn("--db-name=Sample", args)
             self.assertIn("--db-user=Read", args)
@@ -170,7 +173,8 @@ class ServerDatabase(unittest.TestCase):
         for tool, args in calls:
             self.assertIn("--dbms=PostgreSQL", args)
             self.assertIn("--db-server=pg:5432", args)
-            self.assertIn("--request-db-pwd", args)
+            self.assertIn("--request-db-pwd" if tool == "ibcmd" else "-W", args)
+            self.assertNotIn("--trust-server-certificate", args)
             self.assertEqual("--user=Jane" in args, tool == "ibcmd")
         self.assertIn("Вместо ibcmd-rs", str(self.events))
 
@@ -203,6 +207,7 @@ class ServerDatabase(unittest.TestCase):
 
     def test_database_errors(self):
         for number, (error, expected) in enumerate((
+            ("UnknownIssuer", "Доверять сертификату сервера"),
             ("18456", "пароль СУБД"), ("28P01", "пароль СУБД"),
             ("connection refused", "недоступен"), ("permission denied", "SELECT"),
             ("requires visible storage definitions", "VIEW DEFINITION"), ("4060", "имя базы"),
@@ -272,6 +277,25 @@ class ServerDatabase(unittest.TestCase):
         self.assertIsNone(secret)
         self.assertFalse(any(a.startswith("--db-user=") or a == "--request-db-pwd" for a in args))
         self.no_secrets(self.base)
+
+    def test_certificate(self):
+        self.base["database"]["trustServerCertificate"] = True
+        self.export()
+        project_setup.list_extensions(self.platform, self.base)
+        for tool, args in self.calls():
+            self.assertEqual(tool, "ibcmd-rs")
+            self.assertIn("--trust-server-certificate", args)
+        self.assertNotIn("--trust-server-certificate", server_database.parameters(self.base)[0])
+
+    def test_help_warning(self):
+        base = dict(self.base, user="Jane", useStandalone=True, directRead=False)
+        self.mode("help")
+        warnings = standalone.run(self.folder, base, "config", "import")
+        self.assertTrue(warnings)
+        self.no_secrets(warnings)
+        with self.assertRaisesRegex(ValueError, "ibcmd"):
+            standalone.run(self.folder, base, "config", "apply")
+        self.calls()
 
     def test_server_work(self):
         from base_status import update_mode

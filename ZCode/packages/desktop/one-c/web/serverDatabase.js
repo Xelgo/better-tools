@@ -9,7 +9,8 @@ window.mountServerDatabase = (anchor, { field, select, post, changed, request, w
     ]) +
     field(tr("Сервер СУБД"), "DbServer") +
     field(tr("Имя базы в СУБД"), "DbName") +
-    `<label class="wsCheck"><input type="checkbox" id="wsDbWindows">${esc(tr("Вход Windows в SQL Server"))}</label>` +
+    `<label class="wsCheck"><input type="checkbox" id="wsDbTrust">${esc(tr("Доверять сертификату сервера"))}</label>` +
+    `<label class="wsCheck"><input type="checkbox" id="wsDbWindows">${esc(tr("Вход Windows"))}</label>` +
     field(tr("Пользователь СУБД"), "DbUser") +
     `<label class="wsField"><span>${esc(tr("Пароль СУБД"))}</span><span class="wsInput">` +
     '<input id="wsDbPassword" type="password" autocomplete="new-password" maxlength="1024"></span></label>' +
@@ -25,8 +26,11 @@ window.mountServerDatabase = (anchor, { field, select, post, changed, request, w
   const windows = $("wsDbWindows"), password = $("wsDbPassword"), keep = $("wsKeepDbPassword");
   const button = $("wsCheckDatabase"), status = $("wsDatabaseStatus");
   let savedId, sourceId, selected, pending;
+  const trust = $("wsDbTrust");
+  const local = () => ["localhost", "127.0.0.1"].includes(server.value.trim().toLowerCase().split(/[,\\/]/)[0]);
   const integrated = () => windowsSupported && dbms.value === "MSSQLServer" && windows.checked;
   function refresh() {
+    trust.closest("label").hidden = dbms.value !== "MSSQLServer";
     windows.closest("label").hidden = !windowsSupported || dbms.value !== "MSSQLServer";
     user.closest("label").hidden = password.closest("label").hidden = integrated();
     keep.closest("label").hidden = integrated() || !savedId;
@@ -48,6 +52,7 @@ window.mountServerDatabase = (anchor, { field, select, post, changed, request, w
     refresh();
   }
   root.oninput = ({ target }) => {
+    if (target === server || target === dbms) trust.checked = local();
     if (target === keep || target === windows) password.value = "";
     if ([server, name, dbms, user].includes(target)) forget();
     else refresh();
@@ -81,7 +86,8 @@ window.mountServerDatabase = (anchor, { field, select, post, changed, request, w
       server.value = db?.server || (selected && entry.server || "").split(":")[0];
       name.value = db?.name || (selected && entry.ref || "");
       user.value = db?.user || "";
-      windows.checked = !!db?.windowsAuth;
+      windows.checked = windowsSupported && (db?.dbms === "MSSQLServer" ? !!db.windowsAuth : true);
+      trust.checked = db?.trustServerCertificate ?? local();
       $("wsDbIsolated").checked = !!db?.isolated;
       keep.checked = !!savedId;
       password.value = "";
@@ -99,6 +105,7 @@ window.mountServerDatabase = (anchor, { field, select, post, changed, request, w
       if (root.hidden) return { directRead: false, database: undefined, databaseFrom: sourceId || undefined };
       const db = { dbms: dbms.value, server: server.value.trim(), name: name.value.trim() };
       if ($("wsDbIsolated").checked) db.isolated = true;
+      if (db.dbms === "MSSQLServer") db.trustServerCertificate = trust.checked;
       if (integrated()) db.windowsAuth = true;
       else {
         db.user = user.value.trim();
@@ -142,8 +149,10 @@ window.serverApplication = ({ field, select, post, val, login, windowsSupported,
     const guess = () => source.value.split(":")[0];
     let previous = guess();
     source.addEventListener("input", () => {
-      db.forget();
-      if (target.value === previous) target.value = guess();
+      if (target.value === previous) {
+        target.value = guess();
+        target.dispatchEvent(new Event("input", { bubbles: true }));
+      } else db.forget();
       previous = guess();
     });
   }

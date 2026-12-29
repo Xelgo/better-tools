@@ -25,6 +25,22 @@ def command_output(result):
     return "\n".join(messages)
 
 
+def _warnings(output, operation):
+    warnings = [line for line in output.splitlines() if re.search(r"\[WARN\s*\]", line, re.I)]
+    # В типовых поставках ссылки в HTML-справке могут содержать параметры шаблона.
+    # Такие сообщения показываем пользователю. Пропуск объекта или отмена применения — ошибка.
+    blocking = [
+        line
+        for line in warnings
+        if not (
+            operation[:2] == ("config", "import")
+            and ".html: Возможно неверная ссылка " in line
+            and line.endswith(" внутри справки.")
+        )
+    ]
+    return warnings, blocking
+
+
 def run(folder, base, *operation, on_return=None, timeout=None):
     if server_database.autonomous(base):
         return _server(folder, base, operation, on_return, timeout)
@@ -60,18 +76,7 @@ def run(folder, base, *operation, on_return=None, timeout=None):
         # stdin 登录成功时提示仍出现在 generation-id 前。不能把提示或密码写入进度和日志。
         output = "\n".join(line for line in output.splitlines() if not ibcmd_auth.PROMPT.search(line))
     # ibcmd 有时先报告导入成功，再输出被跳过的对象，退出码不足以判断结果。
-    warnings = [line for line in output.splitlines() if re.search(r"\[WARN\s*\]", line)]
-    # В типовых поставках ссылки в HTML-справке могут содержать параметры шаблона.
-    # Такие сообщения показываем пользователю. Пропуск объекта или отмена применения — ошибка.
-    blocking = [
-        line
-        for line in warnings
-        if not (
-            operation[:2] == ("config", "import")
-            and ".html: Возможно неверная ссылка " in line
-            and line.endswith(" внутри справки.")
-        )
-    ]
+    warnings, blocking = _warnings(output, operation)
     errors = [line for line in output.splitlines() if "[ERROR]" in line or "[FATAL]" in line]
     if result.returncode or errors or blocking:
         message = "\n".join(errors + blocking) or output.strip()
@@ -137,7 +142,8 @@ def _server(folder, base, flags, on_return, timeout, *, reading=False):
             on_return(result.returncode)
     output = command_output(result)
     # Never pass raw DBMS output to the operation, its diagnostic window or the journal.
-    if result.returncode or re.search(r"\[(?:ERROR|FATAL|WARN)\s*\]", output, re.I) or ibcmd_auth.DENIED.search(output):
+    warnings, blocking = _warnings(output, operation)
+    if result.returncode or blocking or re.search(r"\[(?:ERROR|FATAL)\s*\]", output, re.I) or ibcmd_auth.DENIED.search(output):
         if message := server_database.problem(output, reading=reading):
             raise failure(message)
         if ibcmd_auth.DENIED.search(output):
@@ -168,7 +174,7 @@ def _server(folder, base, flags, on_return, timeout, *, reading=False):
         files = (Path(flags[-1]) / file for file in ("Configuration.xml", "ConfigDumpInfo.xml"))
         if not all(file.is_file() and file.stat().st_size for file in files):
             raise failure(tr("ibcmd не выгрузил все файлы конфигурации."))
-    return []
+    return [tr("ibcmd · В справке возможны неверные ссылки.")] if warnings else []
 
 
 def export_args(target, *, extension=""):

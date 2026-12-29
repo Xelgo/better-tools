@@ -818,6 +818,8 @@ class Platform:
                     self.before_update(base, activity)
             with publish(folder, base, activity) if publish else nullcontext() as attach:
                 for number, (title, flags) in enumerate(plan):
+                    if update and server_database.autonomous(base) and number in update.load_steps:
+                        update.loading(update.load_steps[number])
                     target = update.apply_steps.get(number) if update else None
                     if target is not None:
                         update.loaded(target)
