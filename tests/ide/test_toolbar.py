@@ -590,20 +590,29 @@ class Toolbar(Browser):
                     self.assertLessEqual(icon["x"] + icon["width"], page.locator("#toggleProcesses").bounding_box()["x"])
 
     def test_first_paint_has_the_bar(self):
-        with self.session() as page:
+        held, holding = [], False
+
+        def hold_workspace(route):
+            if not holding:
+                return route.continue_()
+            held.append(route)
+            route.request.frame.evaluate("window.workspaceHeld = true")
+
+        with self.session(route=("**/api/workspace*", hold_workspace)) as page:
             open_module(page, COMMON)
             self.open_list(page, "launch")
             with page.expect_response("**/api/toolbar"):
                 self.row(page, "launch").click()
             asked = []
             page.on("request", lambda request: asked.append(request.url) if "/api/toolbar" in request.url else None)
-            held, holding = [], True
-            page.route("**/api/workspace*", lambda route: held.append(route) if holding else route.continue_())
+            holding = True
             page.reload(wait_until="domcontentloaded")
             expected = [item for item in DEVELOPMENT if item != "launch"]
             self.assertEqual(self.shown(page), expected)
             expect(self.tool(page, "update")).to_be_disabled()
             places = page.evaluate(OFFSETS)
+            # DOMContentLoaded 不保证 Playwright 已收到请求。先检查首屏，再等拦截回调。
+            page.wait_for_function("window.workspaceHeld")
             self.assertTrue(held)
             holding = False
             for route in held:
