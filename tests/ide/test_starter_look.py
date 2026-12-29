@@ -134,6 +134,8 @@ class Look(starter.Window):
         self.list(AREAS)
         self.page.click("#create")
         self.page.fill("#name", "Розница")
+        self.page.fill("#parent", "/demo/new")
+        expect(self.page.locator("#preview")).to_contain_text("Создадим папку /demo/new/Розница")
         self.shot("create")
         self.page.click("#edit .cancel")
         self.page.click("#settings")

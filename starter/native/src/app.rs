@@ -477,7 +477,8 @@ impl App {
                         && !name.ends_with('.'),
                     tr!("Укажите допустимое имя новой папки.")
                 );
-                let parent = directory(Path::new(text(&d["parent"]).trim()))?;
+                let mut folders = areas::NewFolders::default();
+                let parent = folders.parent(Path::new(text(&d["parent"]).trim()))?;
                 let dir = parent.join(name);
                 // `directory` would give the IDE such a path with the prefix `\\?\` and so another key.
                 ensure!(
@@ -494,7 +495,9 @@ impl App {
                 let mut options = areas::Options::parse(&args)?;
                 options.designer_password_in_args = d["designerPasswordInArgs"].as_bool();
                 areas::create(&self.cat.home, &dir, &options)?;
+                folders.record(&dir);
                 self.cat.add(&dir, version)?;
+                folders.keep();
                 return Ok(self.list(Some(&dir)));
             }
             _ => {
@@ -659,6 +662,29 @@ mod tests {
         run("remove", json!({"path":root})).unwrap();
         assert!(App::new(home).unwrap().cat.entries.is_empty());
     }
+    #[test]
+    fn create_missing_parents_and_undo_only_our_work() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = dunce::canonicalize(tmp.path()).unwrap();
+        let mut app = App::new(home.clone()).unwrap();
+        let mut create = |parent: &Path, port| {
+            let form = json!({"name":"Демо","parent":parent,"hashThreads":"4","port":port});
+            app.run("create", &form, &|_| ())
+        };
+        let parent = home.join("Новая").join("Области");
+        assert!(create(&parent, "65536").is_err());
+        assert!(!home.join("Новая").exists());
+        assert!(create(Path::new("relative"), "").unwrap_err().to_string().contains("полный путь"));
+        let file = home.join("file");
+        std::fs::write(&file, b"keep").unwrap();
+        assert!(create(&file.join("child"), "").unwrap_err().to_string().contains("файл"));
+        assert_eq!(std::fs::read(file).unwrap(), b"keep");
+        create(&parent, "").unwrap();
+        assert!(parent.join("Демо").is_dir());
+        assert!(create(&parent, "").is_err());
+        assert!(parent.join("Демо").is_dir());
+    }
+
     #[test]
     fn workspace_from_first_to_last_day() {
         let folder = tempfile::tempdir().unwrap();

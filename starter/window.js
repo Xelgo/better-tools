@@ -747,7 +747,10 @@ function preview() {
   const folder = $("#parent")
     .value.trim()
     .replace(/[\\/]+$/, "");
-  $("#preview").textContent = folder + pathSeparator + $("#name").value.trim();
+  const name = $("#name").value.trim();
+  $("#preview").textContent = name && $("#parent").value.trim()
+    ? tr("Создадим папку {path} и недостающие родительские папки.", { path: folder + pathSeparator + name })
+    : "";
 }
 
 function showEditor(create) {
