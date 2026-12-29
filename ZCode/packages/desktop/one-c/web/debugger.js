@@ -669,6 +669,7 @@ window.debugTools = (() => {
               .join(""),
           );
     }
+    columnWidths.table(body);
   }
 
   function addSelection() {

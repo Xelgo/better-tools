@@ -148,6 +148,7 @@ window.createGitConnection = ({ modal, field, select, val, post, nodes, busy, co
         request("cancelConnect").catch(() => {});
       },
     );
+    columnWidths.table($("wsFields"));
     $("gitNewRepo").onclick = create;
     $("wsGitRepository").onchange = choose;
     $("wsGitRoot").oninput = $("wsGitFolder").oninput = $("wsGitOrigin").oninput = preview;

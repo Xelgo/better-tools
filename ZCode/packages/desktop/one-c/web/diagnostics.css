@@ -64,7 +64,7 @@
 .problemColumns,
 #problemList .problemEntry {
   display: grid;
-  grid-template-columns: var(--problem-columns);
+  grid-template-columns: var(--column-tracks, var(--problem-columns));
   padding: 0;
   gap: 0;
 }

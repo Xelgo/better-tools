@@ -512,6 +512,7 @@ window.createQueryPages = (ctx, ui) => {
     });
     const scroll = el("div", "qlist");
     scroll.append(table);
+    columnWidths.table(scroll, ctx.stmt);
     host.append(scroll);
   }
   function paintIndex() {

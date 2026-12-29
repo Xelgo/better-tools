@@ -457,6 +457,7 @@ function* formDataRows(t, groups, focus) {
   const rows = entries.map(n=>row(n)).filter(Boolean);
   if (!rows.length) rows.push('<p>'+(q?tr("Ничего не найдено"):tr("Нет записей"))+'</p>');
   yield { host, rows: [heading, ...rows] };
+  columnWidths.grid(host.querySelector(".dataHead"));
   for (const box of host.querySelectorAll("[data-partial]")) box.indeterminate = true;
   if (loading.size && t.loadingAttributeSources !== t.doc) {
     const doc = t.doc;

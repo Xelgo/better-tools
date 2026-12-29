@@ -454,6 +454,7 @@ function paintPalette(t, editing) {
     }
     const row = ["formEvent","formDetail"].includes(p.kind) ? formPropertyGroups.row(t,node,p) : propertyRow(t, node, p, false, lists);
     if (layout) formPropertyGroups.designerRow(t, node, row, p, caption);
+    columnWidths.property(row, area);
     compare?.decorate(row, p);
     groups.get(group).append(row);
   }

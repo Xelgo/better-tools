@@ -548,6 +548,7 @@ window.roleEditor = (() => {
             "</th>",
         )
         .join("");
+    columnWidths.table($("roleGrid"));
     const body = $("roleRows");
     body.innerHTML = rows
       .map(({ k, caption, rights, branch, group, open, depth }) => {

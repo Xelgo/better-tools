@@ -65,7 +65,7 @@
 #supportRows {height: clamp(150px, min(52vh, 94vh - 402px), 650px); overflow: auto; scrollbar-gutter: stable}
 .supportLine {
   display: grid;
-  grid-template-columns: minmax(200px, 1fr) minmax(150px, 23%) minmax(235px, 32%);
+  grid-template-columns: var(--column-tracks, minmax(200px, 1fr) minmax(150px, 23%) minmax(235px, 32%));
   align-items: center;
   gap: 10px;
   min-height: 36px;
@@ -83,7 +83,8 @@
 #supportSave, #supportEnable {color: var(--bg); background: var(--accent); padding-inline: 12px}
 #supportSave:disabled {opacity: .55}
 @media(max-width:780px) {
-  .supportLine {grid-template-columns: 1fr 1fr}
+  .supportLine {grid-template-columns: var(--track-0, 1fr) var(--track-2, 1fr)}
+  #supportRows .supportLine {min-width: calc(var(--track-0, 0px) + var(--track-2, 0px) + 38px)}
   .supportLine > span, .supportHead b:nth-child(2) {display:none}
   #supportDialog .bar, #supportSummary {flex-wrap:wrap; height:auto}
 }

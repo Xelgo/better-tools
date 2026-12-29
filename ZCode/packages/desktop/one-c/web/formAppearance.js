@@ -129,6 +129,7 @@ window.formAppearance = (() => {
         th.textContent = h;
         box.querySelector("thead tr").append(th);
       }
+      columnWidths.table(box);
       if (!rows().length) {
         const msg = document.createElement("p");
         msg.textContent = locked() ? readonly() : tr("Правил пока нет. Нажмите \"Добавить\".");

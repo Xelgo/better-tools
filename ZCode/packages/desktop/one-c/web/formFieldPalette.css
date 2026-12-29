@@ -13,7 +13,7 @@
 }
 #palette.stringField details[open]::details-content {
   display: grid;
-  grid-template-columns: fit-content(min(51%, 25em)) minmax(0, 1fr);
+  grid-template-columns: var(--property-label, fit-content(min(51%, 25em))) minmax(0, 1fr);
 }
 #palette.stringField summary {
   grid-column: 1 / -1;
@@ -23,7 +23,7 @@
 }
 #palette.stringField .property {
   grid-column: 1 / -1;
-  grid-template-columns: 43% minmax(0, 1fr);
+  grid-template-columns: var(--property-label, 43%) minmax(0, 1fr);
   align-items: center;
   min-height: var(--editor-line);
   border-bottom: none;

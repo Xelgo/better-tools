@@ -139,28 +139,18 @@
 }
 [data-debug="watch"] table {
   table-layout: fixed;
-  width: var(--watch-width, 100%);
+  width: 100%;
   min-width: 266px;
 }
-[data-debug="watch"] th:first-child { width: var(--watch-col-0, 34%); }
-[data-debug="watch"] th:nth-child(2) { width: var(--watch-col-1, auto); }
-[data-debug="watch"] th:nth-child(3) { width: var(--watch-col-2, 22%); }
-[data-debug="watch"] th:last-child { width: var(--watch-col-3, 48px); }
+[data-debug="watch"] th:first-child { width: 34%; }
+[data-debug="watch"] th:nth-child(3) { width: 22%; }
+[data-debug="watch"] th:last-child { width: 48px; }
 [data-debug="watch"] th {
   z-index: 2;
   overflow: hidden;
   text-overflow: ellipsis;
   user-select: none;
 }
-.dbgResize {
-  position: absolute;
-  inset: 0 0 0 auto;
-  width: 7px;
-  cursor: col-resize;
-  touch-action: none;
-  border-right: 1px solid var(--line);
-}
-.dbgResize:hover { border-color: var(--accent); }
 [data-debug="watch"] .dbgName:has(.dbgWatchEdit) [data-expand] { display: none; }
 .dbgWatchEdit { outline: 1px solid var(--accent); }
 [data-debug="watch"] tr[data-value-row],

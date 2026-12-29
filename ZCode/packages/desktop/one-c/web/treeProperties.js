@@ -177,6 +177,7 @@ window.treeProperties = (() => {
       `<tr><th colspan="5">${esc(tr("Виды характеристик"))}</th><th colspan="5">${esc(tr("Значения характеристик"))}</th></tr><tr>` +
       Object.values(fieldNames).map(label => '<th title="'+esc(label)+'">'+esc(label)+'</th>').join("") +
       '</tr></thead><tbody id="charList"></tbody></table></div><datalist id="charSources"></datalist>';
+    columnWidths.table(host);
     const options = $("charSources");
     function suggestions() {
       options.replaceChildren(...[...sources.keys()].map(k => new Option(k,k)));

@@ -158,8 +158,9 @@ main.panelZoom :is([data-dock-edge], .dockRail) { display: none; }
   .problemTools .search { flex: 1 0 110px; }
   #problemScope { display: none; }
   #problemList .problemEntry, #problems .problemColumns {
-    grid-template-columns: minmax(0, 1fr) 7em;
+    grid-template-columns: var(--track-0, minmax(0, 1fr)) var(--track-1, 7em);
   }
+  #problemList .problemEntry { min-width: calc(var(--track-0, 0px) + var(--track-1, 0px)); }
   .problemColumns span:last-child, .problemEntry > span:last-child { display: none; }
   .problemEntry > span:first-child { padding-left: calc(8px + var(--indent) * 8px); }
   .problemColumns span, .problemEntry > span { padding-inline: 4px; }

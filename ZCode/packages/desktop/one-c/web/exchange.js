@@ -252,6 +252,7 @@ window.exchangeEditor = (() => {
       `<div class="exTools"><strong>${esc(tr("Выбранные объекты"))}</strong><small id="exchangeCount" role="status"></small></div>` +
       header +
       `<div id="exchangeSelected" class="exTree" aria-label="${esc(tr("Выбранные объекты"))}"></div>`;
+    for (const head of host.querySelectorAll(".exHead")) columnWidths.grid(head, head.nextElementSibling);
     const search = $("exchangeSearch");
     search.value = view.query;
     search.oninput = () => {
