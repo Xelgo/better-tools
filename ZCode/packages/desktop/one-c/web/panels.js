@@ -1,6 +1,8 @@
 // Placement is independent of visibility. A panel keeps its slot while closed.
 window.panelDock = {
-  isActive: panel => !panel.hidden && !panel.classList.contains("dockInactive") && !panel.closest("main.panelZoom"),
+  // 编辑器放大只遮住面板，不能改变搜索结果等命令所用的选中页签。
+  isSelected: panel => !panel.hidden && !panel.classList.contains("dockInactive"),
+  isActive: panel => panelDock.isSelected(panel) && !panel.closest("main.panelZoom"),
   // The tree works before the layout is read. The layout then shows the panel of the open module itself.
   bslInspector: () => false,
   bindApplications(onOpen) {
@@ -73,7 +75,7 @@ window.initPanels = function initPanels(saved) {
     const area = areaOf(id);
     if (area) area.active = id;
     $(id).hidden = false;
-    if (layout.autoHide.includes(id)) peek = id;
+    if (layout.autoHide.includes(id) && !panelDock.editorZoomed()) peek = id;
     renderDocks();
   });
   let saving = Promise.resolve();
@@ -726,6 +728,9 @@ window.initPanels = function initPanels(saved) {
     if (!active && $("gitDiff").hidden) return;
     collapse();
     windows.toggleEditor();
+    if (!$("gitDiff").hidden) $("gitDiffTab").focus({preventScroll: true});
+    else if (active?.model) editor.focus();
+    else document.querySelector("#tabs .tab.active")?.focus({preventScroll: true});
   };
   panelDock.refresh = refreshPanels;
   panelDock.show = (id, open = true) => {

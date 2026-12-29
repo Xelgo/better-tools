@@ -13,6 +13,8 @@ window.createPanelWindows = (main, tabs, render, restoreTab) => {
   function controls(panel) {
     if (panel === main) {
       render();
+      // 放大时只修改 main 的类，面板自身的 MutationObserver 看不到这次可见性变化。
+      for (const item of main.querySelectorAll(".dock > .panel")) item.dispatchEvent(new Event("panelvisibility"));
       editor?.layout();
       return;
     }
@@ -74,6 +76,7 @@ window.createPanelWindows = (main, tabs, render, restoreTab) => {
   function attach(id, closing = false) {
     const entry = floating.get(id);
     if (!entry || leaving) return;
+    if (!closing && zoom === main) restoreZoom();
     const { panel, child, doc } = entry;
     const restoreScroll = scrollState(panel);
     for (const menu of doc.querySelectorAll("#wsMenu, #context")) {
@@ -87,7 +90,7 @@ window.createPanelWindows = (main, tabs, render, restoreTab) => {
     panel.dispatchEvent(new Event("panelvisibility"));
     restoreScroll();
     if (!closing && !child.closed) child.close();
-    tabs.get(id).focus({ preventScroll: true });
+    if (zoom !== main) tabs.get(id).focus({ preventScroll: true });
     editor?.layout();
   }
 

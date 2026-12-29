@@ -609,8 +609,8 @@ async function activate(t, fromTabs = false, restoring = false) {
   // Restoring the previous tab must not cancel a selection still waiting for expand().
   if (!restoring) ++treeRequest;
   const request = ++activationRequest;
-  // The first click of a double click must not rebuild the form or briefly hide the inspector.
-  if (fromTabs && active === t && t.ready && $("gitDiff").hidden) return t;
+  // 重选当前页签也要覆盖未完成的切换并同步导航树，但不重建表单或隐藏属性面板。
+  const reselected = fromTabs && active === t && t.ready && $("gitDiff").hidden;
   if (active?.mode === "dcs" && active !== t && !dcsEditor.flush(active)) return;
   const deferred = t.n.deferred;
   if (deferred) {
@@ -652,6 +652,7 @@ async function activate(t, fromTabs = false, restoring = false) {
     visual = structured || visualFiles.includes(mode);
   if (!fromTabs) selected = tabTreeNode(t);
   else if ($("linkWithEditor").ariaPressed === "true") locate(tabTreeNode(t), false);
+  if (reselected) return t;
   window.bslDiagnostics?.selectionChanged();
   drawTabs();
   $("tools").style.visibility = "visible";

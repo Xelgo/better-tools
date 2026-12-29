@@ -5,7 +5,7 @@ window.searchResults = (() => {
 
   function control(id) {
     // Both panels can be visible in separate docks.
-    const panel = last && panelDock.isActive(last) ? last : panels.find(item => panelDock.isActive(item));
+    const panel = last && panelDock.isSelected(last) ? last : panels.find(panelDock.isSelected);
     return panel?.querySelector(id === "searchNext" ? ".nextHit" : ".previousHit");
   }
 

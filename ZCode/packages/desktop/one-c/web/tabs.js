@@ -358,7 +358,7 @@ window.createTabBar = function createTabBar(closeOwners) {
     const available = docs.filter((n) => !n.pinned);
     const title = document.createElement("div");
     title.className = "tabMenuTitle";
-    const comparison = trigger === gitTab;
+    const comparison = trigger === gitTab || (!t && !$("gitDiff").hidden);
     title.textContent = comparison ? tr("Сравнение Git") : (t && tabCaption(t)) || tr("Вкладки");
     title.title = t?.path || "";
     menu.append(title);
@@ -493,8 +493,7 @@ window.createTabBar = function createTabBar(closeOwners) {
       return;
     }
     const r = actions.getBoundingClientRect();
-    const comparison = !$("gitDiff").hidden;
-    openMenu(comparison ? null : current(), r.right - 326, r.bottom + 5, comparison ? gitTab : actions);
+    openMenu(current(), r.right - 326, r.bottom + 5, actions);
   };
   listButton.onclick = () => {
     if (!list.hidden) {
