@@ -3,12 +3,14 @@ import base64
 import re
 
 import form_bases
+import reader_core
 from form_resources import safe_file, valid_form
 from object_kinds import KINDS, plural
 from storage import checked
 
 _LIMIT = 64 * 1024 * 1024
 _PICTURE = re.compile(r"CommonPictures/\w+/Ext/Picture/Picture\.(?:png|jpe?g|gif|bmp|ico|svg|tiff?|emf|wmf|zip)", re.I)
+_XML = re.compile(r"(?:\w+/)*\w+\.xml")
 
 
 def describe(dump, rel, raw):
@@ -78,9 +80,41 @@ def _target(dump, rel, name):
         return safe_file(dump.root, name)
     if not dump.external and _PICTURE.fullmatch(name):
         return checked(dump.root / name)
-    if name == rel or re.fullmatch(r"(?:\w+/)*\w+\.xml", name):
+    if name == rel or _XML.fullmatch(name):
+        # The resolver tries each ancestor of the form for every type and
+        # picture. Reject misses with one stat. All hits still need Dump.path.
+        if not (dump.root / name).is_file():
+            return None
         return dump.path(name)
     return None
+
+
+def _resources(dump, rel, files, exists, cap, mode):
+    read = getattr(reader_core.core, "form_files", None)
+    if not read or len(files) < 8:
+        return {}
+    base = getattr(dump, "base_dump", None)
+    results = {}
+    for project, prefix in ((base or dump, "/project/cf/"), (dump if base else None, "/project/cfe/extension/")):
+        if not project or project.external:
+            continue
+        # Only plain XML and common picture paths. Items have additional
+        # ownership checks in safe_file. Keep them on the ordinary reader.
+        paths = {}
+        for name in files:
+            if not isinstance(name, str) or len(name) > 1024 or not name.startswith(prefix):
+                continue
+            path = name[len(prefix):]
+            if not path.startswith(rel[:-4] + "/Items/") and (_XML.fullmatch(path) or _PICTURE.fullmatch(path)):
+                paths[name] = path
+        if not paths:
+            continue
+        rows = read(project.root, list(paths.values()), cap, bool(exists))
+        for name, row in zip(paths, rows, strict=True):
+            if row is not None:
+                found, raw = row
+                results[name] = found if exists else (_filtered(bytes(raw), mode) if found else None)
+    return results
 
 
 def _filtered(data, mode):
@@ -133,14 +167,18 @@ def batch(dump, rel, request):
     cap = min(_LIMIT, max(0, int(request.get("limit") or _LIMIT)))
     left = _LIMIT
     mode = request.get("filter")
-    cached = _links(dump, files, cap) if mode == "md-links" and not exists else {}
+    cached = (_links(dump, files, cap) if mode == "md-links" and not exists
+              else _resources(dump, rel, files, exists, cap, mode))
     results = []
     for name in files:
         value = False if exists else None
         try:
             data = None
             if isinstance(name, str) and name in cached:
-                data = cached[name]
+                if exists:
+                    value = cached[name]
+                else:
+                    data = cached[name]
             else:
                 target = _target(dump, rel, name)
                 if target and target.is_file():
