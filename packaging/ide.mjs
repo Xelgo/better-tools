@@ -36,7 +36,13 @@ function folderHint(target) {
 const lookupTimeout = 15000;
 
 function localPath(input) {
-  return /^file:/i.test(input) ? fileURLToPath(input) : resolve(input);
+  if (!/^file:/i.test(input)) return resolve(input);
+  try {
+    return fileURLToPath(input);
+  } catch {
+    // 无效的文件地址不应阻止用户选择工作区。
+    dialog.showErrorBox(app.name, tr("Неверный адрес файла."));
+  }
 }
 
 async function inspect(file) {
@@ -49,7 +55,7 @@ async function locate(input) {
   // Сетевой путь может не ответить ещё до запуска Python.
   let timer, file;
   try {
-    file = await Promise.race([inspect(localPath(input)), new Promise(done => { timer = setTimeout(done, lookupTimeout); })]);
+    file = await Promise.race([inspect(input), new Promise(done => { timer = setTimeout(done, lookupTimeout); })]);
   } finally {
     clearTimeout(timer);
   }
@@ -75,7 +81,9 @@ function deliver(target) {
   else pending.push(target);
 }
 
-async function openFile(file) {
+async function openFile(input) {
+  const file = localPath(input);
+  if (!file) return;
   const target = await locate(file);
   if (!target?.path || target.root === root) return deliver(target);
   // Finder мог выбрать процесс другой области. При запуске с файлом IDE найдёт нужное окно по блокировке.
@@ -83,7 +91,7 @@ async function openFile(file) {
   delete env.ZCODE_1C_ROOT;
   delete env.ZCODE_DESKTOP_USER_DATA_DIR;
   const args = app.isPackaged ? [] : [app.getAppPath()];
-  const child = spawn(process.execPath, [...args, localPath(file)], { env, detached: true, stdio: "ignore" });
+  const child = spawn(process.execPath, [...args, file], { env, detached: true, stdio: "ignore" });
   child.once("error", folderHint);
   child.unref();
 }
@@ -129,6 +137,7 @@ function rebuildMenu() {
 
 app.whenReady().then(async () => {
   prepareLanguage();
+  if (initial) initial = localPath(initial);
   if (!initial) {
     initial = await chooseWorkspaceFolder();
     if (!initial) return app.quit();
