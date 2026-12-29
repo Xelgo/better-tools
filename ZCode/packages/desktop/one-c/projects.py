@@ -1623,6 +1623,9 @@ class Workspace:
                 else:
                     app = dict(id=uuid4().hex, owner=key, updates=[key])
                     apps.append(app)
+                # Only an explicit change of the import option supersedes the wizard's last choice.
+                read_changed = (base["kind"] == "server" and "directRead" in b["base"]
+                                and server_database.direct(base) != server_database.direct(app.get("base", {})))
                 app["base"] = base
                 defaults.setdefault(key, app["id"])
                 if b.get("createBase") is True:
@@ -1665,6 +1668,12 @@ class Workspace:
                 raise ValueError(tr("Неизвестное действие с рабочей областью"))
             if self.state is not s:
                 self.save(s)
+            if op == "bind" and read_changed:
+                try:
+                    ide_settings.import_mode(self, dict(server=base["server"], ref=base["ref"],
+                                                        useStandalone=server_database.direct(base)))
+                except (OSError, ValueError) as exc:
+                    self.events.add("warning", tr("Проекты"), str(exc))
             self.platform.discard_review()
             if op == "detach":
                 existing = {p["id"] for p in self.state["projects"]}

@@ -268,7 +268,7 @@
   "В буфере повторяется объект {name}": "Duplicate object in the clipboard: {name}",
   "В виде кода": "As code",
   "В виде наименования": "As description",
-  "В выбранной версии платформы нет ibcmd": "The selected platform version does not include ibcmd.",
+  "В выбранной версии платформы нет ibcmd": "Selected platform version lacks ibcmd",
   "В выбранной папке нужен Configuration.xml": "Selected folder must contain Configuration.xml",
   "В выгрузке платформы нет свойства {key}": "Property {key} missing from platform dump",
   "В выпадающем списке": "In drop-down list",
