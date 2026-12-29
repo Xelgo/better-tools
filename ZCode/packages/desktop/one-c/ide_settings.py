@@ -7,6 +7,7 @@ import re
 
 import language
 from language import tr
+from platform_paths import available, program
 from storage import checked, write_json
 
 
@@ -177,6 +178,9 @@ def page(workspace, html, preferred=""):
     attributes = f'data-language="{choice}" '
     if language.resolve(choice, preferred) == "en":
         html = language.english(html)
+    if platform := getattr(workspace, "platform", None):
+        builds = [v for v, folder in platform.versions.items() if available(folder / program("ibcmd"))]
+        attributes += f'data-ibcmd-versions="{escape(" ".join(builds))}" '
     theme, toolbar = stored(workspace, "theme"), stored_toolbar(workspace)
     if theme in ("light", "dark"):
         attributes += f'data-theme="{theme}" '
