@@ -677,12 +677,18 @@ window.bslContext = (() => {
   }
 
   // Only a literal path can be inspected while typing, e.g. Items[0].Price.
-  const inspectable = /(?:^|[,(=+*/%<>-])\s*([\p{L}_][\p{L}\d_]*(?:\s*(?:\.\s*[\p{L}_][\p{L}\d_]*|\[\s*\d+\s*\]))*)\s*\.\s*$/u;
-  async function expressionMembers(scope, before) {
+  const inspectable = /(?:^|[,(=+*/%<>-])\s*([\p{L}_][\p{L}\d_]*(?:\s*(?:\.\s*[\p{L}_][\p{L}\d_]*|\[\s*\d+\s*\]))*)\s*$/u;
+  function inspectionPath(before) {
     const match = inspectable.exec(before);
     if (!match) return;
     const chain = match[1].match(/[\p{L}_][\p{L}\d_]*|\d+/gu).map(s => /^\d/.test(s) ? Number(s) : s);
     if (chain.some(part => typeof part === "number" && !Number.isSafeInteger(part))) return;
+    return chain;
+  }
+  async function expressionMembers(scope, before) {
+    if (!/\.\s*$/.test(before)) return;
+    const chain = inspectionPath(before.replace(/\.\s*$/, ""));
+    if (!chain) return;
     const local = chain.length === 1 && scope.locals.find(v => key(v.name) === key(chain[0]));
     const result = await scope.properties(chain).catch(() => undefined);
     if (!scope.valid()) return;
@@ -788,9 +794,33 @@ window.bslContext = (() => {
     }));
   }
   async function hover(model,pos,token) {
+    const tab = models.get(model);
+    if (tab && window.debugTools?.pausedAt(tab)) {
+      const result = await debugHover(tab, model, pos, token);
+      if (result || token.isCancellationRequested || model.isDisposed()) return result;
+    }
     const answer=await request("hover",model,pos,token);
     if(!answer?.contents) return;
     return {contents:[answer.contents].flat().map(markup)};
+  }
+  async function debugHover(tab, model, pos, token) {
+    const word = model.getWordAtPosition(pos);
+    if (!word || !/^[\p{L}_]/u.test(word.word)) return;
+    const line = bslCodeLine(model.getLineContent(pos.lineNumber));
+    const end = word.endColumn - 1;
+    if (line.slice(word.startColumn - 1, end) !== word.word || /^\s*\(/.test(line.slice(end))) return;
+    const member = /\.\s*$/.test(line.slice(0, word.startColumn - 1));
+    const path = member ? inspectionPath(line.slice(0, end)) : [word.word];
+    if (!path) return;
+    const version = model.getVersionId();
+    const valid = () => !token.isCancellationRequested && !model.isDisposed() &&
+      model.getVersionId() === version && debugTools.pausedAt(tab);
+    const value = await debugTools.hoverValue(path, valid).catch(() => undefined);
+    if (value === undefined || !valid()) return;
+    const range = new monaco.Range(pos.lineNumber, word.startColumn, pos.lineNumber, word.endColumn);
+    // Indent every line as code so 1C strings cannot introduce Markdown or links.
+    const text = (word.word + " = " + value).replace(/\r\n?/g, "\n").replace(/^/gm, "    ");
+    return { range, contents: [markup(text)] };
   }
   async function signature(model,pos,token) {
     const answer=await request("signatureHelp",model,pos,token);

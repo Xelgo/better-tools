@@ -1,5 +1,7 @@
 window.createDebugValues = ({ bodies, request, panel, debugContext, current, empty, table, cell, remove }) => {
   const watches = [];
+  const chosen = new Set();
+  let anchor, watchEditor;
   const valueRows = { watch: [], locals: [] };
   let locals = [];
   const results = new Map();
@@ -9,9 +11,11 @@ window.createDebugValues = ({ bodies, request, panel, debugContext, current, emp
 
   function invalidate() {
     ++generation;
+    editor?.getContribution("editor.contrib.contentHover")?._hideWidgets?.();
     inspector.closeAll();
     entry?.trigger("debug", "hideSuggestWidget");
     dialogEditor?.trigger("debug", "hideSuggestWidget");
+    watchEditor?.trigger("debug", "hideSuggestWidget");
     conditionEditor?.trigger("debug", "hideSuggestWidget");
   }
 
@@ -59,6 +63,23 @@ window.createDebugValues = ({ bodies, request, panel, debugContext, current, emp
     }
   }
 
+  async function hoverValue([expression, ...path], valid) {
+    const token = generation;
+    const data = { op: "evaluate", ...debugContext(), expression, path };
+    if (!data.stop || !valid()) return;
+    const { values: [value] } = await request(data);
+    if (!valid() || generation !== token || !value?.type || value.type === "Ошибка") return;
+    if (!value.collection) return value.value;
+    const page = await request({ ...data, view: value.collection });
+    if (!valid() || generation !== token) return;
+    const rows = page.values.slice(0, 10).map(item => {
+      const text = String(item.value);
+      return "[" + item.name + "] = " + (text.length > 200 ? text.slice(0, 200) + "…" : text);
+    });
+    if (rows.length < page.count) rows.push("…");
+    return [value.value + " [" + page.count + "]", ...rows].join("\n");
+  }
+
   function addWatch(expression) {
     if (!expression || watches.includes(expression)) return;
     watches.push(expression);
@@ -93,6 +114,11 @@ window.createDebugValues = ({ bodies, request, panel, debugContext, current, emp
 
   function renderTable(tab) {
     const watch = tab === "watch";
+    // Keep the draft and Monaco focus while earlier evaluations complete.
+    if (watch && watchEditor) return;
+    const focused = bodies[tab].ownerDocument.activeElement;
+    const focusName = watch && bodies.watch.contains(focused) && focused.matches("tr[data-watch-root]")
+      ? valueRows.watch[focused.dataset.valueRow].value.name : undefined;
     const roots = watch
       ? watches.map(
           (name) => results.get(name) || { name, value: stopped() ? tr("Вычисление…") : "—", type: "" },
@@ -108,7 +134,8 @@ window.createDebugValues = ({ bodies, request, panel, debugContext, current, emp
               : tr("Локальные переменные появятся при остановке"),
         )
       : table(
-          [watch ? tr("Выражение") : tr("Переменная"), tr("Значение"), tr("Тип"), ""],
+          [watch ? tr("Выражение") : tr("Переменная"), tr("Значение"), tr("Тип"), ""].map((title, i) =>
+            watch && title ? title + '<span class="dbgResize" data-column="' + i + '"></span>' : title),
           values
             .map(
               ({ value: v, depth }, i) => {
@@ -119,8 +146,9 @@ window.createDebugValues = ({ bodies, request, panel, debugContext, current, emp
                 const controls = v.name
                   ? `<button data-value-menu aria-label="${esc(tr("Действия"))}" title="${esc(tr("Действия"))}">⋯</button>`
                   : "";
-                return `<tr data-value-row="${i}" ${v.name ? 'tabindex="0"' : ""}
-                  class="${v === selected?.value ? "dbgSelected " : ""}${v.type === "Ошибка" ? "warning" : ""}">
+                const marked = root ? chosen.has(v.name) : v === selected?.value;
+                return `<tr data-value-row="${i}" ${root ? 'data-watch-root' : ''} ${v.name ? 'tabindex="0"' : ""}
+                  class="${marked ? "dbgSelected " : ""}${v.type === "Ошибка" ? "warning" : ""}">
                   <td class="dbgName" data-dbg-name title="${esc(v.name)}" style="--dbg-depth:${depth}">
                     ${expand}<span>${esc(v.name)}</span></td>${cell(v.value)}${cell(v.type === "Ошибка" ? tr("Ошибка") : v.type)}
                   <td class="dbgRowActions">${controls}${root ? remove(watches.indexOf(v.name)) : ""}
@@ -129,6 +157,30 @@ window.createDebugValues = ({ bodies, request, panel, debugContext, current, emp
             )
             .join(""),
         );
+    if (focusName) watchRow(focusName)?.focus({ preventScroll: true });
+  }
+
+  function watchRow(name) {
+    const index = valueRows.watch.findIndex(r => !r.depth && r.value.name === name);
+    return bodies.watch.querySelector('[data-value-row="' + index + '"]');
+  }
+
+  function resizeColumn(e) {
+    const handle = e.target.closest(".dbgResize");
+    if (!handle || e.button !== 0) return;
+    e.preventDefault();
+    const body = bodies.watch;
+    const headers = Array.from(handle.closest("tr").cells);
+    const widths = headers.map(h => h.getBoundingClientRect().width);
+    const index = Number(handle.dataset.column);
+    body.setPointerCapture(e.pointerId);
+    body.onpointermove = move => {
+      const sizes = widths.slice();
+      sizes[index] = Math.max(68, widths[index] + move.clientX - e.clientX);
+      sizes.forEach((size, i) => body.style.setProperty("--watch-col-" + i, size + "px"));
+      body.style.setProperty("--watch-width", sizes.reduce((a, b) => a + b) + "px");
+    };
+    body.onlostpointercapture = () => { body.onpointermove = null; };
   }
 
   function rowAt(e) {
@@ -192,17 +244,74 @@ window.createDebugValues = ({ bodies, request, panel, debugContext, current, emp
     return inspector.load(view, renderCollection, () => token === generation && collection === view);
   }
 
-  function selectValue(value, row) {
+  function markSelection() {
+    for (const tab of ["locals", "watch"]) {
+      for (const row of bodies[tab].querySelectorAll("[data-value-row]")) {
+        const { value } = valueRows[tab][row.dataset.valueRow];
+        const marked = row.hasAttribute("data-watch-root") ? chosen.has(value.name) : selected?.value === value;
+        row.classList.toggle("dbgSelected", marked);
+        row.setAttribute("aria-selected", String(marked));
+      }
+    }
+  }
+
+  function selectValue(value, row, event = {}) {
     const tab = row.closest("[data-debug]").dataset.debug;
-    selected = { tab, value };
-    for (const tab of ["watch", "locals"])
-      bodies[tab].querySelector(".dbgSelected")?.classList.remove("dbgSelected");
-    row.classList.add("dbgSelected");
+    if (row.hasAttribute("data-watch-root")) {
+      const start = event.shiftKey ? watches.indexOf(anchor) : -1;
+      const end = watches.indexOf(value.name);
+      if (start < 0) anchor = value.name;
+      const names = start < 0 ? [value.name] : watches.slice(Math.min(start, end), Math.max(start, end) + 1);
+      window.selectListRows(chosen, names, event.ctrlKey || event.metaKey, event.shiftKey);
+      row.focus({ preventScroll: true });
+      if (!chosen.has(value.name)) value = undefined;
+    } else {
+      anchor = undefined;
+      chosen.clear();
+    }
+    selected = value && { tab, value };
+    markSelection();
     if (tab === "watch") showCollection(value);
   }
 
+  function deleteWatches(names) {
+    const first = watches.findIndex(name => names.has(name));
+    if (first < 0) return;
+    for (let i = watches.length - 1; i >= first; --i) {
+      if (!names.has(watches[i])) continue;
+      const [name] = watches.splice(i, 1);
+      chosen.delete(name);
+      resetWatch(name);
+    }
+    if (names.has(anchor)) anchor = undefined;
+    renderTable("watch");
+    watchRow(watches[Math.min(first, watches.length - 1)])?.focus();
+  }
+
+  function watchKey(e, row) {
+    if ((e.ctrlKey || e.metaKey) && e.code === "KeyA") {
+      for (const name of watches) chosen.add(name);
+      anchor = row.depth ? watches[0] : row.value.name;
+      selected = undefined;
+      markSelection();
+      showCollection(undefined);
+    } else if (e.key === "Delete" && chosen.size) {
+      deleteWatches(new Set(chosen));
+    } else if (!row.depth && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+      const next = watches[watches.indexOf(row.value.name) + (e.key === "ArrowUp" ? -1 : 1)];
+      if (next) {
+        const tr = watchRow(next);
+        selectValue(valueRows.watch[tr.dataset.valueRow].value, tr, e);
+        tr.scrollIntoView({ block: "nearest" });
+      }
+    } else return false;
+    e.preventDefault();
+    e.stopPropagation();
+    return true;
+  }
+
   function showCollection(value) {
-    if (stopped() && value.collection) {
+    if (stopped() && value?.collection) {
       if (!panelDock.isActive($("dbgCollections"))) panel("collections");
       if (collection?.value === value) return;
       collection = { value, rows: [] };
@@ -244,17 +353,30 @@ window.createDebugValues = ({ bodies, request, panel, debugContext, current, emp
     };
   }
 
-  function editWatch(name) {
-    return editExpression(tr("Изменить выражение"), name, (expression) => {
+  function editWatch(name, field) {
+    const apply = (expression) => {
       if (name === expression) return;
       if (!expression) throw Error(tr("Укажите выражение BSL"));
       if (watches.includes(expression)) throw Error(tr("Выражение уже есть в табло"));
       const index = watches.indexOf(name);
       if (index < 0) return;
       watches[index] = expression;
+      if (chosen.delete(name)) chosen.add(expression);
+      if (anchor === name) anchor = expression;
       resetWatch(name);
       renderTable("watch");
       void inspect(generation, [expression], false);
+    };
+    if (!field || /[\r\n]/.test(name)) return editExpression(tr("Изменить выражение"), name, apply);
+    editInline(field, name, undefined, (draft, restore) => {
+      try {
+        if (draft !== undefined) apply(draft);
+      } catch (error) {
+        status(error.message, true);
+      } finally {
+        renderTable("watch");
+        if (restore) watchRow(watches.includes(name) ? name : draft)?.focus();
+      }
     });
   }
 
@@ -285,22 +407,27 @@ window.createDebugValues = ({ bodies, request, panel, debugContext, current, emp
   }
 
   function editCondition(field, point, finish) {
-    const host = document.createElement("div");
-    host.className = "dbgCondition";
+    editInline(field, field.value, point, finish);
+  }
+
+  function editInline(field, value, point, finish) {
+    const host = field.ownerDocument.createElement("div");
+    host.className = point ? "dbgCondition" : "dbgWatchEdit";
     field.after(host);
     field.hidden = true;
-    const value = field.value;
     const input = expressionEditor(host, { value, point, inline: true });
-    conditionEditor = input;
-    let cancelled = false;
+    if (point) conditionEditor = input;
+    else watchEditor = input;
+    let cancelled = false, restore = false;
     const actions = ["Enter", "Escape"].map(key => input.addAction({
-      id: "debug.condition." + key,
-      label: key === "Enter" ? tr("Применить условие") : tr("Отменить правку"),
+      id: (point ? "debug.condition." : "debug.watch.") + key,
+      label: key === "Enter" ? (point ? tr("Применить условие") : tr("Применить")) : tr("Отменить правку"),
       keybindings: [monaco.KeyCode[key]],
       keybindingContext: "editorTextFocus && !suggestWidgetVisible",
       run: () => {
         cancelled = key === "Escape";
-        document.activeElement.blur();
+        restore = true;
+        host.ownerDocument.activeElement.blur();
       },
     }));
     // Leave Tab to the browser even when Monaco offers a completion.
@@ -310,14 +437,16 @@ window.createDebugValues = ({ bodies, request, panel, debugContext, current, emp
     host.addEventListener("focusout", (e) => {
       if (host.contains(e.relatedTarget)) return;
       const draft = input.getValue();
-      conditionEditor = undefined;
+      if (point) conditionEditor = undefined;
+      else watchEditor = undefined;
       for (const action of actions) action.dispose();
       input.dispose();
       host.remove();
       field.hidden = false;
-      finish(cancelled || draft === value ? undefined : draft.trim());
+      finish(cancelled || draft === value ? undefined : draft.trim(), restore);
     });
-    input.setPosition(input.getModel().getFullModelRange().getEndPosition());
+    if (point) input.setPosition(input.getModel().getFullModelRange().getEndPosition());
+    else input.setSelection(input.getModel().getFullModelRange());
     input.focus();
   }
 
@@ -428,8 +557,9 @@ window.createDebugValues = ({ bodies, request, panel, debugContext, current, emp
     const tab = e.currentTarget.dataset.debug;
     const button = e.target.closest("button");
     const row = rowAt(e);
+    if (e.target.closest(".dbgWatchEdit")) return;
     if (row?.value.name) {
-      if (!button) return selectValue(row.value, e.target.closest("tr"));
+      if (!button) return selectValue(row.value, e.target.closest("tr"), e);
       if (button.hasAttribute("data-expand")) return expandValue(row.value, button);
       if (button.hasAttribute("data-value-menu")) {
         const rect = button.getBoundingClientRect();
@@ -440,10 +570,7 @@ window.createDebugValues = ({ bodies, request, panel, debugContext, current, emp
     const d = button.dataset;
     if ("openCollection" in d && collection) return inspector.open(collection.value, collection);
     if ("collectionMore" in d) return loadCollection(collection);
-    if ("remove" in d) {
-      resetWatch(watches.splice(+d.remove, 1)[0]);
-      renderTable("watch");
-    }
+    if ("remove" in d) deleteWatches(new Set([watches[+d.remove]]));
     if ("watch" in d) {
       panel("watch");
       addWatch(row.value.name);
@@ -463,10 +590,12 @@ window.createDebugValues = ({ bodies, request, panel, debugContext, current, emp
       const body = bodies[tab];
       body.oncontextmenu = (e) => {
         const row = rowAt(e);
-        if (row?.value.name) valueMenu(e, row, tab);
+        if (row?.value.name && !e.target.closest(".dbgWatchEdit")) valueMenu(e, row, tab);
       };
       body.onkeydown = (e) => {
         const row = rowAt(e);
+        if (e.target.closest(".dbgWatchEdit")) return;
+        if (tab === "watch" && row && e.target.matches("tr") && watchKey(e, row)) return;
         if (e.key === "F2" && row?.value.type) {
           e.preventDefault();
           displayValue(row.value);
@@ -479,15 +608,16 @@ window.createDebugValues = ({ bodies, request, panel, debugContext, current, emp
         }
       };
     }
+    bodies.watch.onpointerdown = resizeColumn;
     bodies.watch.ondblclick = (e) => {
       const row = rowAt(e);
-      if (!row || e.target.closest("button")) return;
+      if (!row || e.target.closest("button, .dbgWatchEdit")) return;
       if (!row.depth && e.target.closest("[data-dbg-name]"))
-        editWatch(row.value.name).catch((error) => status(error.message, true));
+        editWatch(row.value.name, e.target.closest("[data-dbg-name]").querySelector("span"));
       else if (row.value.type) displayValue(row.value);
     };
     renderValues();
   }
 
-  return { addWatch, init, reset, invalidate, bindEntry, focusEntry: () => entry.focus(), editExpression, editCondition };
+  return { addWatch, hoverValue, init, reset, invalidate, bindEntry, focusEntry: () => entry.focus(), editExpression, editCondition };
 };

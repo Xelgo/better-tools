@@ -175,7 +175,8 @@ and positions the cursor, the renderer asks its own window to raise, using the p
 notification once. If Electron cannot apply the topmost flag on Windows, the helper acknowledges
 the change before the window starts its raise interval. After the raise request completes, the
 editor flashes the destination line three times in yellow, or shows it briefly with reduced motion
-enabled. Ordinary pauses still activate the window straight from the reader. Browsers receive the
+enabled. A new pause raises a background workspace window directly from the reader using
+the same temporary topmost interval. An already focused window keeps its stacking order. Browsers receive the
 debug snapshots without a window activation request.
 The sandboxed workspace preload sends only command availability and recording state to
 the window menu. Menu clicks return command IDs to the same editor. Panel placement
