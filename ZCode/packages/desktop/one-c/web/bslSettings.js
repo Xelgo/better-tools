@@ -294,9 +294,10 @@ window.bslSettings = (() => {
           <input hidden type="file" id="bslSettingsFile" accept=".json,application/json"></div>
         <div role="status" id="bslResult"></div>`;
       const ignored = state.ignoredJsonFields[scope];
-      if (ignored?.length) {
+      const error = state.jsonSettingsError[scope];
+      if (error || ignored?.length) {
         const warning = document.createElement("div");
-        warning.textContent = tr("При переносе настроек в TOML анализатор пропустит поля JSON — {fields}.",
+        warning.textContent = error || tr("Анализатор пропустит поля JSON — {fields}.",
           { fields: ignored.join(", ") });
         panel.prepend(warning);
       }

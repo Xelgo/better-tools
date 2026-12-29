@@ -642,7 +642,7 @@ def restore_head(git, paths, root, stamps, workspace):
     index_scope = {path.partition("/")[0] for path in scope}
 
     def index_state():
-        return git("ls-files", "--stage", "-z", "--", *index_scope, limit=STATUS_LIMIT, errors="strict")
+        return git("ls-files", "--stage", "-z", "--", *index_scope, limit=STATUS_LIMIT, errors="surrogateescape")
 
     previous = index_state()
     for row in previous.split("\0"):

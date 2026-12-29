@@ -9,7 +9,7 @@ from pathlib import Path
 from git_connection import project_folder
 from language import tr
 from module_rules import CODES
-from storage import checked, copy_exclusive, exclusive_lock, local_dir, prepare_private_dir, write_json
+from storage import checked, copy_exclusive, exclusive_lock, local_dir, prepare_private_dir, workspace_scope, write_json
 
 # Code, Russian and English titles and activation from 0.4.10 rules export --format json.
 RULES = json.loads(Path(__file__).with_name("bsl_rules.json").read_bytes())
@@ -191,33 +191,87 @@ def disabled(settings):
     return rules.keys() == RULES.keys() and not any(rules.values())
 
 
-def json_options(data, configuration):
-    """ProjectConfig → TomlConfig in BSL Analyzer 0.4.10. The IDE owns the source root."""
-    aliases = {"targetPlatformVersion": "target_platform_version", "minPlatformVersion": "min_platform_version",
-               "compatibilityMode": "compatibility_mode", "platformHelp": "platform_help", "codeLens": "code_lens"}
-    supported = {"diagnostics", "formatting", "features", "analysis", "output", "search", *aliases.values()}
-    options = {aliases.get(k, k): v for k, v in data.items() if aliases.get(k, k) in supported}
-    sources = {k: data[k] for k in ("extensions", "externals") if configuration and k in data}
-    ignored = data.keys() - supported - aliases.keys() - sources.keys() - {"configurationRoot"}
-
-    def rename(table, **keys):
-        return {keys.get(k, k): v for k, v in table.items()}
-
-    if isinstance(options.get("analysis"), dict):
-        options["analysis"] = rename(options["analysis"], diffBase="diff_base", ignoredAuthors="ignored_authors")
-    search = options.get("search")
-    if isinstance(search, dict) and isinstance(search.get("baseline"), dict):
-        baseline = rename(search["baseline"], workspaceCode="workspace_code")
-        if isinstance(baseline.get("postgres"), dict):
-            baseline["postgres"] = rename(baseline["postgres"], vaultRoleBase="vault_role_base",
-                                          credentialHelper="credential_helper")
-        options["search"] = dict(search, baseline=baseline)
-    return options, sources, sorted(ignored)
+VERSIONS = {"targetPlatformVersion": "target_platform_version", "minPlatformVersion": "min_platform_version",
+            "compatibilityMode": "compatibility_mode"}
 
 
-def native_rules(project, *, ignored=None, workspace=None):
+def toml_options(data, parameters):
+    # JSON 允许未知字段，TOML 的部分表会拒绝整个项目。只传目录中可验证的规则和版本。
+    versions, ignored = {}, []
+    for key, value in data.items():
+        name = VERSIONS.get(key, key)
+        if value is None:
+            continue
+        if name in VERSIONS.values() and isinstance(value, str) and value.isprintable():
+            versions[name] = value
+        elif isinstance(value, dict):
+            ignored.extend(f"{key}.{k}" for k, v in value.items()
+                           if v is not None and (key, k) != ("diagnostics", "parameters"))
+        else:
+            ignored.append(key)
+    rules = native_parameters(parameters)
+    for code, value in parameters.items():
+        path = f"diagnostics.parameters.{code}"
+        if code in ANALYZER_CODES and type(value) is bool:
+            rules[code] = value
+        elif code in rules:
+            ignored.extend(f"{path}.{k}" for k in value.keys() - rules[code].keys() if value[k] is not None)
+            if value and not rules[code]:
+                del rules[code]
+        elif value is not None:
+            ignored.append(path)
+    return versions, rules, ignored
+
+
+def repository_root(path):
+    return next((p for p in (path, *path.parents) if (p / ".git").exists()), None)
+
+
+def json_options(file, configuration, excluded, skipped, temp):
+    from bsl_service import same_volume
+
+    def table(value, field):
+        if value is None:
+            return {}
+        if not isinstance(value, dict):
+            raise ValueError(tr("Поле {field} должно содержать объект JSON.", {"field": field}))
+        return value
+
+    try:
+        data = table(json.loads(checked(file).read_text("utf-8-sig")), "$")
+        diagnostics = data["diagnostics"] = table(data.get("diagnostics"), "diagnostics")
+        parameters = diagnostics["parameters"] = table(diagnostics.get("parameters"), "diagnostics.parameters")
+    except (OSError, ValueError, RecursionError) as error:
+        message = tr("Не удалось прочитать настройки BSL из файла {path}. {error}",
+                     {"path": str(file), "error": str(error)})
+        return None, {}, {}, dict(jsonSettingsError=message)
+
+    versions, rules, ignored = toml_options(data, parameters)
+    if configuration and not excluded and (
+            ignored or not same_volume(file.parent, temp) or not any(path.exists() for path in skipped)):
+        # 0.4.10 要求基线在临时根内，Git 也从该目录查找仓库。
+        ignored = []
+        if diagnostics.get("baseline") is not None:
+            ignored.append("diagnostics.baseline")
+        analysis = data.get("analysis")
+        if isinstance(analysis, dict):
+            if analysis.get("diffBase"):
+                repo = repository_root(file.parent)
+                if repo is None or repo != repository_root(temp):
+                    ignored.append("analysis.diffBase")
+            if analysis.get("ignoredAuthors"):
+                ignored.append("analysis.ignoredAuthors")
+        if data.pop("configuration", None) is not None:
+            ignored.append("configuration")
+        rules = parameters
+    else:
+        data = None
+    return data, versions, rules, dict(ignoredJsonFields=sorted(ignored)) if ignored else {}
+
+
+def native_rules(project, *, warnings=None, settings=None, temp=None):
     """Known nonstandard defaults, before applying the selected profile."""
-    from bsl_service import SETTINGS, UNRESOLVED_NAME
+    from bsl_service import SETTINGS, UNRESOLVED_NAME, analysis_paths
     if not project:
         return {"UnresolvedName": UNRESOLVED_NAME}
     folder = project_folder(project)
@@ -225,16 +279,22 @@ def native_rules(project, *, ignored=None, workspace=None):
         folder /= Path(project["path"]).stem
     try:
         for name in SETTINGS:
-            file = checked(folder / name)
+            file = folder / name
             if not file.is_file():
                 continue
-            if file.stat().st_size > 1024 * 1024:
+            if warnings is not None and name.endswith(".json"):
+                configuration = project["kind"] == "configuration"
+                rules = overrides(settings).keys() & ANALYZER_CODES
+                paths = analysis_paths(folder, configuration, project.get("owner"), rules, temp)
+                if paths:
+                    _, _, values, notices = json_options(file, configuration, *paths[:2], temp)
+                    for field, notice in notices.items():
+                        warnings[field][project["id"]] = notice
+                    return {k: v for k, v in values.items() if k in ANALYZER_CODES}
+            if checked(file).stat().st_size > 1024 * 1024:
                 return {}
             text = file.read_text("utf-8-sig")
             data = tomllib.loads(text) if name.endswith(".toml") else json.loads(text)
-            if (ignored is not None and name.endswith(".json") and isinstance(data, dict)
-                    and (project.get("owner") or workspace.runtime.is_relative_to(folder))):
-                ignored[project["id"]] = json_options(data, project["kind"] == "configuration")[2]
             values = data.get("diagnostics", {}).get("parameters", {})
             return {k: v for k, v in values.items() if k in ANALYZER_CODES}
     except (AttributeError, OSError, ValueError, RecursionError):
@@ -263,13 +323,16 @@ def command(workspace, body):
         if body.get("revision") != workspace.state["revision"]:
             raise ValueError(tr("Список проектов изменился. Откройте настройки заново."))
         if body.get("op") == "read":
-            ignored = {}
-            native = {key: native_rules(p, ignored=ignored, workspace=workspace) for key, p in scopes.items()}
             stamps, errors = {}, {}
+            saved = {k: read(workspace, p, stamps=stamps, errors=errors) for k, p in scopes.items()}
+            warnings = dict(ignoredJsonFields={}, jsonSettingsError={})
+            with workspace_scope(workspace):
+                native = {k: native_rules(p, warnings=warnings, settings=saved[""] | saved[k], temp=workspace.runtime)
+                          for k, p in scopes.items()}
             return dict(stamps=stamps, errors=errors, defaults=DEFAULTS, limits=LIMITS, rules=RULES, local=CODES, parameters=PARAMETERS,
-                        ignoredJsonFields=ignored, native={k: native_parameters(values) for k, values in native.items()},
+                        **warnings, native={k: native_parameters(values) for k, values in native.items()},
                         activation={k: {c: v is not False for c, v in values.items()} for k, values in native.items()},
-                        scopes={k: read(workspace, p, stamps=stamps, errors=errors) for k, p in scopes.items()})
+                        scopes=saved)
         changes = body.get("changes")
         if (body.get("op") != "save" or not isinstance(changes, dict) or not changes.keys() <= scopes.keys()
                 or not all(valid(data) for data in changes.values())):
@@ -296,7 +359,7 @@ def command(workspace, body):
             for key, path in targets.items():
                 if key:
                     prepare_private_dir(path.parent)
-                if not os.access(path.parent, os.W_OK) or (path.exists() and not os.access(path, os.W_OK)):
+                if not os.access(path.parent, os.W_OK) or (os.name == "nt" and path.exists() and not os.access(path, os.W_OK)):
                     raise ValueError(tr("Нет прав на запись настроек BSL в файл {path}.", {"path": str(path)}))
             backups = []
             for key in errors:

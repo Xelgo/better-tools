@@ -42,6 +42,35 @@ class ModulePreferences(Browser):
         retry = bsl_settings.command(ws, dict(request, op="save", changes=changes, stamps=reply["stamps"]))
         self.assertNotIn("saveError", retry)
 
+    def test_read_only_settings_file(self):
+        import app
+        import bsl_settings
+        self.enterContext(patch.dict(os.environ, ZCODE_DATA_BASE_DIR=str(self.folder / "profile")))
+        ws = app.Workspace(app.Dump(self.root))
+        self.addCleanup(ws.close)
+        path = bsl_settings.location(ws)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(bsl_settings.HEADER))
+        path.chmod(0o444)
+        self.addCleanup(path.chmod, 0o644)
+        request = dict(op="read", revision=ws.state["revision"])
+        save = dict(request, op="save", stamps=bsl_settings.command(ws, request)["stamps"],
+                    changes={"": bsl_settings.HEADER | bsl_settings.DEFAULTS})
+        if os.name == "nt":
+            with self.assertRaisesRegex(ValueError, "bsl-settings.json"):
+                bsl_settings.command(ws, save)
+        else:
+            self.assertEqual(bsl_settings.command(ws, save)["saved"], [""])
+            self.assertIn("validation", json.loads(path.read_bytes()))
+
+    def test_analyzer_json_warning(self):
+        (self.root / ".bsl-analyzer.json").write_bytes(b'{"diagnostics":{"parameters":42}}')
+        with self.session() as page:
+            page.evaluate("ideSettings.open('modules')")
+            page.select_option("#bslScope", "main")
+            expect(page.locator("#wsDialog")).to_contain_text(".bsl-analyzer.json")
+            expect(page.locator("#wsDialog")).to_contain_text("diagnostics.parameters")
+
     def test_retry_partial_settings_save(self):
         (self.root / ".bsl-analyzer.json").write_bytes(b'{"language":"en"}')
         with self.session() as page:

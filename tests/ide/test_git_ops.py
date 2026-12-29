@@ -211,6 +211,19 @@ class Operations(Repository):
                 self.assertFalse((self.root / original).exists())
                 self.assertFalse((self.workspace.runtime / "git-restore").exists())
 
+    def test_restore_non_utf8_sibling(self):
+        path = "src/a.bsl"
+        write(self.root, path, "base")
+        commit = self.commit("base")
+        oid = git(self.root, "rev-parse", commit + ":cf/" + path)
+        record = b"100644 " + oid.encode() + b"\tcf/src/\xff.bsl\0"
+        subprocess.run(["git", "update-index", "-z", "--index-info"], cwd=self.repo, input=record, check=True)
+        file = self.root / path
+        file.write_bytes(b"draft")
+        self.call("restoreHead", paths=[path], stamps={path: git_workspace.file_stamps([file], content=True)})
+        self.assertEqual(file.read_text("utf-8-sig"), "base")
+        self.assertIn(record.split(b"\t")[1], subprocess.check_output(["git", "ls-files", "-z"], cwd=self.repo))
+
     def test_restore_dangling_link(self):
         self.change("base")
         self.file.unlink()
