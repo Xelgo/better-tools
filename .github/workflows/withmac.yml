@@ -1,0 +1,160 @@
+name: One test check
+
+on:
+  push:
+    branches: [check/p8-text-search]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: p8-text-search-check
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    env:
+      PYTHONUTF8: "1"
+      ONEC_SYSTEM_LANGUAGE: ru-RU
+      ONEC_NO_LSP: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ade25bb8052dfac55e7539b876bc20360db08149
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: "24.14.0"
+      - name: Install test tools
+        run: |
+          python -m pip install -r ci/requirements.txt
+          npm ci --prefix ci --ignore-scripts --no-audit --no-fund
+      - name: Prepare verified web dependencies
+        working-directory: ZCode/packages/desktop/one-c
+        run: python vendor.py --download-grammar
+      - name: Observe document replacement without the native library
+        env:
+          BT_DISABLE_RUST: "1"
+          PYTHONPATH: tests/ide
+        run: |
+          git rev-parse HEAD
+          python -B - <<'PYTHON'
+          """Isolate a Windows XML replacement during an actual document read."""
+          from pathlib import Path
+          from types import SimpleNamespace
+          from unittest.mock import patch
+          from test_live_refresh import LiveRefresh, app
+          import bsl_service
+
+          assert bsl_service.core is None
+
+
+          def measure(held):
+              case = LiveRefresh()
+              case.setUp()
+              try:
+                  dump = app.Dump(case.root)
+                  target = case.root / case.form
+                  original = Path.open
+                  events = []
+
+                  def replace():
+                      try:
+                          case.replace(case.form, "<Form version=", "<Form  version=")
+                      except PermissionError as error:
+                          assert Path(error.filename2) == target
+                          events.append(error.winerror)
+                      else:
+                          events.append(0)
+
+                  def observe(file, *args, **kw):
+                      stream = original(file, *args, **kw)
+                      if held and file == target and stream.mode == "rb" and not events:
+                          replace()
+                      return stream
+
+                  with patch.object(Path, "open", observe), patch.object(app, "search_code", side_effect=AssertionError("search")):
+                      app.Handler.query(SimpleNamespace(headers={}), dump, "/api/document", case.form)
+                  if not held:
+                      replace()
+                  print("Replacement during read" if held else "Replacement after close", events, flush=True)
+                  assert events == ([5] if held else [0]), events
+              finally:
+                  case.doCleanups()
+
+
+          measure(False)
+          measure(True)
+          PYTHON
+
+  systems:
+    name: Reader and IDE tests on ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: macOS, os: macos-15-intel, python: "3.14" }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    env:
+      PYTHONUTF8: "1"
+      ONEC_NO_LSP: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: d4093efca09cc10294d1ac4c65cb7cfca529a1e9
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24.14.0"
+      - name: Install test tools
+        run: |
+          python -m pip install -r ci/requirements.txt
+          npm ci --prefix ci --ignore-scripts --no-audit --no-fund
+          python -m playwright install --only-shell chromium
+          echo "RUST=$(rustc --version | cut -d " " -f 2)" >>"$GITHUB_ENV"
+      - name: Prepare verified web dependencies
+        working-directory: ZCode/packages/desktop/one-c
+        run: python vendor.py --download-grammar
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          # Cargo itself builds again what has changed. The key saves a new copy for new libraries.
+          key: cargo-${{ runner.os }}-${{ env.RUST }}-${{ hashFiles('ide-core/Cargo.lock', 'starter/native/Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-${{ env.RUST }}-
+          path: |
+            ~/.cargo/registry
+            ${{ runner.temp }}/starter-target
+            ${{ runner.temp }}/reader-workspace/.metadata/BetterTools/rust-core/target
+      - name: Build the reader and compare Rust with Python and JS
+        run: |
+          rustup target add wasm32-unknown-unknown
+          python -B ide-core/build.py "$RUNNER_TEMP/reader-workspace"
+          python -B tests/check_rust_core.py "$RUNNER_TEMP/reader-workspace"
+          node tests/check_rust_search.cjs "$RUNNER_TEMP/reader-workspace/.metadata/BetterTools/rust-core/tree_search.wasm"
+      - name: Native starter
+        run: bash ci/starter.sh
+      - name: Integration and browser tests
+        run: python tests/run_ide.py
+      - name: Storage checks
+        run: python tests/check_storage.py

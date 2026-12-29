@@ -2,7 +2,7 @@ name: IDE Quality Gate
 
 on:
   push:
-    branches-ignore: [codex/quality-metrics]
+    branches-ignore: [codex/quality-metrics, check/p8-text-search, check/p8-text-search-bench]
   pull_request:
   workflow_dispatch:
 
