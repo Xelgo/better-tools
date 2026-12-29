@@ -19,7 +19,7 @@ BIND, KEEP = "Начать разработку на этой информаци
 SECRET = "protected"
 
 
-class ImportWindow(unittest.TestCase):
+class ImportWindowFixture(unittest.TestCase):
     for name in ("workspace", "change", "base", "until"):
         locals()[name] = getattr(connection.BaseConnection, name)
     for name in ("sources", "finish"):
@@ -91,6 +91,8 @@ class ImportWindow(unittest.TestCase):
         self.assertEqual(sent.value.post_data_json["base"]["useStandalone"], way)
         return sent.value.post_data_json, way
 
+
+class ImportWindow(ImportWindowFixture):
     def saved(self):
         """The base of the application that belongs to the last project."""
         application = self.ws.state["apps"][-1]
