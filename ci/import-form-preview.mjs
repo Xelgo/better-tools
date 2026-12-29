@@ -69,9 +69,11 @@ const scripts = modules.map(browser).join("\n;\n")
   // when the user opens it. Retain the shell for the scene and the tab list.
   .replace(`renderPreview(page.childItems, panel, ctx, page, inheritedPictureFallback);
             applyPageTooltip(panel, page);`, `
+            panel.classList.add('fp-mockup');
             panel._fpFill = function () {
                 renderPreview(page.childItems, panel, ctx, page, inheritedPictureFallback);
                 applyPageTooltip(panel, page);
+                if (panel.isConnected) paintNativeGridScrollbars85(panel);
                 delete panel._fpFill;
             };
             if (shown) panel._fpFill();`)
@@ -82,6 +84,7 @@ const scripts = modules.map(browser).join("\n;\n")
             if (control._collapseTitleBtn?.getAttribute('aria-expanded') === 'false') {
                 control._fpFill = function () {
                     renderPreview(item.childItems, box, ctx, item, ordinaryPictureFallback);
+                    paintNativeGridScrollbars85(box);
                     delete control._fpFill;
                 };
             } else renderPreview(item.childItems, box, ctx, item, ordinaryPictureFallback);`)
