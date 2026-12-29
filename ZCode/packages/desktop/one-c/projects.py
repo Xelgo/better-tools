@@ -1637,8 +1637,8 @@ class Workspace:
                 if base["kind"] == "server":
                     if "directRead" in b["base"] and server_database.direct(base) != server_database.direct(previous_base):
                         preferences["useStandalone"] = server_database.direct(base)
-                if "fastExport" in b["base"] and base.get("fastExport", True) != previous_base.get("fastExport", True):
-                    preferences["fastExport"] = base.get("fastExport", True)
+                if "fastExport" in base and base["fastExport"] != previous_base.get("fastExport", False):
+                    preferences["fastExport"] = base["fastExport"]
                 app["base"] = base
                 defaults.setdefault(key, app["id"])
                 if b.get("createBase") is True:

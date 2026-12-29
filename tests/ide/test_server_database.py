@@ -129,7 +129,8 @@ class ServerDatabase(unittest.TestCase):
         self.enterContext(patch("subprocess.Popen", fake))
         self.platform = SimpleNamespace(platform_folder=lambda _: self.folder)
         self.base = dict(kind="server", name="Demo", server="cluster", ref="Demo", version="8.3.27",
-                         directRead=True, database=dict(dbms="MSSQLServer", server="db,1433", name="Sample", user="Read", isolated=True))
+                         fastExport=True, directRead=True,
+                         database=dict(dbms="MSSQLServer", server="db,1433", name="Sample", user="Read", isolated=True))
         self.target = self.root / "out"
         self.events = []
         self.activity = ProcessLog(lambda _: None, "Import", 1, event=lambda *event: self.events.append(event))
@@ -214,6 +215,16 @@ class ServerDatabase(unittest.TestCase):
         self.assertIn("--request-db-pwd", calls[2][1])
         self.assertEqual((self.target / "CommonForms/Search/Ext/Form.xml").read_bytes(),
                          b'<Form><Event name="BeforeWrite"/></Form>')
+
+    def test_server_without_fast_setting_uses_stock(self):
+        self.base.pop("fastExport")
+        self.base["user"] = "Jane"
+        with patch.object(fast_ibcmd, "check_reader", side_effect=AssertionError):
+            project_setup.check_database(self.platform, self.base)
+            self.assertEqual(project_setup.list_extensions(self.platform, self.base), ["Addon"])
+            self.export()
+        self.assertEqual([tool for tool, _ in self.calls()], ["ibcmd"] * 5)
+        self.cert.assert_not_called()
 
     def test_stock_reader_selected(self):
         from platform1c import connection

@@ -2365,6 +2365,7 @@
   "По убыванию": "Descending",
   "По умолчанию": "Default",
   "По умолчанию · {key}": "Default · {key}",
+  "По умолчанию быстрая выгрузка выключена. IDE запомнит ваш выбор для этой базы.": "Fast export is off by default. The IDE remembers your choice for this infobase.",
   "По умолчанию запускается тонкий клиент с авторизацией из свойств приложения. Добавьте профиль, чтобы выбрать другой клиент или способ входа.": "By default, the thin client starts with the sign-in set in the application properties. Add a profile to choose another client or sign-in method.",
   "По умолчанию не включается": "Excluded by default",
   "По центру": "Center",

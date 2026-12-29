@@ -91,7 +91,7 @@ class FastExport(unittest.TestCase):
         db = self.root / "file base"
         db.mkdir()
         (db / "1Cv8.1CD").write_bytes(b"fixture")
-        self.base = dict(kind="file", folder=str(db), version=self.folder.name, name="Base", useStandalone=True)
+        self.base = dict(kind="file", folder=str(db), version=self.folder.name, name="Base", useStandalone=True, fastExport=True)
         self.out = self.root / "out"
         self.events = []
         self.activity = ProcessLog(lambda _: None, "import", 1, event=lambda *args: self.events.append(args))
@@ -408,6 +408,21 @@ class FastExport(unittest.TestCase):
         self.assertFalse(self.calls())
         self.assertTrue(all("--extension=Addon" in args for args in self.stock))
         self.assertEqual(len(self.stock), 3)
+
+    def test_missing_setting_keeps_stock_reader(self):
+        self.base.pop("fastExport")
+        self.base = command_connection(self.base, {"command": "update"})
+        with patch.object(fast_ibcmd, "check_reader", side_effect=AssertionError):
+            self.assertEqual(self.read(), "a" * 40)
+        self.assertFalse(self.calls())
+        self.assertEqual(len(self.stock), 3)
+
+    def test_explicit_preference_survives_command_selection(self):
+        self.base = command_connection(connection(self.base), {"command": "update"})
+        self.assertIs(self.base["fastExport"], True)
+        self.read()
+        self.assertEqual([args[2] for args, *_ in self.calls()], ["generation-id", "export", "generation-id"])
+        self.assertFalse(self.stock)
 
     def test_setting(self):
         self.base = connection(dict(self.base, fastExport=False))

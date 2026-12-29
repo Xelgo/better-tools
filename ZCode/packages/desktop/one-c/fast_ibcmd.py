@@ -156,7 +156,7 @@ def fallback(base, activity, reason):
 
 def ready(folder, base, activity):
     file = base.get("kind") == "file" and base.get("useStandalone")
-    if (not (file or server_database.direct(base)) or base.get("fastExport") is False
+    if (not (file or server_database.direct(base)) or base.get("fastExport") is not True
             or activity and activity.fast_export_failed):
         return False
     try:

@@ -49,6 +49,7 @@ class InfobaseImport(unittest.TestCase):
         self.assertEqual(folder, self.root)
         self.assertEqual(base["folder"], str(self.base))
         self.assertNotIn("useStandalone", base)
+        self.assertIs(base.get("fastExport", False), False)
         self.assertFalse(options["extension"])
         self.assertTrue(target.is_relative_to(self.ws.runtime / "tmp"))
         write(target, "Configuration.xml", descriptor("Configuration", "Fixture"))
@@ -125,6 +126,7 @@ class InfobaseImport(unittest.TestCase):
         self.assertEqual(result["projectId"], self.ws.state["projects"][0]["id"])
         self.assertEqual(result["applicationId"], self.ws.state["apps"][0]["id"])
         self.assertEqual(self.ws.state["apps"][0]["base"]["folder"], str(self.base))
+        self.assertIs(self.ws.state["apps"][0]["base"].get("fastExport", False), False)
         self.assertEqual(self.db.read_bytes(), b"fixture")
         self.assertTrue((self.area / result["configurationPath"]).is_file())
         with self.assertRaisesRegex(ValueError, "уже привязана"):

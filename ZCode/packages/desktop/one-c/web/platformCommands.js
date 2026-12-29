@@ -362,7 +362,8 @@ window.createPlatformLogin = (field, val, dialog, supportsWindowsAuth, { note, p
       `<p id="wsWorkHint" hidden>${esc(tr("В выбранной версии платформы нет ibcmd. Для дальнейшей работы выберите Конфигуратор."))}</p>` +
       '<label class="wsCheck"><input type="checkbox" id="wsKeepConnection">' +
       `${esc(tr("Держать соединение с базой"))}</label>` : "") +
-    `<label class="wsCheck" hidden><input type="checkbox" id="wsFastExport" aria-describedby="wsFastHint">` +
+    `<label class="wsCheck" hidden title="${esc(tr("По умолчанию быстрая выгрузка выключена. IDE запомнит ваш выбор для этой базы."))}">` +
+    '<input type="checkbox" id="wsFastExport" aria-describedby="wsFastHint">' +
       `${esc(tr("Быстрая выгрузка конфигурации (ibcmd-rs)"))}</label>` +
     `<p id="wsFastHint" role="status" hidden>${esc(tr("Доступна только для платформы {version}", { version: document.documentElement.dataset.fastFamilies }))}</p>` +
     `<label class="wsCheck"><input type="checkbox" id="wsWindowsAuth">${esc(tr("Вход Windows (в том числе доменный)"))}</label>` +
@@ -444,7 +445,7 @@ window.createPlatformLogin = (field, val, dialog, supportsWindowsAuth, { note, p
       },
       reset(entry, id) {
         selected = !!entry;
-        preferFast = entry?.fastExport !== false;
+        preferFast = entry?.fastExport === true;
         if (engine) {
           engine.closest("label").hidden = !selected;
           work = entry?.useStandalone === true;

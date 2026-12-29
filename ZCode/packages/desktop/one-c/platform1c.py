@@ -60,8 +60,8 @@ def connection(row):
         base.update(server=server, ref=ref)
     else:
         raise ValueError(tr("Выберите файловую или серверную базу"))
-    if row.get("fastExport") is False:
-        base["fastExport"] = False
+    if "fastExport" in row:
+        base["fastExport"] = row["fastExport"] is True
     if row.get("useStandalone") is True:
         base["useStandalone"] = True
     if row.get("keepConnection") is True:
