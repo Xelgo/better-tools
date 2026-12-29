@@ -138,7 +138,7 @@ main > [data-dock-edge]:has(#processes:not([hidden], .dockInactive)) {
 }
 .processRow {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 5em 7em;
+  grid-template-columns: var(--column-tracks, minmax(0, 1fr) 5rem 7rem);
   align-items: start;
   gap: 4px;
   padding: 5px 12px;
@@ -216,7 +216,7 @@ main > [data-dock-edge]:has(#processes:not([hidden], .dockInactive)) {
 }
 @keyframes processSpin { to { transform: rotate(360deg); } }
 @container (width < 440px) {
-  .processRow { grid-template-columns: minmax(0, 1fr) 3.6em 7em; padding-inline: 7px; }
+  .processRow { grid-template-columns: var(--column-tracks, minmax(0, 1fr) 3.6rem 7rem); padding-inline: 7px; }
   #processSummary { padding-inline: 7px; }
   #processes .wsBar { flex-wrap: nowrap; }
   #processMessages { font-size: 0; gap: 0; }

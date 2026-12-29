@@ -59,6 +59,39 @@ def move_onto(page, handle, destination):
         drag(page, handle, rect["x"] + rect["width"] / 2, rect["y"] + rect["height"] / 2)
 
 
+def widen(page, selector, amount):
+    label = page.locator(selector).first
+    handle = label.locator(".columnGrip")
+    handle.hover()
+    before = label.bounding_box()
+    grip = handle.bounding_box()
+    page.mouse.down()
+    page.mouse.move(grip["x"] + grip["width"] / 2 + amount, grip["y"] + 5, steps=5)
+    page.mouse.up()
+    assert abs(label.bounding_box()["width"] - before["width"] - amount) < 2, selector
+
+
+def check_column_widths(page):
+    for panel, heading, body, sample in (
+        ("problems", ".problemColumns", "#problemList", '<button class="problemEntry"><span>A</span><span>B</span><span>C</span></button>'),
+        ("journal", ".eventColumns", "#eventRows", '<button><time>A</time><span>B</span><span>C</span></button>'),
+        ("processes", ".processHead", "#processSteps", '<div class="processRow"><span>A</span><span>B</span><span>C</span></div>'),
+    ):
+        page.evaluate("name => panelDock.show(name)", panel)
+        if panel == "processes":
+            page.evaluate("() => { $('processEmpty').hidden = true; $('processBody').hidden = $('processDetails').hidden = false; }")
+        page.locator(body).evaluate("(el, html) => el.innerHTML = html", sample)
+        label = heading + " > :first-child"
+        widen(page, label, 60)
+        scroller = {"problems": "#problemList", "journal": "#eventList", "processes": "#processHistory"}[panel]
+        page.locator(scroller).evaluate("el => el.scrollLeft = 45")
+        page.wait_for_function("""([head, row]) => {
+            const a = document.querySelector(head).getBoundingClientRect()
+            const b = document.querySelector(row).getBoundingClientRect()
+            return Math.abs(a.x - b.x) < 2 && Math.abs(a.width - b.width) < 2
+        }""", arg=[label, body + " > :first-child > :first-child"])
+
+
 def temporary_panels(page):
     page.evaluate("panelDock.show('dbgMeasurePanel')")
     panel = page.locator("#dbgMeasurePanel")
@@ -369,6 +402,13 @@ def document_panels(browser, root, profile):
         assert box(p, "#inspector")["x"] == 0
         p.locator("#tabs .tab").filter(has_text=data["form"]).first.click()
         p.frame_locator("#preview iframe").locator("#form-preview [data-id]").first.wait_for()
+        widen(p, "#formData .dataHead > span", 30)
+        hidden = not p.locator("#palette").is_visible()
+        if hidden:
+            p.dispatch_event("#panelToggle", "click")
+        widen(p, "#palette .property:visible > .columnLabel", 20)
+        if hidden:
+            p.dispatch_event("#panelToggle", "click")
         move_onto(p, "#elementsPane .panelHandle", "#dataPane")
         move_onto(p, "#dataPane .panelHandle", "#preview")
         assert box(p, "#dataPane")["x"] < box(p, "#elementsPane")["x"]
@@ -412,6 +452,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         panel_layouts(browser, Path(tmp), profile, external)
     with session(browser, a, Path(tmp) / "panel-profile") as p:
         temporary_panels(p)
+        check_column_widths(p)
     with session(browser, a, profile) as p:
         original = box(p, "#navigator")["width"]
         drag(p, "#navigator b", 1470, 410, cancel=True)

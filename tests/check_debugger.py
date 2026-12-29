@@ -301,6 +301,21 @@ def check_density(page):
     expect(page.locator("body")).to_have_attribute("data-density", "compact")
 
 
+def resize_column(page, panel, index, delta):
+    header = panel.locator("thead th").nth(index)
+    header.locator(".columnGrip").scroll_into_view_if_needed()
+    box = header.bounding_box()
+    x, y = box["x"] + box["width"] - 2, box["y"] + 7
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x + delta, y, steps=4)
+    page.mouse.up()
+    expected = box["width"] + delta
+    assert abs(header.bounding_box()["width"] - expected) < 2
+    assert abs(panel.locator("tbody tr").first.locator("td").nth(index).bounding_box()["width"] - expected) < 2
+    return expected
+
+
 def check_collection_window(page, collections):
     dialogs = page.locator("dialog.dbgInspector[open]")
     window = dialogs.last
@@ -316,8 +331,11 @@ def check_collection_window(page, collections):
     assert window.bounding_box()["width"] == page.viewport_size["width"]
     window.get_by_role("button", name="Восстановить").click()
     assert window.bounding_box()["width"] == width
+    resized = resize_column(page, window, 1, 42)
     window.get_by_role("button", name="Показать ещё").click()
     expect(window.locator("tbody tr")).to_have_count(52)
+    assert abs(window.locator("th").nth(1).bounding_box()["width"] - resized) < 2
+    resize_column(page, window, 1, -30)
     window.locator("tbody td").first.click()
     window.get_by_role("button", name="Открыть").click()
     expect(dialogs).to_have_count(2)
@@ -643,24 +661,25 @@ def run_scenario(src, workspace, scratch, version, *, outside, launch=False, kee
             expect(collections).to_contain_text("Элементов 52")
             assert collections.bounding_box()["y"] >= watch.bounding_box()["y"] + watch.bounding_box()["height"]
             expect(collections.locator("tbody tr")).to_have_count(50)
+            with page.expect_popup() as opened:
+                collections.locator(".panelDetach").click()
+            detached = opened.value
+            floating = detached.locator("#dbgCollections")
+            resized = resize_column(detached, floating, 0, 55)
+            floating.locator(".panelDetach").click()
+            expect(collections).to_be_visible()
             collections.get_by_role("button", name="Показать ещё").click()
             expect(collections.locator("tbody tr")).to_have_count(52)
             expect(collections.locator("tbody tr").last.locator("td").nth(1)).to_have_text("51")
             value_command("Набор", "Показать значение в отдельном окне")
             check_collection_window(page, collections)
+            assert abs(collections.locator("th").first.bounding_box()["width"] - resized) < 2
             watch_row("Новый Массив").locator("[data-dbg-name]").click()
             expect(collections).to_contain_text("Коллекция пуста")
             watch_row("Набор").locator("[data-dbg-name]").click()
             watch_row("Новый Массив").locator("[data-dbg-name]").click()
             expect(collections).to_contain_text("Коллекция пуста")
-            header = watch.locator("th").first
-            box = header.bounding_box()
-            x, y = box["x"] + box["width"] - 2, box["y"] + 7
-            page.mouse.move(x, y)
-            page.mouse.down()
-            page.mouse.move(x + 32, y)
-            page.mouse.up()
-            assert abs(header.bounding_box()["width"] - box["width"] - 32) < 2
+            resized = resize_column(page, watch, 0, 32)
             watch_row("Новый Массив").locator("[data-dbg-name]").dblclick()
             inline_edit = watch.locator(".dbgWatchEdit .monaco-editor")
             expect(inline_edit).to_be_visible()
@@ -668,7 +687,7 @@ def run_scenario(src, workspace, scratch, version, *, outside, launch=False, kee
             page.keyboard.insert_text("Номер + 5")
             page.keyboard.press("Enter")
             expect(watch_row("Номер + 5").locator("td").nth(1)).to_have_text("8")
-            assert abs(header.bounding_box()["width"] - box["width"] - 32) < 2
+            assert abs(watch.locator("th").first.bounding_box()["width"] - resized) < 2
             watch_row("Набор").click()
             watch_row("Номер + 5").click(modifiers=["Shift"])
             expect(watch.locator("tr.dbgSelected")).to_have_count(2)
@@ -727,6 +746,12 @@ def run_scenario(src, workspace, scratch, version, *, outside, launch=False, kee
             expect(page.locator(f'#dbgMeasurePanel tr[data-line="{STEP_LINE}"] td:nth-child(4)')).to_have_text(
                 "5", timeout=15000
             )
+            results = page.locator("#dbgResults")
+            sorting = results.locator("th[aria-sort]").inner_text()
+            resized = resize_column(page, results, 0, 35)
+            assert results.locator("th[aria-sort]").inner_text() == sorting
+            results.locator("th button").first.click()
+            assert abs(results.locator("th").first.bounding_box()["width"] - resized) < 2
             page.uncheck('[data-context="client"]')
             expect(page.locator("#dbgMeasurePanel tr[data-line]")).to_have_count(0)
             page.check('[data-context="client"]')

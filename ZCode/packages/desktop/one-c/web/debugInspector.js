@@ -125,6 +125,7 @@ window.createDebugInspector = ({ request, debugContext, empty, table, cell }) =>
       const column = selected?.cellIndex ?? 0;
       dialog.querySelector("[data-count]").textContent = view.count === undefined ? "" : tr("Элементов {count}", { count: (view.count) + "" });
       body.innerHTML = grid(view, true);
+      columnWidths.table(body, view);
       select(body.querySelector("tbody")?.rows[row]?.cells[column]);
     }
     function more() {

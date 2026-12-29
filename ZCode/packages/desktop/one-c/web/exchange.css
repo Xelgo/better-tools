@@ -68,7 +68,7 @@
 }
 .exLine {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) var(--exchange-column) 36px;
+  grid-template-columns: var(--column-tracks, minmax(0, 1fr) var(--exchange-column)) 36px;
   min-height: 28px;
   align-items: center;
   user-select: none;

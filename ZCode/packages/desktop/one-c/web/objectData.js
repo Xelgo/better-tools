@@ -45,6 +45,7 @@
           esc(usage) + '</td><td title="' + esc(row.condition) + '">' + esc(row.condition) + '</td></tr>';
       }).join("") + '</tbody></table>' + (visible.length ? "" :
         '<p>' + (data.length ? tr("Нет совпадений") : tr("Нет общих реквизитов")) + '</p>');
+    columnWidths.table(common);
     common.scrollTop = scroll;
     common.scrollLeft = offset;
   }

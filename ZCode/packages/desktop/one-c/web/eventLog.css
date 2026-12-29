@@ -61,7 +61,7 @@
 }
 .eventColumns, #eventRows button {
   display: grid;
-  grid-template-columns: 12.4em minmax(0, 1fr) minmax(8em, 18%);
+  grid-template-columns: var(--column-tracks, 12.4em minmax(0, 1fr) minmax(8em, 18%));
   align-items: center;
   text-align: left;
   width: 100%;

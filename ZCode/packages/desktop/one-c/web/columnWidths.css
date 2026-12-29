@@ -1,0 +1,60 @@
+:where(.columnLabel) { position: relative; }
+.columnLabel { user-select: none; }
+.columnLabel > .columnGrip {
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: 7px;
+  height: auto;
+  z-index: 1;
+  cursor: col-resize;
+  touch-action: none;
+  border-right: 1px solid var(--line);
+}
+.columnLabel > .columnGrip:is(:hover, :active) { border-color: var(--accent); }
+
+/* Override automatic minimums and heading widths only after a manual resize. */
+table.sizedTable {
+  table-layout: fixed;
+  min-width: 0 !important;
+}
+table.sizedTable :is(th, td) {
+  min-width: 0 !important;
+  max-width: none !important;
+  width: auto !important;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#queryUnion table.sizedTable td input { min-width: 0; }
+#dbgResults th.columnLabel button { overflow: hidden; text-overflow: ellipsis; padding-right: 9px; }
+
+:is(.eventColumns, .processHead, .supportHead, .exHead, .problemColumns) > .columnLabel {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding-right: 9px;
+}
+.processRow > :not(.processAction), #eventRows time { overflow: hidden; text-overflow: ellipsis; }
+.problemColumns, .supportHead, .exHead { overflow: hidden; flex-shrink: 0; }
+#formData .dataRow, #preGrid .preLine { width: var(--column-sum, auto); }
+#problemList .problemEntry { min-width: var(--column-sum, 0px); }
+#processHistory .processRow {
+  min-width: calc(var(--column-sum, 0px) + 32px);
+}
+#eventList :is(.eventColumns, #eventRows button) {
+  min-width: calc(var(--column-sum, 0px) + 44px);
+}
+:where(#supportRows) .supportLine { min-width: calc(var(--column-sum, 0px) + 48px); }
+.supportLine > :is(span, select) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.exTree .exLine { min-width: calc(var(--column-sum, 0px) + 36px); }
+
+#palette .dimensionPair .columnGrip,
+#palette :is([data-key="MissingPaths"], [data-key="ListNotice"]) .columnGrip { display: none; }
+@container (width < 530px) {
+  #eventList #eventRows button { min-width: 0; }
+}
+@container (max-width: 540px) {
+  #palette .boundEvent .columnGrip { display: none; }
+}
+@container (max-width: 310px) {
+  #palette .eventProperty .columnGrip { display: none; }
+}

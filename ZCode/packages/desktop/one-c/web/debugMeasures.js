@@ -47,6 +47,7 @@ window.createDebugMeasures = ({ body, request, navigate, label, serverTypes, emp
         ${cell(item.application)}${cell(item.duration.toFixed(2))}${cell(item.count)}</tr>`).join(""))
       : empty(tr("Сохранённых замеров нет"));
     mark();
+    columnWidths.table(list);
     list.scrollTop = top;
     if (focused) list.querySelector('[tabindex="0"]')?.focus({ preventScroll: true });
   }
@@ -255,6 +256,7 @@ window.createDebugMeasures = ({ body, request, navigate, label, serverTypes, emp
         <button data-sort="${key}">${title}${column === key ? (descending ? " ↓" : " ↑") : ""}</button></th>`);
     $("dbgResults").innerHTML = `<table><thead><tr>${headers.join("")}</tr></thead><tbody></tbody></table>
       <button id="dbgMore"></button>`;
+    columnWidths.table($("dbgResults"), body, Object.keys(columns));
     $("dbgMore").onclick = () => {
       limit += 300;
       append();

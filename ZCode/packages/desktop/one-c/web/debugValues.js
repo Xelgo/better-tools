@@ -134,8 +134,7 @@ window.createDebugValues = ({ bodies, request, panel, debugContext, current, emp
               : tr("Локальные переменные появятся при остановке"),
         )
       : table(
-          [watch ? tr("Выражение") : tr("Переменная"), tr("Значение"), tr("Тип"), ""].map((title, i) =>
-            watch && title ? title + '<span class="dbgResize" data-column="' + i + '"></span>' : title),
+          [watch ? tr("Выражение") : tr("Переменная"), tr("Значение"), tr("Тип"), ""],
           values
             .map(
               ({ value: v, depth }, i) => {
@@ -157,30 +156,13 @@ window.createDebugValues = ({ bodies, request, panel, debugContext, current, emp
             )
             .join(""),
         );
+    columnWidths.table(bodies[tab]);
     if (focusName) watchRow(focusName)?.focus({ preventScroll: true });
   }
 
   function watchRow(name) {
     const index = valueRows.watch.findIndex(r => !r.depth && r.value.name === name);
     return bodies.watch.querySelector('[data-value-row="' + index + '"]');
-  }
-
-  function resizeColumn(e) {
-    const handle = e.target.closest(".dbgResize");
-    if (!handle || e.button !== 0) return;
-    e.preventDefault();
-    const body = bodies.watch;
-    const headers = Array.from(handle.closest("tr").cells);
-    const widths = headers.map(h => h.getBoundingClientRect().width);
-    const index = Number(handle.dataset.column);
-    body.setPointerCapture(e.pointerId);
-    body.onpointermove = move => {
-      const sizes = widths.slice();
-      sizes[index] = Math.max(68, widths[index] + move.clientX - e.clientX);
-      sizes.forEach((size, i) => body.style.setProperty("--watch-col-" + i, size + "px"));
-      body.style.setProperty("--watch-width", sizes.reduce((a, b) => a + b) + "px");
-    };
-    body.onlostpointercapture = () => { body.onpointermove = null; };
   }
 
   function rowAt(e) {
@@ -237,6 +219,7 @@ window.createDebugValues = ({ bodies, request, panel, debugContext, current, emp
         ${esc(value.type === "Ошибка" ? tr("Ошибка") : value.type)}${count === undefined ? "" : tr(" · Элементов {count}", { count: `${count}` })}
         <button type="button" data-open-collection>${icon("maximize-2")}${esc(tr("Открыть"))}</button></div>` +
       inspector.grid(view);
+    columnWidths.table(body, view);
   }
 
   function loadCollection(view) {
@@ -608,7 +591,6 @@ window.createDebugValues = ({ bodies, request, panel, debugContext, current, emp
         }
       };
     }
-    bodies.watch.onpointerdown = resizeColumn;
     bodies.watch.ondblclick = (e) => {
       const row = rowAt(e);
       if (!row || e.target.closest("button, .dbgWatchEdit")) return;

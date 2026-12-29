@@ -121,6 +121,7 @@ window.formChoiceListButton = (t, node, prop, label) => {
       '</tr></thead><tbody id="formChoiceRows"></tbody><tfoot><tr id="formChoiceEmpty" tabindex="0"><td colspan="' +
         headers.length + '"></td></tr></tfoot></table></div>',
       tr("ОК"), () => save([...rows.children].map(row => row.item)));
+    columnWidths.table($("formChoiceGrid"));
     const rows = $("formChoiceRows"), empty = $("formChoiceEmpty"), tools = $("formChoiceTools");
     let selected;
     function action(id, caption, glyph, run) {

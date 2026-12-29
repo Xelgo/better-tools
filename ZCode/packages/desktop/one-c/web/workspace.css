@@ -293,7 +293,7 @@ input:focus {
 }
 .property {
   display: grid;
-  grid-template-columns: 43% 57%;
+  grid-template-columns: var(--property-label, 43%) minmax(0, 1fr);
   border-bottom: 1px solid var(--line);
   align-items: center;
   min-height: 32px;
@@ -723,15 +723,15 @@ html[lang="en"] .withForm #filterOutline {min-width:125px}
 .elementLine {min-width:max-content}
 .dataRow {
   display:grid;
-  grid-template-columns:minmax(175px,51fr) minmax(165px,49fr);
+  grid-template-columns: var(--column-tracks, minmax(175px,51fr) minmax(165px,49fr));
   min-width:340px;
 }
 .attributeList .dataRow {
-  grid-template-columns:minmax(170px,43fr) minmax(96px,17fr) minmax(155px,40fr);
+  grid-template-columns: var(--column-tracks, minmax(170px,43fr) minmax(96px,17fr) minmax(155px,40fr));
   min-width:421px;
 }
 .attributeList.withSaved .dataRow {
-  grid-template-columns:minmax(130px,38fr) minmax(92px,15fr) minmax(84px,14fr) minmax(126px,33fr);
+  grid-template-columns: var(--column-tracks, minmax(130px,38fr) minmax(92px,15fr) minmax(84px,14fr) minmax(126px,33fr));
   min-width:432px;
 }
 .dataRow>span, .dataRow button span {
@@ -751,7 +751,7 @@ html[lang="en"] .withForm #filterOutline {min-width:125px}
 }
 html[lang="en"] .attributeList:not(.withSaved) .dataRow {
   min-width:320px;
-  grid-template-columns:minmax(110px,38fr) 80px minmax(120px,62fr);
+  grid-template-columns: var(--column-tracks, minmax(110px,38fr) 80px minmax(120px,62fr));
 }
 html[lang="en"] .attributeList .dataRow>span:last-child {white-space:normal;overflow-wrap:anywhere}
 .dataRow.mainAttribute {font-weight:600}

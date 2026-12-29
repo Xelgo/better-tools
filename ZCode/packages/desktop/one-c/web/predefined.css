@@ -20,7 +20,7 @@
   border-top:1px solid var(--line); user-select:none;
 }
 .preLine {
-  display:grid; grid-template-columns:minmax(260px, 40%) minmax(96px, 14%) 1fr;
+  display:grid; grid-template-columns: var(--column-tracks, minmax(260px, 40%) minmax(96px, 14%) 1fr);
   min-width:570px; align-items:center; height:26px;
 }
 .preLine > span {padding:0 12px}

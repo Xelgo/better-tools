@@ -694,6 +694,7 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
         $("wsAllExtensions").oninput = (e) => {
           for (const row of rows) row.box.checked = e.target.checked;
         };
+        columnWidths.table(box);
         const table = box.querySelector("tbody");
         rows = result.extensions.map((name, i) => {
           const row = table.insertRow();
