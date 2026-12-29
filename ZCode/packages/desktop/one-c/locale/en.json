@@ -1421,6 +1421,7 @@
   "Не удалось сохранить копию индекса Git.": "Could not back up the Git index.",
   "Не удалось сохранить настройки BSL в файл {path}. {error}": "Could not save BSL settings to {path}. {error}",
   "Не удалось сохранить последний профиль отладки": "Could not save last debug profile",
+  "Не удалось удалить временную папку импорта": "Could not remove the temporary import folder",
   "Не удалось удержать соединение с базой. Используется пакетный режим.": "Could not keep the infobase connection open. Using batch mode.",
   "Не удалять автоматически": "Auto delete off",
   "Не указан базовый тип, тип элемента или состав объединения": "Base type, item type, or union members not specified",
