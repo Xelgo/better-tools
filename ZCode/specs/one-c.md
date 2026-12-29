@@ -11,7 +11,7 @@
 
 При запуске IDE с BSL или XML открыть вкладку в соответствующей выгрузке. Учесть конфигурации, расширения, подключённые проекты вне рабочей области и общие папки внешних объектов. Данные остаются в рабочей области. Для отдельного файла без подходящего проекта и двоичных EPF/ERF предложить открыть папку. Не импортировать и не изменять состав проектов. Проверить прямой и повторный запуск с модулем, XML формы и внешнего отчёта. Повторное открытие сохраняет правки. При откреплённых панелях передать фокус главному окну. Если Finder передал файл другой рабочей области, открыть его в окне этой области.
 
-Принимать путь или адрес file:. Если проект подключён к нескольким рабочим областям, выбрать единственную открытую в IDE. Если открыты несколько или ни одна, перечислить пути и предложить выбрать область в стартере. Отдельный сервер MCP не считается окном. При повторном запуске без данных файла восстановить главное окно и передать ему фокус. Ограничить ожидание сетевого пути и ответа Python. До ready использовать профиль стартера или каталог прямого запуска, перед блокировкой переключиться на профиль окна области.
+Принимать путь или адрес file:. Если проект подключён к нескольким рабочим областям, выбрать единственную открытую в IDE. Если открыты несколько или ни одна, перечислить пути и предложить выбрать область в стартере. Отдельный сервер MCP не считается окном. При повторном запуске без данных файла восстановить главное окно и передать ему фокус. Ограничить ожидание сетевого пути и ответа Python. При неверном адресе file: сообщить об ошибке и продолжить запуск с выбором папки. В открытом окне пропустить такой адрес после сообщения. До ready использовать профиль стартера или каталог прямого запуска, перед блокировкой переключиться на профиль окна области.
 
 ## Python для IDE (#180)
 
@@ -771,6 +771,10 @@ Scope Electron's single-instance lock to the canonical workspace directory via Z
 
 ## MCP рабочей области
 
+При запуске читатель сначала блокирует рабочую область, затем для настольной IDE блокирует окно.
+Если блокировку ещё держит завершающийся процесс, повторить попытку с паузами 10, 20, 40 и 80 мс.
+Если блокировка осталась, сообщить, что область открыта. Проверка открытого окна не ждёт.
+
 Reader владеет реестром. Ключ подключения определяет область независимо от активного окна. `list_projects` и `get_current_workspace` возвращают её id, имя и путь. `list_workspaces` показывает каталог стартера и текущую область. Необязательный `workspaceId` сверяется до выполнения команды. Для другой области требуется её подключение.
 
 ```mermaid
@@ -1068,7 +1072,7 @@ Check the ОС-14 template with 99 rows, five column grids, four named areas and
 
 Show support cubes only for configuration projects. Use the row's own project in mixed workspaces, even when another project is active. Keep metadata type icons and leave grouping rows unmarked. A yellow cube means editing with support, a yellow cube with a padlock means effectively read-only, and a grey cube means no support, including dumps without a supplier. Apply the same symbols to the configuration toolbar, object fields and support rules. Keep a text alternative for each state and retain explicit errors for unreadable rules.
 
-The desktop reader owns the support snapshot for this dump. Read Designer's Ext/ParentConfigurations.bin, use ConfigDumpInfo.xml as a name index where available and resolve actual owner UUIDs from metadata. No support file means no support. Unreadable or unsupported rules must visibly fail closed. A global prohibition locks all objects. Otherwise the configuration UUID governs Configuration.xml and root modules only. Each object, form and command has its own rule. A module or layout inherits its owner. Protect locked inline metadata even inside an editable document.
+The desktop reader owns the support snapshot for this dump. Read Designer's Ext/ParentConfigurations.bin, use ConfigDumpInfo.xml as a name index where available and resolve actual owner UUIDs from metadata. No support file means no support. Treat the complete v6 record `{6,0,0,0,1,0}` (optional UTF-8 BOM) as no support too, including comparisons and partial imports. Preserve its bytes and check for concurrent changes on write. Multiple deliveries remain read-only with a specific explanation. Check permissions, MCP read and save, Git restore, missing versus empty deliveries and malformed records. Unreadable or unsupported rules must visibly fail closed. A global prohibition locks all objects. Otherwise the configuration UUID governs Configuration.xml and root modules only. Each object, form and command has its own rule. A module or layout inherits its owner. Protect locked inline metadata even inside an editable document.
 
     load export → reader resolves rules → tree indicators and support overview → document permissions
     locked → browse, search and navigate only → no automatic or project diagnostics
@@ -1109,6 +1113,12 @@ For Self, use the installed 1C platform and a disposable local database to save 
 Проверка по справочнику 1С 8.3.27 учитывает вид владельца и модуля, русские и английские имена без учёта регистра.
 Например, `Открыть` запрещено в контексте управляемой формы, включая внешнюю обработку, но допустимо
 в общем модуле и в методе формы без контекста. Генератор команд и событий отклоняет такое имя до записи XML и BSL.
+В модуле объекта плана счетов допустимы `ПолучитьМакет` и `GetTemplate`. В менеджере плана видов расчёта
+допустимо `GetNewCalculationTypeForm`, но русское имя занято. В объекте плана видов характеристик
+сообщать о конфликте имён `ПолноеНаименование` и `FullDescr` только при отключённой совместимости (`DontUse`)
+или в режиме 8.3.17 и выше. Если режим неизвестен, пропускать эти два имени.
+С `&НаКлиентеНаСервереБезКонтекста` проверять оба имени подключения и отключения обработчика ожидания
+на русском и английском. С `&НаСервереБезКонтекста` они допустимы.
 MCP `check_object` проверяет сохранённые модули объекта и его форм тем же правилом и указывает файл и строку.
 Отдельная команда «Администрирование → Проверка модулей…» запускает Конфигуратор с `/CheckModules`
 для основной конфигурации выбранной базы. Она не загружает исходники проекта, черновики или внешние файлы.
@@ -1368,7 +1378,7 @@ Workspace определяет единственную основную кон�
 
 Проверить на временных проектах до и после заимствования, с общим модулем, модулем менеджера, неизвестными именами, сменой и снятием привязки. Не подавлять диагностику неизвестных имён. Состав автодополнения формируют существующие механизмы редактора и Rust без дополнительного объединения полей.
 
-BSL Analyzer (Rust) is the only language server in every workspace. Neither the starter nor project settings expose a choice. Ignore earlier engine preferences. Start the current project over private stdio in the background on IDE startup. Other projects start on first use. File discovery and search do not need a server. Bound background indexing parallelism per child without changing system settings. Show the analyzer version and load state. Missing binaries leave local suggestions available.
+BSL Analyzer (Rust) is the only language server in every workspace. Neither the starter nor project settings expose a choice. Ignore earlier engine preferences. Start the current project over private stdio in the background on IDE startup. Other projects start on first use. File discovery and search do not need a server. Bound background indexing parallelism per child without changing system settings. Show the analyzer version and load state. LanguageServer owns startup. Workspace cache lock → initialize → indexing → ready. Serialize initialization per workspace when file locks are supported. Without a lock, skip cleanup. Renew the inactivity budget on any size change in the live child's extraction or the auto package, including deletion. Ignore failed measurements and keep the last known state. Allow 540 seconds without change while the child has a scratch directory for parsing, otherwise 180 seconds. Report preparation and elapsed seconds in the IDE and MCP check_module (starting). Allow cancellation without affecting other projects. Under the lifecycle lock, only a starting session may launch a process or publish a startup step. Stop on exit or stalled extraction. Clean only known abandoned extractions after the owner exits. Test direct opening, external source roots, concurrent startup, cancellation and stalled or dead children. Missing binaries leave local suggestions available.
 
 Desktop Electron main owns the reader and all native BSL processes for its window as direct children. The reader requests a channel per project over private stdio and remains the LSP client. Only a fixed analyzer command may be started. Window close or reader exit releases all channels. A cancelled close keeps them alive. A standalone reader without Electron starts its own child.
 

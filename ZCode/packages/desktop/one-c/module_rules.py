@@ -144,8 +144,11 @@ HEADER = re.compile(rf"""(?<![^\r\n])[ \t\ufeff]*(?:
     &(?P<annotation>\w+)[ \t]*(?P<inline>{DECLARATION})? |
     {DECLARATION}
     )""", re.I | re.X)
-NO_CONTEXT = {"насерверебезконтекста", "atservernocontext",
-              "наклиентенасерверебезконтекста", "atclientatservernocontext"}
+# 1C 的无上下文方法在客户端仍能访问等待处理程序。
+IDLE_HANDLERS = {"подключитьобработчикожидания", "attachidlehandler",
+                 "отключитьобработчикожидания", "detachidlehandler"}
+NO_CONTEXT = {"насерверебезконтекста": (), "atservernocontext": (),
+              "наклиентенасерверебезконтекста": IDLE_HANDLERS, "atclientatservernocontext": IDLE_HANDLERS}
 
 
 def conflict_message(name):
@@ -156,7 +159,8 @@ def builtin_conflicts(text, names):
     """Yield declaration names only. BSL string continuation lines start with a pipe."""
     if not names:
         return
-    deleted = no_context = False
+    deleted = False
+    reserved = names
     for header in HEADER.finditer(text):
         if header["directive"]:
             deleted = header["directive"].casefold() in ("удаление", "delete")
@@ -164,16 +168,16 @@ def builtin_conflicts(text, names):
         if deleted:
             continue
         if header["annotation"]:
-            if names is FORM_METHODS and header["annotation"].casefold() in NO_CONTEXT:
-                no_context = True
+            if names is FORM_METHODS:
+                reserved = NO_CONTEXT.get(header["annotation"].casefold(), reserved)
             if not header["inline"]:
                 continue
-        if no_context:
-            no_context = False
+        current, reserved = reserved, names
+        if not current:
             continue
         tokens = (m for m in TOKEN.finditer(text, header.end()) if not m[0].startswith("//"))
         name = next(tokens, None)
-        if name and name[0].casefold() in names:
+        if name and name[0].casefold() in current:
             bracket = next(tokens, None)
             if bracket and bracket[0] == "(":
                 yield name.start(), name.end(), name[0]

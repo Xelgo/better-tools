@@ -185,6 +185,19 @@ class McpModules(McpArea):
         self.assertEqual(self.text(self.extension, EMPTY), method("Записать"))
         self.assertFalse((self.main / EMPTY).exists())
 
+    def test_module_after_support_removal(self):
+        rules = self.main / "Ext/ParentConfigurations.bin"
+        rules.parent.mkdir(exist_ok=True)
+        marker = b"\xef\xbb\xbf{6,0,0,0,1,0}"
+        rules.write_bytes(marker)
+        doc = self.ask("read_module_source", "Учёт", modulePath=COMMON)
+        self.assertFalse(doc.get("readOnly"), doc)
+        self.ask("write_module_source", "Учёт", modulePath=COMMON, revision=doc["revision"], source=method("Новый"))
+        self.assertEqual(self.text(self.main), method("Новый"))
+        self.assertEqual(rules.read_bytes(), marker)
+        rules.write_bytes(marker[:-1])
+        self.assertTrue(self.ask("read_module_source", "Учёт", modulePath=COMMON)["readOnly"])
+
     def test_module_closed_by_support_rules(self):
         with patch.object(app.Dump, "permission", lambda *args, **kwargs: (0, "")):
             found = self.ask("search_in_code", query="свой")
@@ -384,12 +397,33 @@ class McpModules(McpArea):
         # The base belongs to the configuration, the name of an extension does not start an update.
         self.assertIn("проект конфигурации", self.ask("update_database", confirm=True)["error"])
 
-    def test_check_after_edit(self):
-        """Neither the old tab nor the old analyzer buffer after a refresh can prevent a disk check."""
+    def fake_analyzer(self):
         fake = Path(__file__).with_name("fake_analyzer.py")
         self.enterContext(patch.dict(os.environ, ONEC_NO_LSP="", ONEC_BSL_ANALYZER=sys.executable))
         self.enterContext(patch.object(bsl_service, "command",
                                        lambda exe: [str(exe), "-X", "utf8", str(fake), str(self.folder)]))
+
+    def test_help_progress_and_cancel(self):
+        self.fake_analyzer()
+        (self.folder / "extract").write_text("on")
+        with self.page() as page:
+            self.open_module(page, COMMON)
+            badge = page.locator("#bslStatus")
+            expect(badge).to_contain_text("Готовится справка платформы", timeout=15000)
+            page.evaluate("projects.showProcesses()")
+            stop = page.locator('[data-chain="bsl-start-main"] .chainStop')
+            expect(stop).to_be_enabled()
+            stop.click()
+            expect(badge).to_have_attribute("data-state", "cancelled", timeout=15000)
+            self.assertEqual(self.ask("check_module", "Учёт", modulePath=COMMON)["state"], "cancelled")
+            (self.folder / "extract").write_text("off")
+            badge.click()
+            page.locator("#bslRetry").click()
+            expect(badge).to_have_attribute("data-state", "ready", timeout=15000)
+
+    def test_check_after_edit(self):
+        """Neither the old tab nor the old analyzer buffer after a refresh can prevent a disk check."""
+        self.fake_analyzer()
         path = f"@{self.ws.state['projects'][-1]['id']}/{COMMON}"
         file = self.extension / COMMON
         file.write_bytes(method("Свой", "// ВНИМАНИЕ\n").replace("\n", "\r\n").encode("utf-8-sig"))

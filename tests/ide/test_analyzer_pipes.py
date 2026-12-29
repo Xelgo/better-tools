@@ -1,6 +1,9 @@
 """The reading thread of the analyzer session must never wait for the writing side."""
 
+import errno
 import json
+import os
+import shutil
 import subprocess
 import sys
 import threading
@@ -9,10 +12,13 @@ import unittest
 from concurrent.futures import Future
 from io import BytesIO
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ZCode/packages/desktop/one-c"))
-from bsl_service import LanguageServer
+from bsl_help import initializing
+from bsl_service import BslActivity, LanguageServer
 
 
 def frame(**message):
@@ -29,6 +35,107 @@ class Sent(BytesIO):
         self.count -= 1
         if not self.count:
             self.done.set()
+
+
+class AnalyzerStartup(unittest.TestCase):
+    def setUp(self):
+        self.cache = Path(self.enterContext(TemporaryDirectory())).resolve()
+        self.scratch = self.cache / "work/.hbk-extract-123-0-1"
+        self.server = LanguageServer(SimpleNamespace(root=None), install=SimpleNamespace(available=lambda: False))
+        self.server.state = "starting"
+        self.enterContext(patch("bsl_service.help_cache", return_value=self.cache))
+
+    def initialize(self, reply_at, tick):
+        self.server.process = SimpleNamespace(pid=123, stdin=BytesIO(), poll=lambda: None)
+        clock = SimpleNamespace(seconds=0)
+        clock.monotonic = lambda: clock.seconds
+        self.enterContext(patch("bsl_service.time", clock))
+        self.clock = clock
+
+        class ColdStart(Future):
+            def result(self, timeout=None):
+                clock.seconds += timeout
+                if clock.seconds >= reply_at:
+                    return "initialized"
+                tick(clock.seconds)
+                raise TimeoutError
+
+        with patch("bsl_service.Future", ColdStart):
+            self.assertEqual(self.server._request("initialize", {}, 180), "initialized")
+
+    def test_initialize_after_232_seconds(self):
+        self.scratch.mkdir(parents=True)
+
+        def grow(seconds):
+            (self.scratch / "index").write_bytes(bytes(seconds))
+
+        self.initialize(232, grow)
+        self.assertEqual(self.server.status()["elapsedSeconds"], 232)
+
+    def test_parse_delete_and_publish(self):
+        pages = self.scratch / "shcntx"
+        pages.mkdir(parents=True)
+
+        def unpack(seconds):
+            if seconds in (2, 400):
+                (pages / str(seconds)).write_bytes(b"page")
+            elif seconds == 800:
+                (pages / "2").unlink()
+            elif seconds == 1200:
+                shutil.rmtree(self.scratch)
+            elif seconds == 1360:
+                (self.cache / "auto").mkdir()
+                (self.cache / "auto/current").write_bytes(b"package")
+
+        self.initialize(1520, unpack)
+
+    def test_measurement_denied_during_deletion(self):
+        self.scratch.mkdir(parents=True)
+        with patch("bsl_help.os.scandir", side_effect=PermissionError):
+            self.initialize(6, lambda _: None)
+
+    def test_stalled_parse_with_intermittent_errors(self):
+        self.scratch.mkdir(parents=True)
+        scan = os.scandir
+
+        def intermittent(folder):
+            if self.clock.seconds % 4 == 0:
+                raise PermissionError
+            return scan(folder)
+
+        with patch("bsl_help.os.scandir", intermittent), self.assertRaises(RuntimeError):
+            self.initialize(600, lambda _: None)
+        self.assertEqual(self.clock.seconds, 542)
+
+    def test_no_extraction_keeps_original_deadline(self):
+        other = self.cache / "work/.hbk-extract-1234-0-1"
+        other.mkdir(parents=True)
+        (self.cache / "auto").mkdir()
+        (self.cache / "auto/current").write_bytes(b"cached")
+        with self.assertRaises(RuntimeError):
+            self.initialize(200, lambda seconds: (other / "index").write_bytes(bytes(seconds)))
+        self.assertEqual(self.clock.seconds, 180)
+
+    def test_unsupported_lock_skips_cleanup(self):
+        lock = "msvcrt.locking" if os.name == "nt" else "fcntl.flock"
+        errors = [OSError(code, "unsupported") for code in (
+            errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOLCK, errno.ENOSYS, errno.EINVAL)]
+        for error in errors:
+            with self.subTest(error=error), patch(lock, side_effect=error), patch("bsl_help.remove_abandoned") as cleanup:
+                with initializing(self.cache, threading.Event(), self.fail):
+                    pass
+                cleanup.assert_not_called()
+
+    def test_cancel_before_close(self):
+        server = self.server
+        server.activity = BslActivity("bsl-start", "BSL", 3)
+        server.activity.log.step("BSL")
+        server.analyzer_host = Mock()
+        server.analyzer_host.open.side_effect = AssertionError("launched after cancellation")
+        with patch.object(server, "_analysis_root"), patch.object(server, "close", lambda: server._initialize("bsl")):
+            self.assertTrue(server.cancel_start(server.activity.log.control.token))
+        self.assertEqual(server.activity.snapshot["state"], "cancelled")
+        server.analyzer_host.open.assert_not_called()
 
 
 class AnalyzerPipes(unittest.TestCase):

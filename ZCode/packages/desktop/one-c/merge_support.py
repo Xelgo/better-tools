@@ -8,18 +8,21 @@ from dataclasses import dataclass
 from hashlib import sha256
 from xml.etree import ElementTree as ET
 
-from metadata import Dump, GENERAL, LABELS, Support, xml
+from metadata import Dump, GENERAL, LABELS, NO_DELIVERIES, Support, xml
 from storage import checked, project_data
 
 RULES = "Ext/ParentConfigurations.bin"
 DELIVERIES = "Ext/ParentConfigurations/"
 MODES = (tr.mark("Не редактируется"), tr.mark("Редактируется с поддержкой"), tr.mark("Без поддержки"))
+ABSENT_RULES = (None, *(sha256(data).hexdigest() for data in NO_DELIVERIES))
 
 
 def matches_snapshot(raw, baseline):
-    return isinstance(baseline, dict) and baseline.get(RULES) == (
-        sha256(raw).hexdigest() if raw is not None else None
-    )
+    if not isinstance(baseline, dict):
+        return False
+    if raw is None or raw in NO_DELIVERIES:
+        return baseline.get(RULES) in ABSENT_RULES
+    return baseline.get(RULES) == sha256(raw).hexdigest()
 
 
 def changed_modes(local, incoming):

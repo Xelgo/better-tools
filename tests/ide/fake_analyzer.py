@@ -105,6 +105,16 @@ while True:
         if enabled("crash"):
             break
         log(method=method, root=params["rootUri"], help=os.environ.get("BSL_PLATFORM_HELP_CACHE_DIR"))
+        if enabled("extract"):
+            scratch = Path(os.environ["BSL_PLATFORM_HELP_CACHE_DIR"]) / f"work/.hbk-extract-{os.getpid()}-0-1"
+            target = scratch / "shlang"
+            target.mkdir(parents=True)
+            (scratch / ".lock").write_bytes(b"locked")
+            while enabled("extract"):
+                if not enabled("stalled"):
+                    with (target / "help").open("ab") as output:
+                        output.write(b"x")
+                time.sleep(0.02)
         send(id=message["id"], result=dict(serverInfo=dict(version="0.4.10"), capabilities={}))
     elif method == "initialized":
         threading.Thread(target=loaded, daemon=True).start()

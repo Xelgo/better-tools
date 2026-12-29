@@ -69,7 +69,8 @@ class BslActivity:
         self.log = ProcessLog(self.publish, title, count)
 
     def publish(self, run, state="running", message=None):
-        run.pop("stopToken", None)
+        if self.key != "bsl-start":
+            run.pop("stopToken", None)
         if state == "done":
             run["done"] = run["total"] = len(run["steps"])
         if state != "done":
