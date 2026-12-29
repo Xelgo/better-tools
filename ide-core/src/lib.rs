@@ -2,6 +2,7 @@ use pyo3::prelude::*;
 mod calls;
 mod code;
 mod compare;
+mod form_bases;
 mod hashes;
 mod scan;
 
@@ -14,6 +15,7 @@ fn bt_reader(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(compare::versions, module)?)?;
     module.add_function(wrap_pyfunction!(code::modules, module)?)?;
     module.add_function(wrap_pyfunction!(code::code_matches, module)?)?;
+    module.add_function(wrap_pyfunction!(form_bases::form_bases, module)?)?;
     module.add_function(wrap_pyfunction!(hashes::file_digest, module)?)?;
     module.add_function(wrap_pyfunction!(scan::scan, module)?)?;
     module.add_function(wrap_pyfunction!(compare::different, module)?)?;

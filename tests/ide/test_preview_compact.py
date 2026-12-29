@@ -74,7 +74,7 @@ class CompactPreview(unittest.TestCase):
             const paused = Promise.withResolvers();
             window.resume = paused.resolve;
             window.apiFetch = async (route, options) => {
-                if (options?.headers?.["X-Better-Tools-Form"] === "compact-v1") {
+                if (options?.headers?.["X-Better-Tools-Form"] === "properties-v1") {
                     window.editRequest = options.signal;
                     await paused.promise;
                 }

@@ -16,7 +16,7 @@ import base64
 import zipfile
 import zlib
 import templates
-from metadata_defaults import DESCRIPTORS
+import form_bases
 from storage import is_service_path
 from form_resources import picture_folder, picture_path, safe_file
 from object_kinds import GENERAL, LABELS, creatable_kinds, object_path, plural, tree_order
@@ -408,7 +408,7 @@ class Dump:
         self._preview_xml = lru_cache(maxsize=32)(lambda path, stamp: xml(path))
         self._preview_commands = {}
         self._preview_picture_ids = {}
-        self._preview_bases = {}
+        self.form_bases = form_bases.Index()
         self._movements = {}
         self._preview_config = None, None
         self._preview_config_lock = threading.Lock()
@@ -1094,38 +1094,17 @@ class Dump:
     def preview_configuration(self):
         with self._preview_config_lock:
             file = self.path("Configuration.xml")
-            info = file.stat()
-            stamp = (info.st_mtime_ns, info.st_size, info.st_ino, info.st_ctime_ns)
+            from sync_hashes import stamp_reader
+            probe = stamp_reader(self.root)
+            stamp = probe(str(file)) if probe else None
             previous, config = self._preview_config
-            if stamp != previous:
+            if not stamp or stamp != previous:
                 config = PreviewConfiguration(xml(file))
-                self._preview_config = stamp, config
+                self._preview_config = (stamp if stamp and probe(str(file)) == stamp else None), config
             return config
 
     def document_bases(self):
-        # BasedOn belongs to the object being created, not to the source document.
-        result = set()
-        cfg = self.path("Configuration.xml")
-        if not cfg.is_file():
-            return result
-        for kind, name in self.preview_configuration().objects:
-            if "BasedOn" not in DESCRIPTORS.get(kind, {}) or not name.isidentifier():
-                continue
-            try:
-                # Every repaint of the form comes here, and the check of a path takes longer than its stamp.
-                file, previous, bases = self._preview_bases.get((kind, name), (None, None, None))
-                file = file or self.path(object_path(kind, name))
-                stat = file.stat()
-                stamp = (stat.st_mtime_ns, stat.st_size, stat.st_ino)
-                if previous != stamp:
-                    raw = file.read_bytes()
-                    refs = xml(raw).findall(kind + "/Properties/BasedOn/Item") if b"</BasedOn>" in raw else []
-                    bases = {(ref.text or "").strip() for ref in refs}
-                    self._preview_bases[kind, name] = (file, stamp, bases)
-                result.update(bases)
-            except (OSError, ValueError, ET.ParseError, LookupError):
-                continue
-        return result
+        return self.form_bases.snapshot(self)[0]
 
     def _command_owners(self):
         def stamp(file):
@@ -1504,10 +1483,13 @@ class Dump:
                 if main_type.startswith("cfg:CatalogObject."):
                     layout["catalogMain"] = main_name
                 break
-        if not defer_bases and not self.external and (main_type.startswith("cfg:DocumentObject.") or
+        if not self.external and (main_type.startswith("cfg:DocumentObject.") or
                                   any(info["kind"] == "Document" for info in list_sources.values())):
-            bases = reader.document_bases()
-            layout["canCreateBasedOn"] = main_type.replace("cfg:DocumentObject.", "Document.", 1) in bases
+            target = main_type.replace("cfg:DocumentObject.", "Document.", 1)
+            if defer_bases:
+                layout["pendingBases"] = target
+            bases = set() if defer_bases else reader.document_bases()
+            layout["canCreateBasedOn"] = target in bases
             for info in list_sources.values():
                 info["canCreateBasedOn"] = f"{info['kind']}.{info['source']}" in bases
         # 对象表单的 Form 来源也包含重要命令，独立全局命令组只决定它们的显示位置。

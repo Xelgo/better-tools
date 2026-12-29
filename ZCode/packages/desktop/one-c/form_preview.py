@@ -2,6 +2,7 @@
 import base64
 import re
 
+import form_bases
 from form_resources import safe_file, valid_form
 from object_kinds import KINDS, plural
 from storage import checked
@@ -37,6 +38,31 @@ def first_view(dump, rel, raw, revision, stamp):
                 formPreview=preview, extensionForm=dict(minimal=minimal))
 
 
+def bases(dump, rel, stop):
+    """Share each confirmed projection across all 512-file batches of one opening."""
+    if not valid_form(rel) or not dump.path(rel).is_file():
+        raise ValueError("FormContext")
+    base = getattr(dump, "base_dump", None)
+    result = {"refs": [], "base": [], "files": {}}
+    left = _LIMIT
+    for project, key, prefix in ((dump, "refs", "/project/cfe/extension/" if base else "/project/cf/"),
+                                 (base, "base", "/project/cf/")):
+        if not project:
+            continue
+        snapshot = project.form_bases.snapshot(project, stop)
+        if snapshot is None:
+            return None
+        refs, entries = snapshot
+        result[key] = sorted(refs)
+        for path, item in entries.items():
+            if not item:
+                result["files"][prefix + path] = None
+            elif item.size <= _LIMIT and len(item.links) <= left:
+                left -= len(item.links)
+                result["files"][prefix + path] = [item.size, base64.b64encode(item.links).decode("ascii")]
+    return result
+
+
 def _target(dump, rel, name):
     if not isinstance(name, str) or len(name) > 1024:
         return None
@@ -66,7 +92,7 @@ def _filtered(data, mode):
         return b"\n".join(re.findall(rb'<Metadata\s+name="CommonPicture\.[^".]+"\s+id="[^"]+"', data))
     if mode == "md-links":
         # The form resolver's inverse BasedOn index consumes only the owner's BasedOn.
-        return b"\n".join(re.findall(rb"<BasedOn>.*?</BasedOn>", data.partition(b"<ChildObjects>")[0], re.S))
+        return form_bases.fragment(data)
     if mode == "command-blocks":
         return b"\n".join(re.findall(rb"<Command\b[^>]*>.*?</Command>", data, re.I | re.S))
     if mode == "configuration-properties":

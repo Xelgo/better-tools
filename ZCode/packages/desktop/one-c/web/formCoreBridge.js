@@ -187,10 +187,13 @@ window.formCoreBridge = (() => {
   function resolver(frame, t) {
     const batch = async (files, exists, limit, filter) => {
       if (!frame.isConnected) return files.map(() => null);
-      const response = await metadataTools.post("preview", {
+      const cached = filter === "md-links" && !exists && frame.bases
+        ? await frame.bases.links(files, limit) : null;
+      if (!frame.isConnected || active !== t) return files.map(() => null);
+      const items = cached ?? (await metadataTools.post("preview", {
         path: t.path, formContext: { files, exists, limit, filter },
-      }, null, t.opening?.signal);
-      return response.items.map(item => {
+      }, null, t.opening?.signal)).items;
+      return items.map(item => {
         if (exists || item == null) return item;
         const bytes = atob(item);
         const result = new Uint8Array(bytes.length);
@@ -521,7 +524,11 @@ window.formCoreBridge = (() => {
     const xml = source.base && request.doc.extensionForm?.minimal ? withInheritedControls(data.xml, source.base) : data.xml;
     if (!frame.resolver) frame.resolver = resolver(frame, t);
     if (frame.xml !== xml) {
-      frame.context = frame.resolver.resolve(source.file, xml);
+      if (request.doc.firstView) {
+        const first = Promise.withResolvers();
+        frame.complete = frame.resolver.resolve(source.file, xml, first.resolve);
+        frame.context = Promise.race([first.promise, frame.complete]);
+      } else frame.context = frame.resolver.resolve(source.file, xml);
       frame.xml = xml;
     }
     const context = await frame.context;
@@ -564,10 +571,12 @@ window.formCoreBridge = (() => {
         frame.highlightForm(t, false);
       }
     };
+    const restore = frame.drawn ? preserveScroll(frame) : null;
     api.render(model, frame.root, {
       theme85: look, windowTitle: source.title, onSelect, madeLayout: output,
       preserveScroll: () => preserveScroll(frame),
     });
+    restore?.();
     frame.highlightForm(t, request.focus);
     request.times.domMs = performance.now() - start;
     frame.drawn = { ...request, model };
@@ -576,8 +585,9 @@ window.formCoreBridge = (() => {
 
   // Load the inspector after measurement, so that it cannot hold up the worker.
   // Only the preview has access to the partial response.
-  async function first(t, doc, prepared) {
+  async function first(t, doc, prepared, bases) {
     const frame = create(t);
+    frame.bases = bases;
     // Parse the worker bundle while the iframe loads its resources.
     try { worker ||= new Worker(new URL("formCoreWorker.js", document.baseURI)); }
     catch { frame.noWorker = true; }
@@ -590,9 +600,15 @@ window.formCoreBridge = (() => {
       notice("");
       // Let the first frame reach the screen before expanding the inspector data.
       await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+      if (!current(frame, request)) return;
+      const initial = await frame.context;
+      const complete = await frame.complete;
+      frame.context = frame.complete;
+      frame.commandsChanged = complete.commonCommands !== initial.commonCommands;
     } catch (error) {
       if (current(frame, request)) console.warn("Form preview", error);
     } finally {
+      frame.bases = frame.complete = null;
       prepared();
       if (frame.request === request) frame.request = null;
     }
@@ -613,7 +629,7 @@ window.formCoreBridge = (() => {
     }
     t.firstPanels = true;
     drawn.doc = doc;
-    drawn.settings = settingsOf(t, drawn.look);
+    drawn.settings = frame.commandsChanged ? null : settingsOf(t, drawn.look);
     drawn.key = "{}";
     frame.map = index(t, drawn.model);
     mark(frame);
@@ -674,9 +690,16 @@ window.formCoreBridge = (() => {
     });
     return true;
   }
+  function refreshContext(t) {
+    const frame = $("preview").firstElementChild;
+    if (frame?.t !== t) return;
+    cancel(frame);
+    frame.resolver = frame.context = frame.xml = null;
+    if (frame.drawn) frame.drawn.settings = null;
+  }
   function invalidate(t) {
     const frame = $("preview").firstElementChild;
     if (frame?.t === t) cancel(frame);
   }
-  return { headers, expand, nodeSnapshot, first, attach, show, invalidate, leave, reusable, panels: (t, times) => panelTimes.set(t, times), traces: () => traces.slice() };
+  return { headers, expand, nodeSnapshot, first, attach, show, refreshContext, invalidate, leave, reusable, panels: (t, times) => panelTimes.set(t, times), traces: () => traces.slice() };
 })();
