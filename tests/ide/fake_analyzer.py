@@ -115,6 +115,17 @@ while True:
                     with (target / "help").open("ab") as output:
                         output.write(b"x")
                 time.sleep(0.02)
+        if enabled("package"):
+            slot = Path(os.environ["BSL_PLATFORM_HELP_CACHE_DIR"]) / "auto"
+            if not (slot / "current").is_file():
+                log(method="unpack")
+                package = slot / ("a" * 64)
+                package.mkdir(parents=True)
+                version = Path(os.environ["BSL_PLATFORM_PATH"]).name
+                (package / "manifest.json").write_text(json.dumps(dict(platform_version=version)))
+                (package / "platform_data.json").write_bytes(b"corpus")
+                (package / "source.json").write_bytes(b"identity")
+                (slot / "current").write_text(package.name)
         send(id=message["id"], result=dict(serverInfo=dict(version="0.4.10"), capabilities={}))
     elif method == "initialized":
         threading.Thread(target=loaded, daemon=True).start()

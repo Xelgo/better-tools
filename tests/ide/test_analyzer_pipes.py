@@ -17,7 +17,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ZCode/packages/desktop/one-c"))
-from bsl_help import initializing
+from bsl_help import archives, initializing, startup_cache
 from bsl_service import BslActivity, LanguageServer
 
 
@@ -43,7 +43,7 @@ class AnalyzerStartup(unittest.TestCase):
         self.scratch = self.cache / "work/.hbk-extract-123-0-1"
         self.server = LanguageServer(SimpleNamespace(root=None), install=SimpleNamespace(available=lambda: False))
         self.server.state = "starting"
-        self.enterContext(patch("bsl_service.help_cache", return_value=self.cache))
+        self.server.help_dir = self.cache
 
     def initialize(self, reply_at, tick):
         self.server.process = SimpleNamespace(pid=123, stdin=BytesIO(), poll=lambda: None)
@@ -125,6 +125,32 @@ class AnalyzerStartup(unittest.TestCase):
                 with initializing(self.cache, threading.Event(), self.fail):
                     pass
                 cleanup.assert_not_called()
+
+    def test_unsupported_shared_lock_ignores_foreign_publication(self):
+        lock = "msvcrt.locking" if os.name == "nt" else "fcntl.flock"
+        with patch("bsl_help.shared_cache", return_value=self.cache / "shared"), \
+                patch(lock, side_effect=OSError(errno.ENOTSUP, "unsupported")), \
+                patch("bsl_help.remove_abandoned") as cleanup:
+            with startup_cache(self.cache, None, "0.4.10", threading.Event(), self.fail) as selected:
+                self.server.help_dir, self.server.track_publication = selected
+                self.assertEqual(self.server.help_dir, self.cache)
+                auto = self.cache / "auto"
+                auto.mkdir()
+                with self.assertRaises(RuntimeError):
+                    self.initialize(200, lambda seconds: (auto / "current").write_bytes(bytes(seconds)))
+                self.assertEqual(self.clock.seconds, 180)
+            cleanup.assert_not_called()
+
+    def test_latest_installed_archives(self):
+        with patch.dict(os.environ, ProgramFiles=str(self.cache), BSL_PLATFORM_PATH=""), \
+                patch("bsl_help.sys.platform", "win32"):
+            for version in ("8.3.9", "8.3.10", "8.3.10.1", "8.5", "alpha"):
+                folder = self.cache / "1cv8" / version / "bin"
+                folder.mkdir(parents=True)
+                (folder / "shcntx_ru.hbk").touch()
+                if version != "8.5":
+                    (folder / "shlang_ru.hbk").touch()
+            self.assertEqual(archives()[0].parent.parent.name, "8.3.10.1")
 
     def test_cancel_before_close(self):
         server = self.server

@@ -11,7 +11,7 @@ import shutil
 import stat
 import subprocess
 import time
-from bsl_help import extracted, help_cache, initializing
+from bsl_help import extracted, help_cache, package, startup_cache
 from bsl_dependencies import Dependencies, DESCRIPTOR
 from bsl_install import AnalyzerInstall, BslActivity, VERSION
 from storage import checked, runtime, in_workspace, temporary_directory, process_env, temp_parent, workspace_service_dirs
@@ -41,14 +41,14 @@ def same_volume(first, second):
     return first.drive.lower() == second.drive.lower()
 
 
-def analyzer_environment():
+def analyzer_environment(cache):
     # 大型配置启动时并行读取会造成磁盘访问峰值。只限制本次分析器进程。
     env = os.environ.copy()
     workers = str(min(4, os.cpu_count() or 1))
     env.setdefault('BSL_VFS_READERS', '2')
     env.setdefault('BSL_LSP_WORKERS', workers)
     env.setdefault('RAYON_NUM_THREADS', workers)
-    if cache := help_cache():
+    if cache:
         env['BSL_PLATFORM_HELP_CACHE_DIR'] = str(cache)
     return env
 
@@ -263,6 +263,8 @@ class LanguageServer:
         # The analyzer would read a short version such as 8.3 as 8.3.0.
         self.platform_version = platform_version if re.fullmatch(r"\d+(\.\d+){2,3}", platform_version) else ""
         self.platform = None
+        self.help_dir = None
+        self.track_publication = True
         self.external_root = None
         self.analysis_dir = None
         self.loaded = threading.Event()
@@ -376,19 +378,20 @@ class LanguageServer:
     def _own_settings(self):
         return next((f for name in SETTINGS if (f := self.dump.source_root / name).is_file()), None)
 
+    def _default_help(self):
+        own = self._own_settings()
+        return not (os.environ.get("BSL_PLATFORM_HELP_CORPUS")
+                    or own and re.search("platform_?help|extends", own.read_text("utf-8", "replace"), re.I))
+
     def _platform_data(self):
         """Whose platform data the analyzer has read at its start, None if that is not known."""
-        own, cache = self._own_settings(), help_cache()
-        if (not cache or self.version != VERSION or os.environ.get("BSL_PLATFORM_HELP_CORPUS")
-                or own and re.search("platform_?help|extends", own.read_text("utf-8", "replace"), re.I)):
+        if not self.help_dir or self.version != VERSION or not self._default_help():
             return None
-        # By default the analyzer uses this copy of the installed help or, without one, its own data.
-        slot = cache / "auto"
         try:
-            package = slot / (slot / "current").read_text("utf-8").strip()
-            version = json.loads((package / "manifest.json").read_bytes()).get("platform_version")
+            manifest = checked(package(self.help_dir) / "manifest.json")
+            version = json.loads(manifest.read_bytes()).get("platform_version")
             return dict(version=version, source="installed")
-        except (OSError, ValueError):
+        except (OSError, ValueError, AttributeError):
             return dict(version=BUILTIN_PLATFORM, source="builtin")
 
     def _apply_rules(self, parameters, *, extends=False):
@@ -531,7 +534,10 @@ class LanguageServer:
             def waiting():
                 self._preparing(tr.mark("Другой проект готовит справку платформы"), started)
 
-            with initializing(cache, self.callers.stopped, waiting):
+            version = VERSION if self._default_help() else None
+            custom = executable if self.provider != "upstream" else None
+            with startup_cache(cache, custom, version, self.callers.stopped, waiting) as selected:
+                self.help_dir, self.track_publication = selected
                 try:
                     reply = self._initialize(executable)
                 except (OSError, ValueError, RuntimeError, AttributeError) as exc:
@@ -573,11 +579,11 @@ class LanguageServer:
                 self.activity.log.step(tr("Запуск языкового сервера"))
             folder = self._analysis_root()
             if self.analyzer_host:
-                self.process = self.analyzer_host.open(self.provider, executable)
+                self.process = self.analyzer_host.open(self.provider, executable, self.help_dir)
             else:
                 self.process = subprocess.Popen(
                     command(executable),
-                    cwd=Path(__file__).parent, env=process_env(analyzer_environment()),
+                    cwd=Path(__file__).parent, env=process_env(analyzer_environment(self.help_dir)),
                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                     creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
         threading.Thread(target=localized(self._read), daemon=True).start()
@@ -598,7 +604,7 @@ class LanguageServer:
         return reply
 
     def _wait_initialize(self, future, idle):
-        cache = help_cache()
+        cache = self.help_dir
         started = progress = time.monotonic()
         previous = None
         limit = idle
@@ -608,7 +614,7 @@ class LanguageServer:
             except TimeoutError:
                 if self.closed or self.process.poll() is not None:
                     raise RuntimeError(tr.shared("BSL Analyzer закрыл канал связи.")) from None
-                current = extracted(cache, self.process)
+                current = extracted(cache, self.process, publication=self.track_publication)
                 now = time.monotonic()
                 if future.done():
                     break

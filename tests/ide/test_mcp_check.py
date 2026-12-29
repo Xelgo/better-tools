@@ -1,5 +1,6 @@
 """check_module and check_object of the MCP adapter: diagnostics of saved modules, apart from the drafts in the editor."""
 
+import errno
 import json
 import os
 import shutil
@@ -39,10 +40,10 @@ console.log(JSON.stringify(answers));"""
 # The real host of Electron starts Node.js instead of the analyzer: the file "lsp" of the current folder.
 HOST = """const { createBslHost } = await import(process.argv[1]);
 const { translator } = await import(new URL("language.ts", process.argv[1]));
-const [folder, temp] = process.argv.slice(2);
+const [folder, temp, start] = process.argv.slice(2);
 const output = { on() {}, write(line) { process.stdout.write(line); return true; } };
 createBslHost(output, folder, temp, translator).receive(
-  "1 start " + Buffer.from(JSON.stringify(["override", process.execPath])).toString("base64"));"""
+  "1 " + start);"""
 
 
 @unittest.skipUnless(shutil.which("node"), "The MCP adapter needs Node.js")
@@ -572,15 +573,143 @@ class McpCheck(unittest.TestCase):
             self.skipTest("Links need a privilege on Windows")
         self.refused(self.check(), "failed")
 
+    def installed_help(self):
+        self.turn("package")
+        platform = self.folder / "8.5.1.100"
+        platform.mkdir()
+        for name in ("shcntx_ru.hbk", "shlang_ru.hbk"):
+            (platform / name).write_bytes(b"fixture")
+        self.enterContext(patch.dict(os.environ, BSL_PLATFORM_PATH=str(platform)))
+        self.write("ОШИБКА")
+        return self.folder / "profile/one-c/tools/bsl-analyzer/platform-help"
+
+    def test_shared_help_direct_and_external(self):
+        shared = self.installed_help()
+        self.serve()
+        self.codes(self.check())
+        self.assertFalse((self.root / ".metadata").exists())
+        self.serve(self.root)
+        self.codes(self.check())
+        self.assertEqual(sum(r["method"] == "unpack" for r in self.log()), 1)
+        self.assertTrue(self.language.help_dir.is_relative_to(shared))
+        self.assertFalse((self.language.help_dir / "work").exists())
+        self.assertEqual(self.language.platform["version"], "8.5.1.100")
+
+    def test_shared_help_concurrent(self):
+        self.installed_help()
+        self.serve()
+        self.turn("extract")
+        self.refused(self.check(waitSeconds=1), "starting")
+        self.serve(self.root)
+        self.assertIn("Другой проект", self.check(waitSeconds=1).get("reason", ""))
+        self.assertIsNone(self.language.process)
+        self.turn("extract", "off")
+        self.codes(self.check())
+        self.assertEqual(sum(r["method"] == "unpack" for r in self.log()), 1)
+
+    def test_shared_help_killed_owner(self):
+        self.installed_help()
+        self.serve(self.root)
+        self.turn("extract")
+        self.refused(self.check(waitSeconds=1), "starting")
+        owner = self.language.process
+        self.serve()
+        self.assertIn("Другой проект", self.check(waitSeconds=1).get("reason", ""))
+        owner.kill()
+        owner.wait(5)
+        self.turn("extract", "off")
+        self.codes(self.check())
+        self.assertEqual(sum(r["method"] == "unpack" for r in self.log()), 1)
+
+    def test_shared_help_unwritable(self):
+        shared = self.installed_help()
+        self.serve()
+        shared.parent.mkdir(parents=True, exist_ok=True)
+        shared.write_bytes(b"unavailable")
+        self.codes(self.check())
+        self.assertEqual(self.log()[0]["help"], str(self.ws.runtime / "platform-help"))
+        self.assertEqual(shared.read_bytes(), b"unavailable")
+        shared.unlink()
+        self.start()
+        self.assertTrue(list(shared.glob("*/auto/current")))
+
+    def test_shared_help_full_during_publication(self):
+        shared = self.installed_help()
+        self.serve()
+        with patch("bsl_help.atomic_write", side_effect=OSError(errno.ENOSPC, "full")) as publish:
+            self.codes(self.check())
+            publish.assert_called_once()
+        local = self.ws.runtime / "platform-help/auto/current"
+        self.assertTrue(local.is_file())
+        self.assertFalse(list(shared.glob("*/ready")))
+        self.start()
+        self.assertTrue(local.is_file())
+        self.assertTrue(list(shared.glob("*/ready")))
+
+    def test_shared_help_cancel_waiter(self):
+        self.installed_help()
+        self.serve()
+        self.turn("extract")
+        self.refused(self.check(waitSeconds=1), "starting")
+        owner = self.language
+        self.serve(self.root)
+        self.assertIn("Другой проект", self.check(waitSeconds=1).get("reason", ""))
+        token = self.language.activity.snapshot["process"]["stopToken"]
+        self.ws.change(dict(op="stopOperation", token=token, revision=self.ws.state["revision"]))
+        self.refused(self.check(), "cancelled")
+        self.assertIsNone(self.language.process)
+        self.assertIsNone(owner.process.poll())
+        self.turn("extract", "off")
+        self.ws.retry_analyzer(False)
+        self.codes(self.check())
+        self.assertEqual(sum(r["method"] == "unpack" for r in self.log()), 1)
+
+    def test_shared_help_version_switch(self):
+        shared = self.installed_help()
+        first, second = self.folder / "8.5.1.100", self.folder / "8.5.2.200"
+        shutil.copytree(first, second)
+        self.serve()
+        self.start()
+        with patch.dict(os.environ, BSL_PLATFORM_PATH=str(second)):
+            self.start()
+            self.assertEqual(self.language.platform["version"], second.name)
+        self.start()
+        self.assertEqual(self.language.platform["version"], first.name)
+        self.assertEqual(sum(r["method"] == "unpack" for r in self.log()), 2)
+        self.assertEqual(len(list(shared.glob("*/auto/current"))), 2)
+
+    def test_shared_help_damage_and_archive_change(self):
+        shared = self.installed_help()
+        self.serve()
+        self.start()
+        sources = list(shared.glob("*/auto/*/source.json"))
+        self.assertEqual(len(sources), 1)
+        source = sources[0]
+        source.write_bytes(b"bad")
+        self.start()
+        self.assertEqual(source.read_bytes(), b"identity")
+        archive = self.folder / "8.5.1.100/shlang_ru.hbk"
+        archive.write_bytes(b"updated")
+        self.start()
+        archive.write_bytes(b"fixture")
+        self.start()
+        self.assertEqual(sum(r["method"] == "unpack" for r in self.log()), 3)
+        self.assertEqual(len(list(shared.glob("*/auto/current"))), 2)
+
     def test_electron_uses_the_same_help_cache(self):
         self.serve()
         (self.folder / "lsp").write_text("process.stdout.write(process.env.BSL_PLATFORM_HELP_CACHE_DIR)")
+        cache = self.folder / "profile" / "Справка"
+        pipe = app.ElectronHost()
+        with patch.object(pipe, "send") as send:
+            pipe.open("override", shutil.which("node"), cache)
+        frame = send.call_args.args[1].decode()
         host = BASE / "ZCode/packages/desktop/src/main/oneC/bslHost.ts"
         result = subprocess.run(
-            ["node", "--input-type=module", "-e", HOST, host.as_uri(), str(self.folder), str(self.ws.runtime / "tmp")],
+            ["node", "--input-type=module", "-e", HOST, host.as_uri(), str(self.folder), str(self.ws.runtime / "tmp"), frame],
             stdin=subprocess.DEVNULL, capture_output=True, encoding="utf8", timeout=40)
         data = [line.split()[2] for line in result.stdout.splitlines() if line.startswith("1 data ")]
-        self.assertEqual(b64decode("".join(data)).decode(), str(self.ws.runtime / "platform-help"), result.stderr)
+        self.assertEqual(b64decode("".join(data)).decode(), str(cache), result.stderr)
         self.assertTrue(any(line.startswith("1 pid ") for line in result.stdout.splitlines()))
         exits = [line.split()[2] for line in result.stdout.splitlines() if line.startswith("1 exit ")]
         self.assertEqual([json.loads(b64decode(data)) for data in exits], [["BSL Analyzer", "0", None]])
