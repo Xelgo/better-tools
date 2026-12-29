@@ -246,7 +246,8 @@ impl Query {
             .and_then(Option::as_deref)
             .unwrap_or(disk);
         let hits = self.lines(source);
-        if hits.is_empty() {
+        // A stopped search has not read the file to the end: its empty answer is not a miss.
+        if hits.is_empty() && !self.stopped.load(Ordering::Relaxed) {
             if let Some(key) = before {
                 if search_stamp(&path, self.cutoff).as_ref() == Some(&key) {
                     self.misses.lock().unwrap().insert(path, key);
