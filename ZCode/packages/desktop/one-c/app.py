@@ -75,7 +75,7 @@ import syntax_help
 from platform1c import choose_path
 from properties import clean_external_fields, configuration_changes, inspect_xml, translate_properties
 from base_changes import PAGE
-from bsl_service import project_files, search_code
+from bsl_service import project_files, project_module, search_code
 from bsl_host import ElectronHost
 from reader_core import SEARCH_WASM
 import reader_processes
@@ -976,6 +976,13 @@ class Handler(BaseHTTPRequestHandler):
             return dump.path(rel).read_text(encoding='utf-8-sig')
         if path=='/api/rights-fields':
             return rights.fields(dump,rel)
+        if path == '/api/module' or (path == '/api/document' and rel.lower().endswith('.bsl')):
+            file = (project_module(dump, rel, skip=self.server.workspace.nested(dump))
+                    if path == '/api/module' else dump.path(rel))
+            if rel.endswith(".bsl") and not file.exists():
+                key = module_slots.missing(dump, rel)
+                return dict(document(dump, rel, b""), revision=key, missing=True)
+            return document(dump, rel, file.read_bytes())
         if path=='/api/document':
             resource = templates.resource(dump, rel)
             if resource:
@@ -988,9 +995,6 @@ class Handler(BaseHTTPRequestHandler):
                 return predefined.Predefined(dump, rel).document()
             if exchange.matches(Path(rel)):
                 return exchange.ExchangeContent(dump, rel).document()
-            if rel.endswith(".bsl") and not dump.path(rel).exists():
-                key = module_slots.missing(dump, rel)
-                return dict(document(dump,rel,b""),revision=key,missing=True)
             return document(dump,rel,dump.path(rel).read_bytes())
         raise ValueError(tr('Нет такого запроса'))
 
