@@ -93,7 +93,7 @@ def run(folder, base, *operation, on_return=None, timeout=None):
     return [line.replace(password.decode(), "[скрыто]") for line in warnings] if password else warnings
 
 
-def read_server(folder, base, operation, *, target=None, extension="", on_return=None):
+def read_server(folder, base, operation, *, target=None, extension="", on_return=None, timeout=None):
     """The import preference only grants access to the three reader operations."""
     if not server_database.direct(base) or operation not in ("generation-id", "extension list", "export"):
         raise ValueError(tr("Недопустимая операция чтения СУБД."))
@@ -102,7 +102,7 @@ def read_server(folder, base, operation, *, target=None, extension="", on_return
         flags.append("--extension=" + extension)
     if target is not None:
         flags.append(target)
-    return _server(folder, base, flags, on_return, 60 if target is None else None, reading=True)
+    return _server(folder, base, flags, on_return, timeout, reading=True)
 
 
 def _server(folder, base, flags, on_return, timeout, *, reading=False):
@@ -143,10 +143,9 @@ def _server(folder, base, flags, on_return, timeout, *, reading=False):
     # Never pass raw DBMS output to the operation, its diagnostic window or the journal.
     warnings, blocking = _warnings(output, operation)
     if result.returncode or blocking or re.search(r"\[(?:ERROR|FATAL)\s*\]", output, re.I) or ibcmd_auth.DENIED.search(output):
-        if message := server_database.problem(output, reading=reading):
-            raise failure(message)
-        if ibcmd_auth.DENIED.search(output):
-            raise failure(login_error)
+        message = server_database.problem(output, reading=reading)
+        if not message and ibcmd_auth.DENIED.search(output):
+            message = login_error
         if not reading and operation in (("config", "generation-id"), ("config", "export")):
             from infobase_sync import missing_extension, requires_full_dump
 
@@ -155,8 +154,9 @@ def _server(folder, base, flags, on_return, timeout, *, reading=False):
                 raise PlatformFailure(str(failure(tr("Расширение конфигурации не найдено."))), "", reason="ExtensionNotFound")
             if requires_full_dump(output):
                 raise PlatformFailure(str(failure(tr("Требуется полная выгрузка конфигурации."))), "full export is required")
-        message = (tr("Код завершения {code}. Проверьте состояние базы.", {"code": result.returncode})
-                   if result.returncode else tr("Платформа сообщила об ошибке или предупреждении. Проверьте состояние базы."))
+        if not message:
+            message = (tr("Код завершения {code}. Проверьте состояние базы.", {"code": result.returncode})
+                       if result.returncode else tr("Платформа сообщила об ошибке или предупреждении. Проверьте состояние базы."))
         if reading:
             raise failure(message)
         details = server_database.diagnostic(base, output, passwords=(secret, password))

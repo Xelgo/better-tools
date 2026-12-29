@@ -126,25 +126,21 @@ window.serverApplication = ({ field, select, post, val, login, windowsSupported,
     field, select, post, request, windowsSupported, changed: () => { $("wsError").textContent = ""; },
   });
   const keep = $("wsKeepConnection");
-  let directRead;
   const show = () => {
     login.show();
     read.disabled = work.disabled;
-    read.checked = !read.disabled && directRead;
+    $("wsCheckDatabase").hidden = read.disabled;
     db.show(read.checked || work.checked, work.checked && keep.checked);
   };
   function reset() {
     label.hidden = val("Storage") !== "server";
     const same = entry.kind === val("Storage") && entry.server === val("Server") && entry.ref === val("Ref");
-    directRead = same && !!entry.directRead;
+    read.checked = same && !!entry.directRead;
     db.reset(same ? entry : { kind: val("Storage"), server: val("Server"), ref: val("Ref") }, same && id);
     show();
   }
   $("wsVersion").addEventListener("input", show);
-  read.onchange = () => {
-    directRead = read.checked;
-    show();
-  };
+  read.onchange = show;
   work.addEventListener("change", show);
   keep.addEventListener("change", show);
   $("wsStorage").addEventListener("change", reset);

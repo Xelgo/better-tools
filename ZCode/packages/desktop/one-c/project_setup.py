@@ -214,7 +214,7 @@ def generation_id(folder, base, name, activity, label, *, timeout=None):
 def read_import_generation(folder, base, name, activity, *, verify=False):
     label = (name or tr("Основная конфигурация")) + (tr(" · Сверка") if verify else "")
     if server_database.direct(base):
-        return server_generation(folder, base, name, activity, label)
+        return server_generation(folder, base, name, activity, label, verify=verify)
     return generation_id(folder, base, name, activity, label)
 
 
@@ -253,11 +253,12 @@ def export_delta(folder, base, output, name, previous, callback):
 EXTENSION_TIMEOUT = 60
 
 
-def server_generation(folder, base, name, activity, label):
+def server_generation(folder, base, name, activity, label, *, verify=False):
     if activity:
         activity.step(tr("{label} · Проверка версии в базе", {"label": label}),
                       server_database.command(base, "generation-id"))
-    return standalone.read_server(folder, base, "generation-id", extension=name,
+    # After export, allow the final check to wait as long as the export itself.
+    return standalone.read_server(folder, base, "generation-id", extension=name, timeout=None if verify else 60,
                                   on_return=activity.returned if activity else None)
 
 
@@ -268,7 +269,7 @@ def check_database(platform, base):
 def list_extensions(platform, base):
     folder = platform.platform_folder(base)
     if server_database.direct(base):
-        return standalone.read_server(folder, base, "extension list")
+        return standalone.read_server(folder, base, "extension list", timeout=EXTENSION_TIMEOUT)
     if base.get("useStandalone"):
         try:
             # 顶层 extension list 不支持 --user，必须用 config 子命令才能按绑定的用户登录。

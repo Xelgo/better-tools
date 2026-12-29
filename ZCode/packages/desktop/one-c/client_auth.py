@@ -106,7 +106,7 @@ def mac_client(args, password, options):
 
 
 def spawn(args, base, *, batch=False, **options):
-    env = process_env(options.pop("env", None))
+    env = process_env(options.get("env"))
     if env is not None:
         options["env"] = env
     if not base or not base.get("protectedPassword") or base.get("windowsAuth"):

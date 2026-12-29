@@ -141,11 +141,29 @@ class ServerDatabase(unittest.TestCase):
                 project_setup.export(self.folder, self.base, self.target, extension=name, on_return=self.activity.returned)
         self.activity.control.run(run)
 
-    def test_server_generation_keeps_its_limit(self):
+    def test_only_initial_probe_limits_server_generation(self):
         with patch.object(standalone.reader_processes, "run_batch",
                           wraps=standalone.reader_processes.run_batch) as run:
-            project_setup.verify_generation(self.folder, self.base, "", self.activity, "a" * 40)
-        self.assertEqual(run.call_args.kwargs["timeout"], 60)
+            self.export()
+        self.assertEqual([call.kwargs["timeout"] for call in run.call_args_list], [60, None, None])
+        self.assertTrue((self.target / "Configuration.xml").is_file())
+
+    def test_cancel_final_server_generation(self):
+        communicate = ibcmd_auth.communicate
+
+        def stop(process, password, timeout, **options):
+            if (self.root / "exported").exists():
+                self.assertIsNone(timeout)
+                self.assertIs(self.activity.control.process, process)
+                self.activity.control.stop()
+                process.wait(timeout=5)
+                return b"", b""
+            return communicate(process, password, timeout, **options)
+
+        with patch.object(ibcmd_auth, "communicate", stop), self.assertRaises(standalone.reader_processes.OperationStopped):
+            self.export()
+        self.assertIsNone(self.activity.control.process)
+        self.assertEqual([args[1] for _, args in self.calls()], ["generation-id", "export"])
 
     def test_read(self):
         from platform1c import connection
@@ -202,6 +220,7 @@ class ServerDatabase(unittest.TestCase):
     def test_database_errors(self):
         for number, (error, expected) in enumerate((
             ("invalid peer certificate", "сертификат сервера СУБД"),
+            ("SSL Provider: The certificate chain was issued by an authority that is not trusted", "сертификат сервера СУБД"),
             ("18456", "пароль СУБД"), ("28P01", "пароль СУБД"),
             ("connection refused", "недоступен"), ("permission denied", "SELECT"),
             ("4060", "имя базы"), ("invalid object name", "таблицы 1С"), ("42P01", "таблицы 1С"),
@@ -308,8 +327,23 @@ class ServerDatabase(unittest.TestCase):
 
     def test_import_diagnostic(self):
         base = dict(self.base, user="Jane", useStandalone=True, directRead=False)
-        self.mode("error db,1433 Read Jane Ext/Form.xml:17 invalid element")
-        with self.assertRaisesRegex(PlatformFailure, "ibcmd .*Проверьте состояние") as caught:
+        catalog = "СертификатыКлючейТест"
+        for name in (catalog, "Timeout", "Certificate"):
+            path = f"Catalogs/{name}/Forms/Item/Ext/Form.xml:17"
+            message = path + " invalid element"
+            self.mode("error db,1433 Read Jane " + message)
+            with self.subTest(name=name), self.assertRaisesRegex(PlatformFailure, "ibcmd .*Проверьте состояние") as caught:
+                standalone.run(self.folder, base, "config", "import")
+            self.check_diagnostic(caught.exception)
+            self.assertIn(message, str(caught.exception))
+            self.assertIsNone(server_database.problem(message.replace("/", "\\"), reading=False))
+        self.assertIsNone(server_database.problem("Ошибка загрузки реквизита Сертификат", reading=False))
+        self.calls()
+
+    def test_recognized_write_failure_keeps_diagnostic(self):
+        base = dict(self.base, useStandalone=True, directRead=False)
+        self.mode("error permission denied\ndb,1433 Read Jane Ext/Form.xml:17 invalid element")
+        with self.assertRaisesRegex(PlatformFailure, "Недостаточно прав в СУБД") as caught:
             standalone.run(self.folder, base, "config", "import")
         self.check_diagnostic(caught.exception)
         self.calls()

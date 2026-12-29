@@ -1,4 +1,4 @@
-"""DBMS connection shared by the import reader and the chosen 1C standalone tools."""
+"""DBMS connection settings and diagnostics for ibcmd and ibsrv."""
 
 import json
 import os
@@ -179,8 +179,12 @@ def failure(message):
 
 
 def problem(output, *, reading=True):
-    text = output.casefold()
-    if re.search(r"unknown ?issuer|certificate|сертификат", text):
+    # A metadata path or a quoted source line can itself contain DBMS error words.
+    text = "\n".join(line.casefold() for line in output.splitlines()
+                     if not re.search(r"[/\\]|\.(?:xml|bsl|html|bin)\b", line, re.I))
+    if re.search(r"invalid peer certificate|certificate verify failed|self[- ]signed certificate|"
+                 r"certificate chain .*not trusted|цепочка сертификатов .*довер|"
+                 r"(?:\bssl\b|\btls\b|подключени[ея] к (?:серверу|субд)).*(?:certificate|сертификат)", text):
         return tr("Не удалось проверить сертификат сервера СУБД.")
     if re.search(r"4060|3d000|cannot open database|database .* does not exist|база данных .* не существует", text):
         return tr("СУБД не открыла базу. Проверьте имя базы и доступ к ней.")
@@ -197,11 +201,10 @@ def problem(output, *, reading=True):
         if not reading:
             return tr("Недостаточно прав в СУБД. Проверьте права на чтение и изменение базы.")
         return tr("Недостаточно прав на чтение данных СУБД. Проверьте права SELECT.")
-    if re.search(r"42p01|"
-                 r"invalid object name|not (?:a |an )?(?:1c|infobase)|не является информационной базой", text):
+    if re.search(r"42p01|invalid object name|not (?:a |an )?(?:1c|infobase)|не является информационной базой", text):
         return tr("Не найдены таблицы 1С. Выберите информационную базу 1С.")
     if re.search(r"connection refused|connect to (?:sql server|postgresql)|could not connect|failed to connect|"
-                 r"timed out|timeout|unreachable|name resolution|no such host|lookup address|"
+                 r"timed out|connection timeout|login timeout|unreachable|name resolution|no such host|"
                  r"не удалось подключиться|сервер недоступен|узел неизвестен", text):
         return tr("Сервер СУБД недоступен. Проверьте адрес, порт и подключение к сети.")
 

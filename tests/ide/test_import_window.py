@@ -709,6 +709,26 @@ class ImportWindow(ImportWindowFixture):
         page.select_option("#wsVersion", "8.3.27.2490")
         expect(page.locator("#wsReadServer")).to_be_enabled()
         expect(page.locator("#wsUseStandalone")).to_be_enabled()
+        page.check("#wsReadServer")
+        page.check("#wsUseStandalone")
+        page.fill("#wsUser", "Developer")
+        if page.locator("#wsDbWindows").is_visible():
+            page.uncheck("#wsDbWindows")
+        page.fill("#wsDbUser", "Reader")
+        page.check("#wsDbIsolated")
+        page.select_option("#wsVersion", "8.3.27.2500")
+        for selector in ("#wsReadServer", "#wsUseStandalone"):
+            expect(page.locator(selector)).to_be_disabled()
+            expect(page.locator(selector)).to_be_checked()
+        expect(page.locator("#wsCheckDatabase")).to_be_hidden()
+        page.click("#wsApply")
+        expect(page.locator("#wsDialog")).to_be_hidden()
+        saved = self.ws.state["apps"][0]["base"]
+        self.assertEqual(saved["version"], "8.3.27.2500")
+        self.assertTrue(saved["directRead"])
+        self.assertTrue(saved["useStandalone"])
+        self.assertTrue(saved["database"]["isolated"])
+        self.assertEqual(saved["database"]["user"], "Reader")
 
     def test_preserve_designer_agent(self):
         self.change(self.ws, op="bind", owner="main", base=self.base("Файловая", keepConnection=True))
