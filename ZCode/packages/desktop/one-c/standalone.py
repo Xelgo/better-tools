@@ -170,11 +170,18 @@ def _server(folder, base, flags, on_return, timeout, *, reading=False):
         if names is None:
             raise failure(tr("Не удалось прочитать список расширений ibcmd"))
         return names
-    if reading and operation == ("config", "export"):
+    if reading and operation == ("config", "export") and flags[2] != "objects":
         files = (Path(flags[-1]) / file for file in ("Configuration.xml", "ConfigDumpInfo.xml"))
         if not all(file.is_file() and file.stat().st_size for file in files):
             raise failure(tr("ibcmd не выгрузил все файлы конфигурации."))
     return [tr("ibcmd · В справке возможны неверные ссылки.")] if warnings else []
+
+
+def export_form(folder, base, output, form, on_return):
+    flags = ["config", "export", "objects", "--out=" + str(output), form]
+    if server_database.direct(base):
+        return _server(folder, base, flags, on_return, None, reading=True)
+    return run(folder, base, *flags, on_return=on_return)
 
 
 def export_args(target, *, extension=""):
