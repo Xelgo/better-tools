@@ -2,6 +2,7 @@
 from hashlib import file_digest, sha256
 from uuid import uuid4
 import json
+import os
 import tomllib
 from pathlib import Path
 
@@ -263,6 +264,12 @@ def command(workspace, body):
                 if (not isinstance(expected, dict) or key not in actual or expected.get(key) != actual[key]
                         or (key in errors and key not in body.get("reset", []))):
                     raise ValueError(tr("Проверьте файл {path} и откройте настройки заново.", {"path": str(path)}))
+            # 在写入第一份设置前检查所有目标。权限仍可能在检查后改变。
+            for key, path in targets.items():
+                if key:
+                    prepare_private_dir(path.parent)
+                if not os.access(path.parent, os.W_OK) or (path.exists() and not os.access(path, os.W_OK)):
+                    raise ValueError(tr("Нет прав на запись настроек BSL в файл {path}.", {"path": str(path)}))
             backups = []
             for key in errors:
                 target = checked(workspace.runtime / "bsl-settings" / uuid4().hex / FILENAME)
@@ -272,13 +279,17 @@ def command(workspace, body):
                     if file_digest(stream, "sha256").hexdigest() != actual[key]:
                         raise ValueError(tr("Проверьте файл {path} и откройте настройки заново.", {"path": str(targets[key])}))
                 backups.append(str(target))
+            result = dict(stamps=actual, backups=backups, saved=[])
             for key, path in targets.items():
-                if key:
-                    prepare_private_dir(path.parent)
-                write_json(path, changes[key])
-                actual[key] = sha256(path.read_bytes()).hexdigest()
+                try:
+                    write_json(path, changes[key])
+                except (OSError, ValueError) as error:
+                    result["saveError"] = tr("Не удалось сохранить настройки BSL в файл {path}. {error}",
+                                             {"path": str(path), "error": str(error)})
+                    break
+                actual[key] = sha256(json.dumps(changes[key], ensure_ascii=False, indent=2).encode()).hexdigest()
+                result["saved"].append(key)
         base = DEFAULTS | read(workspace)
-        result = dict(stamps=actual, backups=backups)
         for key, project in projects.items():
             current = base | read(workspace, project)
             dump = workspace.dumps.get(key)

@@ -366,8 +366,8 @@ window.bslSettings = (() => {
     const applied = await post({ op: "save", changes, revision: state.revision, stamps: state.stamps, reset: state.reset });
     if (applied.backups.length) status(tr("Копии прежних настроек BSL сохранены в {paths}", { paths: applied.backups.join(", ") }));
     Object.assign(state.stamps, applied.stamps);
-    state.reset = [];
-    state.initial = structuredClone(state.scopes);
+    for (const key of applied.saved) state.initial[key] = structuredClone(changes[key]);
+    state.reset = state.reset.filter(key => !applied.saved.includes(key));
     const changed = new Set();
     for (const node of projects.nodes) {
       const data = applied[node.workspaceId];
@@ -385,6 +385,7 @@ window.bslSettings = (() => {
     for (const tab of tabs)
       if (tab.mode === "bsl" && tab.model && changed.has(projects.forPath(tab.path)?.workspaceId))
         bslIndents.configure(tab);
+    if (applied.saveError) throw Error(applied.saveError);
   }
   return { open, save };
 })();
