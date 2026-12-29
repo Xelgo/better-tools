@@ -161,16 +161,15 @@ window.createImportModes = (workspace, importMode, clear, changed, validate) => 
       if (current(selection) && draft.saved === saved) $("wsError").textContent = error.message;
     });
   }
-  async function loadExport(selection) {
-    try {
-      const result = await importMode(base);
+  function loadExport(selection) {
+    importMode(base).then((result) => {
       if (!current(selection)) return;
       draft.export = result.useStandalone;
       show();
       validate();
-    } catch (error) {
+    }).catch((error) => {
       if (current(selection)) $("wsError").textContent = error.message;
-    }
+    });
   }
   for (const control of [way, work]) control.setAttribute("aria-describedby", hint.id);
   way.onchange = () => {

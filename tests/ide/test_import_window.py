@@ -384,6 +384,23 @@ class ImportWindow(unittest.TestCase):
         self.assertEqual(self.saved(), (False, False))
         self.assertEqual(self.ws.state["apps"][-1]["base"]["kind"], "server")
 
+    def test_server_mode_read_failure(self):
+        self.window("Файловая")
+        page = self.page
+        message = "Не удалось прочитать настройки"
+        with patch.object(ide_settings, "import_mode", side_effect=ValueError(message)):
+            page.fill("#wsBase", "Серверная")
+            page.press("#wsBase", "Enter")
+            expect(page.locator("#wsError")).to_have_text(message)
+            for name in ("wsReadExtensions", "wsApply", "wsEngine", "wsWorkEngine"):
+                expect(page.locator("#" + name)).to_be_disabled()
+            expect(page.locator("#wsDatabaseFields")).to_be_hidden()
+        self.choose("Файловая")
+        self.choose("Серверная")
+        expect(page.locator("#wsError")).to_be_empty()
+        expect(self.field(WAY)).to_be_enabled()
+        expect(self.field(WAY)).not_to_be_checked()
+
     def test_server_export_after_restart_without_binding(self):
         self.window("Серверная")
         self.field(BIND).uncheck()
