@@ -1065,7 +1065,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             packet = dict(results=pending, checked=scanned, skipped=missed, unavailable=unavailable_count,
                           binaries=binaries, **end)
-            self.wfile.write((json.dumps(packet, ensure_ascii=False) + "\n").encode())
+            self.wfile.write((json.dumps(packet, ensure_ascii=False) + "\n").encode("utf-8", "backslashreplace"))
             pending.clear()
             binaries.clear()
             last = now

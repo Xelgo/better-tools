@@ -358,6 +358,9 @@ class Workspace:
                     dump.base_prefix = base_prefix
                     dump.base_configuration = owner["path"] if owner else None
                     dump.base_dump = base
+            # Reuse the order recorded by the background source inventory.
+            index = self.sources.projects.get(key) if self.sources else None
+            self.dumps[key].module_index = index.modules if index and index.root == self.dumps[key].root else None
             return self.dumps[key], address, scope
 
     def nested(self, dump):

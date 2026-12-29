@@ -194,25 +194,3 @@ pub(crate) fn lines(text: &str, panel: bool) -> impl Iterator<Item = &str> {
                 )
     })
 }
-
-#[pyfunction]
-pub fn code_matches(
-    py: Python<'_>,
-    original: &str,
-    folded: &str,
-    needle: &str,
-    count: usize,
-) -> Vec<(usize, String)> {
-    py.detach(|| {
-        if !folded.contains(needle) {
-            return Vec::new();
-        }
-        lines(folded, false)
-            .zip(lines(original, false))
-            .enumerate()
-            .filter(|(_, (line, _))| line.contains(needle))
-            .take(count)
-            .map(|(i, (_, line))| (i + 1, line.to_owned()))
-            .collect()
-    })
-}

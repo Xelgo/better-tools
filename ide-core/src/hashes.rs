@@ -25,7 +25,7 @@ pub fn file_digest(py: Python<'_>, path: PathBuf, stop: Option<Py<PyAny>>) -> Py
 }
 
 #[cfg(windows)]
-fn stamp(path: &Path) -> PyResult<Option<Vec<u64>>> {
+pub(crate) fn stamp(path: &Path) -> PyResult<Option<Vec<u64>>> {
     use pyo3::exceptions::PyValueError;
     use std::os::windows::ffi::OsStrExt;
     use std::sync::OnceLock;
@@ -72,7 +72,7 @@ fn stamp(path: &Path) -> PyResult<Option<Vec<u64>>> {
 }
 
 #[cfg(unix)]
-fn stamp(path: &Path) -> PyResult<Option<Vec<u64>>> {
+pub(crate) fn stamp(path: &Path) -> PyResult<Option<Vec<u64>>> {
     use std::os::unix::fs::MetadataExt;
     let info = path.symlink_metadata()?;
     if !info.is_file() {

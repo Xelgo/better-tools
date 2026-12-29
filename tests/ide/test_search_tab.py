@@ -270,6 +270,20 @@ class ModuleSearch(Browser):
         expect(page.locator("#searchProgress")).to_contain_text("Проверено модулей")
         return page.locator("#wsHits button")
 
+    def test_search_stream_preserves_isolated_utf16_units(self):
+        with self.session() as page:
+            result = page.evaluate(r"""async path => {
+                const response = await apiFetch("search", {
+                    method: "POST", headers: { "Content-Type": "application/json", "X-1C-Editor": "1" },
+                    body: JSON.stringify({ projects: [projects.nodes[0].cfg.path], opened: [path],
+                        drafts: { [path]: "\ud800🍏 Код\nКод" }, query: "Код", limit: 10 })
+                });
+                const packets = (await response.text()).trim().split("\n").map(s => JSON.parse(s));
+                return [packets.at(-1).checked, packets.at(-1).skipped,
+                    packets.flatMap(p => p.results.map(h => [h.line, h.column, h.before.charCodeAt(0) || 0]))];
+            }""", MANAGER)
+            self.assertEqual(result, [1, 0, [[1, 5, 0xd800], [2, 1, 0]]])
+
     def test_open_modules_include_restored_form(self):
         path = f"Documents/{DOCUMENT}/Forms/{FORM}/Ext/Form/Module.bsl"
         with self.session() as page:
