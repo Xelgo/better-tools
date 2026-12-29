@@ -471,9 +471,9 @@ class Update:
                     continue
                 archive = FullPlan(tr("конфигурация базы пуста"))
             elif not previous.get("version"):
-                archive = FullPlan(tr("нет подтверждённого снимка проекта"))
+                archive = FullPlan(tr("нет проверенной версии проекта для сравнения"))
             elif previous["version"] != current.version:
-                archive = FullPlan(tr("версии базы и сохранённого снимка различаются"))
+                archive = FullPlan(tr("версия в базе отличается от сохранённой"))
             else:
                 archive = current.plan(path, previous["files"], files)
             if execution.ibcmd:
@@ -636,7 +636,7 @@ class Update:
 
     def debug_status(self, folder, base, activity):
         """Read the same snapshots and live versions as an update, without publishing a baseline."""
-        activity.step(tr("Чтение снимков синхронизации"))
+        activity.step(tr("Чтение данных последней синхронизации"))
         self.baselines = {name: self.saved(name) for name in self.projects}
         for name, project in self.projects.items():
             saved = self.baselines[name]
@@ -682,7 +682,7 @@ class Update:
                     # Восстановили снимок до загрузки. Отличия проекта снова исходящие.
                     self.pending_file(name).unlink(missing_ok=True)
                     self.baselines[name] = previous
-                    activity.step(project["label"] + " · " + tr("В базе прежняя версия. Сверяем проект с прошлым снимком"))
+                    activity.step(project["label"] + " · " + tr("В базе прежняя версия. Сверяем проект с сохранённой версией"))
                     continue
                 if prior == state[name] and (prior not in ("empty", "missing")
                         or (prior == "empty" and self.indexes[name] is saved.get("index"))):

@@ -172,7 +172,7 @@ def generation_id(folder, base, name, activity, label, *, timeout=None):
     if name:
         command += " --extension" if autonomous else " -Extension"
     if activity:
-        activity.step(tr("{label} · Поколение", {'label': label}), command)
+        activity.step(tr("{label} · Проверка версии в базе", {'label': label}), command)
     callback = activity.returned if activity else None
     try:
         if autonomous:

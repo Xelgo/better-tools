@@ -504,7 +504,7 @@ class WorkspaceConnection:
                 # сохраняем, а штатная проверка при обновлении повторит запрос.
                 if not self.session.alive():
                     raise
-                self.events.add("warning", tr("1С"), tr("Не удалось заранее получить поколение расширения · {name}", {'name': path.name}),
+                self.events.add("warning", tr("1С"), tr("Не удалось заранее проверить версию расширения в базе · {name}", {'name': path.name}),
                                 str(exc))
 
     def _matching_session(self, base):
