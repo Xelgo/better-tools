@@ -254,6 +254,8 @@ def process_env(env=None):
 
 def is_service_path(path):
     parts = [p.lower() for p in path.parts]
+    if any(part.startswith(".bt-removing-") and re.fullmatch(r"\.bt-removing-[a-f0-9]{32}-\d+", part) for part in parts):
+        return True
     return ".bettertools" in parts or any(
         pair in {(".build", "bettertools"), (".metadata", "bettertools"), (".better-tools", "logs")}
         for pair in zip(parts, parts[1:])

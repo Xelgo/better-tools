@@ -22,6 +22,7 @@ from process_log import ProcessLog
 from project_setup import destination, export_projects
 from reader_processes import OperationStopped
 import storage
+import project_removal
 
 
 class InfobaseImport(unittest.TestCase):
@@ -237,6 +238,47 @@ class InfobaseImport(unittest.TestCase):
                 self.fail("cancelled export reached registration")
         self.assertFalse((self.area / "One").exists())
         self.assertFalse((self.area / "Two").exists())
+
+    def test_import_while_old_files_are_being_removed(self):
+        def dump(*args, **options):
+            self.dump(*args, **options)
+            write(args[2], "Ext/SessionModule.bsl", "// source")
+
+        self.export.side_effect = dump
+        self.assertEqual(self.finish(self.change())["state"], "done")
+        root = self.area / "Imported/cf"
+        marker = root / ".BetterTools/.gitignore"
+        before = marker.stat()
+        entered, release = threading.Event(), threading.Event()
+        caller = threading.current_thread()
+        delete = project_removal.delete_directory
+
+        def held(*args, **kwargs):
+            self.assertIsNot(threading.current_thread(), caller)
+            entered.set()
+            if not release.wait(10):
+                raise AssertionError("Missing test signal")
+            return delete(*args, **kwargs)
+
+        with patch("project_removal.delete_directory", held):
+            try:
+                result = self.ws.change(dict(op="detach", revision=1, id="main", deleteSources=True))
+                self.assertEqual(result["projects"], [])
+                self.assertTrue(entered.wait(5))
+                self.assertFalse((root / "Configuration.xml").exists())
+                self.assertFalse(self.ws.busy())
+                self.assertEqual(self.ws.progress()["removals"][0]["state"], "running")
+                second = self.finish(self.change())
+                self.assertEqual(second["state"], "done", second)
+            finally:
+                release.set()
+        self.ws.removals.worker.join()
+        job, = self.ws.progress()["removals"]
+        self.assertEqual(job["state"], "done", job)
+        self.assertEqual(job["process"]["steps"][-1]["files"], 3)
+        self.assertTrue(os.path.samestat(before, marker.stat()))
+        self.assertTrue((root / "Configuration.xml").is_file())
+        self.assertTrue((root / "Ext/SessionModule.bsl").is_file())
 
     def test_export_error_leaves_no_project(self):
         self.export.side_effect = OSError("Export failure")

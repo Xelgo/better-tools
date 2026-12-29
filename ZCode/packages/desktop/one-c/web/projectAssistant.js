@@ -768,7 +768,7 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
           return;
         }
         status(
-          deleteSources ? tr("Проект и исходники удалены безвозвратно") : tr("Проект удалён из рабочей области"),
+          deleteSources ? tr("Проект отключён. Ход удаления исходников виден в панели процессов.") : tr("Проект удалён из рабочей области"),
         );
       },
     );

@@ -36,13 +36,13 @@ EXTERNAL = {
 }
 
 
-def destination(parent, name, *, empty=None):
+def destination(parent, name, *, existing=None):
     if (not name or not name.isprintable() or name.rstrip(". ") != name
             or re.search(r'[<>:"/\\|?*]', name) or name.lower() == ".git"):
         raise ValueError(tr("Укажите допустимое имя папки проекта"))
     target = directory(parent) / name
-    if empty is not None and checked(target).is_dir() and not any(target.iterdir()):
-        empty[target] = target.lstat()
+    if existing is not None and checked(target).is_dir():
+        existing.add(target)
     elif target.exists() or target.is_symlink():
         raise ValueError(tr("Папка уже существует. Выберите другое имя проекта или расположение."))
     return target
@@ -283,6 +283,8 @@ def publication_stamp(info):
 
 def publication_inventory(root, control=None):
     """Only metadata, so a rollback can distinguish our files from subsequent writes."""
+    if checked(root).is_file():
+        return {"": publication_stamp(root.lstat())}
     entries = {}
     pending = [""]
     while pending:
@@ -611,9 +613,37 @@ def export_xml(folder, base, paths, activity):
             activity.done += 1
 
 
+def import_layout(existing, paths, removing):
+    """Admit only empty destinations and the settings left by a previous detach."""
+    layout = {}
+    pending = list(existing)
+    while pending:
+        folder = pending.pop()
+        entries = set(checked(folder).iterdir()) - removing
+        for child in entries:
+            if folder in paths.values() and child == local_dir(folder) and child.is_dir():
+                continue
+            if not checked(child).is_dir() or not any(p.is_relative_to(child) for p in paths.values()):
+                raise ValueError(tr("Папка уже существует. Выберите другое имя проекта или расположение."))
+            pending.append(child)
+        layout[folder] = (publication_stamp(folder.lstat()), entries)
+    return layout
+
+
+def publication_parts(source, target, layout):
+    if target not in layout or not layout[target][1]:
+        yield source, target
+        return
+    # Сохраняем настройки отключённого проекта. Каждая новая цель по-прежнему создаётся исключительно.
+    for child in source.iterdir():
+        output = target / child.name
+        if child.name != ".BetterTools" or output not in layout[target][1]:
+            yield from publication_parts(child, output, layout)
+
+
 @contextmanager
 def release_empty(target, expected):
-    if not os.path.samestat(checked(target).lstat(), expected):
+    if publication_stamp(checked(target).lstat()) != expected:
         raise ValueError(tr("Путь изменился после подтверждения"))
     target.rmdir()
     try:
@@ -625,9 +655,9 @@ def release_empty(target, expected):
 
 
 @contextmanager
-def export_projects(folder, base, parent, paths, activity, *, empty=None):
+def export_projects(folder, base, parent, paths, activity, *, layout=None, removing=frozenset()):
     with temporary_directory(prefix="bt-import-") as staging, ExitStack() as published:
-        empty = empty or {}
+        layout = layout or {}
         output = Path(staging) / "src"
         output.mkdir()
         sources = []
@@ -643,17 +673,20 @@ def export_projects(folder, base, parent, paths, activity, *, empty=None):
         activity.step(tr("Перенос файлов в проект"))
         # 独立扩展可能有多个目标目录，整批校验成功后再发布。
         staged = list(dict.fromkeys(output / target.relative_to(parent).parts[0] for target in paths.values()))
+        existing = set()
         for child in staged:
             target = parent / child.name
-            if target not in empty:
+            if target in layout:
+                existing.add(target)
+            else:
                 destination(parent, child.name)
-            elif any(checked(target).iterdir()):
-                raise ValueError(tr("Папка уже существует. Выберите другое имя проекта или расположение."))
+        if layout != import_layout(existing, paths, removing):
+            raise ValueError(tr("Путь изменился после подтверждения"))
         for child in staged:
-            target = parent / child.name
-            if target in empty:
-                published.enter_context(release_empty(target, empty[target]))
-            published.enter_context(project_publication(child, target, activity=activity))
+            for source, target in publication_parts(child, parent / child.name, layout):
+                if target in layout:
+                    published.enter_context(release_empty(target, layout[target][0]))
+                published.enter_context(project_publication(source, target, activity=activity))
         yield sources, generations
 
 

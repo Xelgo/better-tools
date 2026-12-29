@@ -4,6 +4,7 @@ from hashlib import sha256
 import os
 from pathlib import Path
 import sys
+import threading
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
@@ -15,7 +16,7 @@ from check_forms import descriptor, name, project, write
 from metadata import Dump
 from object_removal import ObjectTarget, archive
 from projects import Workspace
-from sources import identify
+from sources import git_excluded, identify
 from storage import move_verified, project_data
 from test_mcp_extension import support
 
@@ -87,6 +88,126 @@ class RemovalSafety(unittest.TestCase):
             ws.change(dict(op="detach", revision=1, id="main", deleteSources=True))
         ws.change(dict(op="detach", revision=1, id="main"))
         self.assertEqual((self.root / "Configuration.xml").read_text("utf-8-sig"), replacement)
+
+    def test_deep_protected_files_restore_the_folder(self):
+        for protected in (".git", "base.1CD", "object.epf", "report.ERF", "Configuration.xml"):
+            with self.subTest(protected=protected):
+                self.base = Path(self.enterContext(TemporaryDirectory())).resolve()
+                self.root = self.base / name()
+                write(self.root, "Configuration.xml", descriptor("Configuration", name()))
+                nested = self.root / "Catalogs" / name() / "Ext" / protected
+                write(self.root, nested, "keep")
+                ws = self.attach(self.root)
+                result = ws.change(dict(op="detach", revision=1, id="main", deleteSources=True))
+                self.assertEqual(result["projects"], [])
+                ws.removals.worker.join()
+                job, = ws.progress()["removals"]
+                self.assertEqual(job["state"], "error", job)
+                self.assertIn(str(self.root / "Catalogs"), job["message"])
+                self.assertIn(protected, job["message"])
+                self.assertEqual(nested.read_text("utf-8-sig"), "keep")
+                self.assertTrue((self.root / "Configuration.xml").is_file())
+
+    def test_changed_later_target_prevents_every_rename(self):
+        write(self.root, "Configuration.xml", descriptor("Configuration", name()))
+        write(self.root, "Ext/SessionModule.bsl", "// source")
+        ws = self.attach(self.root)
+        save = ws.save
+
+        def replace_after_save(state):
+            save(state)
+            (self.root / "Ext").rename(self.root / "Original")
+            write(self.root, "Ext/Unexpected.bsl", "// replacement")
+
+        with patch.object(ws, "save", replace_after_save), patch("project_removal.rename_new") as move:
+            result = ws.change(dict(op="detach", revision=1, id="main", deleteSources=True))
+            move.assert_not_called()
+        self.assertIn(str(self.root / "Ext"), result["removalError"])
+        self.assertTrue((self.root / "Configuration.xml").is_file())
+        self.assertTrue((self.root / "Original/SessionModule.bsl").is_file())
+        self.assertTrue((self.root / "Ext/Unexpected.bsl").is_file())
+
+    def test_replaced_pending_directory_is_left_intact(self):
+        write(self.root, "Configuration.xml", descriptor("Configuration", name()))
+        write(self.root, "Ext/Module.bsl", "// old")
+        ws = self.attach(self.root)
+        ws.removals.stopped.set()
+        ws.change(dict(op="detach", revision=1, id="main", deleteSources=True))
+        ws.close()
+        temporary = next(self.root.rglob("Module.bsl")).parent
+        temporary.rename(self.root / "Other")
+        write(temporary, "Keep.txt", "keep")
+        other = Workspace(Dump(Path(ws.state["workspacePath"])), ws.index)
+        self.addCleanup(other.close)
+        other.removals.worker.join()
+        job, = other.progress()["removals"]
+        self.assertEqual(job["state"], "error", job)
+        self.assertIn(str(temporary), job["message"])
+        self.assertTrue((temporary / "Keep.txt").is_file())
+        self.assertTrue((self.root / "Other/Module.bsl").is_file())
+
+    def test_resume_only_recorded_path_after_close(self):
+        write(self.root, "Configuration.xml", descriptor("Configuration", name()))
+        for i in range(5):
+            write(self.root, f"Ext/{i}.bsl", "// text")
+        unrelated = self.root / (".bt-removing-" + "a" * 32 + "-0")
+        write(unrelated, "keep.bsl", "// keep")
+        ws = self.attach(self.root)
+        area, index = Path(ws.state["workspacePath"]), ws.index
+        unlink = os.unlink
+        removed = threading.Event()
+
+        def interrupt(path, *args, **kwargs):
+            unlink(path, *args, **kwargs)
+            if str(path).endswith(".bsl"):
+                ws.removals.stopped.set()
+                removed.set()
+
+        with patch("os.unlink", interrupt):
+            ws.change(dict(op="detach", revision=1, id="main", deleteSources=True))
+            self.assertTrue(removed.wait(5))
+            ws.removals.worker.join()
+        ws.close()
+        records = ws.runtime / "removals"
+        self.assertEqual(len(list(records.glob("*.json"))), 1)
+        old = [path for path in self.root.rglob("*.bsl") if path.parent != unrelated]
+        self.assertEqual(len(old), 4)
+        self.assertTrue(all(git_excluded(path) for path in old))
+        write(self.root, "Ext/New.bsl", "// new")
+        write(self.root, "Configuration.xml", descriptor("Configuration", name()))
+        other = Workspace(Dump(area), index)
+        self.addCleanup(other.close)
+        other.removals.worker.join()
+        self.assertEqual(other.progress()["removals"][0]["state"], "done")
+        self.assertEqual(list(records.glob("*.json")), [])
+        self.assertTrue((unrelated / "keep.bsl").is_file())
+        self.assertTrue((self.root / "Ext/New.bsl").is_file())
+        self.assertTrue((self.root / "Configuration.xml").is_file())
+        self.assertFalse(any(path.exists() for path in old))
+
+    def test_error_with_reoccupied_path_reports_actual_remainder(self):
+        write(self.root, "Configuration.xml", descriptor("Configuration", name()))
+        write(self.root, "Ext/Old.bsl", "// old")
+        ws = self.attach(self.root)
+        unlink = os.unlink
+
+        def fail(path, *args, **kwargs):
+            if str(path).endswith("Old.bsl"):
+                write(self.root, "Ext/New.bsl", "// new")
+                raise PermissionError("busy")
+            return unlink(path, *args, **kwargs)
+
+        with patch("os.unlink", fail):
+            ws.change(dict(op="detach", revision=1, id="main", deleteSources=True))
+            ws.removals.worker.join()
+        job, = ws.progress()["removals"]
+        self.assertEqual(job["state"], "error")
+        old, = self.root.rglob("Old.bsl")
+        self.assertIn(str(old.parent), job["message"])
+        self.assertIn("busy", job["message"])
+        self.assertTrue((self.root / "Ext/New.bsl").is_file())
+        self.assertNotEqual(old.parent, self.root / "Ext")
+        self.assertEqual(list((ws.runtime / "removals").glob("*.json")), [])
 
     def test_protected_form_without_index(self):
         data = project(self.root)

@@ -40,9 +40,9 @@ from platform1c import Platform, command_connection, connections, connection
 from platform_paths import build_number
 from creation import validate_name
 from project_setup import create_file_base, export_paths, export_xml, file_base_exists
-from project_setup import destination, export_projects, import_generation, list_extensions, new_project, export_supplier
+from project_setup import destination, export_projects, import_generation, import_layout, list_extensions, new_project, export_supplier
 from project_setup import EXTERNAL, create_external_folder, external_destination, import_external_member
-from project_removal import delete_sources, removal_targets
+from project_removal import SourceRemovals, removal_targets
 from reader_processes import BatchControl, OperationStopped
 from storage import checked, in_workspace, is_service_path, local_dir, prepare_private_dir, runtime, workspace_method
 from storage import initialize_registry, open_registry, prepare_source, profile, publish_registry, root_key, save_registry, write_json
@@ -192,6 +192,8 @@ class Workspace:
         self.sources = None
         self.base_status = None
         self.snapshots = SnapshotCleanup(self)
+        with using(ide_settings.request_language(self, os.environ.get("ONEC_SYSTEM_LANGUAGE", "ru"))):
+            self.removals = SourceRemovals(self)
 
     def platforms(self):
         return [self.platform, *self.parallel]
@@ -225,6 +227,7 @@ class Workspace:
             builds = {key: dict(buildId=item["buildId"], state=item["state"])
                       for key, item in self.external_builds.items()}
             return dict(current, chains=jobs, bslProcesses=bsl, externalBuilds=builds,
+                        removals=self.removals.progress(),
                         selectedChain=preferred.chain_id if preferred else None)
 
     def start_sync(self, app, projects, body):
@@ -628,6 +631,7 @@ class Workspace:
             server.close()
         for worker in self.platforms():
             worker.close()
+        self.removals.close()
         self.snapshots.close()
         self.main_connection.close()
         self.events.close()
@@ -1093,12 +1097,14 @@ class Workspace:
                 raise ValueError(tr("Выберите основную конфигурацию для расширений"))
 
         parent = directory(body["path"])
-        empty = {}
+        existing_folders = set()
         if main:
-            target = destination(parent, labels[""], empty=empty)
+            target = destination(parent, labels[""], existing=existing_folders)
             paths = {name: target / "cfe" / name if name else target / "cf" for name in labels}
         else:
-            paths = {name: destination(parent, title, empty=empty) for name, title in labels.items()}
+            paths = {name: destination(parent, title, existing=existing_folders) for name, title in labels.items()}
+        removing = self.removals.active_paths()
+        layout = import_layout(existing_folders, paths, removing)
         base = self.requested_base(body["base"])
         if import_ticket is not None:
             address = database_address(base)
@@ -1118,7 +1124,7 @@ class Workspace:
             if create:
                 create_file_base(folder, application, activity)
             # 导出和计算校验和只操作独立副本，持有工作区锁会阻塞其他项目的读写。
-            with export_projects(folder, base, parent, paths, activity, empty=empty) as (items, generations):
+            with export_projects(folder, base, parent, paths, activity, layout=layout, removing=removing) as (items, generations):
                 for name, item in zip(paths, items, strict=True):
                     item["label"] = labels[name]
                     if name:
@@ -1621,7 +1627,7 @@ class Workspace:
                 existing = {p["id"] for p in self.state["projects"]}
                 for key in self.dumps.keys() - existing:
                     self.release_project(key)
-            failure = delete_sources(removal) if removal else None
+            failure = self.removals.start(removal, item["label"]) if removal else None
             git = self.initialize_git(projects[previous_count], b) if op in ("newProject", "newExternalMember") else {}
             result = self.view()
             result.update(git)
