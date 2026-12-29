@@ -26,9 +26,25 @@ const modules = manifest.scripts.filter(name => name.startsWith("layout-") ||
     "bsl-form-analysis.js", "form-preview.js", "form-scene.js", "form-chart-pictures.js"].includes(name));
 const notice = "/*! 1c-preview-core + CDT 41, MIT. See ../dcs/LICENSE-preview-core.txt and ../dcs/LICENSE-CDT.txt. */";
 mkdirSync(output, { recursive: true });
+// The overlap pass clips each pair to its ancestors and checks page ancestry.
+// Clipping cannot make disjoint rectangles overlap. Test the original bounds
+// first, on every iteration, including after the engine has moved a field.
+// Match the bundled loop by structure so renamed local variables are harmless.
+function skipDisjointPairs(code) {
+  const loop = /(\w+)\.forEach\(function\((\w+),(\w+)\)\{for\(var \w+=0,(\w+)=0;\4<\3&&\w+<\1\.length\*2;\)\{/g;
+  const matches = [...code.matchAll(loop)];
+  const match = matches[0];
+  if (matches.length !== 1 || !code.slice(match.index, match.index + 1200).includes("estimateSafety.overlap"))
+    throw Error("Check the scene overlap pass");
+  const [head, items, node, , i] = match;
+  const a = `${items}[${i}].absoluteBounds`, b = `${node}.absoluteBounds`;
+  const test = `{const ra=${a},rb=${b};if(ra.y+ra.height<=rb.y||rb.y+rb.height<=ra.y||ra.x+ra.width<=rb.x||rb.x+rb.width<=ra.x){${i}++;continue}}`;
+  return code.replace(head, () => head + test);
+}
 function bundle(loader, code) {
   const result = transformSync(code, { loader, minify: true, target: "es2022", charset: "utf8", legalComments: "inline" });
-  writeFileSync(new URL("core.min." + loader, output), notice + "\n" + result.code);
+  const updated = loader === "js" ? skipDisjointPairs(result.code) : result.code;
+  writeFileSync(new URL("core.min." + loader, output), notice + "\n" + updated);
 }
 
 // Resolve only bundled BetterTools drawings. Keep the upstream fallback for unknown references.
@@ -65,6 +81,18 @@ const scripts = modules.map(browser).join("\n;\n")
   .replace("if (container.clientWidth === size.width &&", "if (!container.clientWidth || !container.clientHeight) return; if (container.clientWidth === size.width &&")
   // Share the renderer's picture decoder and platform detection with the layout worker.
   .replace("root.LayoutModel = { layout:", "root.LayoutModel = { pictureResource, pictureVariantsNow, pictureVariantsLater, layout:")
+  // Build controls while the worker measures them. Start resize and font
+  // observers only after the worker has supplied the initial placement.
+  .replace("tolerateResidualOverflow(body); observeFormViewport(body);", `
+        if (options.preparePlacement) {
+            var ready = options.preparePlacement;
+            delete options.preparePlacement;
+            ready(function (measured) { options.madeLayout = measured; placeControls(); });
+        } else placeControls();
+        function placeControls() {
+        tolerateResidualOverflow(body); observeFormViewport(body);`)
+  .replace("if (!modelProjection && !interface85) paintGdiText(body);",
+    "if (!modelProjection && !interface85) paintGdiText(body); }")
   // Layout uses the whole model. Build the controls inside a hidden panel only
   // when the user opens it. Retain the shell for the scene and the tab list.
   .replace(`renderPreview(page.childItems, panel, ctx, page, inheritedPictureFallback);
@@ -150,7 +178,8 @@ const scripts = modules.map(browser).join("\n;\n")
         activePageIdByPagesKey = state.pages;
         collapsedGroupByKey = state.groups;
     },`);
-if (!scripts.includes("target._fpFill?.()") || !scripts.includes("wrap._fpFill?.()") ||
+if (!scripts.includes("function placeControls()") || !scripts.includes("paintGdiText(body); }") ||
+    !scripts.includes("target._fpFill?.()") || !scripts.includes("wrap._fpFill?.()") ||
     !scripts.includes("delete panel._fpFill") || !scripts.includes("delete control._fpFill") ||
     !scripts.includes("advances.push([node, range") || !scripts.includes("var advances = [];") ||
     scripts.includes("return 'std-pictures/'") || scripts.includes("platform-data-history.png") ||

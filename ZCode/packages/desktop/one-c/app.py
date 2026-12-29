@@ -336,7 +336,7 @@ def read_layout(workspace):
         return None
 
 
-def document(dump, rel, raw, *, renames=(), copied=None, form_paths=None):
+def document(dump, rel, raw, *, renames=(), copied=None, form_paths=None, defer_bases=False):
     data=dump.support
     mode,uid=dump.permission(rel,raw,data)
     doc = dict(revision=revision(raw),support=mode,supportId=uid)
@@ -384,7 +384,7 @@ def document(dump, rel, raw, *, renames=(), copied=None, form_paths=None):
             doc['appearanceRules'] = form_appearance.describe(raw, source)
             doc['layout'] = dump.form(rel, raw, source=source, picture_sources=form_resources.picture_sources(renames),
                                       copied=copied, minimal=doc.get("extensionForm", {}).get("minimal", False),
-                                      preview=doc["formPreview"])
+                                      preview=doc["formPreview"], defer_bases=defer_bases)
             if b"Abs>" in raw and form_resources.valid_form(rel):
                 doc["pictureStamps"] = form_resources.picture_stamps(dump.root, rel, raw)
             extension_fields.annotate(dump, source, raw, doc)
@@ -992,10 +992,14 @@ class Handler(BaseHTTPRequestHandler):
                 key = module_slots.missing(dump, rel)
                 return dict(document(dump,rel,b""),revision=key,missing=True)
             raw = dump.path(rel).read_bytes()
-            if (rel.endswith("/Ext/Form.xml") and self.headers.get("X-Better-Tools-Form") == "open-v1"
-                    and (len(raw) >= 16 * 1024 or b"<BaseForm" in raw)):
+            mode = getattr(self, "headers", {}).get("X-Better-Tools-Form")
+            if (rel.endswith("/Ext/Form.xml") and mode == "open-v1" and
+                    (len(raw) >= 16 * 1024 or any(key in raw for key in
+                     (b"<BaseForm", b"DocumentObject.", b"DynamicList", b"<MainAttribute>")))):
                 import form_preview
                 return form_preview.first_view(dump, rel, raw, revision(raw), metadata_stamp(dump, rel))
+            if mode == "properties-v1" and rel.endswith("/Ext/Form.xml"):
+                return document(dump, rel, raw, defer_bases=True)
             return document(dump, rel, raw)
         raise ValueError(tr('Нет такого запроса'))
 
@@ -1121,6 +1125,14 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(body,dict):
                 raise ValueError(tr('Неверный формат запроса'))
             workspace=self.server.workspace
+            if self.path == "/api/preview" and body.get("formBases") is True:
+                import form_preview
+                with self.server.writer:
+                    dump, rel, _ = workspace.resolve(body["path"])
+                result = form_preview.bases(dump, rel, self.gone)
+                if result is not None:
+                    self.reply(result)
+                return
             if self.path == '/api/register-recorders':
                 fqns = body.get('objectFqns')
                 if not isinstance(fqns, list) or not 1 <= len(fqns) <= 100 or not all(
@@ -1587,7 +1599,7 @@ class Handler(BaseHTTPRequestHandler):
     def reply(self,payload,status=200,mime='application/json; charset=utf-8',headers=()):
         # При сверке после сохранения оба ответа должны одинаково представлять варианты TypeLink.
         if (isinstance(payload, dict) and "formPreview" in payload and "nodes" in payload
-                and self.headers.get("X-Better-Tools-Form") in ("compact-v1", "open-v1")):
+                and self.headers.get("X-Better-Tools-Form") in ("compact-v1", "open-v1", "properties-v1")):
             import form_preview
             form_preview.compact(payload)
         data=payload if isinstance(payload,bytes) else json.dumps(payload,ensure_ascii=False).encode()

@@ -46,9 +46,15 @@ window.formCoreBridge = (() => {
   }
 
   function expand(doc) {
+    const rows = expandRows(doc);
+    while (!rows.next().done) { /* Legacy callers need the entire document synchronously. */ }
+  }
+
+  function* expandRows(doc) {
     const { propertyTemplates, linkTargets } = doc;
     const choices = doc.baseFormAttributes && linkTargets ? new Map() : null;
-    for (const { id, props } of doc.nodes) {
+    for (const node of doc.nodes) {
+      const { id, props } = node;
       for (let i = 0; i < props.length; i++) {
         const entry = props[i];
         if (typeof entry === "number") {
@@ -68,6 +74,7 @@ window.formCoreBridge = (() => {
           });
         }
       }
+      yield node;
     }
     if (choices?.size) compactLinks.set(doc.nodes, { targets: linkTargets, choices });
     delete doc.linkTargets;
@@ -187,10 +194,13 @@ window.formCoreBridge = (() => {
   function resolver(frame, t) {
     const batch = async (files, exists, limit, filter) => {
       if (!frame.isConnected) return files.map(() => null);
-      const response = await metadataTools.post("preview", {
+      const cached = filter === "md-links" && !exists && frame.bases
+        ? await frame.bases.links(files, limit) : null;
+      if (!frame.isConnected || active !== t) return files.map(() => null);
+      const items = cached ?? (await metadataTools.post("preview", {
         path: t.path, formContext: { files, exists, limit, filter },
-      }, null, t.opening?.signal);
-      return response.items.map(item => {
+      }, null, t.opening?.signal)).items;
+      return items.map(item => {
         if (exists || item == null) return item;
         const bytes = atob(item);
         const result = new Uint8Array(bytes.length);
@@ -265,7 +275,13 @@ window.formCoreBridge = (() => {
       setTimeout(() => { if (frame.click === event) frame.click = null; }, 0);
     }, true);
     doc.addEventListener("keydown", event => {
-      if (!frame.t.ready) return;
+      if (!frame.t.ready) {
+        if (event.key === "F4" && !event.altKey && !event.ctrlKey && !event.metaKey) {
+          event.preventDefault();
+          $("panelToggle").click();
+        }
+        return;
+      }
       if (event.key === "Escape") return;
       if (event.key === "Delete" || event.ctrlKey || event.metaKey) {
         const forwarded = new KeyboardEvent("keydown", event);
@@ -521,7 +537,15 @@ window.formCoreBridge = (() => {
     const xml = source.base && request.doc.extensionForm?.minimal ? withInheritedControls(data.xml, source.base) : data.xml;
     if (!frame.resolver) frame.resolver = resolver(frame, t);
     if (frame.xml !== xml) {
-      frame.context = frame.resolver.resolve(source.file, xml);
+      if (request.doc.firstView) {
+        const first = Promise.withResolvers();
+        frame.complete = frame.resolver.resolve(source.file, xml, context => {
+          // If the index arrived during iframe startup, include its commands
+          // in this layout. A slow lookup must never hold up the first page.
+          if (!frame.bases?.ready) first.resolve(context);
+        });
+        frame.context = Promise.race([first.promise, frame.complete]);
+      } else frame.context = frame.resolver.resolve(source.file, xml);
       frame.xml = xml;
     }
     const context = await frame.context;
@@ -549,12 +573,7 @@ window.formCoreBridge = (() => {
     }
     const map = index(t, model, request.doc);
     Object.assign(request.times, { draftMs: loaded - request.start, contextMs: resolved - loaded, parseMs: performance.now() - resolved });
-    const output = await measure(frame, request, model);
-    request.prepared?.();
-    if (!current(frame, request)) return;
-    request.times.background = !!output;
-    const start = performance.now();
-    frame.map = map;
+    const measuring = measure(frame, request, model);
     const onSelect = item => {
       const ref = frame.map.names.get(item.name) || frame.map.refs.get(String(item.id));
       if (!ref || active !== t || !frame.isConnected) return;
@@ -564,23 +583,44 @@ window.formCoreBridge = (() => {
         frame.highlightForm(t, false);
       }
     };
-    api.render(model, frame.root, {
-      theme85: look, windowTitle: source.title, onSelect, madeLayout: output,
-      preserveScroll: () => preserveScroll(frame),
-    });
+    const options = { theme85: look, windowTitle: source.title, onSelect, preserveScroll: () => preserveScroll(frame) };
+    let place, building = 0;
+    const prepare = request.doc.firstView && !frame.noWorker;
+    if (prepare) {
+      const start = performance.now();
+      frame.style.visibility = "hidden";
+      api.render(model, frame.root, { ...options, preparePlacement: apply => { place = apply; } });
+      building = performance.now() - start;
+    }
+    const output = await measuring;
+    request.prepared?.();
+    if (!current(frame, request)) return;
+    request.times.background = !!output;
+    const start = performance.now();
+    frame.map = map;
+    const restore = frame.drawn ? preserveScroll(frame) : null;
+    if (place) place(output);
+    else if (!prepare) api.render(model, frame.root, { ...options, madeLayout: output });
+    frame.style.visibility = "";
+    restore?.();
     frame.highlightForm(t, request.focus);
-    request.times.domMs = performance.now() - start;
+    request.times.domMs = building + performance.now() - start;
     frame.drawn = { ...request, model };
     record(request, request.doc.firstView ? "first" : "full");
   }
 
-  // Load the inspector after measurement, so that it cannot hold up the worker.
-  // Only the preview has access to the partial response.
-  async function first(t, doc, prepared) {
+  function start(t) {
     const frame = create(t);
-    // Parse the worker bundle while the iframe loads its resources.
+    // Load both copies of the renderer alongside the request for XML.
+    frame.ready.catch(() => {}); // render awaits the same promise and handles errors
     try { worker ||= new Worker(new URL("formCoreWorker.js", document.baseURI)); }
     catch { frame.noWorker = true; }
+    return frame;
+  }
+
+  async function first(frame, doc, prepared, bases) {
+    const t = frame.t;
+    frame.bases = bases;
     const look = previewLook(doc.layout);
     const request = { doc, look, prepared, changes: {}, times: {}, start: performance.now() };
     frame.request = request;
@@ -590,9 +630,20 @@ window.formCoreBridge = (() => {
       notice("");
       // Let the first frame reach the screen before expanding the inspector data.
       await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+      if (!current(frame, request)) return;
+      const initial = await frame.context;
+      const complete = await frame.complete;
+      frame.context = frame.complete;
+      frame.commandsChanged = complete.commonCommands !== initial.commonCommands;
     } catch (error) {
-      if (current(frame, request)) console.warn("Form preview", error);
+      if (current(frame, request)) {
+        frame.style.visibility = "";
+        console.warn("Form preview", error);
+        refreshContext(t);
+        frame.commandsChanged = true;
+      }
     } finally {
+      frame.bases = frame.complete = null;
       prepared();
       if (frame.request === request) frame.request = null;
     }
@@ -613,7 +664,7 @@ window.formCoreBridge = (() => {
     }
     t.firstPanels = true;
     drawn.doc = doc;
-    drawn.settings = settingsOf(t, drawn.look);
+    drawn.settings = frame.commandsChanged ? null : settingsOf(t, drawn.look);
     drawn.key = "{}";
     frame.map = index(t, drawn.model);
     mark(frame);
@@ -674,9 +725,16 @@ window.formCoreBridge = (() => {
     });
     return true;
   }
+  function refreshContext(t) {
+    const frame = $("preview").firstElementChild;
+    if (frame?.t !== t) return;
+    cancel(frame);
+    frame.resolver = frame.context = frame.xml = null;
+    if (frame.drawn) frame.drawn.settings = null;
+  }
   function invalidate(t) {
     const frame = $("preview").firstElementChild;
     if (frame?.t === t) cancel(frame);
   }
-  return { headers, expand, nodeSnapshot, first, attach, show, invalidate, leave, reusable, panels: (t, times) => panelTimes.set(t, times), traces: () => traces.slice() };
+  return { headers, expand, expandRows, nodeSnapshot, start, first, attach, show, refreshContext, invalidate, leave, reusable, panels: (t, times) => panelTimes.set(t, times), traces: () => traces.slice() };
 })();

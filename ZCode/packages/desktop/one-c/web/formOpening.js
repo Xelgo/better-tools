@@ -2,6 +2,38 @@
 window.formOpening = (() => {
   const yieldInput = () => window.scheduler?.yield?.() || new Promise(done => setTimeout(done));
 
+  // A single request supplies both the exact XML fragments used by FormContext
+  // and the parsed references used by the editor. Keep it only for this opening.
+  function bases(t, signal) {
+    let pending, ready = false;
+    const snapshot = () => pending ??= metadataTools.post("preview", { path: t.path, formBases: true }, null, signal);
+    async function links(files, limit) {
+      const all = (await snapshot()).files;
+      if (files.some(file => !Object.hasOwn(all, file))) return null;
+      const cap = Math.min(64 * 1024 * 1024, limit || Infinity);
+      return files.map(file => {
+        const row = all[file];
+        return row && row[0] <= cap ? row[1] : null;
+      });
+    }
+    async function apply(doc) {
+      const layout = doc.layout;
+      if (!Object.hasOwn(layout, "pendingBases")) return;
+      const {refs, base} = await snapshot();
+      const targets = new Set(doc.formPreview.base ? refs.concat(base) : refs);
+      layout.canCreateBasedOn = targets.has(layout.pendingBases);
+      delete layout.pendingBases;
+      for (const info of Object.values(layout.listSources))
+        info.canCreateBasedOn = targets.has(info.kind + "." + info.source);
+    }
+    function start() {
+      // The iframe and the index are independent. Let the caller see errors
+      // when it consumes the result, even if the tab closed in the meantime.
+      snapshot().then(() => { ready = true; }, () => {});
+    }
+    return { links, apply, start, get ready() { return ready; } };
+  }
+
   async function read(t, controller) {
     const { signal } = controller;
     const url = "document?path=" + encodeURIComponent(t.path);
@@ -12,13 +44,25 @@ window.formOpening = (() => {
       signal.throwIfAborted();
       return result;
     }
+    const frame = formCoreBridge.start(t);
     const view = await request("open-v1");
     if (!view.firstView) return view;
     const prepared = Promise.withResolvers();
-    const visible = formCoreBridge.first(t, view, prepared.resolve);
-    await prepared.promise;
+    controller.prioritize = prepared.resolve;
+    const index = bases(t, signal);
+    if (Object.hasOwn(view.layout, "pendingBases")) index.start();
+    const visible = formCoreBridge.first(frame, view, prepared.resolve, index);
+    const aborted = () => prepared.reject(signal.reason);
+    signal.addEventListener("abort", aborted, { once: true });
+    try { await prepared.promise; }
+    finally {
+      signal.removeEventListener("abort", aborted);
+      delete controller.prioritize;
+    }
     signal.throwIfAborted();
-    const [doc] = await Promise.all([request("compact-v1"), visible]);
+    const [doc] = await Promise.all([request("properties-v1"), visible]);
+    signal.throwIfAborted();
+    await index.apply(doc);
     signal.throwIfAborted();
     return doc;
   }
@@ -30,6 +74,8 @@ window.formOpening = (() => {
     $("outline").textContent = $("formData").textContent = tr("Загрузка…");
     $("palette").replaceChildren();
     $("formData").refreshSource = null;
+    $("outline").onclick = $("formData").onclick = null;
+    $("formData").onkeydown = $("formData").onchange = null;
     $("filterOutline").disabled = $("dataFilter").disabled = true;
     paneTabs("elementTabs", t.leftPane || "elements");
     paneTabs("dataTabs", t.dataPane || "Реквизиты");
@@ -37,10 +83,10 @@ window.formOpening = (() => {
     try {
       const doc = await read(t, controller);
       signal.throwIfAborted();
-      if (doc.propertyTemplates) formCoreBridge.expand(doc);
+      const nodes = doc.propertyTemplates ? formCoreBridge.expandRows(doc) : doc.nodes;
       const props = new Map();
       let until = performance.now() + 8;
-      for (const node of doc.nodes) {
+      for (const node of nodes) {
         for (const p of node.props) props.set(p.id, p);
         if (performance.now() >= until) {
           await yieldInput();
@@ -69,6 +115,7 @@ window.formOpening = (() => {
     if (!t?.opening || !event.target.closest("#structure, #formLook, #panelToggle")) return;
     event.stopImmediatePropagation();
     event.preventDefault();
+    t.opening.prioritize?.();
     const button = event.target.closest("button");
     if (button?.dataset.pane) {
       const data = button.closest("#dataTabs");
