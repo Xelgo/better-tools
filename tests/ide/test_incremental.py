@@ -28,6 +28,7 @@ from storage import project_data, runtime, workspace_scope
 from platform1c import Platform, batch
 from platform_execution import DesignerAgent, DesignerBatch, IbcmdBatch, IbsrvAgent, current_execution
 from platform_session import PlatformSession, WorkspaceConnection, session_scope
+from project_removal import SourceRemovals
 from projects import Workspace
 from process_log import PlatformFailure, ProcessLog
 from project_setup import import_generation
@@ -262,6 +263,8 @@ class Incremental(unittest.TestCase):
         ws.parallel, ws.sources = [], None
         ws.external_builds = {}
         ws.analyzer = SimpleNamespace(activity=None)
+        ws.removals = SourceRemovals(ws)
+        self.addCleanup(ws.removals.close)
         ws.languages, ws.dumps = {}, {}
         platform = ws.platform = Platform(ws.guard)
         platform.review = view

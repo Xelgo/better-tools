@@ -26,9 +26,25 @@ const modules = manifest.scripts.filter(name => name.startsWith("layout-") ||
     "bsl-form-analysis.js", "form-preview.js", "form-scene.js", "form-chart-pictures.js"].includes(name));
 const notice = "/*! 1c-preview-core + CDT 41, MIT. See ../dcs/LICENSE-preview-core.txt and ../dcs/LICENSE-CDT.txt. */";
 mkdirSync(output, { recursive: true });
+// The overlap pass clips each pair to its ancestors and checks page ancestry.
+// Clipping cannot make disjoint rectangles overlap. Test the original bounds
+// first, on every iteration, including after the engine has moved a field.
+// Match the bundled loop by structure so renamed local variables are harmless.
+function skipDisjointPairs(code) {
+  const loop = /(\w+)\.forEach\(function\((\w+),(\w+)\)\{for\(var \w+=0,(\w+)=0;\4<\3&&\w+<\1\.length\*2;\)\{/g;
+  const matches = [...code.matchAll(loop)];
+  const match = matches[0];
+  if (matches.length !== 1 || !code.slice(match.index, match.index + 1200).includes("estimateSafety.overlap"))
+    throw Error("Check the scene overlap pass");
+  const [head, items, node, , i] = match;
+  const a = `${items}[${i}].absoluteBounds`, b = `${node}.absoluteBounds`;
+  const test = `{const ra=${a},rb=${b};if(ra.y+ra.height<=rb.y||rb.y+rb.height<=ra.y||ra.x+ra.width<=rb.x||rb.x+rb.width<=ra.x){${i}++;continue}}`;
+  return code.replace(head, () => head + test);
+}
 function bundle(loader, code) {
   const result = transformSync(code, { loader, minify: true, target: "es2022", charset: "utf8", legalComments: "inline" });
-  writeFileSync(new URL("core.min." + loader, output), notice + "\n" + result.code);
+  const updated = loader === "js" ? skipDisjointPairs(result.code) : result.code;
+  writeFileSync(new URL("core.min." + loader, output), notice + "\n" + updated);
 }
 
 // Resolve only bundled BetterTools drawings. Keep the upstream fallback for unknown references.

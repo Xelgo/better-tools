@@ -34,7 +34,13 @@ def workspace(folder):
     page.on("pageerror", lambda e: errors.append(str(e)))
     try:
         page.set_default_timeout(6000)
-        page.goto(proc.stdout.readline().strip())
+        # Startup checks for interrupted writes after rendering the project tree.
+        with page.expect_response(lambda response: (
+            response.url.endswith("/api/workspace") and response.request.method == "POST"
+            and response.request.post_data_json.get("op") == "unfinishedWrites"
+        )) as startup:
+            page.goto(proc.stdout.readline().strip())
+        assert startup.value.json()["writes"] == []
         page.wait_for_selector("#projectAssistant:visible, .projectRow")
         yield page
         assert not errors, errors
@@ -126,6 +132,10 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         assert (ext / ".BetterTools").is_dir() and not (ext / "Configuration.xml").exists()
         assert not (ext / "Ext").exists()
         assert not (profile / "one-c/trash").exists()
+        removed = page.locator('#processChains .processChain').filter(has_text="Удаление исходников")
+        expect(removed).to_have_attribute("data-state", "done")
+        expect(removed).to_contain_text("Удалено файлов")
+        expect(removed.locator("time")).not_to_be_empty()
         assert not list(base.rglob("Module.bsl"))
         page.click("#addProject")
         page.fill("#wsPath", str(cfg))
@@ -172,6 +182,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         remove()
         page.check("#wsDeleteSources")
         confirm()
+        expect(page.locator('#processChains .processChain').filter(has_text="Удаление исходников").last).to_have_attribute("data-state", "done")
         assert not external.exists() and not module.exists() and original.read_bytes() == b"original"
         expect(page.locator(".tab")).to_have_count(0)
         page.keyboard.press("ControlOrMeta+Shift+t")

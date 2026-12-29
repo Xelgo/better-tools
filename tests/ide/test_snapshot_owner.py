@@ -218,6 +218,116 @@ class SnapshotOwner(unittest.TestCase):
                 self.assertEqual(self.database(), REMOTE)
                 ws.close()
 
+    def test_server_crash_after_write_needs_apply(self):
+        ws = self.workspace(self.outside)
+        base = dict(kind="server", name="Demo", server="localhost", ref="Sample", user="Developer",
+                    database=dict(dbms="PostgreSQL", name="copy", server="localhost", user="Tester", isolated=True))
+        project = self.load(ws, bind=True, base=base, application=dict(useStandalone=True))
+        key = ws.state["apps"][-1]["id"]
+        write(Path(project["path"]), MODULE, LOCAL)
+        operations = []
+
+        def stock(folder, base, *flags, **options):
+            operations.append(flags[:2])
+            if flags[1] == "import":
+                write(self.db.trees[""], MODULE, LOCAL)
+                raise ValueError("ibcmd · 42")
+            return []
+
+        with patch("standalone.run", stock):
+            self.assertEqual(self.update(ws, key)[0], "error")
+            self.assertTrue(self.job(ws, key).saved("").get("pendingApply"))
+            self.assertEqual(self.update(ws, key)[0], "done", ws.platform.progress)
+            self.assertEqual(operations, [("config", "import"), ("config", "apply")])
+            self.assertFalse(self.job(ws, key).saved("").get("pendingApply"))
+        ws.close()
+
+    def test_pending_apply_follows_server_application(self):
+        ws = self.workspace(self.outside)
+        base = dict(kind="server", name="Demo", server="localhost", ref="Sample", user="Developer",
+                    database=dict(dbms="PostgreSQL", name="copy", server="localhost", user="Tester", isolated=True))
+        self.load(ws, bind=True, base=base, application=dict(useStandalone=True))
+        app = ws.state["apps"][-1]
+        key = app["id"]
+        other = Update(ws, dict(app, id=uuid4().hex), ws.state["projects"], {"command": "update"})
+        other.loading("")
+        other_mark = other.pending_file("")
+        for standalone, host in ((False, "localhost"), (True, "localhost"), (True, "127.0.0.1")):
+            with self.subTest(standalone=standalone, host=host):
+                original = self.job(ws, key)
+                self.assertFalse(original.saved("").get("pendingApply"))
+                original.inputs[""] = original.file_hashes("", None)
+                original.baselines[""] = original.saved("")
+                original.loaded("")
+                mark = original.pending_file("")
+                app["base"]["useStandalone"] = standalone
+                app["base"]["database"] = dict(app["base"]["database"], server=host)
+                changed = self.job(ws, key)
+                self.assertNotEqual(mark, changed.pending_file(""))
+                self.assertTrue(changed.saved("")["pendingApply"])
+                self.assertEqual(changed.saved("")["files"], {})
+                self.db.applies.clear()
+                with patch("standalone.run", return_value=[]) as stock:
+                    self.assertEqual(self.update(ws, key), ("done", []), ws.platform.progress)
+                self.assertIn("", self.db.exports)
+                if standalone:
+                    self.assertEqual([c.args[2:4] for c in stock.call_args_list], [("config", "apply")])
+                else:
+                    self.assertEqual(len(self.db.applies), 1)
+                self.assertFalse(mark.exists())
+                self.assertTrue(other_mark.is_file())
+        ws.close()
+
+    def test_pending_apply_stays_with_server_database(self):
+        ws = self.workspace(self.outside)
+        self.addCleanup(ws.close)
+        base = dict(kind="server", name="Demo", server="localhost", ref="A", user="Developer")
+        self.load(ws, bind=True, base=base)
+        app = ws.state["apps"][-1]
+        key = app["id"]
+        original = self.job(ws, key)
+        original.baselines[""] = original.saved("")
+        original.inputs[""] = original.file_hashes("", None)
+        original.loaded("")
+        mark = original.pending_file("")
+        for server, ref in (("localhost", "B"), ("another", "A")):
+            with self.subTest(server=server, ref=ref):
+                app["base"].update(server=server, ref=ref)
+                other = self.job(ws, key)
+                self.assertFalse(other.saved("").get("pendingApply"))
+                other.loading("")
+                self.assertEqual(self.update(ws, key), ("done", []), ws.platform.progress)
+                self.assertFalse(other.pending_file("").exists())
+                self.assertTrue(mark.is_file())
+        app["base"].update(server="LOCALHOST", ref="a")
+        self.assertTrue(self.job(ws, key).saved("")["pendingApply"])
+        self.db.applies.clear()
+        self.assertEqual(self.update(ws, key), ("done", []), ws.platform.progress)
+        self.assertEqual(len(self.db.applies), 1)
+        self.assertFalse(mark.exists())
+
+    def test_server_rereads_after_load_failure(self):
+        ws = self.workspace(self.outside)
+        base = dict(kind="server", name="Demo", server="localhost", ref="Sample", user="Developer",
+                    database=dict(dbms="PostgreSQL", name="copy", server="localhost", user="Tester", isolated=True))
+        project = self.load(ws, bind=True, base=base, application=dict(useStandalone=True))
+        key = ws.state["apps"][-1]["id"]
+        write(Path(project["path"]), MODULE, LOCAL)
+        with patch("standalone.run", side_effect=ValueError("ibcmd · 42")) as command:
+            self.assertEqual(self.update(ws, key)[0], "error")
+            self.assertEqual(command.call_args.args[2:4], ("config", "import"))
+            self.assertEqual(command.call_count, 1)
+            self.assertIn("42", ws.platform.progress["message"])
+            self.assertFalse(ws.platform.progress.get("synchronized"))
+            write(self.db.trees[""], MODULE, REMOTE)
+            with patch("infobase_sync.generation_id", wraps=self.db.generation) as read:
+                self.assertEqual(self.update(ws, key)[0], "review")
+                self.assertTrue(read.called)
+                self.assertEqual(read.call_args.args[1]["database"]["name"], "copy")
+            self.assertEqual(command.call_count, 1)
+            self.assertEqual(self.database(), REMOTE)
+        ws.close()
+
     def test_import_of_an_extension(self):
         ws = self.workspace(self.outside)
         self.change(ws, op="project", kind="extension", path=str(self.addon), owner="main")

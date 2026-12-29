@@ -12,6 +12,7 @@ import unittest
 from unittest.mock import Mock, call, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ZCode/packages/desktop/one-c"))
+from infobase_sync import Update
 from platform1c import Platform
 from platform_execution import IbsrvAgent
 from platform_session import PlatformSession, java_environment
@@ -108,6 +109,8 @@ class IbsrvApply(unittest.TestCase):
         update.before.return_value = None
         update.loaded.side_effect = lambda target: self.pending.touch()
         update.pending_file.return_value = self.pending
+        update.pending_marks = {}
+        update.applied.side_effect = lambda target: Update.applied(update, target)
         update.prepare.return_value = [("Загрузка", self.load), ("Применение", self.apply)]
         self.execute.side_effect = answers
         self.platform.execute(Path("1c"), dict(kind="file", name="База"), [], [], update, activity=self.activity)

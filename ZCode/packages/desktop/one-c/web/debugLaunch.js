@@ -69,7 +69,7 @@ window.createDebugLaunch = ({ post, progress, currentApp, selectedExternal, revi
     if (unsavedTabs([externalProject]).length) throw Error(tr("Сохраните внешний объект перед отладкой."));
     const profile = ideSettings.profile();
     if (profile?.client === "attach") throw Error(tr("Выберите профиль с запуском клиента 1С."));
-    if (app.base.kind === "server" && !profile?.url) {
+    if (app.base.kind === "server" && !(app.base.useStandalone && app.base.keepConnection) && !profile?.url) {
       ideSettings.open("debug");
       $("wsError").textContent = tr("Укажите сервер отладки в конфигурации запуска.");
       return;
@@ -124,7 +124,7 @@ window.createDebugLaunch = ({ post, progress, currentApp, selectedExternal, revi
     const profile = ideSettings.profile();
     const request = { app, revision: revision(), profile };
     if (profile?.client === "attach") return submit(request, "debug").catch(alertError);
-    if (app.base.kind === "server" && !profile?.url) {
+    if (app.base.kind === "server" && !(app.base.useStandalone && app.base.keepConnection) && !profile?.url) {
       ideSettings.open("debug");
       $("wsError").textContent = tr("Укажите сервер отладки в конфигурации запуска.");
       return;

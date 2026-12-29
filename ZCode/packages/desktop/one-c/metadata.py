@@ -16,7 +16,7 @@ import base64
 import zipfile
 import zlib
 import templates
-from metadata_defaults import DESCRIPTORS
+import form_bases
 from storage import is_service_path
 from form_resources import picture_folder, picture_path, safe_file
 from object_kinds import GENERAL, LABELS, creatable_kinds, object_path, plural, tree_order
@@ -408,7 +408,7 @@ class Dump:
         self._preview_xml = lru_cache(maxsize=32)(lambda path, stamp: xml(path))
         self._preview_commands = {}
         self._preview_picture_ids = {}
-        self._preview_bases = {}
+        self.form_bases = form_bases.Index()
         self._movements = {}
         self._preview_config = None, None
         self._preview_config_lock = threading.Lock()
@@ -1026,7 +1026,10 @@ class Dump:
         limit = 256 * 1024
         for ext in (*PICTURE_TYPES, 'zip'):
             try:
-                path = (folder / ('Picture.' + ext)).resolve(strict=True)
+                candidate = folder / ('Picture.' + ext)
+                if not candidate.is_file():
+                    continue
+                path = candidate.resolve(strict=True)
                 if not path.is_relative_to(self.root) or path.stat().st_size > limit:
                     continue
                 if ext == 'zip':
@@ -1094,38 +1097,17 @@ class Dump:
     def preview_configuration(self):
         with self._preview_config_lock:
             file = self.path("Configuration.xml")
-            info = file.stat()
-            stamp = (info.st_mtime_ns, info.st_size, info.st_ino, info.st_ctime_ns)
+            from sync_hashes import stamp_reader
+            probe = stamp_reader(self.root)
+            stamp = probe(str(file)) if probe else None
             previous, config = self._preview_config
-            if stamp != previous:
+            if not stamp or stamp != previous:
                 config = PreviewConfiguration(xml(file))
-                self._preview_config = stamp, config
+                self._preview_config = (stamp if stamp and probe(str(file)) == stamp else None), config
             return config
 
     def document_bases(self):
-        # BasedOn belongs to the object being created, not to the source document.
-        result = set()
-        cfg = self.path("Configuration.xml")
-        if not cfg.is_file():
-            return result
-        for kind, name in self.preview_configuration().objects:
-            if "BasedOn" not in DESCRIPTORS.get(kind, {}) or not name.isidentifier():
-                continue
-            try:
-                # Every repaint of the form comes here, and the check of a path takes longer than its stamp.
-                file, previous, bases = self._preview_bases.get((kind, name), (None, None, None))
-                file = file or self.path(object_path(kind, name))
-                stat = file.stat()
-                stamp = (stat.st_mtime_ns, stat.st_size, stat.st_ino)
-                if previous != stamp:
-                    raw = file.read_bytes()
-                    refs = xml(raw).findall(kind + "/Properties/BasedOn/Item") if b"</BasedOn>" in raw else []
-                    bases = {(ref.text or "").strip() for ref in refs}
-                    self._preview_bases[kind, name] = (file, stamp, bases)
-                result.update(bases)
-            except (OSError, ValueError, ET.ParseError, LookupError):
-                continue
-        return result
+        return self.form_bases.snapshot(self)[0]
 
     def _command_owners(self):
         def stamp(file):
@@ -1169,17 +1151,41 @@ class Dump:
             self._preview_owners = current, present, files
         return files
 
-    def important_commands(self):
-        for kind, name, rel in self._command_owners():
-            try:
-                stat = os.stat(os.path.join(self.root, rel))
-                stamp = (stat.st_mtime_ns, stat.st_size, stat.st_ino)
+    def _command_files(self):
+        import reader_core
+
+        owners = self._command_owners()
+        read = None if self.external else getattr(reader_core.core, "form_files", None)
+        for start in range(0, len(owners), 256):
+            batch, missing = [], []
+            for kind, name, rel in owners[start:start + 256]:
+                try:
+                    stat = os.stat(os.path.join(self.root, rel))
+                except OSError:
+                    continue
+                stamp = (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
                 cached = self._preview_commands.get(rel)
-                if cached and cached[0] == stamp:
-                    yield from cached[1]
+                commands = cached[1] if cached and cached[0] == stamp else None
+                batch.append((kind, name, rel, stamp, commands))
+                if commands is None and re.fullmatch(r'\w+/\w+\.xml', rel):
+                    missing.append(rel)
+            # 保留描述文件的顺序，只并行读取未缓存的文件。
+            contents = {}
+            if read and len(missing) >= 8:
+                rows = read(self.root, missing, 4 * 1024 * 1024, False)
+                contents = {rel: bytes(row[1]) for rel, row in zip(missing, rows, strict=True) if row and row[0]}
+            for item in batch:
+                yield *item, contents.get(item[2])
+
+    def important_commands(self):
+        for kind, name, rel, stamp, cached, raw in self._command_files():
+            try:
+                if cached is not None:
+                    yield from cached
                     continue
                 commands = []
-                raw = self.path(rel).read_bytes()
+                if raw is None:
+                    raw = self.path(rel).read_bytes()
                 if b'FormCommandBarImportant' in raw:
                     owner = xml(raw).find(kind)
                     if owner is None:
@@ -1239,7 +1245,8 @@ class Dump:
                 break
         return {"Version85": "light", "Taxi": "taxi"}.get(selected, default)
 
-    def form(self, rel, raw=None, *, source=..., picture_sources=None, copied=None, minimal=False, preview=None):
+    def form(self, rel, raw=None, *, source=..., picture_sources=None, copied=None, minimal=False, preview=None,
+             defer_bases=False, first_view=False):
         root=xml(self.path(rel) if raw is None else raw)
         if root.tag!='Form': raise ValueError(tr('Нет описания управляемой формы'))
         reader = self
@@ -1303,6 +1310,9 @@ class Dump:
             import dynamic_list
             data = dynamic_list.settings(attr)
             kind, _, source = data["table"].partition('.')
+            if first_view:
+                list_sources[name] = dict(kind=kind, source=source)
+                return
             import list_sections
             list_sources[name] = dict(kind=kind, source=source, settings=data, sections=list_sections.describe(attr),
                                       userSettings=list_sections.user_settings(attr))
@@ -1326,6 +1336,8 @@ class Dump:
         for attr in attributes.values():
             if attr.findtext('Type/Type', '').split(':')[-1] == 'DynamicList':
                 list_source(attr)
+            if first_view:
+                continue
             for column in attr.findall('Columns/Column'):
                 key = attr.get('name', '') + '.' + column.get('name', '')
                 if key in bindings:
@@ -1379,6 +1391,33 @@ class Dump:
                 pictures[ref] = reader.preview_picture(ref)
             return ref
 
+        def control_pictures(x, command, fields):
+            formatted = x.find("Title[@formatted='true']")
+            if formatted is not None:
+                fields['formattedTitle']=True
+                for content in formatted.findall("item/content"):
+                    for match in TITLE_IMAGE.finditer(content.text or ""):
+                        if len(pictures) >= 128:
+                            break
+                        key = match[1]
+                        pictures[key] = None
+                        title_images[key] = key[2:].lower()
+            if command is not None:
+                fields['commandRepresentation']=command.findtext('Representation','Auto')
+            own = item_picture(x)
+            inherited = item_picture(command)
+            if x.find("HeaderPicture") is not None:
+                fields["HeaderPicture"] = item_picture(x, "HeaderPicture")
+            if x.tag in ("PictureField", "InputField"):
+                key = "ValuesPicture" if x.tag == "PictureField" else "ChoiceButtonPicture"
+                reference = item_picture(x, key)
+                if reference:
+                    fields[key] = reference
+            if own or inherited:
+                fields.update(picture=own or inherited, ownPicture=own, commandPicture=inherited)
+
+        parts = {}
+
         def control(x,ref):
             n=x.get('name','')
             data=x.findtext('DataPath','')
@@ -1399,6 +1438,13 @@ class Dump:
                 if cmd not in common_commands:
                     common_commands[cmd] = reader.preview_properties(cmd, 'CommonCommand')
                 command = common_commands[cmd]
+            if first_view:
+                control_pictures(x, command, {})
+                for child, child_ref in indexed(x, ref):
+                    if child.get("name") and (child.tag == "AutoCommandBar" or child.tag.endswith("Addition")):
+                        parts[child.get("name")] = child_ref
+                return dict(ref=ref, name=n, children=[control(c, r) for c, r in indexed(x, ref, "ChildItems")],
+                            bar=[control(c, r) for c, r in indexed(x, ref, "AutoCommandBar", "ChildItems")])
             if command is not None and not title:
                 title = localized(command, 'Title') or localized(command, 'Synonym')
             fields={k:x.findtext(k) for k in ('Group','Representation','ShowTitle','TitleLocation','Visible',
@@ -1440,29 +1486,7 @@ class Dump:
                                 lengths[target]['inputCodeLength'] = props.findtext('CodeLength')
                     fields.update(lengths[target])
             color_refs.update(fields[key] for key in color_keys if key in fields)
-            formatted = x.find("Title[@formatted='true']")
-            if formatted is not None:
-                fields['formattedTitle']=True
-                for content in formatted.findall("item/content"):
-                    for match in TITLE_IMAGE.finditer(content.text or ""):
-                        if len(pictures) >= 128:
-                            break
-                        key = match[1]
-                        pictures[key] = None
-                        title_images[key] = key[2:].lower()
-            if command is not None:
-                fields['commandRepresentation']=command.findtext('Representation','Auto')
-            own = item_picture(x)
-            inherited = item_picture(command)
-            if x.find("HeaderPicture") is not None:
-                fields["HeaderPicture"] = item_picture(x, "HeaderPicture")
-            if x.tag in ("PictureField", "InputField"):
-                key = "ValuesPicture" if x.tag == "PictureField" else "ChoiceButtonPicture"
-                reference = item_picture(x, key)
-                if reference:
-                    fields[key] = reference
-            if own or inherited:
-                fields.update(picture=own or inherited, ownPicture=own, commandPicture=inherited)
+            control_pictures(x, command, fields)
             for key in ('InputHint','NonselectedPictureText','EditFormat','Format','ToolTip','FooterText'):
                 if x.find(key) is not None:
                     fields[key]=localized(x,key)
@@ -1505,17 +1529,31 @@ class Dump:
                 break
         if not self.external and (main_type.startswith("cfg:DocumentObject.") or
                                   any(info["kind"] == "Document" for info in list_sources.values())):
-            bases = reader.document_bases()
-            layout["canCreateBasedOn"] = main_type.replace("cfg:DocumentObject.", "Document.", 1) in bases
+            target = main_type.replace("cfg:DocumentObject.", "Document.", 1)
+            if first_view or defer_bases:
+                layout["pendingBases"] = target
+            bases = set() if first_view or defer_bases else reader.document_bases()
+            layout["canCreateBasedOn"] = target in bases
             for info in list_sources.values():
                 info["canCreateBasedOn"] = f"{info['kind']}.{info['source']}" in bases
         # 对象表单的 Form 来源也包含重要命令，独立全局命令组只决定它们的显示位置。
         forms = (root, reader.original) if minimal else (root,)
-        form_source = 'Object.' in main_type and (layout.get('autofill') or any(
+        autofill = (root.findtext('AutoCommandBar/Autofill') != 'false' if first_view else layout.get('autofill'))
+        form_source = 'Object.' in main_type and (autofill or any(
             group.findtext('CommandSource') == 'Form' for form in forms for group in form.findall('AutoCommandBar//ButtonGroup')))
         global_source = any(g.findtext('CommandSource') == 'FormCommandPanelGlobalCommands' and
                             not g.findall('ChildItems/*') for form in forms for g in form.iter('ButtonGroup'))
-        if not self.external and (form_source or (global_source and ('Object.' in main_type or list_sources))):
+        # Without a dump index important_commands may visit every descriptor.
+        # The preview resolves automatic commands after placement.
+        automatic = not self.external and (form_source or (global_source and ('Object.' in main_type or list_sources)))
+        if first_view and automatic:
+            # 自动命令会重新分组。只显示第一组之前位置固定的按钮。
+            layout["leadingButtons"] = []
+            for item in root.findall('AutoCommandBar/ChildItems/*'):
+                if item.tag != 'Button':
+                    break
+                layout["leadingButtons"].append(item.get('name', ''))
+        if not first_view and automatic:
             targets = {}
             if 'Object.' in main_type:
                 layout['globalCommands'] = []
@@ -1562,9 +1600,9 @@ class Dump:
         if owner is not None:
             owner_xml = reader.owner(owner.relative_to(self.root).as_posix()) if reader is not self else (
                 xml(owner) if owner.is_file() else None)
-            if owner_xml is not None:
-                if preview is not None:
-                    preview["owner"] = ET.tostring(owner_xml, encoding="unicode")
+            if owner_xml is not None and preview is not None:
+                preview["owner"] = ET.tostring(owner_xml, encoding="unicode")
+            if owner_xml is not None and not first_view:
                 type_sources.append(owner_xml)
                 props=owner_xml.find('*/Properties')
                 if props is not None:
@@ -1593,6 +1631,9 @@ class Dump:
                         standard.setdefault('Date', {})['dataType'] = TYPE_NAMES['DateTime']
                         number = standard.setdefault('Number', {})
                         number['length'] = props.findtext('NumberLength', '0')
+        if first_view:
+            layout["parts"] = parts
+            return layout
         layout['numericTypes'] = sorted(TYPE_NAMES['DefinedType'] + '.' + t.split('.', 1)[1]
                                   for t in {e.text for src in type_sources for e in src.iter('TypeSet')}
                                   if t and t.startswith('cfg:DefinedType.') and base_types(t) == {'xs:decimal'})

@@ -27,6 +27,7 @@ if __name__ != "__main__":
     import ibcmd_auth
     from ide_settings import validate_profile
     import reader_processes
+    import server_database
     from ibcmd_auth import check_windows_login
     from platform_execution import current_execution, execution_for
 
@@ -43,7 +44,7 @@ def connection(row):
     if version and not re.fullmatch(r"\d+(?:\.\d+){1,3}", version):
         raise ValueError(tr("Неверная версия платформы"))
     base = dict(name=text(row["name"]), kind=kind, version=version)
-    if row.get("windowsAuth") is True and not (kind == "file" and row.get("useStandalone") is True):
+    if row.get("windowsAuth") is True and row.get("useStandalone") is not True:
         base["windowsAuth"] = True
     elif row.get("user"):
         base["user"] = text(row["user"])
@@ -52,8 +53,6 @@ def connection(row):
         if not path.is_absolute():
             raise ValueError(tr("Укажите полный путь к каталогу файловой базы"))
         base["folder"] = str(path)
-        if row.get("useStandalone") is True:
-            base["useStandalone"] = True
     elif kind == "server":
         server, ref = text(row["server"]), text(row["ref"])
         if not re.fullmatch(r"[\w.-]+(?::\d{1,5})?", server) or any(x in ref for x in "/\\;="):
@@ -61,6 +60,8 @@ def connection(row):
         base.update(server=server, ref=ref)
     else:
         raise ValueError(tr("Выберите файловую или серверную базу"))
+    if row.get("useStandalone") is True:
+        base["useStandalone"] = True
     if row.get("keepConnection") is True:
         base["keepConnection"] = True
     return base
@@ -70,7 +71,14 @@ def command_connection(row, body):
     """Resolve a one-command override without changing the saved binding."""
     base = connection(row)
     transfer = body["command"] in ("update", "extension", "import", "importExtension", "cf", "backup", "restore")
-    eligible = base["kind"] == "file" and transfer
+    server = server_database.autonomous(base) and transfer
+    eligible = transfer and (base["kind"] == "file" or server)
+    if server:
+        if body.get("engine", "ibcmd") != "ibcmd":
+            raise ValueError(tr("Способ работы с серверной базой задаётся в свойствах приложения."))
+        # Take the protected connection from the binding only. directRead belongs to the import wizard.
+        base["database"] = row.get("database")
+        server_database.validate_stock(base, "ibsrv" if server_database.held(base) else "ibcmd")
     engine = body.get("engine", "ibcmd" if eligible and base.get("useStandalone") else "designer")
     if engine == "designer":
         base.pop("useStandalone", None)
@@ -406,7 +414,7 @@ class Platform:
     def _activity(self, title, total, previous=None, **context):
         from process_log import ProcessLog
 
-        activity = ProcessLog(lambda data: self._running(data, **context), title, total, previous)
+        activity = ProcessLog(lambda data: self._running(data, **context), title, total, previous, event=self._event)
         self.active = activity.control
         return activity
 
@@ -454,6 +462,11 @@ class Platform:
                 alias = body.get("debugAlias", "").strip()
                 if external_file and body.get("attachOnly"):
                     raise ValueError(tr("Выберите профиль с запуском клиента 1С."))
+            if cmd == "debug" and server_database.held(app["base"]):
+                if body.get("attachOnly"):
+                    raise server_database.work_error("ibsrv", tr("Для подключения к запущенному сеансу нужен кластер 1С."))
+                if not debug_execution or not debug_execution.ibsrv:
+                    raise server_database.hold_error()
             if cmd == "debug" and not body.get("attachOnly"):
                 kind = profile["client"] if profile else "thin"
                 execution = debug_execution or execution_for(app["base"], None)
@@ -682,7 +695,7 @@ class Platform:
             try:
                 return execution.run(folder, base, common, title, flags, activity, self._event)
             except PlatformFailure as exc:
-                if not apply or retried:
+                if server_database.autonomous(base) or not apply or retried:
                     raise
                 if execution.ibsrv and exc.reason in {"canceled", "cancel"}:
                     # 旧版本遇到 HTTP 会话时会直接取消应用，需从同一 ibsrv 读取会话。
@@ -741,6 +754,8 @@ class Platform:
 
         if not isinstance(exc, PlatformFailure):
             return str(exc), {}
+        if server_database.autonomous(base):
+            return str(exc), {"platformDetails": exc.details} if exc.details else {}
         message, rows = diagnose(folder, base, exc, activity)
         if rows:
             return message, {"sessions": {"name": base["name"], "rows": rows}}
@@ -760,6 +775,8 @@ class Platform:
                 report_connection = (lambda: activity.step(tr("Подключение к базе"))) if update.check_only else None
                 connection = update.connection.ensure(folder or self.platform_folder(base), base,
                                                       on_connect=report_connection)
+                if server_database.held(base) and not connection:
+                    raise server_database.hold_error()
                 scope.enter_context(session_scope(connection))
                 if not merge:
                     update.connection_session = connection
@@ -808,6 +825,8 @@ class Platform:
                     self.before_update(base, activity)
             with publish(folder, base, activity) if publish else nullcontext() as attach:
                 for number, (title, flags) in enumerate(plan):
+                    if update and server_database.autonomous(base) and number in update.load_steps:
+                        update.loading(update.load_steps[number])
                     target = update.apply_steps.get(number) if update else None
                     if target is not None:
                         update.loaded(target)
@@ -819,7 +838,7 @@ class Platform:
                         })
                         return
                     if target is not None:
-                        update.pending_file(target).unlink(missing_ok=True)
+                        update.applied(target)
                     completed.extend(report)
                     activity.done += 1
             if update and plan:

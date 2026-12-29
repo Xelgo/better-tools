@@ -65,6 +65,149 @@ class CompactPreview(unittest.TestCase):
         }""", path))
         self.compare(page, path)
 
+    def first_view(self):
+        path = fixture(self.root, 160)
+        self.api("workspace")
+        page = self.editor()
+        page.evaluate("""path => {
+            const fetch = window.apiFetch;
+            const paused = Promise.withResolvers();
+            window.resume = paused.resolve;
+            window.apiFetch = async (route, options) => {
+                if (options?.headers?.["X-Better-Tools-Form"] === "properties-v1") {
+                    window.editRequest = options.signal;
+                    await paused.promise;
+                }
+                return fetch(route, options);
+            };
+            window.openingForm = window.openReference(path);
+        }""", path)
+        page.wait_for_function("""() => window.editRequest && $("notice").hidden &&
+            $("preview").firstElementChild?.drawn?.doc.firstView""")
+        return page, path
+
+    def test_selection_before_properties(self):
+        page, path = self.first_view()
+        field = page.frame_locator("#preview iframe").locator('[data-name="Поле1"][data-control]').first
+        field.click()
+        self.assertTrue(page.evaluate("""() => {
+            const frame = $("preview").firstElementChild;
+            window.firstField = frame.root.querySelector('[data-name="Поле1"][data-control]');
+            return firstField.classList.contains("controlSelected") && !active.ready && !active.doc &&
+                !active.dirty && $("save").disabled;
+        }"""))
+        page.evaluate("resume()")
+        page.evaluate("openingForm.then(() => {})")
+        self.assertTrue(page.evaluate("""() => active.ready && active.byId.get(active.ref).name === "Поле1" &&
+            firstField.isConnected && firstField.classList.contains("controlSelected") &&
+            formCoreBridge.reusable(active) && !active.dirty"""))
+        self.compare(page, path[:-4] + "/Ext/Form.xml")
+
+    def test_pending_pane_and_scroll(self):
+        page, _ = self.first_view()
+        page.locator('#dataTabs [data-pane="Команды"]').click()
+        self.assertTrue(page.evaluate("""() => {
+            const frame = $("preview").firstElementChild;
+            window.port = [...frame.root.querySelectorAll(".fp-scene-viewport, .fp-body"), frame.root,
+                frame.contentDocument.scrollingElement].find(n => n.scrollHeight > n.clientHeight + 100);
+            if (!port) return false;
+            port.scrollTop = 80;
+            return port.scrollTop === 80 && active.dataPane === "Команды" && !active.ready;
+        }"""))
+        page.evaluate("resume()")
+        page.evaluate("openingForm.then(() => {})")
+        self.assertTrue(page.evaluate("""() => active.ready && active.dataPane === "Команды" &&
+            port.isConnected && port.scrollTop === 80"""))
+
+    def test_switch_during_properties(self):
+        page, _ = self.first_view()
+        page.evaluate("""async () => {
+            window.design = active;
+            window.oldRequest = editRequest;
+            await show(design.n.children.find(n => n.kind === "xml"), "xml");
+        }""")
+        self.assertTrue(page.evaluate('oldRequest.aborted && active.mode === "xml" && !design.doc'))
+        page.evaluate("resume()")
+        page.evaluate("openingForm.then(() => {})")
+        page.evaluate("activate(design).then(() => {})")
+        self.assertTrue(page.evaluate("""() => active === design && active.ready && !active.dirty &&
+            oldRequest !== editRequest && formCoreBridge.reusable(design) &&
+            $("preview").firstElementChild.drawn.times.reused"""))
+
+    def test_inspector_waits_for_properties(self):
+        page, _ = self.first_view()
+        page.frame_locator("#preview iframe").locator('[data-name="Поле1"][data-control]').first.click()
+        page.evaluate('$("panelToggle").click()')
+        self.assertTrue(page.evaluate('$("inspector").hidden && !active.doc && $("save").disabled'))
+        page.evaluate("resume()")
+        page.evaluate("openingForm.then(() => {})")
+        self.assertTrue(page.evaluate("""() => active.ready && !$("inspector").hidden &&
+            active.byId.get(active.ref).name === "Поле1" && !active.dirty"""))
+
+    def test_delete_waits_for_properties(self):
+        page, _ = self.first_view()
+        field = page.frame_locator("#preview iframe").locator('[data-name="Поле1"][data-control]').first
+        field.click()
+        key = page.evaluate("active.ref")
+        field.dispatch_event("keydown", {"key": "Delete", "code": "Delete", "bubbles": True})
+        self.assertTrue(page.evaluate('!active.doc && !active.dirty && $("save").disabled'))
+        page.evaluate("resume()")
+        page.evaluate("openingForm.then(() => {})")
+        self.assertTrue(page.evaluate("ref => active.ready && active.dirty && active.removed.includes(ref)", key))
+        page.evaluate("historyStep(false)")
+        self.assertTrue(page.evaluate("!active.dirty && !active.removed.length"))
+
+    def test_edit_during_first_panel_batch(self):
+        page, _ = self.first_view()
+        page.evaluate("""() => {
+            const host = $("outline");
+            const observer = new MutationObserver(() => {
+                if (!host.inert || !host.querySelector("[data-ref]")) return;
+                observer.disconnect();
+                window.drawing = active.panelWork;
+                const field = active.doc.nodes.find(n => n.name === "Поле1");
+                const prop = field.props.find(p => p.key === "DataPath");
+                active.changes[prop.id] = "Данные2";
+                window.changedRow = '[data-ref="' + field.id + '"]';
+                scheduleFormEdit(active, field, prop);
+            });
+            observer.observe(host, {childList:true});
+            resume();
+        }""")
+        page.evaluate("openingForm.then(() => {})")
+        self.assertTrue(page.evaluate("window.drawing?.signal.aborted"))
+        page.wait_for_function("""() => {
+            const row = $("outline").querySelector(changedRow);
+            return !active.pendingOutline && row?.classList.contains("modified") && row.title.includes("Данные2");
+        }""")
+        self.assertFalse(page.evaluate('$("outline").inert || $("formData").inert'))
+
+    def test_replace_panel_while_drawing(self):
+        page, _ = self.first_view()
+        page.evaluate("""() => {
+            const host = $("outline");
+            const observer = new MutationObserver(() => {
+                if (!host.inert || !host.querySelector("[data-ref]")) return;
+                observer.disconnect();
+                window.replaced = active.panelWork;
+                $("elementTabs").querySelector('[data-pane="interface"]').click();
+            });
+            observer.observe(host, {childList:true});
+            resume();
+        }""")
+        page.evaluate("openingForm.then(() => {})")
+        self.assertTrue(page.evaluate("""() => window.replaced?.signal.aborted &&
+            active.leftPane === "interface" && !$("outline").inert && !$("formData").inert &&
+            !$("outline").querySelector(".elementLine") && !$("outline").hasAttribute("aria-busy")"""))
+
+    def test_close_during_properties(self):
+        page, _ = self.first_view()
+        page.evaluate("closeOwners(tabs.slice())")
+        self.assertTrue(page.evaluate("editRequest.aborted"))
+        page.evaluate("resume()")
+        page.evaluate("openingForm.then(() => {})")
+        self.assertTrue(page.evaluate('!active && !$("preview").firstElementChild'))
+
     def test_external_processor(self):
         file, form = external_form(self.root.parent / "Внешние", "ExternalDataProcessor", "Пример")
         controls = '<ChildItems><InputField name="А" id="1"><DataPath>Объект.Порог</DataPath></InputField>' \

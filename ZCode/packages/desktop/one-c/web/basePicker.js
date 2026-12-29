@@ -141,8 +141,7 @@ window.createImportModes = (importMode, clear, changed, validate) => {
   let base, draft;
   const current = (selection) => draft === selection && way.isConnected && $("wsDialog").open;
   function show() {
-    const reason = !base ? "" : !version.value ? tr("Платформа 1С не установлена.") : base.kind === "server"
-      ? tr("Для серверной базы доступен только Конфигуратор.")
+    const reason = !base ? "" : !version.value ? tr("Платформа 1С не установлена.")
       : !supported.has(version.value) ? tr("В выбранной версии платформы нет ibcmd") : "";
     hint.textContent = reason;
     hint.hidden = !reason;
@@ -160,9 +159,7 @@ window.createImportModes = (importMode, clear, changed, validate) => {
       if (current(selection) && draft.saved === saved) $("wsError").textContent = error.message;
     });
   }
-  // 会话草稿在重启时丢失，也可能覆盖刚修改的应用属性。只有未绑定的库才从工作区恢复连接设置。
-  function loadMode(bound) {
-    const selection = draft;
+  function loadMode(selection, bound) {
     importMode(base).then((result) => {
       if (!current(selection)) return;
       draft.export = result.useStandalone;
@@ -180,13 +177,13 @@ window.createImportModes = (importMode, clear, changed, validate) => {
   way.onchange = () => {
     draft.export = way.checked;
     saveMode({ useStandalone: draft.export });
+    show();
     clear();
   };
   work.onchange = keep.onchange = (event) => {
     if (event.target === work) draft.work = work.checked;
     else draft.keep = keep.checked;
-    saveMode(base.kind === "server" ? { keepConnection: draft.keep }
-      : { workStandalone: draft.work, keepConnection: draft.keep });
+    saveMode({ workStandalone: draft.work, keepConnection: draft.keep });
     changed();
   };
   version.onchange = () => {
@@ -208,7 +205,7 @@ window.createImportModes = (importMode, clear, changed, validate) => {
         keep: !!(bound || base)?.keepConnection,
       };
       show();
-      if (base) loadMode(bound);
+      if (base) loadMode(draft, bound);
     },
     // The missing-base dialog can redirect the current import to another folder.
     redirect(choose, target) {

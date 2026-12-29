@@ -357,8 +357,9 @@ window.createPlatformLogin = (field, val, dialog, supportsWindowsAuth, { note, p
   }
 
   const loginFields = (application) =>
-    (application ? '<label class="wsCheck"><input type="checkbox" id="wsUseStandalone">' +
+    (application ? '<label class="wsCheck"><input type="checkbox" id="wsUseStandalone" aria-describedby="wsWorkHint">' +
       `${esc(tr("Использовать автономный сервер"))}</label>` +
+      `<p id="wsWorkHint" hidden>${esc(tr("В выбранной версии платформы нет ibcmd. Для дальнейшей работы выберите Конфигуратор."))}</p>` +
       '<label class="wsCheck"><input type="checkbox" id="wsKeepConnection">' +
       `${esc(tr("Держать соединение с базой"))}</label>` : "") +
     `<label class="wsCheck"><input type="checkbox" id="wsWindowsAuth">${esc(tr("Вход Windows (в том числе доменный)"))}</label>` +
@@ -372,12 +373,23 @@ window.createPlatformLogin = (field, val, dialog, supportsWindowsAuth, { note, p
     (application ? `<p id="wsLoginHint">${esc(tr("Пароль будет зашифрован для текущего пользователя."))}</p>` : "");
 
   // The import assistant has no application checkboxes and passes usesStandalone instead.
-  function loginControls(changed, usesStandalone) {
+  function loginControls(changed, usesStandalone, installed) {
     const engine = $("wsUseStandalone"), windows = $("wsWindowsAuth"), user = $("wsUser");
     const password = $("wsPassword"), keep = $("wsKeepPassword"), connection = $("wsKeepConnection");
     const standalone = usesStandalone || (() => !engine.closest("label").hidden && engine.checked);
-    let savedId, selected;
+    let savedId, selected, work;
+    const supported = new Set(document.documentElement.dataset.ibcmdVersions?.split(" "));
+    function selectedBuild() {
+      const version = val("Version");
+      return installed ? installed.find(v => !version || v === version || v.startsWith(version + ".")) : version;
+    }
     function show() {
+      const build = selectedBuild();
+      if (engine) {
+        engine.disabled = !!build && !supported.has(build);
+        engine.checked = work && (!engine.disabled || val("Storage") === "server");
+        $("wsWorkHint").hidden = !engine.disabled;
+      }
       const active = standalone();
       windows.closest("label").hidden = !supportsWindowsAuth() || active || !selected;
       const explicit = selected && (active || !windows.checked);
@@ -400,15 +412,18 @@ window.createPlatformLogin = (field, val, dialog, supportsWindowsAuth, { note, p
       show();
       changed();
     };
-    if (engine) engine.onchange = windows.onchange;
+    if (engine) engine.onchange = () => {
+      work = engine.checked;
+      windows.onchange();
+    };
     user.oninput = resetSecret;
     password.oninput = changed;
     return {
       reset(entry, id) {
         selected = !!entry;
         if (engine) {
-          engine.closest("label").hidden = entry?.kind !== "file";
-          engine.checked = entry?.useStandalone === true;
+          engine.closest("label").hidden = !selected;
+          work = entry?.useStandalone === true;
           connection.checked = entry?.keepConnection === true;
         }
         windows.checked = supportsWindowsAuth() && entry?.windowsAuth === true;

@@ -65,6 +65,10 @@ window.projects = (() => {
     }
     return n;
   }
+  function firstForBsl() {
+    const available = nodes.filter(n => n.cfg && !n.error && !n.data.delivery.error);
+    return available.find(n => !n.data.delivery.locked) || available[0];
+  }
   async function render(next, refresh = []) {
     for (const id of refresh) forgetProject(id, true);
     const entries = await Promise.all(next.projects.map((p) => {
@@ -72,6 +76,7 @@ window.projects = (() => {
       return cached?.project.path === p.path && !cached.error && !refresh.includes(p.id) ? cached : load(p);
     }));
     if (data && next.revision < data.revision) return;
+    const previousBslProject = firstForBsl();
     const remaining = new Set(next.projects.map(p => p.id));
     for (const p of data?.projects || []) if (!remaining.has(p.id)) forgetProject(p.id);
     const restored = new Set(entries.filter(n => !n.error && byId.get(n.workspaceId)?.error).map(n => n.workspaceId));
@@ -148,6 +153,9 @@ window.projects = (() => {
     paint();
     if (tabs.length || !$("tabList").hidden) drawTabs();
     gitTools.projectsChanged();
+    // 空工作区启动时还没有项目。只在已提交的列表首次出现可用项目时预热，和模块共用同一个启动请求。
+    const first = !previousBslProject && firstForBsl();
+    if (first) void bslContext.ensureStarted(first.cfg.path);
     // The Git commands depend on the repositories. The first time initPanels does it.
     if (panelDock.refresh) buttonBar.refresh();
   }
@@ -271,6 +279,7 @@ window.projects = (() => {
       filter.value = "";
       treeSearch.update();
       if (!roots.length) notice("");
+      if (body.deleteSources && !result.removalError) { processes.show(true); void refreshProgress(); }
       return result.removalError;
     }
     if (!previousCount && roots.length) {
@@ -466,8 +475,7 @@ window.projects = (() => {
   });
   const settings = (n) => projectSettings(n, data, owner, assistant.buttons);
   function localPlatform(entry, editingApp) {
-    const version = $("wsVersion"), info = $("wsPlatformHint");
-    const original = version.value, apply = $("wsApply");
+    const version = $("wsVersion"), info = $("wsPlatformHint"), apply = $("wsApply"), original = version.value;
     const suggest = !editingApp && !/^\d+\.\d+\.\d+\.\d+$/.test(entry.version || "");
     let timer, request = 0, manual = false, detected = "";
     version.onchange = () => {
@@ -479,6 +487,7 @@ window.projects = (() => {
       clearTimeout(timer);
       const token = ++request;
       if (detected) version.value = original;
+      version.dispatchEvent(new Event("input"));
       detected = "";
       info.hidden = true;
       apply.disabled = false;
@@ -500,8 +509,8 @@ window.projects = (() => {
         const installed = data.versions.includes(build);
         info.textContent = tr("Версия сервера {build}{value}", { build: (build) + "", value: (installed ? "" : tr(" · клиент этой версии не установлен")) + "" });
         if (installed && suggest && !manual) {
-          detected = build;
-          version.value = build;
+          version.value = detected = build;
+          version.dispatchEvent(new Event("input"));
         }
       }, 300);
     };
@@ -537,21 +546,13 @@ window.projects = (() => {
           op: "bind",
           id: app?.id,
           owner: key,
-          base: {
-            name: val("BaseName"),
-            kind: val("Storage"),
-            folder: val("Folder"),
-            server: val("Server"),
-            ref: val("Ref"),
-            version: val("Version"),
-            ...login.values(),
-          },
+          base: applicationBase(),
         }, path => {
           $("wsFolder").value = path;
           login.resetSecret();
         }),
     );
-    const login = loginControls(() => { $("wsError").textContent = ""; });
+    const login = loginControls(() => { $("wsError").textContent = ""; }, null, data.versions);
     const detect = localPlatform(b, !!app);
     $("wsFolder").oninput = $("wsRef").oninput = login.resetSecret;
     $("wsServer").oninput = () => {
@@ -567,6 +568,9 @@ window.projects = (() => {
     };
     $("wsStorage").onchange();
     login.reset({ ...b, kind: val("Storage") }, app?.id);
+    const applicationBase = window.serverApplication({
+      field, select, post, val, login, windowsSupported: data.windowsAuthSupported, entry: b, id: app?.id,
+    });
   }
   function listedApp(base) {
     return data.apps.find(a => a.owner === owner?.workspaceId && base.applicationIds.includes(a.id));

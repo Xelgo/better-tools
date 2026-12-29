@@ -25,7 +25,7 @@ pub fn file_digest(py: Python<'_>, path: PathBuf, stop: Option<Py<PyAny>>) -> Py
 }
 
 #[cfg(windows)]
-fn stamp(path: &Path) -> PyResult<Option<Vec<u64>>> {
+pub(crate) fn stamp(path: &Path) -> PyResult<Option<Vec<u64>>> {
     use pyo3::exceptions::PyValueError;
     use std::os::windows::ffi::OsStrExt;
     use std::sync::OnceLock;
@@ -72,8 +72,7 @@ fn stamp(path: &Path) -> PyResult<Option<Vec<u64>>> {
 }
 
 #[cfg(unix)]
-fn stamp(path: &Path) -> PyResult<Option<Vec<u64>>> {
-    use std::os::unix::fs::MetadataExt;
+pub(crate) fn stamp(path: &Path) -> PyResult<Option<Vec<u64>>> {
     let info = path.symlink_metadata()?;
     if !info.is_file() {
         return Err(pyo3::exceptions::PyValueError::new_err(format!(
@@ -81,15 +80,38 @@ fn stamp(path: &Path) -> PyResult<Option<Vec<u64>>> {
             path.display()
         )));
     }
+    Ok(metadata_stamp(&info))
+}
+
+#[cfg(unix)]
+pub(crate) fn metadata_stamp(info: &std::fs::Metadata) -> Option<Vec<u64>> {
+    use std::os::unix::fs::MetadataExt;
     let ns = |s: i64, n: i64| u64::try_from(i128::from(s) * 1_000_000_000 + i128::from(n)).ok();
     let (Some(written), Some(changed)) = (
         ns(info.mtime(), info.mtime_nsec()),
         ns(info.ctime(), info.ctime_nsec()),
     ) else {
-        return Ok(None);
+        return None;
     };
-    Ok((info.nlink() == 1 && info.ino() != 0 && changed != 0)
-        .then(|| vec![info.dev(), info.ino(), info.size(), written, changed]))
+    (info.nlink() == 1 && info.ino() != 0 && changed != 0)
+        .then(|| vec![info.dev(), info.ino(), info.size(), written, changed])
+}
+
+// Do not put a freshly written file in the search cache. Two same-size
+// writes can share a change-time tick even with the NTFS ChangeTime field.
+// Compare against the start of the search, not the end of a long read.
+pub(crate) fn search_stamp(path: &Path, cutoff: std::time::SystemTime) -> Option<Vec<u64>> {
+    trusted_stamp(stamp(path).ok()??, cutoff)
+}
+
+pub(crate) fn trusted_stamp(key: Vec<u64>, cutoff: std::time::SystemTime) -> Option<Vec<u64>> {
+    use std::time::{Duration, UNIX_EPOCH};
+
+    #[cfg(windows)]
+    let ns = key[4].checked_sub(116444736000000000)?.checked_mul(100)?;
+    #[cfg(unix)]
+    let ns = key[4];
+    (UNIX_EPOCH.checked_add(Duration::from_nanos(ns))? < cutoff).then_some(key)
 }
 
 type Entries = HashMap<String, (Vec<u64>, String)>;

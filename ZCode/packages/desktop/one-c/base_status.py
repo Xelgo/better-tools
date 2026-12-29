@@ -19,7 +19,7 @@ from storage import MAX_DIFF_BYTES, atomic_write, checked, in_workspace, open_sh
 
 def update_mode(base):
     """The tool an update chooses by the saved properties. Every one but a batch Designer needs exclusive access."""
-    if base["kind"] == "file" and base.get("useStandalone"):
+    if base.get("useStandalone"):
         return "ibsrv" if base.get("keepConnection") else "ibcmd"
     return "agent" if base.get("keepConnection") else "designer"
 
@@ -77,7 +77,8 @@ class Snapshot:
         self.outlines = {}
 
     def current_stamp(self):
-        return file_stamp(self.update.pending_file(self.name)) or file_stamp(self.update.snapshot_file(self.name))
+        pending = next(self.update.pending_files(self.name), None)
+        return file_stamp(pending or self.update.snapshot_file(self.name))
 
     def load(self, stamp, current):
         self.files, self.outlines = None, {}

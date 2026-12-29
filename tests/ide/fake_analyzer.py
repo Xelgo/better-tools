@@ -132,7 +132,8 @@ while True:
                 (package / "platform_data.json").write_bytes(b"corpus")
                 (package / "source.json").write_text(json.dumps(source))
                 current.write_text(key)
-        send(id=message["id"], result=dict(serverInfo=dict(version="0.4.10"), capabilities={}))
+        send(id=message["id"], result=dict(serverInfo=dict(version="0.4.10"), capabilities=dict(
+            documentHighlightProvider=enabled("assist"))))
     elif method == "initialized":
         threading.Thread(target=loaded, daemon=True).start()
     elif method in ("textDocument/didOpen", "textDocument/didChange"):
@@ -150,5 +151,16 @@ while True:
         log(method=method, uri=uri)
     elif method == "workspace/didChangeWatchedFiles":
         log(method=method, uris=[change["uri"] for change in params["changes"]])
+    elif method == "textDocument/documentHighlight" and enabled("assist"):
+        def occurrence(line, column, kind):
+            return dict(range=dict(start=dict(line=line, character=column),
+                                   end=dict(line=line, character=column + 6)), kind=kind)
+        send(id=message["id"], result=[occurrence(0, 10, 3), occurrence(2, 0, 2)])
+    elif method in ("textDocument/hover", "textDocument/signatureHelp") and enabled("assist"):
+        uri = params["textDocument"]["uri"]
+        assert "Расчёт(1)" in documents[uri][1]
+        answer = (dict(contents="Описание") if method.endswith("/hover")
+                  else dict(signatures=[dict(label="Расчёт(Сумма)")]))
+        send(id=message["id"], result=answer)
     elif "id" in message:
         send(id=message["id"], result=documents.get(params["textDocument"]["uri"], (0, None))[1])

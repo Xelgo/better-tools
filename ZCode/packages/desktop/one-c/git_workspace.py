@@ -71,7 +71,7 @@ def run_until(gone, args, data, options, limit):
 
 
 def run(root, args, data=None, worker=False, diff=False, limit=LIMIT, gone=None, index=None, errors="replace",
-        english=False, identities=None, work_base=None, output=None):
+        english=False, identities=None, work_base=None, output=None, project_sources=False):
     if work_base:
         # A staged deletion hides the working file from git diff. Use a private index for this pair.
         with temporary_directory(prefix="git-pair-") as folder:
@@ -79,7 +79,12 @@ def run(root, args, data=None, worker=False, diff=False, limit=LIMIT, gone=None,
             run(root, ["--no-optional-locks", "read-tree", work_base], gone=gone, index=index)
             return run(root, args, gone=gone, index=index)
     try:
-        args, env = git_command(root, ["--literal-pathspecs", *args])
+        if project_sources:
+            # 重导入时旧目录可能尚未删完。只允许这里的固定路径表达式，用户路径仍按字面处理。
+            pattern = ":(exclude,glob,icase)**/" + storage.REMOVAL_PATTERN + "*"
+            args, env = git_command(root, [*args, "--", ".", pattern, pattern + "/**"])
+        else:
+            args, env = git_command(root, ["--literal-pathspecs", *args])
     except (OSError, subprocess.TimeoutExpired):
         raise ValueError(tr("Не удалось прочитать настройки Git.")) from None
     env.update(GIT_EDITOR="true", GIT_MERGE_AUTOEDIT="no")
@@ -144,10 +149,10 @@ def initialize_project(project, initial_commit):
             raise ValueError(tr("В индексе уже есть изменения этого проекта."))
         with temporary_directory(prefix="git-template-") as temp:
             index = Path(temp) / "index"
-            run(folder, ["add", "--", "."], index=index)
-            run(folder, ["commit", "--only", "-m", "Начальный шаблон " + project["label"], "--", "."], index=index)
+            run(folder, ["add"], index=index, project_sources=True)
+            run(folder, ["commit", "--only", "-m", "Начальный шаблон " + project["label"]], index=index, project_sources=True)
         result["commit"] = run(folder, ["rev-parse", "HEAD"]).strip()
-        run(folder, ["reset", "-q", result["commit"], "--", "."])
+        run(folder, ["reset", "-q", result["commit"]], project_sources=True)
     return result
 
 

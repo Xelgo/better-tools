@@ -8,6 +8,7 @@ from functools import wraps
 from hashlib import file_digest, sha256
 import shutil
 import stat
+import sys
 import json
 import os
 from pathlib import Path
@@ -271,6 +272,58 @@ def temporary_directory(**options):
     return tempfile.TemporaryDirectory(dir=temp_parent(), **options)
 
 
+@contextmanager
+def import_staging():
+    """A returned tree can contain other writers' files. Keep it on a restore conflict."""
+    parent = temp_parent()
+    if os.name == "nt" and parent:
+        # mkdtemp 的 0700 在 Windows 上会阻断继承，重命名后项目仍带着临时目录的权限。
+        root = checked(parent / ("bt-import-" + uuid4().hex))
+        root.mkdir()
+    else:
+        root = Path(tempfile.mkdtemp(prefix="bt-import-", dir=parent)).resolve()
+    retained = set()
+    try:
+        yield root, retained
+    finally:
+        if not retained:
+            try:
+                shutil.rmtree(root)
+            except OSError as error:
+                # 登记已经完成时不能再把清理失败当成导入失败，也不能覆盖原来的错误。
+                workspace = _workspace.get()
+                if workspace is None:
+                    raise
+                workspace.events.add("warning", tr("Проекты"), tr("Не удалось удалить временную папку импорта"),
+                                     f"{root} · {error}")
+
+
+def same_inheritance(source, target):
+    """If Windows inheritance differs or cannot be read, create files at the destination."""
+    if os.name != "nt":
+        return True
+    import ctypes as ct
+    from ctypes import wintypes as wt
+    read = ct.WinDLL("advapi32", use_last_error=True).GetFileSecurityW
+    read.argtypes = [wt.LPCWSTR, wt.DWORD, ct.c_void_p, wt.DWORD, ct.POINTER(wt.DWORD)]
+    read.restype = wt.BOOL
+
+    def dacl(path):
+        size = wt.DWORD()
+        read(str(path), 4, None, 0, ct.byref(size))  # DACL_SECURITY_INFORMATION
+        if size.value:
+            buffer = ct.create_string_buffer(size.value)
+            if read(str(path), 4, buffer, len(buffer), ct.byref(size)):
+                # SE_DACL_PROTECTED 仅控制父目录自身是否继承，不改变传给子项的 ACE。
+                control = wt.WORD.from_buffer(buffer, 2)
+                control.value &= ~0x1000
+                return buffer.raw
+        return None
+
+    inherited = dacl(source)
+    return inherited is not None and inherited == dacl(target)
+
+
 def process_env(env=None):
     temp = _process_temp.get() or temp_parent()
     if not temp:
@@ -278,8 +331,19 @@ def process_env(env=None):
     return dict(os.environ if env is None else env, TEMP=str(temp), TMP=str(temp), TMPDIR=str(temp))
 
 
+REMOVAL_ID_LENGTH = 8
+REMOVAL_PATTERN = "[.]bt-" + "[0-9a-f]" * REMOVAL_ID_LENGTH + "-[0-9]"
+_REMOVAL = re.compile(REMOVAL_PATTERN + "+", re.ASCII | re.IGNORECASE)
+
+
+def is_removal_name(name):
+    return name.startswith(".") and _REMOVAL.fullmatch(name) is not None
+
+
 def is_service_path(path):
     parts = [p.lower() for p in path.parts]
+    if any(is_removal_name(part) for part in parts):
+        return True
     return ".bettertools" in parts or any(
         pair in {(".build", "bettertools"), (".metadata", "bettertools"), (".better-tools", "logs")}
         for pair in zip(parts, parts[1:])
@@ -377,6 +441,28 @@ def restore_files(removed, backup, error, *, recursive=False):
             error.strerror += "\n" + message
         else:
             error.args = (f"{error}\n{message}",)
+
+
+def rename_new(source, target):
+    """Rename atomically, including the case of an empty competing directory."""
+    checked(source)
+    checked(target)
+    if os.name == "nt":
+        source.rename(target)
+        return
+    # POSIX rename 会覆盖刚出现的空目录。检查后再 rename 仍有竞争窗口。
+    import ctypes
+    libc = ctypes.CDLL(None, use_errno=True)
+    old, new = os.fsencode(source), os.fsencode(target)
+    if sys.platform == "darwin" and hasattr(libc, "renamex_np"):
+        result = libc.renamex_np(old, new, 4)  # RENAME_EXCL
+    elif sys.platform == "linux" and hasattr(libc, "renameat2"):
+        result = libc.renameat2(-100, old, -100, new, 1)  # AT_FDCWD, RENAME_NOREPLACE
+    else:
+        raise OSError(errno.ENOTSUP, os.strerror(errno.ENOTSUP))
+    if result:
+        code = ctypes.get_errno()
+        raise OSError(code, os.strerror(code), str(target))
 
 
 def move_verified(source, target, *, on_verified=None):

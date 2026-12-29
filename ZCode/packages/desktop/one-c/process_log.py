@@ -68,9 +68,11 @@ def timings(process):
 
 
 class ProcessLog:
-    def __init__(self, publish, title, total, previous=None):
+    def __init__(self, publish, title, total, previous=None, *, event=None):
         previous = previous or {}
-        self.control = BatchControl()
+        self.control = BatchControl(self)
+        self.event = event
+        self.importing = False
         self.publish = publish
         self.title = title
         self.started = previous.get("started", time.time())

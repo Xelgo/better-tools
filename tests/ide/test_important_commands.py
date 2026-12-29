@@ -44,6 +44,19 @@ class ImportantCommands(unittest.TestCase):
         self.cfg = self.root / "Configuration.xml"
         write(self.root, self.cfg.name, descriptor("Configuration", "Test", "<Catalog>A</Catalog>"))
 
+    def test_mixed_cached_and_new_owners_keep_order(self):
+        names = [f"Source{i}" for i in range(24)]
+        for name in names:
+            catalog(self.root, name, "Print")
+        children = "".join(f"<Catalog>{name}</Catalog>" for name in names)
+        write(self.root, self.cfg.name, descriptor("Configuration", "Test", children))
+        expected = [f"Catalog.{name}.Command.Print" for name in names]
+        self.assertEqual(keys(self.dump), expected)
+        for i in range(0, len(names), 2):
+            catalog(self.root, names[i], "Show")
+            expected[i] = f"Catalog.{names[i]}.Command.Show"
+        self.assertEqual(keys(self.dump), expected)
+
     def test_repeat(self):
         catalog(self.root, "A", "Print")
         for indexed in (False, True):

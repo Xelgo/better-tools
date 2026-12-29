@@ -17,7 +17,7 @@ from queue import Empty, Queue
 from uuid import uuid4
 
 from process_log import ProcessLog
-from reader_core import SOURCE_WATCH
+from reader_core import SOURCE_WATCH, core
 from reader_processes import OperationStopped
 from sources import METADATA_DIRS, inventory
 from storage import checked, in_workspace, process_env
@@ -54,6 +54,7 @@ class ProjectIndex:
         self.native = False
         self.initialized = threading.Event()
         self.hashes = None
+        self.modules = core.ModuleIndex() if hasattr(core, "ModuleIndex") else None
         self.reusable = False
         self.working = False
         self.version = 0

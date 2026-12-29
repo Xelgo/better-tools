@@ -197,6 +197,11 @@ window.createProcesses = ({ modal, post, progress, refreshProgress, openReview }
         const percent = run?.steps.at(-1)?.percent;
         if (percent != null) state.textContent += " · " + percent + "%";
       }
+      if (item.removal) {
+        const count = run.steps.at(-1)?.files ?? 0;
+        state.textContent += tr(" · Удалено файлов · {count}", { count: String(count) });
+        cancel.hidden = true;
+      }
       if (item.missing) state.textContent = tr("Не установлен");
       time.textContent = run ? duration(run.started, run.ended) : "";
       summary(select, run, item.state === "running" && !item.bsl && !item.cache);
@@ -215,7 +220,7 @@ window.createProcesses = ({ modal, post, progress, refreshProgress, openReview }
     for (const row of rows.values()) row.remove();
     indicator(value, jobs, activeJobs, previous);
     const promptAllowed = !stopping.has(stopRequest(job)?.token) && ((pick && expanded) ||
-      !jobs.some((other) => other !== job && !other.cache && !other.bsl && ["running", "review", "question"].includes(other.state)));
+      !jobs.some((other) => other !== job && !other.cache && !other.bsl && !other.removal && ["running", "review", "question"].includes(other.state)));
     details(job, promptAllowed);
     if (job.review && promptAllowed) openReview(job.review);
   }
@@ -371,9 +376,10 @@ window.createProcesses = ({ modal, post, progress, refreshProgress, openReview }
     if (scan) bsl.push(scan);
     const callers = window.bslDiagnostics?.scanProcess(true);
     if (callers) bsl.push(callers);
-    if (bsl.length) {
-      job = {...job, chains: [...items(job), ...bsl]};
-      active = [...active, ...bsl.filter(item => item.state === "running")];
+    const background = [...(job.removals || []), ...bsl];
+    if (background.length) {
+      job = {...job, chains: [...items(job), ...background]};
+      active = [...active, ...background.filter(item => item.state === "running")];
     }
     const keys = new Set([...items(job), ...(job.bslProcesses || [])].map(runKey));
     for (const key of cleared) if (!keys.has(key)) cleared.delete(key);
@@ -393,6 +399,8 @@ window.createProcesses = ({ modal, post, progress, refreshProgress, openReview }
     indicator.title = current.message;
     let text = states[current.state];
     if (active.length > 1) text = tr("Выполняется · {length}", { length: (active.length) + "" });
+    else if (current.removal)
+      text = current.state === "running" ? tr("Удаление исходников…") : states[current.state];
     else if (current.bsl)
       text = current.missing ? tr("Нет BSL Analyzer") : current.state === "error" ? tr("Ошибка BSL") : "BSL…";
     else if (current.state === "running")

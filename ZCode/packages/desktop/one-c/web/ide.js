@@ -579,6 +579,8 @@ async function loadTab(t) {
         }, 180);
       });
     }
+  } else if (t.mode === "form" && active === t) {
+    await formOpening.open(t);
   } else {
     const data = await api("document", t.path);
     if (dataEditors[t.mode]) dataEditors[t.mode].prepare(t,data);
@@ -594,7 +596,7 @@ function ensureLoaded(t) {
 function updateEditorAccess(t) {
   // The user goes on typing during an automatic save.
   const locked = t.mode === "xml" || (!!t.saving && !t.quiet) || t.support === 0;
-  $("bslStatus").hidden = t.mode !== "bsl" || locked;
+  $("bslStatus").hidden = t.mode !== "bsl" || !!projects.forPath(t.path)?.data.delivery.error;
   editor.updateOptions({ readOnly: locked, domReadOnly: locked });
 }
 function refreshDocumentAccess(t) {
@@ -632,10 +634,7 @@ async function activate(t, fromTabs = false, restoring = false) {
   }
   if (active?.mode === "predefined" && active.ready) active.scroll = $("preGrid").scrollTop;
   if (active?.mode === "sheet" && active.ready) sheetEditor.remember(active);
-  if (active?.mode === "form" && active.ready) {
-    if (active !== t) formCoreBridge.leave(active);
-    active.scrolls = ["outline", "formData", "preview"].map(id => [id, $(id).scrollLeft, $(id).scrollTop]);
-  }
+  if (active?.mode === "form") formOpening.remember(active, t);
   if (active?.model && active.model === editor?.getModel()) active.view = editor.saveViewState();
   const returningToForm = active?.formTab === t;
   active = t;
@@ -668,23 +667,8 @@ async function activate(t, fromTabs = false, restoring = false) {
   $("elementsPane").hidden = false;
   $("addField").hidden = true;
   window.setObjectDataMode(false);
-  $("splitter").hidden = !form;
-  $("layoutToggle").hidden = !form;
-  $("work").classList.toggle("withForm", form);
-  $("work").classList.toggle("onlyPreview", !!t.onlyPreview);
+  formOpening.modes(t, parent);
   const src = n.children?.find((x) => x.kind === "xml");
-  $("formModes").hidden = parent.mode !== "form";
-  const formCode = parent.n.children?.find(x => x.kind === "bsl");
-  $("formDesign").setAttribute("aria-selected", String(form));
-  $("formModule").setAttribute("aria-selected", String(!!t.formTab));
-  $("formModule").disabled = !formCode;
-  $("formModule").title = formCode ? tr("Открыть модуль формы") : tr("В выгрузке отсутствует модуль формы");
-  $("formDesign").onclick = () => { if (!form) activate(parent).catch(e => notice(e.message)); };
-  $("formPurpose").hidden = $("formEvents").hidden = $("bindCommand").hidden = $("placeFormFields").hidden = true;
-  $("formDescriptor").hidden = !form;
-  $("formDescriptor").title = tr("Свойства описания формы в отдельном файле");
-  $("formDescriptor").onclick = () => show(n, "object");
-  $("formModule").onclick = () => { if (form && formCode) show(formCode).catch(e => notice(e.message)); };
   $("raw").hidden = !visual || n.exists === false;
   $("raw").onclick = () => show(form ? src : n, "xml");
   $("methods").hidden = true;
@@ -715,6 +699,7 @@ async function activate(t, fromTabs = false, restoring = false) {
         if (active === t) status(e.message, true);
       });
     }
+    if (t.opening?.signal.aborted && !await formOpening.restart(t)) return;
     if (!t.ready) await ensureLoaded(t);
     if (active !== t) return;
     notice("");
@@ -724,7 +709,7 @@ async function activate(t, fromTabs = false, restoring = false) {
     else if (structured) {
       showInspector(!t.panelClosed);
       paintDocument(t, false, returningToForm);
-      if (form) for (const [id, x, y] of t.scrolls || []) $(id).scrollTo(x, y);
+      if (form && !await formOpening.restorePanels(t)) return;
     } else {
       editor.setModel(t.model);
       updateEditorAccess(t);
@@ -739,6 +724,7 @@ async function activate(t, fromTabs = false, restoring = false) {
     mark(t);
     return t;
   } catch (e) {
+    if (e.name === "AbortError") return;
     if (active === t) {
       if ((restoring || deferred) && e.status === 404) return tabBar.discard(parent);
       notice(e.message);
@@ -802,9 +788,6 @@ async function init() {
   window.watchMetadata();
   paint();
   if (!projects.nodes.length) return notice("");
-  // 在恢复标签前异步启动语言服务，启动本身不能发起全项目诊断。
-  const first = projects.nodes.find(p => p.cfg && !p.data.delivery.locked && !p.data.delivery.error);
-  if (first) void bslContext.ensureStarted(first.cfg.path);
   if (await supportEditor.restore()) return;
   const restored = await tabBar.restoreSession(session);
   if (restored || active) return;

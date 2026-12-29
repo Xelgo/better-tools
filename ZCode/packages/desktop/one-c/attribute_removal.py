@@ -11,6 +11,7 @@ import threading
 
 from metadata import xml
 from reader_core import core
+from storage import is_removal_name
 import form_titles
 from properties import _spans, _new_slot, inspect_xml, patch_xml
 
@@ -61,7 +62,7 @@ def files(dump, nested=()):
         folder = folders.pop()
         with os.scandir(folder) as entries:
             for item in entries:
-                if item.name.casefold() in EXCLUDED_FOLDERS:
+                if is_removal_name(item.name) or item.name.casefold() in EXCLUDED_FOLDERS:
                     continue
                 info = item.stat(follow_symlinks=False)
                 if item.is_symlink() or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:

@@ -83,6 +83,28 @@ def _linux_client(args, password, options):
         raise
 
 
+def mac_client(args, password, options):
+    data = command_bytes(args[1:], password)
+    read_fd, write_fd = os.pipe()
+    try:
+        child = subprocess.Popen([args[0], "/@", f"/dev/fd/{read_fd}"], pass_fds=(read_fd,), **options)
+    except BaseException:
+        os.close(write_fd)
+        raise
+    finally:
+        os.close(read_fd)
+
+    def send():
+        try:
+            with os.fdopen(write_fd, "wb") as stream:
+                stream.write(data)
+        except BrokenPipeError:
+            pass
+
+    threading.Thread(target=send, daemon=True).start()
+    return child
+
+
 def spawn(args, base, *, batch=False, **options):
     env = process_env(options.get("env"))
     if env is not None:
@@ -98,6 +120,8 @@ def spawn(args, base, *, batch=False, **options):
         # communicate() uses process.args for TimeoutExpired and other diagnostics.
         process.args = args
         return process
+    if sys.platform == "darwin":
+        return mac_client(args, password_bytes(base), options)
     if sys.platform.startswith("linux"):
         return _linux_client(args, password_bytes(base), options)
     directory = temporary_directory(prefix="bt-login-")

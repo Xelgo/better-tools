@@ -1,3 +1,4 @@
+use crate::module_index::ModuleIndex;
 use pyo3::exceptions::{PyInterruptedError, PyValueError};
 use pyo3::prelude::*;
 use std::collections::{HashMap, HashSet};
@@ -33,7 +34,7 @@ fn reserved(name: &str) -> bool {
         .is_some_and(|n| n.chars().count() == 1 && "123456789¹²³".contains(n))
 }
 
-fn invalid(name: &str) -> bool {
+pub(crate) fn invalid(name: &str) -> bool {
     #[cfg(windows)]
     if reserved(name) {
         return true;
@@ -44,7 +45,7 @@ fn invalid(name: &str) -> bool {
 type Folders = Vec<(PathBuf, String)>;
 type Files = HashMap<String, (u64, i128, u64)>;
 
-#[pyfunction]
+#[pyfunction(signature = (folders, kinds, full, recursive, stop, modules=None))]
 pub fn scan(
     py: Python<'_>,
     mut folders: Folders,
@@ -52,13 +53,15 @@ pub fn scan(
     full: bool,
     recursive: bool,
     stop: Option<Py<PyAny>>,
+    modules: Option<&ModuleIndex>,
 ) -> PyResult<(Files, Folders)> {
     py.detach(move || {
         let mut children = Vec::new();
         let mut files = HashMap::new();
         while let Some((folder, prefix)) = folders.pop() {
             check(&stop)?;
-            for (i, entry) in fs::read_dir(folder)?.enumerate() {
+            let mut listing = modules.and_then(|index| index.begin(&folder));
+            for (i, entry) in fs::read_dir(&folder)?.enumerate() {
                 if i % 512 == 511 {
                     check(&stop)?;
                 }
@@ -67,11 +70,16 @@ pub fn scan(
                     .file_name()
                     .into_string()
                     .map_err(|_| PyValueError::new_err("Недопустимое имя файла"))?;
+                if crate::is_removal_name(&name) {
+                    continue;
+                }
                 if name.starts_with('.')
                     || (prefix.is_empty()
                         && name != "Configuration.xml"
                         && !kinds.contains(&name.to_lowercase()))
                 {
+                    // Text search covers more names than the metadata inventory.
+                    listing = None;
                     continue;
                 }
                 let rel = format!("{prefix}{name}");
@@ -86,6 +94,9 @@ pub fn scan(
                     return Err(PyValueError::new_err(format!(
                         "В метаданных обнаружена ссылка · {rel}"
                     )));
+                }
+                if let Some(listing) = &mut listing {
+                    listing.record(&name, &info);
                 }
                 if invalid(&name) {
                     if full {
@@ -124,6 +135,9 @@ pub fn scan(
                     };
                     files.insert(rel, (info.len(), stamp.0, stamp.1));
                 }
+            }
+            if let (Some(index), Some(listing)) = (modules, listing) {
+                index.save(folder, listing);
             }
         }
         Ok((files, children))

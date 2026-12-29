@@ -89,7 +89,7 @@ impl RenameScan<'_> {
                 pyo3::exceptions::PyValueError::new_err("Недопустимое имя файла")
             })?;
             let lower = name.to_lowercase();
-            if self.excluded.contains(&lower) {
+            if crate::is_removal_name(&name) || self.excluded.contains(&lower) {
                 continue;
             }
             let info = entry.metadata()?;
@@ -154,6 +154,11 @@ pub fn modules(
         while let Some(folder) = folders.pop() {
             for entry in fs::read_dir(folder)? {
                 let entry = entry?;
+                let name = entry.file_name();
+                let name = name.to_string_lossy();
+                if crate::is_removal_name(&name) {
+                    continue;
+                }
                 let kind = entry.file_type()?;
                 if kind.is_symlink() {
                     continue;
@@ -165,8 +170,6 @@ pub fn modules(
                         continue;
                     }
                 }
-                let name = entry.file_name();
-                let name = name.to_string_lossy();
                 if kind.is_dir() {
                     if !excluded.contains(&name.to_lowercase()) && !locked.contains(&entry.path()) {
                         folders.push(entry.path());
@@ -183,32 +186,14 @@ pub fn modules(
     })
 }
 
-// The reader has already performed universal newline translation and full
-// Unicode casefold. Casefold never introduces a line break.
-fn lines(text: &str) -> impl Iterator<Item = &str> {
-    text.split([
-        '\n', '\r', '\x0b', '\x0c', '\x1c', '\x1d', '\x1e', '\u{85}', '\u{2028}', '\u{2029}',
-    ])
-}
-
-#[pyfunction]
-pub fn code_matches(
-    py: Python<'_>,
-    original: &str,
-    folded: &str,
-    needle: &str,
-    count: usize,
-) -> Vec<(usize, String)> {
-    py.detach(|| {
-        if !folded.contains(needle) {
-            return Vec::new();
-        }
-        lines(folded)
-            .zip(lines(original))
-            .enumerate()
-            .filter(|(_, (line, _))| line.contains(needle))
-            .take(count)
-            .map(|(i, (_, line))| (i + 1, line.to_owned()))
-            .collect()
+// After universal newline translation Monaco splits on LF, MCP uses splitlines().
+pub(crate) fn lines(text: &str, panel: bool) -> impl Iterator<Item = &str> {
+    text.split(move |c| {
+        c == '\n'
+            || !panel
+                && matches!(
+                    c,
+                    '\r' | '\x0b' | '\x0c' | '\x1c'..='\x1e' | '\u{85}' | '\u{2028}' | '\u{2029}'
+                )
     })
 }

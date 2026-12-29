@@ -50,8 +50,9 @@ class DesignerPasswordTest(unittest.TestCase):
         self.addCleanup(direct.close)
         with workspace_scope(workspace):
             run = in_workspace(batch)
+        protected = "client_auth.mac_client" if sys.platform == "darwin" else "client_auth._linux_client"
         with workspace_scope(direct), patch("client_auth.temporary_directory", side_effect=AssertionError), \
-                patch("client_auth._linux_client", side_effect=AssertionError):
+                patch(protected, side_effect=AssertionError):
             result = run()
             self.assertEqual(popen.call_args.args[0], [*args, "/WA-", "/P", secret])
             self.assertEqual(result.args, args)
@@ -66,14 +67,14 @@ class DesignerPasswordTest(unittest.TestCase):
                 self.assertNotIn("/P", str(failure.exception))
         with workspace_scope(workspace):
             for mode in ("DESIGNER", "ENTERPRISE"):
-                with patch("client_auth._linux_client") as linux, patch("client_auth.write_command") as windows:
+                with patch(protected) as unix, patch("client_auth.write_command") as windows:
                     client_auth.spawn([exe, mode, *args[2:]], base)
-                    self.assertEqual(linux.call_count + windows.call_count, 1)
+                    self.assertEqual((unix.call_count, windows.call_count), (0, 1) if os.name == "nt" else (1, 0))
             for other in (dict(base, windowsAuth=True), dict(base, protectedPassword="")):
                 reader_processes.run_batch(args, client_base=other)
                 self.assertEqual(popen.call_args.args[0], args)
             with patch("client_auth.write_command", side_effect=AssertionError), \
-                    patch("client_auth._linux_client", side_effect=AssertionError):
+                    patch(protected, side_effect=AssertionError):
                 project_setup.generation_id(root, base, "", None, "Test")
                 self.assertIn("/GetConfigGenerationID", popen.call_args.args[0])
                 project_setup.export(root, base, root / "export")
@@ -82,7 +83,7 @@ class DesignerPasswordTest(unittest.TestCase):
         reopened = Workspace(Dump(area))
         self.addCleanup(reopened.close)
         for current in (direct, reopened, None):
-            with workspace_scope(current), patch("client_auth._linux_client", side_effect=ValueError("protected")), \
+            with workspace_scope(current), patch(protected, side_effect=ValueError("protected")), \
                     patch("client_auth.write_command", side_effect=ValueError("protected")):
                 popen.reset_mock()
                 with self.assertRaisesRegex(ValueError, "protected"):

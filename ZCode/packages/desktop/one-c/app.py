@@ -336,7 +336,7 @@ def read_layout(workspace):
         return None
 
 
-def document(dump, rel, raw, *, renames=(), copied=None, form_paths=None):
+def document(dump, rel, raw, *, renames=(), copied=None, form_paths=None, defer_bases=False):
     data=dump.support
     mode,uid=dump.permission(rel,raw,data)
     doc = dict(revision=revision(raw),support=mode,supportId=uid)
@@ -384,7 +384,7 @@ def document(dump, rel, raw, *, renames=(), copied=None, form_paths=None):
             doc['appearanceRules'] = form_appearance.describe(raw, source)
             doc['layout'] = dump.form(rel, raw, source=source, picture_sources=form_resources.picture_sources(renames),
                                       copied=copied, minimal=doc.get("extensionForm", {}).get("minimal", False),
-                                      preview=doc["formPreview"])
+                                      preview=doc["formPreview"], defer_bases=defer_bases)
             if b"Abs>" in raw and form_resources.valid_form(rel):
                 doc["pictureStamps"] = form_resources.picture_stamps(dump.root, rel, raw)
             extension_fields.annotate(dump, source, raw, doc)
@@ -1000,7 +1000,16 @@ class Handler(BaseHTTPRequestHandler):
                 return predefined.Predefined(dump, rel).document()
             if exchange.matches(Path(rel)):
                 return exchange.ExchangeContent(dump, rel).document()
-            return document(dump,rel,dump.path(rel).read_bytes())
+            raw = dump.path(rel).read_bytes()
+            mode = getattr(self, "headers", {}).get("X-Better-Tools-Form")
+            if (rel.endswith("/Ext/Form.xml") and mode == "open-v1" and
+                    (len(raw) >= 16 * 1024 or any(key in raw for key in
+                     (b"<BaseForm", b"DocumentObject.", b"DynamicList", b"<MainAttribute>")))):
+                import form_preview
+                return form_preview.first_view(dump, rel, raw, revision(raw), metadata_stamp(dump, rel))
+            if mode == "properties-v1" and rel.endswith("/Ext/Form.xml"):
+                return document(dump, rel, raw, defer_bases=True)
+            return document(dump, rel, raw)
         raise ValueError(tr('Нет такого запроса'))
 
     def start_stream(self, mime="application/x-ndjson; charset=utf-8"):
@@ -1047,10 +1056,10 @@ class Handler(BaseHTTPRequestHandler):
         pending = []
         binaries = []
         scanned = missed = unavailable_count = count = 0
-        last = time.monotonic()
+        last = last_check = time.monotonic()
 
         def publish(hit=None, *, checked=False, skipped=False, unavailable=False, **end):
-            nonlocal scanned, missed, unavailable_count, last, count
+            nonlocal scanned, missed, unavailable_count, last, last_check, count
             scanned += checked
             missed += skipped
             if unavailable:
@@ -1060,13 +1069,16 @@ class Handler(BaseHTTPRequestHandler):
                 pending.append(hit)
                 count += 1
             now = time.monotonic()
-            if not end and not (hit and count == 1) and len(pending) + len(binaries) < 40 and now - last < 0.1:
+            flush = end or (hit and count == 1) or len(pending) + len(binaries) >= 40 or now - last >= 0.1
+            if flush or now - last_check >= 0.025:
+                if self.gone():
+                    raise ConnectionAbortedError
+                last_check = now
+            if not flush:
                 return
-            if self.gone():
-                raise ConnectionAbortedError
             packet = dict(results=pending, checked=scanned, skipped=missed, unavailable=unavailable_count,
                           binaries=binaries, **end)
-            self.wfile.write((json.dumps(packet, ensure_ascii=False) + "\n").encode())
+            self.wfile.write((json.dumps(packet, ensure_ascii=False) + "\n").encode("utf-8", "backslashreplace"))
             pending.clear()
             binaries.clear()
             last = now
@@ -1122,6 +1134,14 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(body,dict):
                 raise ValueError(tr('Неверный формат запроса'))
             workspace=self.server.workspace
+            if self.path == "/api/preview" and body.get("formBases") is True:
+                import form_preview
+                with self.server.writer:
+                    dump, rel, _ = workspace.resolve(body["path"])
+                result = form_preview.bases(dump, rel, self.gone)
+                if result is not None:
+                    self.reply(result)
+                return
             if self.path == '/api/register-recorders':
                 fqns = body.get('objectFqns')
                 if not isinstance(fqns, list) or not 1 <= len(fqns) <= 100 or not all(
@@ -1302,7 +1322,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply(dict(writes=project_writes.unfinished(workspace)))
                 return
             # 取消不写入项目，不能在合并写锁后面等待。
-            if self.path == '/api/workspace' and body.get('op') in ('stopOperation', 'listExtensions', 'cancelExtensionList'):
+            if self.path == '/api/workspace' and body.get('op') in ('stopOperation', 'listExtensions', 'cancelExtensionList', 'checkDatabase'):
                 self.reply(workspace.change(body))
                 return
             if self.path == '/api/workspace' and body.get('op') != 'finishWrite':
@@ -1587,7 +1607,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def reply(self,payload,status=200,mime='application/json; charset=utf-8',headers=()):
         # При сверке после сохранения оба ответа должны одинаково представлять варианты TypeLink.
-        if isinstance(payload, dict) and "formPreview" in payload and self.headers.get("X-Better-Tools-Form") == "compact-v1":
+        if (isinstance(payload, dict) and "formPreview" in payload and "nodes" in payload
+                and self.headers.get("X-Better-Tools-Form") in ("compact-v1", "open-v1", "properties-v1")):
             import form_preview
             form_preview.compact(payload)
         data=payload if isinstance(payload,bytes) else json.dumps(payload,ensure_ascii=False).encode()

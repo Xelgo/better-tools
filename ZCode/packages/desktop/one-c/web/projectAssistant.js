@@ -423,10 +423,11 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
     });
   }
 
-  // 关闭窗口时上次写入可能还没完成，重新打开时要等它结束再读。
+  // A reopened dialog must read the last change even if the previous dialog closed during a save.
   let savingMode = Promise.resolve();
   function importMode(base, changes) {
-    const address = base.kind === "server" ? { server: base.server, ref: base.ref } : { folder: base.folder };
+    const address = base.kind === "server"
+      ? { server: base.server, ref: base.ref, directRead: base.directRead } : { folder: base.folder };
     const request = () => post({ ...address, ...changes }, "import-mode");
     const result = savingMode.then(request, request);
     if (changes) savingMode = result;
@@ -442,7 +443,8 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
     let entry = app?.base, loading = null, rows = [], choose;
     const base = () => {
       if (!entry) throw Error(tr("Выберите базу из списка или укажите её папку."));
-      return { ...entry, version: val("Version"), useStandalone: $("wsEngine").checked, ...login.values() };
+      return { ...entry, version: val("Version"), useStandalone: entry.kind === "file" && $("wsEngine").checked,
+        ...login.values(), ...db.values($("wsEngine").checked) };
     };
     const exportEngine = () => $("wsEngine")?.value;
     const engines = [["designer", tr("Конфигуратор, один поток")], ["ibcmd", tr("Автономный сервер (ibcmd), все потоки")]];
@@ -528,6 +530,8 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
     let readByWindows, modes;
     const binds = () => main.checked && $("wsBind").checked;
     function showWork() {
+      const autonomous = binds() && work.checked;
+      db.show($("wsEngine").checked || autonomous, autonomous && $("wsKeepConnection").checked);
       configuration.input.closest("label").hidden = $("wsBind").closest("label").hidden = !main.checked;
       $("wsWork").hidden = !binds();
       // 两种连接方式都支持保持连接，切换时只改标签，保留用户选择。
@@ -618,6 +622,9 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
       validate();
     }
     const login = app ? null : loginControls(clear, () => $("wsEngine").checked || (binds() && work.checked));
+    const db = app ? null : window.mountServerDatabase($("wsEngine").closest("label"), {
+      field, select, post, changed: clear, request: base, windowsSupported: state().windowsAuthSupported,
+    });
     function selectBase(value) {
       const matches = value ? state().apps.filter((a) => same(value, a.base)) : [];
       const saved = value === importApp?.base ? importApp : matches.length === 1 ? matches[0] : null;
@@ -626,6 +633,7 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
         (v) => !entry?.version || v === entry.version || v.startsWith(entry.version + "."),
       );
       $("wsVersion").value = version || state().versions[0] || "";
+      db.reset(entry, saved?.id);
       const bound = saved && !entry.listedId ? entry : value?.applicationIds?.length === 1
         ? state().apps.find(a => a.id === value.applicationIds[0])?.base : null;
       modes.select(entry, bound);
@@ -757,7 +765,7 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
           return;
         }
         status(
-          deleteSources ? tr("Проект и исходники удалены безвозвратно") : tr("Проект удалён из рабочей области"),
+          deleteSources ? tr("Проект отключён. Ход удаления исходников виден в панели процессов.") : tr("Проект удалён из рабочей области"),
         );
       },
     );

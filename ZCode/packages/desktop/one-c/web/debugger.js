@@ -97,12 +97,14 @@ window.debugTools = (() => {
 
   function launchDialog(app, { details, field, modal, note, run }) {
     const manual = !ideSettings.profile();
+    const held = app.base.kind === "server" && app.base.useStandalone && app.base.keepConnection;
     const connection = manual
-      ? field(tr("Сервер отладки"), "DebugUrl", "", "", app.base.kind === "server" ? "http://host:1550" : tr("Локальный dbgs")) +
-        field(tr("Псевдоним ИБ"), "DebugAlias", app.base.ref || "DefAlias") +
+      ? field(tr("Сервер отладки"), "DebugUrl", "", "", held ? "ibsrv" : app.base.kind === "server" ? "http://host:1550" : tr("Локальный dbgs")) +
+        field(tr("Псевдоним ИБ"), "DebugAlias", held ? "" : app.base.ref || "DefAlias") +
         `<label class="wsCheck"><input id="dbgAttach" type="checkbox">${esc(tr("Подключиться без запуска клиента"))}</label>`
       : "";
     const content = note(app.base.name + " · " + details(app.base)) +
+      (held ? note(tr("Для отладки через ibsrv выберите тонкий клиент той же версии. Оставьте адрес и псевдоним пустыми. Для толстого клиента и подключения к запущенному сеансу нужен кластер.")) : "") +
       '<div class="dbgProfilePicker">' + ideSettings.profilePicker() +
       `<button type="button" id="dbgEditProfiles" title="${esc(tr("Настроить профили"))}" aria-label="${esc(tr("Настроить профили"))}">` +
       icon("settings") + '</button></div><p id="dbgProfileSummary"></p>' +

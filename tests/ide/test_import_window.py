@@ -25,7 +25,7 @@ AGENT = "Держать соединение с базой через агент
 SECRET = "protected"
 
 
-class ImportWindow(unittest.TestCase):
+class ImportWindowFixture(unittest.TestCase):
     for name in ("workspace", "change", "base", "until"):
         locals()[name] = getattr(connection.BaseConnection, name)
     for name in ("sources", "finish"):
@@ -59,6 +59,8 @@ class ImportWindow(unittest.TestCase):
         self.ws = self.workspace(self.outside, cleanup=self.ide.callback)
         self.ws.platform.versions = {"8.3.27.2490": self.folder}
         server = app.WorkspaceServer(("127.0.0.1", 0), app.Handler)
+        # Let server_close finish /api/local-platform before removing the workspace used by PowerShell.
+        server.daemon_threads = False
         self.ide.callback(server.server_close)
         server.workspace, server.writer = self.ws, self.ws.writer
         server.workspace_key, server.mcp_enabled = root_key(self.outside), True
@@ -107,6 +109,8 @@ class ImportWindow(unittest.TestCase):
         self.assertEqual(sent.value.post_data_json["base"]["useStandalone"], way)
         return sent.value.post_data_json, way
 
+
+class ImportWindow(ImportWindowFixture):
     def saved(self):
         """The base of the application that belongs to the last project."""
         application = self.ws.state["apps"][-1]
@@ -341,8 +345,23 @@ class ImportWindow(unittest.TestCase):
         expect(self.field(WORK)).to_be_checked()
         expect(self.field(KEEP)).to_be_checked()
         self.choose("Серверная")
-        self.restricted("только Конфигуратор")
+        expect(self.field(WAY)).not_to_be_checked()
+        expect(self.field(WORK)).not_to_be_checked()
         expect(self.field(AGENT)).to_be_checked()
+        self.choose("Вторая")
+        expect(self.field(WORK)).not_to_be_checked()
+        expect(self.field(AGENT)).not_to_be_checked()
+
+    def test_server_work_choices_survive_cancel_and_restart(self):
+        self.window("Серверная")
+        self.field(WORK).check()
+        self.check_and_cancel(KEEP)
+        self.ide.close()
+        self.start_ide()
+        self.window("Серверная")
+        expect(self.field(WAY)).not_to_be_checked()
+        expect(self.field(WORK)).to_be_checked()
+        expect(self.field(KEEP)).to_be_checked()
         self.choose("Вторая")
         expect(self.field(WORK)).not_to_be_checked()
         expect(self.field(AGENT)).not_to_be_checked()
@@ -440,16 +459,213 @@ class ImportWindow(unittest.TestCase):
         expect(self.field(AGENT)).to_be_enabled()
 
     def test_server_base(self):
-        for number, keep in enumerate((False, True)):
-            self.window("Серверная")
-            self.restricted("только Конфигуратор")
-            self.field(AGENT).set_checked(keep)
-            self.page.fill("#wsLabel", f"Серверная {number}")
-            request, standalone = self.submit()
-            self.assertFalse(standalone)
-            self.assertEqual(request["application"], dict(useStandalone=False, keepConnection=keep))
-            self.assertEqual(self.saved(), (False, keep))
-            self.assertEqual(self.ws.state["apps"][-1]["base"]["kind"], "server")
+        for number, (way, work, keep) in enumerate(product((False, True), repeat=3)):
+            with self.subTest(way=way, work=work, keep=keep):
+                self.window("Серверная")
+                page = self.page
+                for label in (WAY, WORK):
+                    expect(self.field(label)).to_be_enabled()
+                    if number == 0:
+                        expect(self.field(label)).not_to_be_checked()
+                self.field(WAY).set_checked(way)
+                self.field(WORK).set_checked(not work)
+                self.field(AGENT if work else KEEP).set_checked(keep)
+                self.field(WORK).set_checked(work)
+                hold = self.field(KEEP if work else AGENT)
+                expect(hold).to_be_visible()
+                self.assertEqual(hold.is_checked(), keep)
+                if way or work:
+                    expect(page.locator("#wsDbWarning")).to_be_visible()
+                    if page.locator("#wsDbWindows").is_visible():
+                        page.uncheck("#wsDbWindows")
+                    page.fill("#wsDbUser", "Reader")
+                    page.check("#wsDbIsolated")
+                    page.click("#wsConnection summary")
+                    page.fill("#wsUser", "Developer")
+                else:
+                    expect(page.locator("#wsDatabaseFields")).to_be_hidden()
+                page.fill("#wsLabel", f"Серверная {number}")
+                with patch("project_setup.server_generation", return_value="a" * 40):
+                    request, _ = self.submit()
+                self.assertEqual(request["base"]["directRead"], way)
+                self.assertEqual(request["application"], dict(useStandalone=work, keepConnection=keep))
+                self.assertEqual(self.saved(), (work, keep))
+                self.assertEqual(self.ws.state["apps"][-1]["base"]["kind"], "server")
+
+    def test_server_mode_read_failure(self):
+        self.window("Файловая")
+        page = self.page
+        message = "Не удалось прочитать настройки"
+        with patch.object(ide_settings, "import_mode", side_effect=ValueError(message)):
+            page.fill("#wsBase", "Серверная")
+            page.press("#wsBase", "Enter")
+            expect(page.locator("#wsError")).to_have_text(message)
+            for name in ("wsReadExtensions", "wsApply", "wsEngine", "wsWorkEngine"):
+                expect(page.locator("#" + name)).to_be_disabled()
+            expect(page.locator("#wsDatabaseFields")).to_be_hidden()
+        self.choose("Файловая")
+        self.choose("Серверная")
+        expect(page.locator("#wsError")).to_be_empty()
+        expect(self.field(WAY)).to_be_enabled()
+        expect(self.field(WAY)).not_to_be_checked()
+
+    def test_server_export_after_restart_without_binding(self):
+        self.window("Серверная")
+        self.field(BIND).uncheck()
+        self.field(WAY).check()
+        self.choose("Файловая")
+        self.assertFalse(self.ws.state["apps"])
+        self.ide.close()
+        self.start_ide()
+        self.window("Серверная")
+        expect(self.field(WAY)).to_be_checked()
+        expect(self.field(WORK)).not_to_be_checked()
+        expect(self.page.locator("#wsDbWarning")).to_be_visible()
+        for server, ref, expected in (("LOCALHOST", "DEMO", True), ("other", "demo", False),
+                                      ("localhost", "other", False)):
+            mode = ide_settings.import_mode(self.ws, dict(server=server, ref=ref))
+            self.assertIs(mode["useStandalone"], expected)
+
+    def test_database_fields(self):
+        self.window("Серверная")
+        page = self.page
+        self.field(WAY).check()
+        warning = page.locator("#wsDbWarning")
+        expect(warning).to_be_visible()
+        expect(warning).to_have_text("Экспериментальный режим, возможны сбои")
+        expect(page.locator("#wsDbServer")).to_have_value("localhost")
+        expect(page.locator("#wsDbName")).to_have_value("demo")
+        expect(page.locator("#wsDbms")).to_have_value("MSSQLServer")
+        expect(page.locator("#wsDbPassword")).to_have_attribute("type", "password")
+        positions = page.evaluate("""() => [...document.querySelectorAll(
+            'label:has(#wsEngine), #wsDatabaseFields > *')].filter(e => e.offsetHeight)
+            .map(e => { const r = e.getBoundingClientRect(); return [r.left, r.top, r.bottom]; })""")
+        self.assertGreaterEqual(len(positions), 8)
+        for prior, current in zip(positions, positions[1:]):
+            self.assertAlmostEqual(current[0] - positions[0][0], 24, delta=1)
+            self.assertAlmostEqual(current[1] - prior[2], 8, delta=1)
+        page.select_option("#wsDbms", "PostgreSQL")
+        page.fill("#wsDbServer", "db:5432")
+        page.fill("#wsDbName", "sample")
+        page.fill("#wsDbUser", "Reader")
+        page.fill("#wsDbPassword", "demo-db-secret")
+        page.check("#wsDbIsolated")
+        page.click("#wsConnection summary")
+        page.fill("#wsUser", "Developer")
+        with (patch("server_database.check_connection") as probe,
+              patch("project_setup.server_generation", return_value="a" * 40) as gen):
+            page.click("#wsCheckDatabase")
+            expect(page.locator("#wsDatabaseStatus")).to_contain_text("Подключение установлено")
+            probe.assert_called_once_with(gen.call_args.args[1]["database"])
+            self.assertEqual(gen.call_args.args[1]["database"]["protectedPassword"], SECRET)
+            request, _ = self.submit()
+        self.assertTrue(request["base"]["directRead"])
+        saved = self.ws.state["apps"][-1]["base"]
+        self.assertEqual(saved["database"], dict(dbms="PostgreSQL", server="db:5432", name="sample",
+                                                 user="Reader", isolated=True, protectedPassword=SECRET))
+        for output in (self.ws.file.read_text("utf8"), str(self.ws.view()), str(self.ws.events.read(0))):
+            self.assertNotIn("demo-db-secret", output)
+        self.assertNotIn(SECRET, str(self.ws.view()))
+        self.ide.close()
+        self.start_ide()
+        self.window("Серверная")
+        page = self.page
+        warning = page.locator("#wsDbWarning")
+        expect(warning).to_be_visible()
+        expect(self.field(WAY)).to_be_checked()
+        expect(self.field(WORK)).not_to_be_checked()
+        expect(page.locator("#wsDbUser")).to_have_value("Reader")
+        expect(page.locator("#wsKeepDbPassword")).to_be_checked()
+        self.field(WAY).uncheck()
+        expect(warning).to_be_hidden()
+        self.choose("Файловая")
+        expect(page.locator("#wsDatabaseFields")).to_be_hidden()
+        self.ide.close()
+        self.start_ide()
+        self.window("Серверная")
+        expect(self.field(WAY)).not_to_be_checked()
+        expect(self.page.locator("#wsDatabaseFields")).to_be_hidden()
+
+    def test_server_work(self):
+        self.window("Серверная")
+        page = self.page
+        self.field(WORK).check()
+        expect(page.locator("#wsDbWarning")).to_be_visible()
+        expect(self.field(WAY)).not_to_be_checked()
+        expect(page.locator("#wsDbDebug")).to_be_hidden()
+        self.field(KEEP).check()
+        expect(page.locator("#wsDbDebug")).to_be_visible()
+        expect(page.locator("#wsDbDebug")).to_contain_text("тонкий клиент")
+        self.field(KEEP).uncheck()
+        expect(page.locator("#wsDbDebug")).to_be_hidden()
+        if page.locator("#wsDbWindows").is_visible():
+            page.uncheck("#wsDbWindows")
+        page.fill("#wsDbUser", "Test")
+        page.check("#wsDbIsolated")
+        page.click("#wsConnection summary")
+        page.fill("#wsUser", "Developer")
+        # Choosing direct import and then changing one's mind must not reset the working mode.
+        self.field(WAY).check()
+        self.field(WAY).uncheck()
+        expect(self.field(WORK)).to_be_checked()
+        expect(page.locator("#wsDbWarning")).to_be_visible()
+        request, way = self.submit()
+        self.assertFalse(way)
+        self.assertFalse(request["base"]["directRead"])
+        self.assertEqual(self.saved(), (True, False))
+        base = self.ws.state["apps"][-1]["base"]
+        self.assertEqual((base["database"]["user"], base["user"]), ("Test", "Developer"))
+        self.assertNotIn("directRead", base)
+        self.ide.close()
+        self.start_ide()
+        self.window("Серверная")
+        expect(self.field(WAY)).not_to_be_checked()
+        expect(self.field(WORK)).to_be_checked()
+        expect(self.page.locator("#wsDbIsolated")).to_be_checked()
+
+    def test_database_properties(self):
+        base = dict(kind="server", server="localhost:1541", ref="demo", name="Server")
+        self.change(self.ws, op="bind", owner="main", base=base)
+        page = self.page
+        page.goto(self.url)
+        wait_for_ide(page)
+        def properties():
+            connection.BaseConnection.properties(self, page, "Server")
+        properties()
+        expect(page.locator("#wsDbWarning")).to_be_hidden()
+        page.check("#wsReadServer")
+        expect(page.locator("#wsDbWarning")).to_have_text("Экспериментальный режим, возможны сбои")
+        expect(page.locator("#wsDbWarning")).to_be_visible()
+        expect(page.locator("#wsDbServer")).to_have_value("localhost")
+        if page.locator("#wsDbWindows").is_visible():
+            page.uncheck("#wsDbWindows")
+        page.fill("#wsDbUser", "Reader")
+        page.fill("#wsDbPassword", "demo-db-secret")
+        page.click("#wsApply")
+        expect(page.locator("#wsDialog")).to_be_hidden()
+        self.assertTrue(ide_settings.import_mode(self.ws, base)["useStandalone"])
+        properties()
+        expect(page.locator("#wsKeepDbPassword")).to_be_checked()
+        expect(page.locator("#wsDbPassword")).to_have_value("")
+        page.check("#wsUseStandalone")
+        page.uncheck("#wsReadServer")
+        page.check("#wsKeepConnection")
+        expect(page.locator("#wsDbDebug")).to_be_visible()
+        page.uncheck("#wsKeepConnection")
+        expect(page.locator("#wsDbWarning")).to_be_visible()
+        page.fill("#wsUser", "Developer")
+        page.check("#wsDbIsolated")
+        page.click("#wsApply")
+        expect(page.locator("#wsDialog")).to_be_hidden()
+        self.assertFalse(ide_settings.import_mode(self.ws, base)["useStandalone"])
+        properties()
+        expect(page.locator("#wsReadServer")).not_to_be_checked()
+        expect(page.locator("#wsUseStandalone")).to_be_checked()
+        expect(page.locator("#wsDbIsolated")).to_be_checked()
+        page.fill("#wsDbServer", "other")
+        expect(page.locator("#wsDbIsolated")).not_to_be_checked()
+        expect(page.locator("#wsKeepDbPassword")).to_be_hidden()
+        expect(page.locator("#wsDbPassword")).to_be_enabled()
 
     def test_no_platform(self):
         self.ws.platform.versions = {}
@@ -458,11 +674,14 @@ class ImportWindow(unittest.TestCase):
 
     def test_platform_without_ibcmd(self):
         self.ws.platform.versions["8.3.1"] = self.outside
+        self.ws.platform.versions["8.3.27.2500"] = self.outside
         self.window("Файловая")
         self.field(WORK).check()
         self.field(KEEP).check()
         self.page.click("#wsConnection summary")
         self.page.select_option("#wsVersion", "8.3.1")
+        self.restricted("нет ibcmd")
+        self.page.select_option("#wsVersion", "8.3.27.2500")
         self.restricted("нет ibcmd")
         expect(self.field(AGENT)).to_be_checked()
         self.field(AGENT).uncheck()
@@ -470,9 +689,50 @@ class ImportWindow(unittest.TestCase):
         self.page.select_option("#wsVersion", "8.3.27.2490")
         for label in (WAY, WORK, KEEP):
             expect(self.field(label)).to_be_checked()
-        self.page.select_option("#wsVersion", "8.3.1")
+        self.page.select_option("#wsVersion", "8.3.27.2500")
         self.assertFalse(self.submit()[1])
         self.assertEqual(self.saved(), (False, True))
+
+    def test_server_without_ibcmd(self):
+        self.ws.platform.versions["8.3.27.2500"] = self.outside
+        self.window("Серверная")
+        self.field(WAY).check()
+        page = self.page
+        page.click("#wsConnection summary")
+        page.select_option("#wsVersion", "8.3.27.2500")
+        self.restricted("нет ibcmd")
+        expect(page.locator("#wsApply")).to_be_enabled()
+        page.keyboard.press("Escape")
+        base = dict(kind="server", server="localhost", ref="demo", name="Server", version="8.3.27.2500")
+        self.change(self.ws, op="bind", owner="main", base=base)
+        page.goto(self.url)
+        wait_for_ide(page)
+        connection.BaseConnection.properties(self, page, "Server")
+        expect(page.locator("#wsReadServer")).to_be_disabled()
+        expect(page.locator("#wsUseStandalone")).to_be_disabled()
+        page.select_option("#wsVersion", "8.3.27.2490")
+        expect(page.locator("#wsReadServer")).to_be_enabled()
+        expect(page.locator("#wsUseStandalone")).to_be_enabled()
+        page.check("#wsReadServer")
+        page.check("#wsUseStandalone")
+        page.fill("#wsUser", "Developer")
+        if page.locator("#wsDbWindows").is_visible():
+            page.uncheck("#wsDbWindows")
+        page.fill("#wsDbUser", "Reader")
+        page.check("#wsDbIsolated")
+        page.select_option("#wsVersion", "8.3.27.2500")
+        for selector in ("#wsReadServer", "#wsUseStandalone"):
+            expect(page.locator(selector)).to_be_disabled()
+            expect(page.locator(selector)).to_be_checked()
+        expect(page.locator("#wsCheckDatabase")).to_be_hidden()
+        page.click("#wsApply")
+        expect(page.locator("#wsDialog")).to_be_hidden()
+        saved = self.ws.state["apps"][0]["base"]
+        self.assertEqual(saved["version"], "8.3.27.2500")
+        self.assertTrue(saved["directRead"])
+        self.assertTrue(saved["useStandalone"])
+        self.assertTrue(saved["database"]["isolated"])
+        self.assertEqual(saved["database"]["user"], "Reader")
 
     def test_preserve_designer_agent(self):
         self.change(self.ws, op="bind", owner="main", base=self.base("Файловая", keepConnection=True))
@@ -647,7 +907,11 @@ class ImportWindow(unittest.TestCase):
         self.field(WAY).uncheck()
         expect(self.field(WORK)).to_be_checked()
         self.choose("Серверная")
-        self.restricted("только Конфигуратор")
+        expect(self.field(WAY)).to_be_enabled()
+        expect(self.field(WAY)).not_to_be_checked()
+        expect(self.page.locator("#wsDatabaseFields")).to_be_hidden()
+        expect(self.field(WORK)).to_be_enabled()
+        expect(self.field(WORK)).not_to_be_checked()
         self.choose("Вторая")
         for label in (WAY, WORK, KEEP):
             expect(self.field(label)).to_be_checked()
@@ -795,7 +1059,17 @@ class ImportWindow(unittest.TestCase):
         base = self.ws.state["apps"][-1]["base"]
         self.assertEqual((base["user"], base["protectedPassword"]), ("Тест", SECRET))
 
-    def test_windows_login(self):
+    def test_sql_server_defaults(self):
+        self.simulate_windows()
+        self.window("Серверная")
+        page = self.page
+        self.field(WAY).check()
+        expect(page.locator("#wsDbWindows")).to_be_checked()
+        expect(page.locator("#wsDbUser")).to_be_hidden()
+        page.select_option("#wsDbms", "PostgreSQL")
+        expect(page.locator("#wsDbUser")).to_be_visible()
+
+    def simulate_windows(self):
         def windows(route):
             if route.request.method != "GET":
                 return route.continue_()
@@ -803,6 +1077,9 @@ class ImportWindow(unittest.TestCase):
             route.fulfill(response=response, json=dict(response.json(), windowsAuthSupported=True))
 
         self.page.route("**/api/workspace?*", windows)
+
+    def test_windows_login(self):
+        self.simulate_windows()
         self.window("Файловая")
         self.page.click("#wsConnection summary")
         self.field(WAY).uncheck()

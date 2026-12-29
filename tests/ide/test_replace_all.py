@@ -399,6 +399,27 @@ class ReplaceAll(Browser):
         self.assertEqual(file.read_bytes(), raw)
         self.assertFalse(list(file.parent.glob(".zcode-*")))
 
+    def test_limit_then_whole_word_and_replace(self):
+        common = "МаркерСтроки " * 1001
+        write(self.root, COMMON, common)
+        write(self.root, MANAGER, "// Маркер")
+        with self.session() as page:
+            page.keyboard.press("ControlOrMeta+Shift+f")
+            page.fill("#wsQuery", "Маркер")
+            page.click("#searchStart")
+            expect(page.locator("#searchProgress")).to_contain_text("Показаны первые 1000")
+            expect(page.locator("#wsHits button")).to_have_count(1000)
+            page.check("#searchWord")
+            page.click("#searchStart")
+            expect(page.locator("#wsHits button")).to_have_count(1)
+            expect(page.locator("#wsHits button")).to_contain_text("// Маркер")
+            page.click("#toggleReplace")
+            page.fill("#replaceText", "Замена")
+            expect(page.locator("#replaceApply")).to_have_text("Заменить (1)")
+            self.apply(page, 1)
+            self.assertEqual((self.root / MANAGER).read_text("utf-8-sig"), "// Замена")
+            self.assertEqual((self.root / COMMON).read_text("utf-8-sig"), common)
+
     def test_limit_and_time(self):
         files = [self.root / f"Batch{i}.bsl" for i in range(200)]
         for file in files:

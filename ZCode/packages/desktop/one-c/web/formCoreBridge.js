@@ -7,6 +7,11 @@ window.formCoreBridge = (() => {
     <style>
       #form-preview { display:flex; width:100%; height:100% }
       .fp-scene-viewport, .fp-body { overflow-anchor:none }
+      .fp-commandbar[data-loading]::after {
+        content:attr(data-loading); position:absolute; left:var(--commands-left); top:var(--commands-top);
+        transform:translateY(-50%); pointer-events:none; white-space:nowrap
+      }
+      .fp-commandbar > :is(.pendingCommand, .pendingCommand ~ *) {visibility:hidden}
       .noCommand {opacity:.65}
       img.singlePixel {object-fit: none !important}
       /* Disabled preview widgets swallow clicks. Hit their selectable wrapper instead. */
@@ -46,9 +51,15 @@ window.formCoreBridge = (() => {
   }
 
   function expand(doc) {
+    const rows = expandRows(doc);
+    while (!rows.next().done) { /* Legacy callers need the entire document synchronously. */ }
+  }
+
+  function* expandRows(doc) {
     const { propertyTemplates, linkTargets } = doc;
     const choices = doc.baseFormAttributes && linkTargets ? new Map() : null;
-    for (const { id, props } of doc.nodes) {
+    for (const node of doc.nodes) {
+      const { id, props } = node;
       for (let i = 0; i < props.length; i++) {
         const entry = props[i];
         if (typeof entry === "number") {
@@ -68,6 +79,7 @@ window.formCoreBridge = (() => {
           });
         }
       }
+      yield node;
     }
     if (choices?.size) compactLinks.set(doc.nodes, { targets: linkTargets, choices });
     delete doc.linkTargets;
@@ -114,16 +126,17 @@ window.formCoreBridge = (() => {
   }
 
   // XML ids survive a reorder. The inspector uses paths into the uncommitted document instead.
-  function index(t, model) {
+  function index(t, model, doc = t.doc, prior) {
     const refs = new Map(), ids = new Map(), names = new Map(), unbound = new Set();
     function visit(node) {
       if (!node) return;
       if (node.name && node.ref) names.set(node.name, node.ref);
       for (const child of [...node.children || [], ...node.bar || []]) visit(child);
     }
-    visit(t.doc.layout);
+    visit(doc.layout);
+    if (doc.firstView) for (const [name, ref] of Object.entries(doc.layout.parts)) names.set(name, ref);
     const commands = new Map(model.commands.map(cmd => ["Form.Command." + cmd.name, cmd.properties]));
-    for (const node of t.doc.nodes) {
+    for (const node of doc.nodes || []) {
       if (node.kind.endsWith("Addition") || node.kind === "AutoCommandBar") names.set(node.name, node.id);
     }
     const inputs = new Map();
@@ -132,7 +145,7 @@ window.formCoreBridge = (() => {
       const ref = names.get(item.name);
       if (ref && item.id != null) {
         if (item.tag === "InputField" && !table && item.authoredProperties) {
-          const width = t.byId.get(ref)?.props.find(p => p.key === "Width");
+          const width = t.byId?.get(ref)?.props.find(p => p.key === "Width");
           if (width) inputs.set(width.id, item);
         }
         refs.set(String(item.id), ref);
@@ -148,7 +161,7 @@ window.formCoreBridge = (() => {
           const command = commands.get(item.properties.CommandName);
           if (command?.Picture) item.properties.Picture = command.Picture;
         }
-        if (item.tag === "Button" && item.properties.CommandName === "0" && !item.properties.Title) {
+        if (item.tag === "Button" && item.properties.CommandName === "0" && (!item.properties.Title || prior?.unbound.has(ref))) {
           item.properties.Title = item.name;
           unbound.add(ref);
         }
@@ -175,7 +188,7 @@ window.formCoreBridge = (() => {
       map.controls.get(ref).push(el);
       if (el.dataset.control !== ref) el.dataset.control = ref;
       el.classList.toggle("noCommand", map.unbound.has(ref));
-      const drag = !!t.byId.get(ref)?.orderGroup;
+      const drag = !!t.byId?.get(ref)?.orderGroup;
       if (el.getAttribute("draggable") !== String(drag)) el.draggable = drag;
       el.classList.toggle("controlSelected", ref === t.ref || !!t.multi?.has(ref));
     }
@@ -187,10 +200,13 @@ window.formCoreBridge = (() => {
   function resolver(frame, t) {
     const batch = async (files, exists, limit, filter) => {
       if (!frame.isConnected) return files.map(() => null);
-      const response = await metadataTools.post("preview", {
+      const cached = filter === "md-links" && !exists && frame.bases
+        ? await frame.bases.links(files, limit) : null;
+      if (!frame.isConnected || active !== t) return files.map(() => null);
+      const items = cached ?? (await metadataTools.post("preview", {
         path: t.path, formContext: { files, exists, limit, filter },
-      });
-      return response.items.map(item => {
+      }, null, t.opening?.signal)).items;
+      return items.map(item => {
         if (exists || item == null) return item;
         const bytes = atob(item);
         const result = new Uint8Array(bytes.length);
@@ -228,6 +244,8 @@ window.formCoreBridge = (() => {
   }
 
   function leave(t) {
+    t.opening?.abort();
+    t.panelWork?.abort();
     const frame = $("preview").firstElementChild;
     if (frame?.t === t) release(frame);
   }
@@ -250,6 +268,7 @@ window.formCoreBridge = (() => {
         target.classList.toggle("singlePixel", target.naturalWidth === 1 && target.naturalHeight === 1);
     }, true);
     doc.addEventListener("contextmenu", event => {
+      if (!frame.t.ready) return event.preventDefault();
       const rect = frame.getBoundingClientRect();
       formRemoval.context({
         target: event.target, currentTarget: $("preview"), preventDefault: () => event.preventDefault(),
@@ -262,6 +281,19 @@ window.formCoreBridge = (() => {
       setTimeout(() => { if (frame.click === event) frame.click = null; }, 0);
     }, true);
     doc.addEventListener("keydown", event => {
+      if (!frame.t.ready) {
+        if (event.key === "F4" && !event.altKey && !event.ctrlKey && !event.metaKey) {
+          event.preventDefault();
+          $("panelToggle").click();
+        } else if (event.key === "Delete" && !event.repeat && frame.t.ref) {
+          event.preventDefault();
+          const ref = frame.t.ref;
+          formOpening.whenReady(frame.t, () => {
+            if (frame.t.ref === ref) $("preview").dispatchEvent(new KeyboardEvent("keydown", event));
+          });
+        }
+        return;
+      }
       if (event.key === "Escape") return;
       if (event.key === "Delete" || event.ctrlKey || event.metaKey) {
         const forwarded = new KeyboardEvent("keydown", event);
@@ -308,7 +340,7 @@ window.formCoreBridge = (() => {
     frame.resizeRequest = null;
     if (!size?.width || !size.height || !frame.isConnected || frame.request) return;
     if (frame.style.width === size.width + "px" && frame.style.height === size.height + "px") return;
-    if (!frame.drawn) return;
+    if (!frame.drawn || !frame.t.ready) return;
     const request = { ...size, doc: frame.t.doc, drawn: frame.drawn, times: {}, resize: true };
     frame.resizeRequest = request;
     frame.resizeTimer = setTimeout(async () => {
@@ -373,7 +405,7 @@ window.formCoreBridge = (() => {
 
   const traces = [];
   function record(request, path) {
-    const entry = { path, nodes: request.doc.nodes.length, ...request.times, totalMs: performance.now() - request.start };
+    const entry = { path, nodes: request.doc.nodes?.length || 0, ...request.times, totalMs: performance.now() - request.start };
     for (const key in entry) if (typeof entry[key] === "number") entry[key] = Math.round(entry[key] * 10) / 10;
     traces.push(entry);
     if (traces.length > 100) traces.shift();
@@ -413,8 +445,9 @@ window.formCoreBridge = (() => {
       worker.onmessageerror = () => task.reject(Error("Layout message"));
       frame.number ??= ++sequence;
       // Structured cloning preserves each edit's reference into model.
-      worker.postMessage({ owner: frame.number, width, height, model: { ...model, commonPictures }, edits });
-      const { result, layoutMs, picturesMs } = await task.promise;
+      worker.postMessage({ owner: frame.number, width, height, opening: !!request.doc.firstView, model: { ...model, commonPictures }, edits });
+      const { result, layoutMs, picturesMs, reused } = await task.promise;
+      if (reused) request.times.reused = true;
       Object.assign(request.times, { layoutMs, picturesMs, workerMs: performance.now() - start });
       if (current(frame, request)) {
         if (request.resize || (width === root.clientWidth && height === root.clientHeight)) return result;
@@ -503,20 +536,26 @@ window.formCoreBridge = (() => {
     const edits = widthEdits(frame, request);
     if (edits && await resizeFields(frame, request, edits)) return;
     if (!current(frame, request)) return;
-    const draft = t.removed.length || Object.keys(t.changes).length || Object.keys(t.orders).length;
+    const draft = t.removed?.length || Object.keys(t.changes).length || Object.keys(t.orders).length;
     if (draft) request.controller = new AbortController();
     const [, data] = await Promise.all([frame.ready, draft ? metadataTools.post("preview", {
       path: t.path, revision: t.revision, structure: t.structure, changes: t.changes,
       orders: t.orders, removed: t.removed, renderDraft: true, ownerDraft: formElementsDraft.ownerDraft(t),
     }, null, request.controller.signal) : source]);
+    // 分开属性面板的首次绘制和自动命令的模型解析，让窗口先处理输入。
+    if (frame.drawn?.prepared && !draft) await formOpening.nextFrame();
     if (!current(frame, request)) return;
     const loaded = performance.now();
     const api = frame.api;
     const providers = frame.contentWindow.PreviewProviders;
-    const xml = source.base && t.doc.extensionForm?.minimal ? withInheritedControls(data.xml, source.base) : data.xml;
+    const xml = source.base && request.doc.extensionForm?.minimal ? withInheritedControls(data.xml, source.base) : data.xml;
     if (!frame.resolver) frame.resolver = resolver(frame, t);
     if (frame.xml !== xml) {
-      frame.context = frame.resolver.resolve(source.file, xml);
+      if (request.doc.firstView) {
+        const first = Promise.withResolvers();
+        frame.complete = frame.resolver.resolve(source.file, xml, first.resolve);
+        frame.context = Promise.race([first.promise, frame.complete]);
+      } else frame.context = frame.resolver.resolve(source.file, xml);
       frame.xml = xml;
     }
     const context = await frame.context;
@@ -542,25 +581,120 @@ window.formCoreBridge = (() => {
         if (old && old.mime === picture?.mime && old.data === picture?.data) model.commonPictures[key] = old;
       }
     }
-    const map = index(t, model);
+    const map = index(t, model, request.doc);
     Object.assign(request.times, { draftMs: loaded - request.start, contextMs: resolved - loaded, parseMs: performance.now() - resolved });
     const output = await measure(frame, request, model);
+    request.prepared?.();
     if (!current(frame, request)) return;
     request.times.background = !!output;
     const start = performance.now();
     frame.map = map;
+    const restore = frame.drawn ? preserveScroll(frame) : null;
     const onSelect = item => {
       const ref = frame.map.names.get(item.name) || frame.map.refs.get(String(item.id));
-      if (ref && active === t && frame.isConnected) selectItem(t, ref, false, true, frame.click);
+      if (!ref || active !== t || !frame.isConnected) return;
+      if (t.ready) selectItem(t, ref, false, true, frame.click);
+      else {
+        t.ref = ref;
+        frame.highlightForm(t, false);
+      }
     };
-    api.render(model, frame.root, {
-      theme85: look, windowTitle: source.title, onSelect, madeLayout: output,
-      preserveScroll: () => preserveScroll(frame),
-    });
+    const options = { theme85: look, windowTitle: source.title, onSelect, preserveScroll: () => preserveScroll(frame) };
+    // Command bar observers and caption checks must see the final placement
+    // in their first animation frame, even when the worker is busy.
+    api.render(model, frame.root, { ...options, madeLayout: output });
+    restore?.();
     frame.highlightForm(t, request.focus);
     request.times.domMs = performance.now() - start;
     frame.drawn = { ...request, model };
-    record(request, "full");
+    record(request, request.doc.firstView ? "first" : "full");
+  }
+
+  function start(t) {
+    const frame = create(t);
+    // Load both copies of the renderer alongside the request for XML.
+    frame.ready.catch(() => {}); // render awaits the same promise and handles errors
+    try { worker ||= new Worker(new URL("formCoreWorker.js", document.baseURI)); }
+    catch { frame.noWorker = true; }
+    return frame;
+  }
+
+  // 全局命令可能将已显示的菜单移到另一组。保留原有高度，等分组完成再显示这部分。
+  function waitForCommands(root, leading) {
+    const bar = root.querySelector('[data-tag="AutoCommandBar"] .fp-commandbar');
+    if (!bar || !leading) return;
+    const pending = [...bar.children].find(el => !leading.includes(el.dataset.name));
+    const bounds = bar.getBoundingClientRect();
+    const parent = bar.offsetParent?.getBoundingClientRect() || bounds;
+    const start = pending?.getBoundingClientRect().left || bar.lastElementChild?.getBoundingClientRect().right || bounds.left;
+    bar.style.setProperty("--commands-left", start - parent.left + "px");
+    bar.style.setProperty("--commands-top", bounds.top + bounds.height / 2 - parent.top + "px");
+    bar.setAttribute("aria-busy", "true");
+    bar.dataset.loading = tr("Загрузка…");
+    pending?.classList.add("pendingCommand");
+    return () => {
+      delete bar.dataset.loading;
+      bar.removeAttribute("aria-busy");
+      bar.style.removeProperty("--commands-left");
+      bar.style.removeProperty("--commands-top");
+      pending?.classList.remove("pendingCommand");
+    };
+  }
+
+  async function first(frame, doc, prepared, bases) {
+    const t = frame.t;
+    frame.bases = bases;
+    const look = previewLook(doc.layout);
+    const request = { doc, look, prepared, changes: {}, times: {}, start: performance.now() };
+    frame.request = request;
+    try {
+      await render(frame, t, request);
+      if (!current(frame, request)) return;
+      frame.commandsReady = waitForCommands(frame.root, doc.layout.leadingButtons);
+      notice("");
+      // Let the first frame reach the screen before expanding the inspector data.
+      await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+      if (!current(frame, request)) return;
+      const initial = await frame.context;
+      const complete = await frame.complete;
+      frame.context = frame.complete;
+      frame.commandsChanged = complete.commonCommands !== initial.commonCommands;
+    } catch (error) {
+      if (current(frame, request)) {
+        console.warn("Form preview", error);
+        refreshContext(t);
+        frame.commandsChanged = true;
+      }
+    } finally {
+      frame.bases = frame.complete = null;
+      prepared();
+      if (frame.request === request) frame.request = null;
+    }
+  }
+
+  function attach(t) {
+    const frame = $("preview").firstElementChild;
+    const drawn = frame?.t === t && frame.drawn;
+    const before = drawn?.doc, doc = t.doc;
+    if (!before?.firstView) return;
+    if (before.revision !== doc.revision || before.stamp !== doc.stamp ||
+        JSON.stringify(before.formPreview) !== JSON.stringify(doc.formPreview)) {
+      t.ref = doc.nodes[0].id;
+      release(frame);
+      frame.remove();
+      return;
+    }
+    t.firstPanels = true;
+    drawn.doc = doc;
+    // An automatic command can add its own picture. Keep the first page and
+    // its selection until the renderer replaces the scene with scroll restored.
+    const picturesChanged = JSON.stringify(before.layout.pictures) !== JSON.stringify(doc.layout.pictures);
+    drawn.settings = frame.commandsChanged || picturesChanged ? null : settingsOf(t, drawn.look);
+    if (drawn.settings) frame.commandsReady?.();
+    delete frame.commandsReady;
+    drawn.key = "{}";
+    frame.map = index(t, drawn.model, doc, frame.map);
+    mark(frame);
   }
 
   function matches(state, doc, settings, key) {
@@ -573,7 +707,7 @@ window.formCoreBridge = (() => {
 
   function reusable(t) {
     const frame = $("preview").firstElementChild;
-    return frame?.t === t && matches(frame.drawn, t.doc,
+    return !!t.doc && frame?.t === t && matches(frame.drawn, t.doc,
       settingsOf(t, previewLook(t.doc.layout)), JSON.stringify(t.changes));
   }
 
@@ -618,9 +752,16 @@ window.formCoreBridge = (() => {
     });
     return true;
   }
+  function refreshContext(t) {
+    const frame = $("preview").firstElementChild;
+    if (frame?.t !== t) return;
+    cancel(frame);
+    frame.resolver = frame.context = frame.xml = null;
+    if (frame.drawn) frame.drawn.settings = null;
+  }
   function invalidate(t) {
     const frame = $("preview").firstElementChild;
     if (frame?.t === t) cancel(frame);
   }
-  return { headers, expand, nodeSnapshot, show, invalidate, leave, reusable, panels: (t, times) => panelTimes.set(t, times), traces: () => traces.slice() };
+  return { headers, expand, expandRows, nodeSnapshot, start, first, attach, show, refreshContext, invalidate, leave, reusable, panels: (t, times) => panelTimes.set(t, times), traces: () => traces.slice() };
 })();

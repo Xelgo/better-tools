@@ -2,12 +2,15 @@
 import base64
 import re
 
+import form_bases
+import reader_core
 from form_resources import safe_file, valid_form
 from object_kinds import KINDS, plural
 from storage import checked
 
 _LIMIT = 64 * 1024 * 1024
 _PICTURE = re.compile(r"CommonPictures/\w+/Ext/Picture/Picture\.(?:png|jpe?g|gif|bmp|ico|svg|tiff?|emf|wmf|zip)", re.I)
+_XML = re.compile(r"(?:\w+/)*\w+\.xml")
 
 
 def describe(dump, rel, raw):
@@ -17,6 +20,50 @@ def describe(dump, rel, raw):
     title = [label.replace(" ", ""), owner, form.partition("/")[0]] if form else [label.replace(" ", ""), owner.partition("/")[0]]
     prefix = "/project/cfe/extension/" if getattr(dump, "base_dump", None) else "/project/cf/"
     return dict(xml=raw.decode("utf-8-sig"), file=prefix + rel, title=".".join(part for part in title if part))
+
+
+def first_view(dump, rel, raw, revision, stamp):
+    """Read-only input for the renderer. The editor still needs a complete document."""
+    preview = describe(dump, rel, raw)
+    source = None
+    minimal = False
+    if b"<BaseForm" in raw:
+        from extension_forms import original
+        from extension_form_merge import describe_changes
+
+        source = original(dump, rel)
+        if source:
+            preview["base"] = source[1].decode("utf-8-sig")
+            minimal = describe_changes(raw, source[1], []).get("minimal", False)
+    layout = dump.form(rel, raw, source=source, minimal=minimal, preview=preview,
+                       first_view=True)
+    return dict(firstView=True, revision=revision, stamp=stamp, layout=layout,
+                formPreview=preview, extensionForm=dict(minimal=minimal))
+
+
+def bases(dump, rel, stop):
+    """Share each confirmed projection across all 512-file batches of one opening."""
+    if not valid_form(rel) or not dump.path(rel).is_file():
+        raise ValueError("FormContext")
+    base = getattr(dump, "base_dump", None)
+    result = {"refs": [], "base": [], "files": {}}
+    left = _LIMIT
+    for project, key, prefix in ((dump, "refs", "/project/cfe/extension/" if base else "/project/cf/"),
+                                 (base, "base", "/project/cf/")):
+        if not project:
+            continue
+        snapshot = project.form_bases.snapshot(project, stop)
+        if snapshot is None:
+            return None
+        refs, entries = snapshot
+        result[key] = sorted(refs)
+        for path, item in entries.items():
+            if not item:
+                result["files"][prefix + path] = None
+            elif item.size <= _LIMIT and len(item.links) <= left:
+                left -= len(item.links)
+                result["files"][prefix + path] = [item.size, base64.b64encode(item.links).decode("ascii")]
+    return result
 
 
 def _target(dump, rel, name):
@@ -33,9 +80,41 @@ def _target(dump, rel, name):
         return safe_file(dump.root, name)
     if not dump.external and _PICTURE.fullmatch(name):
         return checked(dump.root / name)
-    if name == rel or re.fullmatch(r"(?:\w+/)*\w+\.xml", name):
+    if name == rel or _XML.fullmatch(name):
+        # The resolver tries each ancestor of the form for every type and
+        # picture. Reject misses with one stat. All hits still need Dump.path.
+        if not (dump.root / name).is_file():
+            return None
         return dump.path(name)
     return None
+
+
+def _resources(dump, rel, files, exists, cap, mode):
+    read = getattr(reader_core.core, "form_files", None)
+    if not read or len(files) < 8:
+        return {}
+    base = getattr(dump, "base_dump", None)
+    results = {}
+    for project, prefix in ((base or dump, "/project/cf/"), (dump if base else None, "/project/cfe/extension/")):
+        if not project or project.external:
+            continue
+        # Only plain XML and common picture paths. Items have additional
+        # ownership checks in safe_file. Keep them on the ordinary reader.
+        paths = {}
+        for name in files:
+            if not isinstance(name, str) or len(name) > 1024 or not name.startswith(prefix):
+                continue
+            path = name[len(prefix):]
+            if not path.startswith(rel[:-4] + "/Items/") and (_XML.fullmatch(path) or _PICTURE.fullmatch(path)):
+                paths[name] = path
+        if not paths:
+            continue
+        rows = read(project.root, list(paths.values()), cap, bool(exists))
+        for name, row in zip(paths, rows, strict=True):
+            if row is not None:
+                found, raw = row
+                results[name] = found if exists else (_filtered(bytes(raw), mode) if found else None)
+    return results
 
 
 def _filtered(data, mode):
@@ -48,12 +127,35 @@ def _filtered(data, mode):
         return b"\n".join(re.findall(rb'<Metadata\s+name="CommonPicture\.[^".]+"\s+id="[^"]+"', data))
     if mode == "md-links":
         # The form resolver's inverse BasedOn index consumes only the owner's BasedOn.
-        return b"\n".join(re.findall(rb"<BasedOn>.*?</BasedOn>", data.partition(b"<ChildObjects>")[0], re.S))
+        return form_bases.fragment(data)
     if mode == "command-blocks":
         return b"\n".join(re.findall(rb"<Command\b[^>]*>.*?</Command>", data, re.I | re.S))
     if mode == "configuration-properties":
         return data.partition(b"<ChildObjects>")[0]
     return data
+
+
+def _links(dump, files, cap):
+    # Old clients and later draft renders still request individual packets.
+    # Keep unknown file shapes on the regular scoped reader.
+    base = getattr(dump, "base_dump", None)
+    result = {}
+    for project, prefix in ((base or dump, "/project/cf/"), (dump if base else None, "/project/cfe/extension/")):
+        if not project or project.external:
+            continue
+        objects = {}
+        for name in files:
+            if not isinstance(name, str) or len(name) > 1024 or not name.startswith(prefix):
+                continue
+            path = name[len(prefix):]
+            folder, _, leaf = path.partition("/")
+            kind = form_bases.DIRECTORIES.get(folder)
+            if kind and leaf.endswith(".xml") and leaf[:-4].isidentifier() and re.fullmatch(r"\w+\.xml", leaf):
+                objects[path] = kind
+        if objects:
+            for path, entry in project.form_bases.read(project, objects, limit=cap).items():
+                result[prefix + path] = entry.links if entry and entry.size <= cap else None
+    return result
 
 
 def batch(dump, rel, request):
@@ -64,25 +166,32 @@ def batch(dump, rel, request):
     exists = request.get("exists", False)
     cap = min(_LIMIT, max(0, int(request.get("limit") or _LIMIT)))
     left = _LIMIT
+    mode = request.get("filter")
+    cached = (_links(dump, files, cap) if mode == "md-links" and not exists
+              else _resources(dump, rel, files, exists, cap, mode))
     results = []
     for name in files:
         value = False if exists else None
         try:
-            target = _target(dump, rel, name)
-            if target and target.is_file():
+            data = None
+            if isinstance(name, str) and name in cached:
                 if exists:
-                    value = True
-                elif (size := target.stat().st_size) <= cap:
-                    with target.open("rb") as stream:
-                        data = stream.read(size + 1)
-                    if len(data) != size:
-                        results.append(None)
-                        continue
-                    if len(data) <= cap:
-                        data = _filtered(data, request.get("filter"))
-                        if len(data) <= left:
-                            left -= len(data)
-                            value = base64.b64encode(data).decode("ascii")
+                    value = cached[name]
+                else:
+                    data = cached[name]
+            else:
+                target = _target(dump, rel, name)
+                if target and target.is_file():
+                    if exists:
+                        value = True
+                    elif (size := target.stat().st_size) <= cap:
+                        with target.open("rb") as stream:
+                            raw = stream.read(size + 1)
+                        if len(raw) == size:
+                            data = _filtered(raw, mode)
+            if data is not None and len(data) <= left:
+                left -= len(data)
+                value = base64.b64encode(data).decode("ascii")
         except (OSError, ValueError, RuntimeError):
             pass  # Missing and out-of-scope resources are unavailable to the renderer.
         results.append(value)

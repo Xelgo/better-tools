@@ -157,8 +157,7 @@ def import_mode(workspace, body):
         if not all(isinstance(v, str) and v.strip() and "\0" not in v for v in (server, ref)):
             raise ValueError(tr("Проверьте формат настроек IDE"))
         key = root_key(f"server\0{server.strip().casefold()}\0{ref.strip().casefold()}")
-        keys = {"keepConnection": "keep:"}
-        default = False
+        default = body.get("directRead") is True
     modes = stored(workspace, "importModes")
     if not isinstance(modes, dict):
         modes = {}

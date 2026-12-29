@@ -89,6 +89,7 @@ window.reloadModule = (t, doc, { agent = false, notified = false } = {}) => {
     moduleSearch.changed(t.path);
   }
   t.revision = doc.revision;
+  const wasLocked = t.support === 0;
   t.support = doc.support;
   t.moduleEvents = doc.moduleEvents;
   const draft = agent && t.dirty;
@@ -99,6 +100,7 @@ window.reloadModule = (t, doc, { agent = false, notified = false } = {}) => {
   const changed = window.reloadText(t, text, agent || replaced, replaced);
   if (warning) t.borrowWarning = warning;
   t.savedText = doc.text;
+  if (t.mode === "bsl" && wasLocked !== (t.support === 0)) bslContext.attach(t);
   const merged = draft && text.replace(/\r\n?/g, "\n") !== doc.text.replace(/\r\n?/g, "\n");
   t.saved = merged ? null : t.model.getAlternativeVersionId();
   if (agent || replaced) {
@@ -257,7 +259,7 @@ window.watchMetadata = () => {
     return result;
   }
 
-  async function update(n, manual, typeOnly = false) {
+  async function update(n, manual, typeOnly = false, dependencies = false) {
     const project = projects.forPath(n.path);
     if (!project) return;
     // 旧请求可能在支持规则写入后才返回，不能覆盖已重新计算的权限。
@@ -282,7 +284,7 @@ window.watchMetadata = () => {
       } else {
         // 表单 XML 不变时，所属对象、模块和公共资源也会改变预览。保留选择和撤销栈。
         n.doc.stamp = doc.stamp;
-        const keys = ["layout", "bindingInfo", "formPaths", "mainPaths", "documentPurpose", "baseFormAttributes", "baseFormMembers", "extensionForm"];
+        const keys = ["layout", "formPreview", "bindingInfo", "formPaths", "mainPaths", "documentPurpose", "baseFormAttributes", "baseFormMembers", "extensionForm"];
         if (doc.baseFormAttributes || n.doc.baseFormAttributes) keys.push("nodes");
         for (const key of keys) {
           const snapshot = key === "nodes" ? formCoreBridge.nodeSnapshot : JSON.stringify;
@@ -295,6 +297,10 @@ window.watchMetadata = () => {
           if (["nodes", "baseFormAttributes", "baseFormMembers"].includes(key)) n.formMember = null;
           repaint = true;
         }
+      }
+      if (repaint || ((manual || dependencies) && /<MainAttribute>/.test(doc.formPreview?.xml))) {
+        formCoreBridge.refreshContext(n);
+        repaint = true;
       }
       await formBindings.syncModule(n);
       if (active === n && !editing(n) && (repaint || manual)) {
@@ -527,7 +533,7 @@ window.watchMetadata = () => {
           const previousRevision = n.revision;
           const previousModule = form && n.doc.bindingInfo?.moduleRevision;
           try {
-            await update(n, manual);
+            await update(n, manual, false, dependency || reset(project));
             // 表单指纹包含 Module.bsl。轮询时区分模块保存和表单 XML 变化。
             const moduleOnly = form && project.project.kind === "external" &&
               n.moduleTab?.ready && n.moduleTab.support !== 0 && n.revision === previousRevision &&

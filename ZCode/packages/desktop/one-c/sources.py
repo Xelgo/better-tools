@@ -12,7 +12,7 @@ from xml.etree import ElementTree as ET
 from metadata import EXTERNAL_FORMATS, LABELS, existing_name, external_object, plural, xml
 from source_git import clone
 from reader_core import core
-from storage import EXTERNAL_FOLDER_MARKER, checked, is_service_path
+from storage import EXTERNAL_FOLDER_MARKER, checked, is_removal_name, is_service_path
 
 
 EXTERNAL_FOLDER = "externalFolder"
@@ -82,6 +82,8 @@ def external_tree(path, *, include_settings=False):
         yield path
         with os.scandir(path) as entries:
             for entry in entries:
+                if is_removal_name(entry.name):
+                    continue
                 if not include_settings and (entry.name.lower() == ".git" or is_service_path(Path(path.name, entry.name))):
                     continue
                 if linked(entry):
@@ -212,7 +214,7 @@ def linked(entry):
     return False
 
 
-def inventory(root, *, full_copy=False, pool=None, stop=None, prefix=""):
+def inventory(root, *, full_copy=False, pool=None, stop=None, prefix="", modules=None):
     """Merge excludes the platform's support archive. Conversion keeps it intact."""
     files = {}
     invalid = re.compile(r'[\\:<>"|?*\x00-\x1f]').search
@@ -251,6 +253,8 @@ def inventory(root, *, full_copy=False, pool=None, stop=None, prefix=""):
 
     def scan(batch):
         if core:
+            if modules is not None:
+                return core.scan(batch, METADATA_DIRS, full_copy, pool is None, stop, modules)
             return core.scan(batch, METADATA_DIRS, full_copy, pool is None, stop)
         found, children = {}, []
         for folder, prefix in batch:
@@ -298,7 +302,7 @@ def discover(body, registered):
             with os.scandir(folder) as entries:
                 for entry in entries:
                     name = entry.name.lower()
-                    if name == ".git" or linked(entry):
+                    if name == ".git" or is_removal_name(name) or linked(entry):
                         continue
                     if entry.is_dir(follow_symlinks=False):
                         if is_service_path(Path(folder.name, name)):

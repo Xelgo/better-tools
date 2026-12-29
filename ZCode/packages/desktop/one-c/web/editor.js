@@ -414,6 +414,7 @@ async function createEditor() {
     provideCompletionItems: bslContext.complete,
   });
   monaco.languages.registerHoverProvider("bsl", { provideHover: bslContext.hover });
+  monaco.languages.registerDocumentHighlightProvider("bsl", { provideDocumentHighlights: bslContext.highlights });
   monaco.languages.registerSignatureHelpProvider("bsl", {
     signatureHelpTriggerCharacters: ["(", ","],
     provideSignatureHelp: bslContext.signature,

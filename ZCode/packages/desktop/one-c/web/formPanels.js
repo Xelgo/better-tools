@@ -173,7 +173,11 @@ $("refreshExtensionForm").onclick = () => {
       }
     });
 };
-function formElements(t, groups, lineage, focus) {
+// 首次打开可分帧填充。后续选择、展开和拖动要在事件返回前更新行和处理函数。
+function paintPanelRows(panel) {
+  for (const { host, rows } of panel) host.innerHTML = rows.join("");
+}
+function* formElements(t, groups, lineage, focus, incremental) {
   const q = normalized(t.outlineQuery);
   const outline = $("outline");
   const scroll = outline.scrollTop;
@@ -188,11 +192,12 @@ function formElements(t, groups, lineage, focus) {
     const hit = matched || !q || normalized(tip).includes(q);
     const children = Array.from(groups.get(n.id) || []).filter(([key]) =>
       ["Элементы","Командная панель"].includes(key)).flatMap(([,nodes])=>nodes);
-    const nested = children.map(c=>item(c,depth+1,hit && depth>0)).join("");
-    const changed = changedFormNode(t, n);
-    if (!nested && depth && (!hit || (t.changedFormOnly && !changed))) return "";
     if (focus && lineage.has(n.id) && n.id !== t.ref) t.collapsed.delete(n.id);
     const closed = !q && t.collapsed.has(n.id);
+    // A filter can match a descendant even when the branch is collapsed.
+    const nested = closed && !t.changedFormOnly ? children.length : children.map(c=>item(c,depth+1,hit && depth>0)).join("");
+    const changed = changedFormNode(t, n);
+    if (!nested && depth && (!hit || (t.changedFormOnly && !changed))) return "";
     const marker = nested ? '<button class="twist" data-fold="'+n.id+'" aria-expanded="'+!closed+'" title="'+(closed?tr("Развернуть"):tr("Свернуть"))+'">'+icon(closed?"chevron-right":"chevron-down")+'</button>' : '<i></i>';
     return '<div class="elementLine" style="--level:'+depth+'">'+marker+
       '<button data-ref="'+n.id+'" class="part '+(n.id===t.ref || t.multi?.has(n.id)?"picked ":"")+(changed?"modified":"")+'" title="'+esc(tip)+'">'+
@@ -213,7 +218,8 @@ function formElements(t, groups, lineage, focus) {
       '<button class="part" '+(c.ref?'data-ref="'+c.ref+'"':"disabled")+'>'+formNodeIcon(t,t.byId.get(c.ref),"Command")+
       '<span>'+esc(c.command==="1"?tr("Авто · {index}", { index: (c.index) + "" }):c.command)+'</span><small>'+esc(panels[c.panel]||c.panel)+(c.visible==="false"?tr(" · скрыта"):"")+'</small></button>').join("") || `<p>${esc(tr("Нет команд"))}</p>`;
   } else {
-    outline.innerHTML = item(t.doc.nodes[0],0,false);
+    const html = item(t.doc.nodes[0],0,false);
+    yield { host: outline, rows: incremental ? html.split(/(?=<div class="elementLine")/) : [html] };
   }
   outline.scrollTop = scroll;
   outline.onclick = e => {
@@ -306,7 +312,8 @@ function attributeActions(t, node, member) {
   ];
 }
 
-function formDataRows(t, groups, focus) {
+function* formDataRows(t, groups, focus) {
+  const refresh = () => paintPanelRows(formDataRows(t, groups, false));
   const host = $("formData");
   const top = host.scrollTop;
   const tab = t.dataPane;
@@ -328,7 +335,7 @@ function formDataRows(t, groups, focus) {
   // Обновление ветки владельца меняет только поля связанных реквизитов.
   // Замена строк дерева под мышью прерывает перенос.
   host.refreshSource = source => {
-    if (attr && entries.some(n => formAttributeSource(t, n) === source)) formDataRows(t, groups, false);
+    if (attr && entries.some(n => formAttributeSource(t, n) === source)) refresh();
   };
   const main = n => formProp(t,n,"MainAttribute")==="true";
   const listed = attr && formProp(t,t.doc.nodes[0],"SaveDataInSettings") === "UseList";
@@ -406,12 +413,12 @@ function formDataRows(t, groups, focus) {
       // 多次重绘可等待同一个请求。只更新仍在显示的属性面板，保留元素树和预览。
       const currentRows = () => active === t && t.doc === doc && host.firstChild === head && t.openFields.has(path);
       formList.expand(t, path).then(fields => {
-        if (fields && currentRows()) formDataRows(t, groups, false);
+        if (fields && currentRows()) refresh();
       }).catch(error => {
         if (!currentRows()) return;
         t.openFields.delete(path);
         status(error.message, true);
-        formDataRows(t, groups, false);
+        refresh();
       });
     }
     const inner = open || t.changedFormOnly ? subs.map(c=>row(c,depth+1,path,root)).join("") : "";
@@ -444,9 +451,11 @@ function formDataRows(t, groups, focus) {
   }
   host.classList.toggle("attributeList",attr);
   host.classList.toggle("withSaved",listed);
-  host.innerHTML = '<div class="dataRow dataHead"><span>'+(attr?tr("Реквизит"):cmd?tr("Команда"):tr("Параметр"))+'</span>'+
-    (attr?`<span>${esc(tr("Использовать всегда"))}</span>`:"")+(listed?`<span>${esc(tr("Сохранение"))}</span>`:"")+'<span>'+(cmd?tr("Действие"):tr("Тип"))+'</span></div>'+
-    (entries.map(n=>row(n)).join("") || '<p>'+(q?tr("Ничего не найдено"):tr("Нет записей"))+'</p>');
+  const heading = '<div class="dataRow dataHead"><span>'+(attr?tr("Реквизит"):cmd?tr("Команда"):tr("Параметр"))+'</span>'+
+    (attr?`<span>${esc(tr("Использовать всегда"))}</span>`:"")+(listed?`<span>${esc(tr("Сохранение"))}</span>`:"")+'<span>'+(cmd?tr("Действие"):tr("Тип"))+'</span></div>';
+  const rows = entries.map(n=>row(n)).filter(Boolean);
+  if (!rows.length) rows.push('<p>'+(q?tr("Ничего не найдено"):tr("Нет записей"))+'</p>');
+  yield { host, rows: [heading, ...rows] };
   for (const box of host.querySelectorAll("[data-partial]")) box.indeterminate = true;
   if (loading.size && t.loadingAttributeSources !== t.doc) {
     const doc = t.doc;
@@ -572,7 +581,7 @@ function formDataRows(t, groups, focus) {
     if (key) {
       if (t.openFields.has(key)) t.openFields.delete(key);
       else t.openFields.add(key);
-      formDataRows(t,groups,false);
+      refresh();
       return;
     }
     const id = rowId(e);
@@ -594,7 +603,10 @@ function scheduleFormEdit(t, node, prop) {
   window.formCoreBridge.invalidate(t);
   const sizeEdit = prop.kind === "number" && ["Width", "Height"].includes(prop.key);
   // Mark each changed row even when the next edit supersedes the pending render.
-  if (!sizeEdit || !updateFormSizeMarker(t, node)) t.pendingOutline = true;
+  if (t.panelWork || !sizeEdit || !updateFormSizeMarker(t, node)) {
+    t.panelWork?.abort();
+    t.pendingOutline = true;
+  }
   const redraw = () => {
     if (active !== t) return;
     if (t.pendingOutline) paintOutline(t);
@@ -637,13 +649,23 @@ window.paintFormPanels = (t,groups,lineage,focus,previous) => {
   t.openFields ??= new Set();
   t.leftPane ??= "elements";
   t.dataPane ??= "Реквизиты";
+  t.panelWork?.abort();
   if (moveFormSelection(t, previous, focus)) return;
-  formElements(t,groups,lineage,focus);
-  formDataRows(t,groups,focus);
-  formDrag.prepare(t);
-  // При отмене или смене вкладки таймер не сработает. Обе панели уже обновлены.
-  t.pendingOutline = false;
-  renderedForms.set(t.doc, $("outline").firstElementChild);
+  const elements = formElements(t, groups, lineage, focus, t.firstPanels);
+  const data = formDataRows(t, groups, focus);
+  const finish = () => {
+    formDrag.prepare(t);
+    t.pendingOutline = false;
+    renderedForms.set(t.doc, $("outline").firstElementChild);
+  };
+  if (t.firstPanels) {
+    delete t.firstPanels;
+    t.panelsReady = formOpening.panels(t, elements, data, finish);
+    return;
+  }
+  paintPanelRows(elements);
+  paintPanelRows(data);
+  finish();
 };
 for (const id of ["elementTabs","dataTabs"]) {
   $(id).onclick = e => {
@@ -669,7 +691,7 @@ formLook.value = document.documentElement.dataset.formLook || "auto";
 let savingLook = Promise.resolve();
 formLook.onchange = () => {
   const value = formLook.value;
-  if (active?.mode === "form") paintForm(active);
+  if (active?.mode === "form" && active.ready) paintForm(active);
   savingLook = savingLook.then(() => projects.post({ formLook: value }, "form-look"))
     .catch(error => status(tr("Не удалось сохранить вид формы. {message}", { message: (error.message) + "" }), true));
 };

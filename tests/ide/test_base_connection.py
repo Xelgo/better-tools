@@ -324,7 +324,7 @@ class BaseConnection(unittest.TestCase):
         self.bind(ws, "First", first)
         self.assertFalse(any(s.open for s in self.sessions))
         server = self.change(ws, op="bind", owner="main", base=dict(
-            kind="server", server="localhost", ref="demo", name="Server", useStandalone=True, keepConnection=True))
+            kind="server", server="localhost", ref="demo", name="Server", keepConnection=True))
         saved = server["apps"][-1]
         self.assertTrue(saved["base"]["keepConnection"])
         self.assertNotIn("useStandalone", saved["base"])
@@ -333,6 +333,25 @@ class BaseConnection(unittest.TestCase):
         self.assertFalse(self.sessions[-1].autonomous)
         self.change(ws, op="unbind", id=saved["id"])
         self.assertFalse(any(s.open for s in self.sessions))
+
+    def test_server_session_switches_with_settings(self):
+        ws = self.workspace(self.outside)
+        base = dict(kind="server", server="localhost", ref="demo", name="Server", user="User",
+                    useStandalone=True, keepConnection=True,
+                    database=dict(dbms="PostgreSQL", name="copy", server="localhost", user="Tester", isolated=True))
+        key = self.change(ws, op="bind", owner="main", base=base)["apps"][-1]["id"]
+        self.held(ws, "Server")
+        session = self.check(ws, key).session
+        self.assertTrue(session.autonomous)
+        self.assertIs(ws.debug_execution(base).session, session)
+        base["database"]["name"] = "other"
+        self.change(ws, op="bind", owner="main", id=key, base=base)
+        self.until(lambda: not session.open)
+        second = self.check(ws, key).session
+        self.assertEqual(second.base["database"]["name"], "other")
+        self.change(ws, op="bind", owner="main", id=key, base=dict(base, useStandalone=False))
+        self.assertFalse(self.check(ws, key).session.autonomous)
+        self.assertFalse(second.open)
 
     def test_running_update_keeps_the_session(self):
         ws = self.workspace()
@@ -611,7 +630,8 @@ class BaseConnection(unittest.TestCase):
         expect(boxes[0]).to_be_checked()
         expect(boxes[1]).not_to_be_checked()
         page.select_option("#wsStorage", "server")
-        expect(boxes[0]).to_be_hidden()
+        expect(boxes[0]).to_be_visible()
+        expect(boxes[0]).not_to_be_checked()
         expect(boxes[1]).to_be_visible()
         page.keyboard.press("Escape")
         page.reload()

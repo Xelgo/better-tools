@@ -3,6 +3,7 @@
 from language import tr
 import json
 import os
+import server_database
 from storage import temporary_directory
 from hashlib import sha256
 from pathlib import Path
@@ -19,7 +20,7 @@ from export_progress import count_export
 from platform_execution import current_execution
 from project_setup import configuration_changes, export, export_delta, export_objects, generation_id
 from storage import checked, open_shared, write_json
-from sync_hashes import file_digest, project_hashes
+from sync_hashes import file_digest, imported_hashes, project_hashes
 from workspace_mcp import DEFAULT_HASH_THREADS
 
 
@@ -33,7 +34,11 @@ def generation_version(generation):
 
 
 def full_export_required(error):
-    reason = error.output.casefold()
+    return error.reason == "FullExportRequired" or requires_full_dump(error.output)
+
+
+def requires_full_dump(output):
+    reason = output.casefold()
     return any(msg in reason for msg in (
         "требуется экспортировать конфигурацию полностью", "необходимо выполнить полную выгрузку",
         "full export is required", "full dump is required", "configuration must be exported in full",
@@ -86,7 +91,9 @@ class Update:
         self.matched_files = {}
         self.review_files = {}
         self.inputs = {}
+        self.load_steps = {}
         self.apply_steps = {}
+        self.pending_marks = {}
         self.source_uuids = {}
         self.migrate = {}
         self.partial = {}
@@ -108,6 +115,9 @@ class Update:
         project = self.projects[name]
         app = self.app["id"] if app is None else app
         identity = [app, *database_address(self.base), project["id"], project["path"], name.casefold()]
+        if app and server_database.autonomous(self.base):
+            # A binding can change the DBMS database without changing the 1C cluster alias.
+            identity.extend(server_database.endpoint(self.base))
         digest = sha256(json.dumps(identity).encode()).hexdigest()
         # По имени файла snapshot_cleanup.py узнаёт владельца, не читая снимок.
         return checked(self.folder / (digest + ".json" if older else
@@ -158,9 +168,12 @@ class Update:
         self.adopt(name)
         path = self.snapshot_file(name)
         saved = self.read_snapshot(name, path)
-        pending = self.pending_file(name)
-        if pending.is_file():
-            files = self.loaded_files(name, pending, saved)
+        marks = self.pending_marks[name] = list(self.pending_files(name))
+        if marks:
+            # A different endpoint can name the same database. Compare its full export
+            # without interpreting an old delta against this address's snapshot.
+            pending = self.pending_file(name)
+            files = self.loaded_files(name, pending, saved) if marks == [pending] else {}
             # Чужой снимок не доказывает откат, даже если его версия совпала с базой.
             return dict(pendingApply=True, files=files, previous=saved if files else {})
         if saved and path != self.state_file(name):
@@ -169,6 +182,36 @@ class Update:
 
     def pending_file(self, name):
         return checked(self.state_file(name).with_suffix(".apply"))
+
+    def pending_files(self, name):
+        current = self.pending_file(name)
+        if current.is_file():
+            yield current
+        if self.base["kind"] != "server":
+            return
+        prefix = current.stem.rsplit("-", 1)[0] + "-"
+        address = list(database_address(self.base))
+        try:
+            for path in self.folder.iterdir():
+                if path == current or not path.name.startswith(prefix) or path.suffix != ".apply":
+                    continue
+                key = path.stem[len(prefix):]
+                if len(key) != 16 or any(c not in "0123456789abcdef" for c in key):
+                    continue
+                try:
+                    with open_shared(checked(path)) as stream:
+                        mark = json.load(stream)
+                except (OSError, ValueError, RecursionError):
+                    continue  # An unreadable mark for a different endpoint has no proven owner.
+                if isinstance(mark, dict) and mark.get("database_address") == address:
+                    yield path
+        except FileNotFoundError:
+            return
+
+    def applied(self, name):
+        # Only clear marks seen before comparison and the one written by this update.
+        for path in {*self.pending_marks.get(name, ()), self.pending_file(name)}:
+            checked(path).unlink(missing_ok=True)
 
     def loaded_files(self, name, path, saved):
         """An unreadable mark still requires comparison and application."""
@@ -191,6 +234,15 @@ class Update:
         except (OSError, ValueError, TypeError, KeyError, RecursionError):
             return {}
 
+    def write_pending(self, name, data):
+        if self.base["kind"] == "server":
+            data["database_address"] = database_address(self.base)
+        write_json(self.pending_file(name), data, durable=True)
+
+    def loading(self, name):
+        # The process may die after writing the configuration. Only a new export can confirm its contents.
+        self.write_pending(name, {"loading": True})
+
     def loaded(self, name):
         """The last import succeeded. A stop at the very first apply step must already be recoverable."""
         if name not in self.inputs:
@@ -204,7 +256,7 @@ class Update:
         else:
             data = dict(files=files)
         data["revision"] = self.snapshot_revisions.get(name)
-        write_json(self.pending_file(name), data, durable=True)
+        self.write_pending(name, data)
 
     def read_snapshot(self, name, path):
         self.snapshot_revisions.pop(name, None)
@@ -401,8 +453,10 @@ class Update:
                 indexes[name] = index
         return state
 
-    def file_hashes(self, name, activity, *, refresh=False):
+    def file_hashes(self, name, activity, *, refresh=False, prepared=None):
         project = self.projects[name]
+        if prepared is not None:
+            return imported_hashes(project, self.folder, activity, prepared)
         if self.sources and not refresh and self.mode == "auto":
             # 文件索引初始化可能阻塞快照读取，先发布当前步骤供进度面板显示。
             if activity and self.check_only:
@@ -508,6 +562,8 @@ class Update:
                     raise ValueError(tr("Проект изменился во время синхронизации. Повторите проверку."))
                 self.source_uuids[name] = cfg.get("uuid").lower()
                 self.load_indexes[name] = result_dir
+            if server_database.autonomous(self.base):
+                self.load_steps[len(plan)] = name
             plan.extend(steps)
             self.apply_steps[len(plan) - 1] = name
         if not plan:

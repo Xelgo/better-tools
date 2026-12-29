@@ -13,6 +13,11 @@ roxmltree = "0.21.1"
 sha2 = "0.10.9"
 serde_json = { version = "1", features = ["raw_value"] }
 aho-corasick = "1"
+memchr = "2"
+crossbeam-channel = "0.5"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_System_LibraryLoader", "Win32_Storage_FileSystem", "Win32_System_IO"] }

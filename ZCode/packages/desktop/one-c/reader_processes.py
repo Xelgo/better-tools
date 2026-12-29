@@ -4,7 +4,10 @@ from language import current, tr
 import os
 import subprocess
 import threading
-from contextvars import ContextVar
+import weakref
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from contextvars import ContextVar, copy_context
 from pathlib import Path
 from uuid import uuid4
 
@@ -24,12 +27,19 @@ class OperationStopped(Exception):
     """The operator stopped this queue item, not the workspace reader."""
 
 
+def current_activity():
+    control = _current.get()
+    return control.activity() if control and control.activity else None
+
+
 class BatchControl:
-    def __init__(self):
+    def __init__(self, activity=None):
+        self.activity = weakref.ref(activity) if activity else None
         self.language = current.get()
         self.token = uuid4().hex
         self.stopped = threading.Event()
         self.process = None
+        self.child = None
         self.committed = False
 
     def run(self, action, *args, **kwargs):
@@ -54,9 +64,34 @@ class BatchControl:
         with _guard:
             if self.committed:
                 raise ValueError(tr("Операция уже завершена"))
-            self.stopped.set()
-            if self.process is not None:
-                self.process.kill()
+            self._interrupt()
+
+    def _interrupt(self):
+        self.stopped.set()
+        if self.process is not None:
+            self.process.kill()
+        if self.child is not None:
+            self.child._interrupt()
+
+    @contextmanager
+    def companion(self):
+        """A concurrent read may be interrupted without cancelling the whole import."""
+        child = BatchControl()
+        with _guard:
+            self.check()
+            self.child = child
+        try:
+            with ThreadPoolExecutor(max_workers=1, thread_name_prefix="import-read") as pool:
+                def submit(action, *args):
+                    return pool.submit(copy_context().run, child.run, action, *args)
+                try:
+                    yield child, submit
+                except BaseException:
+                    child.stop()
+                    raise
+        finally:
+            with _guard:
+                self.child = None
 
 
 def bind_reader_lifetime():
@@ -112,12 +147,15 @@ def _bind_windows_job():
 
 
 @isolated_export_temp
-def run_batch(args, *, cwd=None, capture_output=False, timeout=None, password=None, ibcmd_user=None, client_base=None):
+def run_batch(args, *, cwd=None, capture_output=False, timeout=None, password=None, ibcmd_user=None,
+              client_base=None, db_password=None):
     # 批处理必须继承工作区的 Job。只有用户打开的交互窗口可以脱离它。
     if _job_error is not None:
         raise OSError(tr("Не удалось привязать процессы 1С к сеансу IDE. {str}", {'str': (str(_job_error))}))
     output = subprocess.PIPE if capture_output else subprocess.DEVNULL
     ibcmd = capture_output and os.path.normcase(Path(args[0]).name) == program("ibcmd")
+    if db_password is not None and not (ibcmd and "--request-db-pwd" in args):
+        raise ValueError(tr("Пароль СУБД можно передать только ibcmd."))
     if (ibcmd_user or password is not None) and not ibcmd:
         raise ValueError(tr("Пароль разрешён только для ibcmd"))
     control = _current.get()
@@ -129,7 +167,7 @@ def run_batch(args, *, cwd=None, capture_output=False, timeout=None, password=No
         process = client_auth.spawn(
             args, client_base, batch=True,
             cwd=cwd,
-            stdin=subprocess.PIPE if ibcmd_user or password is not None else subprocess.DEVNULL,
+            stdin=subprocess.PIPE if ibcmd_user or password is not None or db_password is not None else subprocess.DEVNULL,
             stdout=output,
             stderr=output,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
@@ -141,7 +179,8 @@ def run_batch(args, *, cwd=None, capture_output=False, timeout=None, password=No
         with process:
             try:
                 if ibcmd:
-                    stdout, stderr = ibcmd_auth.communicate(process, password, timeout, user=ibcmd_user)
+                    stdout, stderr = ibcmd_auth.communicate(process, password, timeout, user=ibcmd_user,
+                                                            db_password=db_password)
                 else:
                     stdout, stderr = process.communicate(timeout=timeout)
             except subprocess.TimeoutExpired:
@@ -188,6 +227,11 @@ def stop_service(process):
     process.wait()
     with _guard:
         _active.discard(process)
+
+
+def signed_exit_code(code):
+    # Windows exposes the 32-bit status as an unsigned DWORD.
+    return code - (1 << 32) if 0x80000000 <= code <= 0xffffffff else code
 
 
 def check_batch():

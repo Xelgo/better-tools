@@ -14,7 +14,8 @@ import time
 from bsl_help import extracted, help_cache, package, startup_cache
 from bsl_dependencies import Dependencies, DESCRIPTOR
 from bsl_install import AnalyzerInstall, BslActivity, VERSION
-from storage import checked, runtime, in_workspace, temporary_directory, process_env, temp_parent, workspace_service_dirs
+from storage import (checked, runtime, in_workspace, is_removal_name, temporary_directory, process_env,
+                     temp_parent, workspace_service_dirs)
 from reader_core import core
 import threading
 import tomllib
@@ -44,8 +45,9 @@ def same_volume(first, second):
 def analyzer_environment(cache):
     # 大型配置启动时并行读取会造成磁盘访问峰值。只限制本次分析器进程。
     env = os.environ.copy()
-    workers = str(min(4, os.cpu_count() or 1))
-    env.setdefault('BSL_VFS_READERS', '2')
+    cores = os.cpu_count() or 1
+    workers = str(max(1, min(8, (cores - 2) // 2)))
+    env.setdefault('BSL_VFS_READERS', '2' if cores <= 8 else '4')
     env.setdefault('BSL_LSP_WORKERS', workers)
     env.setdefault('RAYON_NUM_THREADS', workers)
     if cache:
@@ -53,19 +55,23 @@ def analyzer_environment(cache):
     return env
 
 
-def _candidates(root, locked, forms, tick=None, descend=None):
+def _candidates(root, locked, forms, stream=False, descend=None):
     # The native inventory returns the complete list. The panel needs the first file immediately.
-    if core and not tick:
+    if core and not stream:
         yield from core.modules(root, set(EXCLUDED_DIRS), locked, forms)
         return
     folders = [root]
     while folders:
-        if tick:
-            tick()
+        if stream:
+            yield {}
         folder = folders.pop()
         try:
             with os.scandir(folder) as entries:
-                for entry in entries:
+                for index, entry in enumerate(entries):
+                    if stream and index and index % 256 == 0:
+                        yield {}
+                    if is_removal_name(entry.name):
+                        continue
                     # Do not follow symlinks or Windows directory junctions.
                     if entry.is_symlink() or (os.name == 'nt' and
                             entry.stat(follow_symlinks=False).st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT):
@@ -75,12 +81,12 @@ def _candidates(root, locked, forms, tick=None, descend=None):
                         if name not in EXCLUDED_DIRS and entry.path not in locked and (not descend or descend(entry.path)):
                             folders.append(entry.path)
                     elif (name.endswith('.bsl') or (forms and entry.name == 'Form.xml')
-                          or (tick and name.endswith('module.bin'))) and entry.is_file():
+                          or (stream and name.endswith('module.bin'))) and entry.is_file():
                         yield entry.path
         except OSError:
-            if not tick or folder == root:
+            if not stream or folder == root:
                 raise
-            tick(skipped=True)
+            yield dict(skipped=True)
 
 
 def project_module(dump, rel, *, skip=()):
@@ -158,9 +164,12 @@ def _search_files(dump, skip, panel, scope, folder, opened):
         return prefix.startswith(folder) or folder.startswith(prefix)
 
     restrict = descend if folder or opened is not None else None
-    for candidate in _candidates(root, set(skip), False, panel, restrict):
+    for candidate in _candidates(root, set(skip), False, bool(panel), restrict):
+        if isinstance(candidate, dict):
+            yield candidate
+            continue
         if panel:
-            panel()
+            yield {}
         module = Path(candidate).relative_to(dump.root)
         binary = module.suffix.lower() == ".bin"
         rel = (module.with_suffix(".bsl") if binary else module).as_posix()
@@ -169,7 +178,7 @@ def _search_files(dump, skip, panel, scope, folder, opened):
             continue
         if binary:
             if "Ext" in module.parts and not (dump.root / rel).is_file():
-                panel(unavailable=path)
+                yield dict(unavailable=path)
         else:
             yield rel
 
@@ -187,11 +196,11 @@ def _positions(line, normalize, pattern):
             start, end = offsets[start], offsets[end - 1] + 1
         if start < previous:
             continue
-        column += len(line[previous:start].encode("utf-16-le")) // 2
+        column += len(line[previous:start].encode("utf-16-le", "surrogatepass")) // 2
         value = line[start:end]
         yield dict(column=column, before=line[max(0, start - 70):start], match=value, after=line[end:end + 120])
         previous = end
-        column += len(value.encode("utf-16-le")) // 2
+        column += len(value.encode("utf-16-le", "surrogatepass")) // 2
 
 
 def search_code(dump, query, case_sensitive, limit, skip=(), *, panel=None, scope="", folder="", opened=None,
@@ -214,42 +223,27 @@ def search_code(dump, query, case_sensitive, limit, skip=(), *, panel=None, scop
             response.update(unread=unread[:20], unreadTotal=len(unread))
         return response
 
-    files = _search_files(dump, skip, panel, scope, folder, opened)
-    if not panel:
-        files = sorted(files)
     support = dump.support
-    for rel in files:
-        path = scope + rel
-        try:
-            raw = dump.path(rel).read_bytes()
-            source = raw.decode("utf-8-sig")
-            if panel and drafts and path in drafts:
-                source = drafts[path]
-            source = source.replace("\r\n", "\n").replace("\r", "\n")
-        except (OSError, ValueError):
-            if panel:
-                panel(skipped=True)
-            else:
-                unread.append(rel)
-            continue
+
+    def unreadable(rel):
         if panel:
-            panel(checked=True)
-            if case_sensitive and needle not in source:
-                continue
-        if core and not panel:
-            lines = core.code_matches(source, normalize(source), needle, limit + 1 - len(matches))
+            panel(skipped=True)
         else:
-            rows = source.split("\n") if panel else source.splitlines()
-            lines = ((i, line) for i, line in enumerate(rows, 1) if needle in normalize(line))
+            unread.append(rel)
+
+    def add(rel, lines, revision):
         read_only = None
         info = {}
         for number, line in lines:
+            if panel and whole_word:
+                panel()
             if read_only is None:
-                read_only = not dump.permission(rel, support=support)[0]
+                # A configuration-wide lock overrides every object rule.
+                read_only = support.locked or not dump.permission(rel, support=support)[0]
                 if read_only:
                     info["readOnly"] = True
                 if panel:
-                    info["revision"] = sha256(raw).hexdigest()
+                    info["revision"] = revision()
                     if busy:
                         info["reason"] = tr("Проект занят")
             if read_only and len(locked) > limit:
@@ -257,14 +251,80 @@ def search_code(dump, query, case_sensitive, limit, skip=(), *, panel=None, scop
             positions = _positions(line, normalize, pattern) if panel else [dict(text=line)]
             for position in positions:
                 if len(matches) == limit:
-                    return result(True)
-                hit = dict(modulePath=path, line=number, **position, **info)
+                    return True
+                hit = dict(modulePath=scope + rel, line=number, **position, **info)
                 if not panel and read_only:
                     locked.append(hit)
                 else:
                     matches.append(hit)
                 if panel:
                     panel(hit)
+        # None tells the native search that even the literal was absent.
+        # A rejected word boundary must not rule out a longer query.
+        return None if read_only is None else False
+
+    def python_file(rel):
+        try:
+            raw = dump.path(rel).read_bytes()
+            source = raw.decode("utf-8-sig")
+            if panel and drafts and scope + rel in drafts:
+                source = drafts[scope + rel]
+            source = source.replace("\r\n", "\n").replace("\r", "\n")
+        except (OSError, ValueError):
+            unreadable(rel)
+            return False
+        if panel:
+            panel(checked=True)
+            if case_sensitive and needle not in source:
+                return False
+        rows = source.split("\n") if panel else source.splitlines()
+        lines = ((i, line) for i, line in enumerate(rows, 1) if needle in normalize(line))
+        return add(rel, lines, lambda: sha256(raw).hexdigest())
+
+    truncated = False
+
+    def receive(checked, rel, revision, lines, state):
+        nonlocal truncated
+        if panel:
+            if checked:
+                panel(checked=checked)
+            else:
+                panel()
+        if state == "binary":
+            panel(unavailable=scope + rel)
+        elif state == "draft":
+            truncated = python_file(rel)
+        elif state:
+            unreadable(rel)
+        elif lines:
+            # Ordinary case folding is byte-exact. Only exceptional rows need
+            # a second substring check. _positions also checks word boundaries.
+            confirmed = ((i, line) for i, line, rare in lines if not rare or needle in line.casefold())
+            truncated = add(rel, confirmed, lambda: revision)
+        return truncated
+
+    index = getattr(dump, "module_index", None) if core else None
+    if index is not None and not dump.external and not re.search(r"[\ud800-\udfff]", needle):
+        root = dump.source_root
+        if not root.is_dir() or root.resolve() != root:
+            raise ValueError(tr("Каталог проекта недоступен"))
+        texts = {}
+        if panel and drafts:
+            for path, text in drafts.items():
+                if path.startswith(scope) and not re.search(r"[\ud800-\udfff]", path):
+                    texts[path[len(scope):]] = None if re.search(r"[\ud800-\udfff]", text) else text
+        # Substring candidates can fail the subsequent Python word test.
+        line_limit = 0 if panel and whole_word else limit + 1
+        index.search(root, set(EXCLUDED_DIRS), set(skip), needle, bool(case_sensitive), bool(panel),
+                     line_limit, texts, (scope, folder, opened), receive)
+        return result(truncated)
+
+    files = _search_files(dump, skip, panel, scope, folder, opened)
+    for item in files if panel else sorted(files):
+        if isinstance(item, dict):
+            panel(**item)
+        elif python_file(item):
+            return result(True)
     return result(False)
 
 
@@ -354,6 +414,7 @@ class LanguageServer:
         self.version = ''
         self.diagnostics = False
         self.quick_fixes = False
+        self.document_highlight = False
 
     @property
     def skip_checks(self):
@@ -397,6 +458,7 @@ class LanguageServer:
                     self.activity.log.step(tr("Проверка файла анализатора"))
                 threading.Thread(target=in_workspace(localized(self._start)), daemon=True).start()
             return dict(state=self.state, version=self.version, diagnostics=self.diagnostics,
+                        documentHighlight=self.document_highlight,
                         **self._startup_status(), provider=self.provider, release=VERSION,
                         asset=self.install.asset.name if self.install.available() and self.provider != "module" else "")
 
@@ -609,8 +671,10 @@ class LanguageServer:
                     return
             if self.closed or reply is None:
                 return
-            self.pull = (reply.get('capabilities') or {}).get('diagnosticProvider') is not None
-            self.quick_fixes = bool((reply.get('capabilities') or {}).get('codeActionProvider'))
+            capabilities = reply.get('capabilities') or {}
+            self.pull = capabilities.get('diagnosticProvider') is not None
+            self.document_highlight = capabilities.get('documentHighlightProvider') not in (None, False)
+            self.quick_fixes = bool(capabilities.get('codeActionProvider'))
             self._send(method='initialized',params={})
             self.diagnostics = True
             with self.lifecycle:
@@ -836,7 +900,7 @@ class LanguageServer:
         finally:
             self.pending.pop(key,None)
 
-    def _sync(self, uri, text, *, force=False):
+    def _sync(self, uri, text, *, force=False, collect=True):
         version, previous = self.versions.get(uri, (0, None))
         if not force and text == previous:
             return
@@ -846,7 +910,7 @@ class LanguageServer:
             self.reports.pop((uri, version), None)
             self.document_serial += 1
             version = self.document_serial
-            if not self.pull:
+            if collect and not self.pull:
                 self.reports[uri, version] = Future()
         doc = dict(uri=uri, version=version)
         if not opened:
@@ -1011,7 +1075,7 @@ class LanguageServer:
                 self._send(method='workspace/didChangeWatchedFiles', params=dict(
                     changes=[dict(uri=path.as_uri(), type=2 if path.is_file() else 3)]))
             return dict(paths=self.callers.dependents(body['path']))
-        if (action not in ('completion','signatureHelp','hover','close','diagnostic','checkFile')
+        if (action not in ('completion','signatureHelp','hover','documentHighlight','close','diagnostic','checkFile')
                 or path.suffix.lower() != '.bsl'):
             raise ValueError(tr('Неверный запрос редактора'))
         if action != 'close' and not path.is_file():
@@ -1030,7 +1094,8 @@ class LanguageServer:
         # check must not hold up completion in an unrelated editor.
         with self.requests:
             lock = self.documents.setdefault(uri, threading.Lock())
-        preview = body.get('preview') is True and action in ('diagnostic', 'hover')
+        preview = body.get('preview') is True and action in (
+            'diagnostic', 'hover', 'signatureHelp', 'documentHighlight')
         with lock, self._preview_buffer(uri, preview):
             if action == 'close':
                 self._close_document(uri)
@@ -1063,7 +1128,7 @@ class LanguageServer:
             line, char = body['line'], body['character']
             if not all(isinstance(n,int) and n>=0 for n in (line,char)):
                 raise ValueError(tr('Неверная позиция'))
-            self._sync(uri, text)
+            self._sync(uri, text, collect=not preview)
             params = dict(textDocument=dict(uri=uri), position=dict(line=line,character=char))
             if action == 'completion':
                 params['context']=dict(triggerKind=1)

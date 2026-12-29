@@ -98,7 +98,7 @@ $("foldOutline").onclick = () => {
       active.collapsed.add(el.dataset.group);
   paintOutline(active);
 };
-window.prepareDocument = function prepareDocument(t, doc, restore = false) {
+window.prepareDocument = function prepareDocument(t, doc, restore = false, props = null) {
   const previous = t.byId;
   const prev = previous?.get(t.ref);
   t.multi = restore && t.multi ? formSelection.restore(t, doc) : null;
@@ -120,7 +120,7 @@ window.prepareDocument = function prepareDocument(t, doc, restore = false) {
   t.history = [];
   t.redo = [];
   t.byId = new Map(doc.nodes.map((node) => [node.id, node]));
-  t.props = new Map(doc.nodes.flatMap((node) => node.props.map((p) => [p.id, p])));
+  t.props = props || new Map(doc.nodes.flatMap((node) => node.props.map((p) => [p.id, p])));
   if (restore && prev && t.mode === "object") {
     // 不同表格部分可能有同名字段，重排后按完整父链恢复选择。
     const path = [];
