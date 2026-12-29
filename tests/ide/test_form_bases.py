@@ -125,6 +125,12 @@ class CommandLoading(unittest.TestCase):
     api = test_reader.Reader.api
 
     def test_visible_before_commands(self):
+        self.check_loading("index")
+
+    def test_visible_before_command_titles(self):
+        self.check_loading("title")
+
+    def check_loading(self, pause):
         from check_forms import basis_project, sync_playwright
 
         data = basis_project(self.root)
@@ -134,19 +140,22 @@ class CommandLoading(unittest.TestCase):
         page = browser.new_page(viewport={"width": 1760, "height": 1100})
         page.goto(f"http://127.0.0.1:{self.server.server_port}/")
         page.wait_for_selector("#tree .row")
-        page.evaluate("""path => {
+        page.evaluate("""([path, pause]) => {
             const original = metadataTools.post;
             const gate = Promise.withResolvers();
             window.resume = gate.resolve;
             metadataTools.post = async (name, body, ...rest) => {
-                if (body?.formBases) {
+                const batch = body?.formContext;
+                const titles = batch?.filter === "configuration-properties" &&
+                    batch.files.some(file => file.includes("/Documents/"));
+                if (pause === "index" ? body?.formBases : titles) {
                     window.waiting = true;
                     await gate.promise;
                 }
                 return original(name, body, ...rest);
             };
             window.opening = openReference(path);
-        }""", data["path"] + ".xml")
+        }""", [data["path"] + ".xml", pause])
         page.wait_for_function("""() => window.waiting && $("notice").hidden &&
             $("preview").firstElementChild?.root?.querySelector("[data-control]")""")
         self.assertTrue(page.evaluate('!active.ready && $("save").disabled'))

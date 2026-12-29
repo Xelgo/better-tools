@@ -279,6 +279,12 @@ window.formCoreBridge = (() => {
         if (event.key === "F4" && !event.altKey && !event.ctrlKey && !event.metaKey) {
           event.preventDefault();
           $("panelToggle").click();
+        } else if (event.key === "Delete" && !event.repeat && frame.t.ref) {
+          event.preventDefault();
+          const ref = frame.t.ref;
+          formOpening.whenReady(frame.t, () => {
+            if (frame.t.ref === ref) $("preview").dispatchEvent(new KeyboardEvent("keydown", event));
+          });
         }
         return;
       }
@@ -540,9 +546,10 @@ window.formCoreBridge = (() => {
       if (request.doc.firstView) {
         const first = Promise.withResolvers();
         frame.complete = frame.resolver.resolve(source.file, xml, context => {
-          // If the index arrived during iframe startup, include its commands
-          // in this layout. A slow lookup must never hold up the first page.
-          if (!frame.bases?.ready) first.resolve(context);
+          // Coalesce commands already arriving this frame. Even with a warm
+          // index there may still be many titles and pictures to read.
+          if (frame.bases?.ready) requestAnimationFrame(() => first.resolve(context));
+          else first.resolve(context);
         });
         frame.context = Promise.race([first.promise, frame.complete]);
       } else frame.context = frame.resolver.resolve(source.file, xml);

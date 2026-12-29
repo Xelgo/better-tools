@@ -70,7 +70,7 @@ window.formRemoval = (() => {
   }
 
   function remove(t) {
-    if (!t || t !== active || t.saving || t.mode !== "form") return;
+    if (!t?.ready || t !== active || t.saving || t.mode !== "form") return;
     const reason = obstacle(t);
     if (reason) return status(reason, true);
     const h = {

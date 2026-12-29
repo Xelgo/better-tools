@@ -629,10 +629,7 @@ async function activate(t, fromTabs = false, restoring = false) {
   }
   if (active?.mode === "predefined" && active.ready) active.scroll = $("preGrid").scrollTop;
   if (active?.mode === "sheet" && active.ready) sheetEditor.remember(active);
-  if (active?.mode === "form") {
-    if (active !== t) formCoreBridge.leave(active);
-    if (active.ready) active.scrolls = ["outline", "formData", "preview"].map(id => [id, $(id).scrollLeft, $(id).scrollTop]);
-  }
+  if (active?.mode === "form") formOpening.remember(active, t);
   if (active?.model && active.model === editor?.getModel()) active.view = editor.saveViewState();
   const returningToForm = active?.formTab === t;
   active = t;
@@ -664,23 +661,8 @@ async function activate(t, fromTabs = false, restoring = false) {
   $("elementsPane").hidden = false;
   $("addField").hidden = true;
   window.setObjectDataMode(false);
-  $("splitter").hidden = !form;
-  $("layoutToggle").hidden = !form;
-  $("work").classList.toggle("withForm", form);
-  $("work").classList.toggle("onlyPreview", !!t.onlyPreview);
+  formOpening.modes(t, parent);
   const src = n.children?.find((x) => x.kind === "xml");
-  $("formModes").hidden = parent.mode !== "form";
-  const formCode = parent.n.children?.find(x => x.kind === "bsl");
-  $("formDesign").setAttribute("aria-selected", String(form));
-  $("formModule").setAttribute("aria-selected", String(!!t.formTab));
-  $("formModule").disabled = !formCode;
-  $("formModule").title = formCode ? tr("Открыть модуль формы") : tr("В выгрузке отсутствует модуль формы");
-  $("formDesign").onclick = () => { if (!form) activate(parent).catch(e => notice(e.message)); };
-  $("formPurpose").hidden = $("formEvents").hidden = $("bindCommand").hidden = $("placeFormFields").hidden = true;
-  $("formDescriptor").hidden = !form;
-  $("formDescriptor").title = tr("Свойства описания формы в отдельном файле");
-  $("formDescriptor").onclick = () => show(n, "object");
-  $("formModule").onclick = () => { if (form && formCode) show(formCode).catch(e => notice(e.message)); };
   $("raw").hidden = !visual || n.exists === false;
   $("raw").onclick = () => show(form ? src : n, "xml");
   $("methods").hidden = true;
