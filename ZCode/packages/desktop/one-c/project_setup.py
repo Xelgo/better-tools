@@ -24,7 +24,7 @@ from export_progress import count_export
 from ibcmd_auth import check_windows_login
 from creation import validate_name
 from configuration_fields import EXTENSION_PURPOSES, compatibility_modes
-from platform1c import arguments
+from platform1c import arguments, create_temp_base_command
 from platform_paths import available, build_number, program
 import client_auth
 import server_database
@@ -122,8 +122,7 @@ def create_file_base(folder, base, activity):
         else:
             activity.step(tr("Создание пустой базы"), "1cv8 CREATEINFOBASE")
             log = Path(tmp) / "designer.log"
-            run([folder / program("1cv8"), "CREATEINFOBASE", *arguments(dict(kind="file", folder=db), create=True),
-                 "/DisableStartupDialogs", "/DisableStartupMessages", "/Out", log], tmp, log, activity.returned)
+            run(create_temp_base_command(folder / program("1cv8"), db, log), tmp, log, activity.returned)
         source = db / "1Cv8.1CD"
         if not source.is_file() or not source.stat().st_size:
             raise ValueError(tr("1С не создала файл базы 1Cv8.1CD"))

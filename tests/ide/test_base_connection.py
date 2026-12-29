@@ -183,7 +183,7 @@ class BaseConnection(unittest.TestCase):
                 db = Path(cwd) / "db"
                 self.assertIn("Проект с пробелом", db.parts)
                 exe = "1cv8.exe" if os.name == "nt" else "1cv8"
-                self.assertEqual(args, [self.folder / exe, "CREATEINFOBASE", f'File="{db}";',
+                self.assertEqual(args, [self.folder / exe, "CREATEINFOBASE", "File=db;",
                                         "/DisableStartupDialogs", "/DisableStartupMessages", "/Out", Path(cwd) / "designer.log"])
                 check_forms.write(db, "1Cv8.1CD", "new")
                 return process
