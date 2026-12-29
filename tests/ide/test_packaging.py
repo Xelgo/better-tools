@@ -319,6 +319,45 @@ class Releases(Folder):
                 self.assertIsNone(pattern.fullmatch(name + ".sha256"))
 
 
+START_IDE = """
+import { registerHooks } from "node:module";
+const [, entry, input, folder] = process.argv;
+const result = { messages: [] };
+const noop = () => {};
+const app = {
+  isPackaged: true, setName: noop, setAppUserModelId: noop, setPath: noop, on: noop, quit: noop,
+  commandLine: { getSwitchValue: () => "ru", removeSwitch: noop, appendSwitch: noop },
+  getPath: () => folder, getAppPath: () => folder, whenReady: () => Promise.resolve(),
+  requestSingleInstanceLock: target => { result.root = target.root; return false; },
+};
+globalThis.desktop = {
+  app, BrowserWindow: {}, Menu: {}, dialog: { showErrorBox: (_, text) => result.messages.push(text) },
+  workspaceBrand: {}, tr: text => text, prepareLanguage: noop, chooseWorkspaceFolder: () => folder,
+  isOneCWindow: noop, oneCDebugMenu: noop, oneCPanelsMenu: noop, oneCToolbarMenu: noop, showOneCWindow: noop,
+};
+registerHooks({ resolve(name, context, next) {
+  if (name === "electron" || name.endsWith("/oneC/index.ts")) {
+    const source = "export const {" + Object.keys(desktop) + "} = globalThis.desktop";
+    return { shortCircuit: true, url: "data:text/javascript," + encodeURIComponent(source) };
+  }
+  return next(name, context);
+}});
+delete process.env.ZCODE_1C_ROOT;
+process.argv = [process.execPath, input];
+await import(entry);
+process.on("beforeExit", () => console.log(JSON.stringify(result)));
+"""
+
+
+class DesktopStartup(Folder):
+    def test_bad_file_url_offers_folder(self):
+        reply = subprocess.run(["node", "--input-type=module", "-e", START_IDE, (BASE / "packaging/ide.mjs").as_uri(),
+                                "file:///%zz", self.root], capture_output=True, encoding="utf8", check=True)
+        result = json.loads(reply.stdout)
+        self.assertEqual(result["messages"], ["Неверный адрес файла."])
+        self.assertEqual(Path(result["root"]), self.root)
+
+
 FIND = """
 const { extendPath, findPython } = await import(process.argv[1]);
 const env = JSON.parse(process.argv[2]);
