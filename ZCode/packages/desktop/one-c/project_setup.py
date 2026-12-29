@@ -745,19 +745,46 @@ def scan_export(folder, base, name, activity, path, before, threads, *, fast=Fal
     args = checked(path), METADATA_DIRS, threads, fast, sys.platform == "darwin"
     label = name or tr("Основная конфигурация")
 
-    def progress():
+    # Пока основной поток проверяет поколение, счётчик не должен попасть в шаг проверки.
+    lock = threading.Lock()
+    visible = False
+    completed = 0
+
+    def report(done):
+        nonlocal completed
+        with lock:
+            if done > completed:
+                completed = done
+                if visible:
+                    # Общее число файлов станет известно только к концу обхода.
+                    activity.files(done, 0, reused=0)
+
+    def show():
+        nonlocal visible
         activity.step(tr("Контрольные суммы файлов · {value} · SHA-256 · Потоков: {threads}",
                          {"value": label, "threads": str(threads)}))
+        with lock:
+            visible = True
+            if completed:
+                activity.files(completed, 0, reused=0)
+
+    def scan(control):
+        try:
+            return core.export_tree(*args, control, progress=report)
+        except core.ExportLink:
+            raise fast_ibcmd.Unavailable(tr("в выгрузке обнаружена ссылка")) from None
+        except RuntimeError as exc:
+            raise ValueError(tr("Не удалось проверить выгрузку из базы")) from exc
 
     if before:
         with activity.control.companion() as (child, submit):
-            pending = submit(core.export_tree, *args, child)
+            pending = submit(scan, child)
             verify_generation(folder, base, name, activity, before)
-            progress()
+            show()
             result = pending.result()
     else:
-        progress()
-        result = core.export_tree(*args, activity.control)
+        show()
+        result = scan(activity.control)
     entries, files, candidates = result
     inventory = {}
     for i, (rel, stamp) in enumerate(entries):
@@ -769,7 +796,7 @@ def scan_export(folder, base, name, activity, path, before, threads, *, fast=Fal
 
 
 def prepare_export(folder, base, output, path, name, activity, threads):
-    if not hasattr(core, "export_tree"):
+    if not hasattr(core, "export_tree") or not hasattr(core, "ExportLink"):
         with import_generation(folder, base, name, activity) as generation:
             source = export_object(folder, base, output, path, name, activity)
         prepare_private_dir(local_dir(path))

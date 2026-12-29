@@ -2,6 +2,7 @@
 from contextlib import ExitStack
 from pathlib import Path
 from statistics import median
+from types import SimpleNamespace
 import argparse
 import os
 import stat
@@ -18,11 +19,13 @@ from attribute_removal import _FOLD
 import metadata_merge as merge
 import sources
 import project_setup
+import fast_ibcmd
+from process_log import ProcessLog
 from reader_processes import BatchControl, OperationStopped
 import sync_hashes
 from metadata import Dump, Support
 from reader_core import core
-from storage import runtime
+from storage import runtime, workspace_scope
 
 
 def compare(label, call, repeats=3):
@@ -41,6 +44,53 @@ def compare(label, call, repeats=3):
                 assert value == expected, (label, name)
     print(label, {k: round(median(v), 2) for k, v in times.items()}, "ms", flush=True)
     return expected
+
+
+def check_link_fallback(base):
+    outside = base / "outside"
+    outside.mkdir()
+    marker = outside / "other.xml"
+    marker.write_bytes(b"foreign")
+    target = base / "imported"
+    activity = ProcessLog(lambda _: None, "Import", 1)
+    source = b"<MetaDataObject><Configuration><Properties><Name>Sample</Name></Properties></Configuration></MetaDataObject>"
+
+    def fast(db, work, out, log):
+        out.mkdir()
+        (out / "Configuration.xml").write_bytes(source)
+        (out / "ConfigDumpInfo.xml").write_bytes(b"index")
+        if os.name == "nt":
+            import _winapi
+            _winapi.CreateJunction(str(outside), str(out / "Catalogs"))
+        else:
+            (out / "Catalogs").symlink_to(outside, target_is_directory=True)
+        return "a" * 40
+
+    def stock(folder, db, *args, **kwargs):
+        if "generation-id" in args:
+            return "b" * 40
+        assert args[:2] == ("config", "export")
+        out = args[-1]
+        out.mkdir()
+        (out / "Configuration.xml").write_bytes(source)
+        (out / "ConfigDumpInfo.xml").write_bytes(b"new")
+
+    def run():
+        db = dict(kind="file", useStandalone=True, folder=str(base))
+        _, generation, inventory, files = project_setup.prepare_export(base, db, base, target, "", activity, 2)
+        assert generation == "b" * 40
+        assert (target / "ConfigDumpInfo.xml").read_bytes() == b"new"
+        assert not (target / "Catalogs").exists()
+        assert inventory == project_setup.publication_inventory(target)
+        assert set(files) == {"Configuration.xml"}
+
+    with (workspace_scope(SimpleNamespace(runtime=base)),
+          patch.object(fast_ibcmd, "check_reader"),
+          patch.object(fast_ibcmd, "read_generation", return_value="a" * 40),
+          patch.object(fast_ibcmd, "parallel_export", fast),
+          patch("standalone.run", stock)):
+        activity.control.run(run)
+    assert activity.fast_export_failed and marker.read_bytes() == b"foreign"
 
 
 def check_export(base):
@@ -68,7 +118,12 @@ def check_export(base):
     def scan(forms, mac):
         return core.export_tree(root, sources.METADATA_DIRS, 4, forms, mac, control)
 
-    inventory, files, candidates = scan(True, True)
+    counts = []
+    for i in range(300):
+        (root / f"Catalogs/Test{i}.xml").write_bytes(b"<Object/>")
+    inventory, files, candidates = core.export_tree(
+        root, sources.METADATA_DIRS, 4, True, True, control, progress=counts.append)
+    assert sorted(counts) == [1, 128, 256], counts
     assert set(candidates) == {form, "Catalogs/Example.xml"}, candidates
     assert scan(True, False)[2] == [form]
     assert not scan(False, True)[2]
@@ -95,6 +150,7 @@ def check_export(base):
 
 
 def exercise(base):
+    check_link_fallback(base)
     check_export(base)
     root = base / "Исходники"
     root.mkdir()

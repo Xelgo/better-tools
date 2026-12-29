@@ -1,13 +1,17 @@
 // The import owns a private tree until all projects and generations are verified.
 use crate::{hashes, scan};
-use pyo3::exceptions::PyValueError;
+use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, Metadata};
 use std::io::Read;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
+
+mod workers;
+pyo3::create_exception!(bt_reader, ExportLink, PyValueError);
 
 type Identity = (u64, u128, u32, u64, i128);
 type Inventory = Vec<(String, Identity)>;
@@ -84,11 +88,24 @@ struct Export {
     forms: bool,
     mac: bool,
     stop: Py<PyAny>,
+    progress: Option<Py<PyAny>>,
+    done: AtomicUsize,
+    failed: AtomicBool,
 }
 
 impl Export {
     fn check(&self) -> PyResult<()> {
         Python::attach(|py| self.stop.call_method0(py, "check").map(|_| ()))
+    }
+
+    fn counted(&self) -> PyResult<()> {
+        if let Some(report) = &self.progress {
+            let done = self.done.fetch_add(1, Ordering::Relaxed) + 1;
+            if done == 1 || done % 128 == 0 {
+                Python::attach(|py| report.call1(py, (done,)).map(|_| ()))?;
+            }
+        }
+        Ok(())
     }
 
     fn visit(&self, root: &Path, item: Entry, batch: &mut Batch, buf: &mut [u8]) -> PyResult<()> {
@@ -102,6 +119,9 @@ impl Export {
         };
         #[cfg(unix)]
         let linked = info.is_symlink();
+        if linked && self.forms {
+            return Err(ExportLink::new_err(rel));
+        }
         if linked || !(info.is_dir() || info.is_file()) {
             return Err(PyValueError::new_err(format!(
                 "Недопустимый файл проекта · {rel}"
@@ -116,6 +136,9 @@ impl Export {
             };
             for (i, child) in fs::read_dir(&path)?.enumerate() {
                 if i % 512 == 511 {
+                    if self.failed.load(Ordering::Relaxed) {
+                        return Ok(());
+                    }
                     self.check()?;
                 }
                 let name = child?
@@ -207,6 +230,9 @@ impl Export {
             if end < buf.len() {
                 break;
             }
+            if self.failed.load(Ordering::Relaxed) {
+                return Ok(());
+            }
             self.check()?;
             first = false;
             // The token may span two reads. Feed only new bytes into SHA-256.
@@ -227,12 +253,14 @@ impl Export {
             batch
                 .digests
                 .insert(rel.to_owned(), (before, format!("{:x}", hash.finalize())));
+            self.counted()?;
         }
         Ok(())
     }
 }
 
 #[pyfunction]
+#[pyo3(signature = (root, kinds, threads, forms, mac, stop, *, progress=None))]
 pub fn export_tree(
     py: Python<'_>,
     root: std::path::PathBuf,
@@ -241,12 +269,16 @@ pub fn export_tree(
     forms: bool,
     mac: bool,
     stop: Py<PyAny>,
+    progress: Option<Py<PyAny>>,
 ) -> PyResult<(Inventory, Digests, Vec<String>)> {
     let export = Export {
         kinds,
         forms,
         mac,
         stop,
+        progress,
+        done: AtomicUsize::new(0),
+        failed: AtomicBool::new(false),
     };
     py.detach(move || {
         let mut result = Batch::default();
@@ -260,32 +292,31 @@ pub fn export_tree(
             export.check()?;
             let workers = threads.max(1).min(result.children.len());
             let pending = Mutex::new(std::mem::take(&mut result.children).into_iter());
-            std::thread::scope(|scope| -> PyResult<()> {
-                let mut handles = Vec::new();
-                for _ in 0..workers {
-                    handles.push(scope.spawn(|| -> PyResult<Batch> {
-                        let mut batch = Batch::default();
-                        let mut buf = vec![0; 256 * 1024];
-                        loop {
-                            let Some(entry) = pending.lock().unwrap().next() else {
-                                return Ok(batch);
-                            };
-                            if batch.inventory.len() % 32 == 0 {
-                                export.check()?;
-                            }
-                            export.visit(&root, entry, &mut batch, &mut buf)?;
-                        }
-                    }));
+            let batches = workers::run(workers, &export.failed, || {
+                let mut batch = Batch::default();
+                let mut buf = vec![0; 256 * 1024];
+                while !export.failed.load(Ordering::Relaxed) {
+                    let Some(entry) = pending.lock().unwrap_or_else(|e| e.into_inner()).next() else {
+                        break;
+                    };
+                    if batch.inventory.len() % 32 == 0 {
+                        export.check()?;
+                    }
+                    export.visit(&root, entry, &mut batch, &mut buf)?;
                 }
-                for handle in handles {
-                    let batch = handle.join().unwrap()?;
-                    result.inventory.extend(batch.inventory);
-                    result.digests.extend(batch.digests);
-                    result.candidates.extend(batch.candidates);
-                    result.children.extend(batch.children);
-                }
-                Ok(())
+                Ok(batch)
+            })
+            .map_err(|failure| match failure {
+                workers::Failure::Read(error) => error,
+                workers::Failure::Start(error) => PyRuntimeError::new_err(error.to_string()),
+                workers::Failure::Panic => PyRuntimeError::new_err("export worker panicked"),
             })?;
+            for batch in batches {
+                result.inventory.extend(batch.inventory);
+                result.digests.extend(batch.digests);
+                result.candidates.extend(batch.candidates);
+                result.children.extend(batch.children);
+            }
         }
         Ok((result.inventory, result.digests, result.candidates))
     })

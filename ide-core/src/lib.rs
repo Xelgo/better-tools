@@ -9,6 +9,7 @@ mod scan;
 #[pymodule]
 fn bt_reader(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("API_VERSION", 1)?;
+    module.add("ExportLink", module.py().get_type::<export::ExportLink>())?;
     module.add_class::<hashes::Cache>()?;
     module.add_class::<code::UsageFilter>()?;
     module.add_class::<calls::CallIndex>()?;

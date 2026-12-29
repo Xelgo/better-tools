@@ -42,6 +42,11 @@ def available_memory():
     return int(value[1]) * 1024 if value else 0
 
 
+def reader_peak(base):
+    size = (Path(base["folder"]) / "1Cv8.1CD").stat().st_size
+    return max(1 << 30, size * 3 // 2)
+
+
 def check_reader(folder, base):
     build = build_number(folder)
     version = base.get("version")
@@ -58,9 +63,8 @@ def check_reader(folder, base):
         raise Unavailable(tr("программа недоступна"))
     if os.path.lexists(BINARY.with_name("ibcmd-rs.toml")):
         raise Unavailable(tr("рядом с программой есть ibcmd-rs.toml"))
-    size = 0 if server_database.direct(base) else (Path(base["folder"]) / "1Cv8.1CD").stat().st_size
-    # Estimate peak usage from the file size and reserve 1 GiB for the system.
-    if available_memory() < max(1 << 30, size * 3 // 2) + (1 << 30):
+    peak = 1 << 30 if server_database.direct(base) else reader_peak(base)
+    if available_memory() < peak + (1 << 30):
         raise Unavailable(tr("недостаточно свободной памяти"))
 
 
@@ -85,9 +89,11 @@ def _read(base, work, target, on_return, *, extensions=False, on_started=None):
         args.append("--db-path=" + base["folder"])
     if target is not None:
         args.append(target)
+    # 并行读取同一文件时，代次查询与导出共享磁盘带宽。服务器查询仍有独立的 60 秒限制。
+    timeout = 120 if on_started is not None and not direct else 60
     try:
         result = reader_processes.run_batch(args, capture_output=True, cwd=work, env=environment(work),
-                                            db_password=secret, timeout=60 if target is None else None,
+                                            db_password=secret, timeout=timeout if target is None else None,
                                             on_started=on_started)
     except subprocess.TimeoutExpired:
         if direct:
@@ -247,9 +253,17 @@ def restore_form(folder, base, root, rel, guid, activity, on_return):
 
 
 def parallel_export(base, work, out, activity):
-    # 先启动代次查询，再并行读取。查询失败时等待另一个进程退出，才能切换到独占访问。
     label = tr("Основная конфигурация")
     activity.step(tr("{label} · Поколение", {"label": label}), server_database.command(base, "ibcmd-rs", "generation-id"))
+    # 服务器的两个连接不共享快照。先读完代次，再允许导出建立连接。
+    # 文件库可并行读取，但需为两个读进程各预留峰值内存，另给系统留 1 GiB。
+    if server_database.direct(base) or available_memory() < 2 * reader_peak(base) + (1 << 30):
+        before = read_generation(base, activity.returned)
+        activity.step(tr("Выгрузка конфигурации"), server_database.command(base, "ibcmd-rs", "export"))
+        _read(base, work, out, activity.returned)
+        return before
+
+    # 查询失败时等待另一个进程退出，才能切换到独占访问。
     with activity.control.companion() as (_, submit):
         result = None
         codes = []

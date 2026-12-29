@@ -99,13 +99,42 @@ class InfobaseImport(unittest.TestCase):
             self.change(folder=str(self.base / ".." / self.base.name), projectName="Other")
         self.assertEqual(self.export.call_count, 1)
 
+    def test_live_counts_belong_to_the_hash_step(self):
+        snapshots = []
+        activity = ProcessLog(snapshots.append, "import", 1)
+
+        def scan(*args, progress):
+            progress(128)
+            progress(1)  # A delayed report from another worker.
+            return [], dict.fromkeys(range(130)), []
+
+        with patch("project_setup.core", SimpleNamespace(export_tree=scan, ExportLink=ValueError)):
+            from project_setup import scan_export
+            scan_export(self.root, {}, "", activity, self.area, "a" * 40, 2)
+        steps = [item["steps"][-1] for item in snapshots if item["steps"] and "files" in item["steps"][-1]]
+        self.assertEqual([step["files"] for step in steps], [128, 130])
+        self.assertTrue(all("SHA-256" in step["title"] for step in steps))
+        self.assertEqual(steps[-1]["fileCount"], 130)
+
+    def test_worker_failure_releases_queue(self):
+        def scan(*args, progress):
+            raise RuntimeError("worker failed")
+
+        with patch("project_setup.core", SimpleNamespace(export_tree=scan, ExportLink=ValueError)):
+            result = self.finish(self.change())
+        self.assertEqual(result["state"], "error")
+        self.assertIn("Не удалось проверить выгрузку из базы", result["message"])
+        self.assertFalse((self.area / "Imported").exists())
+        self.assert_empty_registry()
+        self.assertEqual(self.finish(self.change())["state"], "done")
+
     def test_cancel_native_scan_before_publication(self):
-        def scan(*args):
+        def scan(*args, progress):
             self.ws.platform.active.stop()
             args[-1].check()
             self.fail("parallel scan did not receive stop")
 
-        with patch("project_setup.core", SimpleNamespace(export_tree=scan)):
+        with patch("project_setup.core", SimpleNamespace(export_tree=scan, ExportLink=ValueError)):
             result = self.finish(self.change())
         self.assertEqual(result["state"], "cancelled")
         self.assertFalse((self.area / "Imported").exists())
@@ -115,7 +144,7 @@ class InfobaseImport(unittest.TestCase):
         scanning = threading.Event()
         interrupted = threading.Event()
 
-        def scan(*args):
+        def scan(*args, progress):
             child = args[-1]
             scanning.set()
             if child.stopped.wait(5):
@@ -132,7 +161,7 @@ class InfobaseImport(unittest.TestCase):
             self.assertTrue(scanning.wait(5))
             return "b" * 40
 
-        with (patch("project_setup.core", SimpleNamespace(export_tree=scan)),
+        with (patch("project_setup.core", SimpleNamespace(export_tree=scan, ExportLink=ValueError)),
               patch("project_setup.generation_id", generation)):
             result = self.finish(self.change())
         self.assertIn("изменились данные", result["message"])

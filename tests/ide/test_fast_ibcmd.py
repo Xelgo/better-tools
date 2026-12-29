@@ -301,9 +301,25 @@ class FastExport(unittest.TestCase):
 
     def test_export_and_generation_overlap(self):
         self.mode("pair")
-        self.assertEqual(self.paired_export(), "a" * 40)
+        with patch.object(reader_processes, "run_batch", wraps=reader_processes.run_batch) as run:
+            self.assertEqual(self.paired_export(), "a" * 40)
+            first, export = run.call_args_list
+            self.assertEqual(first.kwargs["timeout"], 120)
+            self.assertIsNone(export.kwargs["timeout"])
         self.assertTrue((self.out / "Configuration.xml").is_file())
         self.assertEqual(sorted(row[0][2] for row in self.calls()), ["export", "generation-id"])
+
+    def test_memory_for_one_reader_keeps_fast_export_sequential(self):
+        with (patch.object(fast_ibcmd, "available_memory", return_value=2 << 30),
+              patch.object(reader_processes, "run_batch", wraps=reader_processes.run_batch) as run):
+            self.assertTrue(fast_ibcmd.ready(self.folder, self.base, self.activity))
+            self.assertEqual(self.paired_export(), "a" * 40)
+            first, export = run.call_args_list
+            self.assertIsNone(first.kwargs.get("on_started"))
+            self.assertEqual(first.kwargs["timeout"], 60)
+            self.assertIsNone(export.kwargs["timeout"])
+        self.assertEqual([args[2] for args, *_ in self.calls()], ["generation-id", "export"])
+        self.assertFalse(self.stock)
 
     def test_first_query_failure_stops_export(self):
         self.mode("abort")
