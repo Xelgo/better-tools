@@ -10,6 +10,7 @@ import threading
 import time
 import unittest
 from concurrent.futures import Future
+from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -17,7 +18,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ZCode/packages/desktop/one-c"))
-from bsl_help import initializing
+from bsl_help import archives, digest, extracted, startup_cache
 from bsl_service import BslActivity, LanguageServer
 
 
@@ -43,7 +44,7 @@ class AnalyzerStartup(unittest.TestCase):
         self.scratch = self.cache / "work/.hbk-extract-123-0-1"
         self.server = LanguageServer(SimpleNamespace(root=None), install=SimpleNamespace(available=lambda: False))
         self.server.state = "starting"
-        self.enterContext(patch("bsl_service.help_cache", return_value=self.cache))
+        self.server.help_dir = self.cache
 
     def initialize(self, reply_at, tick):
         self.server.process = SimpleNamespace(pid=123, stdin=BytesIO(), poll=lambda: None)
@@ -122,9 +123,129 @@ class AnalyzerStartup(unittest.TestCase):
             errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOLCK, errno.ENOSYS, errno.EINVAL)]
         for error in errors:
             with self.subTest(error=error), patch(lock, side_effect=error), patch("bsl_help.remove_abandoned") as cleanup:
-                with initializing(self.cache, threading.Event(), self.fail):
+                with startup_cache(self.cache, None, threading.Event(), self.fail):
                     pass
                 cleanup.assert_not_called()
+
+    def test_unsupported_shared_lock_ignores_foreign_publication(self):
+        lock = "msvcrt.locking" if os.name == "nt" else "fcntl.flock"
+        with patch("bsl_help.shared_cache", return_value=(self.cache / "shared", ())), \
+                patch(lock, side_effect=OSError(errno.ENOTSUP, "unsupported")), \
+                patch("bsl_help.remove_abandoned") as cleanup:
+            with startup_cache(self.cache, "0.4.10", threading.Event(), self.fail) as selected:
+                self.server.help_dir, self.server.track_publication = selected
+                self.assertEqual(self.server.help_dir, self.cache)
+                auto = self.cache / "auto"
+                auto.mkdir()
+                with self.assertRaises(RuntimeError):
+                    self.initialize(200, lambda seconds: (auto / "current").write_bytes(bytes(seconds)))
+                self.assertEqual(self.clock.seconds, 180)
+            cleanup.assert_not_called()
+
+    def help_start(self, workspace):
+        return startup_cache(self.cache / workspace, "0.4.10", threading.Event(), self.fail)
+
+    def installed_help(self, profile="."):
+        home = self.cache / profile
+        home.mkdir(exist_ok=True)
+        self.enterContext(patch("bsl_help.profile", return_value=home))
+        self.enterContext(patch.dict(os.environ, BSL_PLATFORM_PATH=str(self.cache)))
+        for name in ("shcntx", "shlang"):
+            (self.cache / f"{name}_ru.hbk").write_text(name)
+        return home / "tools/bsl-analyzer/platform-help"
+
+    def write_package(self, local):
+        folder = local / "auto" / ("a" * 64)
+        folder.mkdir(parents=True)
+        (folder.parent / "current").write_text(folder.name)
+        source = {name + "_sha256": sha256(name.encode()).hexdigest() for name in ("shcntx", "shlang")}
+        (folder / "source.json").write_text(json.dumps(source))
+        (folder / "manifest.json").write_text(json.dumps(dict(sha256=sha256(b"new").hexdigest())))
+        (folder / "platform_data.json").write_bytes(b"new")
+        return folder
+
+    def test_warm_workspaces_do_not_wait(self):
+        self.installed_help()
+        with self.help_start("first") as (local, _):
+            self.write_package(local)
+        read = self.enterContext(patch("bsl_help.digest", wraps=digest))
+        with self.help_start("second") as (shared, _), self.help_start("third") as (other, _):
+            self.assertNotEqual(shared, local)
+            self.assertEqual(other, shared)
+        self.assertEqual([call.args[0].name for call in read.call_args_list], ["manifest.json", "source.json"] * 2)
+
+    def test_local_help_does_not_wait_for_extraction(self):
+        shared = self.installed_help()
+        self.write_package(self.cache / "warm")
+        with self.help_start("cold") as (cold, _):
+            with self.help_start("warm") as (local, _):
+                self.assertEqual(local, self.cache / "warm")
+            self.assertFalse(list(shared.glob("*/ready")))
+            self.write_package(cold)
+        self.assertTrue(list(shared.glob("*/ready")))
+
+    def test_existing_help_published_only_once(self):
+        shared = self.installed_help()
+        for workspace in ("first", "second"):
+            self.write_package(self.cache / workspace)
+        with self.help_start("first") as (first, _):
+            self.assertEqual(first, self.cache / "first")
+            with self.help_start("second") as (second, _):
+                self.assertEqual(second, self.cache / "second")
+            self.assertTrue(list(shared.glob("*/ready")))
+            write = self.enterContext(patch("bsl_help.atomic_write"))
+        write.assert_not_called()
+
+    def test_reject_damaged_publication(self):
+        cases = [("source.json", b"bad"), ("source.json", b"[]"), ("manifest.json", b"bad"),
+                 ("platform_data.json", b"old"), ("source.json", b"shcntx"), ("source.json", b"shlang")]
+        for i, (name, data) in enumerate(cases):
+            with self.subTest(data=data, name=name):
+                shared = self.installed_help(f"profile{i}")
+                with self.help_start(str(i)) as (local, _):
+                    file = self.write_package(local) / name
+                    if data in (b"shcntx", b"shlang"):
+                        data = file.read_bytes().replace(sha256(data).hexdigest().encode(), b"0" * 64)
+                    file.write_bytes(data)
+                self.assertFalse(list(shared.glob("*/auto/current")))
+                self.assertFalse(list(shared.glob("*/ready")))
+
+    def test_publish_after_damaged_current(self):
+        shared = self.installed_help()
+        slot = self.cache / "local/auto"
+        slot.mkdir(parents=True)
+        (slot / "current").write_bytes(b"bad")
+        with self.help_start("local") as (local, _):
+            self.write_package(local)
+        self.assertTrue(list(shared.glob("*/ready")))
+
+    def test_local_help_path_and_repaired_package(self):
+        shared = self.installed_help()
+        local = self.cache / "platform-help"
+        package = self.write_package(local)
+        (package / "platform_data.json").unlink()
+        with self.help_start("platform-help") as (cache, locked):
+            self.assertTrue(locked)
+            self.assertEqual(cache, local)
+            scratch = cache / "work/.hbk-extract-123-0-1/shcntx"
+            deep = scratch / ("x" * max(1, 240 - len(str(scratch))))
+            deep.mkdir(parents=True)
+            self.assertGreater(extracted(cache, SimpleNamespace(pid=123))[0], 0)
+            # The analyzer repaired an incomplete package without changing current.
+            (package / "platform_data.json").write_bytes(b"new")
+        self.assertEqual(next(shared.glob("*/auto/*/platform_data.json")).read_bytes(), b"new")
+        self.assertTrue(list(shared.glob("*/ready")))
+
+    def test_latest_installed_archives(self):
+        with patch.dict(os.environ, ProgramFiles=str(self.cache), BSL_PLATFORM_PATH=""), \
+                patch("bsl_help.sys.platform", "win32"):
+            for version in ("8.3.9", "8.3.10", "8.3.10.1", "8.5", "alpha"):
+                folder = self.cache / "1cv8" / version / "bin"
+                folder.mkdir(parents=True)
+                (folder / "shcntx_ru.hbk").touch()
+                if version != "8.5":
+                    (folder / "shlang_ru.hbk").touch()
+            self.assertEqual(archives()[0].parent.parent.name, "8.3.10.1")
 
     def test_cancel_before_close(self):
         server = self.server
