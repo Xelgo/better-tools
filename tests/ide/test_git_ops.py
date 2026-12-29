@@ -1,9 +1,11 @@
 """History actions through the same adapter as POST /api/git, in a disposable repository."""
 
 from hashlib import sha256
+from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 from threading import Lock
 from unittest.mock import patch
@@ -191,6 +193,35 @@ class Operations(Repository):
         self.assertFalse(self.call("restoreHead", paths=["note.txt"], stamps=stamps))
         self.assertFalse(list(self.workspace.runtime.glob("git-restore/*")))
 
+    def test_restore_index_collision(self):
+        for original, replacement in (("a", "a/x"), ("b/x", "b")):
+            with self.subTest(original=original):
+                write(self.root, original, "old")
+                self.commit("base")
+                git(self.root, "rm", original)
+                write(self.root, replacement, "staged")
+                git(self.root, "add", replacement)
+                (self.root / replacement).unlink()
+                if "/" in replacement:
+                    (self.root / replacement).parent.rmdir()
+                before = git(self.root, "ls-files", "-s")
+                with self.assertRaises(ValueError):
+                    self.call("restoreHead", paths=[original], stamps={original: "-"})
+                self.assertEqual(git(self.root, "ls-files", "-s"), before)
+                self.assertFalse((self.root / original).exists())
+                self.assertFalse((self.workspace.runtime / "git-restore").exists())
+
+    def test_restore_dangling_link(self):
+        self.change("base")
+        self.file.unlink()
+        self.file.symlink_to("missing")
+        # Exercise the restore guard independently of the HTTP path validator.
+        with self.assertRaises(ValueError):
+            git_workspace.restore_head(lambda *args, **kw: git_workspace.run(self.root, args, **kw),
+                                       ["note.txt"], self.root, {"note.txt": "-"}, self.workspace)
+        self.assertTrue(self.file.is_symlink())
+        self.assertFalse((self.workspace.runtime / "git-restore").exists())
+
     def test_restore_unchanged_failure(self):
         self.change("base")
         self.file.write_bytes(b"draft")
@@ -223,7 +254,47 @@ class Operations(Repository):
             for n, path in enumerate(paths, 1):
                 self.assertEqual((copies[-1] / "index" / str(n)).read_bytes(), b"staged" + bytes([i]) + path.encode())
         self.assertTrue(previous.exists())
-        self.assertFalse(copies[0].exists())
+        self.assertTrue(copies[0].exists())
+
+    def test_restore_rotation_per_project(self):
+        folder = self.workspace.runtime / "git-restore"
+        now = datetime.now(timezone.utc)
+
+        def copy(days, project="A", complete=True):
+            created = now - timedelta(days=days)
+            path = folder / created.strftime("%Y%m%d-%H%M%S-%f-12345678")
+            path.mkdir(parents=True)
+            data = dict(project=project, created=created.isoformat(), paths={"1": "a"})
+            (path / "manifest.json").write_text(json.dumps(data) if project else "{")
+            if complete:
+                (path / "complete").touch()
+            return path
+
+        other, broken, incomplete = copy(35, "B"), copy(34, ""), copy(33, complete=False)
+        locked, expired, readonly = copy(32), copy(31), copy(30)
+        (readonly / "1").touch()
+        (readonly / "1").chmod(0o444)
+        recent = [copy(day) for day in range(19, 0, -1)]
+        remove = shutil.rmtree
+
+        def rotate(path, **kwargs):
+            if path == locked:
+                raise PermissionError()
+            remove(path, **kwargs)
+
+        with patch.object(shutil, "rmtree", side_effect=rotate):
+            git_workspace.finish_backup(copy(0, complete=False))
+        self.assertFalse(expired.exists())
+        self.assertFalse(readonly.exists())
+        self.assertTrue(all(path.exists() for path in [locked, other, broken, incomplete, *recent]))
+
+    def test_restore_cleanup_error(self):
+        self.change("base")
+        self.file.write_bytes(b"draft")
+        with patch.object(git_workspace.storage, "copy_exclusive", side_effect=OSError("copy failed")), \
+                patch.object(shutil, "rmtree", side_effect=PermissionError("cleanup failed")), \
+                self.assertRaisesRegex(OSError, "copy failed"):
+            self.call("restoreHead", paths=["note.txt"], stamps={"note.txt": git_workspace.restore_stamp(self.file)})
 
     def test_restore_partial_failure(self):
         self.change("base")

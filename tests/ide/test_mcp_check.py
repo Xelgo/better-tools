@@ -427,24 +427,22 @@ class McpCheck(unittest.TestCase):
         request = dict(op="read", revision=self.ws.state["revision"])
         stamps = bsl_settings.command(self.ws, request)["stamps"]
         bsl_settings.command(self.ws, dict(request, op="save", changes={"": prefs}, stamps=stamps))
-        self.assertEqual(self.codes(self.check()), ["ОШИБКА"])
+        reply = self.check()
+        self.assertEqual(self.codes(reply), ["ОШИБКА"])
         uri = next(row["root"] for row in self.log() if row["method"] == "initialize")
         root = Path(url2pathname(urlsplit(uri).path))
         self.assertEqual(json.loads(config.read_bytes()), original)
-        self.assertTrue((root / config.name).is_file(), root)
-        data = json.loads((root / config.name).read_bytes())
+        self.assertFalse((root / "configuration").exists())
+        if direct:
+            data = tomllib.loads((root / "bsl-analyzer.toml").read_text("utf8"))
+            self.assertEqual(Path(data["source"]["root"]), self.root)
+            self.assertIn(self.ws.runtime, {(root / path).resolve() for path in data["source"]["exclude"]})
+            self.assertEqual(reply.get("ignoredJsonFields"), ["language"])
+        else:
+            data = json.loads((root / config.name).read_bytes())
+            self.assertEqual(Path(data["configurationRoot"]), self.root)
+            self.assertNotIn("ignoredJsonFields", reply)
         self.assertEqual(data["diagnostics"]["parameters"], dict(MagicNumber=True, LineLength=dict(maxLineLength=155)))
-        source = Path(data["configurationRoot"])
-        self.assertTrue(source.is_relative_to(self.ws.runtime))
-        self.assertFalse((source / "build").exists())
-        self.assertFalse((source / ".metadata").exists())
-        self.assertEqual((source / self.module).read_bytes(), (self.root / self.module).read_bytes())
-        self.write("Изменение")
-        self.language.assist(dict(action="dependents", path=self.module))
-        self.assertEqual((source / self.module).read_bytes(), (self.root / self.module).read_bytes())
-        (self.root / self.module).unlink()
-        self.language.assist(dict(action="projectFiles", rebuild=True))
-        self.assertFalse((source / self.module).exists())
         return data
 
     def test_json_fields_with_exclusions(self):
@@ -454,7 +452,17 @@ class McpCheck(unittest.TestCase):
         self.assertEqual({k: data[k] for k in original}, original)
 
     def test_json_fields_direct(self):
-        self.assertEqual(self.json_override(dict(language="ru"), direct=True)["language"], "ru")
+        data = self.json_override(dict(language="ru", targetPlatformVersion="8.3.27", minPlatformVersion="8.3.21",
+            compatibilityMode="Version8_3_21", platformHelp=dict(source="external", path="help"),
+            diagnostics=dict(ordinaryAppSupport=False), analysis=dict(diffBase="main"),
+            features=dict(mapKeyTypes=False)), direct=True)
+        self.assertEqual(data["target_platform_version"], "8.3.27")
+        self.assertEqual(data["min_platform_version"], "8.3.21")
+        self.assertEqual(data["compatibility_mode"], "Version8_3_21")
+        self.assertEqual(data["platform_help"], dict(source="external", path=(self.root / "help").as_posix()))
+        self.assertEqual(data["analysis"], dict(diff_base="main"))
+        self.assertFalse(data["diagnostics"]["ordinaryAppSupport"])
+        self.assertFalse(data["features"]["mapKeyTypes"])
 
     def test_json_rules_other_volume(self):
         with patch.object(bsl_service, "same_volume", return_value=False):
@@ -490,6 +498,10 @@ class McpCheck(unittest.TestCase):
         self.assertEqual(settings["min_platform_version"], "8.3.27.1786")
         self.assertEqual(settings["source"]["root"], self.root.as_posix())
         self.assertNotIn("exclude", settings["source"])
+        (extension / ".bsl-analyzer.json").write_bytes(b'{"language":"en","diagnostics":{"parameters":{"MagicNumber":false}}}')
+        settings = self.start(project=1, module=module)[1]
+        self.assertEqual(settings["diagnostics"]["parameters"], dict(MagicNumber=False))
+        self.assertEqual(self.reply.get("ignoredJsonFields"), ["language"])
         (extension / "bsl-analyzer.toml").write_text("")
         settings = self.start("8.3.27.1786", 1, module)[1]
         self.assertFalse({"min_platform_version", "diagnostics"} & set(settings))

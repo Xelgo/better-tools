@@ -410,12 +410,35 @@ class OutsideChanges(Browser):
             page.wait_for_function("editor.getModel().getLineContent(1) === '// Агент'", timeout=8000)
             self.assertEqual(page.evaluate(lines), [7])
 
+    def test_stop_delivers_pending_changes(self):
+        with self.session() as page:
+            page.evaluate("""() => {
+                window.eventsSent = [];
+                bslContext.ensureStarted = async () => "ready";
+                bslContext.rpc = async ({action, path, rebuild}) => {
+                    if (action === "checkFile") return new Promise(resolve => { window.finishCheck = resolve; });
+                    if (rebuild || action === "dependents") eventsSent.push(rebuild ? "reset" : path);
+                    return {items: [], paths: ["pending.bsl"]};
+                };
+            }""")
+            open_module(page, MANAGER)
+            page.wait_for_function("!!window.finishCheck")
+            page.evaluate("""path => {
+                bslDiagnostics.filesChanged([path, "second.bsl"], root => root.workspaceId === "main");
+                bslDiagnostics.scanProcess(true).cancel();
+                finishCheck({items: []});
+            }""", COMMON)
+            page.wait_for_function("eventsSent.includes('reset') && eventsSent.includes('second.bsl')")
+            self.assertCountEqual(page.evaluate("eventsSent"), [COMMON, "second.bsl", "reset"])
+            self.assertEqual(page.evaluate("bslDiagnostics.scanProcess(true).state"), "cancelled")
+
     def test_stop_disk_queue(self):
         with self.session() as page:
             page.evaluate("""() => {
                 window.waiting = [];
                 bslContext.ensureStarted = async () => "ready";
                 bslContext.rpc = async ({action}) => {
+                    if (action === "projectFiles") return {paths: ["first.bsl"]};
                     if (action === "checkFile") return new Promise(resolve => waiting.push(resolve));
                     if (action === "dependents")
                         return {paths: Array.from({length: 20}, (_, i) => "CommonModules/M" + i + "/Ext/Module.bsl")};
@@ -425,9 +448,18 @@ class OutsideChanges(Browser):
                 $("toggleProblems").click();
             }""")
             open_module(page, MANAGER)
+            page.wait_for_function("!$('checkProject').disabled")
+            page.evaluate("$('checkProject').click()")
+            page.wait_for_function("waiting.length === 1")
+            page.evaluate("""() => {
+                $("checkProject").click();
+                waiting.pop()({items: []});
+            }""")
+            page.wait_for_function("bslDiagnostics.scanProcess().state === 'cancelled'")
             page.evaluate("path => bslDiagnostics.filesChanged([path])", COMMON)
             page.wait_for_function("waiting.length === 3")
             expect(page.locator("#checkProject")).to_have_text("Остановить")
+            self.assertTrue(page.locator("#checkProject").is_enabled())
             page.wait_for_function("document.querySelector('[data-chain=bsl-callers] .chainStop:not(:disabled)')")
             page.evaluate("""() => {
                 $("checkProject").click();

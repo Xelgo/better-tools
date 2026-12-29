@@ -11,6 +11,62 @@ import module_rules
 
 
 class ModulePreferences(Browser):
+    def test_settings_preflight(self):
+        import app
+        import bsl_settings
+        self.enterContext(patch.dict(os.environ, ZCODE_DATA_BASE_DIR=str(self.folder / "profile")))
+        ws = app.Workspace(app.Dump(self.root))
+        self.addCleanup(ws.close)
+        request = dict(op="read", revision=ws.state["revision"])
+        stamps = bsl_settings.command(ws, request)["stamps"]
+        changes = dict.fromkeys(("", "main"), bsl_settings.HEADER | bsl_settings.DEFAULTS)
+        access = os.access
+        with patch.object(os, "access", side_effect=lambda path, mode:
+                          False if Path(path).name == ".BetterTools" else access(path, mode)), \
+                self.assertRaisesRegex(ValueError, "bsl-settings.json"):
+            bsl_settings.command(ws, dict(request, op="save", changes=changes, stamps=stamps))
+        self.assertEqual(bsl_settings.command(ws, request)["stamps"], stamps)
+
+        write = bsl_settings.write_json
+
+        def fail_project(path, data):
+            if path.parent.name == ".BetterTools":
+                raise PermissionError("denied")
+            write(path, data)
+
+        with patch.object(bsl_settings, "write_json", side_effect=fail_project):
+            reply = bsl_settings.command(ws, dict(request, op="save", changes=changes, stamps=stamps))
+        self.assertIn("denied", reply["saveError"])
+        self.assertNotEqual(stamps[""], reply["stamps"][""])
+        self.assertEqual(stamps["main"], reply["stamps"]["main"])
+        retry = bsl_settings.command(ws, dict(request, op="save", changes=changes, stamps=reply["stamps"]))
+        self.assertNotIn("saveError", retry)
+
+    def test_retry_partial_settings_save(self):
+        (self.root / ".bsl-analyzer.json").write_bytes(b'{"language":"en"}')
+        with self.session() as page:
+            page.evaluate("ideSettings.open('modules')")
+            page.select_option("#bslScope", "")
+            page.click("#bslValidation")
+            page.fill("#bslName", "IDE profile")
+            page.select_option("#bslScope", "main")
+            page.uncheck("#bslInherited")
+            page.fill("#bslName", "Project profile")
+            path = self.root / ".BetterTools/bsl-settings.json"
+            def fail_second(route):
+                request = route.request.post_data_json
+                request["changes"].pop("main")
+                response = route.fetch(post_data=json.dumps(request))
+                route.fulfill(json=dict(response.json(), saveError="denied"))
+
+            page.route("**/api/bsl-settings", fail_second, times=1)
+            page.click("#wsApply")
+            expect(page.locator("#wsError")).not_to_be_empty()
+            expect(page.locator("#bslName")).to_have_value("Project profile")
+            expect(page.locator("#wsDialog")).to_contain_text("language")
+            page.click("#wsApply")
+            expect(page.locator("#wsDialog")).not_to_be_visible()
+            self.assertEqual(json.loads(path.read_bytes())["validation"]["profiles"][0]["name"], "Project profile")
     def test_two_settings_windows(self):
         import app
         import bsl_settings
