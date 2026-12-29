@@ -4,6 +4,7 @@ from language import current, tr
 import os
 import subprocess
 import threading
+import weakref
 from contextvars import ContextVar
 from pathlib import Path
 from uuid import uuid4
@@ -23,8 +24,14 @@ class OperationStopped(Exception):
     """The operator stopped this queue item, not the workspace reader."""
 
 
+def current_activity():
+    control = _current.get()
+    return control.activity() if control and control.activity else None
+
+
 class BatchControl:
-    def __init__(self):
+    def __init__(self, activity=None):
+        self.activity = weakref.ref(activity) if activity else None
         self.language = current.get()
         self.token = uuid4().hex
         self.stopped = threading.Event()
@@ -110,7 +117,8 @@ def _bind_windows_job():
     # On success the OS owns the handle until reader exit. Never inherit it.
 
 
-def run_batch(args, *, cwd=None, capture_output=False, timeout=None, password=None, ibcmd_user=None, client_base=None):
+def run_batch(args, *, cwd=None, capture_output=False, timeout=None, password=None, ibcmd_user=None,
+              client_base=None, env=None):
     # 批处理必须继承工作区的 Job。只有用户打开的交互窗口可以脱离它。
     if _job_error is not None:
         raise OSError(tr("Не удалось привязать процессы 1С к сеансу IDE. {str}", {'str': (str(_job_error))}))
@@ -127,6 +135,7 @@ def run_batch(args, *, cwd=None, capture_output=False, timeout=None, password=No
         process = client_auth.spawn(
             args, client_base, batch=True,
             cwd=cwd,
+            env=env,
             stdin=subprocess.PIPE if ibcmd_user or password is not None else subprocess.DEVNULL,
             stdout=output,
             stderr=output,

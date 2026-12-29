@@ -1,0 +1,293 @@
+"""Read-only file exports with a real child process and a stand-in for the platform."""
+
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+from unittest.mock import patch
+import json
+import os
+import subprocess
+import sys
+import threading
+import time
+import unittest
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "ZCode/packages/desktop/one-c")]
+
+import app
+from check_forms import descriptor
+import fast_ibcmd
+import ibcmd_auth
+from platform1c import command_connection, connection
+from platform_execution import IbcmdBatch
+from platform_paths import program
+from process_log import ProcessLog
+import project_setup
+import reader_processes
+import standalone
+import storage
+
+
+CHILD = """
+from pathlib import Path
+import json, os, sys, time
+
+root = Path(__file__).parent
+args = sys.argv[1:]
+with (root / "calls").open("a", encoding="utf8") as out:
+    print(json.dumps([args, os.getcwd(), dict(os.environ)]), file=out)
+mode = (root / "mode").read_text()
+if mode == "cancel" and args[2] == "export":
+    (root / "sleeping").touch()
+    time.sleep(60)
+if args[2] == "generation-id":
+    print("unknown" if mode == "format" else ("b" if mode == "change" and (root / "export").exists() else "a") * 40)
+else:
+    assert args[2] == "export"
+    target = Path(args[-1])
+    target.mkdir()
+    (root / "export").touch()
+    for name in ("Configuration.xml", "ConfigDumpInfo.xml"):
+        if mode != name:
+            (target / name).write_bytes((root / name).read_bytes())
+    if mode == "error":
+        print("[ERROR] cannot export", file=sys.stderr)
+    if mode == "exit":
+        sys.exit(2)
+"""
+
+
+class FastExport(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(TemporaryDirectory())).resolve()
+        self.area = self.root / "workspace"
+        self.area.mkdir()
+        self.folder = self.root / "8.3.27.1000"
+        self.folder.mkdir()
+        (self.folder / program("ibcmd")).touch(mode=0o755)
+        db = self.root / "file base"
+        db.mkdir()
+        (db / "1Cv8.1CD").write_bytes(b"fixture")
+        self.base = dict(kind="file", folder=str(db), version=self.folder.name, name="Base", useStandalone=True)
+        self.out = self.root / "out"
+        self.events = []
+        self.activity = ProcessLog(lambda _: None, "import", 1, event=lambda *args: self.events.append(args))
+        self.activity.importing = True
+        self.enterContext(patch.dict(os.environ, ZCODE_DATA_BASE_DIR=str(self.root / "profile"),
+                                     IBCMD_RS_CONFIG="unwanted", IBCMD_RS_WORKERS="333", IBCMD_DB_PSW="test-only-secret"))
+        self.enterContext(storage.workspace_scope(SimpleNamespace(runtime=storage.runtime(self.area))))
+        self.exe = self.root / program("ibcmd-rs")
+        self.exe.touch(mode=0o755)
+        (self.root / "child.py").write_text(CHILD, "utf8")
+        (self.root / "Configuration.xml").write_text(descriptor("Configuration", "Fixture"), "utf8")
+        (self.root / "ConfigDumpInfo.xml").write_text("<ConfigDumpInfo><ConfigVersions/></ConfigDumpInfo>", "utf8")
+        self.mode("ok")
+        self.stock = []
+        spawn = subprocess.Popen
+
+        def fake(args, **options):
+            if args[0] == self.exe:
+                return spawn([sys.executable, "-I", "-B", self.root / "child.py", *args[1:]], **options)
+            if args[0] != self.folder / program("ibcmd"):
+                return spawn(args, **options)
+            self.stock.append(args)
+            if "export" in args:
+                target = next(item for item in args[1:] if isinstance(item, Path))
+                self.assertFalse(target.exists())
+                target.mkdir()
+                (target / "stock").touch()
+            text = "authentication failed" if "--user=incorrect" in args else "a" * 40
+            return spawn([sys.executable, "-I", "-c", f"print({text!r})"], **options)
+
+        self.enterContext(patch("subprocess.Popen", fake))
+        self.enterContext(patch.object(fast_ibcmd, "BINARY", self.exe))
+        self.enterContext(patch.object(fast_ibcmd, "available_memory", return_value=16 << 30))
+        self.enterContext(patch("ibcmd_auth.password_bytes", side_effect=lambda b: b"test-only-secret" if b.get("user") else None))
+
+    def mode(self, value):
+        (self.root / "mode").write_text(value, "utf8")
+
+    def calls(self):
+        path = self.root / "calls"
+        return [json.loads(line) for line in path.read_text("utf8").splitlines()] if path.exists() else []
+
+    def read(self, name=""):
+        def run():
+            with project_setup.import_generation(self.folder, self.base, name, self.activity) as value:
+                self.activity.step("Export", "ibcmd config export")
+                project_setup.export(self.folder, self.base, self.out, extension=name, on_return=self.activity.returned)
+            return value
+        return self.activity.control.run(run)
+
+    def test_read_without_login(self):
+        self.assertEqual(self.read(), "a" * 40)
+        self.assertFalse(self.stock)
+        self.assertEqual([row[0][2] for row in self.calls()], ["generation-id", "export", "generation-id"])
+        self.assertIn("ibcmd-rs · config export", [s["command"] for s in self.activity.steps])
+        for args, cwd, env in self.calls():
+            self.assertEqual(args[:2], ["infobase", "config"])
+            self.assertEqual(args[3:5], ["--platform=8.3.27", "--db-path=" + self.base["folder"]])
+            self.assertEqual(len(args), 6 if args[2] == "export" else 5)
+            self.assertFalse(any(k.upper().startswith("IBCMD") for k in env))
+            self.assertEqual(env["HOME"], cwd)
+            self.assertEqual(env["APPDATA"], cwd)
+            self.assertTrue(Path(cwd).is_relative_to(storage.temp_parent()))
+            self.assertFalse(Path(cwd).exists())
+
+    def test_saved_login_used_by_next_write(self):
+        self.base.update(user="incorrect", protectedPassword="stored", keepConnection=True)
+        self.assertEqual(self.read(), "a" * 40)
+        self.assertFalse(self.stock)
+        self.assertNotIn("incorrect", str(self.calls()))
+        self.assertNotIn("test-only-secret", str(self.calls()))
+        with self.assertRaisesRegex(ibcmd_auth.LoginError, "Проверьте логин"):
+            standalone.run(self.folder, self.base, "config", "import", self.out)
+        self.assertEqual(self.stock[0][1:3], ["config", "import"])
+        self.assertNotIn("test-only-secret", str(self.stock))
+        self.assertEqual(len(self.calls()), 3)
+
+    def test_import_with_kept_connection(self):
+        ws = app.Workspace(app.Dump(self.area))
+        self.addCleanup(ws.close)
+        ws.platform.versions = {self.folder.name: self.folder}
+        outside = self.root / "outside"
+        outside.mkdir()
+        request = dict(op="databaseImport", revision=ws.state["revision"], path=str(outside),
+                       base=dict(self.base, user="incorrect", password="test-only-secret", keepConnection=True),
+                       extensions=[], label="Imported", bind=True)
+        with patch("ibcmd_auth.set_password", side_effect=lambda b, _: b.update(protectedPassword="stored")), \
+                patch.object(ws, "start_main_connection") as connect:
+            ws.change(request)
+            deadline = time.monotonic() + 10
+            while ws.busy() and time.monotonic() < deadline:
+                time.sleep(0.02)
+            self.assertEqual(ws.platform.progress["state"], "done", ws.platform.progress)
+            connect.assert_not_called()
+        self.assertFalse(self.stock)
+        self.assertTrue((outside / "Imported/cf/Configuration.xml").is_file())
+        binding, = ws.state["apps"]
+        self.assertTrue(binding["base"]["keepConnection"])
+        self.assertEqual(binding["base"]["protectedPassword"], "stored")
+        self.assertIn("Логин и пароль проверит 1С", str(ws.events.read(0)))
+        key = binding["id"]
+        with patch("platform_session.PlatformSession", side_effect=ibcmd_auth.LoginError(1)) as session:
+            ws.change(dict(op="run", revision=ws.state["revision"], command="update", id=key, confirm=key))
+            deadline = time.monotonic() + 10
+            while ws.busy() and time.monotonic() < deadline:
+                time.sleep(0.02)
+            session.assert_called_once()
+        self.assertEqual(ws.platform.progress["state"], "error", ws.platform.progress)
+        self.assertIn("Проверьте логин и пароль 1С в свойствах приложения", ws.platform.progress["message"])
+        self.assertTrue(self.stock)
+        self.assertEqual(len(self.calls()), 3)
+
+    def test_import_plan(self):
+        def run():
+            self.activity.step("Import", "ibcmd config export")
+            return IbcmdBatch().run(self.folder, self.base, [], "Import", standalone.export_args(self.out),
+                                    self.activity, self.activity.event)
+
+        self.assertEqual(self.activity.control.run(run), ["ibcmd-rs · Import"])
+        self.assertTrue((self.out / "Configuration.xml").is_file())
+        self.assertFalse(self.stock)
+
+    def test_generation_changed(self):
+        self.mode("change")
+        with self.assertRaisesRegex(ValueError, "Повторите импорт"):
+            self.read()
+        self.assertFalse(self.stock)
+
+    def test_cancel(self):
+        self.mode("cancel")
+        stopped = []
+        def cancel():
+            until = time.monotonic() + 8
+            while time.monotonic() < until and not (self.root / "sleeping").exists():
+                time.sleep(0.01)
+            stopped.append(self.activity.control.process)
+            self.activity.control.stop()
+        thread = threading.Thread(target=cancel)
+        thread.start()
+        with self.assertRaises(reader_processes.OperationStopped):
+            self.read()
+        thread.join()
+        self.assertIsNotNone(stopped[0].poll())
+        self.assertFalse(self.stock)
+
+    def test_fast_export_failure(self):
+        for mode in ("error", "exit", "Configuration.xml", "ConfigDumpInfo.xml", "format"):
+            with self.subTest(mode=mode):
+                self.mode(mode)
+                self.stock.clear()
+                self.events.clear()
+                self.out = self.root / ("output-" + mode)
+                self.activity = ProcessLog(lambda _: None, "read", 1, event=lambda *args: self.events.append(args))
+                self.assertEqual(self.read(), "a" * 40)
+                self.assertTrue((self.out / "stock").is_file())
+                self.assertIn("ibcmd-rs", str(self.events))
+                self.assertEqual(self.stock[-1][1:3], ["config", "generation-id"])
+                self.assertEqual(list(storage.temp_parent().iterdir()), [])
+
+    def test_extension_stays_stock(self):
+        self.read("Addon")
+        self.assertFalse(self.calls())
+        self.assertTrue(all("--extension=Addon" in args for args in self.stock))
+        self.assertEqual(len(self.stock), 3)
+
+    def test_setting(self):
+        self.base = connection(dict(self.base, fastExport=False))
+        self.assertFalse(command_connection(self.base, {"command": "update"})["fastExport"])
+        self.read()
+        self.assertFalse(self.calls())
+        self.assertEqual(len(self.stock), 3)
+
+    def test_platform(self):
+        self.base["version"] = "8.5.1"
+        self.read()
+        self.assertFalse(self.calls())
+        self.assertIn("8.3.27", str(self.events))
+
+    def test_libc(self):
+        with patch.object(sys, "platform", "linux"), patch("platform.machine", return_value="x86_64"), \
+                patch("platform.libc_ver", return_value=("glibc", "2.33")):
+            self.assertFalse(fast_ibcmd.ready(self.folder, self.base, self.activity))
+        self.assertIn("glibc 2.34", str(self.events))
+
+    def test_memory(self):
+        with patch.object(fast_ibcmd, "available_memory", return_value=1024):
+            self.read()
+        self.assertFalse(self.calls())
+        self.assertIn("памяти", str(self.events))
+
+    def test_missing(self):
+        self.exe.unlink()
+        self.read()
+        self.assertFalse(self.calls())
+        self.assertIn("ibcmd-rs", str(self.events))
+
+    def test_system(self):
+        with patch("platform.machine", return_value="other"):
+            self.read()
+        self.assertFalse(self.calls())
+        self.assertIn("ibcmd-rs", str(self.events))
+
+    def test_local_settings(self):
+        (self.exe.parent / "ibcmd-rs.toml").touch()
+        self.read()
+        self.assertFalse(self.calls())
+        self.assertIn("ibcmd-rs.toml", str(self.events))
+
+    def test_mac_shortcuts(self):
+        self.out.mkdir()
+        path = self.out / "Object.xml"
+        other = b"\xef\xbb\xbf<MetaDataObject>\r\n<Comment>Ctrl+P</Comment><![CDATA[<Shortcut>Ctrl+P</Shortcut>]]>"
+        raw = b"<Shortcut>Ctrl+Alt+F</Shortcut><Shortcut>Ctrl+Shift+S</Shortcut><Shortcut>Ctrl+P</Shortcut></MetaDataObject>\r\n"
+        path.write_bytes(other + raw)
+        template = self.out / "Templates/Example/Ext/Template.xml"
+        template.parent.mkdir(parents=True)
+        template.write_bytes(other + raw)
+        fast_ibcmd.mac_shortcuts(self.out)
+        self.assertEqual(template.read_bytes(), other + raw)
+        stock = other + raw.replace(b"Ctrl+", b"Cmd+").replace(b"Alt+", b"Option+")
+        self.assertEqual(path.read_bytes(), stock)

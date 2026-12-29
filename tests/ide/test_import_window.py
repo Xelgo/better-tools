@@ -268,6 +268,19 @@ class ImportWindow(unittest.TestCase):
         expect(button).to_be_enabled()
         expect(page.locator("#wsLabel")).to_have_value("Вторая")
 
+    def test_fast_export(self):
+        self.window("Файловая")
+        self.page.click("#wsConnection summary")
+        fast = self.field("Быстрая выгрузка конфигурации (ibcmd-rs)")
+        expect(fast).to_be_hidden()
+        self.field(WAY).select_option("ibcmd")
+        expect(fast).to_be_visible()
+        expect(fast).to_be_checked()
+        fast.uncheck()
+        request, _ = self.submit()
+        self.assertFalse(request["base"]["fastExport"])
+        self.assertFalse(self.ws.state["apps"][-1]["base"]["fastExport"])
+
     def test_file_base(self):
         for number, (way, work, keep, expected, hint) in enumerate((
             ("designer", None, False, (False, False), "Конфигуратор, "),

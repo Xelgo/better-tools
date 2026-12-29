@@ -304,6 +304,7 @@
   "Будут завершены показанные сеансы. Несохранённые изменения могут быть потеряны.": "The sessions shown will end. Unsaved changes may be lost.",
   "Булево": "Boolean",
   "Было · {value}": "Previously · {value}",
+  "Быстрая выгрузка конфигурации (ibcmd-rs)": "Fast configuration export (ibcmd-rs)",
   "Быстрый запуск повторит последний профиль \"{name}\".": "Quick start will reuse the last profile, \"{name}\".",
   "В 1С изменения параметров асинхронной процедуры не вернутся в форму.": "1C does not pass parameter changes made by an async procedure back to the form.",
   "В «Дополнительно» задайте тип запроса. Для создания временной таблицы доступна вкладка «Индекс». Добавьте следующий запрос на вкладке «Пакет запросов» и переключайтесь справа.": "Set the query type on the More tab. The Index tab is available for creating a temporary table. Add the next query on the Query batch tab and switch between queries on the right.",

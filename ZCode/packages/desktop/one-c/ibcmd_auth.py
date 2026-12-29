@@ -6,6 +6,7 @@ import ctypes as ct
 import os
 import re
 import sys
+from contextlib import nullcontext
 from concurrent.futures import ThreadPoolExecutor
 from threading import Lock
 
@@ -14,13 +15,20 @@ class Blob(ct.Structure):
     _fields_ = [("size", ct.c_uint32), ("data", ct.c_void_p)]
 
 
-def _crypt(base, data, protect):
+def _scope(base):
     if base["kind"] == "server":
         scope = "\0".join(("BetterTools/server", base["server"], base["ref"], base["user"])).encode()
     else:
         # Preserve the entropy used by existing ibcmd bindings.
         scope = ("BetterTools/ibcmd\0" + os.path.normcase(base["folder"]) + "\0" + base["user"]).encode()
-    return crypt(scope, data, protect)
+    return scope
+
+
+def saving_passwords(state, previous=None):
+    if sys.platform == "darwin":
+        import mac_credentials
+        return mac_credentials.saving(state, previous, _scope)
+    return nullcontext()
 
 
 def crypt(scope, data, protect):
@@ -50,17 +58,28 @@ def set_password(base, password):
         raise ValueError(tr("Укажите имя пользователя 1С для входа с паролем"))
     if not isinstance(password, str) or any(c in password for c in "\0\r\n") or len(password) > 1024:
         raise ValueError(tr("Недопустимый пароль 1С"))
-    base["protectedPassword"] = base64.b64encode(_crypt(base, password.encode(), True)).decode("ascii")
+    if sys.platform == "darwin":
+        import mac_credentials
+        base["protectedPassword"] = mac_credentials.Pending(_scope(base), password.encode())
+    else:
+        base["protectedPassword"] = base64.b64encode(crypt(_scope(base), password.encode(), True)).decode("ascii")
 
 
 def password_bytes(base):
     if not base.get("protectedPassword"):
         return None
+    if sys.platform == "darwin":
+        import mac_credentials
+        pending = base["protectedPassword"]
+        if isinstance(pending, mac_credentials.Pending) and pending.scope == _scope(base):
+            return pending.password
     try:
         data = base64.b64decode(base["protectedPassword"], validate=True)
     except (ValueError, TypeError):
         raise ValueError(tr("Повреждён сохранённый пароль 1С. Введите его заново.")) from None
-    return _crypt(base, data, False)
+    if sys.platform == "darwin":
+        return mac_credentials.read(_scope(base), data)
+    return crypt(_scope(base), data, False)
 
 
 PROMPT = re.compile(
@@ -88,8 +107,8 @@ class LoginError(ValueError):
     def __init__(self, code):
         self.code = code
         super().__init__(
-            tr("ibcmd · Не удалось войти в базу. Проверьте логин и пароль 1С. "
-            "Для доменной авторизации снимите флажок автономного сервера и выберите «Вход Windows».")
+            tr("ibcmd · Не удалось войти в базу. Проверьте логин и пароль 1С в свойствах приложения. "
+            "Для доменной авторизации снимите флажок автономного сервера и выберите \"Вход Windows\".")
         )
 
 

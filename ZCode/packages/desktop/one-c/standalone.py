@@ -4,6 +4,7 @@ from language import tr
 import re
 from pathlib import Path
 from storage import temporary_directory
+import fast_ibcmd
 import ibcmd_auth
 from platform_paths import available, build_number, program
 from metadata import object_path, xml
@@ -96,7 +97,7 @@ def export(folder, base, target, index=False, *, extension="", on_return=None):
         target.mkdir()
         options = ["--extension=" + extension] if extension else []
         run(folder, base, "config", "export", "info", *options, "--out=" + str(target), on_return=on_return)
-    else:
+    elif extension or not fast_ibcmd.export(folder, base, target, on_return):
         run(folder, base, *export_args(target, extension=extension), on_return=on_return)
 
 
