@@ -93,6 +93,7 @@ class Update:
         self.inputs = {}
         self.load_steps = {}
         self.apply_steps = {}
+        self.pending_marks = {}
         self.source_uuids = {}
         self.migrate = {}
         self.partial = {}
@@ -167,9 +168,12 @@ class Update:
         self.adopt(name)
         path = self.snapshot_file(name)
         saved = self.read_snapshot(name, path)
-        pending = self.pending_file(name)
-        if pending.is_file():
-            files = self.loaded_files(name, pending, saved)
+        marks = self.pending_marks[name] = list(self.pending_files(name))
+        if marks:
+            # A different endpoint can name the same database. Compare its full export
+            # without interpreting an old delta against this address's snapshot.
+            pending = self.pending_file(name)
+            files = self.loaded_files(name, pending, saved) if marks == [pending] else {}
             # Чужой снимок не доказывает откат, даже если его версия совпала с базой.
             return dict(pendingApply=True, files=files, previous=saved if files else {})
         if saved and path != self.state_file(name):
@@ -178,6 +182,28 @@ class Update:
 
     def pending_file(self, name):
         return checked(self.state_file(name).with_suffix(".apply"))
+
+    def pending_files(self, name):
+        current = self.pending_file(name)
+        if current.is_file():
+            yield current
+        if self.base["kind"] != "server":
+            return
+        prefix = current.stem.rsplit("-", 1)[0] + "-"
+        try:
+            for path in self.folder.iterdir():
+                if path == current or not path.name.startswith(prefix) or path.suffix != ".apply":
+                    continue
+                key = path.stem[len(prefix):]
+                if len(key) == 16 and all(c in "0123456789abcdef" for c in key) and checked(path).is_file():
+                    yield path
+        except FileNotFoundError:
+            return
+
+    def applied(self, name):
+        # Only clear marks seen before comparison and the one written by this update.
+        for path in {*self.pending_marks.get(name, ()), self.pending_file(name)}:
+            checked(path).unlink(missing_ok=True)
 
     def loaded_files(self, name, path, saved):
         """An unreadable mark still requires comparison and application."""

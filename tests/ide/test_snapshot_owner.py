@@ -243,6 +243,41 @@ class SnapshotOwner(unittest.TestCase):
             self.assertFalse(self.job(ws, key).saved("").get("pendingApply"))
         ws.close()
 
+    def test_pending_apply_follows_server_application(self):
+        ws = self.workspace(self.outside)
+        base = dict(kind="server", name="Demo", server="localhost", ref="Sample", user="Developer",
+                    database=dict(dbms="PostgreSQL", name="copy", server="localhost", user="Tester", isolated=True))
+        self.load(ws, bind=True, base=base, application=dict(useStandalone=True))
+        app = ws.state["apps"][-1]
+        key = app["id"]
+        other = Update(ws, dict(app, id=uuid4().hex), ws.state["projects"], {"command": "update"})
+        other.loading("")
+        for standalone, host in ((False, "localhost"), (True, "localhost"), (True, "127.0.0.1")):
+            with self.subTest(standalone=standalone, host=host):
+                original = self.job(ws, key)
+                self.assertFalse(original.saved("").get("pendingApply"))
+                original.inputs[""] = original.file_hashes("", None)
+                original.baselines[""] = original.saved("")
+                original.loaded("")
+                mark = original.pending_file("")
+                app["base"]["useStandalone"] = standalone
+                app["base"]["database"]["server"] = host
+                changed = self.job(ws, key)
+                self.assertNotEqual(mark, changed.pending_file(""))
+                self.assertTrue(changed.saved("")["pendingApply"])
+                self.assertEqual(changed.saved("")["files"], {})
+                self.db.applies.clear()
+                with patch("standalone.run", return_value=[]) as stock:
+                    self.assertEqual(self.update(ws, key), ("done", []), ws.platform.progress)
+                self.assertIn("", self.db.exports)
+                if standalone:
+                    self.assertEqual([c.args[2:4] for c in stock.call_args_list], [("config", "apply")])
+                else:
+                    self.assertEqual(len(self.db.applies), 1)
+                self.assertFalse(mark.exists())
+                self.assertTrue(other.pending_file("").is_file())
+        ws.close()
+
     def test_server_rereads_after_load_failure(self):
         ws = self.workspace(self.outside)
         base = dict(kind="server", name="Demo", server="localhost", ref="Sample", user="Developer",

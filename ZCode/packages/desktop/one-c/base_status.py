@@ -77,7 +77,8 @@ class Snapshot:
         self.outlines = {}
 
     def current_stamp(self):
-        return file_stamp(self.update.pending_file(self.name)) or file_stamp(self.update.snapshot_file(self.name))
+        pending = next(self.update.pending_files(self.name), None)
+        return file_stamp(pending or self.update.snapshot_file(self.name))
 
     def load(self, stamp, current):
         self.files, self.outlines = None, {}

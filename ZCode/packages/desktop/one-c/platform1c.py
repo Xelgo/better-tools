@@ -839,7 +839,7 @@ class Platform:
                         })
                         return
                     if target is not None:
-                        update.pending_file(target).unlink(missing_ok=True)
+                        update.applied(target)
                     completed.extend(report)
                     activity.done += 1
             if update and plan:
