@@ -691,9 +691,43 @@ function render(preferred = selected) {
   select(active || list.firstElementChild);
 }
 
+function launching() {
+  const row = $(".selected");
+  const time = row.querySelector("time");
+  const button = $("#launch");
+  const label = tr("Запускаем…");
+  const previous = time.textContent;
+  const content = [...button.childNodes];
+  const controls = [...document.querySelectorAll("nav input, nav button, footer button")].filter(e => !e.disabled);
+  for (const control of controls) control.disabled = true;
+  list.inert = true;
+  row.setAttribute("aria-busy", "true");
+  time.textContent = label;
+  button.textContent = label;
+  button.setAttribute("aria-busy", "true");
+  const notice = $("#slowLaunch");
+  const timer = setTimeout(() => {
+    notice.hidden = false;
+    $("#launchDetails").textContent = tr("Ждём окно IDE. Повторно запускать область не нужно.") +
+      "\n" + row.querySelector(".ideBadge").textContent + " · " + row.dataset.path;
+  }, 15000);
+  return () => {
+    clearTimeout(timer);
+    notice.hidden = true;
+    notice.querySelector("details").open = false;
+    time.textContent = previous;
+    button.replaceChildren(...content);
+    button.removeAttribute("aria-busy");
+    row.removeAttribute("aria-busy");
+    list.inert = false;
+    for (const control of controls) control.disabled = false;
+  };
+}
+
 async function command(action, values = {}) {
   if (pending) return;
   pending = true;
+  const restore = action === "launch" && $(".selected") ? launching() : null;
   const modal = $("dialog[open]");
   const error = modal ? modal.querySelector(".error") : $("#error");
   error.textContent = "";
@@ -738,6 +772,7 @@ async function command(action, values = {}) {
   } catch (err) {
     error.textContent = err.message;
   } finally {
+    restore?.();
     pending = false;
     readAnalyzer();
   }

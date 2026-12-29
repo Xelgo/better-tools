@@ -466,6 +466,9 @@ class PythonForIde(Native):
                                    f"'PYLAUNCHER_ALLOW_INSTALL' in os.environ: sys.exit(1)\nsys.exit({code})")
                 self.assert_error("Команда py есть", "без прав администратора", PYLAUNCHER_ALLOW_INSTALL="1")
 
+    def test_empty_python_directory(self):
+        self.assertIn("Укажите папку IDE", self.call("python", "", code=1))
+
     def test_chosen_by_variable(self):
         fake_python(self.file, (3, 12, 1))
         other = fake_python(self.root / "other" / self.NAME, (3, 10, 1))
