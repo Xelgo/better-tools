@@ -3,6 +3,7 @@ from contextlib import ExitStack
 from pathlib import Path
 from statistics import median
 import argparse
+import random
 import sys
 import tempfile
 import threading
@@ -37,6 +38,91 @@ def compare(label, call, repeats=3):
                 assert value == expected, (label, name)
     print(label, {k: round(median(v), 2) for k, v in times.items()}, "ms", flush=True)
     return expected
+
+
+def module_search(base):
+    """Compare complete ordered output and progress, ignoring empty clock ticks."""
+    rng = random.Random(479)
+    root = base / "Поиск"
+    scope = "@addon/"
+    tokens = ["Ёж", "ёж", "ЁЖ_1", "ёж2", "Ъ", "ᲀ", "ᲆ", "ᲈ", "İ", "ı", "ß", "ẞ", "ss", "Σς",
+              "K", "ﬃ", "İ\u0307", "🍏", "𐐀", "ΐ", "a.b", "[x]", r"\w+", "s", ".", "\ufeff"]
+    endings = ["\n", "\r\n", "\r", "\u2028", "\u2029", "\x85", "\v", "\f", "\x1c", "\x1d", "\x1e"]
+
+    def text():
+        return "".join(rng.choice(tokens) + rng.choice([" ", "_", "", *endings]) for _ in range(100))
+
+    names = [f"Group{i % 3}/Ext/M{i}.bsl" for i in range(18)]
+    for i, rel in enumerate([*names, "nested/Hidden.bsl", ".metadata/Hidden.bsl", "Group2/Ext/Module.bin"]):
+        file = root / rel
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_bytes(text().encode("utf-8-sig" if i % 2 else "utf-8") + (b"\xff" if i in (2, 5) else b""))
+    (root / names[0]).write_bytes(("ёж_1\r\n" * 30 + "🍏 Ёж\rЁЖ").encode("utf-8-sig"))
+    drafts = {scope + rel: text() for rel in names[2::3]}
+    drafts[scope + names[3]] = ""
+    dump = Dump(root)
+    assert hasattr(core, "ModuleSearch")
+
+    def run(engine, query, case, limit, **options):
+        events = []
+
+        def emit(hit=None, **flags):
+            if hit or flags:
+                events.append((hit, flags))
+
+        with patch.object(bsl_service, "core", engine), patch.object(
+                dump, "permission", lambda rel, **kw: (rel not in names[::4], "")):
+            if options:
+                options.update(panel=emit, scope=scope)
+            result = bsl_service.search_code(dump, query, case, limit, {str(root / "nested")}, **options)
+        assert not any("Hidden" in hit["modulePath"] for hit in result["results"])
+        return result, events
+
+    queries = ["ёж", "в", "ъ", "т", "s", "i", "k", "ffi", "σ", "𐐨", "🍏", "a.b", r"\w+", "[x]", "\u2028",
+               *rng.choices(tokens, k=45)]
+    for i, query in enumerate(queries):
+        args = query, i % 4 == 3, rng.choice([1, 2, 7, 1000])
+        options = dict(whole_word=i % 2 == 0, busy=i % 3 == 0, drafts=drafts if i % 3 else {})
+        if i % 5 == 1:
+            options["folder"] = scope + "Group1/"
+        elif i % 5 == 2:
+            options["opened"] = {scope + rel for rel in names[::2]}
+        for mode in (options, {}):
+            assert run(core, *args, **mode) == run(None, *args, **mode), (args, mode.keys())
+
+    # The first hit must arrive before a slow second read completes. Aborting
+    # the consumer must not wait for that read or start the entire inventory.
+    started, release, finished = threading.Event(), threading.Event(), threading.Event()
+    visited = []
+
+    def path(rel):
+        visited.append(rel)
+        if rel == names[1]:
+            started.set()
+            try:
+                assert release.wait(5)
+            finally:
+                finished.set()
+            raise OSError
+        assert started.wait(5)
+        return root / rel
+
+    def cancel(hit=None, **flags):
+        if hit:
+            assert hit["modulePath"] == names[0] and not finished.is_set()
+            raise ConnectionAbortedError
+
+    try:
+        with patch.object(dump, "path", path), patch.object(bsl_service, "_search_files", return_value=names):
+            bsl_service.search_code(dump, "ёж", False, 10, panel=cancel)
+    except ConnectionAbortedError:
+        assert not finished.is_set() and len(visited) < len(names)
+    else:
+        raise AssertionError("Cancellation ignored")
+    finally:
+        release.set()
+        assert finished.wait(5)
+    print("Module search: 120 comparisons and cancellation passed")
 
 
 def exercise(base):
@@ -135,6 +221,7 @@ if __name__ == "__main__":
     tmp.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=tmp) as folder:
         exercise(Path(folder))
+        module_search(Path(folder))
     if args.inventory:
         files = compare("Inventory dump", lambda _: sources.inventory(args.inventory.resolve()))
         print(len(files), "files")

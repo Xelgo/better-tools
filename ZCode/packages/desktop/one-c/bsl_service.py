@@ -1,6 +1,7 @@
 """One LSP client per project, over Electron channels or standalone stdio."""
 from language import error_text, localized, render, tr
-from concurrent.futures import Future
+from collections import deque
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 from hashlib import sha256
 from pathlib import Path
 import filecmp
@@ -20,7 +21,7 @@ import threading
 import tomllib
 from queue import SimpleQueue
 import weakref
-from contextlib import contextmanager, suppress
+from contextlib import closing, contextmanager, suppress
 
 EXCLUDED_DIRS = frozenset({'.git', '.build', '.bettertools', '.metadata', '.better-tools', '.local', 'node_modules'})
 # The files that the analyzer reads itself, the first one found wins.
@@ -53,19 +54,21 @@ def analyzer_environment(cache):
     return env
 
 
-def _candidates(root, locked, forms, tick=None, descend=None):
+def _candidates(root, locked, forms, stream=False, descend=None):
     # The native inventory returns the complete list. The panel needs the first file immediately.
-    if core and not tick:
+    if core and not stream:
         yield from core.modules(root, set(EXCLUDED_DIRS), locked, forms)
         return
     folders = [root]
     while folders:
-        if tick:
-            tick()
+        if stream:
+            yield {}
         folder = folders.pop()
         try:
             with os.scandir(folder) as entries:
-                for entry in entries:
+                for index, entry in enumerate(entries):
+                    if stream and index and index % 256 == 0:
+                        yield {}
                     # Do not follow symlinks or Windows directory junctions.
                     if entry.is_symlink() or (os.name == 'nt' and
                             entry.stat(follow_symlinks=False).st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT):
@@ -75,12 +78,12 @@ def _candidates(root, locked, forms, tick=None, descend=None):
                         if name not in EXCLUDED_DIRS and entry.path not in locked and (not descend or descend(entry.path)):
                             folders.append(entry.path)
                     elif (name.endswith('.bsl') or (forms and entry.name == 'Form.xml')
-                          or (tick and name.endswith('module.bin'))) and entry.is_file():
+                          or (stream and name.endswith('module.bin'))) and entry.is_file():
                         yield entry.path
         except OSError:
-            if not tick or folder == root:
+            if not stream or folder == root:
                 raise
-            tick(skipped=True)
+            yield dict(skipped=True)
 
 
 def project_files(dump, *, include_form_slots=False, include_locked=False, skip=()):
@@ -125,9 +128,12 @@ def _search_files(dump, skip, panel, scope, folder, opened):
         return prefix.startswith(folder) or folder.startswith(prefix)
 
     restrict = descend if folder or opened is not None else None
-    for candidate in _candidates(root, set(skip), False, panel, restrict):
+    for candidate in _candidates(root, set(skip), False, bool(panel), restrict):
+        if isinstance(candidate, dict):
+            yield candidate
+            continue
         if panel:
-            panel()
+            yield {}
         module = Path(candidate).relative_to(dump.root)
         binary = module.suffix.lower() == ".bin"
         rel = (module.with_suffix(".bsl") if binary else module).as_posix()
@@ -136,9 +142,74 @@ def _search_files(dump, skip, panel, scope, folder, opened):
             continue
         if binary:
             if "Ext" in module.parts and not (dump.root / rel).is_file():
-                panel(unavailable=path)
+                yield dict(unavailable=path)
         else:
             yield rel
+
+
+def _module_reads(files, dump, scope, drafts, panel, case_sensitive, needle, whole_word, limit):
+    # A substring may fail the word test. In that case only Python can stop at the limit.
+    native = getattr(core, "ModuleSearch", None)
+    line_limit = 0 if panel and whole_word else limit + 1
+    scanner = native(needle, bool(case_sensitive), bool(panel), line_limit) if native else None
+
+    def read(rel):
+        try:
+            path = dump.path(rel)
+            draft = drafts.get(scope + rel) if panel and drafts else None
+            if scanner:
+                revision, lines = scanner.read(path, draft)
+                return lines, lambda: revision
+            raw = path.read_bytes()
+            source = raw.decode("utf-8-sig")
+            if draft is not None:
+                source = draft
+            source = source.replace("\r\n", "\n").replace("\r", "\n")
+            if panel and case_sensitive and needle not in source:
+                return (), None
+            rows = source.split("\n") if panel else source.splitlines()
+            lines = ((i, line) for i, line in enumerate(rows, 1)
+                     if needle in (line if case_sensitive else line.casefold()))
+            return lines, lambda: sha256(raw).hexdigest()
+        except (OSError, ValueError):
+            return None
+
+    if not scanner:
+        for item in files:
+            if isinstance(item, dict):
+                panel(**item)
+            else:
+                yield item, read(item)
+        return
+
+    # Rust releases the GIL while reading and matching. Keep a bounded window
+    # in walk order, including errors and binary modules at their original positions.
+    pending = deque()
+    pool = ThreadPoolExecutor(max_workers=4)
+
+    def first():
+        rel, future = pending.popleft()
+        while panel and not future.done():
+            wait([future], timeout=0.025)
+            panel()
+        return rel, future.result()
+
+    try:
+        for item in files:
+            if isinstance(item, dict):
+                # An empty progress tick can pass unfinished reads, counts cannot.
+                while pending and (item or pending[0][1].done()):
+                    yield first()
+                panel(**item)
+            else:
+                pending.append((item, pool.submit(read, item)))
+                if len(pending) >= 8:
+                    yield first()
+        while pending:
+            yield first()
+    finally:
+        scanner.stop()
+        pool.shutdown(wait=False, cancel_futures=True)
 
 
 def _positions(line, normalize, pattern):
@@ -185,53 +256,45 @@ def search_code(dump, query, case_sensitive, limit, skip=(), *, panel=None, scop
     if not panel:
         files = sorted(files)
     support = dump.support
-    for rel in files:
-        path = scope + rel
-        try:
-            raw = dump.path(rel).read_bytes()
-            source = raw.decode("utf-8-sig")
-            if panel and drafts and path in drafts:
-                source = drafts[path]
-            source = source.replace("\r\n", "\n").replace("\r", "\n")
-        except (OSError, ValueError):
-            if panel:
-                panel(skipped=True)
-            else:
-                unread.append(rel)
-            continue
-        if panel:
-            panel(checked=True)
-            if case_sensitive and needle not in source:
-                continue
-        if core and not panel:
-            lines = core.code_matches(source, normalize(source), needle, limit + 1 - len(matches))
-        else:
-            rows = source.split("\n") if panel else source.splitlines()
-            lines = ((i, line) for i, line in enumerate(rows, 1) if needle in normalize(line))
-        read_only = None
-        info = {}
-        for number, line in lines:
-            if read_only is None:
-                read_only = not dump.permission(rel, support=support)[0]
-                if read_only:
-                    info["readOnly"] = True
+    reads = _module_reads(files, dump, scope, drafts, panel, case_sensitive, needle, whole_word, limit)
+    with closing(reads):
+        for rel, found in reads:
+            if found is None:
                 if panel:
-                    info["revision"] = sha256(raw).hexdigest()
-                    if busy:
-                        info["reason"] = tr("Проект занят")
-            if read_only and len(locked) > limit:
-                break
-            positions = _positions(line, normalize, pattern) if panel else [dict(text=line)]
-            for position in positions:
-                if len(matches) == limit:
-                    return result(True)
-                hit = dict(modulePath=path, line=number, **position, **info)
-                if not panel and read_only:
-                    locked.append(hit)
+                    panel(skipped=True)
                 else:
-                    matches.append(hit)
-                if panel:
-                    panel(hit)
+                    unread.append(rel)
+                continue
+            if panel:
+                panel(checked=True)
+            path = scope + rel
+            lines, revision = found
+            read_only = None
+            info = {}
+            for number, line in lines:
+                if panel and whole_word:
+                    panel()
+                if read_only is None:
+                    read_only = not dump.permission(rel, support=support)[0]
+                    if read_only:
+                        info["readOnly"] = True
+                    if panel:
+                        info["revision"] = revision()
+                        if busy:
+                            info["reason"] = tr("Проект занят")
+                if read_only and len(locked) > limit:
+                    break
+                positions = _positions(line, normalize, pattern) if panel else [dict(text=line)]
+                for position in positions:
+                    if len(matches) == limit:
+                        return result(True)
+                    hit = dict(modulePath=path, line=number, **position, **info)
+                    if not panel and read_only:
+                        locked.append(hit)
+                    else:
+                        matches.append(hit)
+                    if panel:
+                        panel(hit)
     return result(False)
 
 
