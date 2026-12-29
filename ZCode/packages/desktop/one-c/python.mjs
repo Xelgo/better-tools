@@ -15,11 +15,8 @@ const CHECK = "import os, sys, sysconfig; from importlib.util import find_spec; 
   + `sys.exit(sys.version_info < (3, 11) or sys.maxsize <= 2**32 or cpu not in ${JSON.stringify(targets[process.arch]) || "[cpu]"} `
   + "or not (find_spec('_ctypes') and find_spec('_sqlite3')))";
 
-// A signal or a time-out gives null.
-const check = (file, env) => spawnSync(file, ["-I", "-c", CHECK], { env, stdio: "ignore", timeout: 15000, windowsHide: true }).status;
-
 /** `py` starts the found Python in this process and its children, for the user nothing changes. */
-function selectLine(file, env) {
+function selectLine(file, env, check) {
   // The install manager must not download Python without consent.
   const quiet = { ...env, PYTHON_MANAGER_AUTOMATIC_INSTALL: "false" };
   for (const name of ["PYLAUNCHER_ALLOW_INSTALL", "PYLAUNCHER_ALWAYS_INSTALL"]) delete quiet[name];
@@ -56,7 +53,7 @@ function defaultProfile(env, platform) {
 }
 
 // The starter publishes this name only after checking the archive and starting Python.
-function profilePython(env, platform) {
+function profilePython(env, platform, check) {
   const profile = env.ZCODE_DATA_BASE_DIR || defaultProfile(env, platform);
   if (!profile || !isAbsolute(profile)) return;
   const system = { win32: "win", darwin: "mac", linux: "linux" }[platform];
@@ -72,18 +69,26 @@ function profilePython(env, platform) {
   }
 }
 
-export function findPython(env = process.env, platform = process.platform, tr = text => text) {
+export function findPython(env = process.env, platform = process.platform, tr = text => text, remaining = () => 15000) {
+  function check(file, variables) {
+    const timeout = remaining();
+    if (timeout <= 0) return null;
+    return spawnSync(file, ["-I", "-c", CHECK], {
+      env: variables, stdio: "ignore", timeout, killSignal: "SIGKILL", windowsHide: true,
+    }).status;
+  }
   extendPath(env, platform);
   const folders = (env.PATH || env.Path || "").split(delimiter).map((entry) => entry.replace(/^"|"$/g, "")).filter(isAbsolute);
   if (platform === "win32") {
     for (const folder of folders) {
+      if (remaining() <= 0) return;
       const file = join(folder, process.platform === "win32" ? "py.exe" : "py");
       try {
         accessSync(file, constants.X_OK);
       } catch {
         continue;
       }
-      if (selectLine(file, env)) return file;
+      if (selectLine(file, env, check)) return file;
       break;
     }
   } else if (env.ONEC_PYTHON) {
@@ -92,6 +97,7 @@ export function findPython(env = process.env, platform = process.platform, tr = 
   const names = platform === "win32" ? ["python.exe"] : ["python3", ...LINES.map((line) => "python" + line)];
   for (const name of names) {
     for (const folder of folders) {
+      if (remaining() <= 0) return;
       if (platform === "win32" && /[\\/]WindowsApps[\\/]?$/i.test(folder)) continue;
       const file = join(folder, name);
       // The Apple file is Python 3.9, or only an offer to install the developer tools.
@@ -104,7 +110,8 @@ export function findPython(env = process.env, platform = process.platform, tr = 
       if (check(file, env) === 0) return file;
     }
   }
-  const managed = profilePython(env, platform);
+  if (remaining() <= 0) return;
+  const managed = profilePython(env, platform, check);
   if (managed) return managed;
   throw Error(tr("Не найден Python 3.11 или новее. Установите его и запустите Better Tools снова."));
 }

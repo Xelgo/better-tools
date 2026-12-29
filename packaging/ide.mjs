@@ -22,7 +22,7 @@ app.setPath("userData", process.env.ZCODE_DESKTOP_USER_DATA_DIR || join(profile,
 const paths = process.argv.slice(1).filter(arg => !arg.startsWith("-"));
 const argument = paths[app.isPackaged ? 0 : 1];
 let initial = process.env.ZCODE_1C_ROOT || argument;
-let root, sendFile;
+let root, sendFile, python;
 const pending = [];
 
 function folderHint(target) {
@@ -36,7 +36,13 @@ function folderHint(target) {
 const lookupTimeout = 15000;
 
 function localPath(input) {
-  return /^file:/i.test(input) ? fileURLToPath(input) : resolve(input);
+  if (!/^file:/i.test(input)) return resolve(input);
+  try {
+    return fileURLToPath(input);
+  } catch {
+    // 无效的文件地址不应阻止用户选择工作区。
+    dialog.showErrorBox(app.name, tr("Неверный адрес файла."));
+  }
 }
 
 async function inspect(file) {
@@ -49,19 +55,24 @@ async function locate(input) {
   // Сетевой путь может не ответить ещё до запуска Python.
   let timer, file;
   try {
-    file = await Promise.race([inspect(localPath(input)), new Promise(done => { timer = setTimeout(done, lookupTimeout); })]);
+    file = await Promise.race([inspect(input), new Promise(done => { timer = setTimeout(done, lookupTimeout); })]);
   } finally {
     clearTimeout(timer);
   }
   if (typeof file !== "string") return file;
-  const python = findPython(process.env, process.platform, tr);
+  // 探测每个解释器和查找项目共用同一个截止时间。零超时会让 Node 无限等待。
+  const deadline = performance.now() + lookupTimeout;
+  const remaining = () => Math.floor(deadline - performance.now());
   const script = join(app.getAppPath(), "one-c", "desktop_file.py");
   try {
+    python ||= findPython(process.env, process.platform, tr, remaining);
+    const timeout = remaining();
+    if (timeout <= 0) return;
     const { stdout } = await promisify(execFile)(python, ["-I", "-B", "-X", "utf8", script, file],
-      { windowsHide: true, encoding: "utf8", timeout: lookupTimeout, killSignal: "SIGKILL" });
+      { windowsHide: true, encoding: "utf8", timeout, killSignal: "SIGKILL" });
     return JSON.parse(stdout);
   } catch (error) {
-    if (!error.killed) throw error;
+    if (!error.killed && remaining() > 0) throw error;
   }
 }
 
@@ -75,7 +86,9 @@ function deliver(target) {
   else pending.push(target);
 }
 
-async function openFile(file) {
+async function openFile(input) {
+  const file = localPath(input);
+  if (!file) return;
   const target = await locate(file);
   if (!target?.path || target.root === root) return deliver(target);
   // Finder мог выбрать процесс другой области. При запуске с файлом IDE найдёт нужное окно по блокировке.
@@ -83,7 +96,7 @@ async function openFile(file) {
   delete env.ZCODE_1C_ROOT;
   delete env.ZCODE_DESKTOP_USER_DATA_DIR;
   const args = app.isPackaged ? [] : [app.getAppPath()];
-  const child = spawn(process.execPath, [...args, localPath(file)], { env, detached: true, stdio: "ignore" });
+  const child = spawn(process.execPath, [...args, file], { env, detached: true, stdio: "ignore" });
   child.once("error", folderHint);
   child.unref();
 }
@@ -129,6 +142,7 @@ function rebuildMenu() {
 
 app.whenReady().then(async () => {
   prepareLanguage();
+  if (initial) initial = localPath(initial);
   if (!initial) {
     initial = await chooseWorkspaceFolder();
     if (!initial) return app.quit();
@@ -155,7 +169,7 @@ app.whenReady().then(async () => {
   await showOneCWindow(root, rebuildMenu, send => {
     sendFile = send;
     if (send) for (const file of pending.splice(0)) send(file);
-  });
+  }, python);
   // The starter waits for this line, see STARTED in starter/native/src/app.rs.
   const win = BrowserWindow.getAllWindows().find(isOneCWindow);
   if (!win) return app.quit();

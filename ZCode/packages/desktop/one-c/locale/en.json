@@ -1443,6 +1443,7 @@
   "Неверные свойства области": "Invalid area properties",
   "Неверные элементы для удаления": "Invalid items for deletion",
   "Неверный адрес права": "Invalid access right address",
+  "Неверный адрес файла.": "Invalid file URL.",
   "Неверный адрес элемента": "Invalid item address",
   "Неверный адрес ячейки": "Invalid cell address",
   "Неверный вид проекта или конфигурация": "Invalid project type or configuration",

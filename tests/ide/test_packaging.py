@@ -319,6 +319,76 @@ class Releases(Folder):
                 self.assertIsNone(pattern.fullmatch(name + ".sha256"))
 
 
+START_IDE = """
+import { registerHooks, syncBuiltinESMExports } from "node:module";
+import child from "node:child_process";
+import { delimiter } from "node:path";
+import fs from "node:fs";
+const [, entry, input, folder, cost] = process.argv;
+const result = { messages: [], probes: [] };
+const noop = () => {};
+const app = {
+  isPackaged: true, setName: noop, setAppUserModelId: noop, setPath: noop, on: noop, quit: noop,
+  commandLine: { getSwitchValue: () => "ru", removeSwitch: noop, appendSwitch: noop },
+  getPath: () => folder, getAppPath: () => folder, whenReady: () => Promise.resolve(),
+  requestSingleInstanceLock: target => { result.root = target.root; return false; },
+};
+globalThis.desktop = {
+  app, BrowserWindow: {}, Menu: {}, dialog: { showErrorBox: (_, text) => result.messages.push(text) },
+  workspaceBrand: {}, tr: text => text, prepareLanguage: noop, chooseWorkspaceFolder: () => folder,
+  isOneCWindow: noop, oneCDebugMenu: noop, oneCPanelsMenu: noop, oneCToolbarMenu: noop, showOneCWindow: noop,
+};
+registerHooks({ resolve(name, context, next) {
+  if (name === "electron" || name.endsWith("/oneC/index.ts")) {
+    const source = "export const {" + Object.keys(desktop) + "} = globalThis.desktop";
+    return { shortCircuit: true, url: "data:text/javascript," + encodeURIComponent(source) };
+  }
+  return next(name, context);
+}});
+delete process.env.ONEC_PYTHON;
+delete process.env.ZCODE_1C_ROOT;
+process.env.PATH = [folder, folder].join(delimiter);
+process.argv = [process.execPath, input];
+let now = 0;
+performance.now = () => now;
+fs.accessSync = noop;
+child.spawnSync = (_, args, options) => {
+  result.probes.push(options.timeout);
+  now += Number(cost);
+  return { status: result.probes.length === 1 ? 1 : 0 };
+};
+child.execFile = (_, args, options, done) => {
+  result.lookup = options.timeout;
+  done(null, { stdout: "null" });
+};
+syncBuiltinESMExports();
+await import(entry);
+process.on("beforeExit", () => console.log(JSON.stringify(result)));
+"""
+
+
+class DesktopStartup(Folder):
+    def start(self, argument, cost=0):
+        reply = subprocess.run(["node", "--input-type=module", "-e", START_IDE, (BASE / "packaging/ide.mjs").as_uri(),
+                                argument, self.root, str(cost)], capture_output=True, encoding="utf8", check=True)
+        return json.loads(reply.stdout)
+
+    def test_bad_file_url_offers_folder(self):
+        result = self.start("file:///%zz")
+        self.assertEqual(result["messages"], ["Неверный адрес файла."])
+        self.assertEqual(Path(result["root"]), self.root)
+
+    def test_python_probes_share_lookup_deadline(self):
+        file = self.root / "Module.bsl"
+        file.touch()
+        result = self.start(file.as_uri(), 6000)
+        self.assertEqual(result["probes"], [15000, 9000])
+        self.assertEqual(result["lookup"], 3000)
+        result = self.start(file, 15000)
+        self.assertEqual(result["probes"], [15000])
+        self.assertNotIn("lookup", result)
+
+
 FIND = """
 const { extendPath, findPython } = await import(process.argv[1]);
 const env = JSON.parse(process.argv[2]);
