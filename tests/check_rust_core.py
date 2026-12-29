@@ -1,8 +1,10 @@
 """Run the same reader operations with and without the installed development extension."""
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from pathlib import Path
 from statistics import median
 import argparse
+import os
 import random
 import sys
 import tempfile
@@ -52,8 +54,8 @@ def module_search(base):
     def text():
         return "".join(rng.choice(tokens) + rng.choice([" ", "_", "", *endings]) for _ in range(100))
 
-    names = [f"Group{i % 3}/Ext/M{i}.bsl" for i in range(18)]
-    for i, rel in enumerate([*names, "nested/Hidden.bsl", ".metadata/Hidden.bsl", "Group2/Ext/Module.bin"]):
+    names = [f"Documents/Group{i % 3}/Ext/M{i}.bsl" for i in range(18)]
+    for i, rel in enumerate([*names, "nested/Hidden.bsl", ".metadata/Hidden.bsl", "Documents/Group2/Ext/Module.bin"]):
         file = root / rel
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_bytes(text().encode("utf-8-sig" if i % 2 else "utf-8") + (b"\xff" if i in (2, 5) else b""))
@@ -61,13 +63,17 @@ def module_search(base):
     drafts = {scope + rel: text() for rel in names[2::3]}
     drafts[scope + names[3]] = ""
     dump = Dump(root)
-    assert hasattr(core, "ModuleSearch")
+    dump.module_index = core.ModuleIndex()
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        sources.inventory(root, full_copy=True, pool=pool, modules=dump.module_index)
 
     def run(engine, query, case, limit, **options):
         events = []
 
         def emit(hit=None, **flags):
-            if hit or flags:
+            if flags.get("checked"):
+                events.extend([(None, dict(checked=True))] * flags["checked"])
+            elif hit or flags:
                 events.append((hit, flags))
 
         with patch.object(bsl_service, "core", engine), patch.object(
@@ -84,44 +90,64 @@ def module_search(base):
         args = query, i % 4 == 3, rng.choice([1, 2, 7, 1000])
         options = dict(whole_word=i % 2 == 0, busy=i % 3 == 0, drafts=drafts if i % 3 else {})
         if i % 5 == 1:
-            options["folder"] = scope + "Group1/"
+            options["folder"] = scope + "Documents/Group1/"
         elif i % 5 == 2:
             options["opened"] = {scope + rel for rel in names[::2]}
         for mode in (options, {}):
             assert run(core, *args, **mode) == run(None, *args, **mode), (args, mode.keys())
 
-    # The first hit must arrive before a slow second read completes. Aborting
-    # the consumer must not wait for that read or start the entire inventory.
-    started, release, finished = threading.Event(), threading.Event(), threading.Event()
-    visited = []
+    # An isolated surrogate can arrive in a JSON request, or in an unrelated
+    # draft line. It must not turn the rest of the module into a read error.
+    for query in ("\ud800", "Искомое"):
+        options = dict(drafts={scope + names[3]: "\ud800\nИскомое"})
+        assert run(core, query, False, 10, **options) == run(None, query, False, 10, **options)
 
-    def path(rel):
-        visited.append(rel)
-        if rel == names[1]:
-            started.set()
-            try:
-                assert release.wait(5)
-            finally:
-                finished.set()
-            raise OSError
-        assert started.wait(5)
-        return root / rel
+    # The watcher can lag behind the filesystem. Check the same live index
+    # across a creation, a rename and an edit without any notification.
+    added = (root / names[0]).with_name("Новый.bsl")
+    added.write_text("Искомое", encoding="utf-8")
+    for change in (lambda: None, lambda: added.rename(added.with_suffix(".xml")),
+                   lambda: (root / names[0]).write_text("Искомое", encoding="utf-8")):
+        change()
+        for options in (dict(whole_word=True), {}):
+            assert run(core, "Искомое", False, 10, **options) == run(None, "Искомое", False, 10, **options)
+
+    # A cached miss must not hide a draft, an edit with the original mtime
+    # or a malformed disk file underneath a draft.
+    path = root / names[1]
+    path.write_bytes(b"before")
+    opts = dict(opened={scope + names[1]})
+    assert not run(core, "target", False, 10, **opts)[0]["results"]
+    override = dict(opts, drafts={scope + names[1]: "target"})
+    assert len(run(core, "target", False, 10, **override)[0]["results"]) == 1
+    old = path.stat()
+    path.write_bytes(b"target")
+    os.utime(path, ns=(old.st_atime_ns, old.st_mtime_ns))
+    assert len(run(core, "target", False, 10, **opts)[0]["results"]) == 1
+    path.write_bytes(b"\xff")
+    assert run(core, "target", False, 10, **override) == run(None, "target", False, 10, **override)
+
+    # Stop inside the first hit, then start again on the same worker pool.
+    (root / "First.bsl").write_bytes(b"first")
+    counts = []
 
     def cancel(hit=None, **flags):
+        if flags.get("checked"):
+            counts.append(flags["checked"])
         if hit:
-            assert hit["modulePath"] == names[0] and not finished.is_set()
+            assert hit["modulePath"] == "First.bsl" and sum(counts) == 1
             raise ConnectionAbortedError
 
-    try:
-        with patch.object(dump, "path", path), patch.object(bsl_service, "_search_files", return_value=names):
-            bsl_service.search_code(dump, "ёж", False, 10, panel=cancel)
-    except ConnectionAbortedError:
-        assert not finished.is_set() and len(visited) < len(names)
-    else:
-        raise AssertionError("Cancellation ignored")
-    finally:
-        release.set()
-        assert finished.wait(5)
+    for _ in range(5):
+        counts.clear()
+        try:
+            with patch.object(bsl_service, "_search_files", side_effect=AssertionError("Python walk")):
+                bsl_service.search_code(dump, "first", False, 10, panel=cancel)
+        except ConnectionAbortedError:
+            pass
+        else:
+            raise AssertionError("Cancellation ignored")
+    assert run(core, "first", False, 10) == run(None, "first", False, 10)
     print("Module search: 120 comparisons and cancellation passed")
 
 
@@ -169,6 +195,7 @@ def exercise(base):
     module = catalog / "Пример.bsl"
     module.write_bytes(("Строка\r\n" * 50000 + "Ёж\u2028Straße\rЁЖ\n").encode("utf-8-sig"))
     dump = Dump(root)
+    dump.module_index = core.ModuleIndex()
     for needle, case, limit in [("ёж", False, 1), ("Ёж", True, 2), ("STRASSE", False, 1), ("ignored", False, 1)]:
         hits = compare("BSL " + needle, lambda _: bsl_service.search_code(dump, needle, case, limit))
         assert hits["truncated"] == (needle == "ёж")
