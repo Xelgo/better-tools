@@ -10,6 +10,15 @@ mod module_index;
 mod scan;
 mod text_search;
 
+fn is_removal_name(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    bytes.len() >= 14
+        && bytes[..4].eq_ignore_ascii_case(b".bt-")
+        && bytes[4..12].iter().all(u8::is_ascii_hexdigit)
+        && bytes[12] == b'-'
+        && bytes[13..].iter().all(u8::is_ascii_digit)
+}
+
 #[pymodule]
 fn bt_reader(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("API_VERSION", 1)?;

@@ -16,7 +16,7 @@ from project_removal import protected_paths
 from source_git import git_read, repository_address
 from sources import (EXTERNAL_FOLDER, configuration_descriptor, external_descriptor, external_folder,
                      external_member, linked)
-from storage import checked, is_service_path, move_verified, prepare_source, temporary_directory
+from storage import checked, is_removal_name, is_service_path, move_verified, prepare_source, temporary_directory
 
 
 RULES = {
@@ -137,7 +137,7 @@ def manifest(root, check):
                 info = path.lstat()  # Windows DirEntry.stat omits the volume and file identifiers.
                 if linked(entry):
                     raise ValueError(tr("Перенос остановлен. Обнаружена ссылка · {path}", {'path': format(path)}))
-                if name.startswith(".bt-") and is_service_path(Path(name)):
+                if is_removal_name(name):
                     raise ValueError(tr("Осталась служебная копия 1С. Проверьте рабочую область · {path}", {"path": str(path)}))
                 if name == ".git":
                     raise ValueError(tr("Обнаружен вложенный репозиторий Git · {path}", {'path': format(path)}))

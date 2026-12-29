@@ -18,6 +18,9 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "ZCode/packages/desktop/one-c")]
 
 import app
+import attribute_removal
+import bsl_service
+import sources
 from check_forms import descriptor, write
 from language import using
 from process_log import ProcessLog
@@ -469,7 +472,7 @@ class InfobaseImport(unittest.TestCase):
     def test_import_while_old_files_are_being_removed(self):
         def dump(*args, **options):
             self.dump(*args, **options)
-            write(args[2], "Ext/SessionModule.bsl", "// source")
+            write(args[2], "Ext/SessionModule.bsl", "// old" if self.export.call_count == 1 else "// new")
 
         self.export.side_effect = dump
         self.assertEqual(self.finish(self.change())["state"], "done")
@@ -497,6 +500,19 @@ class InfobaseImport(unittest.TestCase):
                 self.assertEqual(self.ws.progress()["removals"][0]["state"], "running")
                 second = self.finish(self.change())
                 self.assertEqual(second["state"], "done", second)
+                current = app.Dump(root)
+                module = "Ext/SessionModule.bsl"
+                old, = (p for p in root.rglob("SessionModule.bsl") if p != root / module)
+                self.assertTrue(sources.git_excluded(old))
+                self.assertEqual(list(bsl_service.project_files(current)), [module])
+                self.assertEqual({rel for rel, _ in attribute_removal.files(current) if rel.endswith(".bsl")}, {module})
+                self.assertEqual(set(sources.inventory(root)), {"Configuration.xml", module})
+                self.assertEqual(bsl_service.search_code(current, "old", False, 10)["results"], [])
+                hit, = bsl_service.search_code(current, "new", False, 10)["results"]
+                self.assertEqual(hit["modulePath"], module)
+                found = sources.discover(dict(mode="folder", path=str(root)), set())
+                self.assertEqual([p["relative"] for p in found["projects"]], ["."])
+                self.assertEqual(found["skipped"], [])
             finally:
                 release.set()
         self.ws.removals.worker.join()

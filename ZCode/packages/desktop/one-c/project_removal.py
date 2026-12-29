@@ -17,7 +17,8 @@ from language import localized, tr
 from process_log import ProcessLog
 from reader_processes import OperationStopped
 from sources import METADATA_DIRS, external_descriptor, identify, linked
-from storage import checked, copy_exclusive, exclusive_lock, load_registry, rename_new, root_key, workspace_scope, write_json
+from storage import (REMOVAL_ID_LENGTH, checked, copy_exclusive, exclusive_lock, load_registry, rename_new,
+                     root_key, workspace_scope, write_json)
 
 
 def protected_paths(state, project, registry, *, moving=()):
@@ -167,8 +168,7 @@ def remaining_paths(record, data):
         original = Path(item["path"])
         if not original.is_absolute() or not original.name or ".." in original.parts:
             raise ValueError(tr("Путь к исходникам изменился"))
-        # 兼容旧版本尚未完成的任务。新名称避免把长路径再增加四十多个字符。
-        token = record.stem[:8] if data.get("short") else "removing-" + record.stem
+        token = record.stem[:REMOVAL_ID_LENGTH]
         yield original, original.with_name(f".bt-{token}-{number}"), item
 
 
@@ -180,7 +180,7 @@ def ensure_volume(path, item):
     try:
         parent = checked(path.parent).stat()
         if (parent.st_dev == item["identity"][0]
-                and parent.st_ino == item.get("parent", parent.st_ino)):
+                and parent.st_ino == item["parent"]):
             return
     except (OSError, ValueError, RuntimeError):
         pass
@@ -288,8 +288,6 @@ def reconnect(record, data):
     volumes = {}
     targets = list(remaining_paths(record, data))
     for _, slot, item in targets:
-        if "parent" not in item:
-            continue
         try:
             parent = checked(slot.parent).stat()
             if parent.st_dev == item["identity"][0] or parent.st_ino != item["parent"]:
@@ -301,7 +299,7 @@ def reconnect(record, data):
         if entry.st_dev == parent.st_dev and identity(entry)[1:] == expected[1:]:
             volumes[slot.parent, item["parent"], item["identity"][0]] = parent.st_dev
     for _, slot, item in targets:
-        device = volumes.get((slot.parent, item.get("parent"), item["identity"][0]))
+        device = volumes.get((slot.parent, item["parent"], item["identity"][0]))
         if device is not None:
             item["identity"][0] = device
             if "container" in item:
@@ -358,7 +356,7 @@ def restore(record, data, error, *, busy=False, moved=None):
     message = tr("Удаление исходников остановлено. {error}. Остались файлы и папки · {paths}", {
         "error": reason, "paths": ", ".join(paths) or str(record)})
     if leftovers:
-        # При следующем запуске показываем остатки, но не продолжаем необратимое удаление после отказа.
+        # The caller reports the failure. Keep the record only to identify the remaining paths.
         write_json(record, dict(data, held=message), durable=True)
     else:
         record.unlink(missing_ok=True)
@@ -473,9 +471,17 @@ class SourceRemovals:
                 targets = list(remaining_paths(record, data))
                 if (not targets or not isinstance(data["label"], str) or type(data.get("total", 0)) is not int
                         or any(type(item["root"]) is not bool or type(item["mtime"]) is not int
+                               or type(item["parent"]) is not int
                                or not isinstance(item["identity"], list) or len(item["identity"]) != 3
                                for _, _, item in targets)):
                     raise ValueError(tr("Путь к исходникам изменился"))
+                if data.get("held"):
+                    # A disconnected volume does not prove that the user cleared the leftovers.
+                    with suppress(RemovalDeferred):
+                        reconnect(record, data)
+                        if not any(present(slot, item) for _, slot, item in targets):
+                            record.unlink()
+                    return
                 protected = list(protected_paths(self.workspace.state, {"id": None, "path": ""}, self.workspace.index))
                 if any(p.is_relative_to(path) for _, path, _ in targets for p in protected):
                     raise ValueError(tr("Путь изменился после подтверждения"))
@@ -485,7 +491,7 @@ class SourceRemovals:
 
     def start(self, targets, project):
         record = self.folder / (uuid4().hex + ".json")
-        data = dict(short=True, workspace=str(self.workspace.file), label=project["label"], project=project["path"], targets=[
+        data = dict(workspace=str(self.workspace.file), label=project["label"], project=project["path"], targets=[
             dict(path=str(path), identity=identity(info), mtime=info.st_mtime_ns, root=root)
             for path, info, root in targets])
         moved = set()
@@ -527,12 +533,10 @@ class SourceRemovals:
 
     def recover(self, record, data, error):
         try:
-            if data.get("held"):
-                return data["held"]
             check_volumes(record, data)
+            project = Path(data["project"])
             originals = {path for path, _, _ in remaining_paths(record, data)}
-            if data.get("project"):
-                originals.add(Path(data["project"]))
+            originals.add(project)
 
             def overlaps(folder):
                 return any(path.is_relative_to(folder) or folder.is_relative_to(path) for path in originals)
@@ -544,7 +548,7 @@ class SourceRemovals:
                     if not active or not any(overlaps(path) for path in active[0]) or active[1].committed:
                         with ExitStack() as leases:
                             try:
-                                leases.enter_context(self.import_lease([Path(data["project"])] if data.get("project") else originals))
+                                leases.enter_context(self.import_lease([project]))
                             except ValueError:
                                 return restore(record, data, error, busy=True)
                             saved = json.loads(checked(self.workspace.file).read_text("utf8"))
@@ -575,8 +579,6 @@ class SourceRemovals:
             try:
                 with workspace_scope(self.workspace):
                     check_stop(self.stopped)
-                    if data.get("held"):
-                        raise ValueError(data["held"])
                     if resumed:
                         reconnect(record, data)
                     check_volumes(record, data)

@@ -12,7 +12,7 @@ from xml.etree import ElementTree as ET
 from metadata import EXTERNAL_FORMATS, LABELS, existing_name, external_object, plural, xml
 from source_git import clone
 from reader_core import core
-from storage import EXTERNAL_FOLDER_MARKER, checked, is_service_path
+from storage import EXTERNAL_FOLDER_MARKER, checked, is_removal_name, is_service_path
 
 
 EXTERNAL_FOLDER = "externalFolder"
@@ -82,6 +82,8 @@ def external_tree(path, *, include_settings=False):
         yield path
         with os.scandir(path) as entries:
             for entry in entries:
+                if is_removal_name(entry.name):
+                    continue
                 if not include_settings and (entry.name.lower() == ".git" or is_service_path(Path(path.name, entry.name))):
                     continue
                 if linked(entry):
@@ -300,7 +302,7 @@ def discover(body, registered):
             with os.scandir(folder) as entries:
                 for entry in entries:
                     name = entry.name.lower()
-                    if name == ".git" or linked(entry):
+                    if name == ".git" or is_removal_name(name) or linked(entry):
                         continue
                     if entry.is_dir(follow_symlinks=False):
                         if is_service_path(Path(folder.name, name)):

@@ -14,7 +14,8 @@ import time
 from bsl_help import extracted, help_cache, package, startup_cache
 from bsl_dependencies import Dependencies, DESCRIPTOR
 from bsl_install import AnalyzerInstall, BslActivity, VERSION
-from storage import checked, runtime, in_workspace, temporary_directory, process_env, temp_parent, workspace_service_dirs
+from storage import (checked, runtime, in_workspace, is_removal_name, temporary_directory, process_env,
+                     temp_parent, workspace_service_dirs)
 from reader_core import core
 import threading
 import tomllib
@@ -69,6 +70,8 @@ def _candidates(root, locked, forms, stream=False, descend=None):
                 for index, entry in enumerate(entries):
                     if stream and index and index % 256 == 0:
                         yield {}
+                    if is_removal_name(entry.name):
+                        continue
                     # Do not follow symlinks or Windows directory junctions.
                     if entry.is_symlink() or (os.name == 'nt' and
                             entry.stat(follow_symlinks=False).st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT):

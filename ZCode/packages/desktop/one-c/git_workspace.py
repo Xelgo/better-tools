@@ -81,11 +81,8 @@ def run(root, args, data=None, worker=False, diff=False, limit=LIMIT, gone=None,
     try:
         if project_sources:
             # 重导入时旧目录可能尚未删完。只允许这里的固定路径表达式，用户路径仍按字面处理。
-            exclusions = []
-            for prefix, length in ((".bt-removing-", 32), (".bt-", 8)):
-                pattern = ":(exclude,glob)**/" + prefix + "[0-9a-f]" * length + "-[0-9]*"
-                exclusions.extend((pattern, pattern + "/**"))
-            args, env = git_command(root, [*args, "--", ".", *exclusions])
+            pattern = ":(exclude,glob,icase)**/" + storage.REMOVAL_PATTERN + "*"
+            args, env = git_command(root, [*args, "--", ".", pattern, pattern + "/**"])
         else:
             args, env = git_command(root, ["--literal-pathspecs", *args])
     except (OSError, subprocess.TimeoutExpired):

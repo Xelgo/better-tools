@@ -70,21 +70,16 @@ class GitStart(Repository):
     def test_initial_commit_omits_pending_deletion(self):
         git(self.repo, "config", "user.name", "Example")
         git(self.repo, "config", "user.email", "example@example.org")
-        prefix = ".bt-removing-" + "a" * 32
-        old = self.root / (prefix + "-0")
+        prefix = ".BT-1234abcd-"
+        (self.root / (prefix + "1")).write_text("old")
+        old = self.root / (prefix + "20")
         old.mkdir()
         (old / "old.xml").write_text("old")
-        (self.root / (prefix + "-1")).write_text("old")
-        short = ".bt-1234abcd-"
-        (self.root / (short + "1")).write_text("old")
-        (self.root / (short + "2")).mkdir()
-        (self.root / (short + "2") / "old.xml").write_text("old")
         (self.root / "new.xml").write_text("new")
         git_workspace.initialize_project(self.project, True)
         files = git(self.repo, "ls-tree", "-r", "--name-only", "HEAD")
         self.assertIn("new.xml", files)
         self.assertNotIn(prefix, files)
-        self.assertNotIn(short, files)
         self.assertNotIn(prefix, git(self.repo, "ls-files"))
 
     def test_navigator_refs_and_comparison(self):

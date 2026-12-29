@@ -331,10 +331,18 @@ def process_env(env=None):
     return dict(os.environ if env is None else env, TEMP=str(temp), TMP=str(temp), TMPDIR=str(temp))
 
 
+REMOVAL_ID_LENGTH = 8
+REMOVAL_PATTERN = "[.]bt-" + "[0-9a-f]" * REMOVAL_ID_LENGTH + "-[0-9]"
+_REMOVAL = re.compile(REMOVAL_PATTERN + "+", re.ASCII | re.IGNORECASE)
+
+
+def is_removal_name(name):
+    return name.startswith(".") and _REMOVAL.fullmatch(name) is not None
+
+
 def is_service_path(path):
     parts = [p.lower() for p in path.parts]
-    if any(part.startswith(".bt-") and re.fullmatch(r"\.bt-(?:removing-[a-f0-9]{32}|[a-f0-9]{8})-\d+", part)
-           for part in parts):
+    if any(is_removal_name(part) for part in parts):
         return True
     return ".bettertools" in parts or any(
         pair in {(".build", "bettertools"), (".metadata", "bettertools"), (".better-tools", "logs")}

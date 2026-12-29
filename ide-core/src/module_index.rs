@@ -152,13 +152,18 @@ impl ModuleIndex {
         // Inventory may still be running or omit directories outside metadata.
         for entry in fs::read_dir(path)? {
             let entry = entry?;
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if crate::is_removal_name(&name) {
+                continue;
+            }
             // Unix directory entries usually already have the type. On Windows
             // junctions and other reparse points need the attributes as well.
             #[cfg(windows)]
             if linked(&entry.metadata()?) {
                 continue;
             }
-            listing.record_type(&entry.file_name().to_string_lossy(), entry.file_type()?);
+            listing.record_type(&name, entry.file_type()?);
         }
         Ok(Some(self.save(path.to_owned(), listing)))
     }

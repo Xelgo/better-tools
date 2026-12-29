@@ -113,23 +113,6 @@ enum Answer {
 }
 
 // Same temporary publication directories as storage.is_service_path.
-fn removal_folder(name: &str) -> bool {
-    if !name.starts_with('.') {
-        return false;
-    }
-    let lower = name.to_ascii_lowercase();
-    let Some((id, number)) = lower
-        .strip_prefix(".bt-removing-")
-        .and_then(|s| s.split_once('-'))
-    else {
-        return false;
-    };
-    id.len() == 32
-        && id.bytes().all(|c| c.is_ascii_hexdigit())
-        && !number.is_empty()
-        && number.bytes().all(|c| c.is_ascii_digit())
-}
-
 impl Query {
     fn selected(&self, rel: &str, folder: bool) -> bool {
         let (scope, prefix, opened) = &self.scope;
@@ -206,7 +189,7 @@ impl Query {
                 .rsplit('/')
                 .next()
                 .is_some_and(|s| s.eq_ignore_ascii_case(".bsl"))
-            || rel.split('/').any(removal_folder)
+            || rel.split('/').any(crate::is_removal_name)
         {
             return Ok(Answer::Unread(rel.to_owned()));
         }

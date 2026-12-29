@@ -215,7 +215,8 @@ def module_search(base):
         return "".join(rng.choice(tokens) + rng.choice([" ", "_", "", *endings]) for _ in range(100))
 
     names = [f"Documents/Group{i % 3}/Ext/M{i}.bsl" for i in range(18)]
-    for i, rel in enumerate([*names, "nested/Hidden.bsl", ".metadata/Hidden.bsl", "Documents/Group2/Ext/Module.bin"]):
+    for i, rel in enumerate([*names, "nested/Hidden.bsl", ".metadata/Hidden.bsl", "Documents/Group2/Ext/Module.bin",
+                             "Documents/.bt-abcd6789-11/Hidden.bsl"]):
         file = root / rel
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_bytes(text().encode("utf-8-sig" if i % 2 else "utf-8") + (b"\xff" if i in (2, 5) else b""))
@@ -321,7 +322,8 @@ def exercise(base):
     root = base / "Исходники"
     root.mkdir()
     (root / "Configuration.xml").write_bytes(b"config")
-    for ignored in [".metadata/BetterTools", ".BetterTools", ".git", "Catalogs/.metadata"]:
+    for ignored in [".metadata/BetterTools", ".BetterTools", ".git", "Catalogs/.metadata",
+                    ".bt-0123abcd-0", "Catalogs/.BT-ABCDef01-12"]:
         path = root / ignored / "ignored.bsl"
         path.parent.mkdir(parents=True)
         path.write_bytes(b"ignored")
@@ -349,6 +351,12 @@ def exercise(base):
     for token in ("УЧЁТ", "ДоУчёт", "", "uid-123", "123"):
         data = token.encode()
         assert usage.contains(data) == any(p in data.translate(_FOLD) for p in patterns)
+    visible = ".bt-0123abcd-x/test.bsl"
+    (root / visible).parent.mkdir()
+    (root / visible).write_bytes(b"visible")
+    candidates = core.UsageFilter(_FOLD, [b"ignored", b"visible"])
+    assert candidates.rename_candidates(root, set(bsl_service.EXCLUDED_DIRS), set(), 2) == [visible]
+    assert compare("Modules", lambda _: list(bsl_service.project_files(Dump(root)))) == [visible]
     stop = threading.Event()
     stop.set()
     try:
