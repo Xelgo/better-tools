@@ -3,8 +3,8 @@ window.createBaseStatus = ({ modal, projects }) => {
   const dialog = $("wsDialog");
   const problems = {
     missing: tr("база ещё не обновлялась через IDE"),
-    invalid: tr("снимок повреждён или относится к другой конфигурации"),
-    failed: tr("не удалось прочитать файлы проекта или снимок"),
+    invalid: tr("данные синхронизации повреждены или относятся к другой конфигурации"),
+    failed: tr("не удалось прочитать файлы проекта или данные синхронизации"),
   };
   // Пакетный Конфигуратор здесь не указан: он может обновить базу динамически.
   const exclusive = {
@@ -70,7 +70,7 @@ window.createBaseStatus = ({ modal, projects }) => {
     const extension = project?.kind === "extension";
     const title = (extension ? tr("Расширение") : tr("Конфигурация")) + (project?.label ? " · " + project.label : "");
     const hint = item.state === "unknown" ? [problems[item.problem], item.details].filter(Boolean).join(". ") :
-      tr("Снимок от {value}{value2}", { value: (time.format(item.baselineAt * 1000)) + "", value2: (item.files ? tr(" · Файлов с отличиями {files}", { files: (item.files) + "" }) : "") + "" });
+      tr("Состояние проекта на {value}{value2}", { value: (time.format(item.baselineAt * 1000)) + "", value2: (item.files ? tr(" · Файлов с отличиями {files}", { files: (item.files) + "" }) : "") + "" });
     return { item, title, hint, type: extension ? "Extension" : "Configuration" };
   }
   function summary() {

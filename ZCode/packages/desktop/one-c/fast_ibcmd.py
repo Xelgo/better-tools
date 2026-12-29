@@ -8,6 +8,7 @@ import re
 import subprocess
 import sys
 
+from export_progress import count_export
 from language import tr
 from platform_paths import available, build_number, program
 import reader_processes
@@ -202,7 +203,7 @@ def generation(folder, base, activity, label):
                 and sql_certificate.untrusted(db["server"])):
             raise server_database.failure("ibcmd-rs · " + server_database.certificate_error())
     if activity:
-        activity.step(tr("{label} · Поколение", {"label": label}), server_database.command(base, "ibcmd-rs", "generation-id"))
+        activity.step(tr("{label} · Проверка версии в базе", {"label": label}), server_database.command(base, "ibcmd-rs", "generation-id"))
     try:
         return read_generation(family, base, activity.returned if activity else None)
     except Unavailable as exc:
@@ -296,13 +297,14 @@ def restore_form(folder, base, root, rel, guid, activity, on_return):
 
 def parallel_export(family, base, work, out, activity):
     label = tr("Основная конфигурация")
-    activity.step(tr("{label} · Поколение", {"label": label}), server_database.command(base, "ibcmd-rs", "generation-id"))
+    activity.step(tr("{label} · Проверка версии в базе", {"label": label}), server_database.command(base, "ibcmd-rs", "generation-id"))
     # 服务器的两个连接不共享快照。先读完代次，再允许导出建立连接。
     # 文件库可并行读取，但需为两个读进程各预留峰值内存，另给系统留 1 GiB。
     if server_database.direct(base) or available_memory() < 2 * reader_peak(base) + (1 << 30):
         before = read_generation(family, base, activity.returned)
         activity.step(tr("Выгрузка конфигурации"), server_database.command(base, "ibcmd-rs", "export"))
-        _read(family, base, work, out, activity.returned)
+        with count_export(activity, out):
+            _read(family, base, work, out, activity.returned)
         return before
 
     # 查询失败时等待另一个进程退出，才能切换到独占访问。
@@ -317,7 +319,8 @@ def parallel_export(family, base, work, out, activity):
         before = read_generation(family, base, activity.returned, start)
         activity.step(tr("Выгрузка конфигурации"), server_database.command(base, "ibcmd-rs", "export"))
         try:
-            result.result()
+            with count_export(activity, out):
+                result.result()
         finally:
             if codes:
                 activity.returned(codes[0])

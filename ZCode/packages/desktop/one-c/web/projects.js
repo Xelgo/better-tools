@@ -263,6 +263,7 @@ window.projects = (() => {
     const result = await post(body);
     if (result.missingBase) return offerCreation({ revision, ...body }, chooseFolder);
     if (body.op === "databaseImport" || body.op === "databaseExport") {
+      if (body.op === "databaseImport") watchImport(result.selectedChain);
       processes.show(true);
       progress(result);
       return;
@@ -442,7 +443,7 @@ window.projects = (() => {
     );
   }
   const note = (s) => "<p>" + esc(s) + "</p>";
-  const { loginFields, loginControls, browse, offerCreation } = window.createPlatformLogin(
+  const { loginFields, loginControls, browse, offerCreation, watchImport, checkImport } = window.createPlatformLogin(
     field, val, dialog, () => data?.windowsAuthSupported, { note, post, progress });
   const mainActions = window.mainProjectActions({ modal, post, note, select, val });
   const baseStatus = window.createBaseStatus({ modal, projects: () => data.projects });
@@ -713,6 +714,7 @@ window.projects = (() => {
     job = value;
     if (Number.isInteger(value.lastLaunched)) ideSettings.launched(value.lastLaunched);
     const chains = job.chains || [job];
+    checkImport(chains);
     for (const item of chains) {
       merge.refreshMerged(item.process).catch(alertError);
       if (item.workspaceRevision > data.revision) syncWorkspace({ revision: item.workspaceRevision }).catch(alertError);
@@ -776,8 +778,7 @@ window.projects = (() => {
     // 新项目属于工作区，只有树的空白处显示创建和导入菜单。
     addMenu: (e) => menuAt(e, assistant.menuItems),
     nodes, roots, gitNodes,
-    menu,
-    menuAt,
+    menu, menuAt,
     connectGit,
     detach: assistant.detach,
     folder,

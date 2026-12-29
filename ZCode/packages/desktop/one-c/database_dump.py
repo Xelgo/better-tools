@@ -7,6 +7,7 @@ import shutil
 import tempfile
 
 from database_update import bound_application
+from process_log import timings
 from language import tr
 from platform1c import command_connection, extension_name, text
 from sources import configuration_descriptor
@@ -43,7 +44,7 @@ def extension_for(project, source):
 def dump_status(platform, ticket):
     job = ticket["outcome"] if "outcome" in ticket else platform.progress
     state = job["state"]
-    result = dict(ticket["identity"], state=state, message=job["message"], steps=job.get("process", {}).get("steps", []))
+    result = dict(ticket["identity"], state=state, message=job["message"], **timings(job.get("process", {})))
     if state == "done":
         result["path"] = str(ticket["target"])
     if state == "cancelled":

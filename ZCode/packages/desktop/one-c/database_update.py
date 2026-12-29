@@ -1,6 +1,6 @@
 """Bound database updates for MCP. Called under Workspace.guard, never wait for the worker here."""
 
-from time import time
+from process_log import timings
 from uuid import uuid4
 
 
@@ -84,20 +84,7 @@ def page(view, body):
 def status(platform, body):
     job = platform.progress
     process = job.get("process", {})
-    now = time()
-
-    def elapsed(item):
-        return round(1000 * (item.get("ended", now) - item.get("started", now)))
-
-    result = dict(
-        platform.update_ticket,
-        state=job["state"],
-        message=job["message"],
-        durationMs=elapsed(process),
-        steps=[
-            dict(step, durationMs=elapsed(step)) for step in process.get("steps", [])
-        ],
-    )
+    result = dict(platform.update_ticket, state=job["state"], message=job["message"], **timings(process))
     if job["state"] == "review":
         result.update(page(platform.review, body))
     if job["state"] == "question":

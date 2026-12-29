@@ -254,6 +254,7 @@ fn cli(mut args: Vec<OsString>) -> Result<Value> {
         ["proxy"] => Ok(proxy::show(&home, session)),
         ["proxySave"] => proxy::save(&home, &form, session),
         ["proxyTest"] => proxy::test(&home, &form, session),
+        ["python", folder] if folder.trim().is_empty() => bail!(tr!("Укажите папку IDE для проверки Python.")),
         ["python", folder] => Ok(python::status(&home, Path::new(folder))),
         ["pythonInstall", folder] => {
             setup::run(&home, session, Path::new(folder), &report)?;
@@ -643,7 +644,9 @@ fn run() -> Result<()> {
                     };
                     req["data"]["picked"] = json!(folder);
                 }
-                busy = send.send(req).is_ok();
+                // A stalled IDE must not trap the user in the starter.
+                let launching = req["action"] == "launch";
+                busy = send.send(req).is_ok() && !launching;
             }
             _ => (),
         }

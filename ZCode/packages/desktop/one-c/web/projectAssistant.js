@@ -447,7 +447,7 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
         ...login.values(), ...db.values($("wsEngine").checked) };
     };
     const exportEngine = () => $("wsEngine")?.value;
-    const engines = [["designer", tr("Конфигуратор")], ["ibcmd", tr("Автономный сервер (ibcmd)")]];
+    const engines = [["designer", tr("Конфигуратор, один поток")], ["ibcmd", tr("Автономный сервер (ibcmd), все потоки")]];
     const connection = app
       ? `<div class="wsField"><span>${esc(tr("Информационная база"))}</span><div class="wsExportBase"><strong>` +
         esc(app.base.name) + '</strong><small>' + esc(details(app.base)) + '</small></div></div>' +
@@ -611,8 +611,11 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
       });
     }
     $("wsDialog").addEventListener("close", stopReading, { once: true });
+    const previous = new Map();
     function clear() {
       stopReading();
+      for (const row of rows)
+        previous.set(row.box.value, { checked: row.box.checked, label: row.input.value });
       rows = [];
       box.replaceChildren();
       $("wsError").textContent = "";
@@ -635,6 +638,7 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
       login.reset(entry, saved?.id);
       $("wsLabel").value = entry?.name || "";
       clear();
+      previous.clear();
     }
     const changed = () => {
       // Another login may see other extensions.
@@ -652,16 +656,12 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
       $("wsPath").oninput = changed;
     }
     let requested = false;
-    const previous = new Map();
     read.onclick = async () => {
       if (loading) {
         clear();
         return;
       }
       requested = true;
-      if (!app) previous.clear();
-      for (const row of rows)
-        previous.set(row.box.value, { checked: row.box.checked, label: row.input.value });
       clear();
       const requestId = crypto.randomUUID();
       const current = () => box.isConnected && $("wsDialog").open && loading?.requestId === requestId;

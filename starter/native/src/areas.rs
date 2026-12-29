@@ -370,15 +370,82 @@ pub fn settings(home: &Path, root: &Path, options: &Options) -> Result<Value> {
     save(home, &existing(root)?, options)
 }
 
+fn folder_error(path: &Path, kind: io::ErrorKind) -> String {
+    match kind {
+        io::ErrorKind::PermissionDenied => tr!("Нет прав на создание папки \"{path}\".", { path: path.display() }),
+        io::ErrorKind::NotFound => tr!("Путь \"{path}\" недоступен. Проверьте подключение диска.", { path: path.display() }),
+        io::ErrorKind::AlreadyExists | io::ErrorKind::NotADirectory =>
+            tr!("Вместо папки в пути \"{path}\" указан файл или недоступная ссылка.", { path: path.display() }),
+        _ => tr!("Не удалось создать папку \"{path}\"", { path: path.display() }),
+    }
+}
+
+/// Only empty directories made by this request may be rolled back.
+#[derive(Default)]
+pub struct NewFolders(Vec<PathBuf>);
+
+impl NewFolders {
+    pub fn record(&mut self, path: &Path) {
+        self.0.push(path.to_owned());
+    }
+
+    pub fn keep(&mut self) {
+        self.0.clear();
+    }
+
+    pub fn parent(&mut self, path: &Path) -> Result<PathBuf> {
+        ensure!(path.is_absolute() && !path.components().any(|c| c == std::path::Component::ParentDir),
+                tr!("Укажите полный путь к папке без \"..\"."));
+        let mut missing = Vec::new();
+        for folder in path.ancestors() {
+            match fs::metadata(folder) {
+                Ok(info) if info.is_dir() => break,
+                Ok(_) => bail!(folder_error(folder, io::ErrorKind::NotADirectory)),
+                Err(e) if e.kind() == io::ErrorKind::NotFound && folder.parent().is_some()
+                    && !(cfg!(target_os = "macos") && folder.parent() == Some(Path::new("/Volumes"))) => {
+                    missing.push(folder);
+                }
+                Err(e) => {
+                    let message = folder_error(folder, e.kind());
+                    return Err(e).context(message);
+                }
+            }
+        }
+        for folder in missing.into_iter().rev() {
+            match fs::create_dir(folder) {
+                Ok(()) => self.record(folder),
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists && folder.is_dir() => (),
+                Err(e) => {
+                    let message = folder_error(folder, e.kind());
+                    return Err(e).context(message);
+                }
+            }
+        }
+        Ok(dunce::canonicalize(path)?)
+    }
+}
+
+impl Drop for NewFolders {
+    fn drop(&mut self) {
+        for path in self.0.iter().rev() {
+            let _ = fs::remove_dir(path);
+        }
+    }
+}
+
 pub fn create(home: &Path, root: &Path, options: &Options) -> Result<Value> {
     let root = resolve(root)?;
     let failed = || tr!("Не удалось создать папку \"{path}\"", { path: root.display() });
     fs::create_dir_all(root.parent().unwrap_or(&root)).with_context(failed)?;
     match fs::create_dir(&root) {
-        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists && root.is_dir() => {
             bail!(tr!("Такая папка уже есть. Используйте \"Добавить\" или измените название."))
         }
-        result => result.with_context(failed)?,
+        Err(e) => {
+            let message = folder_error(&root, e.kind());
+            return Err(e).context(message);
+        }
+        Ok(()) => (),
     }
     // A previous workspace at this path may have allowed plaintext passwords.
     let options = Options {

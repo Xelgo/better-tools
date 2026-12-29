@@ -24,6 +24,7 @@ if __name__ != "__main__":
                          publish_base, replace_file, temporary_directory, write_json)
     from platform_paths import installed, available, bases_file, program
     import client_auth
+    import ibcmd_auth
     from ide_settings import validate_profile
     import reader_processes
     import server_database
@@ -613,6 +614,11 @@ class Platform:
                         message, details = self._diagnosed(*connection, exc, activity)
                 result = (self._cancelled(activity, creating=creating) if activity.control.stopped.is_set()
                           else {"state": "error", "message": title + " · " + message, **details})
+                if result["state"] == "error" and (
+                    isinstance(exc, (ibcmd_auth.LoginError, ibcmd_auth.WindowsLoginError))
+                    or ibcmd_auth.DENIED.search(str(getattr(exc, "output", "") or message))
+                ):
+                    result["loginError"] = True
             result["process"] = activity.finish(result["state"])
             if on_result:
                 with self.guard:
@@ -929,7 +935,7 @@ class Platform:
                     summary = dict(state=reports[0]["state"], build=reports[0] is not previous,
                                    process=process, message="\n".join(r["message"] for r in reports), **published)
                     if previous:
-                        for key in ("debugReason", "synchronized", "updated"):
+                        for key in ("debugReason", "synchronized", "updated", "loginError"):
                             if key in previous:
                                 summary[key] = previous[key]
                     if previous and previous.get("review"):

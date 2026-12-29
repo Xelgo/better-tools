@@ -97,9 +97,13 @@ DENIED = re.compile(
 )
 
 
+class WindowsLoginError(ValueError):
+    pass
+
+
 def check_windows_login(args, output):
     if "/WA+" in args and DENIED.search(output):
-        raise ValueError(
+        raise WindowsLoginError(
             tr("Вход Windows не выполнен. Проверьте привязку текущей учётной записи Windows "
             "или домена к пользователю информационной базы.")
         )

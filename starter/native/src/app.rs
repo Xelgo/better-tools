@@ -14,8 +14,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-#[cfg(not(windows))]
-use std::{fs::File, time::Duration};
+use std::time::Duration;
 
 fn text(v: &Value) -> &str {
     v.as_str().unwrap_or("")
@@ -45,36 +44,44 @@ fn choose<'a>(preferred: &str, versions: &[&'a str]) -> Option<&'a str> {
     versions.first().copied()
 }
 
-/// packaging/ide.mjs prints this line when the page has loaded.
-#[cfg(not(windows))]
+/// packaging/ide.mjs prints this line when the window is ready.
 const STARTED: &str = "Better Tools IDE: started";
 
-/// Without a library or a permission the IDE stops before its first window and nobody sees why.
-/// `log` keeps the errors: a pipe would break when the starter closes.
-#[cfg(not(windows))]
-fn start_ide(command: &mut Command, helper: &Path, log: &File) -> Result<()> {
-    use std::os::unix::fs::FileExt;
-    let errors = || {
-        // The IDE shares the position in this file, so read without moving it.
-        let mut bytes = vec![0; log.metadata().map_or(0, |m| m.len()) as usize];
-        let _ = log.read_exact_at(&mut bytes, 0);
-        String::from_utf8_lossy(&bytes).into_owned()
-    };
-    let mut child = command.stderr(log.try_clone()?).spawn()?;
-    // A cold start from a slow disk is long. After the limit a live IDE counts as started.
-    match python::wait(&mut child, Duration::from_secs(30), || {
-        errors().contains(STARTED)
-    })? {
-        // Success also means that an open window of this workspace got the focus.
-        Some(status) if !status.success() => {
-            Err(failure(&errors(), &status.to_string(), helper).into())
+/// Use separate file offsets: reading a cloned handle could move the writer's cursor.
+/// A pipe would break when the starter closes. Bound the diagnostic even on a noisy launch.
+fn start_ide(command: &mut Command, helper: &Path, log: &tempfile::NamedTempFile) -> Result<()> {
+    use std::io::Read;
+    let mut reader = log.reopen()?;
+    let mut child = command.stderr(log.reopen()?).spawn()?;
+    let mut tail = String::new();
+    loop {
+        let status = child.try_wait()?;
+        loop {
+            let mut bytes = Vec::new();
+            if reader.by_ref().take(65536).read_to_end(&mut bytes)? == 0 {
+                break;
+            }
+            tail.push_str(&String::from_utf8_lossy(&bytes));
+            if status.is_none() && tail.contains(STARTED) {
+                return Ok(());
+            }
+            if tail.len() > 131072 {
+                let split = tail.ceil_char_boundary(tail.len() - 65536);
+                tail.drain(..split);
+            }
         }
-        _ => Ok(()),
+        if let Some(status) = status {
+            // The second instance exits successfully after focusing an existing window.
+            if status.success() {
+                return Ok(());
+            }
+            return Err(failure(&tail, &status.to_string(), helper).into());
+        }
+        std::thread::sleep(Duration::from_millis(100));
     }
 }
 
 /// The IDE has stopped at its start. A terminal gets the whole text, the window shows its parts separately.
-#[cfg(not(windows))]
 #[derive(Debug)]
 struct Stopped {
     reason: String,
@@ -84,7 +91,6 @@ struct Stopped {
     details: String,
 }
 
-#[cfg(not(windows))]
 impl std::fmt::Display for Stopped {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         let text = format!("{}\n{}", self.reason, self.command);
@@ -93,12 +99,10 @@ impl std::fmt::Display for Stopped {
     }
 }
 
-#[cfg(not(windows))]
 impl std::error::Error for Stopped {}
 
 /// The answer to the window about a failed command.
 pub fn refusal(e: &Error) -> Value {
-    #[cfg(not(windows))]
     if let Some(Stopped {
         reason,
         command,
@@ -140,7 +144,6 @@ fn open_folder(program: &str, folder: &Path) -> Result<()> {
     Ok(())
 }
 
-#[cfg(not(windows))]
 fn failure(errors: &str, status: &str, helper: &Path) -> Stopped {
     let lines: Vec<_> = errors.lines().filter(|s| !s.trim().is_empty()).collect();
     let details = lines[lines.len().saturating_sub(8)..].join("\n");
@@ -311,14 +314,11 @@ impl App {
             #[cfg(not(windows))]
             command.env("ONEC_PYTHON", found.path);
         }
-        #[cfg(not(windows))]
         start_ide(
             &mut command,
             &dir.join("chrome-sandbox"),
-            &tempfile::tempfile_in(&self.cat.home)?,
+            &tempfile::NamedTempFile::new_in(&self.cat.home)?,
         )?;
-        #[cfg(windows)]
-        command.spawn()?;
         item["lastUsed"] = json!(SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() as u64);
         next.insert(0, item);
         self.cat.save(next, || Ok(()))?;
@@ -477,7 +477,8 @@ impl App {
                         && !name.ends_with('.'),
                     tr!("Укажите допустимое имя новой папки.")
                 );
-                let parent = directory(Path::new(text(&d["parent"]).trim()))?;
+                let mut folders = areas::NewFolders::default();
+                let parent = folders.parent(Path::new(text(&d["parent"]).trim()))?;
                 let dir = parent.join(name);
                 // `directory` would give the IDE such a path with the prefix `\\?\` and so another key.
                 ensure!(
@@ -494,7 +495,9 @@ impl App {
                 let mut options = areas::Options::parse(&args)?;
                 options.designer_password_in_args = d["designerPasswordInArgs"].as_bool();
                 areas::create(&self.cat.home, &dir, &options)?;
+                folders.record(&dir);
                 self.cat.add(&dir, version)?;
+                folders.keep();
                 return Ok(self.list(Some(&dir)));
             }
             _ => {
@@ -660,6 +663,29 @@ mod tests {
         assert!(App::new(home).unwrap().cat.entries.is_empty());
     }
     #[test]
+    fn create_missing_parents_and_undo_only_our_work() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = dunce::canonicalize(tmp.path()).unwrap();
+        let mut app = App::new(home.clone()).unwrap();
+        let mut create = |parent: &Path, port| {
+            let form = json!({"name":"Демо","parent":parent,"hashThreads":"4","port":port});
+            app.run("create", &form, &|_| ())
+        };
+        let parent = home.join("Новая").join("Области");
+        assert!(create(&parent, "65536").is_err());
+        assert!(!home.join("Новая").exists());
+        assert!(create(Path::new("relative"), "").unwrap_err().to_string().contains("полный путь"));
+        let file = home.join("file");
+        std::fs::write(&file, b"keep").unwrap();
+        assert!(create(&file.join("child"), "").unwrap_err().to_string().contains("файл"));
+        assert_eq!(std::fs::read(file).unwrap(), b"keep");
+        create(&parent, "").unwrap();
+        assert!(parent.join("Демо").is_dir());
+        assert!(create(&parent, "").is_err());
+        assert!(parent.join("Демо").is_dir());
+    }
+
+    #[test]
     fn workspace_from_first_to_last_day() {
         let folder = tempfile::tempdir().unwrap();
         let home = dunce::canonicalize(folder.path()).unwrap();
@@ -778,7 +804,7 @@ mod tests {
 
         fn start(code: &str) -> (Result<()>, Duration) {
             let begin = Instant::now();
-            let log = tempfile::tempfile().unwrap();
+            let log = tempfile::NamedTempFile::new().unwrap();
             let mut command = Command::new("/bin/sh");
             command.args(["-c", code]);
             let result = start_ide(&mut command, Path::new("/IDE/chrome-sandbox"), &log);

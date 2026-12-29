@@ -311,6 +311,11 @@ class FastExport(unittest.TestCase):
             self.assertEqual(first.kwargs["timeout"], 120)
             self.assertIsNone(export.kwargs["timeout"])
         self.assertTrue((self.out / "Configuration.xml").is_file())
+        step = self.activity.current
+        self.assertEqual(step["engine"], "ibcmd-rs")
+        self.assertTrue(step["exporting"])
+        self.assertEqual(step["files"], sum(file.is_file() for file in self.out.rglob("*")))
+        self.assertIn("Проверка версии в базе", self.activity.steps[0]["title"])
         self.assertEqual(sorted(row[0][2] for row in self.calls()), ["export", "generation-id"])
 
     def test_memory_for_one_reader_keeps_fast_export_sequential(self):

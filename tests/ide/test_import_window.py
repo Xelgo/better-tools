@@ -744,6 +744,82 @@ class ImportWindow(ImportWindowFixture):
         self.assertEqual(self.ws.state["apps"][0]["base"], existing)
         self.assertTrue(existing["keepConnection"])
 
+    def test_login_retry_keeps_import_fields(self):
+        import ibcmd_auth
+        page = self.page
+        self.window("Файловая")
+        self.field(WAY).select_option("ibcmd")
+        self.field(BIND).uncheck()
+        page.fill("#wsLabel", "Демо")
+        page.click("#wsConnection summary")
+        page.fill("#wsUser", "Тест")
+        page.fill("#wsPassword", "invalid")
+        page.click("#wsReadExtensions")
+        page.check("#wsAllExtensions")
+        label = page.locator("#wsExtensions tbody input:not([type=checkbox])")
+        label.fill("Демо Плюс")
+        with patch("project_setup.export", side_effect=ibcmd_auth.LoginError(1)):
+            page.click("#wsApply")
+            expect(page.locator("#wsError")).to_be_visible()
+            expect(page.locator("#wsError")).to_contain_text("Не удалось войти")
+        expect(self.field(WAY)).to_have_value("ibcmd")
+        expect(self.field(BIND)).not_to_be_checked()
+        expect(page.locator("#wsLabel")).to_have_value("Демо")
+        expect(page.locator("#wsUser")).to_have_value("Тест")
+        expect(page.locator("#wsPassword")).to_have_value("invalid")
+        expect(label).to_have_value("Демо Плюс")
+        page.fill("#wsPassword", "corrected")
+        page.click("#wsReadExtensions")
+        expect(label).to_have_value("Демо Плюс")
+        expect(page.locator("#wsAllExtensions")).to_be_checked()
+        self.submit()
+        expect(page.locator("#wsPassword")).to_have_value("")
+        self.assertNotIn("corrected", json.dumps(self.ws.state))
+
+    def test_process_export_details(self):
+        page = self.page
+        page.set_viewport_size(dict(width=1210, height=820))
+        page.goto(self.url)
+        wait_for_ide(page)
+        now = page.evaluate("Date.now()/1000")
+        first = dict(title="Основная конфигурация · Проверка версии в базе", started=now-433, ended=now-420,
+                     command="1cv8 DESIGNER /GetConfigGenerationID", state="done", engine="designer", threads=1, code=0)
+        step = dict(title="Выгрузка конфигурации", started=now-420, state="running", exporting=True, files=123,
+                    command="1cv8 DESIGNER /DumpConfigToFiles", engine="designer", threads=1)
+        run = dict(title="Импорт · Демо", started=now-433, done=0, total=3, steps=[first, step], stopToken="sample")
+        job = dict(chainId="demo", state="running", message="Импорт", process=run)
+        page.route("**/api/progress*", lambda route: route.fulfill(json=job))
+
+        def refresh():
+            page.evaluate("value => projects.progress(value, true)", job)
+
+        def shots(state):
+            if folder := os.environ.get("PROCESS_SCREENSHOTS"):
+                for theme in ("light", "dark"):
+                    page.emulate_media(color_scheme=theme)
+                    page.locator("#processes").screenshot(path=Path(folder) / f"{theme}-{state}.png")
+
+        refresh()
+        row = page.locator('[data-chain="demo"].processChain .chainSelect')
+        expect(row).to_contain_text("один поток")
+        expect(row).to_contain_text("Выгружено файлов: 123")
+        expect(row.locator("time")).to_have_count(2)
+        step.update(files=56000)
+        refresh()
+        expect(row).to_contain_text("56 000")
+        self.assertNotIn("%", row.inner_text())
+        row.click()
+        expect(page.locator("#processSteps")).to_contain_text("/GetConfigGenerationID")
+        expect(page.locator("#processSteps")).to_contain_text("0:13")
+        shots("processes")
+        step.update(state="done", ended=now-3, code=0)
+        run["steps"].append(dict(title="Подключение проектов", started=now-3, ended=now, state="done"))
+        job.update(state="done")
+        run.update(ended=now, done=3, platformMs=430000, ideMs=3000)
+        refresh()
+        expect(row).to_contain_text("1С 7:10 · IDE 0:03")
+        shots("finished")
+
     def test_without_binding(self):
         self.window("Файловая")
         self.page.click("#wsConnection summary")

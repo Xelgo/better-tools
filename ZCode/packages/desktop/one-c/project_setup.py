@@ -22,6 +22,7 @@ from reader_core import core
 from sync_hashes import stamp_reader, verified_digest
 from workspace_mcp import DEFAULT_HASH_THREADS
 from process_log import PlatformFailure
+from export_progress import count_export
 from ibcmd_auth import check_windows_login
 from creation import validate_name
 from configuration_fields import EXTENSION_PURPOSES, compatibility_modes
@@ -183,7 +184,7 @@ def generation_id(folder, base, name, activity, label, *, timeout=None):
     if name:
         command += " --extension" if autonomous else " -Extension"
     if activity:
-        activity.step(tr("{label} · Поколение", {'label': label}), command)
+        activity.step(tr("{label} · Проверка версии в базе", {'label': label}), command)
     callback = activity.returned if activity else None
     try:
         if autonomous:
@@ -262,7 +263,7 @@ EXTENSION_TIMEOUT = 60
 def server_generation(folder, base, name, activity, label):
     def stock():
         if activity:
-            activity.step(tr("{label} · Поколение", {"label": label}),
+            activity.step(tr("{label} · Проверка версии в базе", {"label": label}),
                           server_database.command(base, "ibcmd", "generation-id"))
         return standalone.read_server(folder, base, "generation-id", extension=name,
                                       on_return=activity.returned if activity else None)
@@ -620,7 +621,8 @@ def export_object(folder, base, output, path, name, activity):
         activity.step(tr("Выгрузка расширения · {name}", {'name': name}), command + (" --extension" if autonomous else " -Extension"))
     else:
         activity.step(tr("Выгрузка конфигурации"), command)
-    export(folder, base, path, extension=name, on_return=activity.returned)
+    with count_export(activity, path):
+        export(folder, base, path, extension=name, on_return=activity.returned)
     return exported_source(output, path, name, activity)
 
 
