@@ -261,10 +261,10 @@ def external_namespaces(raw, prefixes, version):
     return raw[:end] + namespaces(" ".join(missing), version).encode() + raw[end:]
 
 
-def compatibility_mode(dump):
+def compatibility_at_least(dump, minimum):
     props = xml(dump.path("Configuration.xml")).find("Configuration/Properties")
     if props is None:
-        return None
+        return False
     if props.find("ConfigurationExtensionPurpose") is None:
         mode = props.findtext("CompatibilityMode")
     else:
@@ -272,16 +272,16 @@ def compatibility_mode(dump):
         base = getattr(dump, "base_dump", None)
         if not mode and base is not None:
             mode = xml(base.path("Configuration.xml")).findtext("Configuration/Properties/CompatibilityMode")
-    return mode
+    if mode == "DontUse":
+        return True
+    version = re.fullmatch(r"Version(\d+_\d+(?:_\d+)?)", mode or "")
+    return version is not None and tuple(map(int, version[1].split("_"))) >= minimum
 
 
 def line_number_digits(dump):
     """1C takes only 5 digits for a line number up to compatibility mode 8.3.26, newer modes allow 9."""
-    if dump.external:
-        return 9
-    mode = compatibility_mode(dump)
     # An unknown mode gets 5: every platform accepts it.
-    return 9 if mode == "DontUse" or tuple(map(int, re.findall(r"\d+", mode or ""))) >= (8, 3, 27) else 5
+    return 9 if dump.external or compatibility_at_least(dump, (8, 3, 27)) else 5
 
 
 def fit_line_numbers(dump, content):

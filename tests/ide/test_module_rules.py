@@ -311,14 +311,20 @@ class BuiltinMethodConflict(unittest.TestCase):
         dump = Dump(self.enterContext(TemporaryDirectory()))
         with self.subTest(mode="unknown"):
             self.assertEqual(module_rules.check(method(name="FullDescr"), path, dump), [])
-        for mode in ("Version8_3_10", "Version8_3_17", "Version8_3_27", "Version8_5_1", "DontUse"):
+        for mode, conflict in (
+            ("Version8_2_16", False), ("Version8_3_9", False), ("Version8_3_10", False),
+            ("Version8_3_14", False), ("Version8_3_16", False), ("Version8_3_17", True),
+            ("Version8_3_27", True), ("Version8_5_1", True), ("DontUse", True),
+            ("Unknown8_3_17", False),
+        ):
             dump.path("Configuration.xml").write_text(
                 f"<MetaDataObject><Configuration><Properties><CompatibilityMode>{mode}</CompatibilityMode>"
                 "</Properties></Configuration></MetaDataObject>", encoding="utf8")
             for name in ("ПолноеНаименование", "FullDescr", "Write"):
                 with self.subTest(mode=mode, name=name):
-                    self.assertEqual(bool(module_rules.check(method(name=name), path, dump)),
-                                     mode != "Version8_3_10" or name == "Write")
+                    items = module_rules.check(method(name=name), path, dump)
+                    self.assertEqual([item["code"] for item in items],
+                                     ["BuiltinMethodConflict"] if conflict or name == "Write" else [])
 
     def test_idle_handlers_without_form_context(self):
         for directive in ("НаКлиентеНаСервереБезКонтекста", "AtClientAtServerNoContext"):

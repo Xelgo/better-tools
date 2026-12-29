@@ -320,12 +320,9 @@ class Releases(Folder):
 
 
 START_IDE = """
-import { registerHooks, syncBuiltinESMExports } from "node:module";
-import child from "node:child_process";
-import { delimiter } from "node:path";
-import fs from "node:fs";
-const [, entry, input, folder, cost] = process.argv;
-const result = { messages: [], probes: [] };
+import { registerHooks } from "node:module";
+const [, entry, input, folder] = process.argv;
+const result = { messages: [] };
 const noop = () => {};
 const app = {
   isPackaged: true, setName: noop, setAppUserModelId: noop, setPath: noop, on: noop, quit: noop,
@@ -345,48 +342,20 @@ registerHooks({ resolve(name, context, next) {
   }
   return next(name, context);
 }});
-delete process.env.ONEC_PYTHON;
 delete process.env.ZCODE_1C_ROOT;
-process.env.PATH = [folder, folder].join(delimiter);
 process.argv = [process.execPath, input];
-let now = 0;
-performance.now = () => now;
-fs.accessSync = noop;
-child.spawnSync = (_, args, options) => {
-  result.probes.push(options.timeout);
-  now += Number(cost);
-  return { status: result.probes.length === 1 ? 1 : 0 };
-};
-child.execFile = (_, args, options, done) => {
-  result.lookup = options.timeout;
-  done(null, { stdout: "null" });
-};
-syncBuiltinESMExports();
 await import(entry);
 process.on("beforeExit", () => console.log(JSON.stringify(result)));
 """
 
 
 class DesktopStartup(Folder):
-    def start(self, argument, cost=0):
-        reply = subprocess.run(["node", "--input-type=module", "-e", START_IDE, (BASE / "packaging/ide.mjs").as_uri(),
-                                argument, self.root, str(cost)], capture_output=True, encoding="utf8", check=True)
-        return json.loads(reply.stdout)
-
     def test_bad_file_url_offers_folder(self):
-        result = self.start("file:///%zz")
+        reply = subprocess.run(["node", "--input-type=module", "-e", START_IDE, (BASE / "packaging/ide.mjs").as_uri(),
+                                "file:///%zz", self.root], capture_output=True, encoding="utf8", check=True)
+        result = json.loads(reply.stdout)
         self.assertEqual(result["messages"], ["Неверный адрес файла."])
         self.assertEqual(Path(result["root"]), self.root)
-
-    def test_python_probes_share_lookup_deadline(self):
-        file = self.root / "Module.bsl"
-        file.touch()
-        result = self.start(file.as_uri(), 6000)
-        self.assertEqual(result["probes"], [15000, 9000])
-        self.assertEqual(result["lookup"], 3000)
-        result = self.start(file, 15000)
-        self.assertEqual(result["probes"], [15000])
-        self.assertNotIn("lookup", result)
 
 
 FIND = """

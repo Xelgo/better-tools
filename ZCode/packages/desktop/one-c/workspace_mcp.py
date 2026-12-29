@@ -12,7 +12,6 @@ import threading
 import time
 from uuid import uuid4
 
-from language import tr
 from storage import checked, exclusive_lock, known_workspaces, load_registry, profile, root_key
 
 DEFAULT_HASH_THREADS = 16
@@ -123,7 +122,7 @@ def window_open(root):
 @contextmanager
 def reader_lock(root, *, desktop=False):
     # 窗口关闭前用户可能已修改端口，锁定工作区路径才能避免重复启动。
-    busy = tr("Рабочая область уже открыта. Перезапустите её для применения настроек MCP.")
+    busy = "Рабочая область уже открыта. Перезапустите её для применения настроек MCP."
     files = [profile() / "readers" / (root_key(root) + ".lock")]
     # Отдельный сервер MCP не может принять файл вместо окна IDE.
     if desktop:

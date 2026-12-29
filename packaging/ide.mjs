@@ -22,7 +22,7 @@ app.setPath("userData", process.env.ZCODE_DESKTOP_USER_DATA_DIR || join(profile,
 const paths = process.argv.slice(1).filter(arg => !arg.startsWith("-"));
 const argument = paths[app.isPackaged ? 0 : 1];
 let initial = process.env.ZCODE_1C_ROOT || argument;
-let root, sendFile, python;
+let root, sendFile;
 const pending = [];
 
 function folderHint(target) {
@@ -60,19 +60,14 @@ async function locate(input) {
     clearTimeout(timer);
   }
   if (typeof file !== "string") return file;
-  // 探测每个解释器和查找项目共用同一个截止时间。零超时会让 Node 无限等待。
-  const deadline = performance.now() + lookupTimeout;
-  const remaining = () => Math.floor(deadline - performance.now());
+  const python = findPython(process.env, process.platform, tr);
   const script = join(app.getAppPath(), "one-c", "desktop_file.py");
   try {
-    python ||= findPython(process.env, process.platform, tr, remaining);
-    const timeout = remaining();
-    if (timeout <= 0) return;
     const { stdout } = await promisify(execFile)(python, ["-I", "-B", "-X", "utf8", script, file],
-      { windowsHide: true, encoding: "utf8", timeout, killSignal: "SIGKILL" });
+      { windowsHide: true, encoding: "utf8", timeout: lookupTimeout, killSignal: "SIGKILL" });
     return JSON.parse(stdout);
   } catch (error) {
-    if (!error.killed && remaining() > 0) throw error;
+    if (!error.killed) throw error;
   }
 }
 
@@ -169,7 +164,7 @@ app.whenReady().then(async () => {
   await showOneCWindow(root, rebuildMenu, send => {
     sendFile = send;
     if (send) for (const file of pending.splice(0)) send(file);
-  }, python);
+  });
   // The starter waits for this line, see STARTED in starter/native/src/app.rs.
   const win = BrowserWindow.getAllWindows().find(isOneCWindow);
   if (!win) return app.quit();

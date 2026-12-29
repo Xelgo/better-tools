@@ -152,7 +152,7 @@ export async function chooseWorkspaceFolder() {
 type OpenDocument = (file: { project: string; path: string }) => void;
 
 export async function showOneCWindow(root?: OneCWorkspace["root"], refreshMenu?: () => void,
-  documentsReady?: (send?: OpenDocument) => void, interpreter?: string) {
+  documentsReady?: (send?: OpenDocument) => void) {
   if (current) {
     current.show();
     current.focus();
@@ -162,7 +162,7 @@ export async function showOneCWindow(root?: OneCWorkspace["root"], refreshMenu?:
   const folder = root || await chooseWorkspaceFolder();
   if (!folder || current) return;
   if (!root) prepareLanguage(folder);
-  const python = interpreter || findPython(process.env, process.platform, tr);
+  const python = findPython(process.env, process.platform, tr);
   if (process.platform !== "win32") process.env.ONEC_PYTHON = python;
 
   // Only in the application of the IDE: the theme also belongs to the other windows of ZCode.

@@ -94,13 +94,14 @@ def builtin_methods(rel, dump=None):
     if len(parts) >= 4 and parts[-2] == "Ext":
         names = SLOT_METHODS.get((parts[-4], parts[-1]), ())
         if names is METHODS["ChartOfCharacteristicTypesObject"]:
-            from creation import compatibility_mode
-            # 1C 在 8.3.10 兼容模式下允许这两个名称。无法读取模式时也不报错。
+            from creation import compatibility_at_least
+            # 1C 在 8.3.10 接受这两个名称，在 8.3.17、8.3.27 和 8.5.1 拒绝。
+            # 更早的模式和中间版本未经验证，模式不明时也不报错。
             try:
-                mode = compatibility_mode(dump) if dump else None
+                reserved = dump is not None and compatibility_at_least(dump, (8, 3, 17))
             except (ValueError, OSError, SyntaxError):
-                mode = None
-            if not mode or mode == "Version8_3_10":
+                reserved = False
+            if not reserved:
                 return names - {"полноенаименование", "fulldescr"}
         return names
     if dump and dump.external and parts == (Path(dump.external).stem, "Ext", "ObjectModule.bsl"):
