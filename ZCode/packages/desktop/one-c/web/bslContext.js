@@ -182,7 +182,7 @@ window.bslContext = (() => {
     const server=t && serverFor(t.path);
     if (!t || server?.state !== "ready" || token.isCancellationRequested) return;
     const locked = t.support === 0;
-    if (locked && action !== "hover" && action !== "signatureHelp") return;
+    if (locked && !["hover", "signatureHelp", "documentHighlight"].includes(action)) return;
     // 只读模块没有诊断订阅。借用预览缓冲区，让读端在请求结束时关闭文档或恢复草稿。
     const version=model.getVersionId();
     const {result}=await rpc({action,path:t.path,preview:t.preview || locked,text:model.getValue(),line:pos.lineNumber-1,character:pos.column-1});
@@ -776,6 +776,17 @@ window.bslContext = (() => {
     }
     return {suggestions:Array.from(suggestions.values()),incomplete:!dot};
   }
+  async function highlights(model, pos, token) {
+    const t = models.get(model);
+    if (t?.support !== 0 || !serverFor(t.path)?.documentHighlight || !model.getWordAtPosition(pos)) return;
+    const hits = await request("documentHighlight", model, pos, token);
+    if (!hits?.length) return;
+    const {Text, Read, Write} = monaco.languages.DocumentHighlightKind;
+    return hits.map(({range: {start, end}, kind}) => ({
+      range: new monaco.Range(start.line + 1, start.character + 1, end.line + 1, end.character + 1),
+      kind: kind === 3 ? Write : kind === 2 ? Read : Text,
+    }));
+  }
   async function hover(model,pos,token) {
     const answer=await request("hover",model,pos,token);
     if(!answer?.contents) return;
@@ -788,5 +799,5 @@ window.bslContext = (() => {
       signatures:answer.signatures.map(s=>({label:s.label,documentation:markup(s.documentation),
         parameters:(s.parameters||[]).map(p=>({label:p.label,documentation:markup(p.documentation)}))}))}};
   }
-  return {get installing() { return installing; },details,actionLabel,attach,attachPreview,attachExpression,complete,hover,signature,group,children,standard,expandMetadata,exportsOf,definition,goToDefinition,usageTarget,openDefinition,clearPreview,rpc,resetProject,ensureStarted,showServer,engineName};
+  return {get installing() { return installing; },details,actionLabel,attach,attachPreview,attachExpression,complete,hover,signature,highlights,group,children,standard,expandMetadata,exportsOf,definition,goToDefinition,usageTarget,openDefinition,clearPreview,rpc,resetProject,ensureStarted,showServer,engineName};
 })();

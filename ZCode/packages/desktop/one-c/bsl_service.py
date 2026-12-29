@@ -375,6 +375,7 @@ class LanguageServer:
         self.version = ''
         self.diagnostics = False
         self.quick_fixes = False
+        self.document_highlight = False
 
     @property
     def skip_checks(self):
@@ -418,6 +419,7 @@ class LanguageServer:
                     self.activity.log.step(tr("Проверка файла анализатора"))
                 threading.Thread(target=in_workspace(localized(self._start)), daemon=True).start()
             return dict(state=self.state, version=self.version, diagnostics=self.diagnostics,
+                        documentHighlight=self.document_highlight,
                         **self._startup_status(), provider=self.provider, release=VERSION,
                         asset=self.install.asset.name if self.install.available() and self.provider != "module" else "")
 
@@ -630,8 +632,10 @@ class LanguageServer:
                     return
             if self.closed or reply is None:
                 return
-            self.pull = (reply.get('capabilities') or {}).get('diagnosticProvider') is not None
-            self.quick_fixes = bool((reply.get('capabilities') or {}).get('codeActionProvider'))
+            capabilities = reply.get('capabilities') or {}
+            self.pull = capabilities.get('diagnosticProvider') is not None
+            self.document_highlight = capabilities.get('documentHighlightProvider') not in (None, False)
+            self.quick_fixes = bool(capabilities.get('codeActionProvider'))
             self._send(method='initialized',params={})
             self.diagnostics = True
             with self.lifecycle:
@@ -1032,7 +1036,7 @@ class LanguageServer:
                 self._send(method='workspace/didChangeWatchedFiles', params=dict(
                     changes=[dict(uri=path.as_uri(), type=2 if path.is_file() else 3)]))
             return dict(paths=self.callers.dependents(body['path']))
-        if (action not in ('completion','signatureHelp','hover','close','diagnostic','checkFile')
+        if (action not in ('completion','signatureHelp','hover','documentHighlight','close','diagnostic','checkFile')
                 or path.suffix.lower() != '.bsl'):
             raise ValueError(tr('Неверный запрос редактора'))
         if action != 'close' and not path.is_file():
@@ -1051,7 +1055,8 @@ class LanguageServer:
         # check must not hold up completion in an unrelated editor.
         with self.requests:
             lock = self.documents.setdefault(uri, threading.Lock())
-        preview = body.get('preview') is True and action in ('diagnostic', 'hover', 'signatureHelp')
+        preview = body.get('preview') is True and action in (
+            'diagnostic', 'hover', 'signatureHelp', 'documentHighlight')
         with lock, self._preview_buffer(uri, preview):
             if action == 'close':
                 self._close_document(uri)
