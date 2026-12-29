@@ -3,6 +3,8 @@ from contextlib import ExitStack
 from pathlib import Path
 from statistics import median
 import argparse
+import os
+import stat
 import sys
 import tempfile
 import threading
@@ -15,6 +17,8 @@ import incremental
 from attribute_removal import _FOLD
 import metadata_merge as merge
 import sources
+import project_setup
+from reader_processes import BatchControl, OperationStopped
 import sync_hashes
 from metadata import Dump, Support
 from reader_core import core
@@ -39,7 +43,59 @@ def compare(label, call, repeats=3):
     return expected
 
 
+def check_export(base):
+    root = base / "staged"
+    guid = b'01234567-89ab-cdef-0123-456789ABCDEF'
+    event = b'<Event name="' + guid + b'">'
+    form = "Catalogs/Example/Forms/Edit/Ext/Form.xml"
+    for rel, data in {
+        "Configuration.xml": b"config",
+        "ConfigDumpInfo.xml": b"index",
+        ".BetterTools/.gitignore": b"*",
+        "Extra/ignored.txt": b"x",
+        "Ext/ParentConfigurations.bin": bytes(275000),
+        "Catalogs/.hidden": b"hidden",
+        "Catalogs/Example.xml": b"<MetaDataObject>" + bytes(262120) + b"<Shortcut>Ctrl+K",
+        "Catalogs/Other/Ext/Form.xml": event.replace(b"89ab", b"89ag"),
+        "Catalogs/Other/Ext/Module.bsl": event,
+        form: bytes(262140) + event + bytes(300000),
+    }.items():
+        path = root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+    control = BatchControl()
+
+    def scan(forms, mac):
+        return core.export_tree(root, sources.METADATA_DIRS, 4, forms, mac, control)
+
+    inventory, files, candidates = scan(True, True)
+    assert set(candidates) == {form, "Catalogs/Example.xml"}, candidates
+    assert scan(True, False)[2] == [form]
+    assert not scan(False, True)[2]
+    rollback = {os.sep.join(rel.split("/")): stamp[:3] if stat.S_ISDIR(stamp[2]) else stamp
+                for rel, stamp in inventory}
+    assert rollback == project_setup.publication_inventory(root)
+    target = base / "published"
+    root.rename(target)
+    assert rollback == project_setup.publication_inventory(target)
+    assert {rel: data[1] for rel, data in files.items()} == sync_hashes.project_hashes(
+        {"path": target, "label": "test"}, base / "after", None, refresh=True)
+    stamp = sync_hashes.stamp_reader(target)
+    if isinstance(stamp, sync_hashes.SystemStamp):
+        for rel, (before, _) in files.items():
+            assert before == stamp(str(target / rel)), rel
+    control.stop()
+    try:
+        core.export_tree(target, sources.METADATA_DIRS, 4, True, True, control)
+    except OperationStopped:
+        pass
+    else:
+        raise AssertionError("Cancellation ignored")
+    print("Export inventory, stamps and SHA-256 match after rename", flush=True)
+
+
 def exercise(base):
+    check_export(base)
     root = base / "Исходники"
     root.mkdir()
     (root / "Configuration.xml").write_bytes(b"config")

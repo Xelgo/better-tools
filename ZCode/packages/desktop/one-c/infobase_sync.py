@@ -19,7 +19,7 @@ from process_log import PlatformFailure
 from platform_execution import current_execution
 from project_setup import configuration_changes, export, export_delta, export_objects, generation_id
 from storage import checked, open_shared, write_json
-from sync_hashes import file_digest, project_hashes
+from sync_hashes import file_digest, imported_hashes, project_hashes
 from workspace_mcp import DEFAULT_HASH_THREADS
 
 
@@ -410,8 +410,10 @@ class Update:
                 indexes[name] = index
         return state
 
-    def file_hashes(self, name, activity, *, refresh=False):
+    def file_hashes(self, name, activity, *, refresh=False, prepared=None):
         project = self.projects[name]
+        if prepared is not None:
+            return imported_hashes(project, self.folder, activity, prepared)
         if self.sources and not refresh and self.mode == "auto":
             # 文件索引初始化可能阻塞快照读取，先发布当前步骤供进度面板显示。
             if activity and self.check_only:

@@ -7,6 +7,7 @@ import errno
 from hashlib import file_digest, sha256
 import os
 import stat
+import sys
 from pathlib import Path
 import re
 import shutil
@@ -17,6 +18,9 @@ from storage import (checked, import_staging, is_service_path, local_dir, move_v
 from uuid import uuid4
 from xml.sax.saxutils import escape
 
+from reader_core import core
+from sync_hashes import stamp_reader, verified_digest
+from workspace_mcp import DEFAULT_HASH_THREADS
 from process_log import PlatformFailure
 from ibcmd_auth import check_windows_login
 from creation import validate_name
@@ -28,7 +32,7 @@ import fast_ibcmd
 import server_database
 import reader_processes
 from platform_execution import current_execution
-from sources import EXTERNAL_FOLDER_MARKER, directory, external_bin, external_member_name, external_tree, identify, linked
+from sources import EXTERNAL_FOLDER_MARKER, METADATA_DIRS, directory, external_bin, external_member_name, external_tree, identify, linked
 import standalone
 
 
@@ -209,24 +213,29 @@ def generation_id(folder, base, name, activity, label, *, timeout=None):
     return value
 
 
+def read_import_generation(folder, base, name, activity, *, verify=False):
+    label = (name or tr("Основная конфигурация")) + (tr(" · Сверка") if verify else "")
+    if server_database.direct(base):
+        return server_generation(folder, base, name, activity, label)
+    if not name and current_execution(base).ibcmd:
+        value = fast_ibcmd.generation(folder, base, activity, label)
+        if value:
+            return value
+    return generation_id(folder, base, name, activity, label)
+
+
+def verify_generation(folder, base, name, activity, before):
+    if before and read_import_generation(folder, base, name, activity, verify=True) != before:
+        label = name or tr("Основная конфигурация")
+        raise ValueError(tr("Во время выгрузки изменились данные в базе · {label}. Повторите импорт.", {'label': format(label)}))
+
+
 @contextmanager
 def import_generation(folder, base, name, activity):
     # 导出期间数据库可能被其他会话更新，不能把旧文件与导出后的新代次配对。
-    label = name or tr("Основная конфигурация")
-
-    def generation(title):
-        if server_database.direct(base):
-            return server_generation(folder, base, name, activity, title)
-        if not name and current_execution(base).ibcmd:
-            value = fast_ibcmd.generation(folder, base, activity, title)
-            if value:
-                return value
-        return generation_id(folder, base, name, activity, title)
-
-    before = generation(label)
+    before = read_import_generation(folder, base, name, activity)
     yield before
-    if before and generation(label + tr(" · Сверка")) != before:
-        raise ValueError(tr("Во время выгрузки изменились данные в базе · {label}. Повторите импорт.", {'label': format(label)}))
+    verify_generation(folder, base, name, activity, before)
 
 
 def export_delta(folder, base, output, name, previous, callback):
@@ -427,13 +436,17 @@ def copy_project(staging, target, inventory, published, activity):
 
 
 @contextmanager
-def project_publication(staging, target, *, activity=None, retained=None):
+def project_publication(staging, target, *, activity=None, retained=None, inventory=None, hashes=None):
     """Only the database import owns its export and can consume it by rename."""
-    inventory = publication_inventory(staging, activity.control if activity else None)
+    if inventory is None:
+        inventory = publication_inventory(staging, activity.control if activity else None)
     moved = activity and rename_export(staging, target, activity.control)
     published = inventory if moved else {}
     try:
         if not moved:
+            if hashes is not None:
+                # На другом томе у копий новые идентификаторы. Проверяем файлы по месту.
+                hashes.clear()
             copy_project(staging, target, inventory, published, activity)
         if activity:
             activity.control.check()
@@ -597,6 +610,10 @@ def export_object(folder, base, output, path, name, activity):
     else:
         activity.step(tr("Выгрузка конфигурации"), command)
     export(folder, base, path, extension=name, on_return=activity.returned)
+    return exported_source(output, path, name, activity)
+
+
+def exported_source(output, path, name, activity):
     source = identify(output, path)
     if source["kind"] != ("extension" if name else "configuration") or (name and source["name"] != name):
         raise ValueError(tr("Не удалось проверить выгрузку из базы"))
@@ -673,15 +690,41 @@ def import_layout(existing, paths, removing):
     return layout
 
 
-def publication_parts(source, target, layout):
+def add_inventory(prepared, output, path, inventory, control):
+    # Исходники лежат либо в отдельной папке, либо в общей с подкаталогами cf и cfe.
+    root = output / path.relative_to(output).parts[0]
+    if root == path:
+        prepared[root] = inventory
+        return
+    entries = prepared.setdefault(root, {})
+    for folder in (root, path.parent):
+        key = "" if folder == root else str(folder.relative_to(root))
+        if key not in entries:
+            entries[key] = publication_stamp(checked(folder).lstat())
+    prefix = str(path.relative_to(root))
+    for i, (name, stamp) in enumerate(inventory.items()):
+        if i % 1024 == 0:
+            control.check()
+        entries[prefix + os.sep + name if name else prefix] = stamp
+
+
+def publication_parts(source, target, layout, prepared):
     if target not in layout or not layout[target][1]:
         yield source, target
         return
+    if source in prepared:
+        # При повторном импорте корень уже существует. Разделяем опись без повторного чтения.
+        parts = {}
+        for name, stamp in prepared.pop(source).items():
+            if name:
+                child, _, rest = name.partition(os.sep)
+                parts.setdefault(child, {})[rest] = stamp
+        prepared.update((source / child, entries) for child, entries in parts.items())
     # Сохраняем настройки отключённого проекта. Каждая новая цель по-прежнему создаётся исключительно.
     for child in source.iterdir():
         output = target / child.name
         if child.name != ".BetterTools" or output not in layout[target][1]:
-            yield from publication_parts(child, output, layout)
+            yield from publication_parts(child, output, layout, prepared)
 
 
 @contextmanager
@@ -697,22 +740,91 @@ def release_empty(target, expected):
         raise
 
 
+def scan_export(folder, base, name, activity, path, before, threads, *, fast=False):
+    prepare_private_dir(local_dir(path))
+    args = checked(path), METADATA_DIRS, threads, fast, sys.platform == "darwin"
+    label = name or tr("Основная конфигурация")
+
+    def progress():
+        activity.step(tr("Контрольные суммы файлов · {value} · SHA-256 · Потоков: {threads}",
+                         {"value": label, "threads": str(threads)}))
+
+    if before:
+        with activity.control.companion() as (child, submit):
+            pending = submit(core.export_tree, *args, child)
+            verify_generation(folder, base, name, activity, before)
+            progress()
+            result = pending.result()
+    else:
+        progress()
+        result = core.export_tree(*args, activity.control)
+    entries, files, candidates = result
+    inventory = {}
+    for i, (rel, stamp) in enumerate(entries):
+        if i % 1024 == 0:
+            activity.control.check()
+        inventory[rel.replace("/", os.sep)] = stamp[:3] if stat.S_ISDIR(stamp[2]) else stamp
+    activity.files(len(files), len(files), reused=0)
+    return inventory, files, candidates
+
+
+def prepare_export(folder, base, output, path, name, activity, threads):
+    if not hasattr(core, "export_tree"):
+        with import_generation(folder, base, name, activity) as generation:
+            source = export_object(folder, base, output, path, name, activity)
+        prepare_private_dir(local_dir(path))
+        return source, generation, None, None
+
+    def scan_fast(root, before):
+        return scan_export(folder, base, name, activity, root, before, threads, fast=True)
+
+    # Временная выгрузка ibcmd-rs целиком исчезает при переходе на штатный ibcmd.
+    fast = None
+    if (not name and reader_processes.current_activity() is activity
+            and (server_database.direct(base) or current_execution(base).ibcmd)):
+        fast = fast_ibcmd.export(folder, base, path, activity.returned, prepare=scan_fast)
+    if fast:
+        generation, inventory, files, changed = fast
+        if not activity.fast_exported:
+            # Неизвестное событие потребовало ещё одного чтения из базы после сверки.
+            verify_generation(folder, base, name, activity, generation)
+        source = exported_source(output, path, name, activity)
+        if changed:
+            stamp = stamp_reader(path)
+            for rel in changed:
+                activity.control.check()
+                file = checked(path / rel)
+                if rel in files:
+                    value, info, _ = verified_digest(str(file), stamp, stop=activity.control.stopped)
+                    files[rel] = info, value
+                inventory[rel.replace("/", os.sep)] = publication_stamp(file.lstat())
+    else:
+        # Штатные команды могут требовать монопольного доступа к базе.
+        generation = read_import_generation(folder, base, name, activity)
+        source = export_object(folder, base, output, path, name, activity)
+        inventory, files, _ = scan_export(folder, base, name, activity, path, generation, threads)
+    return source, generation, inventory, files
+
+
 @contextmanager
-def export_projects(folder, base, parent, paths, activity, *, layout=None, removing=frozenset()):
+def export_projects(folder, base, parent, paths, activity, *, layout=None, removing=frozenset(),
+                    hashes=None, threads=DEFAULT_HASH_THREADS):
     with import_staging() as (staging, retained), ExitStack() as published:
         layout = layout or {}
         output = Path(staging) / "src"
         output.mkdir()
         sources = []
         generations = {}
+        prepared = {}
         for name, target in paths.items():
             path = output / target.relative_to(parent)
             path.parent.mkdir(parents=True, exist_ok=True)
-            with import_generation(folder, base, name, activity) as generation:
-                sources.append(export_object(folder, base, output, path, name, activity))
-            generations[name] = generation
-            # Включаем настройки нового проекта в публикацию и её откат.
-            prepare_private_dir(local_dir(path))
+            source, generations[name], inventory, files = prepare_export(folder, base, output, path, name, activity, threads)
+            sources.append(source)
+            if inventory is not None:
+                add_inventory(prepared, output, path, inventory, activity.control)
+                if hashes is not None:
+                    hashes[name] = files
         activity.step(tr("Перенос файлов в проект"))
         # 独立扩展可能有多个目标目录，整批校验成功后再发布。
         staged = list(dict.fromkeys(output / target.relative_to(parent).parts[0] for target in paths.values()))
@@ -726,10 +838,14 @@ def export_projects(folder, base, parent, paths, activity, *, layout=None, remov
         if layout != import_layout(existing, paths, removing):
             raise ValueError(tr("Путь изменился после подтверждения"))
         for child in staged:
-            for source, target in publication_parts(child, parent / child.name, layout):
+            for source, target in publication_parts(child, parent / child.name, layout, prepared):
+                inventory = prepared.pop(source, None)
+                if inventory is None:
+                    inventory = publication_inventory(source, activity.control)
                 if target in layout:
                     published.enter_context(release_empty(target, layout[target][0]))
-                published.enter_context(project_publication(source, target, activity=activity, retained=retained))
+                published.enter_context(project_publication(source, target, activity=activity, retained=retained,
+                                                            inventory=inventory, hashes=hashes))
         yield sources, generations
 
 

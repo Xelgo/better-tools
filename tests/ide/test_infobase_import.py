@@ -8,6 +8,7 @@ from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
 import threading
+from types import SimpleNamespace
 import time
 import unittest
 from unittest.mock import patch
@@ -97,6 +98,47 @@ class InfobaseImport(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "уже привязана"):
             self.change(folder=str(self.base / ".." / self.base.name), projectName="Other")
         self.assertEqual(self.export.call_count, 1)
+
+    def test_cancel_native_scan_before_publication(self):
+        def scan(*args):
+            self.ws.platform.active.stop()
+            args[-1].check()
+            self.fail("parallel scan did not receive stop")
+
+        with patch("project_setup.core", SimpleNamespace(export_tree=scan)):
+            result = self.finish(self.change())
+        self.assertEqual(result["state"], "cancelled")
+        self.assertFalse((self.area / "Imported").exists())
+        self.assert_empty_registry()
+
+    def test_generation_mismatch_stops_parallel_scan(self):
+        scanning = threading.Event()
+        interrupted = threading.Event()
+
+        def scan(*args):
+            child = args[-1]
+            scanning.set()
+            if child.stopped.wait(5):
+                interrupted.set()
+            child.check()
+            self.fail("scan was not interrupted")
+
+        calls = []
+
+        def generation(*args):
+            calls.append(args[-1])
+            if len(calls) == 1:
+                return "a" * 40
+            self.assertTrue(scanning.wait(5))
+            return "b" * 40
+
+        with (patch("project_setup.core", SimpleNamespace(export_tree=scan)),
+              patch("project_setup.generation_id", generation)):
+            result = self.finish(self.change())
+        self.assertIn("изменились данные", result["message"])
+        self.assertTrue(interrupted.is_set())
+        self.assertFalse((self.area / "Imported").exists())
+        self.assert_empty_registry()
 
     def test_import_messages(self):
         def cancel(*args, **kwargs):

@@ -1151,7 +1151,9 @@ class Workspace:
             if create:
                 create_file_base(folder, application, activity)
             # 导出和计算校验和只操作独立副本，持有工作区锁会阻塞其他项目的读写。
-            with export_projects(folder, base, parent, paths, activity, layout=layout, removing=removing) as (items, generations):
+            hashes = {}
+            with export_projects(folder, base, parent, paths, activity, layout=layout, removing=removing,
+                                 hashes=hashes, threads=self.hash_threads) as (items, generations):
                 for name, item in zip(paths, items, strict=True):
                     item["label"] = labels[name]
                     if name:
@@ -1167,7 +1169,7 @@ class Workspace:
                         path = paths[""] / "Configuration.xml"
                         import_ticket["imported"] = dict(projectId=key, applicationId=app["id"],
                                                          configurationPath=path.relative_to(parent).as_posix())
-                revision = self.publish_import(state, activity, projects[index:], base, generations)
+                revision = self.publish_import(state, activity, projects[index:], base, generations, hashes)
                 if bind and not create and len(paths) == 1 and activity.fast_exported and not activity.fast_export_failed:
                     activity.event("info", tr("Логин и пароль проверит 1С при первом обновлении базы или запуске"))
             # 注册完成后，通知窗口或创建 Git 仓库失败不能回滚已登记的目录。
@@ -1198,7 +1200,7 @@ class Workspace:
             return self.infobase_import_status(operation_id)
         return self.progress(self.platform)
 
-    def publish_import(self, state, activity, imported, base, generations):
+    def publish_import(self, state, activity, imported, base, generations, hashes=None):
         # 单独导入扩展时不能使用所属项目的默认库。
         # Снимок относится к новому проекту и ещё не принадлежит приложению: привязки может и не быть.
         targets = dict(id="", base=base, updates=[p["id"] for p in imported])
@@ -1207,7 +1209,8 @@ class Workspace:
             activity.done += 1
             snapshot.generations[name] = generations[name]
             snapshot.indexes[name] = VersionIndex.read(Path(project["path"]))
-            snapshot.inputs[name] = snapshot.file_hashes(name, activity, refresh=True)
+            prepared = hashes.pop(name, None) if hashes else None
+            snapshot.inputs[name] = snapshot.file_hashes(name, activity, refresh=True, prepared=prepared)
         with self.guard:
             if self.platform.closed or state["revision"] != self.state["revision"]:
                 raise ValueError(tr("Рабочая область изменилась. Повторите импорт."))

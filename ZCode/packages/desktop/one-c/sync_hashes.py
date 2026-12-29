@@ -164,6 +164,32 @@ def _read_verified(path, stamp, before, stop):
     return value, before, False
 
 
+def save_cache(path, cache):
+    try:
+        atomic_write(path, json.dumps(cache, ensure_ascii=False, separators=(",", ":")).encode())
+    except (OSError, ValueError):
+        # The derived cache is optional even in a read-only workspace.
+        pass
+
+
+def imported_hashes(project, folder, activity, entries):
+    """A directory rename preserves its files' identities and stamps."""
+    root = checked(Path(project["path"]))
+    hashes = {}
+    cache = {}
+    native = isinstance(stamp_reader(root), SystemStamp)
+    for i, (rel, entry) in enumerate(entries.items()):
+        if i % 1024 == 0:
+            activity.control.check()
+        hashes[rel] = entry[1]
+        if native and entry[0] is not None:
+            cache[rel] = entry
+    if cache:
+        save_cache(folder / "file-cache" / (root_key(root) + ".json"), cache)
+    activity.control.check()
+    return hashes
+
+
 def project_hashes(project, folder, activity, *, threads=DEFAULT_HASH_THREADS, refresh=False, background=None):
     root = checked(Path(project["path"]))
     if activity:
@@ -221,9 +247,5 @@ def project_hashes(project, folder, activity, *, threads=DEFAULT_HASH_THREADS, r
             raise InterruptedError
         background.reusable = stamp is not None and len(cache) == total
     if stamp and (len(cache) != len(previous) or reused != len(cache)):
-        try:
-            atomic_write(cache_path, json.dumps(cache, ensure_ascii=False, separators=(",", ":")).encode())
-        except (OSError, ValueError):
-            # The derived cache is optional even in a read-only workspace.
-            pass
+        save_cache(cache_path, cache)
     return hashes
