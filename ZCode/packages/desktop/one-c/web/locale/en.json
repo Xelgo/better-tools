@@ -1469,6 +1469,7 @@
   "Максимум пустых строк подряд": "Maximum consecutive blank lines",
   "Малиновый": "Crimson",
   "Маршруты": "Routes",
+  "Мастер не меняет ограничения доступа. Проверьте их и исправьте ссылки вручную. Иначе при чтении данных может возникнуть ошибка.": "The wizard does not update access restrictions. Check them and correct references manually. Otherwise, reading data may fail.",
   "Масштаб\u0004zoom": "Zoom",
   "Масштаб нового варианта": "New variant scale",
   "Масштаб, %": "Scale, %",

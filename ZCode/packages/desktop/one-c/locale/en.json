@@ -2661,6 +2661,7 @@
   "Роли": "Roles",
   "Роли ограничения автономной конфигурации": "Standalone configuration restriction roles",
   "Роль": "Role",
+  "Роль {role}, {owner}. Проверьте ограничение доступа и исправьте ссылки вручную.": "Role {role}, {owner}. Check the access restriction and correct references manually.",
   "Русский": "Russian",
   "Русский\u0004script": "Russian",
   "С обеих сторон": "Both sides",
@@ -3405,6 +3406,7 @@
   "форма": "form",
   "функциональная опция": "functional option",
   "частичная загрузка не поддерживается для {rel}": "partial import unsupported for {rel}",
+  "шаблон {name}": "template {name}",
   "элемент": "item",
   "элемента": "item",
   "… ещё {value}": "… {value} more"
