@@ -358,7 +358,7 @@
 .wsConnectionFields {
   margin: 8px 0 0 24px;
 }
-#wsFields .wsImport :is(.wsField:has(#wsLabel), #wsLabelError, label:has(#wsBind), label:has(#wsKeepConnection), #wsEngineHint) {
+#wsFields .wsImport :is(.wsField:has(#wsLabel), #wsLabelError, label:has(#wsBind), #wsEngineHint) {
   margin-left: 24px;
 }
 .wsImport #wsWork {
