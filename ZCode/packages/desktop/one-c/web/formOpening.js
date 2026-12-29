@@ -5,7 +5,7 @@ window.formOpening = (() => {
   // A single request supplies both the exact XML fragments used by FormContext
   // and the parsed references used by the editor. Keep it only for this opening.
   function bases(t, signal) {
-    let pending, ready = false;
+    let pending;
     const snapshot = () => pending ??= metadataTools.post("preview", { path: t.path, formBases: true }, null, signal);
     async function links(files, limit) {
       const all = (await snapshot()).files;
@@ -26,12 +26,7 @@ window.formOpening = (() => {
       for (const info of Object.values(layout.listSources))
         info.canCreateBasedOn = targets.has(info.kind + "." + info.source);
     }
-    function start() {
-      // The iframe and the index are independent. Let the caller see errors
-      // when it consumes the result, even if the tab closed in the meantime.
-      snapshot().then(() => { ready = true; }, () => {});
-    }
-    return { links, apply, start, get ready() { return ready; } };
+    return { links, apply };
   }
 
   async function read(t, controller) {
@@ -50,7 +45,6 @@ window.formOpening = (() => {
     const prepared = Promise.withResolvers();
     controller.prioritize = prepared.resolve;
     const index = bases(t, signal);
-    if (Object.hasOwn(view.layout, "pendingBases")) index.start();
     const visible = formCoreBridge.first(frame, view, prepared.resolve, index);
     const aborted = () => prepared.reject(signal.reason);
     signal.addEventListener("abort", aborted, { once: true });

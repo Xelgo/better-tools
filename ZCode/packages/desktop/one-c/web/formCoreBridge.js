@@ -7,6 +7,11 @@ window.formCoreBridge = (() => {
     <style>
       #form-preview { display:flex; width:100%; height:100% }
       .fp-scene-viewport, .fp-body { overflow-anchor:none }
+      .fp-commandbar[data-loading]::after {
+        content:attr(data-loading); position:absolute; left:var(--commands-left); top:var(--commands-top);
+        transform:translateY(-50%); pointer-events:none; white-space:nowrap
+      }
+      .fp-commandbar > :is(.pendingCommand, .pendingCommand ~ *) {visibility:hidden}
       .noCommand {opacity:.65}
       img.singlePixel {object-fit: none !important}
       /* Disabled preview widgets swallow clicks. Hit their selectable wrapper instead. */
@@ -537,6 +542,8 @@ window.formCoreBridge = (() => {
       path: t.path, revision: t.revision, structure: t.structure, changes: t.changes,
       orders: t.orders, removed: t.removed, renderDraft: true, ownerDraft: formElementsDraft.ownerDraft(t),
     }, null, request.controller.signal) : source]);
+    // 分开属性面板的首次绘制和自动命令的模型解析，让窗口先处理输入。
+    if (frame.drawn?.prepared && !draft) await nextFrame();
     if (!current(frame, request)) return;
     const loaded = performance.now();
     const api = frame.api;
@@ -546,12 +553,7 @@ window.formCoreBridge = (() => {
     if (frame.xml !== xml) {
       if (request.doc.firstView) {
         const first = Promise.withResolvers();
-        frame.complete = frame.resolver.resolve(source.file, xml, context => {
-          // Coalesce commands already arriving this frame. Even with a warm
-          // index there may still be many titles and pictures to read.
-          if (frame.bases?.ready) requestAnimationFrame(() => first.resolve(context));
-          else first.resolve(context);
-        });
+        frame.complete = frame.resolver.resolve(source.file, xml, first.resolve);
         frame.context = Promise.race([first.promise, frame.complete]);
       } else frame.context = frame.resolver.resolve(source.file, xml);
       frame.xml = xml;
@@ -595,6 +597,9 @@ window.formCoreBridge = (() => {
     let place, building = 0;
     const prepare = request.doc.firstView && !frame.noWorker;
     if (prepare) {
+      // 计算尺寸已交给 worker。解析和创建大量控件之间留出一帧。
+      await nextFrame();
+      if (!current(frame, request)) return;
       const start = performance.now();
       frame.style.visibility = "hidden";
       api.render(model, frame.root, { ...options, preparePlacement: apply => { place = apply; } });
@@ -626,6 +631,33 @@ window.formCoreBridge = (() => {
     return frame;
   }
 
+  // 全局命令可能将已显示的菜单移到另一组。保留原有高度，等分组完成再显示这部分。
+  function waitForCommands(root, leading) {
+    const bar = root.querySelector('[data-tag="AutoCommandBar"] .fp-commandbar');
+    if (!bar || !leading) return;
+    const pending = [...bar.children].find(el => !leading.includes(el.dataset.name));
+    const bounds = bar.getBoundingClientRect();
+    const parent = bar.offsetParent?.getBoundingClientRect() || bounds;
+    const start = pending?.getBoundingClientRect().left || bar.lastElementChild?.getBoundingClientRect().right || bounds.left;
+    bar.style.setProperty("--commands-left", start - parent.left + "px");
+    bar.style.setProperty("--commands-top", bounds.top + bounds.height / 2 - parent.top + "px");
+    bar.setAttribute("aria-busy", "true");
+    bar.dataset.loading = tr("Загрузка…");
+    pending?.classList.add("pendingCommand");
+    return () => {
+      delete bar.dataset.loading;
+      bar.removeAttribute("aria-busy");
+      bar.style.removeProperty("--commands-left");
+      bar.style.removeProperty("--commands-top");
+      pending?.classList.remove("pendingCommand");
+    };
+  }
+
+  async function nextFrame() {
+    await new Promise(done => requestAnimationFrame(done));
+    await (window.scheduler?.yield?.() || new Promise(done => setTimeout(done)));
+  }
+
   async function first(frame, doc, prepared, bases) {
     const t = frame.t;
     frame.bases = bases;
@@ -635,6 +667,7 @@ window.formCoreBridge = (() => {
     try {
       await render(frame, t, request);
       if (!current(frame, request)) return;
+      frame.commandsReady = waitForCommands(frame.root, doc.layout.leadingButtons);
       notice("");
       // Let the first frame reach the screen before expanding the inspector data.
       await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
@@ -675,6 +708,8 @@ window.formCoreBridge = (() => {
     // its selection until the renderer replaces the scene with scroll restored.
     const picturesChanged = JSON.stringify(before.layout.pictures) !== JSON.stringify(doc.layout.pictures);
     drawn.settings = frame.commandsChanged || picturesChanged ? null : settingsOf(t, drawn.look);
+    if (drawn.settings) frame.commandsReady?.();
+    delete frame.commandsReady;
     drawn.key = "{}";
     frame.map = index(t, drawn.model);
     mark(frame);

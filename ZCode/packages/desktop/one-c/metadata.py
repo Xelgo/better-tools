@@ -1026,7 +1026,10 @@ class Dump:
         limit = 256 * 1024
         for ext in (*PICTURE_TYPES, 'zip'):
             try:
-                path = (folder / ('Picture.' + ext)).resolve(strict=True)
+                candidate = folder / ('Picture.' + ext)
+                if not candidate.is_file():
+                    continue
+                path = candidate.resolve(strict=True)
                 if not path.is_relative_to(self.root) or path.stat().st_size > limit:
                     continue
                 if ext == 'zip':
@@ -1148,17 +1151,41 @@ class Dump:
             self._preview_owners = current, present, files
         return files
 
-    def important_commands(self):
-        for kind, name, rel in self._command_owners():
-            try:
-                stat = os.stat(os.path.join(self.root, rel))
-                stamp = (stat.st_mtime_ns, stat.st_size, stat.st_ino)
+    def _command_files(self):
+        import reader_core
+
+        owners = self._command_owners()
+        read = None if self.external else getattr(reader_core.core, "form_files", None)
+        for start in range(0, len(owners), 256):
+            batch, missing = [], []
+            for kind, name, rel in owners[start:start + 256]:
+                try:
+                    stat = os.stat(os.path.join(self.root, rel))
+                except OSError:
+                    continue
+                stamp = (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
                 cached = self._preview_commands.get(rel)
-                if cached and cached[0] == stamp:
-                    yield from cached[1]
+                commands = cached[1] if cached and cached[0] == stamp else None
+                batch.append((kind, name, rel, stamp, commands))
+                if commands is None and re.fullmatch(r'\w+/\w+\.xml', rel):
+                    missing.append(rel)
+            # 保留描述文件的顺序，只并行读取未缓存的文件。
+            contents = {}
+            if read and len(missing) >= 8:
+                rows = read(self.root, missing, 4 * 1024 * 1024, False)
+                contents = {rel: bytes(row[1]) for rel, row in zip(missing, rows, strict=True) if row and row[0]}
+            for item in batch:
+                yield *item, contents.get(item[2])
+
+    def important_commands(self):
+        for kind, name, rel, stamp, cached, raw in self._command_files():
+            try:
+                if cached is not None:
+                    yield from cached
                     continue
                 commands = []
-                raw = self.path(rel).read_bytes()
+                if raw is None:
+                    raw = self.path(rel).read_bytes()
                 if b'FormCommandBarImportant' in raw:
                     owner = xml(raw).find(kind)
                     if owner is None:
@@ -1511,13 +1538,22 @@ class Dump:
                 info["canCreateBasedOn"] = f"{info['kind']}.{info['source']}" in bases
         # 对象表单的 Form 来源也包含重要命令，独立全局命令组只决定它们的显示位置。
         forms = (root, reader.original) if minimal else (root,)
-        form_source = 'Object.' in main_type and (layout.get('autofill') or any(
+        autofill = (root.findtext('AutoCommandBar/Autofill') != 'false' if first_view else layout.get('autofill'))
+        form_source = 'Object.' in main_type and (autofill or any(
             group.findtext('CommandSource') == 'Form' for form in forms for group in form.findall('AutoCommandBar//ButtonGroup')))
         global_source = any(g.findtext('CommandSource') == 'FormCommandPanelGlobalCommands' and
                             not g.findall('ChildItems/*') for form in forms for g in form.iter('ButtonGroup'))
         # Without a dump index important_commands may visit every descriptor.
         # The preview resolves automatic commands after placement.
-        if not first_view and not self.external and (form_source or (global_source and ('Object.' in main_type or list_sources))):
+        automatic = not self.external and (form_source or (global_source and ('Object.' in main_type or list_sources)))
+        if first_view and automatic:
+            # 自动命令会重新分组。只显示第一组之前位置固定的按钮。
+            layout["leadingButtons"] = []
+            for item in root.findall('AutoCommandBar/ChildItems/*'):
+                if item.tag != 'Button':
+                    break
+                layout["leadingButtons"].append(item.get('name', ''))
+        if not first_view and automatic:
             targets = {}
             if 'Object.' in main_type:
                 layout['globalCommands'] = []

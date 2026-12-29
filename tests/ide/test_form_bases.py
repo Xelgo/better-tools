@@ -28,6 +28,25 @@ class FormBases(unittest.TestCase):
         write(self.root, "Catalogs/Target.xml", descriptor("Catalog", "Target", properties=
               f"<BasedOn><xr:Item>Document.{value}</xr:Item></BasedOn>"))
 
+    def test_resource_batch_matches_individual_reads(self):
+        self.change("First")
+        picture = "CommonPictures/Icon/Ext/Picture/Picture.png"
+        path = self.root / picture
+        path.parent.mkdir(parents=True)
+        path.write_bytes(b"png")
+        names = ["Catalogs/Target.xml", "Catalogs/Missing.xml", "Catalogs/Target.xml", picture,
+                 "CommonPictures/Icon/Ext/Picture.xml", self.rel, "Configuration.xml", "Catalogs/Absent.xml"]
+        files = ["/project/cf/" + name for name in names]
+        files += ["/project/cfe/extension/" + names[0], "/project/cf/../Other.xml", None]
+        for options in ({"exists": True}, {"limit": 3}, {}, {"filter": "configuration-properties"}):
+            request = dict(files=files, **options)
+            with patch.object(reader_core, "core", None):
+                expected = form_preview.batch(self.dump, self.rel, request)
+            self.assertEqual(form_preview.batch(self.dump, self.rel, request), expected)
+        path.write_bytes(b"new")
+        self.assertEqual(form_preview.batch(self.dump, self.rel, {"files": files})["items"][3],
+                         base64.b64encode(b"new").decode())
+
     def compare(self, dump, expected):
         self.assertEqual(dump.document_bases(), expected)
         data = form_preview.bases(dump, self.rel, lambda: False)
@@ -171,6 +190,8 @@ class CommandLoading(unittest.TestCase):
             window.resume = gate.resolve;
             metadataTools.post = async (name, body, ...rest) => {
                 const batch = body?.formContext;
+                if (batch) window.requestedResources = true;
+                if (body?.formBases) window.basesAfterResources = !!window.requestedResources;
                 const titles = batch?.filter === "configuration-properties" &&
                     batch.files.some(file => file.includes("/Documents/"));
                 if (pause === "index" ? body?.formBases : titles) {
@@ -184,10 +205,15 @@ class CommandLoading(unittest.TestCase):
         page.wait_for_function("""() => window.waiting && $("notice").hidden &&
             $("preview").firstElementChild?.root?.querySelector("[data-control]")""")
         self.assertTrue(page.evaluate('!active.ready && $("save").disabled'))
+        bar = page.frame_locator("#preview iframe").locator('[data-tag="AutoCommandBar"] .fp-commandbar').first
+        self.assertEqual(bar.get_attribute("aria-busy"), "true")
+        if pause == "index":
+            self.assertTrue(page.evaluate("window.basesAfterResources"))
         page.evaluate("resume()")
         page.evaluate("opening.then(() => {})")
         page.wait_for_function("""() => active.ready && active.doc.layout.canCreateBasedOn &&
             !$("preview").firstElementChild.request && $("preview").firstElementChild.drawn.model.basedOnSources.length""")
+        self.assertIsNone(bar.get_attribute("aria-busy"))
         self.assertTrue(page.evaluate("""async () => {
             const full = await api("document", active.path);
             return JSON.stringify(active.doc.layout) === JSON.stringify(full.layout);
