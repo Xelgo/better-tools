@@ -492,7 +492,7 @@ class ImportWindow(unittest.TestCase):
         import ibcmd_auth
         page = self.page
         self.window("Файловая")
-        self.field(WAY).select_option("ibcmd")
+        self.field(WAY).check()
         self.field(BIND).uncheck()
         page.fill("#wsLabel", "Демо")
         page.click("#wsConnection summary")
@@ -506,7 +506,7 @@ class ImportWindow(unittest.TestCase):
             page.click("#wsApply")
             expect(page.locator("#wsError")).to_be_visible()
             expect(page.locator("#wsError")).to_contain_text("Не удалось войти")
-        expect(self.field(WAY)).to_have_value("ibcmd")
+        expect(self.field(WAY)).to_be_checked()
         expect(self.field(BIND)).not_to_be_checked()
         expect(page.locator("#wsLabel")).to_have_value("Демо")
         expect(page.locator("#wsUser")).to_have_value("Тест")
