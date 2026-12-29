@@ -24,6 +24,7 @@ from extension_borrow import borrow, original_location, refresh_form
 from infobase_sync import Update, database_address
 from database_dump import database_dump, dump_file, save_configuration
 from database_update import database_update
+from process_log import timings
 from workspace_mcp import keep_main_connection, workspace_options
 from platform_session import WorkspaceConnection, identity as session_identity
 from platform_execution import current_execution, execution_for
@@ -974,7 +975,7 @@ class Workspace:
             job = ticket.get("outcome", self.platform.progress)
             process = job.get("process", {})
             result = dict(operationId=operation_id, state=job["state"], message=job["message"],
-                          steps=process.get("steps", []), done=process.get("done", 0), total=process.get("total", 0))
+                          done=process.get("done", 0), total=process.get("total", 0), **timings(process))
             if job["state"] == "done":
                 result.update(ticket["imported"])
             return result

@@ -208,7 +208,9 @@ function selectItem(t, ref, focus = true, inspect = true, event, member = null, 
       t.outlineQuery = $("filterOutline").value = "";
     }
   }
-  if ((inspect || t.multi) && (t.panelClosed || (t.mode === "form" && !panelDock.isActive($("inspector"))))) {
+  // 预览区单击只改变选中项。双击大纲仍然明确要求打开属性。
+  const selecting = t.mode === "form" && event?.type === "click" && event.detail < 2 && panelDock.editorZoomed?.();
+  if (!selecting && (inspect || t.multi) && (t.panelClosed || (t.mode === "form" && !panelDock.isActive($("inspector"))))) {
     t.panelClosed = false;
     showInspector(true, true);
   }

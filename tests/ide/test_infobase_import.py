@@ -64,6 +64,37 @@ class InfobaseImport(unittest.TestCase):
             self.assertEqual((state["projects"], state["apps"], state["defaults"], state["revision"]), ([], [], {}, 0))
         self.assertEqual(self.db.read_bytes(), b"fixture")
 
+    def test_mcp_counts_files_while_exporting(self):
+        release = threading.Event()
+
+        def paused(*args, **options):
+            self.dump(*args, **options)
+            if not release.wait(5):
+                raise ValueError("Missing test signal")
+            options["on_return"](0)
+
+        self.export.side_effect = paused
+        started = self.change()
+        try:
+            deadline = time.monotonic() + 4
+            while time.monotonic() < deadline:
+                current = self.ws.infobase_import_status(started["operationId"])
+                if current["steps"] and current["steps"][-1].get("files") == 2:
+                    break
+                time.sleep(0.02)
+            self.assertEqual(current["state"], "running")
+            step = current["steps"][-1]
+            self.assertEqual((step["engine"], step["threads"], step["files"]), ("designer", 1, 2))
+            self.assertNotIn("fileCount", step)
+            self.assertGreater(step["durationMs"], 0)
+        finally:
+            release.set()
+        result = self.finish(started)
+        self.assertEqual(result["state"], "done", result)
+        self.assertEqual(result["steps"][0]["files"], 2)
+        self.assertEqual(result["durationMs"], result["platformMs"] + result["ideMs"])
+        self.assertTrue(all(step["durationMs"] >= 0 for step in result["steps"]))
+
     def test_import_registers_once_and_rejects_duplicate(self):
         entered, release = threading.Event(), threading.Event()
 

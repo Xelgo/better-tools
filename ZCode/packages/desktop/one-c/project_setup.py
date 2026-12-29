@@ -15,6 +15,7 @@ from uuid import uuid4
 from xml.sax.saxutils import escape
 
 from process_log import PlatformFailure
+from export_progress import count_export
 from ibcmd_auth import check_windows_login
 from creation import validate_name
 from configuration_fields import EXTENSION_PURPOSES, compatibility_modes
@@ -172,7 +173,7 @@ def generation_id(folder, base, name, activity, label, *, timeout=None):
     if name:
         command += " --extension" if autonomous else " -Extension"
     if activity:
-        activity.step(tr("{label} · Поколение", {'label': label}), command)
+        activity.step(tr("{label} · Проверка версии в базе", {'label': label}), command)
     callback = activity.returned if activity else None
     try:
         if autonomous:
@@ -443,7 +444,8 @@ def export_object(folder, base, output, path, name, activity):
         activity.step(tr("Выгрузка расширения · {name}", {'name': name}), command + (" --extension" if autonomous else " -Extension"))
     else:
         activity.step(tr("Выгрузка конфигурации"), command)
-    export(folder, base, path, extension=name, on_return=activity.returned)
+    with count_export(activity, path):
+        export(folder, base, path, extension=name, on_return=activity.returned)
     source = identify(output, path)
     if source["kind"] != ("extension" if name else "configuration") or (name and source["name"] != name):
         raise ValueError(tr("Не удалось проверить выгрузку из базы"))

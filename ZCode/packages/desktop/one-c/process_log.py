@@ -1,6 +1,9 @@
 """One writer in the platform queue. Published snapshots never change during an HTTP read."""
 
+import os
 import time
+
+from language import tr
 
 from reader_processes import BatchControl
 
@@ -28,6 +31,40 @@ def command_name(flags, standalone):
                 "-ConfigLogicalIntegrity", "-LogIntegrity", "-TestOnly", "-UpdateConfigDumpInfo")
     command = "1cv8 DESIGNER " + " ".join([flags[0], *(f for f in flags[1:] if f in switches)])
     return command + (" -SessionTerminate force" if "-SessionTerminate" in flags else "")
+
+
+def command_engine(command):
+    if command.startswith("ibcmd "):
+        return "ibcmd"
+    if command.startswith("1cv8 "):
+        return "designer"
+    if command.startswith(tr("Агент Конфигуратора") + " · "):
+        return "designerAgent"
+    if command.startswith(tr("Агент ibsrv") + " · "):
+        return "ibsrv"
+    if command.startswith("rac "):
+        return "rac"
+    return None
+
+
+def timings(process):
+    """One clock reading for a running operation and all its steps. Never mutate published data."""
+    now = time.time()
+
+    def elapsed(item):
+        return max(0, round(1000 * (item.get("ended", now) - item.get("started", now))))
+
+    steps = [dict(step, durationMs=elapsed(step)) for step in process.get("steps", [])]
+    for step in steps:
+        if step.get("state") == "running" and step.get("previousFiles", 0) > step.get("files", 0):
+            step["estimatedRemainingFiles"] = step["previousFiles"] - step["files"]
+    duration = elapsed(process)
+    result = dict(durationMs=duration, steps=steps)
+    commands = [step for step in steps if step.get("engine")]
+    if commands:
+        platform = sum(step.get("platformMs", step["durationMs"]) for step in commands)
+        result.update(platformMs=min(platform, duration), ideMs=max(0, duration - platform))
+    return result
 
 
 class ProcessLog:
@@ -65,11 +102,20 @@ class ProcessLog:
         self.current = {"title": title, "state": "running", "started": time.time()}
         if command:
             self.current["command"] = command
+            engine = command_engine(command)
+            if engine:
+                self.current["engine"] = engine
+            if engine in ("designer", "designerAgent"):
+                self.current["threads"] = 1
+            if engine == "ibcmd" and "config export" in command:
+                self.current["cores"] = getattr(os, "process_cpu_count", os.cpu_count)()
         self.publish(self.snapshot())
 
     def returned(self, code):
         # Exit status and validation of the output are independent.
         self.current["code"] = code
+        if self.current.get("engine"):
+            self.current["platformMs"] = max(0, round(1000 * (time.time() - self.current["started"])))
 
     def files(self, done, total, *, reused=None):
         self.control.check()
@@ -86,5 +132,6 @@ class ProcessLog:
         if state == "done":
             self.done = self.completed
         result = dict(self.snapshot(), ended=time.time())
+        result.update(timings(result))
         result.pop("stopToken", None)
         return result

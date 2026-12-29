@@ -438,7 +438,7 @@ window.bslContext = (() => {
       const node = preview.node;
       const owner = node.owner ? pathOf(node).find(n => n.path === node.owner) : node;
       const tab = await show(owner, "object", false, node.ref);
-      if (tab?.ready && active === tab) await showInTree(node);
+      if (tab?.ready && active === tab && !panelDock.editorZoomed?.()) await showInTree(node);
       return true;
     }
     if (target === preview?.model && preview.help) {

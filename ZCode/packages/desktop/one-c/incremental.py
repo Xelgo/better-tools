@@ -845,7 +845,7 @@ def zip_steps(root, name, label, plan, hashes, autonomous, path, activity, *, ag
     if partial and (pictures or plan.dependencies):
         missing = [rel for rel in plan.dependencies if rel not in hashes]
         if missing:
-            raise ValueError(tr("В снимке проекта нет связанного файла · {min}", {'min': (min(missing))}))
+            raise ValueError(tr("В сохранённой версии проекта нет связанного файла · {min}", {'min': (min(missing))}))
         selected = sorted(set(files) | pictures | plan.dependencies)
         files = [rel for rel in files if rel not in pictures]
     if agent:

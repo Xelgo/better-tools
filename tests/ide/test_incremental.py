@@ -187,7 +187,7 @@ class Incremental(unittest.TestCase):
 
     def test_zip_modes(self):
         first, steps = self.prepare("auto", "ibcmd")
-        self.assertIn("нет подтверждённого снимка", self.activity.current["title"])
+        self.assertIn("нет проверенной версии проекта для сравнения", self.activity.current["title"])
         archive = self.folder / "project-0.zip"
         self.assertIn(archive, steps[0][1])
         with ZipFile(archive) as data:
@@ -378,6 +378,16 @@ class Incremental(unittest.TestCase):
         self.assertEqual(second.saved(""), {})
         (self.root / "Configuration.xml").write_text('<MetaDataObject><Configuration uuid="other"/></MetaDataObject>')
         self.assertEqual(switched.saved(""), {})
+
+    def test_version_step_keeps_designer_command(self):
+        with patch("project_setup.run"):
+            for name in ("", "Дополнение"):
+                with import_generation(self.folder, self.app["base"], name, self.activity):
+                    step = self.activity.current
+                    label = name or "Основная конфигурация"
+                    self.assertEqual(step["title"], label + " · Проверка версии в базе")
+                    self.assertEqual(step["command"], "1cv8 DESIGNER /GetConfigGenerationID" +
+                                     (" -Extension" if name else ""))
 
     def test_import_checks_each_generation_before_accepting_sources(self):
         args = self.folder, self.app["base"], "Расширение", self.activity

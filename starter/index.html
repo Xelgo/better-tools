@@ -54,6 +54,10 @@
       <time></time>
     </div>
   </template>
+  <div id="slowLaunch" role="status" hidden>
+    Окно IDE не появилось за 15 секунд. Запуск продолжается.
+    <details><summary>Подробности</summary><div id="launchDetails"></div></details>
+  </div>
   <div class="error" id="error" role="alert"></div>
   <footer>
     <button id="folder" title="Открыть папку в проводнике"><svg><use href="#i-folder-open"/></svg>Открыть папку</button>

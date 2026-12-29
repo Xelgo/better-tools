@@ -231,6 +231,33 @@ def project_lock(root):
     return exclusive_lock(marker, tr("Другая операция записывает файлы проекта. Повторите позже."), project=True)
 
 
+_process_temp = ContextVar("process_temp", default=None)
+
+
+@contextmanager
+def process_temp(folder):
+    """Use the lifetime of the batch or service that owns this directory."""
+    token = _process_temp.set(folder)
+    try:
+        yield
+    finally:
+        _process_temp.reset(token)
+
+
+def isolated_export_temp(run):
+    """A cancelled export may leave v8*.tmp. Reap the batch before removing its private temp."""
+    @wraps(run)
+    def invoke(args, *values, **options):
+        export = "/DumpConfigToFiles" in args or list(args[1:3]) == ["config", "export"]
+        if not export or _workspace.get() is None:
+            return run(args, *values, **options)
+        with temporary_directory(prefix="bt-platform-", ignore_cleanup_errors=True) as folder:
+            with process_temp(folder):
+                return run(args, *values, **options)
+
+    return invoke
+
+
 def temp_parent():
     workspace = _workspace.get()
     if workspace is None:  # Standalone CLI tools have no active workspace.
@@ -245,7 +272,7 @@ def temporary_directory(**options):
 
 
 def process_env(env=None):
-    temp = temp_parent()
+    temp = _process_temp.get() or temp_parent()
     if not temp:
         return env
     return dict(os.environ if env is None else env, TEMP=str(temp), TMP=str(temp), TMPDIR=str(temp))
