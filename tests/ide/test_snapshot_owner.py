@@ -279,6 +279,34 @@ class SnapshotOwner(unittest.TestCase):
                 self.assertTrue(other_mark.is_file())
         ws.close()
 
+    def test_pending_apply_stays_with_server_database(self):
+        ws = self.workspace(self.outside)
+        self.addCleanup(ws.close)
+        base = dict(kind="server", name="Demo", server="localhost", ref="A", user="Developer")
+        self.load(ws, bind=True, base=base)
+        app = ws.state["apps"][-1]
+        key = app["id"]
+        original = self.job(ws, key)
+        original.baselines[""] = original.saved("")
+        original.inputs[""] = original.file_hashes("", None)
+        original.loaded("")
+        mark = original.pending_file("")
+        for server, ref in (("localhost", "B"), ("another", "A")):
+            with self.subTest(server=server, ref=ref):
+                app["base"].update(server=server, ref=ref)
+                other = self.job(ws, key)
+                self.assertFalse(other.saved("").get("pendingApply"))
+                other.loading("")
+                self.assertEqual(self.update(ws, key), ("done", []), ws.platform.progress)
+                self.assertFalse(other.pending_file("").exists())
+                self.assertTrue(mark.is_file())
+        app["base"].update(server="LOCALHOST", ref="a")
+        self.assertTrue(self.job(ws, key).saved("")["pendingApply"])
+        self.db.applies.clear()
+        self.assertEqual(self.update(ws, key), ("done", []), ws.platform.progress)
+        self.assertEqual(len(self.db.applies), 1)
+        self.assertFalse(mark.exists())
+
     def test_server_rereads_after_load_failure(self):
         ws = self.workspace(self.outside)
         base = dict(kind="server", name="Demo", server="localhost", ref="Sample", user="Developer",

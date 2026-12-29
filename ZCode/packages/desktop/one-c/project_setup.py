@@ -217,7 +217,7 @@ def generation_id(folder, base, name, activity, label, *, timeout=None):
 def read_import_generation(folder, base, name, activity, *, verify=False, scanning=False):
     label = (name or tr("Основная конфигурация")) + (tr(" · Сверка") if verify else "")
     if server_database.direct(base):
-        return server_generation(folder, base, name, activity, label)
+        return server_generation(folder, base, name, activity, label, verify=verify)
     if not name and current_execution(base).ibcmd:
         value = fast_ibcmd.generation(folder, base, activity, label, scanning=scanning)
         if value:
@@ -260,29 +260,34 @@ def export_delta(folder, base, output, name, previous, callback):
 EXTENSION_TIMEOUT = 60
 
 
-def server_generation(folder, base, name, activity, label):
+def server_generation(folder, base, name, activity, label, *, verify=False):
     def stock():
         if activity:
             activity.step(tr("{label} · Проверка версии в базе", {"label": label}),
                           server_database.command(base, "ibcmd", "generation-id"))
-        return standalone.read_server(folder, base, "generation-id", extension=name,
+        return standalone.read_server(folder, base, "generation-id", extension=name, timeout=None if verify else 60,
                                       on_return=activity.returned if activity else None)
 
     # The pinned reader only implements generation-id for the main configuration.
     if name:
         return stock()
-    return fast_ibcmd.server_read(lambda: fast_ibcmd.generation(folder, base, activity, label), stock, activity)
+    return fast_ibcmd.server_read(lambda: fast_ibcmd.generation(folder, base, activity, label, scanning=verify),
+                                  stock, activity)
 
 
 def check_database(platform, base):
-    server_generation(platform.platform_folder(base), base, "", None, "")
+    folder = platform.platform_folder(base)
+    if base.get("fastExport") is not True:
+        server_database.validate_stock(base, "ibcmd", reading=True)
+    server_database.check_connection(base["database"])
+    server_generation(folder, base, "", None, "")
 
 
 def list_extensions(platform, base):
     folder = platform.platform_folder(base)
     if server_database.direct(base):
         return fast_ibcmd.server_read(lambda: fast_ibcmd.extensions(folder, base),
-                                      lambda: standalone.read_server(folder, base, "extension list"))
+                                      lambda: standalone.read_server(folder, base, "extension list", timeout=EXTENSION_TIMEOUT))
     if base.get("useStandalone"):
         try:
             # 顶层 extension list 不支持 --user，必须用 config 子命令才能按绑定的用户登录。

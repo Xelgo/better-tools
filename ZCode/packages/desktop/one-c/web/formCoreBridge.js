@@ -126,7 +126,7 @@ window.formCoreBridge = (() => {
   }
 
   // XML ids survive a reorder. The inspector uses paths into the uncommitted document instead.
-  function index(t, model, doc = t.doc) {
+  function index(t, model, doc = t.doc, prior) {
     const refs = new Map(), ids = new Map(), names = new Map(), unbound = new Set();
     function visit(node) {
       if (!node) return;
@@ -161,7 +161,7 @@ window.formCoreBridge = (() => {
           const command = commands.get(item.properties.CommandName);
           if (command?.Picture) item.properties.Picture = command.Picture;
         }
-        if (item.tag === "Button" && item.properties.CommandName === "0" && !item.properties.Title) {
+        if (item.tag === "Button" && item.properties.CommandName === "0" && (!item.properties.Title || prior?.unbound.has(ref))) {
           item.properties.Title = item.name;
           unbound.add(ref);
         }
@@ -583,7 +583,13 @@ window.formCoreBridge = (() => {
     }
     const map = index(t, model, request.doc);
     Object.assign(request.times, { draftMs: loaded - request.start, contextMs: resolved - loaded, parseMs: performance.now() - resolved });
-    const measuring = measure(frame, request, model);
+    const output = await measure(frame, request, model);
+    request.prepared?.();
+    if (!current(frame, request)) return;
+    request.times.background = !!output;
+    const start = performance.now();
+    frame.map = map;
+    const restore = frame.drawn ? preserveScroll(frame) : null;
     const onSelect = item => {
       const ref = frame.map.names.get(item.name) || frame.map.refs.get(String(item.id));
       if (!ref || active !== t || !frame.isConnected) return;
@@ -594,30 +600,12 @@ window.formCoreBridge = (() => {
       }
     };
     const options = { theme85: look, windowTitle: source.title, onSelect, preserveScroll: () => preserveScroll(frame) };
-    let place, building = 0;
-    const prepare = request.doc.firstView && !frame.noWorker;
-    if (prepare) {
-      // 计算尺寸已交给 worker。解析和创建大量控件之间留出一帧。
-      await formOpening.nextFrame();
-      if (!current(frame, request)) return;
-      const start = performance.now();
-      frame.style.visibility = "hidden";
-      api.render(model, frame.root, { ...options, preparePlacement: apply => { place = apply; } });
-      building = performance.now() - start;
-    }
-    const output = await measuring;
-    request.prepared?.();
-    if (!current(frame, request)) return;
-    request.times.background = !!output;
-    const start = performance.now();
-    frame.map = map;
-    const restore = frame.drawn ? preserveScroll(frame) : null;
-    if (place) place(output);
-    else if (!prepare) api.render(model, frame.root, { ...options, madeLayout: output });
-    frame.style.visibility = "";
+    // Command bar observers and caption checks must see the final placement
+    // in their first animation frame, even when the worker is busy.
+    api.render(model, frame.root, { ...options, madeLayout: output });
     restore?.();
     frame.highlightForm(t, request.focus);
-    request.times.domMs = building + performance.now() - start;
+    request.times.domMs = performance.now() - start;
     frame.drawn = { ...request, model };
     record(request, request.doc.firstView ? "first" : "full");
   }
@@ -673,7 +661,6 @@ window.formCoreBridge = (() => {
       frame.commandsChanged = complete.commonCommands !== initial.commonCommands;
     } catch (error) {
       if (current(frame, request)) {
-        frame.style.visibility = "";
         console.warn("Form preview", error);
         refreshContext(t);
         frame.commandsChanged = true;
@@ -706,7 +693,7 @@ window.formCoreBridge = (() => {
     if (drawn.settings) frame.commandsReady?.();
     delete frame.commandsReady;
     drawn.key = "{}";
-    frame.map = index(t, drawn.model);
+    frame.map = index(t, drawn.model, doc, frame.map);
     mark(frame);
   }
 

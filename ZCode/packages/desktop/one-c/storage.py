@@ -232,7 +232,17 @@ def project_lock(root):
     return exclusive_lock(marker, tr("Другая операция записывает файлы проекта. Повторите позже."), project=True)
 
 
-_batch_temp = ContextVar("batch_temp", default=None)
+_process_temp = ContextVar("process_temp", default=None)
+
+
+@contextmanager
+def process_temp(folder):
+    """Use the lifetime of the batch or service that owns this directory."""
+    token = _process_temp.set(folder)
+    try:
+        yield
+    finally:
+        _process_temp.reset(token)
 
 
 def isolated_export_temp(run):
@@ -243,11 +253,8 @@ def isolated_export_temp(run):
         if not export or _workspace.get() is None:
             return run(args, *values, **options)
         with temporary_directory(prefix="bt-platform-", ignore_cleanup_errors=True) as folder:
-            token = _batch_temp.set(folder)
-            try:
+            with process_temp(folder):
                 return run(args, *values, **options)
-            finally:
-                _batch_temp.reset(token)
 
     return invoke
 
@@ -318,16 +325,24 @@ def same_inheritance(source, target):
 
 
 def process_env(env=None):
-    temp = _batch_temp.get() or temp_parent()
+    temp = _process_temp.get() or temp_parent()
     if not temp:
         return env
     return dict(os.environ if env is None else env, TEMP=str(temp), TMP=str(temp), TMPDIR=str(temp))
 
 
+REMOVAL_ID_LENGTH = 8
+REMOVAL_PATTERN = "[.]bt-" + "[0-9a-f]" * REMOVAL_ID_LENGTH + "-[0-9]"
+_REMOVAL = re.compile(REMOVAL_PATTERN + "+", re.ASCII | re.IGNORECASE)
+
+
+def is_removal_name(name):
+    return name.startswith(".") and _REMOVAL.fullmatch(name) is not None
+
+
 def is_service_path(path):
     parts = [p.lower() for p in path.parts]
-    if any(part.startswith(".bt-") and re.fullmatch(r"\.bt-(?:removing-[a-f0-9]{32}|[a-f0-9]{8})-\d+", part)
-           for part in parts):
+    if any(is_removal_name(part) for part in parts):
         return True
     return ".bettertools" in parts or any(
         pair in {(".build", "bettertools"), (".metadata", "bettertools"), (".better-tools", "logs")}

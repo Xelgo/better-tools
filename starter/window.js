@@ -21,6 +21,7 @@ let entries = [];
 let selected, parentFolder, creating;
 let pathSeparator = "\\";
 let pending = false;
+let unconfirmed;
 let savedSettings;
 let deletedVersion;
 let info = { versions: [], releases: [] };
@@ -495,7 +496,14 @@ document.addEventListener("keydown", event => { if (pending && event.key === "Es
 window.starter.onOffer(offerPython);
 window.starter.onPython(displayPython);
 window.starter.onManage(showManager);
-window.starter.onError(result => showError($("#error"), result));
+window.starter.onError(result => {
+  if (result.unconfirmed) {
+    entries = result.entries;
+    unconfirmed = result.unconfirmed;
+    search.value = "";
+    render(unconfirmed);
+  } else showError($("#error"), result);
+});
 manager.oncancel = event => { if (pending) event.preventDefault(); };
 $("#done").onclick = () => (updates.open ? updates : manager).close();
 for (const action of ["online", "local"]) $("#" + action).onclick = () => openUpdates(action);
@@ -673,7 +681,7 @@ function render(preferred = selected) {
     showVersion(row.querySelector(".ideBadge"), item.ideVersion);
     row.title = item.name + "\n" + item.path;
     const time = row.querySelector("time");
-    time.textContent = lastLaunch(item.lastUsed);
+    time.textContent = item.path === unconfirmed ? tr("Окно IDE не подтвердило запуск") : lastLaunch(item.lastUsed);
     if (item.lastUsed) time.title = tr("Последний запуск {time}", { time: new Date(item.lastUsed).toLocaleString(locale) });
     row.onclick = () => {
       list.focus();
@@ -763,6 +771,7 @@ async function command(action, values = {}) {
       return;
     }
     if (result.entries) {
+      unconfirmed = result.unconfirmed;
       entries = result.entries;
       if (result.selected) search.value = "";
       modal?.close();
@@ -779,13 +788,13 @@ async function command(action, values = {}) {
 }
 
 function preview() {
-  const folder = $("#parent")
-    .value.trim()
-    .replace(/[\\/]+$/, "");
+  const value = $("#parent").value.trim();
+  const folder = value.replace(/[\\/]+$/, "");
   const name = $("#name").value.trim();
-  $("#preview").textContent = name && $("#parent").value.trim()
-    ? tr("Создадим папку {path} и недостающие родительские папки.", { path: folder + pathSeparator + name })
-    : "";
+  const absolute = pathSeparator === "/" ? value.startsWith("/") : /^(?:[a-z]:[\\/]|[\\/]{2}[^\\/]+[\\/][^\\/]+)/i.test(value);
+  $("#preview").textContent = !value ? ""
+    : !absolute || value.split(/[\\/]/).includes("..") ? tr('Укажите полный путь к папке без "..".')
+    : name ? tr("Создадим папку {path}.", { path: folder + pathSeparator + name }) : "";
 }
 
 function showEditor(create) {

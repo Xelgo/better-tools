@@ -619,11 +619,15 @@ class ImportWindow(ImportWindowFixture):
         page.fill("#wsDbName", "sample")
         page.fill("#wsDbUser", "Reader")
         page.fill("#wsDbPassword", "demo-db-secret")
+        page.check("#wsDbIsolated")
         page.click("#wsConnection summary")
         expect(page.locator("#wsFastExport")).not_to_be_checked()
-        with patch("project_setup.server_generation", return_value="a" * 40) as gen:
+        page.fill("#wsUser", "Developer")
+        with (patch("server_database.check_connection") as probe,
+              patch("project_setup.server_generation", return_value="a" * 40) as gen):
             page.click("#wsCheckDatabase")
             expect(page.locator("#wsDatabaseStatus")).to_contain_text("Подключение установлено")
+            probe.assert_called_once_with(gen.call_args.args[1]["database"])
             self.assertEqual(gen.call_args.args[1]["database"]["protectedPassword"], SECRET)
             self.assertFalse(gen.call_args.args[1]["fastExport"])
             request, _ = self.submit()
@@ -632,7 +636,7 @@ class ImportWindow(ImportWindowFixture):
         saved = self.ws.state["apps"][-1]["base"]
         self.assertFalse(saved["fastExport"])
         self.assertEqual(saved["database"], dict(dbms="PostgreSQL", server="db:5432", name="sample",
-                                                 user="Reader", protectedPassword=SECRET))
+                                                 user="Reader", isolated=True, protectedPassword=SECRET))
         for output in (self.ws.file.read_text("utf8"), str(self.ws.view()), str(self.ws.events.read(0))):
             self.assertNotIn("demo-db-secret", output)
         self.assertNotIn(SECRET, str(self.ws.view()))
@@ -850,6 +854,26 @@ class ImportWindow(ImportWindowFixture):
         expect(page.locator("#wsUseStandalone")).to_be_disabled()
         page.select_option("#wsVersion", "8.3.27.2490")
         expect(page.locator("#wsUseStandalone")).to_be_enabled()
+        page.check("#wsReadServer")
+        page.check("#wsUseStandalone")
+        page.fill("#wsUser", "Developer")
+        if page.locator("#wsDbWindows").is_visible():
+            page.uncheck("#wsDbWindows")
+        page.fill("#wsDbUser", "Reader")
+        page.check("#wsDbIsolated")
+        page.select_option("#wsVersion", "8.3.27.2500")
+        expect(page.locator("#wsReadServer")).to_be_enabled()
+        expect(page.locator("#wsReadServer")).to_be_checked()
+        expect(page.locator("#wsUseStandalone")).to_be_disabled()
+        expect(page.locator("#wsUseStandalone")).to_be_checked()
+        page.click("#wsApply")
+        expect(page.locator("#wsDialog")).to_be_hidden()
+        saved = self.ws.state["apps"][0]["base"]
+        self.assertEqual(saved["version"], "8.3.27.2500")
+        self.assertTrue(saved["directRead"])
+        self.assertTrue(saved["useStandalone"])
+        self.assertTrue(saved["database"]["isolated"])
+        self.assertEqual(saved["database"]["user"], "Reader")
 
     def test_preserve_designer_agent(self):
         self.change(self.ws, op="bind", owner="main", base=self.base("Файловая", keepConnection=True))
@@ -897,6 +921,35 @@ class ImportWindow(ImportWindowFixture):
         expect(page.locator("#wsPassword")).to_have_value("")
         self.assertNotIn("corrected", json.dumps(self.ws.state))
 
+    def test_designer_retry_cancel_extension_list(self):
+        from process_log import PlatformFailure
+        page = self.page
+        self.window("Файловая")
+        page.click("#wsConnection summary")
+        page.fill("#wsUser", "Демо")
+        page.fill("#wsPassword", "invalid")
+        error = PlatformFailure("Отказ", "Идентификация пользователя не выполнена")
+        with patch("project_setup.export", side_effect=error):
+            page.click("#wsApply")
+            expect(page.locator("#wsError")).to_contain_text("Отказ")
+        expect(page.locator("#wsUser")).to_have_value("Демо")
+        expect(page.locator("#wsPassword")).to_have_value("invalid")
+        pending = []
+        def hold(route):
+            if "listExtensions" in (route.request.post_data or ""):
+                pending.append(route)
+            else:
+                route.continue_()
+
+        page.route("**/api/**", hold)
+        with page.expect_request(lambda r: "listExtensions" in (r.post_data or "")) as read:
+            page.click("#wsReadExtensions")
+        with page.expect_request(lambda r: "cancelExtensionList" in (r.post_data or "")) as cancel:
+            page.click("#wsCancel")
+        self.assertEqual(cancel.value.post_data_json["requestId"], read.value.post_data_json["requestId"])
+        pending[0].fulfill(json={"extensions": []})
+        expect(page.locator("#wsDialog")).to_be_hidden()
+
     def test_process_export_details(self):
         page = self.page
         page.set_viewport_size(dict(width=1210, height=820))
@@ -925,9 +978,10 @@ class ImportWindow(ImportWindowFixture):
         expect(row).to_contain_text("один поток")
         expect(row).to_contain_text("Выгружено файлов: 123")
         expect(row.locator("time")).to_have_count(2)
-        step.update(files=56000)
+        step.update(files=56000, previousFiles=125000)
         refresh()
         expect(row).to_contain_text("56 000")
+        expect(row).to_contain_text("Осталось примерно 69 000 файлов")
         self.assertNotIn("%", row.inner_text())
         row.click()
         expect(page.locator("#processSteps")).to_contain_text("/GetConfigGenerationID")
@@ -1192,6 +1246,13 @@ class ImportWindow(ImportWindowFixture):
         # Расширения прочитаны под другим пользователем.
         expect(self.page.locator("#wsAllExtensions")).to_have_count(0)
         self.field(BIND).uncheck()
+        expect(self.page.locator("#wsWindowsAuth")).to_be_checked()
+        expect(self.page.locator("#wsUser")).to_be_hidden()
+
+        from ibcmd_auth import WindowsLoginError
+        with patch("project_setup.export", side_effect=WindowsLoginError("Вход Windows не выполнен")):
+            self.page.click("#wsApply")
+            expect(self.page.locator("#wsError")).to_contain_text("Вход Windows не выполнен")
         expect(self.page.locator("#wsWindowsAuth")).to_be_checked()
         expect(self.page.locator("#wsUser")).to_be_hidden()
 

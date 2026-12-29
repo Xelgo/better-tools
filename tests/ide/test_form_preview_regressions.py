@@ -51,7 +51,7 @@ class FormPreview(unittest.TestCase):
         page.evaluate("path => window.openReference(path)", data["path"] + ".xml")
         return page
 
-    def test_inactive_pages_are_built_on_demand(self):
+    def test_inactive_pages_are_measured_and_reused(self):
         page = self.open_form("""
           <Pages name="Разделы" id="101"><ChildItems>
             <Page name="Первая" id="102"><ChildItems>
@@ -67,7 +67,9 @@ class FormPreview(unittest.TestCase):
         first = view.locator('[data-name="Номер"][data-control]')
         second = view.locator('[data-name="Дата"][data-control]')
         expect(first).to_be_visible()
-        expect(view.locator('[data-name="Дата"]')).to_have_count(0)
+        expect(second).to_have_count(1)
+        expect(second).to_be_hidden()
+        second.evaluate("el => window.initialDateField = el")
         view.locator('[data-page-source-name="Вторая"]').first.click()
         expect(second).to_be_visible()
         second.first.click()
@@ -77,6 +79,7 @@ class FormPreview(unittest.TestCase):
         view.locator('[data-page-source-name="Вторая"]').first.click()
         expect(second).to_have_count(1)
         expect(second).to_be_visible()
+        self.assertTrue(second.evaluate("el => el === window.initialDateField"))
 
     def test_button_picture_size(self):
         dot = b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")

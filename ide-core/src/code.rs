@@ -89,7 +89,7 @@ impl RenameScan<'_> {
                 pyo3::exceptions::PyValueError::new_err("Недопустимое имя файла")
             })?;
             let lower = name.to_lowercase();
-            if self.excluded.contains(&lower) {
+            if crate::is_removal_name(&name) || self.excluded.contains(&lower) {
                 continue;
             }
             let info = entry.metadata()?;
@@ -154,6 +154,11 @@ pub fn modules(
         while let Some(folder) = folders.pop() {
             for entry in fs::read_dir(folder)? {
                 let entry = entry?;
+                let name = entry.file_name();
+                let name = name.to_string_lossy();
+                if crate::is_removal_name(&name) {
+                    continue;
+                }
                 let kind = entry.file_type()?;
                 if kind.is_symlink() {
                     continue;
@@ -165,8 +170,6 @@ pub fn modules(
                         continue;
                     }
                 }
-                let name = entry.file_name();
-                let name = name.to_string_lossy();
                 if kind.is_dir() {
                     if !excluded.contains(&name.to_lowercase()) && !locked.contains(&entry.path()) {
                         folders.push(entry.path());

@@ -14,7 +14,8 @@ import time
 from bsl_help import extracted, help_cache, package, startup_cache
 from bsl_dependencies import Dependencies, DESCRIPTOR
 from bsl_install import AnalyzerInstall, BslActivity, VERSION
-from storage import checked, runtime, in_workspace, temporary_directory, process_env, temp_parent, workspace_service_dirs
+from storage import (checked, runtime, in_workspace, is_removal_name, temporary_directory, process_env,
+                     temp_parent, workspace_service_dirs)
 from reader_core import core
 import threading
 import tomllib
@@ -69,6 +70,8 @@ def _candidates(root, locked, forms, stream=False, descend=None):
                 for index, entry in enumerate(entries):
                     if stream and index and index % 256 == 0:
                         yield {}
+                    if is_removal_name(entry.name):
+                        continue
                     # Do not follow symlinks or Windows directory junctions.
                     if entry.is_symlink() or (os.name == 'nt' and
                             entry.stat(follow_symlinks=False).st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT):
@@ -84,6 +87,39 @@ def _candidates(root, locked, forms, stream=False, descend=None):
             if not stream or folder == root:
                 raise
             yield dict(skipped=True)
+
+
+def project_module(dump, rel, *, skip=()):
+    """Check one MCP path against the inventory rules, including absent module slots."""
+    path = dump.path(rel)
+    root = dump.source_root
+    if (path.suffix.lower() != ".bsl" or not path.is_relative_to(root)
+            or path.relative_to(dump.root).as_posix() != rel
+            or any(path.is_relative_to(folder) for folder in skip)
+            or any(part.lower() in EXCLUDED_DIRS for part in path.relative_to(root).parts[:-1])):
+        raise ValueError(tr("Недопустимый путь модуля"))
+
+    # On case-insensitive volumes (notably macOS), different spellings can
+    # reach the same nested project even when Path.is_relative_to is false.
+    nested_ids = set()
+    for folder in skip:
+        with suppress(FileNotFoundError, NotADirectoryError):
+            entry = os.stat(folder)
+            nested_ids.add((entry.st_dev, entry.st_ino))
+
+    # Like _candidates, reject links and Windows reparse points at every level.
+    current = root
+    for part in path.relative_to(root).parts:
+        current /= part
+        try:
+            info = current.lstat()
+        except FileNotFoundError:
+            break  # module_slots.missing verifies the registered owner before use.
+        if (stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+                or (info.st_dev, info.st_ino) in nested_ids
+                or (current == path and not stat.S_ISREG(info.st_mode))):
+            raise ValueError(tr("Недопустимый путь модуля"))
+    return path
 
 
 def project_files(dump, *, include_form_slots=False, include_locked=False, skip=()):

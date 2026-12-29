@@ -393,7 +393,7 @@ window.createPlatformLogin = (field, val, dialog, supportsWindowsAuth, { note, p
       const build = selectedBuild();
       if (engine) {
         engine.disabled = !!build && !supported.has(build);
-        engine.checked = !engine.disabled && work;
+        engine.checked = work && (!engine.disabled || val("Storage") === "server");
         $("wsWorkHint").hidden = !engine.disabled;
       }
       const active = standalone();

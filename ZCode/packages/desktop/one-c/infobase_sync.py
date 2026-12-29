@@ -190,12 +190,20 @@ class Update:
         if self.base["kind"] != "server":
             return
         prefix = current.stem.rsplit("-", 1)[0] + "-"
+        address = list(database_address(self.base))
         try:
             for path in self.folder.iterdir():
                 if path == current or not path.name.startswith(prefix) or path.suffix != ".apply":
                     continue
                 key = path.stem[len(prefix):]
-                if len(key) == 16 and all(c in "0123456789abcdef" for c in key) and checked(path).is_file():
+                if len(key) != 16 or any(c not in "0123456789abcdef" for c in key):
+                    continue
+                try:
+                    with open_shared(checked(path)) as stream:
+                        mark = json.load(stream)
+                except (OSError, ValueError, RecursionError):
+                    continue  # An unreadable mark for a different endpoint has no proven owner.
+                if isinstance(mark, dict) and mark.get("database_address") == address:
                     yield path
         except FileNotFoundError:
             return
@@ -226,9 +234,14 @@ class Update:
         except (OSError, ValueError, TypeError, KeyError, RecursionError):
             return {}
 
+    def write_pending(self, name, data):
+        if self.base["kind"] == "server":
+            data["database_address"] = database_address(self.base)
+        write_json(self.pending_file(name), data, durable=True)
+
     def loading(self, name):
         # The process may die after writing the configuration. Only a new export can confirm its contents.
-        write_json(self.pending_file(name), {"loading": True}, durable=True)
+        self.write_pending(name, {"loading": True})
 
     def loaded(self, name):
         """The last import succeeded. A stop at the very first apply step must already be recoverable."""
@@ -243,7 +256,7 @@ class Update:
         else:
             data = dict(files=files)
         data["revision"] = self.snapshot_revisions.get(name)
-        write_json(self.pending_file(name), data, durable=True)
+        self.write_pending(name, data)
 
     def read_snapshot(self, name, path):
         self.snapshot_revisions.pop(name, None)

@@ -70,6 +70,9 @@ pub fn scan(
                     .file_name()
                     .into_string()
                     .map_err(|_| PyValueError::new_err("Недопустимое имя файла"))?;
+                if crate::is_removal_name(&name) {
+                    continue;
+                }
                 if name.starts_with('.')
                     || (prefix.is_empty()
                         && name != "Configuration.xml"

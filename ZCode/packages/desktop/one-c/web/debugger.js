@@ -353,6 +353,7 @@ window.debugTools = (() => {
   function selectFrame(index, automatic) {
     frame = index;
     const token = ++generation;
+    if (automatic && stop()) panelDock.restoreZoom?.();
     if (stop()) navigate(current(), token, automatic).catch(fail);
     decorate();
     render("stack");

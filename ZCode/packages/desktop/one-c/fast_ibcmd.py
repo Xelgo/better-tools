@@ -100,8 +100,11 @@ def _read(family, base, work, target, on_return, *, extensions=False, on_started
         args.append("--db-path=" + base["folder"])
     if target is not None:
         args.append(target)
-    # 并行读取同一文件时，代次查询与导出共享磁盘带宽。服务器查询仍有独立的 60 秒限制。
-    timeout = 120 if (on_started is not None or scanning) and not direct else 60
+    # Final server verification waits like the export. Concurrent file reads share disk bandwidth.
+    if direct:
+        timeout = None if scanning else 60
+    else:
+        timeout = 120 if on_started is not None or scanning else 60
     try:
         result = reader_processes.run_batch(args, capture_output=True, cwd=work, env=environment(work),
                                             db_password=secret, timeout=timeout if target is None else None,
@@ -110,14 +113,15 @@ def _read(family, base, work, target, on_return, *, extensions=False, on_started
         if direct:
             raise server_database.failure(tr("Сервер СУБД не ответил за 60 секунд.")) from None
         raise
+    code = reader_processes.signed_exit_code(result.returncode)
     if on_return:
-        on_return(result.returncode)
+        on_return(code)
     streams = result.stdout, result.stderr
     if result.returncode or any(re.search(rb"\[(?:ERROR|FATAL)\s*\]", stream, re.I) for stream in streams):
         if direct:
             server_database.check_error(base, b"\n".join(streams).decode("utf8", errors="replace"))
         if result.returncode:
-            raise Unavailable(tr("код завершения {code}", {"code": result.returncode}))
+            raise Unavailable(tr("код завершения {code}", {"code": code}))
         raise Unavailable(tr("программа сообщила об ошибке"))
     return result.stdout
 

@@ -5,6 +5,7 @@ from hashlib import sha256
 import json
 import os
 from pathlib import Path
+import shutil
 import sys
 import threading
 from tempfile import TemporaryDirectory
@@ -326,20 +327,16 @@ class RemovalSafety(unittest.TestCase):
                 self.assertEqual(again.progress()["removals"][0]["state"], "done")
                 self.assertFalse(record.exists())
 
-    def test_resume_original_service_names(self):
+    def test_missing_parent_never_resumes_removal(self):
         ws, record = self.pending_volume(False)
         data = json.loads(record.read_bytes())
-        data.pop("short")
-        for i, item in enumerate(data["targets"]):
-            slot = Path(item["path"]).with_name(f".bt-{record.stem[:8]}-{i}")
-            slot.rename(slot.with_name(f".bt-removing-{record.stem}-{i}"))
+        del data["targets"][0]["parent"]
         record.write_text(json.dumps(data), "utf8")
         other = Workspace(Dump(Path(ws.state["workspacePath"])), ws.index)
         self.addCleanup(other.close)
-        other.removals.worker.join()
-        self.assertEqual(other.progress()["removals"][0]["state"], "done")
-        self.assertFalse(list(self.root.rglob("Module.bsl")))
-        self.assertFalse(record.exists())
+        self.assertIsNone(other.removals.worker)
+        self.assertTrue(list(self.root.rglob("Module.bsl")))
+        self.assertTrue(record.exists())
 
     def test_remounted_volume_resumes_with_new_device_number(self):
         for counted in (False, True):
@@ -383,7 +380,7 @@ class RemovalSafety(unittest.TestCase):
         write(self.root, "Configuration.xml", descriptor("Configuration", name()))
         for i in range(5):
             write(self.root, f"Ext/{i}.bsl", "// text")
-        unrelated = self.root / (".bt-removing-" + "a" * 32 + "-0")
+        unrelated = self.root / ".bt-aaaaaaaa-0"
         write(unrelated, "keep.bsl", "// keep")
         ws = self.attach(self.root)
         area, index = Path(ws.state["workspacePath"]), ws.index
@@ -440,7 +437,32 @@ class RemovalSafety(unittest.TestCase):
         self.assertIn("busy", job["message"])
         self.assertTrue((self.root / "Ext/New.bsl").is_file())
         self.assertNotEqual(old.parent, self.root / "Ext")
-        self.assertEqual(len(list((ws.runtime / "removals").glob("*.json"))), 1)
+        record, = (ws.runtime / "removals").glob("*.json")
+        ws.close()
+
+        def reopen():
+            other = Workspace(Dump(Path(ws.state["workspacePath"])), ws.index)
+            try:
+                self.assertIsNone(other.removals.worker)
+                self.assertEqual(other.progress()["removals"], [])
+            finally:
+                other.close()
+
+        reopen()
+        self.assertTrue(old.is_file())
+        self.assertTrue(record.exists())
+        offline = self.root.rename(self.base / "offline")
+        reopen()
+        self.assertTrue(record.exists())
+        offline.rename(self.root)
+        for slot in ws.removals.active_paths():
+            if slot.is_dir():
+                shutil.rmtree(slot)
+            else:
+                slot.unlink()
+        reopen()
+        self.assertFalse(record.exists())
+        self.assertTrue((self.root / "Ext/New.bsl").is_file())
 
     def test_protected_form_without_index(self):
         data = project(self.root)

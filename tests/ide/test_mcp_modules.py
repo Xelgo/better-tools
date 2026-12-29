@@ -136,6 +136,57 @@ class McpModules(McpArea):
         self.assertEqual(field["groups"], {"Возможно": 1})
         self.assertEqual(field["results"][0]["note"], "совпало имя поля")
 
+    def test_exact_module_requests_do_not_list_modules(self):
+        args = dict(projectName="Учёт", modulePath=COMMON)
+        path = self.main / COMMON
+        with patch.object(app, "project_files", return_value=[]) as inventory, \
+                patch.object(bsl_service, "_candidates", return_value=[]) as walk, \
+                patch.object(self.ws, "view", wraps=self.ws.view) as full_workspace:
+            first = self.call(("read_module_source", args))[0]
+            inventory.assert_not_called()
+            self.assertEqual(first["source"], method("Основной"))
+            replacement = path.with_suffix(".tmp")
+            replacement.write_text(method("Изменён"), encoding="utf-8-sig")
+            replacement.replace(path)
+            source, structure, stale = self.call(
+                ("read_module_source", dict(args, startLine=1, endLine=1)),
+                ("get_module_structure", args),
+                ("write_module_source", dict(args, revision=first["revision"], source="")))
+            self.assertEqual(source["source"], "Процедура Изменён() Экспорт")
+            self.assertNotEqual(source["revision"], first["revision"])
+            self.assertEqual(structure["methods"][0]["name"], "Изменён")
+            self.assertIn("изменён на диске", stale["error"])
+            self.assertEqual(self.text(self.main), method("Изменён"))
+            saved = self.call(("write_module_source", dict(args, revision=source["revision"], source="")))[0]
+            self.assertIn("revision", saved)
+            inventory.assert_not_called()
+            walk.assert_not_called()
+            full_workspace.assert_not_called()
+
+    def test_exact_module_path_exclusions_and_virtual_form(self):
+        form = self.data["path"] + "/Ext/Form/Module.bsl"
+        (self.main / form).unlink()
+        virtual = self.ask("read_module_source", "Учёт", modulePath=form)
+        self.assertEqual(virtual["source"], "")
+        self.assertTrue(virtual["revision"].startswith("missing:"))
+        hidden = [f"{folder}/Test.bsl" for folder in bsl_service.EXCLUDED_DIRS]
+        for path in hidden:
+            write(self.main, path, method("Скрытый"))
+        paths = hidden + ["./" + COMMON, COMMON.replace("/", "//", 1)]
+        replies = self.call(*[("read_module_source", dict(projectName="Учёт", modulePath=path)) for path in paths])
+        for path, reply in zip(paths, replies, strict=True):
+            with self.subTest(path):
+                self.assertIn("error", reply)
+
+    def test_exact_module_rejects_links_inside_project(self):
+        try:
+            (self.main / "Link.bsl").symlink_to(self.main / COMMON)
+            (self.main / "Alias").symlink_to(self.main / "CommonModules", target_is_directory=True)
+        except OSError as exc:
+            self.skipTest(str(exc))
+        for path in ("Link.bsl", "Alias/Общий/Ext/Module.bsl"):
+            self.assertIn("error", self.ask("read_module_source", "Учёт", modulePath=path))
+
     def test_same_path_in_configuration_and_extension(self):
         for project, kind, name in (("Учёт", "configuration", "Основной"), ("Дополнение", "extension", "Свой")):
             with self.subTest(project):
@@ -287,6 +338,23 @@ class McpModules(McpArea):
                         self.assertTrue("error" in reply or reply.get("refused") == ["modulePath"], reply)
         self.assertEqual(self.text(self.extension), method("Свой"))
 
+    def test_missing_module_descriptor_hides_absolute_path(self):
+        (self.extension / COMMON).unlink()
+        (self.extension / "CommonModules/Общий.xml").unlink()
+        reply = self.ask("read_module_source", modulePath=COMMON)
+        self.assertEqual(reply["error"], "Файл не найден.")
+
+    def test_nested_project_directory_identity(self):
+        inner = self.extend("Учёт/Вложение")
+        alias = self.main / "ДругойПуть"
+        write(alias, COMMON, method("Свой"))
+        # Simulate two spellings of one directory even on a case-sensitive test volume.
+        lstat = Path.lstat
+        with patch.object(Path, "lstat", lambda path: lstat(inner if path == alias else path)):
+            self.assertIn("error", self.ask("read_module_source", "Учёт", modulePath=alias.name + "/" + COMMON))
+        self.assertEqual(self.ask("read_module_source", "Учёт", modulePath=alias.name + "/" + COMMON)["source"],
+                         method("Свой"))
+
     def test_projects_inside_another_project(self):
         """Their modules belong only to them."""
         inner = self.extend("Учёт/Расширения/Вложенное")
@@ -296,6 +364,9 @@ class McpModules(McpArea):
             self.assertEqual(self.ask("search_in_code", "Учёт", query=word)["results"], [])
         outer = "Расширения/Вложенное/" + COMMON
         revision = self.revision("Вложенное")
+        variant = "расширения/вложенное/" + COMMON
+        self.assertIn("error", self.ask("read_module_source", "Учёт", modulePath=variant))
+        self.assertIn("error", self.ask("write_module_source", "Учёт", modulePath=variant, revision=revision, source=""))
         self.assertIn("error", self.ask("read_module_source", "Учёт", modulePath=outer))
         self.assertIn("error", self.ask("write_module_source", "Учёт", modulePath=outer, revision=revision, source=""))
         self.assertEqual(self.text(inner), method("Свой"))

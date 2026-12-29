@@ -136,6 +136,8 @@ window.serverApplication = ({ field, select, post, val, login, windowsSupported,
   const keep = $("wsKeepConnection");
   const show = () => {
     login.show();
+    read.disabled = work.disabled && !login.fastSupported;
+    $("wsCheckDatabase").hidden = read.disabled;
     db.show(read.checked || work.checked, work.checked && keep.checked);
   };
   function reset() {

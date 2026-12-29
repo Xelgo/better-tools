@@ -6,6 +6,7 @@ import struct
 from time import monotonic
 
 import reader_processes
+import server_database
 
 
 # MS-TDS 2.2.6.5. Two PRELOGIN options, VERSION (6 bytes) and ENCRYPT_ON (1 byte).
@@ -42,12 +43,12 @@ def _packet(connection, deadline):
 
 def untrusted(server):
     # A named instance needs discovery. Leave that, and inconclusive handshakes, to the reader.
-    if "/" in server or "\\" in server:
+    host, port, instance = server_database.server_address(server_database.SQL_SERVER, server)
+    if instance and port is None:
         return False
-    host, _, port = server.partition(",")
     try:
         deadline = monotonic() + 2
-        with socket.create_connection((host, int(port or "1433")), timeout=2) as connection:
+        with socket.create_connection((host, port or 1433), timeout=2) as connection:
             _send(connection, _PRELOGIN)
             _packet(connection, deadline)
             incoming, outgoing = ssl.MemoryBIO(), ssl.MemoryBIO()
