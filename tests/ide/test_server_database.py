@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 import time
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "ZCode/packages/desktop/one-c")]
@@ -20,6 +20,8 @@ import fast_ibcmd
 import ibcmd_auth
 from platform1c import command_connection
 from platform_paths import program
+from platform_execution import current_execution
+from platform_session import WorkspaceConnection, session_scope
 from process_log import ProcessLog
 import project_setup
 import server_database
@@ -48,6 +50,11 @@ if passwords != expected:
 if mode.startswith("error ") or (not stock and mode == "fallback"):
     print("[ERROR] " + mode, *[s.decode() for s in passwords], file=sys.stderr)
     sys.exit(7)
+if tool == "ibsrv":
+    import time
+    print("Info Stand-alone Server ready.", flush=True)
+    time.sleep(90)
+    sys.exit(0)
 if "import" in args or "apply" in args or "load" in args:
     print("success", *[s.decode() for s in passwords], flush=True)
     if mode == "crash":
@@ -81,6 +88,7 @@ class ServerDatabase(unittest.TestCase):
         self.folder.mkdir()
         self.exe = self.folder / program("ibcmd-rs")
         self.stock = self.folder / program("ibcmd")
+        self.held = self.folder / program("ibsrv")
         for path in (self.exe, self.stock):
             path.touch(mode=0o755)
         self.mode("ok")
@@ -95,8 +103,9 @@ class ServerDatabase(unittest.TestCase):
         spawn = subprocess.Popen
 
         def fake(args, **options):
-            if args[0] in (self.exe, self.stock):
-                tool = "ibcmd" if args[0] == self.stock else "ibcmd-rs"
+            programs = {self.exe: "ibcmd-rs", self.stock: "ibcmd", self.held: "ibsrv"}
+            if args[0] in programs:
+                tool = programs[args[0]]
                 return spawn([sys.executable, "-I", "-B", self.root / "child.py", tool, *args[1:]], **options)
             return spawn(args, **options)
 
@@ -305,6 +314,88 @@ class ServerDatabase(unittest.TestCase):
                 standalone.run(self.folder, base, "config", operation)
             self.no_secrets(error.exception)
         self.assertEqual(len(self.calls()), 2)
+
+    def held_base(self):
+        return command_connection(dict(self.base, user="Jane", useStandalone=True, keepConnection=True),
+                                  {"command": "update"})
+
+    def test_held_server(self):
+        base = self.held_base()
+        commands = []
+        transport = Mock()
+        transport.proc.poll.return_value = None
+
+        def reply(*args, **options):
+            if "probe" in options:
+                (transport.root / "users" / options["probe"]).mkdir(parents=True)
+            if "port" in options:
+                self.assertEqual(options["user"], "Jane")
+                self.assertEqual(options["password"], LOGIN_SECRET)
+            command = options.get("command", "")
+            if command:
+                commands.append(command)
+            if "load-config" in command:
+                return [{"type": "error", "message": "exclusive access " + SQL_SECRET + LOGIN_SECRET}]
+            return [{"type": "success", "body": "a" * 40}]
+
+        transport.request.side_effect = reply
+
+        def fake_ssh(root):
+            transport.root = root
+            return transport
+
+        connection = WorkspaceConnection(Mock())
+        self.addCleanup(connection.close)
+        with patch("platform_session.DesignerTransport", fake_ssh):
+            session = connection.ensure(self.folder, base)
+            self.assertIsNotNone(session)
+            self.assertIs(connection.ensure(self.folder, base), session)
+            for key in ("server", "name", "user", "protectedPassword"):
+                other = dict(base, database=dict(base["database"], **{key: "other"}))
+                self.assertFalse(session.matches(other))
+            with session_scope(session):
+                execution = current_execution(base)
+                self.assertTrue(execution.ibsrv)
+                common = ["/S", "cluster", "/N", "Jane"]
+                for client, address in (("managed", ""), ("thin", "http://other:1550")):
+                    with self.assertRaisesRegex(ValueError, "ibsrv.*тонкий клиент"):
+                        execution.debug_target(self.folder, client, common, address, "")
+                self.assertEqual(execution.debug_target(self.folder, "thin", common, "", ""),
+                                 (session.debug_url, "BetterTools", session))
+                self.assertEqual(common, ["/WS", session.client_url, "/N", "Jane"])
+                for _ in range(2):
+                    self.assertEqual(project_setup.generation_id(self.folder, base, "", None, ""), "a" * 40)
+                self.assertEqual(commands.count("config generation-id"), 3)
+                session.execute(["/UpdateDBCfg", "-SessionTerminate", "force", "-Extension", "Addon"])
+                self.assertIn("--dynamic-disable --session-terminate=disable --extension=Addon", commands[-1])
+                source = session.root / "files"
+                source.mkdir()
+                with self.assertRaisesRegex(ValueError, "ibsrv.*занята") as caught:
+                    session.execute(["/LoadConfigFromFiles", source])
+                self.no_secrets(caught.exception)
+                session.process.kill()
+                session.process.wait()
+                with self.assertRaisesRegex(ValueError, "ibsrv.*Держать соединение"):
+                    session.execute(["/GetConfigGenerationID"])
+        connection.close()
+        (tool, args), = self.calls()
+        self.assertEqual(tool, "ibsrv")
+        for value in ("--dbms=MSSQLServer", "--db-user=Read", "--db-name=Sample", "--db-server=db,1433",
+                      "--request-db-pwd", "--schedule-jobs=no"):
+            self.assertIn(value, args)
+        self.assertFalse(any(a.startswith(("--db-path", "--user=")) for a in args))
+        self.no_secrets(commands)
+
+    def test_failed_held_connection(self):
+        events = Mock()
+        connection = WorkspaceConnection(events)
+        self.addCleanup(connection.close)
+        with patch("platform_session.PlatformSession", side_effect=OSError(SQL_SECRET)):
+            with self.assertRaisesRegex(ValueError, "ibsrv.*Держать соединение") as error:
+                connection.ensure(self.folder, self.held_base())
+        self.no_secrets([error.exception, events.mock_calls])
+        self.assertIsNone(connection.session)
+        self.assertFalse((self.root / "calls").exists())
 
     def test_designer(self):
         for command in ("update", "debug", "extension"):

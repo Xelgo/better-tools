@@ -334,6 +334,25 @@ class BaseConnection(unittest.TestCase):
         self.change(ws, op="unbind", id=saved["id"])
         self.assertFalse(any(s.open for s in self.sessions))
 
+    def test_server_session_switches_with_settings(self):
+        ws = self.workspace(self.outside)
+        base = dict(kind="server", server="localhost", ref="demo", name="Server", user="User",
+                    useStandalone=True, keepConnection=True,
+                    database=dict(dbms="PostgreSQL", name="copy", server="localhost", user="Tester", isolated=True))
+        key = self.change(ws, op="bind", owner="main", base=base)["apps"][-1]["id"]
+        self.held(ws, "Server")
+        session = self.check(ws, key).session
+        self.assertTrue(session.autonomous)
+        self.assertIs(ws.debug_execution(base).session, session)
+        base["database"]["name"] = "other"
+        self.change(ws, op="bind", owner="main", id=key, base=base)
+        self.until(lambda: not session.open)
+        second = self.check(ws, key).session
+        self.assertEqual(second.base["database"]["name"], "other")
+        self.change(ws, op="bind", owner="main", id=key, base=dict(base, useStandalone=False))
+        self.assertFalse(self.check(ws, key).session.autonomous)
+        self.assertFalse(second.open)
+
     def test_running_update_keeps_the_session(self):
         ws = self.workspace()
         first = self.bind(ws, "First", keepConnection=True)

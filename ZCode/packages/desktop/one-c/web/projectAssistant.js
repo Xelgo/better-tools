@@ -520,7 +520,8 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
     let readByWindows, modes;
     const binds = () => main.checked && $("wsBind").checked;
     function showWork() {
-      db.show($("wsEngine").checked || binds() && work.checked);
+      const autonomous = binds() && work.checked;
+      db.show($("wsEngine").checked || autonomous, autonomous && $("wsKeepConnection").checked);
       configuration.input.closest("label").hidden = $("wsBind").closest("label").hidden = !main.checked;
       $("wsWork").hidden = !binds();
       $("wsKeepConnection").closest("label").hidden = !work.checked;

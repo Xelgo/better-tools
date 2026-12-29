@@ -16,7 +16,8 @@ window.mountServerDatabase = (anchor, { field, select, post, changed, request, w
     `<label class="wsCheck"><input type="checkbox" id="wsKeepDbPassword">${esc(tr("Использовать сохранённый пароль СУБД"))}</label>` +
     `<label class="wsCheck"><input type="checkbox" id="wsDbIsolated">` +
     esc(tr("База отключена от кластера 1С и других автономных серверов")) + "</label>" +
-    `<span>${esc(tr("Для ibcmd это обязательно. Одновременная работа с кластером может повредить базу."))}</span>` +
+    `<span>${esc(tr("Для ibcmd и ibsrv это обязательно. Одновременная работа с кластером может повредить базу."))}</span>` +
+    `<span id="wsDbDebug" hidden>${esc(tr("Для отладки через ibsrv выберите тонкий клиент той же версии. Оставьте адрес и псевдоним пустыми. Для толстого клиента и подключения к запущенному сеансу нужен кластер."))}</span>` +
     `<button type="button" id="wsCheckDatabase">${esc(tr("Проверить подключение"))}</button>` +
     '<span role="status" id="wsDatabaseStatus"></span>';
   anchor.after(root);
@@ -86,7 +87,8 @@ window.mountServerDatabase = (anchor, { field, select, post, changed, request, w
       password.value = "";
       refresh();
     },
-    show(enabled) {
+    show(enabled, held) {
+      $("wsDbDebug").hidden = !held;
       const hidden = !selected || !enabled;
       if (hidden !== root.hidden) refresh();
       root.hidden = hidden;
@@ -122,7 +124,8 @@ window.serverApplication = ({ field, select, post, val, login, windowsSupported,
   const db = window.mountServerDatabase(label, {
     field, select, post, request, windowsSupported, changed: () => { $("wsError").textContent = ""; },
   });
-  const show = () => db.show(read.checked || work.checked);
+  const keep = $("wsKeepConnection");
+  const show = () => db.show(read.checked || work.checked, work.checked && keep.checked);
   function reset() {
     label.hidden = val("Storage") !== "server";
     const same = entry.kind === val("Storage") && entry.server === val("Server") && entry.ref === val("Ref");
@@ -132,6 +135,7 @@ window.serverApplication = ({ field, select, post, val, login, windowsSupported,
   }
   read.onchange = show;
   work.addEventListener("change", show);
+  keep.addEventListener("change", show);
   $("wsStorage").addEventListener("change", reset);
   for (const [from, to] of [["Server", "DbServer"], ["Ref", "DbName"]]) {
     const source = $("ws" + from), target = $("ws" + to);

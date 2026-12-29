@@ -79,7 +79,7 @@ def command_connection(row, body):
             raise ValueError(tr("Способ работы с серверной базой задаётся в свойствах приложения."))
         # Take the protected connection from the binding only. directRead belongs to the import wizard.
         base["database"] = row.get("database")
-        server_database.validate_stock(base, "ibcmd")
+        server_database.validate_stock(base, "ibsrv" if server_database.held(base) else "ibcmd")
     engine = body.get("engine", "ibcmd" if eligible and base.get("useStandalone") else "designer")
     if engine == "designer":
         base.pop("useStandalone", None)
@@ -462,6 +462,11 @@ class Platform:
                 alias = body.get("debugAlias", "").strip()
                 if external_file and body.get("attachOnly"):
                     raise ValueError(tr("Выберите профиль с запуском клиента 1С."))
+            if cmd == "debug" and server_database.held(app["base"]):
+                if body.get("attachOnly"):
+                    raise server_database.work_error("ibsrv", tr("Для подключения к запущенному сеансу нужен кластер 1С."))
+                if not debug_execution or not debug_execution.ibsrv:
+                    raise server_database.hold_error()
             if cmd == "debug" and not body.get("attachOnly"):
                 kind = profile["client"] if profile else "thin"
                 execution = debug_execution or execution_for(app["base"], None)
@@ -685,7 +690,7 @@ class Platform:
             try:
                 return execution.run(folder, base, common, title, flags, activity, self._event)
             except PlatformFailure as exc:
-                if not apply or retried:
+                if server_database.autonomous(base) or not apply or retried:
                     raise
                 if execution.ibsrv and exc.reason in {"canceled", "cancel"}:
                     # 旧版本遇到 HTTP 会话时会直接取消应用，需从同一 ibsrv 读取会话。
@@ -763,6 +768,8 @@ class Platform:
                 report_connection = (lambda: activity.step(tr("Подключение к базе"))) if update.check_only else None
                 connection = update.connection.ensure(folder or self.platform_folder(base), base,
                                                       on_connect=report_connection)
+                if server_database.held(base) and not connection:
+                    raise server_database.hold_error()
                 scope.enter_context(session_scope(connection))
                 if not merge:
                     update.connection_session = connection

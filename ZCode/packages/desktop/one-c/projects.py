@@ -268,6 +268,8 @@ class Workspace:
         kept = self.kept_base(app)
         if kept and session_identity(kept) == session_identity(update.base):
             if self.connection_used(kept):
+                if server_database.held(kept):
+                    raise server_database.work_error("ibsrv", tr("Постоянное соединение занято другой базой. Завершите её операцию или отладку."))
                 self.events.add("warning", tr("1С"), tr("{value} · Постоянное соединение занято другой базой. Используется пакетный режим.", {
                     'value': kept["name"]}))
             else:
@@ -474,10 +476,22 @@ class Workspace:
 
     def release_connection(self, base):
         held = self.main_connection.base
-        if held and database_address(held) == database_address(base):
+        if held and (database_address(held) == database_address(base) or (
+                server_database.autonomous(held) and server_database.endpoint(held) == server_database.endpoint(base))):
+            debug = self.platform.debug_session
+            if server_database.autonomous(held) and debug and debug.agent and debug.active():
+                raise server_database.work_error("ibsrv", tr("Сначала отключите активный отладчик"))
             self.main_connection.pause()
 
     def debug_execution(self, base):
+        if server_database.held(base):
+            if self.connection_used(base):
+                raise server_database.work_error("ibsrv", tr("Постоянное соединение занято другой базой. Завершите её операцию или отладку."))
+            selected = command_connection(base, {"command": "update"})
+            session = self.main_connection.ensure(self.platform.platform_folder(selected), selected)
+            if not session:
+                raise server_database.hold_error()
+            return execution_for(selected, session)
         held = self.main_connection.base
         session = None
         if held and database_address(held) == database_address(base):
@@ -1112,7 +1126,7 @@ class Workspace:
             address = database_address(base)
             if any(database_address(app["base"]) == address for app in state["apps"]):
                 raise ValueError("Эта файловая ИБ уже привязана к проекту рабочей области. Проверьте list_projects.")
-        if not server_database.direct(base):
+        if not server_database.direct(base) or base["database"].get("isolated"):
             self.release_connection(base)
         bind = main and body.get("bind", True)
         application = base
@@ -1333,7 +1347,7 @@ class Workspace:
                 base = command_connection(app["base"], dict(b, command="importExtension"))
             else:
                 base = self.requested_base(b["base"])
-            if not server_database.direct(base):
+            if not server_database.direct(base) or base["database"].get("isolated"):
                 self.release_connection(base)
             control = BatchControl()
             self.extension_query = request_id, control

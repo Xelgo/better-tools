@@ -26,6 +26,14 @@ def endpoint(base):
         return db["dbms"], db["server"].casefold(), db["name"]
 
 
+def held(base):
+    return autonomous(base) and base.get("keepConnection") is True
+
+
+def hold_error():
+    return work_error("ibsrv", tr('Не удалось удержать соединение. Проверьте вход в СУБД и 1С или снимите флажок "Держать соединение с базой".'))
+
+
 def _field(row, key):
     value = row.get(key)
     if not isinstance(value, str) or not value.strip() or not value.isprintable() or '"' in value:
@@ -85,15 +93,19 @@ def configure(base, row, lookup):
     if row.get("directRead") is True:
         base["directRead"] = True
     if autonomous(base):
-        validate_stock(base, "ibcmd")
+        validate_stock(base, "ibsrv" if held(base) else "ibcmd")
 
 
 def _same_base(base, saved):
     return all(saved.get(k) == base[k] for k in ("kind", "server", "ref"))
 
 
+class WorkError(ValueError):
+    """A standalone diagnostic safe for the window and the event log."""
+
+
 def work_error(program, message):
-    return ValueError(tr('{program} · {message} Для работы через кластер снимите флажок "Использовать автономный сервер" в свойствах приложения.',
+    return WorkError(tr('{program} · {message} Для работы через кластер снимите флажок "Использовать автономный сервер" в свойствах приложения.',
                          {"program": program, "message": message}))
 
 
