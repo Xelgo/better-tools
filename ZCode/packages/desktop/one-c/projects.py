@@ -1093,11 +1093,12 @@ class Workspace:
                 raise ValueError(tr("Выберите основную конфигурацию для расширений"))
 
         parent = directory(body["path"])
+        empty = {}
         if main:
-            target = destination(parent, labels[""])
+            target = destination(parent, labels[""], empty=empty)
             paths = {name: target / "cfe" / name if name else target / "cf" for name in labels}
         else:
-            paths = {name: destination(parent, title) for name, title in labels.items()}
+            paths = {name: destination(parent, title, empty=empty) for name, title in labels.items()}
         base = self.requested_base(body["base"])
         if import_ticket is not None:
             address = database_address(base)
@@ -1117,7 +1118,7 @@ class Workspace:
             if create:
                 create_file_base(folder, application, activity)
             # 导出和计算校验和只操作独立副本，持有工作区锁会阻塞其他项目的读写。
-            with export_projects(folder, base, parent, paths, activity) as (items, generations):
+            with export_projects(folder, base, parent, paths, activity, empty=empty) as (items, generations):
                 for name, item in zip(paths, items, strict=True):
                     item["label"] = labels[name]
                     if name:
@@ -1133,7 +1134,13 @@ class Workspace:
                         path = paths[""] / "Configuration.xml"
                         import_ticket["imported"] = dict(projectId=key, applicationId=app["id"],
                                                          configurationPath=path.relative_to(parent).as_posix())
-                return self.publish_import(state, activity, projects[index:], base, generations, import_ticket)
+                revision = self.publish_import(state, activity, projects[index:], base, generations)
+            # 注册完成后，通知窗口或创建 Git 仓库失败不能回滚已登记的目录。
+            if import_ticket is not None:
+                import_ticket["imported"].update(self.initialize_git(projects[index], import_ticket["options"]))
+                if self.notify_import:
+                    self.notify_import(revision, projectId=projects[index]["id"], refresh=True)
+            return revision
 
         def on_result(result):
             if result["state"] == "cancelled":
@@ -1152,7 +1159,7 @@ class Workspace:
             return self.infobase_import_status(operation_id)
         return self.progress(self.platform)
 
-    def publish_import(self, state, activity, imported, base, generations, import_ticket=None):
+    def publish_import(self, state, activity, imported, base, generations):
         # 单独导入扩展时不能使用所属项目的默认库。
         # Снимок относится к новому проекту и ещё не принадлежит приложению: привязки может и не быть.
         targets = dict(id="", base=base, updates=[p["id"] for p in imported])
@@ -1182,11 +1189,6 @@ class Workspace:
                             file.unlink(missing_ok=True)
                     raise
                 self.events.add("warning", tr("Проекты"), tr("Проект импортирован. Не удалось обновить наблюдателей."), str(exc))
-        # 大型导入的 Git 操作不能阻塞注册表读取。窗口可能已读取到尚无 Git 的同一版本。
-        if import_ticket is not None:
-            import_ticket["imported"].update(self.initialize_git(imported[0], import_ticket["options"]))
-            if self.notify_import:
-                self.notify_import(state["revision"], projectId=imported[0]["id"], refresh=True)
         return state["revision"]
 
     def export_attachment(self, state, app, body):

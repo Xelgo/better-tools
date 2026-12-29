@@ -1,16 +1,19 @@
 """Create new Designer projects or export an infobase without modifying it."""
 
 from language import localized, tr
-from concurrent.futures import Future
+from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from contextlib import ExitStack, contextmanager, suppress
+import errno
+from hashlib import file_digest, sha256
 import os
+import stat
 from pathlib import Path
 import re
 import shutil
 import subprocess
 import threading
 from storage import (checked, is_service_path, local_dir, move_verified, prepare_private_dir,
-                     prepare_external_ignores, publish_base, temporary_directory, write_json)
+                     prepare_external_ignores, publish_base, rename_new, temporary_directory, write_json)
 from uuid import uuid4
 from xml.sax.saxutils import escape
 
@@ -23,7 +26,7 @@ from platform_paths import available, build_number, program
 import client_auth
 import reader_processes
 from platform_execution import current_execution
-from sources import EXTERNAL_FOLDER_MARKER, directory, external_bin, external_member_name, external_tree, identify
+from sources import EXTERNAL_FOLDER_MARKER, directory, external_bin, external_member_name, external_tree, identify, linked
 import standalone
 
 
@@ -33,12 +36,14 @@ EXTERNAL = {
 }
 
 
-def destination(parent, name):
+def destination(parent, name, *, empty=None):
     if (not name or not name.isprintable() or name.rstrip(". ") != name
             or re.search(r'[<>:"/\\|?*]', name) or name.lower() == ".git"):
         raise ValueError(tr("Укажите допустимое имя папки проекта"))
     target = directory(parent) / name
-    if target.exists() or target.is_symlink():
+    if empty is not None and checked(target).is_dir() and not any(target.iterdir()):
+        empty[target] = target.lstat()
+    elif target.exists() or target.is_symlink():
         raise ValueError(tr("Папка уже существует. Выберите другое имя проекта или расположение."))
     return target
 
@@ -271,40 +276,143 @@ def external_xml(kind, name):
 </MetaDataObject>"""
 
 
-@contextmanager
-def project_publication(staging, target):
-    """Publish a new source directory without claiming files created by another writer."""
-    published = []
-    try:
-        for source in external_tree(staging, include_settings=True):
-            path = checked(target / source.relative_to(staging))
-            if source.is_dir():
-                path.mkdir()
-                published.append((path, path.lstat(), True))
+def publication_stamp(info):
+    identity = info.st_dev, info.st_ino, info.st_mode
+    return identity if stat.S_ISDIR(info.st_mode) else (*identity, info.st_size, info.st_mtime_ns)
+
+
+def publication_inventory(root, control=None):
+    """Only metadata, so a rollback can distinguish our files from subsequent writes."""
+    entries = {}
+    pending = [""]
+    while pending:
+        relative = pending.pop()
+        folder = root / relative
+        if control:
+            control.check()
+        entries[relative] = publication_stamp(checked(folder).lstat())
+        with os.scandir(folder) as children:
+            for child in children:
+                if control:
+                    control.check()
+                if linked(child):
+                    raise ValueError(tr("Ссылка в исходниках внешнего объекта · {name}", {"name": child.name}))
+                name = os.path.join(relative, child.name)
+                if child.is_dir(follow_symlinks=False):
+                    pending.append(name)
+                elif child.is_file(follow_symlinks=False):
+                    # Windows DirEntry.stat may omit file identity.
+                    info = os.lstat(child.path) if os.name == "nt" else child.stat(follow_symlinks=False)
+                    entries[name] = publication_stamp(info)
+                else:
+                    raise ValueError(tr("Недопустимый файл в исходниках внешнего объекта · {name}", {"name": child.name}))
+    return entries
+
+
+def rename_export(staging, target, control):
+    if staging.stat().st_dev != target.parent.stat().st_dev:
+        return False
+    for attempt in range(3):
+        control.check()
+        try:
+            rename_new(staging, target)
+            return True
+        except OSError as error:
+            if error.errno in (errno.EXDEV, errno.ENOTSUP, errno.ENOSYS, errno.EINVAL):
+                return False
+            if getattr(error, "winerror", None) not in (5, 32, 33) or target.exists():
+                raise
+            if attempt < 2:
+                control.stopped.wait(0.05)
+    return False
+
+
+def rollback_publication(target, published):
+    for name, stamp in reversed(published.items()):
+        with suppress(OSError, ValueError):
+            path = checked(target / name)
+            current = path.lstat()
+            if publication_stamp(current) != stamp:
+                continue
+            if stat.S_ISDIR(current.st_mode):
+                path.rmdir()
             else:
-                output = path.open("xb")
-                original = None
-                try:
-                    with output:
-                        original = os.fstat(output.fileno())
-                        with source.open("rb") as stream:
-                            shutil.copyfileobj(stream, output)
-                finally:
-                    with suppress(OSError):
-                        current = path.lstat()
-                        if original and os.path.samestat(current, original):
-                            published.append((path, current, False))
+                path.unlink()
+
+
+def copy_project(staging, target, inventory, published, activity):
+    files = []
+    for name, stamp in inventory.items():
+        if activity:
+            activity.control.check()
+        if stat.S_ISDIR(stamp[2]):
+            path = checked(target / name)
+            path.mkdir()
+            published[name] = publication_stamp(path.lstat())
+        else:
+            files.append(name)
+
+    lock = threading.Lock()
+
+    def copy(name):
+        if activity:
+            activity.control.check()
+        path = checked(target / name)
+        digest = sha256()
+        with checked(staging / name).open("rb") as source:
+            output = path.open("xb")
+            original = None
+            try:
+                with output:
+                    original = os.fstat(output.fileno())
+                    while chunk := source.read(1024 * 1024):
+                        if activity:
+                            activity.control.check()
+                        digest.update(chunk)
+                        output.write(chunk)
+            finally:
+                current = path.lstat()
+                if original and os.path.samestat(current, original):
+                    with lock:
+                        published[name] = publication_stamp(current)
+        with path.open("rb") as result:
+            if (not os.path.samestat(os.fstat(result.fileno()), original)
+                    or file_digest(result, "sha256").digest() != digest.digest()):
+                raise ValueError(tr("Копия не прошла проверку · {dest}", {"dest": str(path)}))
+
+    if not activity:
+        for name in files:
+            copy(name)
+        return
+    activity.files(0, len(files))
+    with ThreadPoolExecutor(max_workers=8, thread_name_prefix="import-copy") as pool:
+        # 限制排队数量，取消后不再提交剩余的文件。
+        for start in range(0, len(files), 64):
+            pending = [pool.submit(localized(copy), name) for name in files[start:start + 64]]
+            for done, future in enumerate(as_completed(pending), start + 1):
+                future.result()
+                activity.files(done, len(files))
+
+
+@contextmanager
+def project_publication(staging, target, *, activity=None):
+    """Only the database import owns its export and can consume it by rename."""
+    inventory = publication_inventory(staging, activity.control if activity else None)
+    moved = activity and rename_export(staging, target, activity.control)
+    published = inventory if moved else {}
+    try:
+        if not moved:
+            copy_project(staging, target, inventory, published, activity)
+        if activity:
+            activity.control.check()
         yield published.clear
     except BaseException:
-        for path, original, folder in reversed(published):
+        if moved and published:
             with suppress(OSError, ValueError):
-                current = checked(path).lstat()
-                if not os.path.samestat(current, original):
-                    continue
-                if folder:
-                    path.rmdir()
-                elif (current.st_size, current.st_mtime_ns) == (original.st_size, original.st_mtime_ns):
-                    path.unlink()
+                if publication_inventory(target) == published:
+                    rename_new(target, staging)
+                    published.clear()
+        rollback_publication(target, published)
         raise
 
 
@@ -504,28 +612,48 @@ def export_xml(folder, base, paths, activity):
 
 
 @contextmanager
-def export_projects(folder, base, parent, paths, activity):
-    with ExitStack() as published:
-        with temporary_directory(prefix="bt-import-") as staging:
-            output = Path(staging) / "src"
-            output.mkdir()
-            sources = []
-            generations = {}
-            for name, target in paths.items():
-                path = output / target.relative_to(parent)
-                path.parent.mkdir(parents=True, exist_ok=True)
-                with import_generation(folder, base, name, activity) as generation:
-                    sources.append(export_object(folder, base, output, path, name, activity))
-                generations[name] = generation
-                # Включаем настройки нового проекта в публикацию и её откат.
-                prepare_private_dir(local_dir(path))
-            activity.step(tr("Подключение проектов"))
-            # 独立扩展可能有多个目标目录，整批校验成功后再发布。
-            staged = list(dict.fromkeys(output / target.relative_to(parent).parts[0] for target in paths.values()))
-            for child in staged:
+def release_empty(target, expected):
+    if not os.path.samestat(checked(target).lstat(), expected):
+        raise ValueError(tr("Путь изменился после подтверждения"))
+    target.rmdir()
+    try:
+        yield
+    except BaseException:
+        with suppress(FileExistsError):
+            checked(target).mkdir()
+        raise
+
+
+@contextmanager
+def export_projects(folder, base, parent, paths, activity, *, empty=None):
+    with temporary_directory(prefix="bt-import-") as staging, ExitStack() as published:
+        empty = empty or {}
+        output = Path(staging) / "src"
+        output.mkdir()
+        sources = []
+        generations = {}
+        for name, target in paths.items():
+            path = output / target.relative_to(parent)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with import_generation(folder, base, name, activity) as generation:
+                sources.append(export_object(folder, base, output, path, name, activity))
+            generations[name] = generation
+            # Включаем настройки нового проекта в публикацию и её откат.
+            prepare_private_dir(local_dir(path))
+        activity.step(tr("Перенос файлов в проект"))
+        # 独立扩展可能有多个目标目录，整批校验成功后再发布。
+        staged = list(dict.fromkeys(output / target.relative_to(parent).parts[0] for target in paths.values()))
+        for child in staged:
+            target = parent / child.name
+            if target not in empty:
                 destination(parent, child.name)
-            for child in staged:
-                published.enter_context(project_publication(child, parent / child.name))
+            elif any(checked(target).iterdir()):
+                raise ValueError(tr("Папка уже существует. Выберите другое имя проекта или расположение."))
+        for child in staged:
+            target = parent / child.name
+            if target in empty:
+                published.enter_context(release_empty(target, empty[target]))
+            published.enter_context(project_publication(child, target, activity=activity))
         yield sources, generations
 
 
