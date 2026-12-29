@@ -471,8 +471,7 @@ window.projects = (() => {
   });
   const settings = (n) => projectSettings(n, data, owner, assistant.buttons);
   function localPlatform(entry, editingApp) {
-    const version = $("wsVersion"), info = $("wsPlatformHint");
-    const original = version.value, apply = $("wsApply");
+    const version = $("wsVersion"), info = $("wsPlatformHint"), apply = $("wsApply"), original = version.value;
     const suggest = !editingApp && !/^\d+\.\d+\.\d+\.\d+$/.test(entry.version || "");
     let timer, request = 0, manual = false, detected = "";
     version.onchange = () => {
@@ -484,6 +483,7 @@ window.projects = (() => {
       clearTimeout(timer);
       const token = ++request;
       if (detected) version.value = original;
+      version.dispatchEvent(new Event("input"));
       detected = "";
       info.hidden = true;
       apply.disabled = false;
@@ -505,8 +505,8 @@ window.projects = (() => {
         const installed = data.versions.includes(build);
         info.textContent = tr("Версия сервера {build}{value}", { build: (build) + "", value: (installed ? "" : tr(" · клиент этой версии не установлен")) + "" });
         if (installed && suggest && !manual) {
-          detected = build;
-          version.value = build;
+          version.value = detected = build;
+          version.dispatchEvent(new Event("input"));
         }
       }, 300);
     };
@@ -548,7 +548,7 @@ window.projects = (() => {
           login.resetSecret();
         }),
     );
-    const login = loginControls(() => { $("wsError").textContent = ""; });
+    const login = loginControls(() => { $("wsError").textContent = ""; }, null, data.versions);
     const detect = localPlatform(b, !!app);
     $("wsFolder").oninput = $("wsRef").oninput = login.resetSecret;
     $("wsServer").oninput = () => {

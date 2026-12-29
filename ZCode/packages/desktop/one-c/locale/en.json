@@ -3322,7 +3322,7 @@
   "Ячейка": "Cell",
   "Ячейка со значением или картинкой доступна только для чтения": "Cell containing a value or picture is read-only",
   "база очищена": "infobase cleared",
-  "быстрая выгрузка доступна только для платформы 8.3.27": "fast export requires platform 8.3.27",
+  "быстрая выгрузка доступна только для платформы {version}": "fast export requires platform {version}",
   "в блоке #Удаление, не выполняется": "in #Delete block, not executed",
   "в выгрузке обнаружена ссылка": "the export contains a symbolic link",
   "в индексе базы нет версии модуля {rel}": "version of module {rel} missing from infobase index",

@@ -58,6 +58,8 @@ window.mountServerDatabase = (anchor, { field, select, post, changed, request, w
     else refresh();
     changed();
   };
+  $("wsFastExport").addEventListener("change", refresh);
+  $("wsVersion").addEventListener("input", refresh);
   button.onclick = async () => {
     const requestId = crypto.randomUUID();
     pending = requestId;
@@ -132,7 +134,10 @@ window.serverApplication = ({ field, select, post, val, login, windowsSupported,
     field, select, post, request, windowsSupported, changed: () => { $("wsError").textContent = ""; },
   });
   const keep = $("wsKeepConnection");
-  const show = () => db.show(read.checked || work.checked, work.checked && keep.checked);
+  const show = () => {
+    login.show();
+    db.show(read.checked || work.checked, work.checked && keep.checked);
+  };
   function reset() {
     label.hidden = val("Storage") !== "server";
     const same = entry.kind === val("Storage") && entry.server === val("Server") && entry.ref === val("Ref");
@@ -140,6 +145,7 @@ window.serverApplication = ({ field, select, post, val, login, windowsSupported,
     db.reset(same ? entry : { kind: val("Storage"), server: val("Server"), ref: val("Ref") }, same && id);
     show();
   }
+  $("wsVersion").addEventListener("input", show);
   read.onchange = show;
   work.addEventListener("change", show);
   keep.addEventListener("change", show);

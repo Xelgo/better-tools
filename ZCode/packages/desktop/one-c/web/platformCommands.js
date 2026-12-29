@@ -357,12 +357,14 @@ window.createPlatformLogin = (field, val, dialog, supportsWindowsAuth, { note, p
   }
 
   const loginFields = (application) =>
-    (application ? '<label class="wsCheck"><input type="checkbox" id="wsUseStandalone">' +
+    (application ? '<label class="wsCheck"><input type="checkbox" id="wsUseStandalone" aria-describedby="wsWorkHint">' +
       `${esc(tr("Использовать автономный сервер"))}</label>` +
+      `<p id="wsWorkHint" hidden>${esc(tr("В выбранной версии платформы нет ibcmd. Для дальнейшей работы выберите Конфигуратор."))}</p>` +
       '<label class="wsCheck"><input type="checkbox" id="wsKeepConnection">' +
       `${esc(tr("Держать соединение с базой"))}</label>` : "") +
-    `<label class="wsCheck" hidden><input type="checkbox" id="wsFastExport" checked>` +
+    `<label class="wsCheck" hidden><input type="checkbox" id="wsFastExport" aria-describedby="wsFastHint">` +
       `${esc(tr("Быстрая выгрузка конфигурации (ibcmd-rs)"))}</label>` +
+    `<p id="wsFastHint" role="status" hidden>${esc(tr("Доступна только для платформы {version}", { version: document.documentElement.dataset.fastFamilies }))}</p>` +
     `<label class="wsCheck"><input type="checkbox" id="wsWindowsAuth">${esc(tr("Вход Windows (в том числе доменный)"))}</label>` +
     (application ? "" : '<div class="wsCredentials">') +
     field(tr("Пользователь 1С"), "User", "", "", tr("По умолчанию")) +
@@ -374,15 +376,31 @@ window.createPlatformLogin = (field, val, dialog, supportsWindowsAuth, { note, p
     (application ? `<p id="wsLoginHint">${esc(tr("Пароль будет зашифрован для текущего пользователя."))}</p>` : "");
 
   // The import assistant has no application checkboxes and passes usesStandalone instead.
-  function loginControls(changed, usesStandalone) {
+  function loginControls(changed, usesStandalone, installed) {
     const engine = $("wsUseStandalone"), windows = $("wsWindowsAuth"), user = $("wsUser");
     const fast = $("wsFastExport");
     const password = $("wsPassword"), keep = $("wsKeepPassword"), connection = $("wsKeepConnection");
     const standalone = usesStandalone || (() => !engine.closest("label").hidden && engine.checked);
-    let savedId, selected, file;
+    let savedId, selected, work, preferFast;
+    const supported = new Set(document.documentElement.dataset.ibcmdVersions?.split(" "));
+    const fastBuilds = new Set(document.documentElement.dataset.fastBuilds?.split(" ").filter(Boolean));
+    function selectedBuild() {
+      const version = val("Version");
+      return installed ? installed.find(v => !version || v === version || v.startsWith(version + ".")) : version;
+    }
     function show() {
+      const build = selectedBuild();
+      if (engine) {
+        engine.disabled = !!build && !supported.has(build);
+        engine.checked = !engine.disabled && work;
+        $("wsWorkHint").hidden = !engine.disabled;
+      }
       const active = standalone();
-      fast.closest("label").hidden = !active || !file;
+      const visible = selected && (active || $("wsReadServer")?.checked);
+      fast.closest("label").hidden = !visible;
+      fast.disabled = !fastBuilds.has(build);
+      fast.checked = !fast.disabled && preferFast;
+      $("wsFastHint").hidden = !visible || !fast.disabled;
       windows.closest("label").hidden = !supportsWindowsAuth() || active || !selected;
       const explicit = selected && (active || !windows.checked);
       user.closest("label").hidden = !explicit;
@@ -404,17 +422,32 @@ window.createPlatformLogin = (field, val, dialog, supportsWindowsAuth, { note, p
       show();
       changed();
     };
-    if (engine) engine.onchange = windows.onchange;
+    if (engine) engine.onchange = () => {
+      work = engine.checked;
+      windows.onchange();
+    };
+    fast.onchange = () => {
+      preferFast = fast.checked;
+      changed();
+    };
     user.oninput = resetSecret;
     password.oninput = changed;
     return {
+      get fastSupported() {
+        return fastBuilds.has(selectedBuild());
+      },
+      get fastPreference() {
+        return preferFast;
+      },
+      set fastPreference(value) {
+        preferFast = value;
+      },
       reset(entry, id) {
         selected = !!entry;
-        file = entry?.kind === "file";
-        fast.checked = entry?.fastExport !== false;
+        preferFast = entry?.fastExport !== false;
         if (engine) {
           engine.closest("label").hidden = !selected;
-          engine.checked = entry?.useStandalone === true;
+          work = entry?.useStandalone === true;
           connection.checked = entry?.keepConnection === true;
         }
         windows.checked = supportsWindowsAuth() && entry?.windowsAuth === true;
@@ -429,7 +462,8 @@ window.createPlatformLogin = (field, val, dialog, supportsWindowsAuth, { note, p
       values() {
         const windowsAuth = !standalone() && windows.checked;
         const params = { windowsAuth, user: windowsAuth ? "" : val("User") };
-        params.fastExport = fast.checked;
+        // Keep the preference when a different platform temporarily disables the checkbox.
+        params.fastExport = preferFast;
         if (engine) Object.assign(params, { useStandalone: standalone(), keepConnection: connection.checked });
         if (selected && !windowsAuth) {
           if (keep.checked) params.passwordFrom = savedId;

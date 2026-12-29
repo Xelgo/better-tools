@@ -52,8 +52,6 @@ def connection(row):
         if not path.is_absolute():
             raise ValueError(tr("Укажите полный путь к каталогу файловой базы"))
         base["folder"] = str(path)
-        if row.get("fastExport") is False:
-            base["fastExport"] = False
     elif kind == "server":
         server, ref = text(row["server"]), text(row["ref"])
         if not re.fullmatch(r"[\w.-]+(?::\d{1,5})?", server) or any(x in ref for x in "/\\;="):
@@ -61,6 +59,8 @@ def connection(row):
         base.update(server=server, ref=ref)
     else:
         raise ValueError(tr("Выберите файловую или серверную базу"))
+    if row.get("fastExport") is False:
+        base["fastExport"] = False
     if row.get("useStandalone") is True:
         base["useStandalone"] = True
     if row.get("keepConnection") is True:

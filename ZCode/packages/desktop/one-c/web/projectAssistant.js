@@ -425,12 +425,12 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
 
   // A reopened dialog must read the last change even if the previous dialog closed during a save.
   let savingMode = Promise.resolve();
-  function importMode(base, useStandalone) {
+  function importMode(base, changes) {
     const address = base.kind === "server"
       ? { server: base.server, ref: base.ref, directRead: base.directRead } : { folder: base.folder };
-    const request = () => post({ ...address, useStandalone }, "import-mode");
+    const request = () => post({ ...address, ...changes }, "import-mode");
     const result = savingMode.then(request, request);
-    if (useStandalone !== undefined) savingMode = result;
+    if (changes) savingMode = result;
     return result;
   }
   function database({ exportApp: app, importApp } = {}) {
@@ -557,7 +557,7 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
         names.set(id, (names.get(id) || 0) + 1);
       }
       const taken = app ? null : new Set(state().projects.map((p) => key(p.label)));
-      let valid = !!entry && (!!app || !!val("Path")) && chosen.length > 0 && !loading && !modes?.pending;
+      let valid = !!entry && (!!app || !!val("Path")) && chosen.length > 0 && !loading && !modes?.pending && !modes?.blocked;
       for (const { box: pick, input, error } of items) {
         input.disabled = !pick.checked;
         input.required = pick.checked;
@@ -592,7 +592,7 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
         : !chosen.length ? tr("Выберите основную конфигурацию или хотя бы одно расширение.")
         : app && chosen.some((r) => !r.input.value.trim()) ? tr("Укажите папку XML для каждого выбранного объекта.")
         : valid ? app ? tr("Объектов для выгрузки: {count}", { count: chosen.length }) : tr("Новых проектов: {count}", { count: chosen.length }) : "";
-      read.disabled = !entry || !!modes?.pending;
+      read.disabled = !entry || !!modes?.pending || !!modes?.blocked;
       $("wsApply").disabled = !valid;
       return valid;
     }
@@ -644,7 +644,7 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
     };
     main.onchange = configuration.input.oninput = box.oninput = changed;
     if (!app) {
-      modes = window.createImportModes(state().workspacePath, importMode, clear, changed, validate);
+      modes = window.createImportModes(state().workspacePath, importMode, clear, changed, validate, login);
       choose = window.createBasePicker(bases, selectBase, browse, post);
       if (importApp) choose(importApp.base);
       else selectBase(null);

@@ -303,6 +303,22 @@ class FastExport(unittest.TestCase):
         self.assertFalse(self.calls())
         self.assertEqual(len(self.stock), 3)
 
+    def test_without_stock(self):
+        (self.folder / program("ibcmd")).unlink()
+        self.assertEqual(self.read(), "a" * 40)
+        self.assertEqual([row[0][2] for row in self.calls()], ["generation-id", "export", "generation-id"])
+        self.assertFalse(self.stock)
+
+    def test_unproven_build(self):
+        self.folder = self.root / "8.5.4.2145"
+        self.folder.mkdir()
+        (self.folder / program("ibcmd")).touch(mode=0o755)
+        self.base.update(version=self.folder.name, fastExport=True)
+        self.read()
+        self.assertFalse(self.calls())
+        self.assertEqual(len(self.stock), 3)
+        self.assertTrue((self.out / "stock").is_file())
+
     def test_platform(self):
         self.base["version"] = "8.5.1"
         self.read()

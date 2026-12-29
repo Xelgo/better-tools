@@ -197,6 +197,25 @@ class ServerDatabase(unittest.TestCase):
         self.assertEqual((self.target / "CommonForms/Search/Ext/Form.xml").read_bytes(),
                          b'<Form><Event name="BeforeWrite"/></Form>')
 
+    def test_stock_reader_selected(self):
+        from platform1c import connection
+        row = dict(self.base, user="Jane", fastExport=False)
+        self.base = connection(row)
+        server_database.configure(self.base, row, None)
+        self.assertFalse(self.base["fastExport"])
+        with patch.object(fast_ibcmd, "check_reader", side_effect=AssertionError):
+            project_setup.check_database(self.platform, self.base)
+            self.assertEqual(project_setup.list_extensions(self.platform, self.base), ["Addon"])
+            self.export()
+        self.cert.assert_not_called()
+        calls = self.calls()
+        self.assertEqual([args[1] for _, args in calls], ["generation-id", "extension", "generation-id", "export", "generation-id"])
+        for tool, args in calls:
+            self.assertEqual(tool, "ibcmd")
+            for value in ("--db-server=db,1433", "--db-name=Sample", "--db-user=Read", "--request-db-pwd", "--user=Jane"):
+                self.assertIn(value, args)
+        self.assertNotIn("Вместо ibcmd-rs", str(self.events))
+
     def test_fallback(self):
         self.base.update(user="Jane")
         self.base["database"].update(dbms="PostgreSQL", server="pg:55433")
@@ -337,6 +356,25 @@ class ServerDatabase(unittest.TestCase):
         with patch.object(fast_ibcmd, "available_memory", return_value=5 << 30):
             project_setup.check_database(self.platform, self.base)
         self.assertEqual(self.calls()[0][0], "ibcmd-rs")
+
+    def test_without_stock(self):
+        self.stock.unlink()
+        project_setup.check_database(self.platform, self.base)
+        self.assertEqual(project_setup.list_extensions(self.platform, self.base), ["Addon"])
+        self.export()
+        self.assertEqual([tool for tool, _ in self.calls()], ["ibcmd-rs"] * 5)
+
+    def test_unproven_build(self):
+        self.folder = self.root / "8.5.4.2145"
+        self.folder.mkdir()
+        self.stock = self.folder / program("ibcmd")
+        self.stock.touch(mode=0o755)
+        self.base.update(version=self.folder.name, fastExport=True, user="Jane")
+        project_setup.check_database(self.platform, self.base)
+        self.assertEqual(project_setup.list_extensions(self.platform, self.base), ["Addon"])
+        self.export()
+        self.assertEqual([tool for tool, _ in self.calls()], ["ibcmd"] * 5)
+        self.cert.assert_not_called()
 
     def test_unavailable_version(self):
         self.base["version"] = "8.5.1"

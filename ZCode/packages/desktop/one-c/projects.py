@@ -1628,8 +1628,13 @@ class Workspace:
                     app = dict(id=uuid4().hex, owner=key, updates=[key])
                     apps.append(app)
                 # Only an explicit change of the import option supersedes the wizard's last choice.
-                read_changed = (base["kind"] == "server" and "directRead" in b["base"]
-                                and server_database.direct(base) != server_database.direct(app.get("base", {})))
+                preferences = {}
+                previous_base = app.get("base", {})
+                if base["kind"] == "server":
+                    if "directRead" in b["base"] and server_database.direct(base) != server_database.direct(previous_base):
+                        preferences["useStandalone"] = server_database.direct(base)
+                if "fastExport" in b["base"] and base.get("fastExport", True) != previous_base.get("fastExport", True):
+                    preferences["fastExport"] = base.get("fastExport", True)
                 app["base"] = base
                 defaults.setdefault(key, app["id"])
                 if b.get("createBase") is True:
@@ -1672,10 +1677,11 @@ class Workspace:
                 raise ValueError(tr("Неизвестное действие с рабочей областью"))
             if self.state is not s:
                 self.save(s)
-            if op == "bind" and read_changed:
+            if op == "bind" and preferences:
                 try:
-                    ide_settings.import_mode(self, dict(server=base["server"], ref=base["ref"],
-                                                        useStandalone=server_database.direct(base)))
+                    address = (dict(server=base["server"], ref=base["ref"]) if base["kind"] == "server"
+                               else dict(folder=base["folder"]))
+                    ide_settings.import_mode(self, {**address, **preferences})
                 except (OSError, ValueError) as exc:
                     self.events.add("warning", tr("Проекты"), str(exc))
             self.platform.discard_review()

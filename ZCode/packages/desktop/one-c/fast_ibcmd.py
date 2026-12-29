@@ -15,7 +15,7 @@ import server_database
 from storage import checked, move_verified, temporary_directory
 
 BINARY = Path(__file__).resolve().parent / "native" / program("ibcmd-rs")
-PLATFORM = "8.3.27"
+PROVEN_FAMILIES = ("8.3.27",)
 SYSTEMS = {("linux", "x86_64"), ("darwin", "arm64"), ("win32", "amd64")}
 
 
@@ -42,12 +42,18 @@ def available_memory():
     return int(value[1]) * 1024 if value else 0
 
 
+def supported_family(build):
+    match = re.fullmatch(r"(\d+\.\d+\.\d+)(?:\.\d+)?", build)
+    return match[1] if match and match[1] in PROVEN_FAMILIES else None
+
+
 def check_reader(folder, base):
     build = build_number(folder)
+    family = supported_family(build)
     version = base.get("version")
-    if (not re.fullmatch(r"8\.3\.27(?:\.\d+)?", build)
-            or version and version != build and not build.startswith(version + ".")):
-        raise Unavailable(tr("быстрая выгрузка доступна только для платформы 8.3.27"))
+    if not family or version and version != build and not build.startswith(version + "."):
+        raise Unavailable(tr("быстрая выгрузка доступна только для платформы {version}",
+                             {"version": ", ".join(PROVEN_FAMILIES)}))
     if (sys.platform, platform.machine().lower()) not in SYSTEMS:
         raise Unavailable(tr("система не поддерживается"))
     if sys.platform == "linux":
@@ -68,6 +74,7 @@ def check_reader(folder, base):
         if server_database.direct(base):
             raise Unavailable(tr("для быстрой выгрузки серверной базы нужно 5 ГиБ доступной памяти"))
         raise Unavailable(tr("недостаточно свободной памяти"))
+    return family
 
 
 def environment(work):
@@ -79,9 +86,9 @@ def environment(work):
     return env
 
 
-def _read(base, work, target, on_return, *, extensions=False):
+def _read(family, base, work, target, on_return, *, extensions=False):
     operation = ["extension", "list"] if extensions else ["generation-id" if target is None else "export"]
-    args = [BINARY, "infobase", "config", *operation, "--platform=" + PLATFORM]
+    args = [BINARY, "infobase", "config", *operation, "--platform=" + family]
     direct = server_database.direct(base)
     secret = None
     if direct:
@@ -148,8 +155,7 @@ def ready(folder, base, activity):
             or activity and activity.fast_export_failed):
         return False
     try:
-        check_reader(folder, base)
-        return True
+        return check_reader(folder, base)
     except Unavailable as exc:
         fallback(base, activity, str(exc))
     except (OSError, ValueError, subprocess.TimeoutExpired):
@@ -158,11 +164,12 @@ def ready(folder, base, activity):
 
 
 def extensions(folder, base):
-    if not ready(folder, base, None):
+    family = ready(folder, base, None)
+    if not family:
         return None
     try:
         with temporary_directory(prefix="bt-extensions-") as work:
-            raw = _read(base, work, None, None, extensions=True)
+            raw = _read(family, base, work, None, None, extensions=True)
             names = server_database.extension_names(raw.decode("utf-8-sig"))
             if names is not None:
                 return names
@@ -172,7 +179,8 @@ def extensions(folder, base):
 
 
 def generation(folder, base, activity, label):
-    if not ready(folder, base, activity):
+    family = ready(folder, base, activity)
+    if not family:
         return None
     if activity is None and server_database.direct(base):
         import sql_certificate
@@ -185,7 +193,7 @@ def generation(folder, base, activity, label):
         activity.step(tr("{label} · Поколение", {"label": label}), server_database.command(base, "ibcmd-rs", "generation-id"))
     try:
         with temporary_directory(prefix="bt-generation-") as work:
-            raw = _read(base, work, None, activity.returned if activity else None).strip()
+            raw = _read(family, base, work, None, activity.returned if activity else None).strip()
             if not re.fullmatch(rb"[a-fA-F0-9]{40}", raw):
                 raise Unavailable(tr("не удалось прочитать версию конфигурации"))
             return raw.decode("ascii").lower()
@@ -274,7 +282,8 @@ def restore_form(folder, base, root, rel, guid, activity, on_return):
 
 def export(folder, base, target, on_return=None):
     activity = reader_processes.current_activity()
-    if not ready(folder, base, activity):
+    family = ready(folder, base, activity)
+    if not family:
         return False
     existing = target.exists()
     if existing and (not checked(target).is_dir() or any(target.iterdir())):
@@ -287,7 +296,7 @@ def export(folder, base, target, on_return=None):
     try:
         with temporary_directory(prefix="bt-ibcmd-rs-") as work:
             out = Path(work) / "xml"
-            _read(base, work, out, on_return)
+            _read(family, base, work, out, on_return)
             for name in ("Configuration.xml", "ConfigDumpInfo.xml"):
                 file = out / name
                 if not file.is_file() or not file.stat().st_size or file.is_symlink():
