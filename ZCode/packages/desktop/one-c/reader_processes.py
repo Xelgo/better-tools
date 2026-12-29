@@ -148,14 +148,19 @@ def _bind_windows_job():
 
 @isolated_export_temp
 def run_batch(args, *, cwd=None, capture_output=False, timeout=None, password=None, ibcmd_user=None,
-              client_base=None, db_password=None):
+              client_base=None, env=None, db_password=None, on_started=None):
     # 批处理必须继承工作区的 Job。只有用户打开的交互窗口可以脱离它。
     if _job_error is not None:
         raise OSError(tr("Не удалось привязать процессы 1С к сеансу IDE. {str}", {'str': (str(_job_error))}))
     output = subprocess.PIPE if capture_output else subprocess.DEVNULL
     ibcmd = capture_output and os.path.normcase(Path(args[0]).name) == program("ibcmd")
-    if db_password is not None and not (ibcmd and "--request-db-pwd" in args):
-        raise ValueError(tr("Пароль СУБД можно передать только ibcmd."))
+    if db_password is not None and (
+        not capture_output or not (
+            ibcmd and "--request-db-pwd" in args
+            or os.path.normcase(Path(args[0]).name) == program("ibcmd-rs") and "-W" in args
+        )
+    ):
+        raise ValueError(tr("Пароль СУБД можно передать только ibcmd или ibcmd-rs."))
     if (ibcmd_user or password is not None) and not ibcmd:
         raise ValueError(tr("Пароль разрешён только для ibcmd"))
     control = _current.get()
@@ -167,6 +172,7 @@ def run_batch(args, *, cwd=None, capture_output=False, timeout=None, password=No
         process = client_auth.spawn(
             args, client_base, batch=True,
             cwd=cwd,
+            env=env,
             stdin=subprocess.PIPE if ibcmd_user or password is not None or db_password is not None else subprocess.DEVNULL,
             stdout=output,
             stderr=output,
@@ -178,9 +184,17 @@ def run_batch(args, *, cwd=None, capture_output=False, timeout=None, password=No
     try:
         with process:
             try:
+                if on_started:
+                    try:
+                        on_started()
+                    except BaseException:
+                        process.kill()
+                        raise
                 if ibcmd:
                     stdout, stderr = ibcmd_auth.communicate(process, password, timeout, user=ibcmd_user,
                                                             db_password=db_password)
+                elif db_password is not None:
+                    stdout, stderr = process.communicate(input=db_password + b"\n", timeout=timeout)
                 else:
                     stdout, stderr = process.communicate(timeout=timeout)
             except subprocess.TimeoutExpired:

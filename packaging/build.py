@@ -14,6 +14,7 @@ import zipfile
 
 BASE = Path(__file__).resolve().parents[1]
 import electron
+import ibcmd_rs
 import macos
 import windows
 from distribution import VERSION, SYSTEM, TARGET, executable, product, resources
@@ -103,6 +104,7 @@ def build(kind, version, output):
         if kind == "ide" and SYSTEM != "win":
             electron.install(root, version)
         build_app(root / resources(kind), kind, version)
+        shutil.copytree(BASE / "licenses", root / "licenses")
         if kind == "starter":
             build_native(root, version)
         else:
@@ -110,13 +112,13 @@ def build(kind, version, output):
                 subprocess.run([sys.executable, "-B", BASE / "ide-core/build.py", build_workspace,
                                 "--install", (root / resources(kind) / "one-c/native").resolve()],
                                env=dict(os.environ, BT_VERSION=version), check=True)
+            ibcmd_rs.install(root, TARGET)
             if SYSTEM == "win":
                 exe = root / executable(kind)
                 shutil.copyfile(desktop_executable(ZCODE), exe)
                 windows.describe(exe, version)
             elif SYSTEM == "mac":
                 macos.sign(root / f"{product(kind)}.app")
-        shutil.copytree(BASE / "licenses", root / "licenses")
         notices = root / "licenses/ZCode"
         notices.mkdir()
         for name in ("LICENSE", "NOTICE.md", "THIRD-PARTY-NOTICES.md"):

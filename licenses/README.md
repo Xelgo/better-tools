@@ -16,6 +16,10 @@ Better Tools подключает локальный анализатор чер
 
 [Текст лицензии](BSL-Analyzer/LICENSE-MIT) · [Уведомления авторов](BSL-Analyzer/NOTICE) · [Сведения о лицензировании этой версии](https://github.com/itrous/bsl-analyzer/blob/e30d061e0f14480c19970e267e36fe38772d58fb/LICENSING.md)
 
+## ibcmd-rs
+
+[ibcmd-rs 0.0.15-alpha](https://github.com/Untru/ibcmd-rs/releases/tag/v0.0.15-alpha) читает конфигурацию файловой базы и серверной базы на Microsoft SQL Server или PostgreSQL. В пакет IDE входят программа, [лицензия MIT](https://github.com/Untru/ibcmd-rs/blob/v0.0.15-alpha/LICENSE) и каталог `licenses/ibcmd-rs/third-party` из выпуска. В нём находятся лицензии и уведомления morph1c, zlib и ibcmd-number-format, а также исходники ibcmd-number-format.
+
 ## Python для IDE
 
 Стартер по запросу скачивает [CPython 3.14.11](https://github.com/python/cpython/tree/28de0e370c679378fe11ef1de8aecc6df1329e99) в [сборке Astral 20261215](https://github.com/astral-sh/python-build-standalone/tree/e71e6429170678ded6b7c5033cb9a71254df6260). Архивы Better Tools не содержат Python. [Лицензия Python](https://github.com/python/cpython/blob/v3.14.11/LICENSE) и [лицензии компонентов сборки](https://github.com/astral-sh/python-build-standalone/blob/20261215/docs/running.md#licensing) действуют отдельно от [лицензии средств сборки](https://github.com/astral-sh/python-build-standalone/blob/20261215/LICENSE).

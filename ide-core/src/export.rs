@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 mod workers;
+pyo3::create_exception!(bt_reader, ExportLink, PyValueError);
 
 type Identity = (u64, u128, u32, u64, i128);
 type Inventory = Vec<(String, Identity)>;
@@ -44,9 +45,34 @@ fn identity(path: &Path, _: &Metadata) -> PyResult<Identity> {
     })
 }
 
+const EVENT: &[u8] = b"<Event name=\"";
+const WIDTH: usize = EVENT.len() + 36 + 1;
+
+fn has_event(bytes: &[u8]) -> bool {
+    bytes.windows(WIDTH).any(|s| {
+        s.starts_with(EVENT)
+            && s[WIDTH - 1] == b'"'
+            && s[EVENT.len()..WIDTH - 1].iter().enumerate().all(|(i, b)| {
+                if matches!(i, 8 | 13 | 18 | 23) {
+                    *b == b'-'
+                } else {
+                    b.is_ascii_hexdigit()
+                }
+            })
+    })
+}
+
+struct Contents {
+    source: bool,
+    form: bool,
+    descriptor: bool,
+    before: Option<Vec<u64>>,
+}
+
 struct Entry {
     rel: String,
     source: bool,
+    descriptor: bool,
 }
 
 #[derive(Default)]
@@ -54,10 +80,13 @@ struct Batch {
     children: Vec<Entry>,
     inventory: Inventory,
     digests: Digests,
+    candidates: Vec<String>,
 }
 
 struct Export {
     kinds: HashSet<String>,
+    forms: bool,
+    mac: bool,
     stop: Py<PyAny>,
     progress: Option<Py<PyAny>>,
     done: AtomicUsize,
@@ -90,6 +119,9 @@ impl Export {
         };
         #[cfg(unix)]
         let linked = info.is_symlink();
+        if linked && self.forms {
+            return Err(ExportLink::new_err(rel));
+        }
         if linked || !(info.is_dir() || info.is_file()) {
             return Err(PyValueError::new_err(format!(
                 "Недопустимый файл проекта · {rel}"
@@ -126,56 +158,123 @@ impl Export {
                 batch.children.push(Entry {
                     rel: format!("{prefix}{name}"),
                     source: source && rel != "Configuration.xml",
+                    descriptor: item.descriptor && name != "Ext",
                 });
             }
-        } else if item.source && (rel.contains('/') || rel == "Configuration.xml") {
-            #[cfg(unix)]
-            let before = hashes::metadata_stamp(&info);
-            #[cfg(windows)]
-            let before = hashes::stamp(&path)?;
-            let mut file = File::open(&path)?;
-            let mut hash = Sha256::new();
-            loop {
-                let count = file.read(buf)?;
+        } else {
+            let source = item.source && (rel.contains('/') || rel == "Configuration.xml");
+            let name = rel.rsplit('/').next().unwrap();
+            let form = self.forms && name == "Form.xml";
+            let descriptor =
+                item.descriptor && name.ends_with(".xml") && name != "ConfigDumpInfo.xml";
+            if source || form || descriptor {
+                #[cfg(unix)]
+                let before = hashes::metadata_stamp(&info);
+                #[cfg(windows)]
+                let before = hashes::stamp(&path)?;
+                let contents = Contents {
+                    source,
+                    form,
+                    descriptor,
+                    before,
+                };
+                self.read(&path, &rel, contents, batch, buf)?;
+            }
+        }
+        batch.inventory.push((rel, id));
+        Ok(())
+    }
+
+    fn read(
+        &self,
+        path: &Path,
+        rel: &str,
+        contents: Contents,
+        batch: &mut Batch,
+        buf: &mut [u8],
+    ) -> PyResult<()> {
+        let Contents {
+            source,
+            mut form,
+            mut descriptor,
+            before,
+        } = contents;
+        let mut file = File::open(path)?;
+        let mut hash = Sha256::new();
+        let mut tail = 0;
+        let mut first = true;
+        loop {
+            let mut end = tail;
+            while end < buf.len() {
+                let count = file.read(&mut buf[end..])?;
                 if count == 0 {
                     break;
                 }
-                hash.update(&buf[..count]);
-                if self.failed.load(Ordering::Relaxed) {
-                    return Ok(());
-                }
-                if count == buf.len() {
-                    self.check()?;
-                }
+                end += count;
             }
-            if before.is_some() && hashes::stamp(&path)? != before {
-                return Err(PyValueError::new_err(format!(
-                    "Во время расчёта SHA-256 файл изменился. Повторите обновление · {}",
-                    path.display()
-                )));
+            if source {
+                hash.update(&buf[tail..end]);
             }
+            if first && descriptor {
+                descriptor = buf[..end.min(1024)]
+                    .windows(15)
+                    .any(|s| s == b"<MetaDataObject");
+            }
+            if (form && has_event(&buf[..end]))
+                || (descriptor && buf[..end].windows(10).any(|s| s == b"<Shortcut>"))
+            {
+                batch.candidates.push(rel.to_owned());
+                form = false;
+                descriptor = false;
+            }
+            if end < buf.len() {
+                break;
+            }
+            if self.failed.load(Ordering::Relaxed) {
+                return Ok(());
+            }
+            self.check()?;
+            first = false;
+            // The token may span two reads. Feed only new bytes into SHA-256.
+            if form || descriptor {
+                tail = WIDTH - 1;
+                buf.copy_within(end - tail..end, 0);
+            } else {
+                tail = 0;
+            }
+        }
+        if before.is_some() && hashes::stamp(path)? != before {
+            return Err(PyValueError::new_err(format!(
+                "Во время расчёта SHA-256 файл изменился. Повторите обновление · {}",
+                path.display()
+            )));
+        }
+        if source {
             batch
                 .digests
-                .insert(rel.clone(), (before, format!("{:x}", hash.finalize())));
+                .insert(rel.to_owned(), (before, format!("{:x}", hash.finalize())));
             self.counted()?;
         }
-        batch.inventory.push((rel, id));
         Ok(())
     }
 }
 
 #[pyfunction]
-#[pyo3(signature = (root, kinds, threads, stop, *, progress=None))]
+#[pyo3(signature = (root, kinds, threads, forms, mac, stop, *, progress=None))]
 pub fn export_tree(
     py: Python<'_>,
     root: std::path::PathBuf,
     kinds: HashSet<String>,
     threads: usize,
+    forms: bool,
+    mac: bool,
     stop: Py<PyAny>,
     progress: Option<Py<PyAny>>,
-) -> PyResult<(Inventory, Digests)> {
+) -> PyResult<(Inventory, Digests, Vec<String>)> {
     let export = Export {
         kinds,
+        forms,
+        mac,
         stop,
         progress,
         done: AtomicUsize::new(0),
@@ -186,6 +285,7 @@ pub fn export_tree(
         result.children.push(Entry {
             rel: String::new(),
             source: true,
+            descriptor: export.forms && export.mac,
         });
         // Breadth first so every directory precedes its files in the rollback inventory.
         while !result.children.is_empty() {
@@ -214,9 +314,10 @@ pub fn export_tree(
             for batch in batches {
                 result.inventory.extend(batch.inventory);
                 result.digests.extend(batch.digests);
+                result.candidates.extend(batch.candidates);
                 result.children.extend(batch.children);
             }
         }
-        Ok((result.inventory, result.digests))
+        Ok((result.inventory, result.digests, result.candidates))
     })
 }

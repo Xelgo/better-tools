@@ -7,6 +7,7 @@ import errno
 from hashlib import file_digest, sha256
 import os
 import stat
+import sys
 from pathlib import Path
 import re
 import shutil
@@ -18,6 +19,7 @@ from uuid import uuid4
 from xml.sax.saxutils import escape
 
 from reader_core import core
+from sync_hashes import stamp_reader, verified_digest
 from workspace_mcp import DEFAULT_HASH_THREADS
 from process_log import PlatformFailure
 from export_progress import count_export
@@ -27,6 +29,7 @@ from configuration_fields import EXTENSION_PURPOSES, compatibility_modes
 from platform1c import arguments
 from platform_paths import available, build_number, program
 import client_auth
+import fast_ibcmd
 import server_database
 import reader_processes
 from platform_execution import current_execution
@@ -211,15 +214,19 @@ def generation_id(folder, base, name, activity, label, *, timeout=None):
     return value
 
 
-def read_import_generation(folder, base, name, activity, *, verify=False):
+def read_import_generation(folder, base, name, activity, *, verify=False, scanning=False):
     label = (name or tr("Основная конфигурация")) + (tr(" · Сверка") if verify else "")
     if server_database.direct(base):
         return server_generation(folder, base, name, activity, label)
+    if not name and current_execution(base).ibcmd:
+        value = fast_ibcmd.generation(folder, base, activity, label, scanning=scanning)
+        if value:
+            return value
     return generation_id(folder, base, name, activity, label)
 
 
-def verify_generation(folder, base, name, activity, before):
-    if before and read_import_generation(folder, base, name, activity, verify=True) != before:
+def verify_generation(folder, base, name, activity, before, *, scanning=False):
+    if before and read_import_generation(folder, base, name, activity, verify=True, scanning=scanning) != before:
         label = name or tr("Основная конфигурация")
         raise ValueError(tr("Во время выгрузки изменились данные в базе · {label}. Повторите импорт.", {'label': format(label)}))
 
@@ -254,11 +261,17 @@ EXTENSION_TIMEOUT = 60
 
 
 def server_generation(folder, base, name, activity, label):
-    if activity:
-        activity.step(tr("{label} · Проверка версии в базе", {"label": label}),
-                      server_database.command(base, "generation-id"))
-    return standalone.read_server(folder, base, "generation-id", extension=name,
-                                  on_return=activity.returned if activity else None)
+    def stock():
+        if activity:
+            activity.step(tr("{label} · Проверка версии в базе", {"label": label}),
+                          server_database.command(base, "ibcmd", "generation-id"))
+        return standalone.read_server(folder, base, "generation-id", extension=name,
+                                      on_return=activity.returned if activity else None)
+
+    # The pinned reader only implements generation-id for the main configuration.
+    if name:
+        return stock()
+    return fast_ibcmd.server_read(lambda: fast_ibcmd.generation(folder, base, activity, label), stock, activity)
 
 
 def check_database(platform, base):
@@ -268,7 +281,8 @@ def check_database(platform, base):
 def list_extensions(platform, base):
     folder = platform.platform_folder(base)
     if server_database.direct(base):
-        return standalone.read_server(folder, base, "extension list")
+        return fast_ibcmd.server_read(lambda: fast_ibcmd.extensions(folder, base),
+                                      lambda: standalone.read_server(folder, base, "extension list"))
     if base.get("useStandalone"):
         try:
             # 顶层 extension list 不支持 --user，必须用 config 子命令才能按绑定的用户登录。
@@ -602,13 +616,17 @@ def export_object(folder, base, output, path, name, activity):
     autonomous = base.get("useStandalone") or server_database.direct(base)
     command = "ibcmd config export" if autonomous else "1cv8 DESIGNER /DumpConfigToFiles"
     if server_database.direct(base):
-        command = server_database.command(base, "export")
+        command = server_database.command(base, "ibcmd", "export")
     if name:
         activity.step(tr("Выгрузка расширения · {name}", {'name': name}), command + (" --extension" if autonomous else " -Extension"))
     else:
         activity.step(tr("Выгрузка конфигурации"), command)
     with count_export(activity, path):
         export(folder, base, path, extension=name, on_return=activity.returned)
+    return exported_source(output, path, name, activity)
+
+
+def exported_source(output, path, name, activity):
     source = identify(output, path)
     if source["kind"] != ("extension" if name else "configuration") or (name and source["name"] != name):
         raise ValueError(tr("Не удалось проверить выгрузку из базы"))
@@ -742,9 +760,9 @@ def release_empty(target, expected):
         raise
 
 
-def scan_export(folder, base, name, activity, path, before, threads):
+def scan_export(folder, base, name, activity, path, before, threads, *, fast=False):
     prepare_private_dir(local_dir(path))
-    args = checked(path), METADATA_DIRS, threads
+    args = checked(path), METADATA_DIRS, threads, fast, sys.platform == "darwin"
     label = name or tr("Основная конфигурация")
 
     # Пока основной поток проверяет поколение, счётчик не должен попасть в шаг проверки.
@@ -773,38 +791,65 @@ def scan_export(folder, base, name, activity, path, before, threads):
     def scan(control):
         try:
             return core.export_tree(*args, control, progress=report)
+        except core.ExportLink:
+            raise fast_ibcmd.Unavailable(tr("в выгрузке обнаружена ссылка")) from None
         except RuntimeError as exc:
             raise ValueError(tr("Не удалось проверить выгрузку из базы")) from exc
 
     if before:
         with activity.control.companion() as (child, submit):
             pending = submit(scan, child)
-            verify_generation(folder, base, name, activity, before)
+            verify_generation(folder, base, name, activity, before, scanning=True)
             show()
             result = pending.result()
     else:
         show()
         result = scan(activity.control)
-    entries, files = result
+    entries, files, candidates = result
     inventory = {}
     for i, (rel, stamp) in enumerate(entries):
         if i % 1024 == 0:
             activity.control.check()
         inventory[rel.replace("/", os.sep)] = stamp[:3] if stat.S_ISDIR(stamp[2]) else stamp
     activity.files(len(files), len(files), reused=0)
-    return inventory, files
+    return inventory, files, candidates
 
 
 def prepare_export(folder, base, output, path, name, activity, threads):
-    if not hasattr(core, "export_tree"):
+    if not hasattr(core, "export_tree") or not hasattr(core, "ExportLink"):
         with import_generation(folder, base, name, activity) as generation:
             source = export_object(folder, base, output, path, name, activity)
         prepare_private_dir(local_dir(path))
         return source, generation, None, None
 
-    generation = read_import_generation(folder, base, name, activity)
-    source = export_object(folder, base, output, path, name, activity)
-    inventory, files = scan_export(folder, base, name, activity, path, generation, threads)
+    def scan_fast(root, before):
+        return scan_export(folder, base, name, activity, root, before, threads, fast=True)
+
+    # Временная выгрузка ibcmd-rs целиком исчезает при переходе на штатный ibcmd.
+    fast = None
+    if (not name and reader_processes.current_activity() is activity
+            and (server_database.direct(base) or current_execution(base).ibcmd)):
+        fast = fast_ibcmd.export(folder, base, path, activity.returned, prepare=scan_fast)
+    if fast:
+        generation, inventory, files, changed = fast
+        if not activity.fast_exported:
+            # Неизвестное событие потребовало ещё одного чтения из базы после сверки.
+            verify_generation(folder, base, name, activity, generation)
+        source = exported_source(output, path, name, activity)
+        if changed:
+            stamp = stamp_reader(path)
+            for rel in changed:
+                activity.control.check()
+                file = checked(path / rel)
+                if rel in files:
+                    value, info, _ = verified_digest(str(file), stamp, stop=activity.control.stopped)
+                    files[rel] = info, value
+                inventory[rel.replace("/", os.sep)] = publication_stamp(file.lstat())
+    else:
+        # Штатные команды могут требовать монопольного доступа к базе.
+        generation = read_import_generation(folder, base, name, activity)
+        source = export_object(folder, base, output, path, name, activity)
+        inventory, files, _ = scan_export(folder, base, name, activity, path, generation, threads)
     return source, generation, inventory, files
 
 

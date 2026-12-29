@@ -21,6 +21,7 @@ from attribute_removal import _FOLD
 import metadata_merge as merge
 import sources
 import project_setup
+import fast_ibcmd
 from process_log import ProcessLog
 from reader_processes import BatchControl, OperationStopped
 import sync_hashes
@@ -47,7 +48,7 @@ def compare(label, call, repeats=3):
     return expected
 
 
-def check_link_rejection(base):
+def check_link_fallback(base):
     outside = base / "outside"
     outside.mkdir()
     marker = outside / "other.xml"
@@ -56,11 +57,8 @@ def check_link_rejection(base):
     activity = ProcessLog(lambda _: None, "Import", 1)
     source = b"<MetaDataObject><Configuration><Properties><Name>Sample</Name></Properties></Configuration></MetaDataObject>"
 
-    def stock(folder, db, *args, **kwargs):
-        if "generation-id" in args:
-            return "b" * 40
-        assert args[:2] == ("config", "export")
-        out = args[-1]
+    def fast(family, db, work, out, log):
+        assert family == "8.3.27"
         out.mkdir()
         (out / "Configuration.xml").write_bytes(source)
         (out / "ConfigDumpInfo.xml").write_bytes(b"index")
@@ -69,20 +67,40 @@ def check_link_rejection(base):
             _winapi.CreateJunction(str(outside), str(out / "Catalogs"))
         else:
             (out / "Catalogs").symlink_to(outside, target_is_directory=True)
+        return "a" * 40
 
-    db = dict(kind="file", useStandalone=True, folder=str(base))
-    with workspace_scope(SimpleNamespace(runtime=base)), patch("standalone.run", stock):
-        try:
-            activity.control.run(project_setup.prepare_export, base, db, base, target, "", activity, 2)
-        except ValueError as error:
-            assert "Catalogs" in str(error), error
-        else:
-            raise AssertionError("Link in export accepted")
-    assert marker.read_bytes() == b"foreign"
+    def stock(folder, db, *args, **kwargs):
+        if "generation-id" in args:
+            return "b" * 40
+        assert args[:2] == ("config", "export")
+        out = args[-1]
+        out.mkdir()
+        (out / "Configuration.xml").write_bytes(source)
+        (out / "ConfigDumpInfo.xml").write_bytes(b"new")
+
+    def run():
+        db = dict(kind="file", useStandalone=True, fastExport=True, folder=str(base))
+        _, generation, inventory, files = project_setup.prepare_export(base, db, base, target, "", activity, 2)
+        assert generation == "b" * 40
+        assert (target / "ConfigDumpInfo.xml").read_bytes() == b"new"
+        assert not (target / "Catalogs").exists()
+        assert inventory == project_setup.publication_inventory(target)
+        assert set(files) == {"Configuration.xml"}
+
+    with (workspace_scope(SimpleNamespace(runtime=base)),
+          patch.object(fast_ibcmd, "check_reader", return_value="8.3.27"),
+          patch.object(fast_ibcmd, "read_generation", return_value="a" * 40),
+          patch.object(fast_ibcmd, "parallel_export", fast),
+          patch("standalone.run", stock)):
+        activity.control.run(run)
+    assert activity.fast_export_failed and marker.read_bytes() == b"foreign"
 
 
 def check_export(base):
     root = base / "staged"
+    guid = b'01234567-89ab-cdef-0123-456789ABCDEF'
+    event = b'<Event name="' + guid + b'">'
+    form = "Catalogs/Example/Forms/Edit/Ext/Form.xml"
     for rel, data in {
         "Configuration.xml": b"config",
         "ConfigDumpInfo.xml": b"index",
@@ -90,20 +108,28 @@ def check_export(base):
         "Extra/ignored.txt": b"x",
         "Ext/ParentConfigurations.bin": bytes(275000),
         "Catalogs/.hidden": b"hidden",
-        "Catalogs/Example.xml": b"<MetaDataObject/>",
-        "Catalogs/Example/Ext/Module.bsl": b"sample",
-        "Catalogs/Example/Forms/Edit/Ext/Form.xml": bytes(562140),
+        "Catalogs/Example.xml": b"<MetaDataObject>" + bytes(262120) + b"<Shortcut>Ctrl+K",
+        "Catalogs/Other/Ext/Form.xml": event.replace(b"89ab", b"89ag"),
+        "Catalogs/Other/Ext/Module.bsl": event,
+        form: bytes(262140) + event + bytes(300000),
     }.items():
         path = root / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)
     control = BatchControl()
 
+    def scan(forms, mac):
+        return core.export_tree(root, sources.METADATA_DIRS, 4, forms, mac, control)
+
     counts = []
     for i in range(300):
         (root / f"Catalogs/Test{i}.xml").write_bytes(b"<Object/>")
-    inventory, files = core.export_tree(root, sources.METADATA_DIRS, 4, control, progress=counts.append)
+    inventory, files, candidates = core.export_tree(
+        root, sources.METADATA_DIRS, 4, True, True, control, progress=counts.append)
     assert sorted(counts) == [1, 128, 256], counts
+    assert set(candidates) == {form, "Catalogs/Example.xml"}, candidates
+    assert scan(True, False)[2] == [form]
+    assert not scan(False, True)[2]
     rollback = {os.sep.join(rel.split("/")): stamp[:3] if stat.S_ISDIR(stamp[2]) else stamp
                 for rel, stamp in inventory}
     assert rollback == project_setup.publication_inventory(root)
@@ -118,7 +144,7 @@ def check_export(base):
             assert before == stamp(str(target / rel)), rel
     control.stop()
     try:
-        core.export_tree(target, sources.METADATA_DIRS, 4, control)
+        core.export_tree(target, sources.METADATA_DIRS, 4, True, True, control)
     except OperationStopped:
         pass
     else:
@@ -316,7 +342,7 @@ def module_search(base):
 
 
 def exercise(base):
-    check_link_rejection(base)
+    check_link_fallback(base)
     check_export(base)
     root = base / "Исходники"
     root.mkdir()
