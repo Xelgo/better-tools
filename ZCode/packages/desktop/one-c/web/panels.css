@@ -70,6 +70,7 @@ main > [data-dock-edge] .dock > aside { min-height: 170px; }
   cursor: grab;
 }
 .dock .dockInactive { display: none !important; }
+main.panelZoom :is([data-dock-edge], .dockRail) { display: none; }
 .dock > .panel.panelZoom {
   position: fixed;
   inset: var(--panel-inset);

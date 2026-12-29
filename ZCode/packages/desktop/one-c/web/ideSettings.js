@@ -75,6 +75,7 @@ window.ideSettings = (() => {
     ["dbgTerminate", tr("Завершить отладку"), ""],
     ["dbgShowErrors", tr("Остановка по ошибке"), ""],
     ["save", tr("Сохранить текущую вкладку"), "Ctrl+S", "save"],
+    ["editorZoom", tr("Развернуть редактор"), ""],
     ["panelToggle", tr("Свойства или структура модуля"), "F4", "panelToggle"],
     ["toggleProblems", tr("Проблемы"), "Ctrl+Shift+M", "toggleProblems"],
     ["searchModules", tr("Найти в модулях"), "Ctrl+Shift+F"],
@@ -206,6 +207,7 @@ window.ideSettings = (() => {
   function run(id) {
     const button = commands.find(([other]) => other === id)?.[3];
     if (id === "debug") debugTools.startOrContinue();
+    else if (id === "editorZoom") panelDock.toggleEditor?.();
     else if (id === "definition") bslContext.goToDefinition();
     else if (id === "findUsages") usageSearch.start();
     else if (id === "update") projects.updateDefault();

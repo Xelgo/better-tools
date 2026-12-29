@@ -316,18 +316,20 @@ async function showInTree(n, open = false) {
   const target = treeSelection(n);
   const clear = gitTree.filtering() && !gitTree.marked(target);
   if (clear) $("changedOnly").click();
-  locate(n);
+  locate(n, !open);
   if (open) await choose(n);
   if (clear && (!open || !$("status").classList.contains("error"))) status(tr('Снят отбор "Только изменённые"'));
 }
-function locate(n) {
+function locate(n, revealPanel = true) {
   if (!n) return;
   if (subsystemPaths && !pathOf(n).some((p) => subsystemPaths.has(p.path)))
     window.clearSubsystems();
   filter.value = "";
   selected = n;
-  $("navigator").hidden = false;
-  panelDock.refresh?.("navigator");
+  if (revealPanel || !panelDock.editorZoomed?.()) {
+    $("navigator").hidden = false;
+    panelDock.refresh?.("navigator");
+  }
   const path = navigatorPath(treeSelection());
   for (const node of path) gitTree.folded.delete(node);
   for (const parent of path.slice(0, -1)) parent.open = true;
@@ -399,6 +401,7 @@ function closeOwners(owners, next, reopening = false){
       $("palette").replaceChildren();
       notice(tr("Выберите объект в навигаторе"));
       gitTools.showComparison();
+      if (!reopening && $("gitDiff").hidden && panelDock.editorZoomed?.()) panelDock.restoreZoom();
       showInspector(false);
       status(tr("Локальная выгрузка"));
     }
@@ -604,10 +607,12 @@ function refreshDocumentAccess(t) {
   else if (t.doc) paintDocument(t);
 }
 async function activate(t, fromTabs = false, restoring = false) {
-  if (!restoring) panelDock.restoreZoom?.();
+  if (!restoring) panelDock.focusEditor?.(false);
   // Restoring the previous tab must not cancel a selection still waiting for expand().
   if (!restoring) ++treeRequest;
   const request = ++activationRequest;
+  // 重选当前页签也要覆盖未完成的切换并同步导航树，但不重建表单或隐藏属性面板。
+  const reselected = fromTabs && active === t && t.ready && $("gitDiff").hidden;
   if (active?.mode === "dcs" && active !== t && !dcsEditor.flush(active)) return;
   const deferred = t.n.deferred;
   if (deferred) {
@@ -645,7 +650,8 @@ async function activate(t, fromTabs = false, restoring = false) {
     structured = form || mode === "object",
     visual = structured || visualFiles.includes(mode);
   if (!fromTabs) selected = tabTreeNode(t);
-  else if ($("linkWithEditor").ariaPressed === "true") locate(tabTreeNode(t));
+  else if ($("linkWithEditor").ariaPressed === "true") locate(tabTreeNode(t), false);
+  if (reselected) return t;
   window.bslDiagnostics?.selectionChanged();
   drawTabs();
   $("tools").style.visibility = "visible";
