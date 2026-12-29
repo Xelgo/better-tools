@@ -1,5 +1,6 @@
 """Read-only file exports with a real child process and a stand-in for the platform."""
 
+from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -19,6 +20,7 @@ import app
 from check_forms import descriptor
 import fast_ibcmd
 import ibcmd_auth
+from infobase_sync import Update
 from platform1c import command_connection, connection
 from platform_execution import IbcmdBatch
 from platform_paths import program
@@ -29,6 +31,10 @@ import standalone
 import storage
 
 
+FORM = "Catalogs/Items/Forms/Edit/Ext/Form.xml"
+KNOWN = b"fe115cc8-9e33-4684-a166-bd5136fe7a9f"
+OTHER = b"019d7b0a-ddd5-4444-9fdd-111111111111"
+EVENT = b'<Event name="' + KNOWN + b'">Handler</Event>'
 CHILD = """
 from pathlib import Path
 import json, os, sys, time
@@ -51,6 +57,10 @@ else:
     for name in ("Configuration.xml", "ConfigDumpInfo.xml"):
         if mode != name:
             (target / name).write_bytes((root / name).read_bytes())
+    if (root / "Form.xml").exists():
+        form = target / "Catalogs/Items/Forms/Edit/Ext/Form.xml"
+        form.parent.mkdir(parents=True)
+        form.write_bytes((root / "Form.xml").read_bytes())
     if mode == "error":
         print("[ERROR] cannot export", file=sys.stderr)
     if mode == "exit":
@@ -92,7 +102,12 @@ class FastExport(unittest.TestCase):
             if args[0] != self.folder / program("ibcmd"):
                 return spawn(args, **options)
             self.stock.append(args)
-            if "export" in args:
+            if "objects" in args:
+                target = Path(next(a[6:] for a in args[1:] if str(a).startswith("--out=")))
+                (target / FORM).parent.mkdir(parents=True)
+                (target / FORM).write_bytes(b'<Form><Event name="BeforeWrite">Other</Event></Form>')
+                (target / "ConfigDumpInfo.xml").write_bytes(b"partial")
+            elif "export" in args:
                 target = next(item for item in args[1:] if isinstance(item, Path))
                 self.assertFalse(target.exists())
                 target.mkdir()
@@ -148,6 +163,7 @@ class FastExport(unittest.TestCase):
         self.assertEqual(len(self.calls()), 3)
 
     def test_import_with_kept_connection(self):
+        (self.root / "Form.xml").write_bytes(b"<Form>" + EVENT + b"</Form>")
         ws = app.Workspace(app.Dump(self.area))
         self.addCleanup(ws.close)
         ws.platform.versions = {self.folder.name: self.folder}
@@ -167,6 +183,10 @@ class FastExport(unittest.TestCase):
         self.assertFalse(self.stock)
         self.assertTrue((outside / "Imported/cf/Configuration.xml").is_file())
         binding, = ws.state["apps"]
+        expected = b"<Form>" + EVENT.replace(KNOWN, b"OnChange") + b"</Form>"
+        self.assertEqual((outside / "Imported/cf" / FORM).read_bytes(), expected)
+        snapshot = Update(ws, binding, ws.state["projects"], {"command": "update"}).saved("")
+        self.assertEqual(snapshot["files"][FORM], sha256(expected).hexdigest())
         self.assertTrue(binding["base"]["keepConnection"])
         self.assertEqual(binding["base"]["protectedPassword"], "stored")
         self.assertIn("Логин и пароль проверит 1С", str(ws.events.read(0)))
@@ -181,6 +201,40 @@ class FastExport(unittest.TestCase):
         self.assertIn("Проверьте логин и пароль 1С в свойствах приложения", ws.platform.progress["message"])
         self.assertTrue(self.stock)
         self.assertEqual(len(self.calls()), 3)
+
+    def test_event_preserves_bytes(self):
+        before = b'\xef\xbb\xbf<Form>\r\n<!--' + EVENT + b'--><![CDATA[' + EVENT + b']]><Table>\r\n'
+        after = b'</Table><Other name="' + KNOWN + b'"/></Form>\r\n'
+        (self.root / "Form.xml").write_bytes(before + EVENT + EVENT.replace(KNOWN, KNOWN.upper()) + after)
+        self.read()
+        self.assertEqual((self.out / FORM).read_bytes(), before + EVENT.replace(KNOWN, b"OnChange") * 2 + after)
+        self.assertFalse(self.stock)
+        self.assertFalse(self.events)
+
+    def test_unknown_event_without_login(self):
+        unknown = EVENT.replace(KNOWN, OTHER)
+        (self.root / "Form.xml").write_bytes(b"<Form>" + EVENT + unknown + b"</Form>")
+        self.read()
+        self.assertEqual((self.out / FORM).read_bytes(), b"<Form>" + EVENT.replace(KNOWN, b"OnChange") + unknown + b"</Form>")
+        self.assertFalse(self.stock)
+        (level, message), = self.events
+        self.assertEqual(level, "warning")
+        self.assertIn(FORM, message)
+        self.assertIn(OTHER.decode(), message)
+        self.assertIn("логин 1С", message)
+
+    def test_unknown_event_with_login(self):
+        self.base.update(user="Tester")
+        (self.root / "Form.xml").write_bytes(b"<Form>" + EVENT.replace(KNOWN, OTHER) * 2 + b"</Form>")
+        self.read()
+        args, = self.stock
+        self.assertEqual(args[1:4], ["config", "export", "objects"])
+        self.assertIn("Catalog.Items.Form.Edit", args)
+        self.assertIn("--user=Tester", args)
+        self.assertEqual((self.out / FORM).read_bytes(), b'<Form><Event name="BeforeWrite">Other</Event></Form>')
+        self.assertEqual((self.out / "ConfigDumpInfo.xml").read_bytes(), (self.root / "ConfigDumpInfo.xml").read_bytes())
+        self.assertEqual([row[0][2] for row in self.calls()], ["generation-id", "export", "generation-id"])
+        self.assertFalse(self.activity.fast_exported)
 
     def test_import_plan(self):
         def run():
@@ -287,7 +341,7 @@ class FastExport(unittest.TestCase):
         template = self.out / "Templates/Example/Ext/Template.xml"
         template.parent.mkdir(parents=True)
         template.write_bytes(other + raw)
-        fast_ibcmd.mac_shortcuts(self.out)
+        fast_ibcmd.normalize_xml(self.out, mac=True)
         self.assertEqual(template.read_bytes(), other + raw)
         stock = other + raw.replace(b"Ctrl+", b"Cmd+").replace(b"Alt+", b"Option+")
         self.assertEqual(path.read_bytes(), stock)

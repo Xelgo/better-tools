@@ -278,7 +278,7 @@ class SnapshotOwner(unittest.TestCase):
         def fast(folder, base, output, **options):
             self.db.export(folder, base, output, **options)
             write(output, obj, raw.replace("Cmd+Option+", "Ctrl+Alt+"))
-            fast_ibcmd.mac_shortcuts(output)
+            fast_ibcmd.normalize_xml(output, mac=True)
 
         with patch("project_setup.export", fast):
             project = self.load(ws, bind=True, base=self.base("db", useStandalone=True))

@@ -1,6 +1,8 @@
 """Import admission, exclusive publication and rollback with a stand-in for Designer."""
 
+import errno
 import json
+import shutil
 import os
 from pathlib import Path
 import sys
@@ -16,8 +18,11 @@ sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "ZCode/packages/desktop/one-c")]
 import app
 from check_forms import descriptor, write
 from language import using
-from project_setup import destination
+from process_log import ProcessLog
+from project_setup import destination, export_projects
+from reader_processes import OperationStopped
 import storage
+import project_removal
 
 
 class InfobaseImport(unittest.TestCase):
@@ -117,6 +122,163 @@ class InfobaseImport(unittest.TestCase):
         warning, = [e for e in self.ws.events.read(0)["entries"] if e["details"] == "watcher"]
         self.assertEqual(warning["source"], "Projects")
         self.assertEqual(warning["message"], "Project imported. Could not refresh file watchers.")
+
+    def test_rename_preserves_identity_and_settings(self):
+        target = self.area / "Imported"
+        original = []
+
+        def capture(*args, **options):
+            self.dump(*args, **options)
+            original.append(args[2].parent.stat())
+
+        self.export.side_effect = capture
+        with patch("shutil.copyfileobj", wraps=shutil.copyfileobj) as copies:
+            result = self.finish(self.change())
+        self.assertEqual(result["state"], "done", result)
+        copies.assert_not_called()
+        self.assertTrue(os.path.samestat(original[0], target.stat()))
+        self.assertTrue((target / "cf/.BetterTools/.gitignore").is_file())
+        self.assertIn("Перенос файлов в проект", [s["title"] for s in result["steps"]])
+
+    def test_reserved_empty_folder_is_restored(self):
+        target = self.area / "Imported"
+        target.mkdir()
+        with patch.object(self.ws, "save", side_effect=ValueError("registration failure")):
+            result = self.finish(self.change())
+        self.assertIn("registration failure", result["message"])
+        self.assertEqual(list(target.iterdir()), [])
+        self.assertEqual(self.finish(self.change())["state"], "done")
+
+    def test_busy_windows_folder_uses_verified_copy(self):
+        busy = PermissionError("sharing violation")
+        busy.winerror = 32
+        with patch("project_setup.rename_new", side_effect=busy) as moves:
+            result = self.finish(self.change())
+        self.assertEqual(result["state"], "done", result)
+        self.assertEqual(moves.call_count, 3)
+        step, = [s for s in result["steps"] if s["title"] == "Перенос файлов в проект"]
+        self.assertEqual((step["files"], step["fileCount"]), (3, 3))
+
+    def test_corrupt_copy_stops_registration(self):
+        with (patch("project_setup.rename_new", side_effect=OSError(errno.EXDEV, "volume")),
+              patch("project_setup.file_digest") as digest):
+            digest.return_value.digest.return_value = b"corrupt"
+            result = self.finish(self.change())
+        self.assertIn("Копия не прошла проверку", result["message"])
+        self.assert_empty_registry()
+        self.assertFalse((self.area / "Imported").exists())
+
+    def test_foreign_files_survive_rollback(self):
+        target = self.area / "Imported/cf"
+
+        def fail(state):
+            (target / "Configuration.xml").write_bytes(b"changed by user")
+            (target / "extra").write_bytes(b"new")
+            raise ValueError("registration failure")
+
+        with patch.object(self.ws, "save", fail):
+            self.assertEqual(self.finish(self.change())["state"], "error")
+        self.assert_empty_registry()
+        self.assertEqual((target / "Configuration.xml").read_bytes(), b"changed by user")
+        self.assertEqual((target / "extra").read_bytes(), b"new")
+        self.assertFalse((target / "ConfigDumpInfo.xml").exists())
+
+    def test_late_file_wins(self):
+        target = self.area / "Imported"
+
+        def claim(parent, name):
+            path = destination(parent, name)
+            path.write_bytes(b"claimed")
+            return path
+
+        with patch("project_setup.destination", side_effect=claim):
+            self.assertEqual(self.finish(self.change())["state"], "error")
+        self.assertEqual(target.read_bytes(), b"claimed")
+        self.assert_empty_registry()
+
+    def extensions(self, activity, parent):
+        paths = {name: parent / name for name in ("One", "Two")}
+
+        def export(folder, base, path, *, extension, **options):
+            fields = "<ConfigurationExtensionPurpose>Patch</ConfigurationExtensionPurpose>"
+            write(path, "Configuration.xml", descriptor("Configuration", extension, properties=fields))
+            write(path, "Ext/Module.bsl", "// " + extension)
+        self.export.side_effect = export
+        return export_projects(self.root, {}, parent, paths, activity)
+
+    def test_return_both_extensions_by_rename(self):
+        with storage.workspace_scope(self.ws), patch("project_setup.rename_new", wraps=storage.rename_new) as moves:
+            with self.assertRaisesRegex(ValueError, "registration failure"):
+                with self.extensions(ProcessLog(lambda _: None, "test", 1), self.root):
+                    self.assertTrue((self.root / "One/.BetterTools/.gitignore").is_file())
+                    self.assertTrue((self.root / "Two/Ext/Module.bsl").is_file())
+                    raise ValueError("registration failure")
+            self.assertEqual(moves.call_count, 4)
+            self.assertEqual([c.args for c in moves.call_args_list[2:]],
+                             [c.args[::-1] for c in reversed(moves.call_args_list[:2])])
+        for name in ("One", "Two"):
+            self.assertFalse((self.root / name).exists())
+
+    def test_cross_volume_verified_copy_and_cancel(self):
+        snapshots = []
+        activity = ProcessLog(snapshots.append, "test", 1)
+        with storage.workspace_scope(self.ws), patch("project_setup.rename_new", side_effect=OSError(errno.EXDEV, "volume")):
+            with self.extensions(activity, self.root):
+                self.assertEqual((self.root / "Two/Ext/Module.bsl").read_text("utf-8-sig"), "// Two")
+            self.assertEqual(snapshots[-1]["steps"][-1]["files"], 3)
+            self.assertEqual(snapshots[-1]["steps"][-1]["fileCount"], 3)
+
+        def stop(snapshot):
+            if snapshot["steps"][-1].get("files"):
+                activity.control.stop()
+
+        activity = ProcessLog(stop, "test", 1)
+        with storage.workspace_scope(self.ws), patch("project_setup.rename_new", side_effect=OSError(errno.EXDEV, "volume")):
+            with self.assertRaises(OperationStopped), self.extensions(activity, self.area):
+                self.fail("cancelled export reached registration")
+        self.assertFalse((self.area / "One").exists())
+        self.assertFalse((self.area / "Two").exists())
+
+    def test_import_while_old_files_are_being_removed(self):
+        def dump(*args, **options):
+            self.dump(*args, **options)
+            write(args[2], "Ext/SessionModule.bsl", "// source")
+
+        self.export.side_effect = dump
+        self.assertEqual(self.finish(self.change())["state"], "done")
+        root = self.area / "Imported/cf"
+        marker = root / ".BetterTools/.gitignore"
+        before = marker.stat()
+        entered, release = threading.Event(), threading.Event()
+        caller = threading.current_thread()
+        delete = project_removal.delete_directory
+
+        def held(*args, **kwargs):
+            self.assertIsNot(threading.current_thread(), caller)
+            entered.set()
+            if not release.wait(10):
+                raise AssertionError("Missing test signal")
+            return delete(*args, **kwargs)
+
+        with patch("project_removal.delete_directory", held):
+            try:
+                result = self.ws.change(dict(op="detach", revision=1, id="main", deleteSources=True))
+                self.assertEqual(result["projects"], [])
+                self.assertTrue(entered.wait(5))
+                self.assertFalse((root / "Configuration.xml").exists())
+                self.assertFalse(self.ws.busy())
+                self.assertEqual(self.ws.progress()["removals"][0]["state"], "running")
+                second = self.finish(self.change())
+                self.assertEqual(second["state"], "done", second)
+            finally:
+                release.set()
+        self.ws.removals.worker.join()
+        job, = self.ws.progress()["removals"]
+        self.assertEqual(job["state"], "done", job)
+        self.assertEqual(job["process"]["steps"][-1]["files"], 3)
+        self.assertTrue(os.path.samestat(before, marker.stat()))
+        self.assertTrue((root / "Configuration.xml").is_file())
+        self.assertTrue((root / "Ext/SessionModule.bsl").is_file())
 
     def test_export_error_leaves_no_project(self):
         self.export.side_effect = OSError("Export failure")

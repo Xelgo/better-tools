@@ -137,6 +137,8 @@ def manifest(root, check):
                 info = path.lstat()  # Windows DirEntry.stat omits the volume and file identifiers.
                 if linked(entry):
                     raise ValueError(tr("Перенос остановлен. Обнаружена ссылка · {path}", {'path': format(path)}))
+                if name.startswith(".bt-removing-") and is_service_path(Path(name)):
+                    raise ValueError(tr("Осталась служебная копия 1С. Проверьте рабочую область · {path}", {"path": str(path)}))
                 if name == ".git":
                     raise ValueError(tr("Обнаружен вложенный репозиторий Git · {path}", {'path': format(path)}))
                 if name.endswith(".1cd"):

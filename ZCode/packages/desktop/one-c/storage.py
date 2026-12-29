@@ -8,6 +8,7 @@ from functools import wraps
 from hashlib import file_digest, sha256
 import shutil
 import stat
+import sys
 import json
 import os
 from pathlib import Path
@@ -253,6 +254,8 @@ def process_env(env=None):
 
 def is_service_path(path):
     parts = [p.lower() for p in path.parts]
+    if any(part.startswith(".bt-removing-") and re.fullmatch(r"\.bt-removing-[a-f0-9]{32}-\d+", part) for part in parts):
+        return True
     return ".bettertools" in parts or any(
         pair in {(".build", "bettertools"), (".metadata", "bettertools"), (".better-tools", "logs")}
         for pair in zip(parts, parts[1:])
@@ -350,6 +353,28 @@ def restore_files(removed, backup, error, *, recursive=False):
             error.strerror += "\n" + message
         else:
             error.args = (f"{error}\n{message}",)
+
+
+def rename_new(source, target):
+    """Rename atomically, including the case of an empty competing directory."""
+    checked(source)
+    checked(target)
+    if os.name == "nt":
+        source.rename(target)
+        return
+    # POSIX rename 会覆盖刚出现的空目录。检查后再 rename 仍有竞争窗口。
+    import ctypes
+    libc = ctypes.CDLL(None, use_errno=True)
+    old, new = os.fsencode(source), os.fsencode(target)
+    if sys.platform == "darwin" and hasattr(libc, "renamex_np"):
+        result = libc.renamex_np(old, new, 4)  # RENAME_EXCL
+    elif sys.platform == "linux" and hasattr(libc, "renameat2"):
+        result = libc.renameat2(-100, old, -100, new, 1)  # AT_FDCWD, RENAME_NOREPLACE
+    else:
+        raise OSError(errno.ENOTSUP, os.strerror(errno.ENOTSUP))
+    if result:
+        code = ctypes.get_errno()
+        raise OSError(code, os.strerror(code), str(target))
 
 
 def move_verified(source, target, *, on_verified=None):

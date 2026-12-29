@@ -270,6 +270,7 @@ window.projects = (() => {
       filter.value = "";
       treeSearch.update();
       if (!roots.length) notice("");
+      if (body.deleteSources && !result.removalError) { processes.show(true); void refreshProgress(); }
       return result.removalError;
     }
     if (!previousCount && roots.length) {
