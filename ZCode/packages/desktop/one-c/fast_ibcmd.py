@@ -338,7 +338,7 @@ def parallel_export(family, base, work, out, activity):
         return before
 
 
-def export(folder, base, target, on_return=None, *, prepare=None):
+def export(folder, base, target, on_return=None, *, prepare=None, before_write=None):
     activity = reader_processes.current_activity()
     family = ready(folder, base, activity)
     if not family:
@@ -376,6 +376,8 @@ def export(folder, base, target, on_return=None, *, prepare=None):
                     changed.add(rel.as_posix())
             reader_processes.check_batch()
             publishing = True
+            if before_write:
+                before_write(target)
             if existing:
                 for child in list(out.iterdir()):
                     move_verified(child, target / child.name)

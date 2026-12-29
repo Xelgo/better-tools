@@ -188,19 +188,15 @@ class FastExport(unittest.TestCase):
                        extensions=[], label="Imported", bind=True)
         expected = b"<Form>" + EVENT.replace(KNOWN, b"OnChange") + b"</Form>"
 
-        def publish(source, target):
-            self.assertEqual((source / "cf" / FORM).read_bytes(), expected)
-            storage.rename_new(source, target)
-
         with patch("ibcmd_auth.set_password", side_effect=lambda b, _: b.update(protectedPassword="stored")), \
-                patch("project_setup.rename_new", side_effect=publish) as rename, \
+                patch("project_setup.rename_new") as rename, \
                 patch.object(ws, "start_main_connection") as connect:
             ws.change(request)
             deadline = time.monotonic() + 10
             while ws.busy() and time.monotonic() < deadline:
                 time.sleep(0.02)
             self.assertEqual(ws.platform.progress["state"], "done", ws.platform.progress)
-            rename.assert_called_once()
+            rename.assert_not_called()
             connect.assert_not_called()
         self.assertFalse(self.stock)
         self.assertTrue((outside / "Imported/cf/Configuration.xml").is_file())

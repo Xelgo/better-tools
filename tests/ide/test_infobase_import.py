@@ -28,6 +28,7 @@ from project_setup import destination, export_projects
 from reader_processes import OperationStopped
 import storage
 import project_removal
+import project_setup
 
 
 class InfobaseImport(unittest.TestCase):
@@ -54,7 +55,8 @@ class InfobaseImport(unittest.TestCase):
         self.assertNotIn("useStandalone", base)
         self.assertIs(base.get("fastExport", False), False)
         self.assertFalse(options["extension"])
-        self.assertTrue(target.is_relative_to(self.ws.runtime / "tmp"))
+        if target != self.area / "Imported/cf":
+            self.assertTrue(target.is_relative_to(self.ws.runtime / "tmp"))
         write(target, "Configuration.xml", descriptor("Configuration", "Fixture"))
         write(target, "ConfigDumpInfo.xml", "<ConfigDumpInfo><ConfigVersions/></ConfigDumpInfo>")
 
@@ -231,22 +233,77 @@ class InfobaseImport(unittest.TestCase):
         self.assertEqual(warning["source"], "Projects")
         self.assertEqual(warning["message"], "Project imported. Could not refresh file watchers.")
 
-    def test_rename_preserves_identity_and_settings(self):
+    def test_direct_import_preserves_identity_and_settings(self):
         target = self.area / "Imported"
         original = []
 
         def capture(*args, **options):
             self.dump(*args, **options)
+            self.assertEqual(args[2], target / "cf")
             original.append(args[2].parent.stat())
 
         self.export.side_effect = capture
-        with patch("shutil.copyfileobj", wraps=shutil.copyfileobj) as copies:
+        with (patch("project_setup.import_staging", side_effect=AssertionError("staging")),
+              patch("project_setup.copy_project", side_effect=AssertionError("copy")),
+              patch("shutil.copyfileobj", wraps=shutil.copyfileobj) as copies):
             result = self.finish(self.change())
         self.assertEqual(result["state"], "done", result)
         copies.assert_not_called()
         self.assertTrue(os.path.samestat(original[0], target.stat()))
         self.assertTrue((target / "cf/.BetterTools/.gitignore").is_file())
-        self.assertIn("Перенос файлов в проект", [s["title"] for s in result["steps"]])
+        self.assertNotIn("Перенос файлов в проект", [s["title"] for s in result["steps"]])
+
+    def test_interrupted_direct_export_keeps_other_writes_and_can_retry(self):
+        target = self.area / "Imported/cf"
+
+        def interrupt(*args, **options):
+            self.assertEqual(args[2], target)
+            write(target, "Configuration.xml", "partial")
+            write(target, "notes.txt", "mine")
+            self.ws.platform.active.stop()
+            self.ws.platform.active.check()
+
+        self.export.side_effect = interrupt
+        self.assertEqual(self.finish(self.change())["state"], "cancelled")
+        self.assert_empty_registry()
+        self.assertFalse(target.parent.exists())
+        saved, = (self.ws.runtime / "imports").rglob("Configuration.xml")
+        self.assertEqual(saved.read_text("utf-8-sig"), "partial")
+        self.assertEqual((saved.parent / "notes.txt").read_text("utf-8-sig"), "mine")
+        self.assertTrue(any(str(saved.parent.relative_to(self.area)) in e["message"] for e in self.ws.events.read(0)["entries"]))
+        self.export.side_effect = self.dump
+        self.assertEqual(self.finish(self.change())["state"], "done")
+
+    def test_direct_batch_fails_on_second_extension(self):
+        paths = {"": self.root / "New/cf", "One": self.root / "New/cfe/One", "Two": self.root / "New/cfe/Two"}
+        activity = ProcessLog(lambda _: None, "test", 7)
+
+        def dump(folder, base, target, *, extension, **kwargs):
+            self.assertEqual(target, paths[extension])
+            self.assertTrue(all(path.is_dir() for path in paths.values()))
+            fields = "<ConfigurationExtensionPurpose>Patch</ConfigurationExtensionPurpose>" if extension else ""
+            write(target, "Configuration.xml", descriptor("Configuration", extension or "Main", properties=fields))
+            if extension == "Two":
+                raise ValueError("failed second extension")
+
+        self.export.side_effect = dump
+        with storage.workspace_scope(self.ws), self.assertRaisesRegex(ValueError, "failed second extension"):
+            with export_projects(self.root, {}, self.root, paths, activity):
+                self.fail("partial registration")
+        self.assertFalse((self.root / "New").exists())
+
+    def test_file_added_before_platform_launch_is_not_overwritten(self):
+        target = self.area / "Imported/cf/Configuration.xml"
+
+        def generation(*args):
+            write(target.parent, target.name, "mine")
+            return "a" * 40
+
+        with patch("project_setup.generation_id", generation):
+            self.assertEqual(self.finish(self.change())["state"], "error")
+        self.export.assert_not_called()
+        self.assertEqual(target.read_text("utf-8-sig"), "mine")
+        self.assert_empty_registry()
 
     def test_reserved_empty_folder_is_restored(self):
         target = self.area / "Imported"
@@ -258,6 +315,7 @@ class InfobaseImport(unittest.TestCase):
         self.assertEqual(self.finish(self.change())["state"], "done")
 
     def test_busy_windows_folder_uses_verified_copy(self):
+        (self.area / "Imported/cf").mkdir(parents=True)  # Reimport with an existing layout.
         busy = PermissionError("sharing violation")
         busy.winerror = 32
         with patch("project_setup.rename_new", side_effect=busy) as moves:
@@ -290,6 +348,7 @@ class InfobaseImport(unittest.TestCase):
                     self.assertEqual(acl(shared / name), acl(reference))
 
     def test_cleanup_failure_does_not_undo_registration_or_notification(self):
+        (self.area / "Imported/cf").mkdir(parents=True)  # Reimport with an existing layout.
         remove = shutil.rmtree
         locked = []
 
@@ -315,13 +374,14 @@ class InfobaseImport(unittest.TestCase):
                             for call in events.call_args_list))
 
     def test_corrupt_copy_stops_registration(self):
+        (self.area / "Imported/cf").mkdir(parents=True)  # Reimport with an existing layout.
         with (patch("project_setup.rename_new", side_effect=OSError(errno.EXDEV, "volume")),
               patch("project_setup.file_digest") as digest):
             digest.return_value.digest.return_value = b"corrupt"
             result = self.finish(self.change())
         self.assertIn("Копия не прошла проверку", result["message"])
         self.assert_empty_registry()
-        self.assertFalse((self.area / "Imported").exists())
+        self.assertEqual(list((self.area / "Imported/cf").iterdir()), [])
 
     def test_foreign_files_survive_rollback(self):
         target = self.area / "Imported/cf"
@@ -339,12 +399,13 @@ class InfobaseImport(unittest.TestCase):
         self.assertFalse((target / "ConfigDumpInfo.xml").exists())
 
     def test_save_during_return_survives_staging_cleanup(self):
+        (self.area / "Imported/cf").mkdir(parents=True)  # Reimport with an existing layout.
         target = self.area / "Imported"
 
         def race(source, destination):
-            if source == target:
-                write(source, "cf/Ext/Late.bsl", "// saved at rollback")
-                (source / "cf/Configuration.xml").write_bytes(b"later version")
+            if source == target / "cf":
+                write(source, "Ext/Late.bsl", "// saved at rollback")
+                (source / "Configuration.xml").write_bytes(b"later version")
             storage.rename_new(source, destination)
 
         with (patch("project_setup.rename_new", side_effect=race),
@@ -368,7 +429,7 @@ class InfobaseImport(unittest.TestCase):
         self.assertEqual(target.read_bytes(), b"claimed")
         self.assert_empty_registry()
 
-    def extensions(self, activity, parent):
+    def extensions(self, activity, parent, *, staged=False):
         paths = {name: parent / name for name in ("One", "Two")}
 
         def export(folder, base, path, *, extension, **options):
@@ -376,12 +437,14 @@ class InfobaseImport(unittest.TestCase):
             write(path, "Configuration.xml", descriptor("Configuration", extension, properties=fields))
             write(path, "Ext/Module.bsl", "// " + extension)
         self.export.side_effect = export
+        if staged:
+            return project_setup.staged_export_projects(self.root, {}, parent, paths, activity)
         return export_projects(self.root, {}, parent, paths, activity)
 
     def test_return_both_extensions_by_rename(self):
         with storage.workspace_scope(self.ws), patch("project_setup.rename_new", wraps=storage.rename_new) as moves:
             with self.assertRaisesRegex(ValueError, "registration failure"):
-                with self.extensions(ProcessLog(lambda _: None, "test", 1), self.root):
+                with self.extensions(ProcessLog(lambda _: None, "test", 1), self.root, staged=True):
                     self.assertTrue((self.root / "One/.BetterTools/.gitignore").is_file())
                     self.assertTrue((self.root / "Two/Ext/Module.bsl").is_file())
                     raise ValueError("registration failure")
@@ -399,7 +462,7 @@ class InfobaseImport(unittest.TestCase):
         snapshots = []
         activity = ProcessLog(snapshots.append, "test", 1)
         with storage.workspace_scope(self.ws), patch("project_setup.rename_new", side_effect=OSError(errno.EXDEV, "volume")):
-            with self.extensions(activity, self.root):
+            with self.extensions(activity, self.root, staged=True):
                 self.assertEqual((self.root / "Two/Ext/Module.bsl").read_text("utf-8-sig"), "// Two")
             counts = [(step["files"], step["fileCount"]) for s in snapshots if (step := transfer(s))]
             self.assertEqual(counts, sorted(counts))
@@ -413,7 +476,7 @@ class InfobaseImport(unittest.TestCase):
 
         activity = ProcessLog(stop, "test", 1)
         with storage.workspace_scope(self.ws), patch("project_setup.rename_new", side_effect=OSError(errno.EXDEV, "volume")):
-            with self.assertRaises(OperationStopped), self.extensions(activity, self.area):
+            with self.assertRaises(OperationStopped), self.extensions(activity, self.area, staged=True):
                 self.fail("cancelled export reached registration")
         self.assertFalse((self.area / "One").exists())
         self.assertFalse((self.area / "Two").exists())
@@ -595,7 +658,6 @@ class InfobaseImport(unittest.TestCase):
         target = self.area / "Imported"
 
         def competing_export(*args, **options):
-            target.mkdir()
             (target / "mine.txt").write_bytes(b"mine")
             self.dump(*args, **options)
 

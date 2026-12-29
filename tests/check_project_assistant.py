@@ -76,6 +76,7 @@ def first_import(area, browser, env):
     export = project_setup.export
 
     def paused_export(*args, **kwargs):
+        assert args[2] == area / "Первый/cf", args[2]
         entered.set()
         assert release.wait(20), "Мастер не вернул управление во время выгрузки"
         return export(*args, **kwargs)
@@ -294,6 +295,8 @@ def exercise(root, pw, platform_version):
         expect(page.locator("#wsApply")).to_be_disabled()
         page.fill("#wsBase", "Учебная")
         page.press("#wsBase", "Enter")
+        # Wait for the saved choice before attempting to toggle the checkbox.
+        expect(page.locator("#wsEngine")).to_be_enabled()
         page.check("#wsEngine")
         expect(page.locator("#wsPassword")).to_have_value("")
         page.select_option("#wsVersion", version)
@@ -351,6 +354,7 @@ def exercise(root, pw, platform_version):
         expect(page.locator("#processes")).to_be_visible()
         expect(page.locator("#processState")).to_have_text("Готово", timeout=90000)
         expect(page.locator("#processSteps")).to_contain_text("Пример")
+        expect(page.locator("#processSteps")).not_to_contain_text("Перенос файлов в проект")
         expect(page.locator("#processSteps")).to_contain_text("Потоков: 3")
         expect(page.locator("#processSteps .processCode")).to_have_text(["0"] * 6)
         expect(page.locator("#processSteps")).to_contain_text("ibcmd config generation-id --extension")
