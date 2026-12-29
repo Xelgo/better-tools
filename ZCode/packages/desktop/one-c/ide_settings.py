@@ -142,7 +142,7 @@ def stored(workspace, name):
 
 def import_mode(workspace, body):
     """Keep export and post-import choices independent, keyed by the base in this workspace."""
-    keys = {"useStandalone": "", "workStandalone": "work:", "keepConnection": "keep:"}
+    keys = {"useStandalone": "", "fastExport": "fast:", "workStandalone": "work:", "keepConnection": "keep:"}
     if any(name in body and type(body[name]) is not bool for name in keys):
         raise ValueError(tr("Проверьте формат настроек IDE"))
     if "folder" in body:
@@ -211,6 +211,11 @@ def page(workspace, html, preferred=""):
     if language.resolve(choice, preferred) == "en":
         html = language.english(html)
     if platform := getattr(workspace, "platform", None):
+        import fast_ibcmd
+
+        fast = [v for v in platform.versions if fast_ibcmd.supported_family(v)]
+        attributes += f'data-fast-builds="{escape(" ".join(fast))}" '
+        attributes += f'data-fast-families="{escape(", ".join(fast_ibcmd.PROVEN_FAMILIES))}" '
         builds = [v for v, folder in platform.versions.items() if available(folder / program("ibcmd"))]
         attributes += f'data-ibcmd-versions="{escape(" ".join(builds))}" '
     theme, toolbar = stored(workspace, "theme"), stored_toolbar(workspace)

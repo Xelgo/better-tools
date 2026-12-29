@@ -34,6 +34,8 @@ def command_name(flags, standalone):
 
 
 def command_engine(command):
+    if command.startswith("ibcmd-rs "):
+        return "ibcmd-rs"
     if command.startswith("ibcmd "):
         return "ibcmd"
     if command.startswith("1cv8 "):
@@ -73,6 +75,9 @@ class ProcessLog:
         self.control = BatchControl(self)
         self.event = event
         self.importing = False
+        self.fast_export_failed = False
+        self.fast_export_reason = ""
+        self.fast_exported = False
         self.publish = publish
         self.title = title
         self.started = previous.get("started", time.time())
@@ -109,8 +114,15 @@ class ProcessLog:
                 self.current["engine"] = engine
             if engine in ("designer", "designerAgent"):
                 self.current["threads"] = 1
-            if engine == "ibcmd" and "config export" in command:
+            if engine in ("ibcmd", "ibcmd-rs") and "config export" in command:
                 self.current["cores"] = getattr(os, "process_cpu_count", os.cpu_count)()
+        self.publish(self.snapshot())
+
+    def command(self, name):
+        self.control.check()
+        self.current["command"] = name
+        if engine := command_engine(name):
+            self.current["engine"] = engine
         self.publish(self.snapshot())
 
     def returned(self, code):

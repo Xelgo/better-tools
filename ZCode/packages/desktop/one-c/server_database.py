@@ -141,6 +141,8 @@ def _settings(row):
     server = _field(row, "server")
     server_address(dbms, server)
     result = dict(dbms=dbms, server=server, name=_field(row, "name"))
+    if dbms == SQL_SERVER and "trustServerCertificate" in row:
+        result["trustServerCertificate"] = row["trustServerCertificate"] is True
     if row.get("windowsAuth") is True:
         if dbms != SQL_SERVER or os.name != "nt":
             raise ValueError(tr("Вход Windows в СУБД доступен только для SQL Server в Windows."))
@@ -213,24 +215,26 @@ def validate_stock(base, program, *, reading=False):
         raise error(tr("Отключите базу от кластера 1С и других автономных серверов и подтвердите это в параметрах СУБД."))
 
 
-def server_option(db):
-    if db["dbms"] == POSTGRES:
+def server_option(db, fast=False):
+    if not fast and db["dbms"] == POSTGRES:
         host, port, _ = server_address(db["dbms"], db["server"])
         return f"{host} port={port}" if port else host
     return db["server"]
 
 
-def parameters(base):
+def parameters(base, *, fast=False):
     db = base["database"]
     _settings(db)
-    args = ["--dbms=" + db["dbms"], "--db-server=" + server_option(db), "--db-name=" + db["name"]]
+    args = ["--dbms=" + db["dbms"], "--db-server=" + server_option(db, fast), "--db-name=" + db["name"]]
+    if fast and db["dbms"] == SQL_SERVER and db.get("trustServerCertificate") is True:
+        args.append("--trust-server-certificate")
     if db.get("windowsAuth"):
         return args, None
     try:
         password = ibcmd_auth.password_bytes(db) or b""
     except ValueError:
         raise ValueError(tr("Не удалось прочитать пароль СУБД. Введите его заново.")) from None
-    return [*args, "--db-user=" + db["user"], "--request-db-pwd"], password
+    return [*args, "--db-user=" + db["user"], "-W" if fast else "--request-db-pwd"], password
 
 
 def diagnostic(base, output, *, passwords=None):
@@ -259,26 +263,40 @@ def diagnostic(base, output, *, passwords=None):
     return output.strip()
 
 
-def command(base, operation):
-    dbms = "SQL Server" if base["database"]["dbms"] == SQL_SERVER else POSTGRES
-    return "ibcmd · config " + operation + " · " + dbms
+def command(base, program, operation):
+    label = program + " · config " + operation
+    if direct(base) or autonomous(base):
+        label += " · " + ("SQL Server" if base["database"]["dbms"] == SQL_SERVER else POSTGRES)
+    return label
 
 
 def failure(message):
     return ValueError(tr("{message} Для импорта через кластер выберите Конфигуратор.", {"message": message}))
 
 
+def certificate_error():
+    return tr('Не удалось проверить сертификат SQL Server. Если вы проверили сервер, включите "Доверять сертификату сервера" и повторите проверку.')
+
+
+def check_error(base, output):
+    """Classify engine errors without forwarding connection details, even in the journal."""
+    if message := problem(output, fast_sql=base["database"]["dbms"] == SQL_SERVER):
+        raise failure("ibcmd-rs · " + message)
+
+
 def unavailable():
     return tr('Сервер СУБД недоступен. Проверьте адрес и порт в поле "Сервер СУБД".')
 
 
-def problem(output, *, reading=True):
+def problem(output, *, reading=True, fast_sql=False):
     # A metadata path or a quoted source line can itself contain DBMS error words.
     text = "\n".join(line.casefold() for line in output.splitlines()
                      if not re.search(r"\.(?:xml|bsl|html|bin)\b|[/\\][^/\\]*\.\w+:\d+", line, re.I))
-    if re.search(r"invalid peer certificate|certificate verify failed|self[- ]signed certificate|"
+    if re.search(r"unknown ?issuer|invalid peer certificate|certificate verify failed|self[- ]signed certificate|"
                  r"certificate chain .*not trusted|цепочка сертификатов .*довер|"
                  r"(?:\bssl\b|\btls\b|подключени[ея] к (?:серверу|субд)).*(?:certificate|сертификат)", text):
+        if fast_sql:
+            return certificate_error()
         return tr("Не удалось проверить сертификат сервера СУБД.")
     if re.search(r"4060|3d000|cannot open database|database .* does not exist|база данных .* не существует|"
                  r"база данных отсутствует в сервере баз данных|не найдена база данных", text):
@@ -286,6 +304,8 @@ def problem(output, *, reading=True):
     if re.search(r"18456|28p01|28000|login failed|password authentication failed|authentication failed for user|"
                  r"неверн.*парол|проверку подлинности|ошибка входа пользователя", text):
         return tr("СУБД отклонила вход. Проверьте пользователя и пароль СУБД.")
+    if "visible storage definitions" in text:
+        return tr("Для проверки версии и списка расширений нужны права VIEW DEFINITION в базе SQL Server.")
     if re.search(r"lock request time out|lock timeout|code: 1222|55p03|монопольн|исключительной блокировки|"
                  r"блокировк. информационной базы|exclusive (lock|access)|infobase is locked|active sessions|активны. сеанс", text):
         if not reading:
@@ -296,10 +316,11 @@ def problem(output, *, reading=True):
         if not reading:
             return tr("Недостаточно прав в СУБД. Проверьте права на чтение и изменение базы.")
         return tr("Недостаточно прав на чтение данных СУБД. Проверьте права SELECT.")
-    if re.search(r"42p01|invalid object name|not (?:a |an )?(?:1c|infobase)|не является информационной базой", text):
+    if re.search(r"missing ordinary metadata relation|missing postgresql configuration relation|42p01|"
+                 r"invalid object name|not (?:a |an )?(?:1c|infobase)|не является информационной базой", text):
         return tr("Не найдены таблицы 1С. Выберите информационную базу 1С.")
     if re.search(r"connection refused|connect to (?:sql server|postgresql)|could not connect|failed to connect|"
-                 r"timed out|connection timeout|login timeout|unreachable|name resolution|no such host|"
+                 r"timed out|connection timeout|login timeout|unreachable|name resolution|no such host|lookup address|"
                  r"соединение с сервером баз данных разорвано администратором|отверг запрос на подключение|"
                  r"could not open a connection to sql server|не удалось подключиться|сервер недоступен|узел неизвестен", text):
         return unavailable()

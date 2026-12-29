@@ -134,18 +134,23 @@ window.createBasePicker = (bases, onSelect, browse, post) => {
 };
 
 // 导入方式和新应用的连接方式互不影响。平台限制只影响当前显示，不覆盖用户选择。
-window.createImportModes = (importMode, clear, changed, validate) => {
+window.createImportModes = (importMode, clear, changed, validate, login) => {
   const way = $("wsEngine"), work = $("wsWorkEngine"), keep = $("wsKeepConnection");
   const version = $("wsVersion"), hint = $("wsEngineHint");
   const supported = new Set(document.documentElement.dataset.ibcmdVersions?.split(" ").filter(Boolean));
   let base, draft;
   const current = (selection) => draft === selection && way.isConnected && $("wsDialog").open;
   function show() {
+    const stock = supported.has(version.value);
     const reason = !base ? "" : !version.value ? tr("Платформа 1С не установлена.")
-      : !supported.has(version.value) ? tr("В выбранной версии платформы нет ibcmd") : "";
+      : stock ? "" : !login.fastSupported ? tr("В выбранной версии платформы нет ibcmd")
+      : draft.export && !login.fastPreference
+      ? tr("В выбранной версии платформы нет ibcmd. Включите быструю выгрузку или выберите Конфигуратор.")
+      : tr("В выбранной версии платформы нет ibcmd. Для дальнейшей работы выберите Конфигуратор.");
     hint.textContent = reason;
     hint.hidden = !reason;
-    way.disabled = work.disabled = !base || !!reason || draft.export === undefined;
+    way.disabled = !base || draft.export === undefined || !(stock || login.fastSupported);
+    work.disabled = way.disabled || !stock;
     keep.disabled = !base || draft.export === undefined;
     way.checked = !way.disabled && draft.export;
     work.checked = !work.disabled && draft.work;
@@ -167,6 +172,7 @@ window.createImportModes = (importMode, clear, changed, validate) => {
         draft.work = result.workStandalone ?? draft.work;
         draft.keep = result.keepConnection ?? draft.keep;
       }
+      if (result.fastExport !== undefined) login.fastPreference = result.fastExport;
       show();
       validate();
     }).catch((error) => {
@@ -174,6 +180,11 @@ window.createImportModes = (importMode, clear, changed, validate) => {
     });
   }
   for (const control of [way, work]) control.setAttribute("aria-describedby", hint.id);
+  const fast = $("wsFastExport");
+  fast.addEventListener("change", () => {
+    if (base) saveMode({ fastExport: fast.checked });
+    show();
+  });
   way.onchange = () => {
     draft.export = way.checked;
     saveMode({ useStandalone: draft.export });
@@ -191,6 +202,9 @@ window.createImportModes = (importMode, clear, changed, validate) => {
     clear();
   };
   return {
+    get blocked() {
+      return way.checked && !login.fastPreference && !supported.has(version.value);
+    },
     get pending() {
       return draft.export === undefined;
     },

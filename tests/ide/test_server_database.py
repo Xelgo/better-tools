@@ -18,6 +18,7 @@ sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "ZCode/packages/desktop/one-c")]
 
 import app
 from check_forms import descriptor
+import fast_ibcmd
 import ibcmd_auth
 from platform1c import command_connection
 from platform_paths import program
@@ -38,17 +39,18 @@ import json, os, sys
 from pathlib import Path
 root = Path(__file__).parent
 tool, *args = sys.argv[1:]
+stock = tool == "ibcmd"
 mode = (root / "mode").read_text("utf8")
 passwords = sys.stdin.buffer.read().splitlines()
-expected = [b"demo-database-secret"] if "--request-db-pwd" in args else []
-if tool == "ibcmd" and "--user=Jane" in args:
+expected = [b"demo-database-secret"] if "--request-db-pwd" in args or "-W" in args else []
+if stock and "--user=Jane" in args:
     expected.append(b"demo-login-secret")
 with (root / "calls").open("a", encoding="utf8") as f:
     print(json.dumps([tool, args, str(Path.cwd()), passwords == expected,
                       any(s.decode() in str(os.environ) for s in expected)]), file=f)
 if passwords != expected:
     sys.exit(69)
-if mode.startswith("error "):
+if mode.startswith("error ") or (not stock and mode == "fallback"):
     print("[ERROR] " + mode, *[s.decode() for s in passwords], file=sys.stderr)
     sys.exit(7)
 if tool == "ibsrv":
@@ -69,15 +71,26 @@ elif "generation-id" in args:
     print(("b" if changed else "a") * 40)
 elif "list" in args:
     print('name                         : "Addon"')
+elif "objects" in args:
+    assert stock and "CommonForm.Search" in args
+    out = Path(next(a[6:] for a in args if a.startswith("--out=")))
+    form = out / "CommonForms/Search/Ext/Form.xml"
+    form.parent.mkdir(parents=True)
+    form.write_bytes(b'<Form><Event name="BeforeWrite"/></Form>')
 elif "export" in args:
     path = Path(next(a for a in args if os.path.isabs(a)))
     path.mkdir()
     (root / "exported").touch()
     (path / "Configuration.xml").write_bytes((root / "source.xml").read_bytes())
-    if mode == "crash":
+    if mode == "crash" or (not stock and mode == "recover"):
         (path / "partial").touch()
         os._exit(42)
     (path / "ConfigDumpInfo.xml").write_text("<ConfigDumpInfo><ConfigVersions/></ConfigDumpInfo>")
+    if mode == "events":
+        form = path / "CommonForms/Search/Ext/Form.xml"
+        form.parent.mkdir(parents=True)
+        form.write_bytes(b'<Form><Event name="fe115cc8-9e33-4684-a166-bd5136fe7a9f"/>'
+                         b'<Event name="cdf36690-e995-488f-877f-111111111111"/></Form>')
 else:
     sys.exit(70)
 '''
@@ -171,20 +184,25 @@ class ServerDatabase(unittest.TestCase):
         self.area.mkdir()
         self.folder = self.root / "8.3.27.1000"
         self.folder.mkdir()
+        self.exe = self.folder / program("ibcmd-rs")
         self.stock = self.folder / program("ibcmd")
         self.held = self.folder / program("ibsrv")
-        self.stock.touch(mode=0o755)
+        for path in (self.exe, self.stock):
+            path.touch(mode=0o755)
         self.mode("ok")
         (self.root / "child.py").write_text(CHILD, "utf8")
         (self.root / "source.xml").write_text(descriptor("Configuration", "Sample"), "utf8")
         self.enterContext(patch.dict(os.environ, ZCODE_DATA_BASE_DIR=str(self.root / "profile"), ONEC_NO_LSP="1"))
         self.enterContext(storage.workspace_scope(SimpleNamespace(runtime=storage.runtime(self.area))))
+        self.cert = self.enterContext(patch("sql_certificate.untrusted", return_value=False))
+        self.enterContext(patch.object(fast_ibcmd, "BINARY", self.exe))
+        self.enterContext(patch.object(fast_ibcmd, "available_memory", return_value=16 << 30))
         self.enterContext(patch.object(ibcmd_auth, "password_bytes", side_effect=lambda login:
                                 (SQL_SECRET if "dbms" in login else LOGIN_SECRET).encode()))
         spawn = subprocess.Popen
 
         def fake(args, **options):
-            programs = {self.stock: "ibcmd", self.held: "ibsrv"}
+            programs = {self.exe: "ibcmd-rs", self.stock: "ibcmd", self.held: "ibsrv"}
             if args[0] in programs:
                 tool = programs[args[0]]
                 # -I ignores PYTHONUTF8. The CLI fixture writes Russian warnings to a pipe.
@@ -195,7 +213,7 @@ class ServerDatabase(unittest.TestCase):
         self.probe = self.enterContext(patch.object(server_database, "check_connection"))
         self.platform = SimpleNamespace(platform_folder=lambda _: self.folder)
         self.base = dict(kind="server", name="Demo", server="cluster", ref="Demo", version="8.3.27",
-                         user="Jane", directRead=True,
+                         fastExport=True, directRead=True,
                          database=dict(dbms="MSSQLServer", server="db,1433", name="Sample", user="Read", isolated=True))
         self.target = self.root / "out"
         self.events = []
@@ -226,6 +244,7 @@ class ServerDatabase(unittest.TestCase):
         self.activity.control.run(run)
 
     def test_only_initial_probe_limits_server_generation(self):
+        self.base.update(fastExport=False, user="Jane")
         with patch.object(standalone.reader_processes, "run_batch",
                           wraps=standalone.reader_processes.run_batch) as run:
             self.export()
@@ -233,6 +252,7 @@ class ServerDatabase(unittest.TestCase):
         self.assertTrue((self.target / "Configuration.xml").is_file())
 
     def test_cancel_final_server_generation(self):
+        self.base.update(fastExport=False, user="Jane")
         communicate = ibcmd_auth.communicate
 
         def stop(process, password, timeout, **options):
@@ -250,47 +270,123 @@ class ServerDatabase(unittest.TestCase):
         self.assertEqual([args[1] for _, args in self.calls()], ["generation-id", "export"])
 
     def test_read(self):
-        from platform1c import connection
-
-        row = self.base
-        self.base = connection(row)
-        server_database.configure(self.base, row, None)
         project_setup.check_database(self.platform, self.base)
         self.assertEqual(project_setup.list_extensions(self.platform, self.base), ["Addon"])
         self.export()
+        calls = self.calls()
+        self.assertEqual([args[2] for _, args in calls],
+                         ["generation-id", "extension", "generation-id", "export", "generation-id"])
+        for tool, args in calls:
+            self.assertEqual(tool, "ibcmd-rs")
+            self.assertEqual(args[:2], ["infobase", "config"])
+            self.assertIn("--platform=8.3.27", args)
+            self.assertFalse(any(a.startswith("--user") for a in args))
+            self.assertIn("-W", args)
+            self.assertNotIn("--trust-server-certificate", args)
+            self.assertIn("--db-server=db,1433", args)
+            self.assertIn("--db-name=Sample", args)
+            self.assertIn("--db-user=Read", args)
+        for log in (self.events, self.activity.snapshot()):
+            self.assertIn("ibcmd-rs · config export · SQL Server", str(log))
+
+    def test_form_events_without_login(self):
+        self.mode("events")
+        self.export()
+        path = "CommonForms/Search/Ext/Form.xml"
+        self.assertEqual((self.target / path).read_bytes(), b'<Form><Event name="OnChange"/>'
+                         b'<Event name="cdf36690-e995-488f-877f-111111111111"/></Form>')
+        self.assertTrue(any(e[0] == "warning" and path in e[1] for e in self.events))
+        self.assertEqual([tool for tool, _ in self.calls()], ["ibcmd-rs"] * 3)
+
+    def test_cluster_form_events_with_login(self):
+        self.mode("events")
+        self.base.update(user="Jane")
+        self.base["database"].pop("isolated")
+        self.export()
+        path = "CommonForms/Search/Ext/Form.xml"
+        self.assertIn(b"cdf36690-e995-488f-877f-111111111111", (self.target / path).read_bytes())
+        self.assertTrue(any(e[0] == "warning" and path in e[1] and "кластер" in e[1] for e in self.events))
+        self.assertTrue(self.activity.fast_exported)
+        self.assertEqual([tool for tool, _ in self.calls()], ["ibcmd-rs"] * 3)
+
+    def test_fast_server_verification_waits_like_export(self):
+        with patch.object(fast_ibcmd.reader_processes, "run_batch",
+                          wraps=fast_ibcmd.reader_processes.run_batch) as run:
+            project_setup.verify_generation(self.folder, self.base, "", self.activity, "a" * 40, scanning=True)
+        self.assertIsNone(run.call_args.kwargs["timeout"])
+
+    def test_form_events_with_login(self):
+        self.mode("events")
+        self.base["user"] = "Jane"
+        self.export()
+        calls = self.calls()
+        self.assertEqual([tool for tool, _ in calls], ["ibcmd-rs", "ibcmd-rs", "ibcmd", "ibcmd-rs"])
+        self.assertEqual(calls[2][1][:3], ["config", "export", "objects"])
+        self.assertIn("--request-db-pwd", calls[2][1])
+        self.assertEqual((self.target / "CommonForms/Search/Ext/Form.xml").read_bytes(),
+                         b'<Form><Event name="BeforeWrite"/></Form>')
+
+    def test_server_without_fast_setting_uses_stock(self):
+        self.base.pop("fastExport")
+        self.base["user"] = "Jane"
+        with patch.object(fast_ibcmd, "check_reader", side_effect=AssertionError):
+            project_setup.check_database(self.platform, self.base)
+            self.assertEqual(project_setup.list_extensions(self.platform, self.base), ["Addon"])
+            self.export()
+        self.assertEqual([tool for tool, _ in self.calls()], ["ibcmd"] * 5)
+        self.cert.assert_not_called()
+
+    def test_stock_reader_selected(self):
+        from platform1c import connection
+        row = dict(self.base, user="Jane", fastExport=False)
+        self.base = connection(row)
+        server_database.configure(self.base, row, None)
+        self.assertFalse(self.base["fastExport"])
+        with patch.object(fast_ibcmd, "check_reader", side_effect=AssertionError):
+            project_setup.check_database(self.platform, self.base)
+            self.assertEqual(project_setup.list_extensions(self.platform, self.base), ["Addon"])
+            self.export()
+        self.cert.assert_not_called()
         calls = self.calls()
         self.assertEqual([args[1] for _, args in calls], ["generation-id", "extension", "generation-id", "export", "generation-id"])
         for tool, args in calls:
             self.assertEqual(tool, "ibcmd")
             for value in ("--db-server=db,1433", "--db-name=Sample", "--db-user=Read", "--request-db-pwd", "--user=Jane"):
                 self.assertIn(value, args)
+        self.assertNotIn("Вместо ibcmd-rs", str(self.events))
 
-    def test_postgres(self):
+    def test_fallback(self):
+        self.base.update(user="Jane")
         self.base["database"].update(dbms="PostgreSQL", server="pg:55433")
+        self.mode("fallback")
         self.export()
-        for tool, args in self.calls():
-            self.assertEqual(tool, "ibcmd")
+        calls = self.calls()
+        self.assertEqual([tool for tool, _ in calls], ["ibcmd-rs", "ibcmd", "ibcmd", "ibcmd"])
+        for tool, args in calls:
             self.assertIn("--dbms=PostgreSQL", args)
-            self.assertIn("--db-server=pg port=55433", args)
-            self.assertIn("--request-db-pwd", args)
-            self.assertIn("--user=Jane", args)
+            self.assertIn("--db-server=pg port=55433" if tool == "ibcmd" else "--db-server=pg:55433", args)
+            self.assertIn("--request-db-pwd" if tool == "ibcmd" else "-W", args)
+            self.assertNotIn("--trust-server-certificate", args)
+            self.assertEqual("--user=Jane" in args, tool == "ibcmd")
+        self.assertIn("Вместо ibcmd-rs", str(self.events))
 
-    def test_cluster_blocks_direct_read(self):
+    def test_cluster_blocks_stock_only(self):
         self.base["database"].pop("isolated")
-        for operation in (project_setup.check_database, project_setup.list_extensions):
-            with self.assertRaisesRegex(ValueError, "ibcmd.*кластер.*Конфигуратор"):
-                operation(self.platform, self.base)
+        self.base.update(user="Jane")
+        project_setup.check_database(self.platform, self.base)
+        self.mode("fallback")
         with self.assertRaisesRegex(ValueError, "ibcmd.*кластер.*Конфигуратор"):
             self.export()
-        self.assertFalse((self.root / "calls").exists())
+        self.assertEqual([tool for tool, _ in self.calls()], ["ibcmd-rs", "ibcmd-rs"])
 
     def test_stock_requires_login(self):
-        self.base.pop("user")
+        self.mode("fallback")
         with self.assertRaisesRegex(ValueError, "ibcmd.*1С.*Конфигуратор"):
             self.export()
-        self.assertFalse((self.root / "calls").exists())
+        self.assertEqual([tool for tool, _ in self.calls()], ["ibcmd-rs"])
 
     def test_extension(self):
+        self.base.update(user="Jane")
         self.export("Addon")
         for tool, args in self.calls():
             self.assertEqual(tool, "ibcmd")
@@ -303,11 +399,14 @@ class ServerDatabase(unittest.TestCase):
 
     def test_database_errors(self):
         for number, (error, expected) in enumerate((
-            ("invalid peer certificate", "сертификат сервера СУБД"),
-            ("SSL Provider: The certificate chain was issued by an authority that is not trusted", "сертификат сервера СУБД"),
+            ("UnknownIssuer", "Доверять сертификату сервера"),
+            ("invalid peer certificate", "Доверять сертификату сервера"),
+            ("SSL Provider: The certificate chain was issued by an authority that is not trusted", "Доверять сертификату сервера"),
             ("18456", "пароль СУБД"), ("28P01", "пароль СУБД"),
             ("connection refused", "недоступен"), ("permission denied", "SELECT"),
-            ("4060", "Имя базы в СУБД"), ("invalid object name", "таблицы 1С"), ("42P01", "таблицы 1С"),
+            ("requires visible storage definitions", "VIEW DEFINITION"), ("4060", "Имя базы в СУБД"),
+            ("missing ordinary metadata relation", "таблицы 1С"),
+            ("missing PostgreSQL configuration relation", "таблицы 1С"),
         ), 1):
             self.mode("error " + error)
             with self.subTest(error=error), self.assertRaisesRegex(ValueError, expected) as caught:
@@ -316,8 +415,18 @@ class ServerDatabase(unittest.TestCase):
             self.assertIn("Конфигуратор", str(caught.exception))
             self.assertEqual(len(self.calls()), number)
 
-    def test_platform_connection_errors(self):
+    def test_recovery_is_clean(self):
         self.base.update(user="Jane")
+        self.mode("recover")
+        self.export()
+        self.assertFalse((self.target / "partial").exists())
+        self.assertTrue((self.target / "ConfigDumpInfo.xml").exists())
+        self.assertIn("42", str(self.events))
+        self.assertIn("Конфигуратор", str(self.events))
+        self.calls()
+
+    def test_platform_connection_errors(self):
+        self.base.update(user="Jane", fastExport=False)
         for error, field in (
             ("База данных отсутствует в сервере баз данных", "Имя базы в СУБД"),
             ("Не найдена база данных", "Имя базы в СУБД"),
@@ -339,7 +448,7 @@ class ServerDatabase(unittest.TestCase):
         self.assertFalse((self.root / "calls").exists())
 
     def test_signed_exit_code(self):
-        self.base.update(user="Jane")
+        self.base.update(user="Jane", fastExport=False)
         result = subprocess.CompletedProcess([], 4294967295, b"", b"")
         returned = []
         with patch.object(standalone.reader_processes, "run_batch", return_value=result):
@@ -348,29 +457,39 @@ class ServerDatabase(unittest.TestCase):
         self.assertEqual(returned, [-1])
 
     def test_save_between_server_connections_cannot_publish(self):
-        read = standalone.read_server
+        # Simulate a save after the first read returns, before the export connects.
+        read = fast_ibcmd._read
         sequence = []
 
-        def save(folder, base, operation, **options):
-            result = read(folder, base, operation, **options)
-            if not sequence:
-                self.assertEqual(result, "a" * 40)
+        def save(*args, **options):
+            target = args[3]
+            if target is None and not sequence:
+                self.assertIsNone(options.get("on_started"))
+                first = read(*args, **options)
+                sequence.append(("first", first.strip()))
                 self.mode("saved")
-            sequence.append(operation)
-            return result
+                return first
+            if target is not None:
+                self.assertEqual(sequence, [("first", b"a" * 40)])
+                sequence.append(("export", None))
+                return read(*args, **options)
+            second = read(*args, **options)
+            sequence.append(("second", second.strip()))
+            return second
 
         def run():
             with project_setup.export_projects(self.folder, self.base, self.root, {"": self.target}, self.activity):
                 self.fail("a changed generation reached registration")
 
-        with patch.object(standalone, "read_server", save), self.assertRaisesRegex(ValueError, "Повторите импорт"):
+        with patch.object(fast_ibcmd, "_read", save), self.assertRaisesRegex(ValueError, "Повторите импорт"):
             self.activity.control.run(run)
-        self.assertEqual(sequence, ["generation-id", "export", "generation-id"])
+        self.assertEqual(sequence, [("first", b"a" * 40), ("export", None), ("second", b"b" * 40)])
         self.assertFalse(self.target.exists())
         self.assertFalse(list(storage.temp_parent().iterdir()))
-        self.assertEqual([args[1] for _, args in self.calls()], sequence)
+        self.assertEqual([args[2] for _, args in self.calls()], ["generation-id", "export", "generation-id"])
 
     def test_failed_import_never_publishes(self):
+        self.base.update(user="Jane")
         self.mode("crash")
         ws = app.Workspace(app.Dump(self.area))
         self.addCleanup(ws.close)
@@ -416,6 +535,75 @@ class ServerDatabase(unittest.TestCase):
         self.assertFalse(any(a.startswith("--db-user=") or a == "--request-db-pwd" for a in args))
         self.no_secrets(self.base)
 
+    def test_certificate_before_login(self):
+        self.cert.return_value = True
+        with self.assertRaisesRegex(ValueError, "ibcmd-rs.*Доверять сертификату сервера"):
+            project_setup.check_database(self.platform, self.base)
+        self.assertFalse((self.root / "calls").exists())
+        self.base["database"]["trustServerCertificate"] = True
+        project_setup.check_database(self.platform, self.base)
+        self.cert.assert_called_once_with("db,1433")
+        self.assertIn("--trust-server-certificate", self.calls()[0][1])
+
+    def test_memory_boundary(self):
+        with patch.object(fast_ibcmd, "available_memory", return_value=(5 << 30) - 1):
+            for operation in (project_setup.check_database, project_setup.list_extensions):
+                with self.assertRaisesRegex(ValueError, "(?s)ibcmd-rs.*памяти.*ibcmd .*пользователя 1С"):
+                    operation(self.platform, self.base)
+            self.base.update(user="Jane")
+            self.base["database"]["isolated"] = False
+            with self.assertRaisesRegex(ValueError, "(?s)ibcmd-rs.*памяти.*ibcmd .*кластера"):
+                self.export()
+            self.assertIn("памяти", str(self.events))
+            self.assertFalse((self.root / "calls").exists())
+        with patch.object(fast_ibcmd, "available_memory", return_value=5 << 30):
+            project_setup.check_database(self.platform, self.base)
+        self.assertEqual(self.calls()[0][0], "ibcmd-rs")
+
+    def test_without_stock(self):
+        self.stock.unlink()
+        project_setup.check_database(self.platform, self.base)
+        self.assertEqual(project_setup.list_extensions(self.platform, self.base), ["Addon"])
+        self.export()
+        self.assertEqual([tool for tool, _ in self.calls()], ["ibcmd-rs"] * 5)
+
+    def test_unproven_build(self):
+        self.folder = self.root / "8.5.4.2145"
+        self.folder.mkdir()
+        self.stock = self.folder / program("ibcmd")
+        self.stock.touch(mode=0o755)
+        self.base.update(version=self.folder.name, fastExport=True, user="Jane")
+        project_setup.check_database(self.platform, self.base)
+        self.assertEqual(project_setup.list_extensions(self.platform, self.base), ["Addon"])
+        self.export()
+        self.assertEqual([tool for tool, _ in self.calls()], ["ibcmd"] * 5)
+        self.cert.assert_not_called()
+
+    def test_unavailable_version(self):
+        self.base["version"] = "8.5.1"
+        for operation in (project_setup.check_database, project_setup.list_extensions):
+            with self.assertRaisesRegex(ValueError, "(?s)ibcmd-rs.*8.3.27.*ibcmd .*пользователя 1С"):
+                operation(self.platform, self.base)
+        self.assertFalse((self.root / "calls").exists())
+
+    def test_existing_folder(self):
+        self.target.mkdir()
+        self.export()
+        self.assertTrue((self.target / "Configuration.xml").is_file())
+        self.assertEqual([tool for tool, _ in self.calls()], ["ibcmd-rs"] * 3)
+        with self.assertRaisesRegex(ValueError, "пустую папку"):
+            project_setup.export(self.folder, self.base, self.target)
+        self.assertTrue((self.target / "Configuration.xml").is_file())
+
+    def test_certificate(self):
+        self.base["database"]["trustServerCertificate"] = True
+        self.export()
+        project_setup.list_extensions(self.platform, self.base)
+        for tool, args in self.calls():
+            self.assertEqual(tool, "ibcmd-rs")
+            self.assertIn("--trust-server-certificate", args)
+        self.assertNotIn("--trust-server-certificate", server_database.parameters(self.base)[0])
+
     def test_help_warning(self):
         base = dict(self.base, user="Jane", useStandalone=True, directRead=False)
         self.mode("help")
@@ -456,7 +644,7 @@ class ServerDatabase(unittest.TestCase):
         self.calls()
 
     def test_recognized_write_failure_keeps_diagnostic(self):
-        base = dict(self.base, useStandalone=True, directRead=False)
+        base = dict(self.base, user="Jane", useStandalone=True, directRead=False)
         self.mode("error permission denied\ndb,1433 Read Jane Ext/Form.xml:17 invalid element")
         with self.assertRaisesRegex(PlatformFailure, "Недостаточно прав в СУБД") as caught:
             standalone.run(self.folder, base, "config", "import")
