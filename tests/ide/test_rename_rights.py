@@ -180,10 +180,12 @@ class RenameRights(unittest.TestCase):
         ws = self.workspace()
         with using("en"):
             rows = self.review(ws)["attention"]
-            self.assertEqual([r["before"] for r in rows], ["Товары", "ТОВАРЫ", "Товары", "Товары", "Товары", "Товары"])
+            # The document has the same name. Its own table cannot be told from the catalog, so the row stays.
+            self.assertEqual([r["before"] for r in rows],
+                             ["Товары", "Товары", "ТОВАРЫ", "Товары", "Товары", "Товары", "Товары"])
             self.assertIn("Document.Товары", rows[2]["reason"])
-            self.assertIn("template Фильтр", rows[3]["reason"])
-            self.assertIn("manually", rows[3]["reason"])
+            self.assertIn("template Фильтр", rows[4]["reason"])
+            self.assertIn("manually", rows[4]["reason"])
         for suffix, owner in ((".Attribute.Артикул", "Catalog.Товары"),
                               (".TabularSection.Упаковки.Attribute.Вес", "шаблон Фильтр")):
             row, = self.review(ws, suffix)["attention"]
