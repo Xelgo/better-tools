@@ -214,13 +214,6 @@ export async function createExternalMember(api, { projectName, kind, name, initG
   };
 }
 
-async function moduleDocument(api, prefix, path) {
-  const known = (await api("modules", prefix + "Configuration.xml")).includes(path);
-  const doc = await api("document", prefix + path);
-  if (!known && !doc.missing) throw Error("Модуль недоступен");
-  return doc;
-}
-
 export async function listModules(api, { projectName, nameFilter, limit, offset }) {
   const { prefix, kind } = await findProject(api, projectName);
   const filter = nameFilter.toLowerCase();
@@ -228,9 +221,14 @@ export async function listModules(api, { projectName, nameFilter, limit, offset 
   return { project: kind, total: list.length, objects: list.slice(offset, offset + limit) };
 }
 
+async function moduleDocument(api, projectName, modulePath) {
+  const { prefix, kind } = findProjectByName(await api("module-projects"), projectName);
+  const path = prefix + modulePath;
+  return { kind, path, doc: await api("module", path) };
+}
+
 export async function readModule(api, { projectName, modulePath, startLine, endLine }) {
-  const { prefix, kind } = await findProject(api, projectName);
-  const { text, revision, support } = await moduleDocument(api, prefix, modulePath);
+  const { kind, doc: { text, revision, support } } = await moduleDocument(api, projectName, modulePath);
   const source = text
     .split(/\r?\n/)
     .slice(startLine - 1, endLine)
@@ -239,9 +237,8 @@ export async function readModule(api, { projectName, modulePath, startLine, endL
 }
 
 async function save(api, { projectName, modulePath, revision }, change) {
-  const { prefix, kind } = await findProject(api, projectName);
-  await moduleDocument(api, prefix, modulePath);
-  const saved = await api("save", prefix + modulePath, { revision, ...change });
+  const { kind, path } = await moduleDocument(api, projectName, modulePath);
+  const saved = await api("save", path, { revision, ...change });
   return { modulePath, project: kind, revision: saved.revision, ...saved.method,
     ...(saved.externalBuild && { build: saved.externalBuild }) };
 }
@@ -252,8 +249,7 @@ export const editMethod = (api, { action, name, source, after, region, ...args }
   save(api, args, { method: { action, name, source, after, region } });
 
 export async function moduleStructure(api, { projectName, modulePath }) {
-  const { prefix, kind } = await findProject(api, projectName);
-  const { text } = await moduleDocument(api, prefix, modulePath);
+  const { kind, doc: { text } } = await moduleDocument(api, projectName, modulePath);
   const methods = [];
   text.split(/\r?\n/).forEach((line, i) => {
     const m =
