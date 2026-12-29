@@ -5,6 +5,7 @@ mod compare;
 mod export;
 mod form_bases;
 mod hashes;
+mod module_file;
 mod module_index;
 mod scan;
 mod text_search;

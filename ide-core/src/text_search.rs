@@ -7,11 +7,10 @@ use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::*;
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::fs;
-use std::io;
+use std::io::{self, Read};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc, Mutex, OnceLock};
+use std::sync::{mpsc, Arc, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
 const TICK: Duration = Duration::from_millis(25);
@@ -22,7 +21,7 @@ type Job = Box<dyn FnOnce() + Send>;
 // A stalled filesystem must not accumulate threads on repeated start/stop.
 // Detached Rust threads own only Rust data. The queue also bounds abandoned jobs.
 struct Pool {
-    send: mpsc::SyncSender<Job>,
+    send: crossbeam_channel::Sender<Job>,
     width: usize,
 }
 
@@ -31,15 +30,12 @@ fn pool() -> &'static Pool {
     POOL.get_or_init(|| {
         let cpus = std::thread::available_parallelism().map_or(1, usize::from);
         let width = cpus.saturating_sub(2).max(1);
-        let (send, receive) = mpsc::sync_channel::<Job>(width * 4);
-        let receive = Arc::new(Mutex::new(receive));
+        let (send, receive) = crossbeam_channel::bounded::<Job>(width * 8);
         for _ in 0..width {
             let queue = receive.clone();
-            std::thread::spawn(move || loop {
-                let job = queue.lock().unwrap().recv();
-                match job {
-                    Ok(run) => run(),
-                    Err(_) => return,
+            std::thread::spawn(move || {
+                for run in queue {
+                    run();
                 }
             });
         }
@@ -49,9 +45,10 @@ fn pool() -> &'static Pool {
 
 struct Query {
     index: ModuleIndex,
-    misses: Misses,
+    previous: Vec<Arc<Misses>>,
     cutoff: SystemTime,
     root: PathBuf,
+    #[cfg(windows)]
     canonical: PathBuf,
     excluded: HashSet<String>,
     skip: HashSet<PathBuf>,
@@ -98,6 +95,7 @@ fn fold(bytes: &mut [u8]) -> bool {
 }
 
 enum Work {
+    Ready(Answer),
     Folder(String),
     Module(String),
     Binary(String),
@@ -106,7 +104,7 @@ enum Work {
 
 enum Answer {
     Children(Vec<Work>),
-    Read(String, String, Lines),
+    Read(String, String, Lines, Option<Vec<u64>>),
     Unread(String),
     Draft(String),
     Binary(String),
@@ -213,30 +211,35 @@ impl Query {
             return Ok(Answer::Unread(rel.to_owned()));
         }
         let path = self.root.join(rel);
-        let before = if self.drafts.contains_key(rel) {
-            None
-        } else {
-            search_stamp(&path, self.cutoff)
-        };
-        if let Some(key) = &before {
-            if self.misses.lock().unwrap().get(&path) == Some(key) {
-                return Ok(Answer::Read(rel.to_owned(), String::new(), Vec::new()));
-            }
-        } else {
-            let info = fs::symlink_metadata(&path)?;
-            if !info.is_file() || linked(&info) {
-                return Ok(Answer::Ignore);
+        let draft = self.drafts.get(rel);
+        if draft.is_none() && self.previous.iter().any(|m| m.contains_key(&path)) {
+            if let Some(key) = search_stamp(&path, self.cutoff) {
+                if self.previous.iter().any(|m| m.get(&path) == Some(&key)) {
+                    return Ok(Answer::Read(
+                        rel.to_owned(),
+                        String::new(),
+                        Vec::new(),
+                        Some(key),
+                    ));
+                }
             }
         }
-        if matches!(self.drafts.get(rel), Some(None)) {
-            return Ok(Answer::Draft(rel.to_owned()));
-        }
-        // A directory from the inventory could have been replaced while
-        // this task was waiting. Check the entire path again before opening.
-        if fs::canonicalize(&path)? != self.canonical.join(rel) {
+
+        #[cfg(windows)]
+        let before = search_stamp(&path, self.cutoff);
+        #[cfg(unix)]
+        let mut file = crate::module_file::open(&path)?;
+        #[cfg(windows)]
+        let mut file = crate::module_file::open(&path, &self.canonical.join(rel))?;
+        let info = file.metadata()?;
+        if !info.is_file() || linked(&info) {
             return Ok(Answer::Ignore);
         }
-        let raw = fs::read(&path)?;
+        if matches!(draft, Some(None)) {
+            return Ok(Answer::Draft(rel.to_owned()));
+        }
+        let mut raw = Vec::with_capacity(info.len().min(4 * 1024 * 1024) as usize);
+        file.read_to_end(&mut raw)?;
         // No replacement characters, even when a draft overrides the source.
         let bytes = raw.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&raw);
         let disk = std::str::from_utf8(bytes).map_err(io::Error::other)?;
@@ -246,20 +249,31 @@ impl Query {
             .and_then(Option::as_deref)
             .unwrap_or(disk);
         let hits = self.lines(source);
-        // A stopped search has not read the file to the end: its empty answer is not a miss.
-        if hits.is_empty() && !self.stopped.load(Ordering::Relaxed) {
-            if let Some(key) = before {
-                if search_stamp(&path, self.cutoff).as_ref() == Some(&key) {
-                    self.misses.lock().unwrap().insert(path, key);
-                }
+        // A rare row is only a candidate until Python has folded it. A stopped
+        // search, a draft or a known match must never supply a negative stamp.
+        let stamp = if draft.is_none()
+            && !self.stopped.load(Ordering::Relaxed)
+            && hits.iter().all(|(_, _, rare)| *rare)
+        {
+            // A later change invalidates the open file's identity or ctime.
+            #[cfg(unix)]
+            {
+                crate::hashes::metadata_stamp(&info)
+                    .and_then(|key| crate::hashes::trusted_stamp(key, self.cutoff))
             }
-        }
+            #[cfg(windows)]
+            {
+                before.filter(|key| search_stamp(&path, self.cutoff).as_ref() == Some(key))
+            }
+        } else {
+            None
+        };
         let revision = if self.panel && !hits.is_empty() {
             format!("{:x}", Sha256::digest(&raw))
         } else {
             String::new()
         };
-        Ok(Answer::Read(rel.to_owned(), revision, hits))
+        Ok(Answer::Read(rel.to_owned(), revision, hits, stamp))
     }
 
     // Expand small subtrees together. Leave wide levels to the other workers.
@@ -276,7 +290,13 @@ impl Query {
             let rel = format!("{prefix}{name}");
             if name.to_ascii_lowercase().ends_with(".bsl") {
                 if self.selected(&rel, false) {
-                    out.push(Work::Module(rel));
+                    // Most folders have one module. Reading it here avoids
+                    // sending a new task and waiting for it at every leaf.
+                    if self.panel && out.is_empty() {
+                        out.push(Work::Ready(self.read(&rel).unwrap_or(Answer::Unread(rel))));
+                    } else {
+                        out.push(Work::Module(rel));
+                    }
                 }
             } else if self.panel && prefix.split('/').any(|part| part == "Ext") {
                 out.push(Work::Binary(rel));
@@ -304,6 +324,7 @@ impl Query {
 
     fn execute(&self, task: Work) -> io::Result<Answer> {
         match task {
+            Work::Ready(answer) => Ok(answer),
             Work::Folder(prefix) => {
                 let mut children = Vec::new();
                 match self.expand(&prefix, &mut children, &mut 16) {
@@ -354,13 +375,13 @@ impl Search {
         revision: String,
         lines: Lines,
         state: &str,
-    ) -> PyResult<bool> {
+    ) -> PyResult<Option<bool>> {
         let count = std::mem::take(&mut self.progress);
         self.last = Instant::now();
         Python::attach(|py| {
             self.emit
                 .call1(py, (count, rel, revision, lines, state))?
-                .is_truthy(py)
+                .extract(py)
         })
     }
 
@@ -373,10 +394,11 @@ impl Search {
 
     // Submit a bounded window and consume only its head. A slow read can
     // delay later hits, but never the progress callback or a disconnection.
-    fn run(&mut self) -> PyResult<()> {
+    fn run(&mut self, needle: String) -> PyResult<()> {
         let pool = pool();
         let mut queue = VecDeque::from([Pending::New(Work::Folder(String::new()))]);
         let mut sorted = Vec::new();
+        let mut verified = Misses::new();
         loop {
             self.tick()?;
             if queue.is_empty() {
@@ -386,10 +408,10 @@ impl Search {
                 sorted.sort_unstable();
                 queue.extend(sorted.drain(..).map(|s| Pending::New(Work::Module(s))));
             }
-            for pending in queue.iter_mut().take(pool.width * 2) {
-                let Pending::New(_) = pending else {
+            for pending in queue.iter_mut().take(pool.width * 8) {
+                if matches!(pending, Pending::Sent(_) | Pending::New(Work::Ready(_))) {
                     continue;
-                };
+                }
                 let (tx, rx) = mpsc::channel();
                 let Pending::New(work) = std::mem::replace(pending, Pending::Sent(rx)) else {
                     unreachable!()
@@ -401,11 +423,10 @@ impl Search {
                     }
                 });
                 loop {
-                    match pool.send.try_send(job) {
+                    match pool.send.send_timeout(job, TICK) {
                         Ok(()) => break,
-                        Err(mpsc::TrySendError::Full(task)) => {
+                        Err(crossbeam_channel::SendTimeoutError::Timeout(task)) => {
                             job = task;
-                            std::thread::sleep(Duration::from_millis(1));
                             self.tick()?;
                         }
                         Err(_) => {
@@ -414,15 +435,18 @@ impl Search {
                     }
                 }
             }
-            let Some(Pending::Sent(rx)) = queue.pop_front() else {
-                unreachable!()
-            };
-            let answer = loop {
-                match rx.recv_timeout(TICK) {
-                    Ok(answer) => break answer?,
-                    Err(mpsc::RecvTimeoutError::Timeout) => self.tick()?,
-                    Err(_) => return Err(PyRuntimeError::new_err("Module search worker stopped")),
-                }
+            let answer = match queue.pop_front() {
+                Some(Pending::New(Work::Ready(answer))) => answer,
+                Some(Pending::Sent(rx)) => loop {
+                    match rx.recv_timeout(TICK) {
+                        Ok(answer) => break answer?,
+                        Err(mpsc::RecvTimeoutError::Timeout) => self.tick()?,
+                        Err(_) => {
+                            return Err(PyRuntimeError::new_err("Module search worker stopped"))
+                        }
+                    }
+                },
+                _ => unreachable!(),
             };
             let stop = match answer {
                 Answer::Children(items) => {
@@ -434,16 +458,33 @@ impl Search {
                     }
                     false
                 }
-                Answer::Read(rel, revision, hits) => {
+                Answer::Read(rel, revision, hits, stamp) => {
                     self.progress += 1;
-                    !hits.is_empty() && self.publish(rel, revision, hits, "")?
+                    let path = stamp.map(|key| (self.query.root.join(&rel), key));
+                    let result = if hits.is_empty() {
+                        None
+                    } else {
+                        self.publish(rel, revision, hits, "")?
+                    };
+                    if result.is_none() {
+                        if let Some((path, key)) = path {
+                            verified.insert(path, key);
+                        }
+                    }
+                    result.unwrap_or(false)
                 }
-                Answer::Draft(rel) => self.publish(rel, String::new(), Vec::new(), "draft")?,
-                Answer::Unread(rel) => self.publish(rel, String::new(), Vec::new(), "unread")?,
-                Answer::Binary(rel) => self.publish(rel, String::new(), Vec::new(), "binary")?,
-                Answer::Skipped => {
-                    self.publish(String::new(), String::new(), Vec::new(), "skipped")?
-                }
+                Answer::Draft(rel) => self
+                    .publish(rel, String::new(), Vec::new(), "draft")?
+                    .unwrap_or(false),
+                Answer::Unread(rel) => self
+                    .publish(rel, String::new(), Vec::new(), "unread")?
+                    .unwrap_or(false),
+                Answer::Binary(rel) => self
+                    .publish(rel, String::new(), Vec::new(), "binary")?
+                    .unwrap_or(false),
+                Answer::Skipped => self
+                    .publish(String::new(), String::new(), Vec::new(), "skipped")?
+                    .unwrap_or(false),
                 Answer::Ignore => false,
             };
             if stop {
@@ -453,6 +494,9 @@ impl Search {
         if self.progress > 0 && self.query.panel {
             self.publish(String::new(), String::new(), Vec::new(), "")?;
         }
+        self.query
+            .index
+            .remember(needle, self.query.sensitive, self.query.panel, verified);
         Ok(())
     }
 }
@@ -481,9 +525,10 @@ impl ModuleIndex {
     ) -> PyResult<()> {
         let query = Arc::new(Query {
             index: self.clone(),
-            misses: self.misses(&needle, sensitive, panel),
+            previous: self.misses(&needle, sensitive, panel),
             cutoff: SystemTime::now() - STAMP_MARGIN,
-            canonical: py.detach(|| fs::canonicalize(&root))?,
+            #[cfg(windows)]
+            canonical: py.detach(|| std::fs::canonicalize(&root))?,
             root,
             excluded,
             skip,
@@ -502,7 +547,7 @@ impl ModuleIndex {
                 progress: 0,
                 last: Instant::now(),
             }
-            .run()
+            .run(needle)
         })
     }
 }

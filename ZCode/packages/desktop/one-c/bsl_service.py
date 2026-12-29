@@ -202,7 +202,8 @@ def search_code(dump, query, case_sensitive, limit, skip=(), *, panel=None, scop
             if panel and whole_word:
                 panel()
             if read_only is None:
-                read_only = not dump.permission(rel, support=support)[0]
+                # A configuration-wide lock overrides every object rule.
+                read_only = support.locked or not dump.permission(rel, support=support)[0]
                 if read_only:
                     info["readOnly"] = True
                 if panel:
@@ -222,7 +223,9 @@ def search_code(dump, query, case_sensitive, limit, skip=(), *, panel=None, scop
                     matches.append(hit)
                 if panel:
                     panel(hit)
-        return False
+        # None tells the native search that even the literal was absent.
+        # A rejected word boundary must not rule out a longer query.
+        return None if read_only is None else False
 
     def python_file(rel):
         try:

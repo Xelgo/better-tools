@@ -2,7 +2,7 @@
 // A directory time change (including a rename) invalidates just that listing.
 // File contents are never cached.
 use pyo3::prelude::*;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::fs::{self, Metadata};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -65,6 +65,10 @@ impl Listing {
     }
 
     pub fn record(&mut self, name: &str, info: &Metadata) {
+        self.record_type(name, info.file_type());
+    }
+
+    fn record_type(&mut self, name: &str, info: fs::FileType) {
         if info.is_dir() {
             self.folders.push(name.to_owned());
         } else if info.is_file() {
@@ -76,40 +80,51 @@ impl Listing {
     }
 }
 
-pub type Misses = Arc<Mutex<HashMap<PathBuf, Vec<u64>>>>;
+pub type Misses = HashMap<PathBuf, Vec<u64>>;
 
-// Only remember misses from the latest query. A new query cannot reuse the
-// old map, even if a cancelled worker is still finishing an earlier read.
 struct Previous {
     needle: String,
     sensitive: bool,
     panel: bool,
-    misses: Misses,
+    misses: Arc<Misses>,
 }
 
 #[pyclass(frozen)]
 #[derive(Clone, Default)]
 pub struct ModuleIndex {
     dirs: Arc<RwLock<HashMap<PathBuf, Arc<Listing>>>>,
-    previous: Arc<Mutex<Option<Previous>>>,
+    previous: Arc<Mutex<VecDeque<Previous>>>,
 }
 
 impl ModuleIndex {
-    pub fn misses(&self, needle: &str, sensitive: bool, panel: bool) -> Misses {
-        let mut previous = self.previous.lock().unwrap();
-        if let Some(old) = &*previous {
-            if old.needle == needle && old.sensitive == sensitive && old.panel == panel {
-                return old.misses.clone();
-            }
+    // Absence of a literal rules out any longer literal containing it.
+    // Keep immutable snapshots so concurrent searches never share a write lock.
+    pub fn misses(&self, needle: &str, sensitive: bool, panel: bool) -> Vec<Arc<Misses>> {
+        self.previous
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|old| {
+                old.sensitive == sensitive && old.panel == panel && needle.contains(&old.needle)
+            })
+            .map(|old| old.misses.clone())
+            .collect()
+    }
+
+    pub fn remember(&self, needle: String, sensitive: bool, panel: bool, misses: Misses) {
+        if misses.is_empty() {
+            return;
         }
-        let misses = Misses::default();
-        *previous = Some(Previous {
-            needle: needle.to_owned(),
+        let mut previous = self.previous.lock().unwrap();
+        previous
+            .retain(|old| old.sensitive != sensitive || old.panel != panel || old.needle != needle);
+        previous.push_front(Previous {
+            needle,
             sensitive,
             panel,
-            misses: misses.clone(),
+            misses: Arc::new(misses),
         });
-        misses
+        previous.truncate(4);
     }
 
     pub fn begin(&self, path: &Path) -> Option<Listing> {
@@ -137,10 +152,13 @@ impl ModuleIndex {
         // Inventory may still be running or omit directories outside metadata.
         for entry in fs::read_dir(path)? {
             let entry = entry?;
-            let info = entry.metadata()?;
-            if !linked(&info) {
-                listing.record(&entry.file_name().to_string_lossy(), &info);
+            // Unix directory entries usually already have the type. On Windows
+            // junctions and other reparse points need the attributes as well.
+            #[cfg(windows)]
+            if linked(&entry.metadata()?) {
+                continue;
             }
+            listing.record_type(&entry.file_name().to_string_lossy(), entry.file_type()?);
         }
         Ok(Some(self.save(path.to_owned(), listing)))
     }
