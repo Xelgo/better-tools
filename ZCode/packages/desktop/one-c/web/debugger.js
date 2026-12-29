@@ -852,6 +852,8 @@ window.debugTools = (() => {
     init, launchDialog, quickOptions, started, startOrContinue, editorCommand, moduleReady, basesUpdated, externalUpdated,
     attach: tracker.attach, saved: tracker.saved, replaced: tracker.replaced, sourcesChanged: tracker.sourcesChanged,
     syncPoints, pointsSeen: () => seen ?? "", flushed: () => saving,
+    pausedAt: tab => !!stop() && tab === active && tab.path === current()?.path && moduleReady(),
+    hoverValue: debuggerValues.hoverValue,
     connected: () => !!state.session,
     editorFocused: () => active?.mode === "bsl" && editor.hasTextFocus(),
   };

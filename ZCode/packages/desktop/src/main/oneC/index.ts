@@ -344,7 +344,7 @@ export async function showOneCWindow(root?: OneCWorkspace["root"], refreshMenu?:
       );
     }
   };
-  let errorRaiseTimer: ReturnType<typeof setTimeout> | undefined;
+  let debugRaiseTimer: ReturnType<typeof setTimeout> | undefined;
   let nativeRaise: ChildProcess | undefined;
   let nativeRaiseReady: Promise<void> | undefined;
   let errorPending = false;
@@ -358,7 +358,7 @@ export async function showOneCWindow(root?: OneCWorkspace["root"], refreshMenu?:
   }
   win.once("closed", () => {
     nativeTheme.off("updated", repaint);
-    clearTimeout(errorRaiseTimer);
+    clearTimeout(debugRaiseTimer);
     nativeRaise?.stdin?.end();
     current = undefined;
     quickPanels = [];
@@ -379,8 +379,8 @@ export async function showOneCWindow(root?: OneCWorkspace["root"], refreshMenu?:
       if (line === "debug error") {
         errorPending = true;
         win.webContents.send("one-c:debug-error-pending");
-      } else if (!win.isFocused()) {
-        focusWindow();
+      } else if (win.isMinimized() || !win.isVisible() || !win.isFocused()) {
+        void raiseDebugWindow();
       }
     });
     if (win.isDestroyed()) return;
@@ -402,8 +402,11 @@ export async function showOneCWindow(root?: OneCWorkspace["root"], refreshMenu?:
       if (!errorPending || win !== current || win.isDestroyed() ||
           event.senderFrame !== win.webContents.mainFrame || event.senderFrame.url !== url) return;
       errorPending = false;
+      return raiseDebugWindow();
+    });
+    async function raiseDebugWindow() {
       focusWindow();
-      if (!errorRaiseTimer && !nativeRaiseReady) {
+      if (!debugRaiseTimer && !nativeRaiseReady) {
         if (win.isAlwaysOnTop()) return;
         win.setAlwaysOnTop(true, "floating");
         if (process.platform === "win32" && !win.isAlwaysOnTop()) {
@@ -425,17 +428,17 @@ export async function showOneCWindow(root?: OneCWorkspace["root"], refreshMenu?:
           });
         }
       }
-      clearTimeout(errorRaiseTimer);
+      clearTimeout(debugRaiseTimer);
       await nativeRaiseReady;
       if (win.isDestroyed()) return;
       // 等窗口实际提升后才开始计时，让编辑器能完整显示三次提示。
-      clearTimeout(errorRaiseTimer);
-      errorRaiseTimer = setTimeout(() => {
-        errorRaiseTimer = undefined;
+      clearTimeout(debugRaiseTimer);
+      debugRaiseTimer = setTimeout(() => {
+        debugRaiseTimer = undefined;
         if (!win.isDestroyed()) win.setAlwaysOnTop(false);
         nativeRaise?.stdin?.end();
       }, 1400);
-    });
+    }
     installFileDialogs(win, url, () => current === win, () => tr);
     void win.loadURL(url).catch(fail);
   });

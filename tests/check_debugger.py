@@ -24,7 +24,7 @@ from storage import process_env, runtime, temporary_directory, workspace_scope
 expect.set_options(timeout=20000)
 
 MODULE = """Процедура ПередНачаломРаботыСистемы(Отказ)
-    Итог = 0;
+    Итог = 0; ТекстПробы = "Пример"; ФлагПробы = Ложь; Пустое = Неопределено; Ноль = 0;
     Вложенный = Новый Структура("Уровень", Новый Структура("Число", 17));
     Набор = Новый Массив;
     Для Индекс = 0 По 51 Цикл
@@ -532,6 +532,22 @@ def run_scenario(src, workspace, scratch, version, *, outside, launch=False, kee
                     has=page.locator("[data-dbg-name]").get_by_text(name, exact=True)
                 )
 
+            def hover_value(name, expected):
+                word = page.locator("#editor .view-line span").get_by_text(name, exact=True).first
+                word.hover()
+                tip = page.locator("#editor .monaco-hover:visible")
+                expect(tip).to_contain_text(expected, timeout=5000)
+                page.mouse.move(1, 1)
+                expect(tip).not_to_be_visible()
+
+            hover_value("Итог", "Итог = 3")
+            hover_value("ТекстПробы", "Пример")
+            hover_value("ФлагПробы", "Ложь")
+            hover_value("Пустое", "Неопределено")
+            hover_value("Ноль", "Ноль = 0")
+            hover_value("Набор", "[9] = 9")
+            expect(watch.locator("[data-value-row]")).to_have_count(5)
+
             def value_command(name, label):
                 watch_row(name).locator("[data-dbg-name]").click(button="right")
                 page.locator("#wsMenu").get_by_role("menuitem", name=label, exact=True).click()
@@ -539,7 +555,7 @@ def run_scenario(src, workspace, scratch, version, *, outside, launch=False, kee
             suggestions = page.locator("#wsDialog .suggest-widget.visible .monaco-list-row")
 
             def edit_watch(name):
-                watch_row(name).locator("[data-dbg-name]").dblclick()
+                value_command(name, "Изменить выражение…")
                 page.wait_for_selector("#dbgEditExpression .monaco-editor.focused")
 
             def suggest(prefix, expected, rows=suggestions):
@@ -637,6 +653,41 @@ def run_scenario(src, workspace, scratch, version, *, outside, launch=False, kee
             watch_row("Набор").locator("[data-dbg-name]").click()
             watch_row("Новый Массив").locator("[data-dbg-name]").click()
             expect(collections).to_contain_text("Коллекция пуста")
+            header = watch.locator("th").first
+            box = header.bounding_box()
+            x, y = box["x"] + box["width"] - 2, box["y"] + 7
+            page.mouse.move(x, y)
+            page.mouse.down()
+            page.mouse.move(x + 32, y)
+            page.mouse.up()
+            assert abs(header.bounding_box()["width"] - box["width"] - 32) < 2
+            watch_row("Новый Массив").locator("[data-dbg-name]").dblclick()
+            inline_edit = watch.locator(".dbgWatchEdit .monaco-editor")
+            expect(inline_edit).to_be_visible()
+            page.keyboard.press("Control+a")
+            page.keyboard.insert_text("Номер + 5")
+            page.keyboard.press("Enter")
+            expect(watch_row("Номер + 5").locator("td").nth(1)).to_have_text("8")
+            assert abs(header.bounding_box()["width"] - box["width"] - 32) < 2
+            watch_row("Набор").click()
+            watch_row("Номер + 5").click(modifiers=["Shift"])
+            expect(watch.locator("tr.dbgSelected")).to_have_count(2)
+            page.keyboard.press("Shift+Delete")
+            expect(watch_row("Набор")).to_have_count(0)
+            expect(watch_row("Номер + 5")).to_have_count(0)
+            watch_row("Итог").click()
+            page.keyboard.press("Control+a")
+            expect(watch.locator("tr.dbgSelected")).to_have_count(4)
+            watch_row("Итог").click()
+            page.keyboard.press("Shift+ArrowDown")
+            expect(watch.locator("tr.dbgSelected")).to_have_count(2)
+            watch_row("Итог").locator("[data-dbg-name]").dblclick()
+            expect(inline_edit).to_be_visible()
+            page.keyboard.press("Control+a")
+            page.keyboard.insert_text("100")
+            page.keyboard.press("Escape")
+            expect(inline_edit).not_to_be_visible()
+            expect(watch_row("Итог").locator("td").nth(1)).to_have_text("3")
             command("dbgIn")
             expect(collections).to_contain_text("Выберите коллекцию в табло")
             expect(page.locator("#dbgStatus")).to_contain_text("Строка 20")
@@ -671,6 +722,7 @@ def run_scenario(src, workspace, scratch, version, *, outside, launch=False, kee
             command("dbgContinue")
             expect(page.locator("#dbgStatus")).to_contain_text("Контрольная ошибка")
             expect(watch_row("Итог + Номер + 1").locator("td").nth(1)).to_have_text("22")
+            hover_value("Итог", "Итог = 15")
             command("dbgMeasure")
             expect(page.locator(f'#dbgMeasurePanel tr[data-line="{STEP_LINE}"] td:nth-child(4)')).to_have_text(
                 "5", timeout=15000
