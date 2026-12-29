@@ -506,3 +506,48 @@ impl ModuleIndex {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stopped_read_does_not_cache_a_miss() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let index = ModuleIndex::default();
+        let needle = "[package]";
+        let query = Query {
+            misses: index.misses(needle, true, true),
+            index,
+            cutoff: SystemTime::now() + STAMP_MARGIN,
+            canonical: fs::canonicalize(&root).unwrap(),
+            root,
+            excluded: HashSet::new(),
+            skip: HashSet::new(),
+            needle: Finder::new(needle),
+            sensitive: true,
+            panel: true,
+            limit: 1000,
+            drafts: HashMap::new(),
+            scope: Scope::default(),
+            stopped: AtomicBool::new(true),
+        };
+        let file = "Cargo.toml";
+        assert!(search_stamp(&query.root.join(file), query.cutoff).is_some());
+        assert!(matches!(query.read(file).unwrap(), Answer::Read(_, _, hits) if hits.is_empty()));
+        assert!(query.misses.lock().unwrap().is_empty());
+
+        let retry = Query {
+            stopped: AtomicBool::new(false),
+            ..query
+        };
+        assert!(matches!(retry.read(file).unwrap(), Answer::Read(_, _, hits) if hits.len() == 1));
+        let absent = Query {
+            needle: Finder::new("no such package header"),
+            misses: retry.index.misses("no such package header", true, true),
+            ..retry
+        };
+        absent.read(file).unwrap();
+        assert!(absent.misses.lock().unwrap().contains_key(&absent.root.join(file)));
+    }
+}
