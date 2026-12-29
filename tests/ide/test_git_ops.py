@@ -1,7 +1,11 @@
 """History actions through the same adapter as POST /api/git, in a disposable repository."""
 
+from hashlib import sha256
+from datetime import datetime, timedelta, timezone
+import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 from threading import Lock
 from unittest.mock import patch
@@ -45,6 +49,57 @@ class Operations(Repository):
         self.file.write_text(text + "\n", encoding="utf8")
         return self.commit(text)
 
+    def test_pair_with_autocrlf(self):
+        git(self.root, "config", "core.autocrlf", "true")
+        path = "Configuration.xml"
+        (self.root / path).write_bytes(b"first\nsecond\n")
+        self.commit("LF")
+        (self.root / path).write_bytes(b"first\r\nsecond\r\n")
+        self.assertFalse(git(self.root, "diff", "HEAD", "--", path))
+        for source in ("HEAD", ":index"):
+            self.assertNotIn("note", self.call("filePair", path=path, source=source))
+
+    def test_normalized_pair_and_uncached_patch(self):
+        git(self.root, "config", "core.autocrlf", "false")
+        path = "Configuration.xml"
+        file = self.root / path
+        file.write_bytes(b"first\nsecond\n")
+        self.commit("LF")
+        for text in (b"first\r\nsecond\r\n", b"\xef\xbb\xbffirst\nsecond\n"):
+            with self.subTest(text=text):
+                file.write_bytes(text)
+                self.assertIn("BOM", self.call("filePair", path=path).get("note", ""))
+        file.write_bytes(b"first\nsecond\n")
+        git(self.root, "update-index", "--chmod=+x", path)
+        self.assertIn("права", self.call("filePair", path=path, source=":staged").get("note", ""))
+        git(self.root, "rm", "-f", "--cached", path)
+        file.write_bytes(b"first\nthird\n")
+        self.assertIn("+third", self.call("filePair", path=path, asPatch=True)["text"])
+        self.assertFalse(git(self.root, "ls-files", path))
+
+    def test_restore_long_path(self):
+        folder = self.root / ("folder-" + "a" * 60)
+        file = folder / ("b" * (248 - len(str(folder))) + ".txt")
+        path = file.relative_to(self.root).as_posix()
+        folder.mkdir()
+        file.write_bytes(b"old")
+        self.commit("Long path")
+        file.write_bytes(b"index")
+        git(self.root, "add", path)
+        file.write_bytes(b"draft")
+        result = self.call("restoreHead", paths=[path], stamps={path: git_workspace.file_stamps([file], content=True)})
+        self.assertEqual(file.read_bytes(), b"old")
+        backup, = (self.workspace.runtime / "git-restore").iterdir()
+        for item in backup.rglob("*"):
+            self.assertLess(len(str(item)), 260)
+        self.assertEqual(result.get("backup"), str(backup))
+        manifest = json.loads((backup / "manifest.json").read_bytes())
+        self.assertEqual(manifest["project"], str(self.root))
+        self.assertTrue(manifest["created"])
+        self.assertEqual(manifest["paths"], {"1": path})
+        self.assertEqual((backup / "worktree/1").read_bytes(), b"draft")
+        self.assertEqual((backup / "index/1").read_bytes(), b"index")
+
     def test_restore_head_selection(self):
         first, second = "Папка/Тест[1].txt", "Папка/Тест1.txt"
         write(self.root, first, "first")
@@ -61,9 +116,217 @@ class Operations(Repository):
             self.assertFalse((self.root / first).exists())
         with self.assertRaises(ValueError):
             git_workspace.execute(self.workspace, dict(project="main", op="restoreHead", paths=[first]))
-        self.call("restoreHead", paths=[first])
+        self.call("restoreHead", paths=[first], stamps={first: "-"})
+        self.assertEqual(next(self.workspace.runtime.glob("git-restore/*/index/1")).read_text("utf-8-sig"), "changed")
         self.assertEqual((self.root / first).read_bytes(), saved)
         self.assertEqual(git(self.root, "diff", "--cached", "--relative", "--name-only", "-z"), second + "\0")
+
+    def test_restore_parent_and_stale(self):
+        write(self.root, "dir/a", "old")
+        self.change("base")
+        (self.root / "dir/a").unlink()
+        (self.root / "dir").rmdir()
+        write(self.root, "dir", "keep")
+        with self.assertRaises(ValueError):
+            self.call("restoreHead", paths=["dir/a"], stamps={"dir/a": "-"})
+        self.assertEqual((self.root / "dir").read_text("utf-8-sig"), "keep")
+    def test_restore_stale_group(self):
+        self.change("base")
+        write(self.root, "note.txt", "edit")
+        paths = ["note.txt", "Configuration.xml"]
+        run = git_workspace.run
+        with patch.object(git_workspace, "run", side_effect=lambda *a, **kw:
+                          '{"stagedChanges": [], "unstagedChanges": [{"workspaceRelativePath":"note.txt"},'
+                          '{"workspaceRelativePath":"Configuration.xml"}]}' if kw.get("worker") else run(*a, **kw)):
+            stamps = self.call("status").get("stamps", {})
+        write(self.root, paths[1], "new")
+        with self.assertRaises(ValueError):
+            self.call("restoreHead", paths=paths, stamps=stamps)
+        self.assertEqual(self.file.read_text("utf-8-sig"), "edit")
+        self.assertEqual((self.root / paths[1]).read_text("utf-8-sig"), "new")
+
+    def test_restore_stale_matching_mtime(self):
+        self.change("old")
+        self.file.write_bytes(b"first")
+        info = self.file.stat()
+        stamp = git_workspace.restore_stamp(self.file)
+        self.file.write_bytes(b"later")
+        os.utime(self.file, ns=(info.st_atime_ns, info.st_mtime_ns))
+        with self.assertRaisesRegex(ValueError, "изменился"):
+            self.call("restoreHead", paths=["note.txt"], stamps={"note.txt": stamp})
+        self.assertEqual(self.file.read_bytes(), b"later")
+
+    def test_status_defers_hash_on_precise_posix_filesystems(self):
+        self.change("old")
+        self.file.write_bytes(b"new")
+        info = self.file.stat()
+        with patch.object(git_workspace, "time_ns", return_value=info.st_ctime_ns + 2_000_000_000):
+            with patch.object(git_workspace, "file_digest", wraps=git_workspace.file_digest) as digest:
+                stamp = git_workspace.restore_stamp(self.file)
+                self.assertEqual(digest.called, os.name != "posix" or info.st_ctime_ns % 1_000_000 == 0)
+            self.call("restoreHead", paths=["note.txt"], stamps={"note.txt": stamp})
+
+    def test_status_hashes_only_candidates(self):
+        self.change("base")
+        rows = [dict(workspaceRelativePath="note.txt", x="M"), dict(workspaceRelativePath="a", x="A"),
+                dict(workspaceRelativePath="b", x="R"), dict(workspaceRelativePath="c", isConflicted=True)]
+        run = git_workspace.run
+        with patch.object(git_workspace, "run", side_effect=lambda *a, **kw:
+                          json.dumps(dict(stagedChanges=rows, unstagedChanges=[])) if kw.get("worker") else run(*a, **kw)):
+            self.assertEqual(set(self.call("status")["stamps"]), {"note.txt"})
+
+    def test_restore_conflict(self):
+        self.change("base")
+        git(self.root, "switch", "-qc", "other")
+        self.change("other")
+        git(self.root, "switch", "-q", "main")
+        self.change("main")
+        with self.assertRaises(subprocess.CalledProcessError):
+            git(self.root, "merge", "other")
+        with self.assertRaisesRegex(ValueError, "конфликт"):
+            self.call("restoreHead", paths=["note.txt"], stamps={})
+        self.assertTrue(git(self.root, "ls-files", "-u"))
+
+    def test_restore_no_op(self):
+        self.change("base")
+        stamps = {"note.txt": git_workspace.file_stamps([self.file], content=True)}
+        self.assertFalse(self.call("restoreHead", paths=["note.txt"], stamps=stamps))
+        self.assertFalse(list(self.workspace.runtime.glob("git-restore/*")))
+
+    def test_restore_index_collision(self):
+        for original, replacement in (("a", "a/x"), ("b/x", "b")):
+            with self.subTest(original=original):
+                write(self.root, original, "old")
+                self.commit("base")
+                git(self.root, "rm", original)
+                write(self.root, replacement, "staged")
+                git(self.root, "add", replacement)
+                (self.root / replacement).unlink()
+                if "/" in replacement:
+                    (self.root / replacement).parent.rmdir()
+                before = git(self.root, "ls-files", "-s")
+                with self.assertRaises(ValueError):
+                    self.call("restoreHead", paths=[original], stamps={original: "-"})
+                self.assertEqual(git(self.root, "ls-files", "-s"), before)
+                self.assertFalse((self.root / original).exists())
+                self.assertFalse((self.workspace.runtime / "git-restore").exists())
+
+    def test_restore_non_utf8_sibling(self):
+        path = "src/a.bsl"
+        write(self.root, path, "base")
+        commit = self.commit("base")
+        oid = git(self.root, "rev-parse", commit + ":cf/" + path)
+        record = b"100644 " + oid.encode() + b"\tcf/src/\xff.bsl\0"
+        subprocess.run(["git", "update-index", "-z", "--index-info"], cwd=self.repo, input=record, check=True)
+        file = self.root / path
+        file.write_bytes(b"draft")
+        self.call("restoreHead", paths=[path], stamps={path: git_workspace.file_stamps([file], content=True)})
+        self.assertEqual(file.read_text("utf-8-sig"), "base")
+        self.assertIn(record.split(b"\t")[1], subprocess.check_output(["git", "ls-files", "-z"], cwd=self.repo))
+
+    def test_restore_dangling_link(self):
+        self.change("base")
+        self.file.unlink()
+        self.file.symlink_to("missing")
+        # Exercise the restore guard independently of the HTTP path validator.
+        with self.assertRaises(ValueError):
+            git_workspace.restore_head(lambda *args, **kw: git_workspace.run(self.root, args, **kw),
+                                       ["note.txt"], self.root, {"note.txt": "-"}, self.workspace)
+        self.assertTrue(self.file.is_symlink())
+        self.assertFalse((self.workspace.runtime / "git-restore").exists())
+
+    def test_restore_unchanged_failure(self):
+        self.change("base")
+        self.file.write_bytes(b"draft")
+        run = git_workspace.run
+
+        def fail(root, args, *a, **kw):
+            if args[0] == "restore":
+                raise ValueError("failure")
+            return run(root, args, *a, **kw)
+
+        with patch.object(git_workspace, "run", side_effect=fail), self.assertRaisesRegex(ValueError, "^failure$"):
+            self.call("restoreHead", paths=["note.txt"], stamps={"note.txt": git_workspace.file_stamps([self.file], content=True)})
+        self.assertFalse(list(self.workspace.runtime.glob("git-restore/*")))
+
+    def test_restore_rotation_and_batch(self):
+        self.change("base")
+        paths = ["note.txt", "Configuration.xml"]
+        previous = self.workspace.runtime / "git-restore/old"
+        previous.mkdir(parents=True)
+        copies = []
+        for i in range(2):
+            for path in paths:
+                (self.root / path).write_bytes(b"staged" + bytes([i]) + path.encode())
+            git(self.root, "add", *paths)
+            stamps = {p: git_workspace.file_stamps([self.root / p], content=True) for p in paths}
+            with patch.object(git_workspace, "RESTORE_LIMIT", 1), patch.object(git_workspace, "run", wraps=git_workspace.run) as run:
+                copies.append(Path(self.call("restoreHead", paths=paths, stamps=stamps)["backup"]))
+                calls = [call.args[1] for call in run.call_args_list if call.args[1][0] == "cat-file"]
+                self.assertEqual(calls, [("cat-file", "--batch")])
+            for n, path in enumerate(paths, 1):
+                self.assertEqual((copies[-1] / "index" / str(n)).read_bytes(), b"staged" + bytes([i]) + path.encode())
+        self.assertTrue(previous.exists())
+        self.assertTrue(copies[0].exists())
+
+    def test_restore_rotation_per_project(self):
+        folder = self.workspace.runtime / "git-restore"
+        now = datetime.now(timezone.utc)
+
+        def copy(days, project="A", complete=True):
+            created = now - timedelta(days=days)
+            path = folder / created.strftime("%Y%m%d-%H%M%S-%f-12345678")
+            path.mkdir(parents=True)
+            data = dict(project=project, created=created.isoformat(), paths={"1": "a"})
+            (path / "manifest.json").write_text(json.dumps(data) if project else "{")
+            if complete:
+                (path / "complete").touch()
+            return path
+
+        other, broken, incomplete = copy(35, "B"), copy(34, ""), copy(33, complete=False)
+        locked, expired, readonly = copy(32), copy(31), copy(30)
+        (readonly / "1").touch()
+        (readonly / "1").chmod(0o444)
+        recent = [copy(day) for day in range(19, 0, -1)]
+        remove = shutil.rmtree
+
+        def rotate(path, **kwargs):
+            if path == locked:
+                raise PermissionError()
+            remove(path, **kwargs)
+
+        with patch.object(shutil, "rmtree", side_effect=rotate):
+            git_workspace.finish_backup(copy(0, complete=False))
+        self.assertFalse(expired.exists())
+        self.assertFalse(readonly.exists())
+        self.assertTrue(all(path.exists() for path in [locked, other, broken, incomplete, *recent]))
+
+    def test_restore_cleanup_error(self):
+        self.change("base")
+        self.file.write_bytes(b"draft")
+        with patch.object(git_workspace.storage, "copy_exclusive", side_effect=OSError("copy failed")), \
+                patch.object(shutil, "rmtree", side_effect=PermissionError("cleanup failed")), \
+                self.assertRaisesRegex(OSError, "copy failed"):
+            self.call("restoreHead", paths=["note.txt"], stamps={"note.txt": git_workspace.restore_stamp(self.file)})
+
+    def test_restore_partial_failure(self):
+        self.change("base")
+        self.file.write_bytes(b"draft")
+        run = git_workspace.run
+        def fail(root, args, *a, **kw):
+            if args[0] == "restore":
+                self.file.write_bytes(b"base")
+                raise ValueError("failure")
+            return run(root, args, *a, **kw)
+        with patch.object(git_workspace, "run", side_effect=fail), self.assertRaisesRegex(ValueError, "могли измениться.*git-restore"):
+            self.call("restoreHead", paths=["note.txt"],
+                      stamps={"note.txt": sha256(self.file.read_bytes()).hexdigest() + " " + git_workspace.file_stamps([self.file])})
+        self.assertEqual(next(self.workspace.runtime.glob("git-restore/*/worktree/1")).read_bytes(), b"draft")
+
+    def test_empty_identity(self):
+        for role in ("author", "committer"):
+            with self.subTest(role=role), self.assertRaisesRegex(ValueError, "имя и почту"):
+                git_workspace.run(self.root, ["var", "GIT_AUTHOR_IDENT"], identities={role: ""})
 
     def test_project_template_commit(self):
         folder = self.repo / "new"

@@ -14,7 +14,7 @@ window.gitHistory = (() => {
   const running = {};
   let project, info, filter = empty(), wanted;
   let commits = [], graph = [], lanes, width = 1, more = false, next = 0, loading = false, tips = [];
-  let labels = new Map(), hash = "", second = "", details, byFiles = false, narrow = false, diff, restoring;
+  let labels = new Map(), hash = "", second = "", details, byFiles = false, narrow = false, diff, comparison, restoring;
   let closed = new Set(), opened = new Set(), rows = [], typing;
 
   /** A new request of the same kind replaces the previous one, and the server stops its Git. */
@@ -451,6 +451,11 @@ window.gitHistory = (() => {
     // The result of the writing and the way back must not disappear.
     if (restoring?.writing) return;
     running.pair?.abort();
+    if (comparison) {
+      diff.setModel(null);
+      void gitFileDiff.release(comparison);
+      comparison = null;
+    }
     restoring = null;
     gitFileDiff.history.clear();
     $("gitPair").hidden = true;
@@ -577,13 +582,13 @@ window.gitHistory = (() => {
         });
       }
       diff ??= window.createReadOnlyDiff($("gitPairEditor"));
-      const before = diff.getModel();
+      const before = comparison;
       const language = gitFileDiff.languageFor(file.path) || "plaintext";
-      diff.setModel({
+      comparison = diff.createViewModel({
         original: monaco.editor.createModel(pair.left, language), modified: monaco.editor.createModel(pair.right, language),
       });
-      before?.original.dispose();
-      before?.modified.dispose();
+      diff.setModel(comparison);
+      if (before) void gitFileDiff.release(before);
       return true;
     } catch (error) {
       if (failed(error)) $("gitPairMessage").textContent = error.message;

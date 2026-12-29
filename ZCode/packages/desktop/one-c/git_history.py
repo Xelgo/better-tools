@@ -357,7 +357,9 @@ class History:
                     options.append("-R")
                 if len(paths) == 1 and not self.git("ls-tree", "-z", commit, "--", paths[0]):
                     return dict(text=self.git("diff", "--no-index", *options, "--", "/dev/null", paths[0], diff=True))
-                return dict(text=self.git("diff", *options, commit, "--", *paths))
+                uncached = (len(paths) == 1 and (self.top / paths[0]).is_file()
+                            and not self.git("ls-files", "-z", "--", paths[0]))
+                return dict(text=self.git("diff", *options, commit, "--", *paths, work_base=commit if uncached else None))
             return dict(text=self.git("diff-tree", "-r", "--patch", "--no-commit-id", *options,
                                       sides[0] or "--root", sides[1], "--", *paths))
 
@@ -385,12 +387,17 @@ class History:
                 return tr("Подмодуль, коммит {link}", {'link': link})
             if "\0" in result:
                 raise ValueError(binary)
-            return result.removeprefix("\ufeff")
+            return result
         left, right = text(sides[0], body.get("old")), text(sides[1], body.get("path"))
-        if work:
-            # Git may keep other line endings than the working copy has.
-            left, right = left.replace("\r\n", "\n"), right.replace("\r\n", "\n")
-        return dict(left=left, right=right)
+        a, b = (s.removeprefix("\ufeff").replace("\r\n", "\n").replace("\r", "\n") for s in (left, right))
+        pair = dict(left=a, right=b)
+        if a == b and body.get("old") == body.get("path") and all(sides):
+            if left != right:
+                pair["note"] = tr("Текст совпадает. Отличаются BOM или переводы строк.")
+            elif "mode change " in self.git("diff", "--summary", *(s for s in sides if s != WORK),
+                                            "--", body["path"], english=True):
+                pair["note"] = tr("Текст совпадает. Отличаются права доступа.")
+        return pair
 
     def working_text(self, path):
         folder = self.top / path

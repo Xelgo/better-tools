@@ -3,17 +3,21 @@
 from language import tr
 from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import nullcontext, suppress
-from hashlib import sha256
+from datetime import datetime, timedelta, timezone
+from hashlib import file_digest, sha256
+import shutil
 import json
 import os
 from pathlib import Path
 import re
 import subprocess
 from threading import Lock
-from time import monotonic
+from time import monotonic, time_ns
+from uuid import uuid4
 from weakref import WeakValueDictionary
 
 import git_ops
+import storage
 from git_command import git_command, status_rows
 from git_connection import RULES, connect, project_folder, repository
 from git_publish import create_github, creation_offer
@@ -67,7 +71,13 @@ def run_until(gone, args, data, options, limit):
 
 
 def run(root, args, data=None, worker=False, diff=False, limit=LIMIT, gone=None, index=None, errors="replace",
-        english=False, identities=None):
+        english=False, identities=None, work_base=None, output=None):
+    if work_base:
+        # A staged deletion hides the working file from git diff. Use a private index for this pair.
+        with temporary_directory(prefix="git-pair-") as folder:
+            index = Path(folder) / "index"
+            run(root, ["--no-optional-locks", "read-tree", work_base], gone=gone, index=index)
+            return run(root, args, gone=gone, index=index)
     try:
         args, env = git_command(root, ["--literal-pathspecs", *args])
     except (OSError, subprocess.TimeoutExpired):
@@ -81,7 +91,7 @@ def run(root, args, data=None, worker=False, diff=False, limit=LIMIT, gone=None,
     if identities:
         for role in ("author", "committer"):
             value = identities.get(role)
-            if not value:
+            if role not in identities:
                 continue
             match = isinstance(value, str) and re.fullmatch(r"([^<>]+) <([^<>\s]+)>", value)
             if not match or not value.isprintable() or not match[1].strip():
@@ -97,15 +107,18 @@ def run(root, args, data=None, worker=False, diff=False, limit=LIMIT, gone=None,
     try:
         options = dict(cwd=root, env=env, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         result = (run_until(gone, args, data or b"", options, limit) if gone else
-                  subprocess.run(args, input=data or b"", capture_output=True, timeout=TIMEOUT, **options))
+                  subprocess.run(args, input=data or b"", stdout=output or subprocess.PIPE,
+                                 stderr=subprocess.PIPE, timeout=TIMEOUT, **options))
     except (OSError, subprocess.TimeoutExpired):
         raise ValueError(tr("Не удалось запустить Git или превышено время ожидания. Обновите состояние.")) from None
     if result.returncode and not (diff and result.returncode == 1):
-        error = (result.stderr or result.stdout).decode("utf8", "replace")
+        error = (result.stderr or result.stdout or b"").decode("utf8", "replace")
         raise ValueError(safe_error(error))
+    if output is not None:
+        return
     if len(result.stdout) > limit:
         raise ValueError(tr("Ответ Git больше {value} МБ.", {'value': format(limit // (1024 * 1024))}))
-    return result.stdout.decode("utf8", errors)
+    return result.stdout.decode("utf8", errors) if errors else result.stdout
 
 
 def initialize_project(project, initial_commit):
@@ -142,15 +155,33 @@ def safe_error(text):
     return re.sub(r"(?:https?|ssh)://\S+", tr("[адрес]"), text.strip())[:1200] or tr("Ошибка Git")
 
 
-def file_stamps(paths):
+def file_stamps(paths, *, content=False):
     values = []
     for path in paths:
         try:
+            if content:
+                if not path.is_file() or path.resolve() != path:
+                    raise FileNotFoundError
+                with storage.open_shared(path) as stream:
+                    values.append(file_digest(stream, "sha256").hexdigest())
             info = os.stat(path)
             values.append(f"{info.st_mtime_ns}.{info.st_ino}.{info.st_size}")
         except OSError:
             values.append("-")
     return " ".join(values)
+
+
+def restore_stamp(path):
+    # On Windows ctime denotes creation, not modification. Also hash on coarse
+    # filesystems and while another write could still fall in the same clock tick.
+    if os.name == "posix":
+        try:
+            info = path.stat()
+        except OSError:
+            return "-"
+        if info.st_ctime_ns % 1_000_000 and info.st_ctime_ns < time_ns() - 1_000_000_000:
+            return f"stat:{info.st_dev}.{info.st_ino}.{info.st_size}.{info.st_mtime_ns}.{info.st_ctime_ns}"
+    return file_stamps([path], content=True)
 
 
 def tree_stamps(workspace):
@@ -458,7 +489,8 @@ def file_versions(root, body, scoped_file, git, revision):
             return dict(text=git("diff", "--no-index", *options, "--", "/dev/null", path, diff=True))
         if not present:
             raise ValueError(tr("Файл не найден"))
-        return dict(text=git("diff", *options, *revisions, "--", path))
+        uncached = revisions and (root / path).is_file() and not git("ls-files", "-z", "--", path)
+        return dict(text=git("diff", *options, *revisions, "--", path, work_base=commit if uncached else None))
 
     def working(name):
         file = root / name
@@ -496,7 +528,7 @@ def file_versions(root, body, scoped_file, git, revision):
             return None
         if "\0" in value:
             raise ValueError(tr("Двоичный файл. Сравнение текста недоступно."))
-        return value.removeprefix("\ufeff").replace("\r\n", "\n")
+        return value.removeprefix("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
 
     try:
         if body["op"] == "moduleHead":
@@ -510,12 +542,90 @@ def file_versions(root, body, scoped_file, git, revision):
             right = stored("HEAD" if source == ":staged" else source)
         if left is None and right is None:
             raise ValueError(tr("Файл не найден"))
-        return dict(left=text(left), right=text(right))
+        pair = dict(left=text(left), right=text(right))
+        if left is not None and right is not None and pair["left"] == pair["right"]:
+            summary = ""
+            if source != "file":
+                refs = ["--cached"] if source == ":staged" else [] if source == ":index" else [revision(source)]
+                summary = git("diff", "--no-ext-diff", "--no-textconv", "--summary", "--numstat",
+                              *refs, "--", path, english=True)
+            if left != right and (source == "file" or (summary and not summary.startswith("0\t0\t"))):
+                pair["note"] = tr("Текст совпадает. Отличаются BOM или переводы строк.")
+            elif any(line.startswith(" mode change ") for line in summary.splitlines()):
+                pair["note"] = tr("Текст совпадает. Отличаются права доступа.")
+        return pair
     except UnicodeDecodeError:
         raise ValueError(tr("Файл не в кодировке UTF-8. Сравнение текста недоступно.")) from None
 
 
-def restore_head(git, paths):
+RESTORE_LIMIT = 20
+
+
+def backup_index(git, staged, folder):
+    # Spool one batch in workspace storage. Keep memory independent of the total blob size.
+    folder.mkdir()
+    spool = folder.parent / "batch"
+    with spool.open("x+b") as stream:
+        git("cat-file", "--batch", data="".join(oid + "\n" for oid in staged.values()).encode(), output=stream)
+        stream.seek(0)
+        for number, oid in staged.items():
+            header = stream.readline(128).split()
+            if len(header) != 3 or header[:2] != [oid.encode(), b"blob"] or not header[2].isdigit():
+                raise ValueError(tr("Не удалось сохранить копию индекса Git."))
+            remaining = int(header[2])
+            with (folder / number).open("xb") as target:
+                while remaining:
+                    part = stream.read(min(remaining, 1024 * 1024))
+                    if not part:
+                        raise ValueError(tr("Не удалось сохранить копию индекса Git."))
+                    target.write(part)
+                    remaining -= len(part)
+            if stream.read(1) != b"\n":
+                raise ValueError(tr("Не удалось сохранить копию индекса Git."))
+    spool.unlink()
+
+
+def remove_backup(folder):
+    # Windows 会把源文件的只读属性带到副本。只修改副本，清理失败时保留原来的错误。
+    def retry(function, path, error):
+        if function is os.unlink and isinstance(error[1], PermissionError) and not os.path.islink(path):
+            os.chmod(path, 0o600)
+            function(path)
+        else:
+            raise error[1]
+
+    with suppress(OSError, ValueError):
+        shutil.rmtree(folder, onerror=retry)
+
+
+def finish_backup(backup):
+    # 只按同一项目的完整清单计数，未完成或无法读取的备份不参与轮换。
+    def manifest(path):
+        return json.loads(storage.checked(path / "manifest.json").read_bytes())
+
+    try:
+        (backup / "complete").touch(exist_ok=False)
+        project = manifest(backup)["project"]
+        folders = list(backup.parent.iterdir())
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        return
+    copies = []
+    for path in folders:
+        if not re.fullmatch(r"\d{8}-\d{6}-\d{6}-[a-f0-9]{8}", path.name):
+            continue
+        with suppress(OSError, ValueError, KeyError, TypeError, RecursionError):
+            if storage.checked(path / "complete").is_file():
+                data = manifest(path)
+                created = datetime.fromisoformat(data["created"])
+                if data["project"] == project and created.tzinfo:
+                    copies.append((created, path))
+    cutoff = datetime.now(timezone.utc) - timedelta(days=7)
+    for created, path in sorted(copies)[:-RESTORE_LIMIT]:
+        if created <= cutoff and path != backup:
+            remove_backup(path)
+
+
+def restore_head(git, paths, root, stamps, workspace):
     # A directory pathspec or a path missing in HEAD must never erase new files.
     head = git("rev-parse", "--verify", "--quiet", "HEAD", diff=True).strip()
     if not head:
@@ -523,13 +633,95 @@ def restore_head(git, paths):
     data = b"".join(path.encode("utf8") + b"\0" for path in paths)
     scope = paths if len(data) < 12000 else ["."]
     records = git("ls-tree", "-rz", head, "--", *scope, limit=STATUS_LIMIT, errors="strict")
-    files = {row.partition("\t")[2] for row in records.split("\0") if row.startswith(("100644 ", "100755 "))}
+    files = {row.partition("\t")[2]: row.partition("\t")[0].split()[-1]
+             for row in records.split("\0") if row.startswith(("100644 ", "100755 "))}
+    index = {}
+    selected = set(paths)
+    parents = {parent.as_posix() for path in paths for parent in Path(path).parents}
+    # ls-files -- a/b 看不到索引里的文件 a。按顶层目录查询，再排除无关的同级路径。
+    index_scope = {path.partition("/")[0] for path in scope}
+
+    def index_state():
+        return git("ls-files", "--stage", "-z", "--", *index_scope, limit=STATUS_LIMIT, errors="surrogateescape")
+
+    previous = index_state()
+    for row in previous.split("\0"):
+        record, _, name = row.partition("\t")
+        if name in parents or any(name[:m.start()] in selected for m in re.finditer("/", name)):
+            raise ValueError(tr("Файлы или индекс изменились. Обновите состояние Git."))
+        if name in selected:
+            mode, oid, stage = record.split()
+            if stage != "0":
+                raise ValueError(tr("Сначала разрешите конфликт в файле {path}.", {"path": name}))
+            if mode not in ("100644", "100755"):
+                raise ValueError(tr("Укажите файл без символических ссылок"))
+            index[name] = oid
+    verified = {}
     for path in paths:
+        file = root / path
+        if file.is_symlink():
+            raise ValueError(tr("Укажите файл без символических ссылок"))
+        for parent in file.parents:
+            if parent == root:
+                break
+            if parent.exists() and not parent.is_dir():
+                raise ValueError(tr("Вместо папки найден файл {path}.", {"path": str(parent)}))
         if path not in files:
             raise ValueError(tr("В HEAD нет файла «{path}». Выбранные файлы не изменены.", {"path": path}))
-    git("restore", "--source=" + head, "--staged", "--worktree", "--overlay",
-        "--pathspec-from-file=-", "--pathspec-file-nul", data=data)
-    return {}
+        stamp = stamps.get(path) if isinstance(stamps, dict) else None
+        verified[path] = file_stamps([file], content=True)
+        current = restore_stamp(file) if isinstance(stamp, str) and stamp.startswith("stat:") else verified[path]
+        if stamp != current or (file.exists() and (not file.is_file() or verified[path] == "-")):
+            raise ValueError(tr("Файл {path} изменился. Обновите состояние Git.", {"path": path}))
+
+    now = datetime.now(timezone.utc)
+    backup = storage.checked(workspace.runtime / "git-restore" / (now.strftime("%Y%m%d-%H%M%S-%f-") + uuid4().hex[:8]))
+    names = {str(i): path for i, path in enumerate(paths, 1)}
+    staged = {i: index[path] for i, path in names.items() if path in index and index[path] != files[path]}
+
+    def unchanged():
+        return (previous == index_state()
+                and all(not (root / path).is_symlink() and verified[path] == file_stamps([root / path], content=True)
+                        for path in paths))
+
+    backup.mkdir(parents=True)
+    try:
+        for number, path in names.items():
+            file = root / path
+            if file.is_file():
+                target = backup / "worktree" / number
+                target.parent.mkdir(exist_ok=True)
+                storage.copy_exclusive(file, target)
+        if staged:
+            backup_index(git, staged, backup / "index")
+        storage.write_json(backup / "manifest.json", dict(project=str(root), created=now.isoformat(), paths=names))
+        if not unchanged():
+            raise ValueError(tr("Файлы или индекс изменились. Обновите состояние Git."))
+    except Exception:
+        remove_backup(backup)
+        raise
+    try:
+        git("restore", "--source=" + head, "--staged", "--worktree", "--overlay",
+            "--pathspec-from-file=-", "--pathspec-file-nul", data=data)
+    except ValueError as error:
+        same = False
+        with suppress(OSError, ValueError):
+            same = unchanged()
+        if same:
+            remove_backup(backup)
+            raise
+        finish_backup(backup)
+        raise ValueError(tr("Часть файлов и индекс могли измениться. Копия сохранена в {path}. {error}",
+                            {"path": str(backup), "error": str(error)})) from None
+    # A successful restore may also have been a no-op. Never discard a copy
+    # if we cannot confirm that both the files and the index stayed intact.
+    if not staged:
+        with suppress(OSError, ValueError):
+            if unchanged():
+                remove_backup(backup)
+                return {}
+    finish_backup(backup)
+    return dict(backup=str(backup))
 
 
 def _execute(workspace, body, project, root, gone):
@@ -592,7 +784,7 @@ def _execute(workspace, body, project, root, gone):
             raise ValueError(tr("Выберите файлы для изменения индекса."))
         paths = list(dict.fromkeys(scoped_file(name, literal=True) for name in rows))
         if op == "restoreHead":
-            return restore_head(git, paths)
+            return restore_head(git, paths, root, body.get("stamps"), workspace)
         add = op in ("stageProject", "stage")
         if not add:
             # 重命名在面板只占一行，但取消暂存必须同时恢复同一项目中的旧路径。
@@ -675,6 +867,9 @@ def _execute(workspace, body, project, root, gone):
                     changes.append(dict(workspaceRelativePath=name, isUntracked=True, isStaged=False,
                                         added=0, removed=0))
             changes.sort(key=lambda row: row["workspaceRelativePath"])
+            candidates = {row["workspaceRelativePath"] for row in changes + result["stagedChanges"]
+                          if not row.get("isUntracked") and not row.get("isConflicted") and row.get("x") not in ("A", "R")}
+            result["stamps"] = {name: restore_stamp(root / name) for name in candidates}
             result["refs"] = git("for-each-ref", "--format=%(refname:short)", "refs/tags", "refs/remotes").splitlines()
             result["remotes"] = git("remote").splitlines()
             stashes = git("stash", "list", "--format=%H%x00%gd %s").splitlines()

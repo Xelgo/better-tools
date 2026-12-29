@@ -127,6 +127,25 @@ class McpCheck(unittest.TestCase):
         file = self.control / "log"
         return [json.loads(line) for line in file.read_text("utf-8").splitlines()] if file.exists() else []
 
+    def test_disabled_checks(self):
+        import bsl_settings
+        self.serve()
+        self.write("Чисто")
+        project = self.ws.state["projects"][0]
+        for rules in (dict(LineLength=False), dict.fromkeys(bsl_settings.RULES, False)):
+            data = dict(bsl_settings.HEADER, validation=dict(selected=0, profiles=[dict(name="Test", rules=rules)]))
+            request = dict(op="read", revision=self.ws.state["revision"])
+            stamps = bsl_settings.command(self.ws, request).get("stamps")
+            bsl_settings.command(self.ws, dict(request, op="save", changes={project["id"]: data}, stamps=stamps))
+            result = self.check()
+            with self.subTest(count=len(rules)):
+                if len(rules) == 1:
+                    self.assertEqual(result["state"], "checked")
+                    self.assertEqual(result.get("disabledByIDE"), ["LineLength"])
+                else:
+                    self.refused(result, "skipped")
+                    self.assertIn("выключены", result["message"])
+
     def test_saved_module(self):
         self.serve()
         self.write("\n  СОВЕТ\n  ВНИМАНИЕ\nОШИБКА СВЕДЕНИЯ")
@@ -376,6 +395,126 @@ class McpCheck(unittest.TestCase):
             self.assertEqual(settings["diagnostics"]["parameters"], dict(UnresolvedName=True))
         self.assertEqual({p: p.read_bytes() for p in self.root.rglob("*") if p.is_file()}, before)
 
+    def test_json_rules_exclude_service_folders(self):
+        import bsl_settings
+        self.serve()
+        self.write("ОШИБКА")
+        project = self.ws.state["projects"][0]
+        config = self.root / ".bsl-analyzer.json"
+        config.write_bytes(b'{"diagnostics":{"parameters":{"MagicNumber":false}}}')
+        for name in (".git", "build", ".vscode"):
+            check_forms.write(self.root, name + "/hidden.bsl", "ОШИБКА")
+        profile = dict(name="Local", rules={"LineLength": False})
+        prefs = dict(bsl_settings.HEADER, validation=dict(selected=0, profiles=[profile]))
+        request = dict(op="read", revision=self.ws.state["revision"])
+        stamps = bsl_settings.command(self.ws, request).get("stamps")
+        bsl_settings.command(self.ws, dict(request, op="save", changes={project["id"]: prefs}, stamps=stamps))
+        root, settings = self.start()
+        self.assertEqual({(root / path).resolve() for path in settings["source"]["exclude"]},
+                         {self.root / name for name in (".git", "build", ".vscode")})
+        self.assertEqual(settings["diagnostics"]["parameters"], dict(MagicNumber=False, LineLength=False))
+        self.assertEqual(json.loads(config.read_bytes())["diagnostics"]["parameters"], dict(MagicNumber=False))
+
+    def settings_page(self):
+        import bsl_settings
+        return bsl_settings.command(self.ws, dict(op="read", revision=self.ws.state["revision"]))
+
+    def json_override(self, original, *, direct=False, ignored=None):
+        import bsl_settings
+        self.serve(self.root if direct else None)
+        self.write("ОШИБКА")
+        check_forms.write(self.root, "build/hidden.bsl", "ОШИБКА")
+        config = self.root / (".bsl-language-server.json" if direct else ".bsl-analyzer.json")
+        config.write_bytes(json.dumps(original).encode())
+        profile = dict(name="Local", rules=dict(MagicNumber=True), parameters=dict(LineLength=dict(maxLineLength=155)))
+        prefs = dict(bsl_settings.HEADER, validation=dict(selected=0, profiles=[profile]))
+        request = dict(op="read", revision=self.ws.state["revision"])
+        stamps = bsl_settings.command(self.ws, request)["stamps"]
+        bsl_settings.command(self.ws, dict(request, op="save", changes={"": prefs}, stamps=stamps))
+        reply = self.check()
+        self.assertEqual(self.codes(reply), ["ОШИБКА"])
+        uri = next(row["root"] for row in self.log() if row["method"] == "initialize")
+        root = Path(url2pathname(urlsplit(uri).path))
+        self.assertEqual(json.loads(config.read_bytes()), original)
+        self.assertFalse((root / "configuration").exists())
+        if direct:
+            data = tomllib.loads((root / "bsl-analyzer.toml").read_text("utf8"))
+            self.assertEqual(Path(data["source"]["root"]), self.root)
+            self.assertIn(self.ws.runtime, {(root / path).resolve() for path in data["source"]["exclude"]})
+        else:
+            data = json.loads((root / config.name).read_bytes())
+            self.assertEqual(Path(data["configurationRoot"]), self.root)
+        self.assertEqual(reply.get("ignoredJsonFields"), ignored)
+        key = self.ws.state["projects"][0]["id"]
+        self.assertEqual(self.settings_page()["ignoredJsonFields"].get(key), ignored)
+        self.assertEqual(data["diagnostics"]["parameters"], dict(MagicNumber=True, LineLength=dict(maxLineLength=155)))
+        return data
+
+    def test_json_fields_with_exclusions(self):
+        original = dict(language="en", targetPlatformVersion="8.3.27", minPlatformVersion="8.3.21",
+                        compatibilityMode="Version8_3_21", platformHelp=dict(source="bundled"), features={})
+        data = self.json_override(original)
+        self.assertEqual({k: data[k] for k in original}, original)
+
+    def test_json_fields_direct(self):
+        data = self.json_override(dict(language="ru", targetPlatformVersion="8.3.27", minPlatformVersion="8.3.21",
+            compatibilityMode="Version8_3_21", platformHelp=dict(source="external", path="help"),
+            diagnostics=dict(ordinaryAppSupport=False), analysis=dict(diffBase="main"),
+            features=dict(mapKeyTypes=False)), direct=True, ignored=[
+                "analysis.diffBase", "diagnostics.ordinaryAppSupport", "features.mapKeyTypes", "language",
+                "platformHelp.path", "platformHelp.source"])
+        self.assertEqual(data["target_platform_version"], "8.3.27")
+        self.assertEqual(data["min_platform_version"], "8.3.21")
+        self.assertEqual(data["compatibility_mode"], "Version8_3_21")
+        self.assertFalse({"platform_help", "analysis", "features"} & data.keys())
+        self.assertNotIn("ordinaryAppSupport", data["diagnostics"])
+
+    def test_direct_json_inputs(self):
+        self.serve(self.root)
+        self.write("ОШИБКА")
+        config = self.root / ".bsl-analyzer.json"
+        for data, field in [
+            (dict(externals=[dict(name="E", path="epf/E", configurationRoot=".")]), "externals"),
+            (dict(analysis=dict(note=1)), "analysis.note"),
+        ]:
+            with self.subTest(field=field):
+                config.write_text(json.dumps(data))
+                settings = self.start()[1]
+                self.assertNotIn("externals", settings["source"])
+                self.assertNotIn("analysis", settings)
+                self.assertEqual(self.reply["ignoredJsonFields"], [field])
+
+    def test_direct_json_parameters(self):
+        self.serve(self.root)
+        self.write("ОШИБКА")
+        params = dict(MagicNumber=False, Unknown=True, LineLength=dict(maxLineLength=145, extra=2),
+                      CognitiveComplexity=dict(complexityThreshold=False))
+        config = dict(configurationRoot=".", minPlatformVersion=42, compatibility_mode="DontUse",
+                      diagnostics=dict(parameters=params, baseline=dict(path="baseline.json")))
+        (self.root / ".bsl-analyzer.json").write_text(json.dumps(config))
+        settings = self.start()[1]
+        self.assertNotIn("min_platform_version", settings)
+        self.assertEqual(settings["compatibility_mode"], "DontUse")
+        self.assertEqual(settings["diagnostics"], dict(parameters=dict(
+            MagicNumber=False, LineLength=dict(maxLineLength=145), CognitiveComplexity={})))
+        self.assertEqual(self.reply["ignoredJsonFields"], [
+            "diagnostics.baseline", "diagnostics.parameters.CognitiveComplexity.complexityThreshold",
+            "diagnostics.parameters.LineLength.extra", "diagnostics.parameters.Unknown", "minPlatformVersion"])
+
+    def test_json_relative_paths(self):
+        data = self.json_override(dict(
+            extensions=[dict(path="ext", configuration_root=".")],
+            externals=[dict(name="E", path="epf/E", configurationRoot=".")],
+            analysis=dict(diffBase="main"), diagnostics=dict(baseline=dict(path="base.json"))),
+            ignored=["analysis.diffBase", "diagnostics.baseline"])
+        self.assertEqual(data["extensions"][0]["configuration_root"], self.root.as_posix())
+        self.assertEqual(data["externals"][0]["configurationRoot"], self.root.as_posix())
+        self.assertEqual(data["externals"][0]["path"], (self.root / "epf/E").as_posix())
+
+    def test_json_rules_other_volume(self):
+        with patch.object(bsl_service, "same_volume", return_value=False):
+            self.json_override(dict(diagnostics=dict(parameters=dict(MagicNumber=False))))
+
     def test_own_settings_stay_in_force(self):
         self.serve()
         self.write("ОШИБКА")
@@ -391,7 +530,7 @@ class McpCheck(unittest.TestCase):
                 self.assertNotIn("message", self.reply)
                 file.unlink()
 
-    def test_settings_of_an_extension(self):
+    def extension(self, attached=True):
         self.serve()
         extension = self.folder / "Расширение"
         module = "CommonModules/Общий/Ext/Module.bsl"
@@ -400,12 +539,54 @@ class McpCheck(unittest.TestCase):
             "<ConfigurationExtensionPurpose>Customization</ConfigurationExtensionPurpose>"))
         check_forms.write(extension, "CommonModules/Общий.xml", check_forms.descriptor("CommonModule", "Общий"))
         check_forms.write(extension, module, "ОШИБКА")
-        self.attach("extension", extension, owner=self.ws.state["projects"][0]["id"])
+        self.attach("extension", extension, owner=self.ws.state["projects"][0]["id"] if attached else "")
+        return extension, module
+
+    def test_extension_without_owner(self):
+        import bsl_settings
+        extension, module = self.extension(attached=False)
+        (extension / ".bsl-analyzer.json").write_bytes(b'{"language":"en"}')
+        key = self.ws.state["projects"][1]["id"]
+        page = self.settings_page()
+        self.assertNotIn(key, page["ignoredJsonFields"])
+        profile = dict(name="Local", rules=dict(MagicNumber=False))
+        prefs = dict(bsl_settings.HEADER, validation=dict(selected=0, profiles=[profile]))
+        bsl_settings.command(self.ws, dict(op="save", revision=self.ws.state["revision"],
+                                          stamps=page["stamps"], changes={"": prefs}))
+        self.start(project=1, module=module)
+        self.assertEqual(self.reply["ignoredJsonFields"], ["language"])
+        self.assertEqual(self.settings_page()["ignoredJsonFields"][key], ["language"])
+
+    def test_extension_json_fallback(self):
+        extension, module = self.extension()
+        key = self.ws.state["projects"][1]["id"]
+        config = extension / ".bsl-analyzer.json"
+        for raw in ('{"language":"en",}', '[]', '{"diagnostics":false}', '{"diagnostics":{"parameters":[]}}',
+                    '{"diagnostics":{"parameters":null}}'):
+            with self.subTest(raw=raw):
+                config.write_text(raw)
+                settings = self.start(project=1, module=module)[1]
+                self.assertNotIn("diagnostics", settings)
+                warning = self.reply.get("jsonSettingsError")
+                if "null" in raw:
+                    self.assertIsNone(warning)
+                else:
+                    self.assertIn(config.name, warning)
+                    self.assertTrue(warning.split(config.name)[-1].strip(". "))
+                self.assertEqual(self.settings_page()["jsonSettingsError"].get(key), warning)
+                self.assertEqual(config.read_text(), raw)
+
+    def test_settings_of_an_extension(self):
+        extension, module = self.extension()
         # The version of the main configuration counts for its extension.
         settings = self.start("8.3.27.1786", 1, module)[1]
         self.assertEqual(settings["min_platform_version"], "8.3.27.1786")
         self.assertEqual(settings["source"]["root"], self.root.as_posix())
         self.assertNotIn("exclude", settings["source"])
+        (extension / ".bsl-analyzer.json").write_bytes(b'{"language":"en","diagnostics":{"parameters":{"MagicNumber":false}}}')
+        settings = self.start(project=1, module=module)[1]
+        self.assertEqual(settings["diagnostics"]["parameters"], dict(MagicNumber=False))
+        self.assertEqual(self.reply.get("ignoredJsonFields"), ["language"])
         (extension / "bsl-analyzer.toml").write_text("")
         settings = self.start("8.3.27.1786", 1, module)[1]
         self.assertFalse({"min_platform_version", "diagnostics"} & set(settings))

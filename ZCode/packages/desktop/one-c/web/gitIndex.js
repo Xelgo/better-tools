@@ -241,9 +241,11 @@ window.createGitIndex = ({ change, inspect }) => {
       if (!node) throw Error(tr("Объекта нет в навигаторе"));
       await showInTree(node, open);
     };
-    const reason = !snapshot.commits.length ? tr("Нет коммитов") : missing ? tr("Нет версии в HEAD") : "";
-    const restore = () => change("restoreHead", { paths }, {
-      text: tr("Заменить выбранные файлы версией HEAD? Изменения в рабочей копии и индексе будут потеряны. Файлов: {count}",
+    const reason = paths.some(path => side.entries.get(path).isConflicted) ? tr("Сначала разрешите конфликты") :
+      paths.some(path => side.entries.get(path).x === "R") ? tr("Снимите выделение с переименованных файлов") :
+      !snapshot.commits.length ? tr("Нет коммитов") : missing ? tr("Нет версии в HEAD") : "";
+    const restore = () => change("restoreHead", { paths, stamps: Object.fromEntries(paths.map(p => [p, before.stamps[p]])) }, {
+      text: tr("Заменить выбранные файлы версией HEAD? В .metadata/BetterTools/git-restore сохраняются последние 20 копий рабочих файлов и версий из индекса для каждого проекта, а также все копии моложе 7 дней. Файлов выбрано {count}.",
         { count: String(paths.length) }) + "\n" + paths.slice(0, 5).join("\n") + (paths.length > 5 ? "\n…" : ""),
       title: tr("Заменить на HEAD-ревизию"), yes: tr("Заменить"), danger: true,
     });

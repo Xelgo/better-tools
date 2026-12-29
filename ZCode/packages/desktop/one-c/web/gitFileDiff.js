@@ -1,7 +1,7 @@
 // The Git preview owns its two read-only models. Neither is the editable document.
 window.gitFileDiff = (() => {
   const host = $("gitPreview"), count = $("gitPreviewCount");
-  let view, changes = [], current = 0;
+  let view, comparison, note, changes = [], current = 0;
   const files = createModes($("gitDiff"), host, true);
   const history = createModes($("gitPair"), $("gitPairEditor"), false);
 
@@ -9,7 +9,7 @@ window.gitFileDiff = (() => {
     const length = changes.length;
     $("gitPreviewPrev").disabled = $("gitPreviewNext").disabled = length < 2;
     if (!length) {
-      count.textContent = tr("Нет различий");
+      count.textContent = note || tr("Нет различий");
       return;
     }
     current = (current + step + length) % length;
@@ -27,11 +27,27 @@ window.gitFileDiff = (() => {
   function clear() {
     files.clear();
     changes = [];
-    const models = view?.getModel();
-    if (!models) return;
+    const before = comparison;
+    if (!before) return;
+    comparison = null;
     view.setModel(null);
-    models.original.dispose();
-    models.modified.dispose();
+    void release(before);
+  }
+
+  async function release(before) {
+    // The worker needs both URIs until it finishes. A failed worker can leave
+    // waitForDiff pending forever, so bound the lifetime of detached models.
+    let timer;
+    try {
+      await Promise.race([before.waitForDiff(), new Promise(resolve => { timer = setTimeout(resolve, 10000); })]);
+    } catch {
+      // A rejected comparison no longer owns a visible editor either.
+    } finally {
+      clearTimeout(timer);
+      before.dispose();
+      before.model.original.dispose();
+      before.model.modified.dispose();
+    }
   }
 
   function languageFor(path) {
@@ -123,7 +139,8 @@ window.gitFileDiff = (() => {
     });
   }
 
-  function showTexts({ left, right }, language) {
+  function showTexts({ left, right, note: message }, language) {
+    note = message;
     count.textContent = tr("Сравнение…");
     $("gitPreviewPrev").disabled = $("gitPreviewNext").disabled = true;
     if (!view) {
@@ -144,10 +161,11 @@ window.gitFileDiff = (() => {
     }
     const { fontFamily, fontSize, lineHeight } = editor.getRawOptions();
     view.updateOptions({ fontFamily, fontSize, lineHeight });
-    view.setModel({
+    comparison = view.createViewModel({
       original: monaco.editor.createModel(left ?? "", language),
       modified: monaco.editor.createModel(right ?? "", language),
     });
+    view.setModel(comparison);
   }
-  return { clear, show, showPatch, languageFor, history };
+  return { clear, release, show, showPatch, languageFor, history };
 })();

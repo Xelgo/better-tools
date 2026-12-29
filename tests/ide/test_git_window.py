@@ -1,12 +1,14 @@
 """The comparison of Git: a wrong path, names for the path field and the list of the history."""
 
 from contextlib import contextmanager
+from hashlib import sha256
 import os
 import subprocess
 import unittest
 
 from test_module_panel import Browser, COMMON, MANAGER, expect, open_module, write
 from clean_dump import DOCUMENT, FORM, dump
+import git_workspace
 
 SHEET = "Catalogs/Пример/Templates/Макет1/Ext/Template.xml"
 FORM_XML = f"Documents/{DOCUMENT}/Forms/{FORM}/Ext/Form.xml"
@@ -129,6 +131,20 @@ class GitWindow(Browser):
             expect(page.locator("#gitPatch")).not_to_contain_text("650")
         self.assertFalse((self.root / ".build").exists())
 
+    def test_xml_and_line_endings(self):
+        raw = (self.root / FORM_XML).read_bytes()
+        (self.root / FORM_XML).write_bytes(raw + b"\n")
+        with self.window() as (page, _):
+            page.select_option("#gitSource", "HEAD")
+            page.fill("#gitPath", FORM_XML)
+            page.click("#gitCompare")
+            page.click('#gitDiffModes [value="object"]')
+            expect(page.frame_locator("#gitObjectView iframe").locator(".fpd-empty")).to_contain_text("XML отличается")
+            (self.root / FORM_XML).write_bytes(raw[3:] if raw.startswith(b"\xef\xbb\xbf") else b"\xef\xbb\xbf" + raw)
+            page.click("#gitCompare")
+            page.click('#gitDiffModes [value="text"]')
+            expect(page.locator("#gitPreviewCount")).to_contain_text("BOM")
+
     def test_form_from_open_editor_and_removed_sheet(self):
         xml = (self.root / FORM_XML).read_text("utf-8-sig")
         new = xml.replace('id="1"><DataPath>', 'id="1"><Width>15</Width><DataPath>')
@@ -197,6 +213,17 @@ class GitWindow(Browser):
         self.assertFalse((other / ".metadata").exists())
         self.assertFalse((other / ".build").exists())
 
+    def test_restore_unavailable(self):
+        rows = [dict(workspaceRelativePath=COMMON, x="U", y="U", isConflicted=True),
+                dict(workspaceRelativePath=MANAGER, x="R", y=" ")]
+        with self.window(stagedChanges=rows) as (page, _):
+            for path, reason in ((COMMON, "конфликты"), (MANAGER, "переименованных")):
+                page.locator(f'#gitStaged [data-path="{path}"]').click(button="right")
+                item = page.locator("#wsMenu").get_by_text("Заменить на HEAD-ревизию")
+                expect(item).to_be_disabled()
+                expect(page.locator("#wsMenu")).to_contain_text(reason)
+                page.keyboard.press("Escape")
+
     def test_changes_menu(self):
         paths = [COMMON, MANAGER, "untracked.bsl"]
         for path in paths:
@@ -204,7 +231,9 @@ class GitWindow(Browser):
         self.git("add", COMMON, MANAGER)
         write(self.root, COMMON, "// Ещё одна версия")
         rows = [dict(workspaceRelativePath=path, x="M", y="M", added=1, removed=0) for path in paths[:2]]
-        with self.window(stagedChanges=rows, unstagedChanges=[rows[0], dict(
+        stamps = {path: sha256((self.root / path).read_bytes()).hexdigest() + " " +
+                  git_workspace.file_stamps([self.root / path]) for path in paths[:2]}
+        with self.window(stamps=stamps, stagedChanges=rows, unstagedChanges=[rows[0], dict(
                 workspaceRelativePath=paths[2], isUntracked=True)]) as (page, asked):
             menu = page.locator("#wsMenu")
             page.locator("#gitWorking [data-path]").first.click(button="right")
@@ -221,6 +250,7 @@ class GitWindow(Browser):
                 page.click("dialog.question .yes")
             self.assertTrue(answer.value.ok, answer.value.text())
             self.assertIn("restoreHead", asked)
+            expect(page.locator("#gitStatus")).to_contain_text(answer.value.json()["backup"])
             self.git("diff", "--exit-code", "HEAD", "--", COMMON, MANAGER)
             self.assertTrue((self.root / paths[2]).is_file())
 
@@ -304,6 +334,51 @@ class GitWindow(Browser):
             expect(page.locator("#palette")).to_contain_text("Нет изменённых методов", timeout=15000)
             self.assertFalse((other / ".metadata").exists())
 
+    def test_switch_during_diff(self):
+        with self.window() as (page, _):
+            page.evaluate("""() => {
+                const create = window.createReadOnlyDiff;
+                window.createReadOnlyDiff = (...args) => {
+                    const view = create(...args);
+                    const model = view.createViewModel.bind(view);
+                    view.createViewModel = pair => {
+                        const vm = model(pair);
+                        const wait = vm.waitForDiff.bind(vm);
+                        const gate = new Promise(resolve => { window.releaseDiff = resolve; });
+                        vm.waitForDiff = () => Promise.all([gate, wait()]);
+                        return vm;
+                    };
+                    return view;
+                };
+                gitFileDiff.show({left: "left", right: "right"}, "HEAD", "", "bsl");
+                window.oldPair = monaco.editor.getDiffEditors()[0].getModel();
+                window.finishDiff = window.releaseDiff;
+                gitFileDiff.clear();
+                gitFileDiff.show({left: "A", right: "B"}, "HEAD", "", "xml");
+            }""")
+            self.assertFalse(page.evaluate("oldPair.original.isDisposed() || oldPair.modified.isDisposed()"))
+            page.evaluate("finishDiff()")
+            page.wait_for_function("oldPair.original.isDisposed() && oldPair.modified.isDisposed()")
+            self.assertEqual(self.diff_models(page), [["xml", "A"], ["xml", "B"]])
+
+    def test_failed_diff_cleanup(self):
+        with self.window() as (page, _):
+            page.evaluate("""async () => {
+                const timeout = window.setTimeout;
+                const pair = {original: monaco.editor.createModel("a"), modified: monaco.editor.createModel("b")};
+                let cleanup, disposed = 0;
+                const vm = {model: pair, waitForDiff: () => new Promise(() => {}), dispose: () => disposed++};
+                window.setTimeout = (fn, ms, ...args) => {
+                    if (ms === 10000) cleanup = fn;
+                    else return timeout(fn, ms, ...args);
+                };
+                const done = gitFileDiff.release(vm);
+                window.setTimeout = timeout;
+                cleanup();
+                await done;
+                if (!pair.original.isDisposed() || !pair.modified.isDisposed() || disposed !== 1) throw Error("leak");
+            }""")
+
     def test_wrong_path(self):
         with self.window() as (page, _):
             result = page.locator("#gitPatch")
@@ -319,6 +394,8 @@ class GitWindow(Browser):
                 with self.subTest(source=source):
                     compare("Расчеты", source, other)
                     expect(result).to_have_text("Файл не найден")
+            # A clean checkout can differ from the blob when Git normalizes CRLF.
+            self.git("diff", "--exit-code", "HEAD", "--", COMMON)
             compare(COMMON)
             expect(page.locator("#gitPreviewCount")).to_have_text("Нет различий")
             compare(COMMON, "file", COMMON)

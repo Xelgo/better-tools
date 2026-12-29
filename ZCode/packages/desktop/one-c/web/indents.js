@@ -162,6 +162,7 @@ window.bslIndents = (() => {
     return ranges;
   }
 
+  const formattedLines = new WeakMap();
   function formatBlock() {
     const model = editor.getModel();
     if (!writable(model) || active.support === 0) return;
@@ -176,11 +177,20 @@ window.bslIndents = (() => {
     if (!ranges.length) return;
     const edits = [];
     if (fmt?.mode === "custom") {
-      const context = bslFormatter.prepare(lines, fmt);
+      const context = { ...bslFormatter.prepare(lines, fmt), positions: new Map(), shift: 0 };
       for (const [first, last] of ranges) {
         const range = new monaco.Range(first, 1, last, model.getLineMaxColumn(last));
-        const text = bslFormatter.format(lines, fmt, first, last, context).join(model.getEOL());
+        const output = bslFormatter.format(lines, fmt, first, last, context);
+        context.shift += output.length - (last - first + 1);
+        const text = output.join(model.getEOL());
         if (model.getValueInRange(range) !== text) edits.push({ range, text });
+      }
+      // Monaco maps offsets inside a block replacement, even when only indentation changed.
+      formattedLines.set(model, context.positions);
+      try {
+        return apply(edits);
+      } finally {
+        formattedLines.delete(model);
       }
     } else {
       const levels = codeFolding.indentLevels(lines);
@@ -223,5 +233,5 @@ window.bslIndents = (() => {
       });
     }
   }
-  return { install, configure };
+  return { install, configure, formattedLines };
 })();

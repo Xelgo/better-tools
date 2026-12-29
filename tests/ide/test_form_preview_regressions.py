@@ -280,7 +280,10 @@ class FormPreview(unittest.TestCase):
         self.assertFalse(page.evaluate("active.dirty"))
         panel.keyboard.press("Meta+Shift+z" if sys.platform == "darwin" else "Control+y")
         self.assertTrue(page.evaluate("active.dirty"))
-        panel.keyboard.press("ControlOrMeta+s")
+        # Undo and redo replace the inspector controls. Without focusing the new
+        # field both shortcuts go to the popup body and bypass saveFromPanel.
+        expect(field).to_have_value("Новый заголовок")
+        field.press("ControlOrMeta+s")
         self.assertTrue(page.evaluate("active.dirty && !active.saving"))
         self.assertEqual(self.source.read_bytes(), original)
-        self.save_from_panel(page, panel.keyboard, "Control+Alt+s")
+        self.save_from_panel(page, field, "Control+Alt+s")

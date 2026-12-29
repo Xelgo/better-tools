@@ -432,10 +432,11 @@ window.gitTools = (() => {
     ++sequence;
     controls();
     message(tr("Выполняется операция Git…"));
-    let error, pending, detached;
+    let error, pending, detached, backup;
     try {
       const result = await request(op, { ...data, confirm: true });
       pending = result.pending;
+      if (op === "restoreHead") backup = result.backup;
       if (result.lost) detached = result;
       onSuccess?.(result);
       if (op === "commit") {
@@ -445,6 +446,7 @@ window.gitTools = (() => {
       if (modifiesFiles && !detached) $("reload").click();
     } catch (e) {
       error = e.message;
+      if (op === "restoreHead") $("reload").click();
     } finally {
       await refresh();
       writing = false;
@@ -461,6 +463,7 @@ window.gitTools = (() => {
       if (pending.path) void preview();
     }
     if (error) message(error, true);
+    else if (backup) message(tr("Файлы заменены. Копия сохранена в {path}", { path: backup }));
     return error;
   }
 

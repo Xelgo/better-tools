@@ -69,7 +69,7 @@ export async function checkModule(api, { projectName, modulePath, includeAll, of
       return { ...file, state, reason: reply.reason, elapsedSeconds: reply.elapsedSeconds,
         message: reply.reason + ". Модуль ещё не проверен. Повторите вызов." };
     if (state === "cancelled") return { ...file, state, message: reply.reason };
-    return { ...file, state, message: reply.disabled ? MESSAGES.disabled : MESSAGES[state] ?? MESSAGES.failed };
+    return { ...file, state, message: reply.disabled ? MESSAGES.disabled : (reply.skipped && reply.reason) || MESSAGES[state] || MESSAGES.failed };
   }
   const rows = reply.items.map(({ range, severity, code, message }) => ({
     line: range.start.line + 1,
@@ -85,6 +85,9 @@ export async function checkModule(api, { projectName, modulePath, includeAll, of
   return {
     ...file,
     state: "checked",
+    ...(reply.disabledByIDE && { disabledByIDE: reply.disabledByIDE }),
+    ...(reply.jsonSettingsError && { jsonSettingsError: reply.jsonSettingsError }),
+    ...(reply.ignoredJsonFields && { ignoredJsonFields: reply.ignoredJsonFields }),
     ...(reply.platform?.source === "builtin" && {
       message: `Справка установленной платформы 1С недоступна, использованы встроенные сведения анализатора о ${reply.platform.version}.`,
     }),

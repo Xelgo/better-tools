@@ -268,7 +268,7 @@ window.bslSettings = (() => {
         if (!panel.isConnected) return;
         const id = active?.path && projects.forPath(active.path)?.workspaceId;
         data.scopes[""] = { ...structuredClone(data.defaults), ...data.scopes[""] };
-        draft.modules = { ...data, revision, initial: structuredClone(data.scopes), scope: id || "",
+        draft.modules = { ...data, reset: [], revision, initial: structuredClone(data.scopes), scope: id || "",
           section: "formatting", tab: "general", search: "" };
       } catch (error) {
         if (panel.isConnected) $("wsError").textContent = error.message;
@@ -293,6 +293,29 @@ window.bslSettings = (() => {
           ${button("bslReset", tr("Восстановить по умолчанию"))}
           <input hidden type="file" id="bslSettingsFile" accept=".json,application/json"></div>
         <div role="status" id="bslResult"></div>`;
+      const ignored = state.ignoredJsonFields[scope];
+      const error = state.jsonSettingsError[scope];
+      if (error || ignored?.length) {
+        const warning = document.createElement("div");
+        warning.textContent = error || tr("Анализатор пропустит поля JSON — {fields}.",
+          { fields: ignored.join(", ") });
+        panel.prepend(warning);
+      }
+      for (const [key, path] of Object.entries(state.errors)) {
+        const warning = document.createElement("div"), reset = document.createElement("button");
+        warning.textContent = tr("Не удалось прочитать настройки BSL из файла {path}.", { path });
+        reset.type = "button";
+        reset.textContent = tr("Сбросить настройки файла");
+        reset.onclick = () => {
+          state.reset.push(key);
+          delete state.errors[key];
+          scopes[key] = structuredClone(state.initial[key]);
+          state.scope = key;
+          render();
+        };
+        warning.append(reset);
+        panel.prepend(warning);
+      }
       $("bslScope").onchange = e => { state.scope = e.target.value; state.tab = "general"; render(); };
       for (const [id, key] of [["bslFormatting", "formatting"], ["bslValidation", "validation"]]) {
         $(id).setAttribute("aria-pressed", String(section === key));
@@ -346,10 +369,13 @@ window.bslSettings = (() => {
 
   async function save(state) {
     const changes = Object.fromEntries(Object.entries(state.scopes).filter(([id, data]) =>
-      JSON.stringify(data) !== JSON.stringify(state.initial[id])));
+      state.reset.includes(id) || JSON.stringify(data) !== JSON.stringify(state.initial[id])));
     if (!Object.keys(changes).length) return;
-    const applied = await post({ op: "save", changes, revision: state.revision });
-    state.initial = structuredClone(state.scopes);
+    const applied = await post({ op: "save", changes, revision: state.revision, stamps: state.stamps, reset: state.reset });
+    if (applied.backups.length) status(tr("Копии прежних настроек BSL сохранены в {paths}", { paths: applied.backups.join(", ") }));
+    Object.assign(state.stamps, applied.stamps);
+    for (const key of applied.saved) state.initial[key] = structuredClone(changes[key]);
+    state.reset = state.reset.filter(key => !applied.saved.includes(key));
     const changed = new Set();
     for (const node of projects.nodes) {
       const data = applied[node.workspaceId];
@@ -367,6 +393,7 @@ window.bslSettings = (() => {
     for (const tab of tabs)
       if (tab.mode === "bsl" && tab.model && changed.has(projects.forPath(tab.path)?.workspaceId))
         bslIndents.configure(tab);
+    if (applied.saveError) throw Error(applied.saveError);
   }
   return { open, save };
 })();

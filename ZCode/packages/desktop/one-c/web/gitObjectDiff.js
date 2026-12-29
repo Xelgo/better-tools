@@ -140,6 +140,9 @@ window.gitObjectDiff = (() => {
     if (diff.error) throw Error(diff.error);
     doc.body.classList.toggle("currentFirst", currentFirst);
     const view = (sheet ? api.TemplateDiffView : api.FormDiffView).render(doc, main, { left, right, diff });
+    const empty = main.querySelector(sheet ? ".tpd-empty" : ".fpd-empty");
+    if (empty && pair.left !== pair.right && !missing)
+      empty.textContent = tr('XML отличается. Откройте "Тексты".');
     if (!sheet) markControls(doc, diff.entries);
     else if (missing) doc.querySelector(".tpd-pane-" + missing + " .tp-root").hidden = true;
     return view;

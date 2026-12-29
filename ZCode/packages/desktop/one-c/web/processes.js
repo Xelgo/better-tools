@@ -156,11 +156,11 @@ window.createProcesses = ({ modal, post, progress, refreshProgress, openReview }
       }
       if (item.missing) state.textContent = tr("Не установлен");
       time.textContent = run ? duration(run.started, run.ended) : "";
-      cancel.disabled = !request || waiting;
+      cancel.disabled = (!request && !item.cancel) || waiting;
       cancel.setAttribute("aria-label", tr("Остановить операцию · {textContent}", { textContent: (title.textContent) + "" }));
-      cancel.title = item.cache ? tr("Остановить расчёт кеша") : tr("Остановить принудительно. Возможна частичная запись изменений.");
+      cancel.title = item.cancel ? tr("Остановить") : item.cache ? tr("Остановить расчёт кеша") : tr("Остановить принудительно. Возможна частичная запись изменений.");
       if (item.bslProject) cancel.title = tr("Отменить запуск BSL Analyzer");
-      cancel.onclick = () => stop(item);
+      cancel.onclick = item.cancel || (() => stop(item));
       select.onclick = () => render(snapshot, item);
       row.oncontextmenu = finished(item) ? event => projects.menuAt(event, [[tr("Очистить"), "trash-2", () => {
         cleared.add(runKey(item));
@@ -323,6 +323,8 @@ window.createProcesses = ({ modal, post, progress, refreshProgress, openReview }
     const bsl = (job.bslProcesses || []).filter(item => !item.missing || !bslContext.installing);
     const scan = window.bslDiagnostics?.scanProcess();
     if (scan) bsl.push(scan);
+    const callers = window.bslDiagnostics?.scanProcess(true);
+    if (callers) bsl.push(callers);
     if (bsl.length) {
       job = {...job, chains: [...items(job), ...bsl]};
       active = [...active, ...bsl.filter(item => item.state === "running")];

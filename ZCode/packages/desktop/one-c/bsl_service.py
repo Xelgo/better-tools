@@ -14,7 +14,7 @@ import time
 from bsl_help import extracted, help_cache, initializing
 from bsl_dependencies import Dependencies, DESCRIPTOR
 from bsl_install import AnalyzerInstall, BslActivity, VERSION
-from storage import checked, runtime, in_workspace, temporary_directory, process_env, temp_parent, workspace_service_dirs
+from storage import runtime, in_workspace, temporary_directory, process_env, temp_parent, workspace_service_dirs
 from reader_core import core
 import threading
 import tomllib
@@ -235,6 +235,42 @@ def search_code(dump, query, case_sensitive, limit, skip=(), *, panel=None, scop
     return result(False)
 
 
+def anchor_paths(data, folder):
+    # 临时配置文件的相对路径仍从项目目录算起。
+    def anchor(entry, *keys):
+        for key in keys:
+            if not isinstance(entry, dict):
+                return
+            parent, entry = entry, entry.get(key)
+        if isinstance(entry, str):
+            parent[key] = (folder / entry).as_posix()
+
+    for name in ("platformHelp", "platform_help"):
+        anchor(data, name, "path")
+    for name in ("extensions", "externals"):
+        entries = data.get(name)
+        for i, entry in enumerate(entries if isinstance(entries, list) else []):
+            if isinstance(entry, str):
+                entries[i] = (folder / entry).as_posix()
+            else:
+                for key in ("path", "configurationRoot", "configuration_root"):
+                    anchor(entry, key)
+    for key in ("path", "directory"):
+        anchor(data, "diagnostics", "baseline", key)
+    anchor(data, "search", "baseline", "embedding", "tokenizerFile")
+
+
+def analysis_paths(folder, configuration, attached, rules, temp, *, tuned=False, other=()):
+    # 设置页和启动线程必须对是否使用临时目录作出相同的判断。
+    excluded = [path for path in workspace_service_dirs()
+                if any(path.is_relative_to(root) for root in (folder, *other))]
+    skipped = [folder / name for name in (".git", "build", ".vscode")] if configuration else []
+    if temp and not same_volume(folder, temp) and any(path.exists() for path in skipped):
+        tuned = False
+    if attached or excluded or tuned or rules:
+        return excluded, skipped, tuned
+
+
 class LanguageServer:
     @staticmethod
     def configuration_dump(dump):
@@ -264,6 +300,7 @@ class LanguageServer:
         self.platform_version = platform_version if re.fullmatch(r"\d+(\.\d+){2,3}", platform_version) else ""
         self.platform = None
         self.external_root = None
+        self.json_warnings = {}
         self.analysis_dir = None
         self.loaded = threading.Event()
         self.closed = False
@@ -407,30 +444,35 @@ class LanguageServer:
         if self.base_dump is not None and (not base.is_dir() or base.resolve() != base):
             raise ValueError(tr.shared("Недоступна основная конфигурация"))
 
-        # 直接打开配置时，创建扩展的临时数据库也在源码目录下。Rust 的文件监听器
-        # 会被这些事件阻塞，即使状态仍为 ready 也无法响应补全请求。
-        excluded = [
-            path for path in workspace_service_dirs()
-            if path.is_relative_to(base) or path.is_relative_to(folder)
-            or any(path.is_relative_to(d.source_root) for d in self.dependencies)
-        ]
         # Without a main configuration the analyzer needs the folder of an extension itself as its root.
         # An external object then gets only the version: the names of its configuration are not visible.
         known = self.configuration or self.base_dump is not None
         own = self._own_settings()
         tuned = not own and (
             known and UNRESOLVED_NAME or (known or self.dump.external) and self.platform_version)
-        # The analyzer skips these folders itself only in its own root. Settings cannot exclude another volume.
-        skipped = [folder / name for name in (".git", "build", ".vscode")] if self.configuration else []
-        temp = temp_parent()
-        if temp and not same_volume(folder, temp) and any(path.exists() for path in skipped):
-            tuned = False
-        if self.base_dump is None and not excluded and not tuned and not self.analyzer_rules:
+        paths = analysis_paths(folder, self.configuration, self.base_dump is not None, self.analyzer_rules,
+                               temp_parent(), tuned=tuned, other=[base, *(d.source_root for d in self.dependencies)])
+        if paths is None:
             return folder
+        excluded, skipped, tuned = paths
         alone = (tuned or bool(self.analyzer_rules)) and not known
 
-        self.analysis_dir = temporary_directory(prefix="better-tools-bsl-", ignore_cleanup_errors=True)
-        root = Path(self.analysis_dir.name).resolve()
+        # 准备期间目录由启动线程持有，关闭窗口不用等外部处理的快照。
+        directory = temporary_directory(prefix="better-tools-bsl-", ignore_cleanup_errors=True)
+        root = Path(directory.name).resolve()
+        try:
+            self._write_settings(root, base, own, tuned, alone, excluded, skipped)
+            with self.lifecycle:
+                if not self.closed:
+                    self.analysis_dir = directory
+                    return root
+        finally:
+            if self.analysis_dir is not directory:
+                directory.cleanup()
+        return root
+
+    def _write_settings(self, root, base, own, tuned, alone, excluded, skipped):
+        folder = self.dump.source_root
 
         def quoted(path):
             return json.dumps(path.as_posix(), ensure_ascii=False)
@@ -446,32 +488,23 @@ class LanguageServer:
         elif alone:
             excluded = []
 
-        # JSON has no extends. Keep the native JSON settings when only the selected rules
-        # require a temporary root. TOML remains necessary for workspace exclusions and edges.
-        parameters = {"UnresolvedName": UNRESOLVED_NAME} if tuned and known else {}
-        if own and own.suffix == ".json" and self.analyzer_rules:
-            data = json.loads(checked(own).read_text("utf-8-sig"))
-            if not isinstance(data, dict):
-                raise ValueError(tr("Не удалось прочитать настройки модулей BSL."))
-            diagnostics = data.setdefault("diagnostics", {})
-            parameters = diagnostics.setdefault("parameters", {}) if isinstance(diagnostics, dict) else None
-            if not isinstance(parameters, dict):
-                raise ValueError(tr("Не удалось прочитать настройки модулей BSL."))
-            if not excluded and self.configuration:
-                self._apply_rules(parameters)
-                data["configurationRoot"] = base.as_posix()
-                (root / own.name).write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-                return root
-            # A composite project needs TOML for source edges. Only transfer known
-            # identifiers and safe field values from the JSON document.
-            from bsl_settings import ANALYZER_CODES, native_parameters
-            parameters = {k: v for k, v in parameters.items() if k in ANALYZER_CODES and type(v) is bool} | native_parameters(parameters)
-
         config = folder / "bsl-analyzer.toml"
         settings = f"extends = {quoted(config)}\n" if config.is_file() else ""
+        parameters = {"UnresolvedName": UNRESOLVED_NAME} if tuned and not alone else {}
+        if own and own.suffix == ".json":
+            from bsl_settings import json_options
+            data, versions, parameters, self.json_warnings = json_options(own, self.configuration, excluded, skipped, root)
+            if data is not None:
+                self._apply_rules(parameters)
+                anchor_paths(data, folder)
+                data["configurationRoot"] = folder.as_posix()
+                (root / own.name).write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+                return
+            for key, value in versions.items():
+                settings += f"{key} = {json.dumps(value, ensure_ascii=False)}\n"
         if tuned and self.platform_version:
             settings += f'min_platform_version = "{self.platform_version}"\n'
-        if (tuned or self.analyzer_rules) and same_volume(folder, root):
+        if (tuned or self.analyzer_rules or excluded) and same_volume(folder, root):
             excluded += skipped
         settings += "[source]\n" if alone else f"[source]\nroot = {quoted(base)}\n"
         if self.base_dump is not None or alone:
@@ -509,14 +542,11 @@ class LanguageServer:
             settings += "[diagnostics.parameters]\n"
             for code, value in sorted(parameters.items()):
                 if isinstance(value, dict):
-                    # The reader verifies identifiers against the catalog. JSON scalars and
-                    # string arrays use the same quoting rules as TOML basic strings.
                     fields = ", ".join(f"{k} = {json.dumps(v, ensure_ascii=False)}" for k, v in value.items())
                     settings += f"{code} = {{ {fields} }}\n"
                 else:
                     settings += f"{code} = {str(value).lower()}\n"
         (root / "bsl-analyzer.toml").write_text(settings, encoding="utf-8")
-        return root
 
     def _start(self):
         try:
@@ -571,7 +601,11 @@ class LanguageServer:
             self.preparing = None
             if self.activity:
                 self.activity.log.step(tr("Запуск языкового сервера"))
-            folder = self._analysis_root()
+        folder = self._analysis_root()
+        with self.lifecycle:
+            # A cancelled start must not launch a process after the settings are ready.
+            if self.closed or self.state != "starting":
+                return None
             if self.analyzer_host:
                 self.process = self.analyzer_host.open(self.provider, executable)
             else:
@@ -833,7 +867,8 @@ class LanguageServer:
         if not isinstance(items, list):
             raise RuntimeError('Incomplete diagnostic report')
         # Do not send related document URIs or code actions to the renderer.
-        items = filter_diagnostics(rel, text, items, self.dump)
+        items = [item for item in filter_diagnostics(rel, text, items, self.dump)
+                 if item.get("code") not in self.disabled]
         fixes = self._fixable(uri, items)
         # The analyzer has no quick fixes for our own rules.
         return dict(items=[dict({k: d[k] for k in ('range','severity','message','code','tags') if k in d},
@@ -860,6 +895,9 @@ class LanguageServer:
             result = dict(self._diagnose(uri, rel, text), revision=sha256(raw).hexdigest(), platform=self.platform)
             if saved:
                 result["textHash"] = sha256(lines(text).encode()).hexdigest()
+                result.update(self.json_warnings)
+                if self.disabled:
+                    result["disabledByIDE"] = sorted(self.disabled)
             return result
         finally:
             if not self.skip_analyzer and not version:
@@ -913,12 +951,16 @@ class LanguageServer:
         action = body['action']
         if action == 'status':
             return self.status()
+        if self.skip_checks and action == 'checkFile' and body.get('saved'):
+            return dict(skipped=True, reason=tr("Проверки выключены в настройках модулей BSL."))
         with self.lifecycle:
             if self.state != 'ready':
                 return dict(state=self.state, **self._startup_status())
         if action in ('diagnostic', 'projectFiles', 'checkFile') and not self.diagnostics:
             return dict(state='unsupported')
         if action == 'projectFiles':
+            if body.get('rebuild') and not self.skip_checks:
+                self.callers._build(reset=True)
             return dict(paths=[] if self.skip_checks else sorted(project_files(self.dump)))
         path = self.dump.path(body['path'])
         if action == 'dependents' and (path.suffix.lower() == '.bsl' or DESCRIPTOR.fullmatch(body['path'])):
