@@ -223,6 +223,8 @@ def startup_cache(local, version, stopped, waiting):
     if shared and ready(shared):
         with suppress(OSError, ValueError), exclusive_lock(local / "initialize.lock", ""):
             remove_abandoned(local)
+        # The analyzer unpacks here again if the shared corpus is damaged. Live folders keep their own lock.
+        cleanup(shared)
         yield shared, True
         return
     with ExitStack() as stack:
