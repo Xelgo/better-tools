@@ -31,7 +31,7 @@ window.gitFileDiff = (() => {
     if (!before) return;
     comparison = null;
     view.setModel(null);
-    release(before);
+    void release(before);
   }
 
   async function release(before) {
