@@ -3,12 +3,13 @@
 from copy import deepcopy
 from html import escape
 import json
+import os
 import re
 
 import language
 from language import tr
 from platform_paths import available, program
-from storage import checked, write_json
+from storage import checked, root_key, write_json
 
 
 FORM_LOOKS = ("auto", "taxi", "light", "dark")
@@ -137,6 +138,22 @@ def stored(workspace, name):
         return json.loads(checked(workspace.file.with_name(name + ".json")).read_text("utf8"))[name]
     except (OSError, ValueError, KeyError, TypeError, RecursionError):
         return None
+
+
+def import_mode(workspace, body):
+    """Remember the export choice independently of any application bound to the same base."""
+    folder = body.get("folder")
+    if (not isinstance(folder, str) or not os.path.isabs(folder) or "\0" in folder
+            or "useStandalone" in body and type(body["useStandalone"]) is not bool):
+        raise ValueError(tr("Проверьте формат настроек IDE"))
+    key = root_key(os.path.normpath(folder))
+    modes = stored(workspace, "importModes")
+    if not isinstance(modes, dict):
+        modes = {}
+    if "useStandalone" in body:
+        modes[key] = body["useStandalone"]
+        write_json(workspace.file.with_name("importModes.json"), {"importModes": modes})
+    return {"useStandalone": modes.get(key) is not False}
 
 
 def stored_toolbar(workspace):

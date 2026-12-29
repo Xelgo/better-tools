@@ -324,8 +324,11 @@
   border: 0;
   box-shadow: 0 0 0 0.5px var(--line);
 }
-.wsImport :is(#wsLabelError, #wsExtensions):empty {
+.wsImport #wsLabelError:empty {
   display: none;
+}
+.wsImport #wsExtensions:empty {
+  position: absolute;
 }
 .wsImport .wsCheck,
 .wsImport .wsInput {
