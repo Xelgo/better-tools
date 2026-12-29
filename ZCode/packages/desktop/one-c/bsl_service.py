@@ -14,7 +14,7 @@ import time
 from bsl_help import extracted, help_cache, package, startup_cache
 from bsl_dependencies import Dependencies, DESCRIPTOR
 from bsl_install import AnalyzerInstall, BslActivity, VERSION
-from storage import runtime, in_workspace, temporary_directory, process_env, temp_parent, workspace_service_dirs
+from storage import checked, runtime, in_workspace, temporary_directory, process_env, temp_parent, workspace_service_dirs
 from reader_core import core
 import threading
 import tomllib
