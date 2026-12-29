@@ -1,6 +1,13 @@
 // A first view has no editing rights. Only publish the maps after all properties arrive.
 window.formOpening = (() => {
-  const yieldInput = () => window.scheduler?.yield?.() || new Promise(done => setTimeout(done));
+  function yieldInput() {
+    if (window.scheduler?.yield) return window.scheduler.yield();
+    return new Promise(done => setTimeout(done));
+  }
+  async function nextFrame() {
+    await new Promise(done => requestAnimationFrame(done));
+    await yieldInput();
+  }
 
   // A single request supplies both the exact XML fragments used by FormContext
   // and the parsed references used by the editor. Keep it only for this opening.
@@ -168,8 +175,10 @@ window.formOpening = (() => {
       }
     }
     try {
-      for (const draw of t.dataFirst ? [data, elements] : [elements, data]) {
-        await draw(fill);
+      for (const panel of t.dataFirst ? [data, elements] : [elements, data]) {
+        for (const { host, rows } of panel) {
+          if (!await fill(host, rows) || task.signal.aborted) return;
+        }
         if (task.signal.aborted) return;
       }
       finish();
@@ -217,5 +226,5 @@ window.formOpening = (() => {
     for (const [id, x, y] of t.scrolls || []) $(id).scrollTo(x, y);
     return true;
   }
-  return { open, panels, remember, modes, restart, restorePanels, whenReady };
+  return { open, panels, nextFrame, remember, modes, restart, restorePanels, whenReady };
 })();

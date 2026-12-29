@@ -543,7 +543,7 @@ window.formCoreBridge = (() => {
       orders: t.orders, removed: t.removed, renderDraft: true, ownerDraft: formElementsDraft.ownerDraft(t),
     }, null, request.controller.signal) : source]);
     // 分开属性面板的首次绘制和自动命令的模型解析，让窗口先处理输入。
-    if (frame.drawn?.prepared && !draft) await nextFrame();
+    if (frame.drawn?.prepared && !draft) await formOpening.nextFrame();
     if (!current(frame, request)) return;
     const loaded = performance.now();
     const api = frame.api;
@@ -598,7 +598,7 @@ window.formCoreBridge = (() => {
     const prepare = request.doc.firstView && !frame.noWorker;
     if (prepare) {
       // 计算尺寸已交给 worker。解析和创建大量控件之间留出一帧。
-      await nextFrame();
+      await formOpening.nextFrame();
       if (!current(frame, request)) return;
       const start = performance.now();
       frame.style.visibility = "hidden";
@@ -651,11 +651,6 @@ window.formCoreBridge = (() => {
       bar.style.removeProperty("--commands-top");
       pending?.classList.remove("pendingCommand");
     };
-  }
-
-  async function nextFrame() {
-    await new Promise(done => requestAnimationFrame(done));
-    await (window.scheduler?.yield?.() || new Promise(done => setTimeout(done)));
   }
 
   async function first(frame, doc, prepared, bases) {

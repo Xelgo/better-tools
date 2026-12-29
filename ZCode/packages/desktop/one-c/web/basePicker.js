@@ -206,7 +206,7 @@ window.createImportModes = (workspace, importMode, clear, changed, validate) => 
         keep: workDraft?.keep ?? !!base?.keepConnection,
       };
       show();
-      if (base) loadExport(draft);
+      if (base) void loadExport(draft);
     },
     // The missing-base dialog can redirect the current import to another folder.
     redirect(choose, target) {
