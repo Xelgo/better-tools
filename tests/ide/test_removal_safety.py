@@ -1,5 +1,6 @@
 """Removal must leave unrelated, protected and partially archived sources intact."""
 
+import errno
 from hashlib import sha256
 import json
 import os
@@ -18,7 +19,7 @@ from metadata import Dump
 from object_removal import ObjectTarget, archive
 from projects import Workspace
 from sources import git_excluded, identify
-from storage import move_verified, project_data
+from storage import move_verified, project_data, rename_new
 from test_mcp_extension import support
 
 
@@ -128,6 +129,147 @@ class RemovalSafety(unittest.TestCase):
         self.assertTrue((self.root / "Original/SessionModule.bsl").is_file())
         self.assertTrue((self.root / "Ext/Unexpected.bsl").is_file())
 
+    def staged_project(self):
+        write(self.root, "Configuration.xml", descriptor("Configuration", name()))
+        write(self.root, "Ext/Module.bsl", "// original")
+        return self.attach(self.root)
+
+    def test_partial_rename_failure_restores_all_before_unlock(self):
+        ws = self.staged_project()
+        moves = []
+
+        def fail_second(path, target):
+            moves.append(path)
+            if len(moves) == 2:
+                raise PermissionError("busy")
+            if len(moves) == 3:
+                record, = ws.removals.folder.glob("*.json")
+                with self.assertRaises(ValueError), ws.removals.reserve(record):
+                    self.fail("another window acquired the record during rollback")
+            rename_new(path, target)
+
+        with patch("project_removal.rename_new", fail_second):
+            result = ws.change(dict(op="detach", revision=1, id="main", deleteSources=True))
+        self.assertIn("busy", result["removalError"])
+        self.assertEqual(len(moves), 3)
+        self.assertTrue((self.root / "Configuration.xml").is_file())
+        self.assertTrue((self.root / "Ext/Module.bsl").is_file())
+        self.assertEqual(list(ws.removals.folder.iterdir()), [])
+
+    def test_substitution_during_rename_is_returned_untouched(self):
+        ws = self.staged_project()
+
+        def swap(path, target):
+            if path == self.root / "Ext":
+                path.rename(self.root / "Original")
+                write(path, "Keep.txt", "replacement")
+            rename_new(path, target)
+
+        with patch("project_removal.rename_new", swap):
+            result = ws.change(dict(op="detach", revision=1, id="main", deleteSources=True))
+        self.assertIn("removalError", result)
+        self.assertTrue((self.root / "Configuration.xml").is_file())
+        self.assertTrue((self.root / "Original/Module.bsl").is_file())
+        self.assertEqual((self.root / "Ext/Keep.txt").read_text("utf-8-sig"), "replacement")
+        self.assertEqual(list(ws.removals.folder.iterdir()), [])
+
+    def test_resume_after_first_of_two_renames(self):
+        ws = self.staged_project()
+
+        class Interrupted(BaseException):
+            pass
+
+        def interrupt(path, target):
+            if path == self.root / "Ext":
+                raise Interrupted
+            rename_new(path, target)
+
+        with patch("project_removal.rename_new", interrupt), self.assertRaises(Interrupted):
+            ws.change(dict(op="detach", revision=1, id="main", deleteSources=True))
+        ws.close()
+        self.assertFalse((self.root / "Configuration.xml").exists())
+        other = Workspace(Dump(Path(ws.state["workspacePath"])), ws.index)
+        self.addCleanup(other.close)
+        other.removals.worker.join()
+        self.assertEqual(other.progress()["removals"][0]["state"], "error")
+        self.assertTrue((self.root / "Configuration.xml").is_file())
+        self.assertTrue((self.root / "Ext/Module.bsl").is_file())
+        self.assertEqual(list(other.removals.folder.iterdir()), [])
+
+    def test_unsupported_rename_never_replaces_existing_slot(self):
+        ws = self.staged_project()
+        occupied = []
+
+        def claim(path, target):
+            occupied.append(target)
+            target.write_bytes(b"keep")
+            raise OSError(errno.EINVAL, "unsupported")
+
+        with patch("project_removal.rename_new", claim):
+            result = ws.change(dict(op="detach", revision=1, id="main", deleteSources=True))
+        self.assertIn("removalError", result)
+        self.assertEqual(occupied[0].read_bytes(), b"keep")
+        self.assertTrue((self.root / "Configuration.xml").is_file())
+        self.assertTrue((self.root / "Ext/Module.bsl").is_file())
+
+    def test_brief_sharing_violation_is_rechecked(self):
+        ws = self.staged_project()
+        attempts = []
+
+        def busy(path, target):
+            attempts.append(path)
+            if len(attempts) == 1:
+                error = PermissionError("sharing violation")
+                error.winerror = 32
+                raise error
+            rename_new(path, target)
+
+        with patch("project_removal.rename_new", busy):
+            result = ws.change(dict(op="detach", revision=1, id="main", deleteSources=True))
+        self.assertNotIn("removalError", result)
+        ws.removals.worker.join()
+        self.assertEqual(attempts[:2], [attempts[0]] * 2)
+        self.assertEqual(ws.progress()["removals"][0]["state"], "done")
+
+    def test_volume_without_exclusive_rename(self):
+        for code in (errno.EINVAL, errno.ENOTSUP):
+            with self.subTest(code=code):
+                self.base = Path(self.enterContext(TemporaryDirectory())).resolve()
+                self.root = self.base / name()
+                ws = self.staged_project()
+                if code == errno.ENOTSUP:
+                    write(self.root, "Ext/protected.epf", "keep")
+                with patch("project_removal.rename_new", side_effect=OSError(code, "unsupported")):
+                    result = ws.change(dict(op="detach", revision=1, id="main", deleteSources=True))
+                    self.assertNotIn("removalError", result)
+                    ws.removals.worker.join()
+                job, = ws.progress()["removals"]
+                if code == errno.ENOTSUP:
+                    self.assertEqual(job["state"], "error", job)
+                    self.assertTrue((self.root / "Configuration.xml").is_file())
+                    self.assertTrue((self.root / "Ext/protected.epf").is_file())
+                else:
+                    self.assertEqual(job["state"], "done", job)
+                    self.assertFalse((self.root / "Configuration.xml").exists())
+                    self.assertFalse((self.root / "Ext").exists())
+                self.assertEqual(list(ws.removals.folder.iterdir()), [])
+
+    def test_service_name_fits_long_paths(self):
+        ws = self.staged_project()
+        path = self.root / "Ext" / ("x" * (241 - len(str(self.root / "Ext")))) / "a.bsl"
+        write(self.root, path, "// deep")
+        ws.removals.stopped.set()
+        ws.change(dict(op="detach", revision=1, id="main", deleteSources=True))
+        ws.removals.worker.join()
+        ws.close()
+        pending, = self.root.rglob("a.bsl")
+        self.assertLess(len(str(pending)), 260)
+        other = Workspace(Dump(Path(ws.state["workspacePath"])), ws.index)
+        self.addCleanup(other.close)
+        other.removals.worker.join()
+        self.assertEqual(other.progress()["removals"][0]["state"], "done")
+        self.assertFalse(pending.exists())
+
     def test_replaced_pending_directory_is_left_intact(self):
         write(self.root, "Configuration.xml", descriptor("Configuration", name()))
         write(self.root, "Ext/Module.bsl", "// old")
@@ -183,6 +325,21 @@ class RemovalSafety(unittest.TestCase):
                 again.removals.worker.join()
                 self.assertEqual(again.progress()["removals"][0]["state"], "done")
                 self.assertFalse(record.exists())
+
+    def test_resume_original_service_names(self):
+        ws, record = self.pending_volume(False)
+        data = json.loads(record.read_bytes())
+        data.pop("short")
+        for i, item in enumerate(data["targets"]):
+            slot = Path(item["path"]).with_name(f".bt-{record.stem[:8]}-{i}")
+            slot.rename(slot.with_name(f".bt-removing-{record.stem}-{i}"))
+        record.write_text(json.dumps(data), "utf8")
+        other = Workspace(Dump(Path(ws.state["workspacePath"])), ws.index)
+        self.addCleanup(other.close)
+        other.removals.worker.join()
+        self.assertEqual(other.progress()["removals"][0]["state"], "done")
+        self.assertFalse(list(self.root.rglob("Module.bsl")))
+        self.assertFalse(record.exists())
 
     def test_reassigned_device_keeps_job_and_files(self):
         ws, record = self.pending_volume(True)

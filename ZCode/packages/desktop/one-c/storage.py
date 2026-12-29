@@ -248,13 +248,53 @@ def temporary_directory(**options):
 @contextmanager
 def import_staging():
     """A returned tree can contain other writers' files. Keep it on a restore conflict."""
-    root = Path(tempfile.mkdtemp(prefix="bt-import-", dir=temp_parent())).resolve()
+    parent = temp_parent()
+    if os.name == "nt" and parent:
+        # mkdtemp 的 0700 在 Windows 上会阻断继承，重命名后项目仍带着临时目录的权限。
+        root = checked(parent / ("bt-import-" + uuid4().hex))
+        root.mkdir()
+    else:
+        root = Path(tempfile.mkdtemp(prefix="bt-import-", dir=parent)).resolve()
     retained = set()
     try:
         yield root, retained
     finally:
         if not retained:
-            shutil.rmtree(root)
+            try:
+                shutil.rmtree(root)
+            except OSError as error:
+                # 登记已经完成时不能再把清理失败当成导入失败，也不能覆盖原来的错误。
+                workspace = _workspace.get()
+                if workspace is None:
+                    raise
+                workspace.events.add("warning", tr("Проекты"), tr("Не удалось удалить временную папку импорта"),
+                                     f"{root} · {error}")
+
+
+def same_inheritance(source, target):
+    """If Windows inheritance differs or cannot be read, create files at the destination."""
+    if os.name != "nt":
+        return True
+    import ctypes as ct
+    from ctypes import wintypes as wt
+    read = ct.WinDLL("advapi32", use_last_error=True).GetFileSecurityW
+    read.argtypes = [wt.LPCWSTR, wt.DWORD, ct.c_void_p, wt.DWORD, ct.POINTER(wt.DWORD)]
+    read.restype = wt.BOOL
+
+    def dacl(path):
+        size = wt.DWORD()
+        read(str(path), 4, None, 0, ct.byref(size))  # DACL_SECURITY_INFORMATION
+        if size.value:
+            buffer = ct.create_string_buffer(size.value)
+            if read(str(path), 4, buffer, len(buffer), ct.byref(size)):
+                # SE_DACL_PROTECTED 仅控制父目录自身是否继承，不改变传给子项的 ACE。
+                control = wt.WORD.from_buffer(buffer, 2)
+                control.value &= ~0x1000
+                return buffer.raw
+        return None
+
+    inherited = dacl(source)
+    return inherited is not None and inherited == dacl(target)
 
 
 def process_env(env=None):
@@ -266,7 +306,8 @@ def process_env(env=None):
 
 def is_service_path(path):
     parts = [p.lower() for p in path.parts]
-    if any(part.startswith(".bt-removing-") and re.fullmatch(r"\.bt-removing-[a-f0-9]{32}-\d+", part) for part in parts):
+    if any(part.startswith(".bt-") and re.fullmatch(r"\.bt-(?:removing-[a-f0-9]{32}|[a-f0-9]{8})-\d+", part)
+           for part in parts):
         return True
     return ".bettertools" in parts or any(
         pair in {(".build", "bettertools"), (".metadata", "bettertools"), (".better-tools", "logs")}

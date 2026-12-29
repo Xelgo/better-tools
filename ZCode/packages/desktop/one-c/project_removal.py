@@ -1,14 +1,15 @@
 """Delete registered project sources only on explicit detach with deleteSources=True."""
 
 from collections import deque
-from contextlib import ExitStack, suppress
+from contextlib import ExitStack, contextmanager, suppress
+import errno
 import json
 import os
 from pathlib import Path
 import re
 import stat
 import threading
-from time import time
+from time import sleep, time
 from uuid import uuid4
 from xml.etree import ElementTree as ET
 
@@ -16,7 +17,7 @@ from language import localized, tr
 from process_log import ProcessLog
 from reader_processes import OperationStopped
 from sources import METADATA_DIRS, external_descriptor, identify, linked
-from storage import checked, exclusive_lock, load_registry, rename_new, workspace_scope, write_json
+from storage import checked, copy_exclusive, exclusive_lock, load_registry, rename_new, root_key, workspace_scope, write_json
 
 
 def protected_paths(state, project, registry, *, moving=()):
@@ -115,6 +116,10 @@ def check_stop(stopped):
 def delete_directory(path, *, project_root=False, stopped, deleted=None):
     # 先完整预检，删除时再逐层检查，避免预检后出现的嵌套项目被删除。
     check_stop(stopped)
+    # 子项可能已经接近 MAX_PATH。保留绝对路径和链接检查，使用 Windows 扩展路径。
+    if os.name == "nt" and not str(path).startswith("\\\\?\\"):
+        name = str(path)
+        path = Path("\\\\?\\" + ("UNC\\" + name[2:] if name.startswith("\\\\") else name))
     with os.scandir(checked(path)) as entries:
         children = list(entries)
     for entry in children:
@@ -162,7 +167,9 @@ def remaining_paths(record, data):
         original = Path(item["path"])
         if not original.is_absolute() or not original.name or ".." in original.parts:
             raise ValueError(tr("Путь к исходникам изменился"))
-        yield original, original.with_name(f".bt-removing-{record.stem}-{number}"), item
+        # 兼容旧版本尚未完成的任务。新名称避免把长路径再增加四十多个字符。
+        token = record.stem[:8] if data.get("short") else "removing-" + record.stem
+        yield original, original.with_name(f".bt-{token}-{number}"), item
 
 
 class RemovalDeferred(ValueError):
@@ -194,6 +201,87 @@ def present(path, item):
     return True
 
 
+def payload(slot, item):
+    if "container" not in item:
+        return slot
+    info = checked(slot).lstat()
+    if not stat.S_ISDIR(info.st_mode) or identity(info) != item["container"]:
+        raise ValueError(tr("Путь изменился после подтверждения"))
+    return slot / "0"
+
+
+def remove_container(slot, item):
+    if "container" in item and present(slot, item):
+        payload(slot, item)
+        slot.rmdir()
+
+
+UNSUPPORTED = (errno.ENOSYS, errno.EINVAL, errno.ENOTSUP)
+
+
+def stage_target(record, data, original, slot, item):
+    for attempt in range(3):
+        verify_target(original, item)
+        try:
+            rename_new(original, slot)
+            return
+        except OSError as error:
+            if error.errno in UNSUPPORTED:
+                break
+            if attempt == 2 or getattr(error, "winerror", None) not in (5, 32, 33) or os.path.lexists(slot):
+                raise
+            sleep(0.05)
+    # 文件系统不支持排他重命名。先排他创建私有目录并记录其身份，再向里面移动。
+    checked(slot).mkdir(mode=0o700)
+    item["container"] = identity(slot.lstat())
+    try:
+        write_json(record, data, durable=True)
+        verify_target(original, item)
+        target = payload(slot, item)
+        if os.path.lexists(target):
+            raise FileExistsError(str(target))
+        original.rename(target)
+    except BaseException:
+        remove_container(slot, item)
+        raise
+
+
+def return_target(source, original):
+    try:
+        rename_new(source, original)
+        return
+    except OSError as error:
+        if error.errno not in UNSUPPORTED:
+            raise
+    checked(original)
+    if os.name == "nt":
+        source.rename(original)  # Windows rename never replaces an existing path.
+    elif source.is_dir():
+        # POSIX 只能替换空目录。先排他占用原名，恢复失败时只清理自己的空目录。
+        original.mkdir(mode=0o700)
+        reserved = original.lstat()
+        try:
+            source.rename(original)
+        except OSError:
+            with suppress(OSError):
+                if os.path.samestat(original.lstat(), reserved):
+                    original.rmdir()
+            raise
+    else:
+        saved = source.lstat()
+        try:
+            os.link(source, original)
+        except OSError as error:
+            if error.errno not in (*UNSUPPORTED, errno.EPERM):
+                raise
+            copy_exclusive(source, original)
+        current = source.lstat()
+        if (identity(current) != identity(saved) or current.st_size != saved.st_size
+                or current.st_mtime_ns != saved.st_mtime_ns):
+            raise ValueError(tr("Путь изменился после подтверждения"))
+        source.unlink()
+
+
 def check_volumes(record, data):
     for _, path, item in remaining_paths(record, data):
         present(path, item)
@@ -205,26 +293,37 @@ def restore(record, data, error, *, busy=False, moved=None):
     pending = []
     paths = []
     for original, temporary, item in targets:
-        if os.path.lexists(original):
-            if moved is None or original in moved:
-                busy = True
-            if moved is not None:
-                paths.append(str(original))
         if moved is not None and original not in moved:
+            if os.path.lexists(original):
+                paths.append(str(original))
             continue
+        if os.path.lexists(original):
+            # 若在两次移动之间崩溃，仍在原处且身份完全相同的目标无需恢复。
+            if moved is None and "total" not in data:
+                try:
+                    verify_target(original, item)
+                    remove_container(temporary, item)
+                    if not present(temporary, item):
+                        paths.append(str(original))
+                        continue
+                except (OSError, ValueError, RuntimeError):
+                    pass
+            busy = True
         if present(temporary, item):
             pending.append((original, temporary, item))
             try:
-                verify_target(temporary, item, partial=True)
+                verify_target(payload(temporary, item), item, partial=True)
             except (OSError, ValueError, RuntimeError):
                 busy = True
     # 任一原名被占用都不能把其它旧目录接到新项目下。
     if not busy:
         for original, temporary, item in pending:
             try:
-                verify_target(temporary, item, partial=True)
-                rename_new(temporary, original)
-                reason = reason.replace(str(temporary), str(original))
+                source = payload(temporary, item)
+                verify_target(source, item, partial=True)
+                return_target(source, original)
+                remove_container(temporary, item)
+                reason = reason.replace(str(source), str(original))
                 paths.append(str(original))
             except (OSError, ValueError, RuntimeError):
                 break
@@ -248,6 +347,17 @@ def walk_targets(record, data, stopped, deleted=None):
             if "total" not in data:
                 raise ValueError(tr("Путь изменился после подтверждения"))
             continue
+        slot = path
+        path = payload(slot, item)
+        if "container" in item:
+            try:
+                path.lstat()
+            except FileNotFoundError:
+                if "total" not in data:
+                    raise
+                if deleted:
+                    remove_container(slot, item)
+                continue
         if verify_target(path, item, partial="total" in data):
             count += delete_directory(path, project_root=item["root"], stopped=stopped, deleted=deleted)
         else:
@@ -255,6 +365,8 @@ def walk_targets(record, data, stopped, deleted=None):
                 path.unlink()
                 deleted()
             count += 1
+        if deleted:
+            remove_container(slot, item)
     return count
 
 
@@ -269,7 +381,6 @@ class SourceRemovals:
         self.running = False
         self.lock = threading.Lock()
         self.jobs = {}
-        self.active = set()
         self.importing = None
         for record in self.folder.glob("*.json"):
             if re.fullmatch("[a-f0-9]{32}", record.stem):
@@ -283,8 +394,31 @@ class SourceRemovals:
             return list(self.jobs.values())
 
     def active_paths(self):
-        with self.lock:
-            return self.active.copy()
+        # 同一工作区的窗口可能由不同的进程服务。只认记录中身份相符的目录或文件。
+        paths = set()
+        for record in self.folder.glob("*.json"):
+            if not re.fullmatch("[a-f0-9]{32}", record.stem):
+                continue
+            try:
+                data = json.loads(checked(record).read_text("utf8"))
+                if data["workspace"] != str(self.workspace.file):
+                    continue
+                for _, slot, item in remaining_paths(record, data):
+                    if present(slot, item):
+                        verify_target(payload(slot, item), item, partial=True)
+                        paths.add(slot)
+            except (OSError, ValueError, KeyError, TypeError, RuntimeError, IndexError):
+                continue
+        return paths
+
+    @contextmanager
+    def import_lease(self, paths):
+        # 用稳定的工作区锁协调不同进程的登记和回退，不依赖另一个窗口的内存状态。
+        with ExitStack() as resources:
+            for path in paths:
+                lock = self.workspace.runtime / "imports" / (root_key(path) + ".lock")
+                resources.enter_context(exclusive_lock(lock, tr("Рабочая область открыта в другом окне")))
+            yield
 
     def reserve(self, record):
         stack = ExitStack()
@@ -324,12 +458,12 @@ class SourceRemovals:
 
     def start(self, targets, project):
         record = self.folder / (uuid4().hex + ".json")
-        data = dict(workspace=str(self.workspace.file), label=project["label"], project=project["path"], targets=[
+        data = dict(short=True, workspace=str(self.workspace.file), label=project["label"], project=project["path"], targets=[
             dict(path=str(path), identity=identity(info), mtime=info.st_mtime_ns, root=root)
             for path, info, root in targets])
         moved = set()
         try:
-            with self.reserve(record) as lease:
+            with self.import_lease([Path(project["path"])]), self.reserve(record) as lease:
                 try:
                     # 注册表写入可能耗时。移动第一项之前重新核对整批目标。
                     for path, _, item in remaining_paths(record, data):
@@ -337,10 +471,18 @@ class SourceRemovals:
                         item["parent"] = path.parent.stat().st_ino
                     write_json(record, data, durable=True)
                     for path, temporary, item in remaining_paths(record, data):
-                        verify_target(path, item)
-                        rename_new(path, temporary)
+                        stage_target(record, data, path, temporary, item)
                         moved.add(path)
-                        verify_target(temporary, item)
+                        source = payload(temporary, item)
+                        try:
+                            verify_target(source, item)
+                        except ValueError:
+                            # 刚刚移动的是已被替换的目录。原样退回，不让它进入删除队列。
+                            if present(temporary, item):
+                                return_target(source, path)
+                                remove_container(temporary, item)
+                                moved.remove(path)
+                            raise
                     self.enqueue(record, data, lease)
                 except (OSError, ValueError, RuntimeError) as error:
                     return restore(record, data, error, moved=moved)
@@ -373,10 +515,15 @@ class SourceRemovals:
                 with self.workspace.guard:
                     active = self.importing
                     if not active or not any(overlaps(path) for path in active[0]) or active[1].committed:
-                        saved = json.loads(checked(self.workspace.file).read_text("utf8"))
-                        busy = any(overlaps(Path(row["path"])) for state in (self.workspace.state, saved)
-                                   for row in state["projects"])
-                        return restore(record, data, error, busy=busy)
+                        with ExitStack() as leases:
+                            try:
+                                leases.enter_context(self.import_lease([Path(data["project"])] if data.get("project") else originals))
+                            except ValueError:
+                                return restore(record, data, error, busy=True)
+                            saved = json.loads(checked(self.workspace.file).read_text("utf8"))
+                            busy = any(overlaps(Path(row["path"])) for state in (self.workspace.state, saved)
+                                       for row in state["projects"])
+                            return restore(record, data, error, busy=busy)
                     _, control, finished = active
                     control.stop()
                 finished.wait()
@@ -385,7 +532,6 @@ class SourceRemovals:
 
     def enqueue(self, record, data, lease):
         label = tr("Удаление исходников · {label}", {"label": data["label"]})
-        paths = {path for _, path, _ in remaining_paths(record, data)}
 
         def publish(process, state="running", message=label):
             item = dict(chainId=record.stem, removal=True, state=state, process=process, message=message)
@@ -406,7 +552,9 @@ class SourceRemovals:
                         raise ValueError(data["held"])
                     check_volumes(record, data)
                     self.finish(record, data, activity)
-                    check_volumes(record, data)
+                    for _, slot, item in remaining_paths(record, data):
+                        if present(slot, item):
+                            raise ValueError(tr("Путь изменился после подтверждения"))
                     record.unlink()
             except OperationStopped:
                 return  # The record remains for the next reader.
@@ -418,12 +566,8 @@ class SourceRemovals:
                 publish(activity.finish("done"), "done", tr("Исходники удалены безвозвратно"))
             finally:
                 resources.close()
-                if not record.exists():
-                    with self.lock:
-                        self.active.difference_update(paths)
 
         with self.lock:
-            self.active.update(paths)
             self.pending.append(run)
             if not self.running:
                 self.running = True
