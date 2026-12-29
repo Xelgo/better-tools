@@ -23,6 +23,7 @@ import psutil
 
 from check_incremental import Dump, Workspace, catalog, create, installed, standalone
 import client_auth
+import project_setup
 from storage import is_service_path, runtime, temporary_directory, workspace_scope
 
 
@@ -60,11 +61,44 @@ def verify(folder, base, addon):
 class Meter:
     """Measure the platform executables we actually started, including short-lived batches."""
 
-    def __init__(self):
+    def __init__(self, connection):
+        self.ensure = connection.ensure
+        self.connecting = False
+        self.generations = []
+        self.designer_run = project_setup.run
+        self.standalone_run = standalone.run
         self.spawn = client_auth.spawn
         self.processes = []
         self.stop = threading.Event()
         self.peak = 0
+
+    def connect(self, *args, **kwargs):
+        self.connecting = True
+        try:
+            return self.ensure(*args, **kwargs)
+        finally:
+            self.connecting = False
+
+    def generation(self, target, run, *args, **kwargs):
+        start = monotonic()
+        try:
+            return run(*args, **kwargs)
+        finally:
+            self.generations.append(dict(target=target, connecting=self.connecting,
+                                         ms=round(1000 * (monotonic() - start), 3)))
+
+    # Measure below the file-base generation cache. Only actual platform requests count.
+    def designer(self, args, *values, **kwargs):
+        if "/GetConfigGenerationID" in args:
+            target = args[args.index("-Extension") + 1] if "-Extension" in args else "main"
+            return self.generation(target, self.designer_run, args, *values, **kwargs)
+        return self.designer_run(args, *values, **kwargs)
+
+    def ibcmd(self, folder, base, *args, **kwargs):
+        if args[:2] == ("config", "generation-id"):
+            target = next((arg.split("=", 1)[1] for arg in args if str(arg).startswith("--extension=")), "main")
+            return self.generation(target, self.standalone_run, folder, base, *args, **kwargs)
+        return self.standalone_run(folder, base, *args, **kwargs)
 
     def launch(self, args, *values, **options):
         process = self.spawn(args, *values, **options)
@@ -151,11 +185,14 @@ def measure(ws, folder, base, addon, repeats, mode, number, bind, update):
     autonomous = engine in ("ibcmd", "ibsrv")
     connection = ws.main_connection
     connection.pause()
-    meter = Meter()
+    meter = Meter(connection)
     monitor = threading.Thread(target=meter.sample, daemon=True)
     monitor.start()
     try:
-        with patch.object(client_auth, "spawn", meter.launch):
+        with (patch.object(client_auth, "spawn", meter.launch),
+              patch.object(connection, "ensure", meter.connect),
+              patch.object(project_setup, "run", meter.designer),
+              patch.object(standalone, "run", meter.ibcmd)):
             # Prevent asynchronous warm-up. Start the kept agent explicitly here,
             # or let the timed update open a fresh session in the one-shot case.
             props = dict(base, useStandalone=autonomous, keepConnection=not batch)
@@ -168,7 +205,8 @@ def measure(ws, folder, base, addon, repeats, mode, number, bind, update):
                 assert held and held.alive() and held.autonomous == autonomous
                 startup = monotonic() - t
                 sleep(.5)
-                report(mode=mode, start_s=round(startup, 4), pid=held.process.pid, idle_mib=meter.rss())
+                report(mode=mode, start_s=round(startup, 4), pid=held.process.pid, idle_mib=meter.rss(),
+                       generations=meter.generations)
             for run in range(1, repeats + 1):
                 for command in ("update", "extension"):
                     for count in (1, 10, 0):
@@ -189,6 +227,7 @@ def trial(mode, meter, connection, held, update, command, run, count):
     batch = lifecycle == "batch"
     once = lifecycle == "once"
     autonomous = engine in ("ibcmd", "ibsrv")
+    meter.generations.clear()
     before = len(meter.processes)
     meter.peak = meter.rss()
     start = monotonic()
@@ -217,7 +256,7 @@ def trial(mode, meter, connection, held, update, command, run, count):
         assert not any("/UpdateDBCfg" in c or "ibcmd config apply" in c for c in commands)
     report(mode=mode, run=run, command=command, modules=count, seconds=round(finish - start, 4),
            close_s=round(finish - done, 4), starts=len(new), peak_mib=meter.peak,
-           idle_mib=meter.rss(), pid=held.process.pid if held else None)
+           idle_mib=meter.rss(), pid=held.process.pid if held else None, generations=meter.generations)
 
 
 def main():
