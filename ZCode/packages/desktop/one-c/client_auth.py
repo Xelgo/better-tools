@@ -114,14 +114,14 @@ def spawn(args, base, *, batch=False, **options):
     if (os.path.normcase(Path(args[0]).name) not in (program("1cv8"), program("1cv8c"))
             or args[1] not in ("DESIGNER", "ENTERPRISE") or "/N" not in args):
         raise ValueError(tr("Недопустимая команда для входа в 1С"))
-    if sys.platform == "darwin":
-        return mac_client(args, password_bytes(base), options)
     if batch and args[1] == "DESIGNER" and designer_password_in_args():
         # EFS 恢复证书失效时也不能自动降级。仅工作区显式允许的批处理可使用 /P。
         process = subprocess.Popen([*args, "/WA-", "/P", password_bytes(base).decode()], **options)
         # communicate() uses process.args for TimeoutExpired and other diagnostics.
         process.args = args
         return process
+    if sys.platform == "darwin":
+        return mac_client(args, password_bytes(base), options)
     if sys.platform.startswith("linux"):
         return _linux_client(args, password_bytes(base), options)
     directory = temporary_directory(prefix="bt-login-")
