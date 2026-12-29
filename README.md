@@ -88,7 +88,7 @@ https://github.com/user-attachments/assets/aa9fd1b1-81f3-491f-93a1-717e4b3bd31e
 
 - Windows x64. Для бета-версий: Linux x64 с glibc 2.35 или новее либо Mac с Apple Silicon и macOS 13 или новее.
 - Python 3.11 или новее.
-- Платформа 1С:Предприятие — для импорта из базы, её обновления и отладки. Работа упакованной IDE с платформой на Linux и macOS [ещё не проверена](docs/starter.md#ограничения-бета-версии).
+- Платформа 1С:Предприятие — для импорта из базы, её обновления и отладки.
 - Git 2.26 или новее — для работы с репозиториями.
 - Node.js — для клиента MCP.
 
@@ -102,8 +102,11 @@ https://github.com/user-attachments/assets/aa9fd1b1-81f3-491f-93a1-717e4b3bd31e
 ## Видео, статьи и обсуждение
 
 - Синхронизация IDE с базой 1С, видео: [YouTube](https://www.youtube.com/watch?v=sTx9H8XTOJs) · [Rutube](https://rutube.ru/video/6d55b4a9ae1bfeacba8791f54b440af2/)
-- [Статья о Better Tools на Инфостарте](https://infostart.ru/1c/articles/2886609/)
 - [Группа обсуждения в Telegram](https://t.me/BetterTools_1c)
+
+[![Инфостарт](https://infostart.ru/bitrix/templates/sandbox_empty/assets/tpl/abo/img/logo.svg)](https://infostart.ru/1c/articles/2886609/)
+
+[Статья о Better Tools на Инфостарте](https://infostart.ru/1c/articles/2886609/)
 
 ## Разработчикам проекта
 
