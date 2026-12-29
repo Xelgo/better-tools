@@ -576,6 +576,8 @@ async function loadTab(t) {
         }, 180);
       });
     }
+  } else if (t.mode === "form" && active === t) {
+    await formOpening.open(t);
   } else {
     const data = await api("document", t.path);
     if (dataEditors[t.mode]) dataEditors[t.mode].prepare(t,data);
@@ -627,9 +629,9 @@ async function activate(t, fromTabs = false, restoring = false) {
   }
   if (active?.mode === "predefined" && active.ready) active.scroll = $("preGrid").scrollTop;
   if (active?.mode === "sheet" && active.ready) sheetEditor.remember(active);
-  if (active?.mode === "form" && active.ready) {
+  if (active?.mode === "form") {
     if (active !== t) formCoreBridge.leave(active);
-    active.scrolls = ["outline", "formData", "preview"].map(id => [id, $(id).scrollLeft, $(id).scrollTop]);
+    if (active.ready) active.scrolls = ["outline", "formData", "preview"].map(id => [id, $(id).scrollLeft, $(id).scrollTop]);
   }
   if (active?.model && active.model === editor?.getModel()) active.view = editor.saveViewState();
   const returningToForm = active?.formTab === t;
@@ -709,6 +711,7 @@ async function activate(t, fromTabs = false, restoring = false) {
         if (active === t) status(e.message, true);
       });
     }
+    if (t.opening?.signal.aborted && !await formOpening.restart(t)) return;
     if (!t.ready) await ensureLoaded(t);
     if (active !== t) return;
     notice("");
@@ -718,7 +721,7 @@ async function activate(t, fromTabs = false, restoring = false) {
     else if (structured) {
       showInspector(!t.panelClosed);
       paintDocument(t, false, returningToForm);
-      if (form) for (const [id, x, y] of t.scrolls || []) $(id).scrollTo(x, y);
+      if (form && !await formOpening.restorePanels(t)) return;
     } else {
       editor.setModel(t.model);
       updateEditorAccess(t);
@@ -733,6 +736,7 @@ async function activate(t, fromTabs = false, restoring = false) {
     mark(t);
     return t;
   } catch (e) {
+    if (e.name === "AbortError") return;
     if (active === t) {
       if ((restoring || deferred) && e.status === 404) return tabBar.discard(parent);
       notice(e.message);

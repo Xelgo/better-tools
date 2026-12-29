@@ -991,7 +991,12 @@ class Handler(BaseHTTPRequestHandler):
             if rel.endswith(".bsl") and not dump.path(rel).exists():
                 key = module_slots.missing(dump, rel)
                 return dict(document(dump,rel,b""),revision=key,missing=True)
-            return document(dump,rel,dump.path(rel).read_bytes())
+            raw = dump.path(rel).read_bytes()
+            if (rel.endswith("/Ext/Form.xml") and self.headers.get("X-Better-Tools-Form") == "open-v1"
+                    and (len(raw) >= 16 * 1024 or b"<BaseForm" in raw)):
+                import form_preview
+                return form_preview.first_view(dump, rel, raw, revision(raw), metadata_stamp(dump, rel))
+            return document(dump, rel, raw)
         raise ValueError(tr('Нет такого запроса'))
 
     def start_stream(self, mime="application/x-ndjson; charset=utf-8"):
@@ -1581,7 +1586,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def reply(self,payload,status=200,mime='application/json; charset=utf-8',headers=()):
         # При сверке после сохранения оба ответа должны одинаково представлять варианты TypeLink.
-        if isinstance(payload, dict) and "formPreview" in payload and self.headers.get("X-Better-Tools-Form") == "compact-v1":
+        if (isinstance(payload, dict) and "formPreview" in payload and "nodes" in payload
+                and self.headers.get("X-Better-Tools-Form") in ("compact-v1", "open-v1")):
             import form_preview
             form_preview.compact(payload)
         data=payload if isinstance(payload,bytes) else json.dumps(payload,ensure_ascii=False).encode()

@@ -65,6 +65,44 @@ const scripts = modules.map(browser).join("\n;\n")
   .replace("if (container.clientWidth === size.width &&", "if (!container.clientWidth || !container.clientHeight) return; if (container.clientWidth === size.width &&")
   // Share the renderer's picture decoder and platform detection with the layout worker.
   .replace("root.LayoutModel = { layout:", "root.LayoutModel = { pictureResource, pictureVariantsNow, pictureVariantsLater, layout:")
+  // Layout uses the whole model. Build the controls inside a hidden panel only
+  // when the user opens it. Retain the shell for the scene and the tab list.
+  .replace(`renderPreview(page.childItems, panel, ctx, page, inheritedPictureFallback);
+            applyPageTooltip(panel, page);`, `
+            panel.classList.add('fp-mockup');
+            panel._fpFill = function () {
+                renderPreview(page.childItems, panel, ctx, page, inheritedPictureFallback);
+                applyPageTooltip(panel, page);
+                if (panel.isConnected) paintNativeGridScrollbars85(panel);
+                delete panel._fpFill;
+            };
+            if (shown) panel._fpFill();`)
+  .replace("if (!target) return false;\n    panels.forEach", `if (!target) return false;
+    target._fpFill?.();
+    panels.forEach`)
+  .replace("renderPreview(item.childItems, box, ctx, item, ordinaryPictureFallback);", `
+            if (control._collapseTitleBtn?.getAttribute('aria-expanded') === 'false') {
+                control._fpFill = function () {
+                    renderPreview(item.childItems, box, ctx, item, ordinaryPictureFallback);
+                    paintNativeGridScrollbars85(box);
+                    delete control._fpFill;
+                };
+            } else renderPreview(item.childItems, box, ctx, item, ordinaryPictureFallback);`)
+  .replace("group.classList.toggle('fp-collapsed', collapsed);", `
+        if (!collapsed) wrap._fpFill?.();
+        group.classList.toggle('fp-collapsed', collapsed);`)
+  // Do not flush style and layout between two neighbouring labels.
+  .replace("function applyGdiTextAdvances(root) {", "function applyGdiTextAdvances(root) { var advances = [];")
+  .replace(`node.style.letterSpacing = extra.toFixed(3) + 'px';
+        if (lineBoxes(range).length !== lines.length) node.style.letterSpacing = '';
+        else spaced.push(node);
+    }`, `advances.push([node, range, lines.length, extra.toFixed(3) + 'px']);
+    }
+    for (const [el,,, spacing] of advances) el.style.letterSpacing = spacing;
+    const reset = [];
+    for (const [el, box, count] of advances)
+        (lineBoxes(box).length === count ? spaced : reset).push(el);
+    for (const el of reset) el.style.letterSpacing = '';`)
   // An inspector edit changes the form XML, usually none of the referenced
   // metadata. Retain only the previous batch, with a fresh copy for transforms.
   .replace("function parseRefMetas(map) {", `
@@ -112,7 +150,10 @@ const scripts = modules.map(browser).join("\n;\n")
         activePageIdByPagesKey = state.pages;
         collapsedGroupByKey = state.groups;
     },`);
-if (scripts.includes("return 'std-pictures/'") || scripts.includes("platform-data-history.png") ||
+if (!scripts.includes("target._fpFill?.()") || !scripts.includes("wrap._fpFill?.()") ||
+    !scripts.includes("delete panel._fpFill") || !scripts.includes("delete control._fpFill") ||
+    !scripts.includes("advances.push([node, range") || !scripts.includes("var advances = [];") ||
+    scripts.includes("return 'std-pictures/'") || scripts.includes("platform-data-history.png") ||
     scripts.includes("normalizeRootCatalogActions(filtered)") || !scripts.includes("includes(representationOf(item))) forceText = false") ||
     !scripts.includes("!stdPictureUrl(raw)") || !scripts.includes("root.standardPictureUrl") || !scripts.includes("std.dataset.stdPicture") ||
     scripts.includes("resource || isInterface85Context(ctx) ? '' : stdPictureUrl(ref)") ||
