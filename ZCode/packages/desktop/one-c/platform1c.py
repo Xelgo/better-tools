@@ -749,6 +749,8 @@ class Platform:
 
         if not isinstance(exc, PlatformFailure):
             return str(exc), {}
+        if server_database.autonomous(base):
+            return str(exc), {"platformDetails": exc.details} if exc.details else {}
         message, rows = diagnose(folder, base, exc, activity)
         if rows:
             return message, {"sessions": {"name": base["name"], "rows": rows}}

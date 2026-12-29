@@ -33,7 +33,7 @@ def generation_version(generation):
 
 
 def full_export_required(error):
-    return requires_full_dump(error.output)
+    return error.reason == "FullExportRequired" or requires_full_dump(error.output)
 
 
 def requires_full_dump(output):

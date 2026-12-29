@@ -1,5 +1,6 @@
 """DBMS connection shared by the import reader and the chosen 1C standalone tools."""
 
+import json
 import os
 import re
 
@@ -125,10 +126,16 @@ def validate_stock(base, program, *, reading=False):
         raise error(tr("Отключите базу от кластера 1С и других автономных серверов и подтвердите это в параметрах СУБД."))
 
 
+def server_option(db, fast):
+    if not fast and db["dbms"] == POSTGRES:
+        return db["server"].replace(":", " port=")
+    return db["server"]
+
+
 def parameters(base, *, fast=False):
     db = base["database"]
     _settings(db)
-    args = ["--dbms=" + db["dbms"], "--db-server=" + db["server"], "--db-name=" + db["name"]]
+    args = ["--dbms=" + db["dbms"], "--db-server=" + server_option(db, fast), "--db-name=" + db["name"]]
     if fast and db["dbms"] == SQL_SERVER and db.get("trustServerCertificate") is True:
         args.append("--trust-server-certificate")
     if db.get("windowsAuth"):
@@ -138,6 +145,32 @@ def parameters(base, *, fast=False):
     except ValueError:
         raise ValueError(tr("Не удалось прочитать пароль СУБД. Введите его заново.")) from None
     return [*args, "--db-user=" + db["user"], "-W" if fast else "--request-db-pwd"], password
+
+
+def diagnostic(base, output, *, passwords=None):
+    """Remove connection values before truncation, including quoted and JSON-escaped passwords."""
+    if not output:
+        return ""
+    db = base["database"]
+    if passwords is None:
+        try:
+            passwords = (ibcmd_auth.password_bytes(base), ibcmd_auth.password_bytes(db))
+        except (ValueError, OSError):
+            return ""
+    private = set()
+    for raw in passwords:
+        if raw:
+            value = raw.decode()
+            private.update((value, value.replace('"', '""'), value.replace("'", "''"),
+                            json.dumps(value, ensure_ascii=False)[1:-1], json.dumps(value)[1:-1]))
+    for value in sorted(private, key=len, reverse=True):
+        output = output.replace(value, "[…]")
+    host = re.split(r"[:,/\\]", db["server"])[0]
+    identifiers = {db["server"], server_option(db, False), host, db.get("user", ""), base.get("user", "")}
+    for value in sorted(identifiers - {""}, key=len, reverse=True):
+        # A short login or host can also occur inside a form name or a platform message.
+        output = re.sub(r"(?<!\w)" + re.escape(value) + r"(?!\w)", "[…]", output, flags=re.I)
+    return output.strip()
 
 
 def command(base, program, operation):
@@ -151,20 +184,22 @@ def failure(message):
     return ValueError(tr("{message} Для импорта через кластер выберите Конфигуратор.", {"message": message}))
 
 
-def exit_message(program, code):
-    return tr("{program} завершилась с кодом {code}.", {"program": program, "code": code})
+def certificate_error():
+    return tr('Не удалось проверить сертификат SQL Server. Если вы проверили сервер, включите "Доверять сертификату сервера" и повторите проверку.')
 
 
-def check_error(output):
+def check_error(base, output):
     """Classify engine errors without forwarding connection details, even in the journal."""
-    if message := problem(output):
+    if message := problem(output, fast_sql=base["database"]["dbms"] == SQL_SERVER):
         raise failure("ibcmd-rs · " + message)
 
 
-def problem(output, *, reading=True):
+def problem(output, *, reading=True, fast_sql=False):
     text = output.casefold()
-    if "unknownissuer" in text or "unknown issuer" in text:
-        return tr('Неизвестный издатель сертификата SQL Server. Если вы проверили сервер, включите "Доверять сертификату сервера" и повторите проверку.')
+    if re.search(r"unknown ?issuer|certificate|сертификат", text):
+        if fast_sql:
+            return certificate_error()
+        return tr("Не удалось проверить сертификат сервера СУБД.")
     if re.search(r"4060|3d000|cannot open database|database .* does not exist|база данных .* не существует", text):
         return tr("СУБД не открыла базу. Проверьте имя базы и доступ к ней.")
     if re.search(r"18456|28p01|28000|login failed|password authentication failed|authentication failed for user|"
@@ -185,8 +220,6 @@ def problem(output, *, reading=True):
     if re.search(r"missing ordinary metadata relation|missing postgresql configuration relation|42p01|"
                  r"invalid object name|not (?:a |an )?(?:1c|infobase)|не является информационной базой", text):
         return tr("Не найдены таблицы 1С. Выберите информационную базу 1С.")
-    if re.search(r"certificate|сертификат", text):
-        return tr("Не удалось проверить сертификат сервера СУБД.")
     if re.search(r"connection refused|connect to (?:sql server|postgresql)|could not connect|failed to connect|"
                  r"timed out|timeout|unreachable|name resolution|no such host|lookup address|"
                  r"не удалось подключиться|сервер недоступен|узел неизвестен", text):

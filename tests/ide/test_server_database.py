@@ -22,7 +22,8 @@ from platform1c import command_connection
 from platform_paths import program
 from platform_execution import current_execution
 from platform_session import WorkspaceConnection, session_scope
-from process_log import ProcessLog
+from process_log import PlatformFailure, ProcessLog
+from infobase_sync import Update
 import project_setup
 import server_database
 import standalone
@@ -109,6 +110,7 @@ class ServerDatabase(unittest.TestCase):
         (self.root / "source.xml").write_text(descriptor("Configuration", "Sample"), "utf8")
         self.enterContext(patch.dict(os.environ, ZCODE_DATA_BASE_DIR=str(self.root / "profile"), ONEC_NO_LSP="1"))
         self.enterContext(storage.workspace_scope(SimpleNamespace(runtime=storage.runtime(self.area))))
+        self.cert = self.enterContext(patch("sql_certificate.untrusted", return_value=False))
         self.enterContext(patch.object(fast_ibcmd, "BINARY", self.exe))
         self.enterContext(patch.object(fast_ibcmd, "available_memory", return_value=16 << 30))
         self.enterContext(patch.object(ibcmd_auth, "password_bytes", side_effect=lambda login:
@@ -197,14 +199,14 @@ class ServerDatabase(unittest.TestCase):
 
     def test_fallback(self):
         self.base.update(user="Jane")
-        self.base["database"].update(dbms="PostgreSQL", server="pg:5432")
+        self.base["database"].update(dbms="PostgreSQL", server="pg:55433")
         self.mode("fallback")
         self.export()
         calls = self.calls()
         self.assertEqual([tool for tool, _ in calls], ["ibcmd-rs", "ibcmd", "ibcmd", "ibcmd"])
         for tool, args in calls:
             self.assertIn("--dbms=PostgreSQL", args)
-            self.assertIn("--db-server=pg:5432", args)
+            self.assertIn("--db-server=pg port=55433" if tool == "ibcmd" else "--db-server=pg:55433", args)
             self.assertIn("--request-db-pwd" if tool == "ibcmd" else "-W", args)
             self.assertNotIn("--trust-server-certificate", args)
             self.assertEqual("--user=Jane" in args, tool == "ibcmd")
@@ -240,6 +242,7 @@ class ServerDatabase(unittest.TestCase):
     def test_database_errors(self):
         for number, (error, expected) in enumerate((
             ("UnknownIssuer", "Доверять сертификату сервера"),
+            ("invalid peer certificate", "Доверять сертификату сервера"),
             ("18456", "пароль СУБД"), ("28P01", "пароль СУБД"),
             ("connection refused", "недоступен"), ("permission denied", "SELECT"),
             ("requires visible storage definitions", "VIEW DEFINITION"), ("4060", "имя базы"),
@@ -310,6 +313,47 @@ class ServerDatabase(unittest.TestCase):
         self.assertFalse(any(a.startswith("--db-user=") or a == "--request-db-pwd" for a in args))
         self.no_secrets(self.base)
 
+    def test_certificate_before_login(self):
+        self.cert.return_value = True
+        with self.assertRaisesRegex(ValueError, "ibcmd-rs.*Доверять сертификату сервера"):
+            project_setup.check_database(self.platform, self.base)
+        self.assertFalse((self.root / "calls").exists())
+        self.base["database"]["trustServerCertificate"] = True
+        project_setup.check_database(self.platform, self.base)
+        self.cert.assert_called_once_with("db,1433")
+        self.assertIn("--trust-server-certificate", self.calls()[0][1])
+
+    def test_memory_boundary(self):
+        with patch.object(fast_ibcmd, "available_memory", return_value=(5 << 30) - 1):
+            for operation in (project_setup.check_database, project_setup.list_extensions):
+                with self.assertRaisesRegex(ValueError, "(?s)ibcmd-rs.*памяти.*ibcmd .*пользователя 1С"):
+                    operation(self.platform, self.base)
+            self.base.update(user="Jane")
+            self.base["database"]["isolated"] = False
+            with self.assertRaisesRegex(ValueError, "(?s)ibcmd-rs.*памяти.*ibcmd .*кластера"):
+                self.export()
+            self.assertIn("памяти", str(self.events))
+            self.assertFalse((self.root / "calls").exists())
+        with patch.object(fast_ibcmd, "available_memory", return_value=5 << 30):
+            project_setup.check_database(self.platform, self.base)
+        self.assertEqual(self.calls()[0][0], "ibcmd-rs")
+
+    def test_unavailable_version(self):
+        self.base["version"] = "8.5.1"
+        for operation in (project_setup.check_database, project_setup.list_extensions):
+            with self.assertRaisesRegex(ValueError, "(?s)ibcmd-rs.*8.3.27.*ibcmd .*пользователя 1С"):
+                operation(self.platform, self.base)
+        self.assertFalse((self.root / "calls").exists())
+
+    def test_existing_folder(self):
+        self.target.mkdir()
+        self.export()
+        self.assertTrue((self.target / "Configuration.xml").is_file())
+        self.assertEqual([tool for tool, _ in self.calls()], ["ibcmd-rs"] * 3)
+        with self.assertRaisesRegex(ValueError, "пустую папку"):
+            project_setup.export(self.folder, self.base, self.target)
+        self.assertTrue((self.target / "Configuration.xml").is_file())
+
     def test_certificate(self):
         self.base["database"]["trustServerCertificate"] = True
         self.export()
@@ -327,6 +371,28 @@ class ServerDatabase(unittest.TestCase):
         self.no_secrets(warnings)
         with self.assertRaisesRegex(ValueError, "ibcmd"):
             standalone.run(self.folder, base, "config", "apply")
+        self.calls()
+
+    def check_diagnostic(self, exc):
+        for value in (str(exc), exc.output, exc.details):
+            self.no_secrets(value)
+            for private in ("Jane", "Read", "db,1433"):
+                self.assertNotIn(private, value)
+            self.assertIn("Ext/Form.xml:17", value)
+
+    def test_diagnostic_keeps_file_names(self):
+        base = dict(self.base, user="Jane")
+        password = 'a"b\\c'
+        output = "Read db,1433 Jane " + json.dumps(password) + " ReadOnly/Ext/Form.xml:17"
+        self.assertEqual(server_database.diagnostic(base, output, passwords=(password.encode(),)),
+                         '[…] […] […] "[…]" ReadOnly/Ext/Form.xml:17')
+
+    def test_import_diagnostic(self):
+        base = dict(self.base, user="Jane", useStandalone=True, directRead=False)
+        self.mode("error db,1433 Read Jane Ext/Form.xml:17 invalid element")
+        with self.assertRaisesRegex(PlatformFailure, "ibcmd .*Проверьте состояние") as caught:
+            standalone.run(self.folder, base, "config", "import")
+        self.check_diagnostic(caught.exception)
         self.calls()
 
     def test_server_work(self):
@@ -375,9 +441,16 @@ class ServerDatabase(unittest.TestCase):
         return command_connection(dict(self.base, user="Jane", useStandalone=True, keepConnection=True),
                                   {"command": "update"})
 
-    def test_held_server(self):
-        base = self.held_base()
-        commands = []
+    def test_held_postgres(self):
+        self.base["database"].update(dbms="PostgreSQL", server="pg:55433")
+        connection, _ = self.held_connection([])
+        connection.ensure(self.folder, self.held_base())
+        connection.close()
+        (tool, args), = self.calls()
+        self.assertEqual(tool, "ibsrv")
+        self.assertIn("--db-server=pg port=55433", args)
+
+    def held_connection(self, commands):
         transport = Mock()
         transport.proc.poll.return_value = None
 
@@ -390,7 +463,12 @@ class ServerDatabase(unittest.TestCase):
             command = options.get("command", "")
             if command:
                 commands.append(command)
+            if "dump-config" in command:
+                return [{"type": "error", "message": "full export is required " + SQL_SECRET}]
             if "load-config" in command:
+                if "--partial" in command:
+                    return [{"type": "error", "message": "db,1433 Jane Read " + SQL_SECRET + LOGIN_SECRET,
+                             "body": [{"type": "loading-issue", "body": {"message": "Ext/Form.xml:17 invalid element"}}]}]
                 return [{"type": "error", "message": "exclusive access " + SQL_SECRET + LOGIN_SECRET}]
             return [{"type": "success", "body": "a" * 40}]
 
@@ -402,37 +480,67 @@ class ServerDatabase(unittest.TestCase):
 
         connection = WorkspaceConnection(Mock())
         self.addCleanup(connection.close)
-        with patch("platform_session.DesignerTransport", fake_ssh):
-            session = connection.ensure(self.folder, base)
-            self.assertIsNotNone(session)
-            self.assertIs(connection.ensure(self.folder, base), session)
-            for key in ("server", "name", "user", "protectedPassword"):
-                other = dict(base, database=dict(base["database"], **{key: "other"}))
-                self.assertFalse(session.matches(other))
-            with session_scope(session):
-                execution = current_execution(base)
-                self.assertTrue(execution.ibsrv)
-                common = ["/S", "cluster", "/N", "Jane"]
-                for client, address in (("managed", ""), ("thin", "http://other:1550")):
-                    with self.assertRaisesRegex(ValueError, "ibsrv.*тонкий клиент"):
-                        execution.debug_target(self.folder, client, common, address, "")
-                self.assertEqual(execution.debug_target(self.folder, "thin", common, "", ""),
-                                 (session.debug_url, "BetterTools", session))
-                self.assertEqual(common, ["/WS", session.client_url, "/N", "Jane"])
-                for _ in range(2):
-                    self.assertEqual(project_setup.generation_id(self.folder, base, "", None, ""), "a" * 40)
-                self.assertEqual(commands.count("config generation-id"), 3)
-                session.execute(["/UpdateDBCfg", "-SessionTerminate", "force", "-Extension", "Addon"])
-                self.assertIn("--dynamic-disable --session-terminate=disable --extension=Addon", commands[-1])
-                source = session.root / "files"
-                source.mkdir()
-                with self.assertRaisesRegex(ValueError, "ibsrv.*занята") as caught:
-                    session.execute(["/LoadConfigFromFiles", source])
-                self.no_secrets(caught.exception)
+        self.enterContext(patch("platform_session.DesignerTransport", fake_ssh))
+        return connection, transport
+
+    def test_held_server(self):
+        base = self.held_base()
+        commands = []
+        connection, transport = self.held_connection(commands)
+        session = connection.ensure(self.folder, base)
+        self.assertIsNotNone(session)
+        self.assertIs(connection.ensure(self.folder, base), session)
+        for key in ("server", "name", "user", "protectedPassword"):
+            other = dict(base, database=dict(base["database"], **{key: "other"}))
+            self.assertFalse(session.matches(other))
+        with session_scope(session):
+            execution = current_execution(base)
+            self.assertTrue(execution.ibsrv)
+            common = ["/S", "cluster", "/N", "Jane"]
+            for client, address in (("managed", ""), ("thin", "http://other:1550")):
+                with self.assertRaisesRegex(ValueError, "ibsrv.*тонкий клиент"):
+                    execution.debug_target(self.folder, client, common, address, "")
+            self.assertEqual(execution.debug_target(self.folder, "thin", common, "", ""),
+                             (session.debug_url, "BetterTools", session))
+            self.assertEqual(common, ["/WS", session.client_url, "/N", "Jane"])
+            for _ in range(2):
+                self.assertEqual(project_setup.generation_id(self.folder, base, "", None, ""), "a" * 40)
+            self.assertEqual(commands.count("config generation-id"), 3)
+            session.execute(["/UpdateDBCfg", "-SessionTerminate", "force", "-Extension", "Addon"])
+            self.assertIn("--dynamic-disable --session-terminate=disable --extension=Addon", commands[-1])
+            source = session.root / "files"
+            source.mkdir()
+            with self.assertRaisesRegex(ValueError, "ibsrv.*занята") as caught:
+                session.execute(["/LoadConfigFromFiles", source])
+            self.no_secrets(caught.exception)
+            source.mkdir()
+            listing = session.root / "partial.txt"
+            listing.write_text("CommonForms/Search.xml", "utf8")
+            with self.assertRaisesRegex(PlatformFailure, "ibsrv") as caught:
+                session.execute(["/LoadConfigFromFiles", source, "-listFile", listing])
+            self.check_diagnostic(caught.exception)
+            self.assertIn("CommonForms/Search.xml", caught.exception.details)
+            update = Update.__new__(Update)
+            args = (self.folder, base, session.root, 0, "", "", SimpleNamespace(text="<Index/>"), None)
+            self.assertIsNone(update.agent_changes(*args))
+            self.assertIn("--get-changes", commands[-1])
+            with patch("infobase_sync.export") as full, patch("infobase_sync.VersionIndex.read") as index:
+                self.assertIs(update.read_delta(*args), index.return_value)
+                full.assert_called_once()
+            self.assertIn("--update", commands[-1])
+
+            def crash(*args, **kwargs):
                 session.process.kill()
                 session.process.wait()
-                with self.assertRaisesRegex(ValueError, "ibsrv.*Держать соединение"):
-                    session.execute(["/GetConfigGenerationID"])
+                raise OSError("connection closed")
+
+            transport.request.side_effect = crash
+            source.mkdir()
+            for flags, action in ((["/LoadConfigFromFiles", source], "загрузки"), (["/UpdateDBCfg"], "применения")):
+                with self.assertRaisesRegex(ValueError, "ibsrv.*завершился во время " + action + ".*состояние базы"):
+                    session.execute(flags)
+            with self.assertRaisesRegex(ValueError, "ibsrv.*Держать соединение"):
+                session.execute(["/GetConfigGenerationID"])
         connection.close()
         (tool, args), = self.calls()
         self.assertEqual(tool, "ibsrv")

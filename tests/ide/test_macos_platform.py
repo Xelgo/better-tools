@@ -59,8 +59,15 @@ class MacPlatform(unittest.TestCase):
             self.assertEqual(args[1:], ["/@", "/dev/fd/" + str(options["pass_fds"][0])])
             return os.dup(options["pass_fds"][0])
 
-        with patch("subprocess.Popen", side_effect=launch):
-            descriptor = client_auth.mac_client(["1cv8", "ENTERPRISE", "/N", "user"], b'test"123', {})
+        args = [platform_paths.program("1cv8"), "DESIGNER", "/N", "user"]
+        base = dict(protectedPassword="fixture")
+        with patch.object(client_auth, "password_bytes", return_value=b'test"123'), \
+                patch.object(client_auth, "designer_password_in_args", return_value=True), \
+                patch("subprocess.Popen") as start:
+            client_auth.spawn(args, base, batch=True)
+            self.assertEqual(start.call_args.args[0], [*args, "/WA-", "/P", 'test"123'])
+            start.side_effect = launch
+            descriptor = client_auth.spawn(args, base)
         with os.fdopen(descriptor, "rb") as stream:
             self.assertIn('/P "test""123"', stream.read().decode("utf-8-sig"))
 

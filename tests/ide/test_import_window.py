@@ -386,6 +386,23 @@ class ImportWindow(ImportWindowFixture):
         self.assertEqual(self.saved(), (False, False))
         self.assertEqual(self.ws.state["apps"][-1]["base"]["kind"], "server")
 
+    def test_server_mode_read_failure(self):
+        self.window("Файловая")
+        page = self.page
+        message = "Не удалось прочитать настройки"
+        with patch.object(ide_settings, "import_mode", side_effect=ValueError(message)):
+            page.fill("#wsBase", "Серверная")
+            page.press("#wsBase", "Enter")
+            expect(page.locator("#wsError")).to_have_text(message)
+            for name in ("wsReadExtensions", "wsApply", "wsEngine", "wsWorkEngine"):
+                expect(page.locator("#" + name)).to_be_disabled()
+            expect(page.locator("#wsDatabaseFields")).to_be_hidden()
+        self.choose("Файловая")
+        self.choose("Серверная")
+        expect(page.locator("#wsError")).to_be_empty()
+        expect(self.field(WAY)).to_be_enabled()
+        expect(self.field(WAY)).not_to_be_checked()
+
     def test_server_export_after_restart_without_binding(self):
         self.window("Серверная")
         self.field(BIND).uncheck()
@@ -438,12 +455,14 @@ class ImportWindow(ImportWindowFixture):
         for output in (self.ws.file.read_text("utf8"), str(self.ws.view()), str(self.ws.events.read(0))):
             self.assertNotIn("demo-db-secret", output)
         self.assertNotIn(SECRET, str(self.ws.view()))
-        page.reload()
-        wait_for_ide(page)
-        for button in ("#addProject", "#wsAssistant", "#wsDatabaseImport"):
-            page.click(button)
-        self.choose("Серверная")
+        self.ide.close()
+        self.start_ide()
+        self.window("Серверная")
+        page = self.page
+        warning = page.locator("#wsDbWarning")
+        expect(warning).to_be_visible()
         expect(self.field(WAY)).to_be_checked()
+        expect(self.field(WORK)).not_to_be_checked()
         expect(page.locator("#wsDbUser")).to_have_value("Reader")
         expect(page.locator("#wsKeepDbPassword")).to_be_checked()
         self.field(WAY).uncheck()
@@ -487,6 +506,12 @@ class ImportWindow(ImportWindowFixture):
         base = self.ws.state["apps"][-1]["base"]
         self.assertEqual((base["database"]["user"], base["user"]), ("Test", "Developer"))
         self.assertNotIn("directRead", base)
+        self.ide.close()
+        self.start_ide()
+        self.window("Серверная")
+        expect(self.field(WAY)).not_to_be_checked()
+        expect(self.field(WORK)).to_be_checked()
+        expect(self.page.locator("#wsDbIsolated")).to_be_checked()
 
     def test_database_properties(self):
         base = dict(kind="server", server="localhost:1541", ref="demo", name="Server")
