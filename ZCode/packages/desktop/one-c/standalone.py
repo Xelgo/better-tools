@@ -133,12 +133,13 @@ def _server(folder, base, flags, on_return, timeout, *, reading=False):
                                                 password=password, timeout=timeout)
         except ibcmd_auth.LoginError as exc:
             if on_return:
-                on_return(exc.code)
+                on_return(reader_processes.signed_exit_code(exc.code))
             raise failure(login_error) from None
         except (OSError, subprocess.TimeoutExpired):
             raise failure(tr("Не удалось получить ответ ibcmd.")) from None
+        code = reader_processes.signed_exit_code(result.returncode)
         if on_return:
-            on_return(result.returncode)
+            on_return(code)
     output = command_output(result)
     # Never pass raw DBMS output to the operation, its diagnostic window or the journal.
     warnings, blocking = _warnings(output, operation)
@@ -155,7 +156,7 @@ def _server(folder, base, flags, on_return, timeout, *, reading=False):
             if requires_full_dump(output):
                 raise PlatformFailure(str(failure(tr("Требуется полная выгрузка конфигурации."))), "full export is required")
         if not message:
-            message = (tr("Код завершения {code}. Проверьте состояние базы.", {"code": result.returncode})
+            message = (tr("Код завершения {code}. Проверьте состояние базы.", {"code": code})
                        if result.returncode else tr("Платформа сообщила об ошибке или предупреждении. Проверьте состояние базы."))
         if reading:
             raise failure(message)

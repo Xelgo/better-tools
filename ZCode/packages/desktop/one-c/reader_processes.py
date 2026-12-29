@@ -229,6 +229,11 @@ def stop_service(process):
         _active.discard(process)
 
 
+def signed_exit_code(code):
+    # Windows exposes the 32-bit status as an unsigned DWORD.
+    return code - (1 << 32) if 0x80000000 <= code <= 0xffffffff else code
+
+
 def check_batch():
     control = _current.get()
     if control:

@@ -3,9 +3,11 @@
 import json
 import os
 from pathlib import Path
+import socket
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+import threading
 import time
 from types import SimpleNamespace
 import unittest
@@ -81,6 +83,87 @@ else:
 '''
 
 
+class ConnectionCheck(unittest.TestCase):
+    def test_local_server(self):
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            listener.listen()
+            port = listener.getsockname()[1]
+            server_database.check_connection(dict(dbms="MSSQLServer", server=f"127.0.0.1,{port}"))
+            listener.settimeout(1)
+            with listener.accept()[0] as client:
+                client.settimeout(1)
+                self.assertEqual(client.recv(1), b"")
+
+    def test_hosts_and_ports(self):
+        with patch.object(server_database, "_connect") as connect:
+            for engine, value, host, port in (
+                ("MSSQLServer", "server", "server", 1433),
+                ("PostgreSQL", "server", "server", 5432),
+                ("PostgreSQL", "[::1]:55432", "::1", 55432),
+                ("MSSQLServer", "[::1],1444", "::1", 1444),
+                ("MSSQLServer", r"server\instance,1444", "server", 1444),
+                ("PostgreSQL", "::1", "::1", 5432),
+            ):
+                with self.subTest(value=value):
+                    connect.reset_mock()
+                    server_database.check_connection(dict(dbms=engine, server=value))
+                    self.assertEqual(connect.call_args.args[:2], (host, port))
+            connect.reset_mock()
+            for server in (r"server\instance", "server/instance"):
+                server_database.check_connection(dict(dbms="MSSQLServer", server=server))
+            connect.assert_not_called()
+
+    def test_postgres_ipv6_option_and_invalid_endpoints(self):
+        db = dict(dbms="PostgreSQL", server="[::1]:55432")
+        self.assertEqual(server_database.server_option(db), "::1 port=55432")
+        for value in ("[::g]:5432", "[::1]:0", "pg:65536", "pg:10 port=20", "pg:12:34"):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "адрес СУБД"):
+                server_database.server_address("PostgreSQL", value)
+
+    def test_unreachable_address(self):
+        for cause, reason in ((socket.gaierror(), "Узел не найден"), (ConnectionRefusedError(), "порт"),
+                              (TimeoutError(), "недоступен")):
+            with self.subTest(reason=reason), patch.object(server_database, "_connect", side_effect=cause):
+                with self.assertRaisesRegex(ValueError, reason + '.*"Сервер СУБД"'):
+                    server_database.check_connection(dict(dbms="PostgreSQL", server="server:5432"))
+
+    def test_both_address_families_share_deadline(self):
+        rows = [(socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("::1", 1433, 0, 0)),
+                (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", 1433))]
+        with (patch.object(socket, "getaddrinfo", return_value=rows), patch.object(socket, "socket") as factory):
+            sock = factory.return_value.__enter__.return_value
+            sock.connect.side_effect = [TimeoutError(), None]
+            server_database.check_connection(dict(dbms="MSSQLServer", server="server"))
+            self.assertEqual([call.args[0] for call in sock.connect.call_args_list], [row[-1] for row in rows])
+            first, last = sock.settimeout.call_args_list
+            self.assertLessEqual(first.args[0], 1.5)
+            self.assertLessEqual(last.args[0], 3)
+
+    def test_slow_dns_cannot_start_late_connection(self):
+        with (patch.object(server_database, "monotonic", return_value=4),
+              patch.object(socket, "getaddrinfo", return_value=[(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", 1433))]),
+              patch.object(socket, "socket") as factory, self.assertRaises(TimeoutError)):
+            server_database._connect("server", 1433, 3, threading.Event())
+        factory.assert_not_called()
+
+    def test_cancel_during_resolution(self):
+        control = standalone.reader_processes.BatchControl()
+        release = threading.Event()
+
+        def resolve(*args, **kwargs):
+            control.stop()
+            release.wait(5)
+            return []
+
+        with patch.object(socket, "getaddrinfo", resolve):
+            try:
+                with self.assertRaises(standalone.reader_processes.OperationStopped):
+                    control.run(server_database.check_connection, dict(dbms="MSSQLServer", server="server"))
+            finally:
+                release.set()
+
+
 class ServerDatabase(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(TemporaryDirectory())).resolve()
@@ -109,6 +192,7 @@ class ServerDatabase(unittest.TestCase):
             return spawn(args, **options)
 
         self.enterContext(patch("subprocess.Popen", fake))
+        self.probe = self.enterContext(patch.object(server_database, "check_connection"))
         self.platform = SimpleNamespace(platform_folder=lambda _: self.folder)
         self.base = dict(kind="server", name="Demo", server="cluster", ref="Demo", version="8.3.27",
                          user="Jane", directRead=True,
@@ -223,7 +307,7 @@ class ServerDatabase(unittest.TestCase):
             ("SSL Provider: The certificate chain was issued by an authority that is not trusted", "сертификат сервера СУБД"),
             ("18456", "пароль СУБД"), ("28P01", "пароль СУБД"),
             ("connection refused", "недоступен"), ("permission denied", "SELECT"),
-            ("4060", "имя базы"), ("invalid object name", "таблицы 1С"), ("42P01", "таблицы 1С"),
+            ("4060", "Имя базы в СУБД"), ("invalid object name", "таблицы 1С"), ("42P01", "таблицы 1С"),
         ), 1):
             self.mode("error " + error)
             with self.subTest(error=error), self.assertRaisesRegex(ValueError, expected) as caught:
@@ -231,6 +315,37 @@ class ServerDatabase(unittest.TestCase):
             self.no_secrets(caught.exception)
             self.assertIn("Конфигуратор", str(caught.exception))
             self.assertEqual(len(self.calls()), number)
+
+    def test_platform_connection_errors(self):
+        self.base.update(user="Jane")
+        for error, field in (
+            ("База данных отсутствует в сервере баз данных", "Имя базы в СУБД"),
+            ("Не найдена база данных", "Имя базы в СУБД"),
+            ("Соединение с сервером баз данных разорвано администратором", "Сервер СУБД"),
+            ("Could not open a connection to SQL Server", "Сервер СУБД"),
+            ("отверг запрос на подключение", "Сервер СУБД"),
+        ):
+            self.mode("error " + error)
+            with self.subTest(error=error), self.assertRaisesRegex(ValueError, f'"{field}"') as caught:
+                project_setup.check_database(self.platform, self.base)
+            self.no_secrets(caught.exception)
+            self.assertNotIn("Код завершения", str(caught.exception))
+
+    def test_unreachable_server_does_not_start_reader(self):
+        self.probe.side_effect = ValueError("offline")
+        with self.assertRaisesRegex(ValueError, "offline"):
+            project_setup.check_database(self.platform, self.base)
+        self.probe.assert_called_once_with(self.base["database"])
+        self.assertFalse((self.root / "calls").exists())
+
+    def test_signed_exit_code(self):
+        self.base.update(user="Jane")
+        result = subprocess.CompletedProcess([], 4294967295, b"", b"")
+        returned = []
+        with patch.object(standalone.reader_processes, "run_batch", return_value=result):
+            with self.assertRaisesRegex(ValueError, "Код завершения -1"):
+                standalone.read_server(self.folder, self.base, "generation-id", on_return=returned.append)
+        self.assertEqual(returned, [-1])
 
     def test_save_between_server_connections_cannot_publish(self):
         read = standalone.read_server

@@ -550,9 +550,11 @@ class ImportWindow(ImportWindowFixture):
         page.check("#wsDbIsolated")
         page.click("#wsConnection summary")
         page.fill("#wsUser", "Developer")
-        with patch("project_setup.server_generation", return_value="a" * 40) as gen:
+        with (patch("server_database.check_connection") as probe,
+              patch("project_setup.server_generation", return_value="a" * 40) as gen):
             page.click("#wsCheckDatabase")
             expect(page.locator("#wsDatabaseStatus")).to_contain_text("Подключение установлено")
+            probe.assert_called_once_with(gen.call_args.args[1]["database"])
             self.assertEqual(gen.call_args.args[1]["database"]["protectedPassword"], SECRET)
             request, _ = self.submit()
         self.assertTrue(request["base"]["directRead"])

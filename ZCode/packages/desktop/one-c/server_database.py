@@ -1,11 +1,17 @@
 """DBMS connection settings and diagnostics for ibcmd and ibsrv."""
 
+from ipaddress import IPv6Address
 import json
 import os
+from queue import Empty, SimpleQueue
 import re
+import socket
+import threading
+from time import monotonic
 
 import ibcmd_auth
 from language import tr
+from reader_processes import check_batch
 
 
 SQL_SERVER = "MSSQLServer"
@@ -42,15 +48,98 @@ def _field(row, key):
     return value.strip()
 
 
+def server_address(dbms, server):
+    """A bare IPv6 address has no port. Bracket it to supply a port."""
+    if dbms == SQL_SERVER:
+        suffix = r"(?P<instance>[\\/][\w$.-]+)?(?:,(?P<port>[0-9]{1,5}))?"
+    else:
+        suffix = r"(?::(?P<port>[0-9]{1,5}))?"
+    host = r"[\w.-]+|\[[0-9a-fA-F:.]+\]"
+    if server.count(":") > 1 and not server.startswith("["):
+        host = r"[0-9a-fA-F:.]+"
+    match = re.fullmatch(f"({host})" + suffix, server)
+    if match:
+        port = int(match["port"]) if match["port"] else None
+        if _valid_host(match[1]) and (port is None or 0 < port <= 65535):
+            return match[1].strip("[]"), port, bool(match.groupdict().get("instance"))
+    raise ValueError(tr("Укажите адрес СУБД в формате хост,порт для SQL Server или хост:порт для PostgreSQL."))
+
+
+def _valid_host(host):
+    if ":" not in host and not host.startswith("["):
+        return True
+    try:
+        IPv6Address(host.strip("[]"))
+        return True
+    except ValueError:
+        return False
+
+
+def _connect(host, port, deadline, cancelled):
+    addresses = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    error = TimeoutError()
+    for index, (family, kind, protocol, _, address) in enumerate(addresses):
+        remaining = deadline - monotonic()
+        if remaining <= 0 or cancelled.is_set():
+            raise TimeoutError
+        try:
+            with socket.socket(family, kind, protocol) as sock:
+                # Leave time for IPv4 if IPv6 does not answer, and vice versa.
+                sock.settimeout(remaining / (len(addresses) - index))
+                sock.connect(address)
+                return
+        except OSError as exc:
+            error = exc
+    raise error
+
+
+def check_connection(db):
+    """Check only the selected endpoint, without sending a login or database name."""
+    host, port, instance = server_address(db["dbms"], db["server"])
+    if instance and port is None:
+        return  # The SQL Server driver discovers the instance port.
+    port = port or (1433 if db["dbms"] == SQL_SERVER else 5432)
+    deadline = monotonic() + 3
+    result = SimpleQueue()
+    cancelled = threading.Event()
+
+    def probe():
+        try:
+            _connect(host, port, deadline, cancelled)
+        except (OSError, UnicodeError) as exc:
+            result.put(exc)
+        else:
+            result.put(None)
+
+    # getaddrinfo has no timeout. A late DNS answer must not start a new connection.
+    check_batch()
+    threading.Thread(target=probe, name="database-check", daemon=True).start()
+    try:
+        error = TimeoutError()
+        while (left := deadline - monotonic()) > 0:
+            check_batch()
+            try:
+                error = result.get(timeout=min(left, 0.1))
+                break
+            except Empty:
+                pass
+        check_batch()
+    finally:
+        cancelled.set()
+    if isinstance(error, (socket.gaierror, UnicodeError)):
+        raise failure(tr('Узел не найден. Проверьте адрес в поле "Сервер СУБД".'))
+    if isinstance(error, ConnectionRefusedError):
+        raise failure(tr('Сервер отклонил подключение. Проверьте порт в поле "Сервер СУБД".'))
+    if error:
+        raise failure(unavailable())
+
+
 def _settings(row):
     dbms = row.get("dbms")
     if dbms not in (SQL_SERVER, POSTGRES):
         raise ValueError(tr("Выберите Microsoft SQL Server или PostgreSQL."))
     server = _field(row, "server")
-    # Accept a host and an optional port/instance, never a second connection string.
-    suffix = r"(?:,[0-9]{1,5}|[\\/][\w$.-]+)?" if dbms == SQL_SERVER else r"(?::[0-9]{1,5})?"
-    if not re.fullmatch(r"[\w.-]+" + suffix, server):
-        raise ValueError(tr("Укажите адрес СУБД в формате хост,порт для SQL Server или хост:порт для PostgreSQL."))
+    server_address(dbms, server)
     result = dict(dbms=dbms, server=server, name=_field(row, "name"))
     if row.get("windowsAuth") is True:
         if dbms != SQL_SERVER or os.name != "nt":
@@ -126,7 +215,8 @@ def validate_stock(base, program, *, reading=False):
 
 def server_option(db):
     if db["dbms"] == POSTGRES:
-        return db["server"].replace(":", " port=")
+        host, port, _ = server_address(db["dbms"], db["server"])
+        return f"{host} port={port}" if port else host
     return db["server"]
 
 
@@ -161,7 +251,7 @@ def diagnostic(base, output, *, passwords=None):
                             json.dumps(value, ensure_ascii=False)[1:-1], json.dumps(value)[1:-1]))
     for value in sorted(private, key=len, reverse=True):
         output = output.replace(value, "[…]")
-    host = re.split(r"[:,/\\]", db["server"])[0]
+    host, _, _ = server_address(db["dbms"], db["server"])
     identifiers = {db["server"], server_option(db), host, db.get("user", ""), base.get("user", "")}
     for value in sorted(identifiers - {""}, key=len, reverse=True):
         # A short login or host can also occur inside a form name or a platform message.
@@ -178,16 +268,21 @@ def failure(message):
     return ValueError(tr("{message} Для импорта через кластер выберите Конфигуратор.", {"message": message}))
 
 
+def unavailable():
+    return tr('Сервер СУБД недоступен. Проверьте адрес и порт в поле "Сервер СУБД".')
+
+
 def problem(output, *, reading=True):
     # A metadata path or a quoted source line can itself contain DBMS error words.
     text = "\n".join(line.casefold() for line in output.splitlines()
-                     if not re.search(r"[/\\]|\.(?:xml|bsl|html|bin)\b", line, re.I))
+                     if not re.search(r"\.(?:xml|bsl|html|bin)\b|[/\\][^/\\]*\.\w+:\d+", line, re.I))
     if re.search(r"invalid peer certificate|certificate verify failed|self[- ]signed certificate|"
                  r"certificate chain .*not trusted|цепочка сертификатов .*довер|"
                  r"(?:\bssl\b|\btls\b|подключени[ея] к (?:серверу|субд)).*(?:certificate|сертификат)", text):
         return tr("Не удалось проверить сертификат сервера СУБД.")
-    if re.search(r"4060|3d000|cannot open database|database .* does not exist|база данных .* не существует", text):
-        return tr("СУБД не открыла базу. Проверьте имя базы и доступ к ней.")
+    if re.search(r"4060|3d000|cannot open database|database .* does not exist|база данных .* не существует|"
+                 r"база данных отсутствует в сервере баз данных|не найдена база данных", text):
+        return tr('СУБД не открыла базу. Проверьте поле "Имя базы в СУБД" и права доступа.')
     if re.search(r"18456|28p01|28000|login failed|password authentication failed|authentication failed for user|"
                  r"неверн.*парол|проверку подлинности|ошибка входа пользователя", text):
         return tr("СУБД отклонила вход. Проверьте пользователя и пароль СУБД.")
@@ -205,8 +300,9 @@ def problem(output, *, reading=True):
         return tr("Не найдены таблицы 1С. Выберите информационную базу 1С.")
     if re.search(r"connection refused|connect to (?:sql server|postgresql)|could not connect|failed to connect|"
                  r"timed out|connection timeout|login timeout|unreachable|name resolution|no such host|"
-                 r"не удалось подключиться|сервер недоступен|узел неизвестен", text):
-        return tr("Сервер СУБД недоступен. Проверьте адрес, порт и подключение к сети.")
+                 r"соединение с сервером баз данных разорвано администратором|отверг запрос на подключение|"
+                 r"could not open a connection to sql server|не удалось подключиться|сервер недоступен|узел неизвестен", text):
+        return unavailable()
 
 
 def extension_names(output):

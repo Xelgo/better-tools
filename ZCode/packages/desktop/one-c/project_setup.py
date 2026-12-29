@@ -263,7 +263,10 @@ def server_generation(folder, base, name, activity, label, *, verify=False):
 
 
 def check_database(platform, base):
-    server_generation(platform.platform_folder(base), base, "", None, "")
+    folder = platform.platform_folder(base)
+    server_database.validate_stock(base, "ibcmd", reading=True)
+    server_database.check_connection(base["database"])
+    server_generation(folder, base, "", None, "")
 
 
 def list_extensions(platform, base):
