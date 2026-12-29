@@ -126,7 +126,7 @@ window.formCoreBridge = (() => {
   }
 
   // XML ids survive a reorder. The inspector uses paths into the uncommitted document instead.
-  function index(t, model, doc = t.doc) {
+  function index(t, model, doc = t.doc, prior) {
     const refs = new Map(), ids = new Map(), names = new Map(), unbound = new Set();
     function visit(node) {
       if (!node) return;
@@ -161,7 +161,7 @@ window.formCoreBridge = (() => {
           const command = commands.get(item.properties.CommandName);
           if (command?.Picture) item.properties.Picture = command.Picture;
         }
-        if (item.tag === "Button" && item.properties.CommandName === "0" && !item.properties.Title) {
+        if (item.tag === "Button" && item.properties.CommandName === "0" && (!item.properties.Title || prior?.unbound.has(ref))) {
           item.properties.Title = item.name;
           unbound.add(ref);
         }
@@ -367,6 +367,7 @@ window.formCoreBridge = (() => {
     if (!current(frame, request)) return;
     const start = performance.now();
     const restore = preserveScroll(frame);
+    restorePages(root);
     setViewport(frame, width, height);
     const made = root._fpLayoutModelMade;
     // 接管画布的尺寸观察，避免引擎再次计算。页签切换时复用同一尺寸的结果。
@@ -521,6 +522,7 @@ window.formCoreBridge = (() => {
     if (made?.model === model) Object.assign(made, {
       width: frame.root.clientWidth, height: frame.root.clientHeight, result: output,
     });
+    restorePages(frame.root);
     frame.root._fpLayoutModelStop.update(output);
     restore();
     if (request.focus) frame.highlightForm(frame.t, true);
@@ -529,6 +531,24 @@ window.formCoreBridge = (() => {
     frame.drawn = { ...request, model };
     record(request, "width");
     return true;
+  }
+
+  // The renderer measures the entire form in document order. Only then
+  // remove inactive pages from subsequent selection and style passes.
+  function parkPages(root) {
+    for (const panel of root.querySelectorAll('[role="tabpanel"][hidden]')) {
+      if (!panel.isConnected || !panel.firstChild) continue;
+      const contents = panel.ownerDocument.createDocumentFragment();
+      while (panel.firstChild) contents.append(panel.firstChild);
+      panel._fpFill = () => {
+        delete panel._fpFill;
+        panel.append(contents);
+      };
+    }
+  }
+
+  function restorePages(root) {
+    for (const panel of root.querySelectorAll('[role="tabpanel"]')) panel._fpFill?.();
   }
 
   async function render(frame, t, request) {
@@ -583,7 +603,13 @@ window.formCoreBridge = (() => {
     }
     const map = index(t, model, request.doc);
     Object.assign(request.times, { draftMs: loaded - request.start, contextMs: resolved - loaded, parseMs: performance.now() - resolved });
-    const measuring = measure(frame, request, model);
+    const output = await measure(frame, request, model);
+    request.prepared?.();
+    if (!current(frame, request)) return;
+    request.times.background = !!output;
+    const start = performance.now();
+    frame.map = map;
+    const restore = frame.drawn ? preserveScroll(frame) : null;
     const onSelect = item => {
       const ref = frame.map.names.get(item.name) || frame.map.refs.get(String(item.id));
       if (!ref || active !== t || !frame.isConnected) return;
@@ -594,30 +620,13 @@ window.formCoreBridge = (() => {
       }
     };
     const options = { theme85: look, windowTitle: source.title, onSelect, preserveScroll: () => preserveScroll(frame) };
-    let place, building = 0;
-    const prepare = request.doc.firstView && !frame.noWorker;
-    if (prepare) {
-      // 计算尺寸已交给 worker。解析和创建大量控件之间留出一帧。
-      await formOpening.nextFrame();
-      if (!current(frame, request)) return;
-      const start = performance.now();
-      frame.style.visibility = "hidden";
-      api.render(model, frame.root, { ...options, preparePlacement: apply => { place = apply; } });
-      building = performance.now() - start;
-    }
-    const output = await measuring;
-    request.prepared?.();
-    if (!current(frame, request)) return;
-    request.times.background = !!output;
-    const start = performance.now();
-    frame.map = map;
-    const restore = frame.drawn ? preserveScroll(frame) : null;
-    if (place) place(output);
-    else if (!prepare) api.render(model, frame.root, { ...options, madeLayout: output });
-    frame.style.visibility = "";
+    // Command bar observers and caption checks must see the final placement
+    // in their first animation frame, even when the worker is busy.
+    api.render(model, frame.root, { ...options, madeLayout: output });
+    parkPages(frame.root);
     restore?.();
     frame.highlightForm(t, request.focus);
-    request.times.domMs = building + performance.now() - start;
+    request.times.domMs = performance.now() - start;
     frame.drawn = { ...request, model };
     record(request, request.doc.firstView ? "first" : "full");
   }
@@ -706,7 +715,7 @@ window.formCoreBridge = (() => {
     if (drawn.settings) frame.commandsReady?.();
     delete frame.commandsReady;
     drawn.key = "{}";
-    frame.map = index(t, drawn.model);
+    frame.map = index(t, drawn.model, doc, frame.map);
     mark(frame);
   }
 
