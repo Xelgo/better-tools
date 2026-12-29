@@ -1,16 +1,16 @@
-## SonarQube · Quality Gate OK
+## SonarQube · Quality Gate ERROR
 
 | Metric | Value | Limit |
 |---|---:|---:|
-| Bugs | 0 | ≤ 0 |
-| Code smells | 107 |  |
-| Coverage (%) | 55.2 | ≥ 30 |
-| Line coverage (%) | 51.2 |  |
-| Condition coverage (%) | 70.6 |  |
+| Bugs | 1 | ≤ 0 |
+| Code smells | 110 |  |
+| Coverage (%) | 56.1 | ≥ 30 |
+| Line coverage (%) | 52.0 |  |
+| Condition coverage (%) | 71.3 |  |
 | Duplicated lines (%) | 0.2 | ≤ 1 |
 | Duplicated blocks | 11 |  |
-| Lines of code | 107804 |  |
-| Cyclomatic complexity | 46805 |  |
-| Cognitive complexity | 50571 |  |
+| Lines of code | 111451 |  |
+| Cyclomatic complexity | 48443 |  |
+| Cognitive complexity | 52459 |  |
 
-[Commit 88d9f9f4](https://github.com/Xelgo/better-tools/commit/88d9f9f4d3885099753c766292864026d9052fd8) · [GitHub Actions](https://github.com/Xelgo/better-tools/actions/runs/52584499456)
+[Commit 178c705d](https://github.com/Xelgo/better-tools/commit/178c705dc36ea8f4d3993aa831a9bfbc70a50caa) · [GitHub Actions](https://github.com/Xelgo/better-tools/actions/runs/52626171089)
