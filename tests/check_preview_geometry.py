@@ -69,8 +69,12 @@ def capture(page, path, widths, looks, both):
             page.set_viewport_size({"width": width, "height": 1000})
             page.evaluate("async () => { await measureForm.tick(); await measureForm.tick(); }")
             if both:
-                # В эталоне есть и скрытые узлы. Откроем обе страницы перед снимком всего DOM.
-                page.evaluate("measureForm.pages()[1].click()")
+                # Эталон включает скрытые элементы. Заполняем их без переключения вкладки,
+                # чтобы снимок сохранил начальную раскладку первой страницы.
+                page.evaluate("""() => {
+                    for (const panel of measureForm.root().querySelectorAll('[role=tabpanel]'))
+                        panel._fpFill?.();
+                }""")
             for tab in range(2 if both else 1):
                 if both:
                     page.evaluate("i => measureForm.pages()[i].click()", tab)
