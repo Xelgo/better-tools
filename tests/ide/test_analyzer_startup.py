@@ -227,6 +227,21 @@ class AnalyzerStartup(ImportWindowFixture):
         self.ready()
         self.assertFalse(self.server.versions)
 
+    def test_locked_occurrences(self):
+        self.open_locked(True)
+        page = self.page
+        page.evaluate("""() => {
+            editor.focus();
+            editor.setPosition({lineNumber: 3, column: 2});
+        }""")
+        page.keyboard.press("ArrowRight")
+        page.wait_for_function("""active.model.getLineDecorations(1).some(d =>
+            d.options.className === 'wordHighlightStrong' && d.range.startColumn === 11 && d.range.endColumn === 17)""")
+        self.assertTrue(any(r["action"] == "documentHighlight" and r["preview"] for r in self.calls))
+        self.read_only()
+        self.assertFalse(self.server.versions)
+        self.assertFalse(self.server.reports)
+
     def test_mixed_rules(self):
         self.open_locked(False)
         self.hints()
@@ -253,6 +268,12 @@ class AnalyzerStartup(ImportWindowFixture):
         change(1)
         page.wait_for_function("monaco.editor.getModelMarkers({resource: active.model.uri}).length > 0")
         self.assertEqual(sum(r["action"] == "diagnostic" for r in self.calls), 1)
+        self.calls.clear()
+        page.evaluate("() => {editor.focus(); editor.setPosition({lineNumber: 3, column: 2});}")
+        page.keyboard.press("ArrowRight")
+        page.wait_for_function("""active.model.getLineDecorations(1).some(d =>
+            d.options.className?.startsWith('wordHighlight') && d.range.startColumn === 11)""")
+        self.assertFalse(any(r["action"] == "documentHighlight" for r in self.calls))
         self.calls.clear()
         change(0)
         self.until(lambda: not self.server.versions)
