@@ -13,12 +13,10 @@ concurrency:
 
 jobs:
   test:
-    name: ${{ matrix.os }} (${{ matrix.code }})
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, windows-2025]
-        code: [fixed, main]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     defaults:
@@ -48,24 +46,86 @@ jobs:
       - name: Prepare verified web dependencies
         working-directory: ZCode/packages/desktop/one-c
         run: python vendor.py --download-grammar
-      - name: Old code
-        if: matrix.code == 'main'
-        run: git checkout 5956978f -- ZCode/packages/desktop
-      - name: Baseline
-        if: matrix.code == 'main'
-        run: |
-          if PYTHONPATH=tests/ide python -B -m unittest -v test_analyzer_startup test_mcp_check.McpCheck.test_analyzer_threads > baseline.log 2>&1; then
-            cat baseline.log
-            exit 1
-          fi
-          cat baseline.log
-          grep -q "Ran 14 tests" baseline.log
-          grep -q "FAIL: test_locked_import_and_reload" baseline.log
-          grep -q "FAIL: test_mixed_rules" baseline.log
-          grep -q "FAIL: test_analyzer_threads" baseline.log
       - name: Test
-        if: matrix.code == 'fixed'
         run: |
           (cd ZCode && node scripts/check-workspace-freshness.mjs --no-fetch)
-          (cd ZCode && node ../ci/node_modules/oxlint/bin/oxlint packages/desktop/one-c/web/{ide,projects,metadataWatch,bslContext}.js packages/desktop/src/main/oneC/bslHost.ts)
+          (cd ZCode && node ../ci/node_modules/oxlint/bin/oxlint packages/desktop/one-c/web/{ide,projects,metadataWatch,bslContext,editor}.js packages/desktop/src/main/oneC/bslHost.ts)
           PYTHONPATH=tests/ide python -B -m unittest -v test_analyzer_startup test_mcp_check.McpCheck.test_analyzer_threads test_mcp_check.McpCheck.test_direct_opening test_mcp_check.McpCheck.test_rename_preview_restores_analyzer_buffer test_mcp_check.McpCheck.test_electron_uses_the_same_help_cache
+      - name: Real analyzer
+        if: always() && runner.os == 'Linux'
+        run: |
+          python -Bu - <<'PY'
+          """Exercise Monaco's locked-module providers against the verified analyzer."""
+          import os
+          import shutil
+          import sys
+          from pathlib import Path
+          from urllib.request import urlopen
+          from unittest.mock import patch
+
+          sys.path.insert(0, "tests/ide")
+          from test_analyzer_startup import AnalyzerStartup, MODULE, open_module, prefix, write
+          import bsl_install
+          import bsl_service
+          import storage
+
+          area = Path(os.environ["RUNNER_TEMP"]).resolve() / "probe"
+          tools = storage.runtime(area)
+          tools.mkdir(parents=True)
+          asset = bsl_install.current_asset()
+          exe = tools / asset.name
+          with urlopen(bsl_install.RELEASE + asset.name, timeout=90) as req, exe.open("wb") as f:
+              shutil.copyfileobj(req, f)
+          bsl_install.verify(exe, asset)
+          command = bsl_service.command
+          request = bsl_service.LanguageServer._request
+
+
+          def capture(self, method, *args, **opts):
+              result = request(self, method, *args, **opts)
+              if method == "textDocument/documentHighlight":
+                  print("Highlights", result)
+              if method == "initialize":
+                  print("Capabilities", sorted(result["capabilities"]))
+              return result
+
+
+          case = AnalyzerStartup()
+          try:
+              case.setUp()
+              case.enterContext(patch.object(bsl_service, "command", command))
+              case.enterContext(patch.object(bsl_service.LanguageServer, "_request", capture))
+              os.environ["ONEC_BSL_ANALYZER"] = str(exe)
+              case.lock(case.root, True)
+              write(case.root, MODULE, "Процедура Расчёт(Сумма) Экспорт\nКонецПроцедуры\nРасчёт(1);")
+              case.attach(case.root)
+              page = case.page
+              path = prefix(case.ws.state["projects"][0]["id"]) + MODULE
+              open_module(page, path)
+              assert page.evaluate("active.support === 0 && editor.getOption(monaco.editor.EditorOption.readOnly)")
+              assert page.evaluate("bslContext.ensureStarted(active.path)") == "ready"
+              value = page.evaluate("""async () => {
+                  const m=active.model;
+                  const h=await bslContext.hover(m, {lineNumber:3,column:3}, {});
+                  const s=await bslContext.signature(m, {lineNumber:3,column:8}, {});
+                  const occurrences=await bslContext.highlights(m, {lineNumber:3,column:3}, {});
+                  const [d]=await bslContext.definition(m, {lineNumber:3,column:3}, {});
+                  return [h?.contents[0].value,s?.value.signatures[0].label,d?.range.startLineNumber,
+                      monaco.editor.getModelMarkers({resource:m.uri}).length,occurrences?.length];
+              }""")
+              print('Provider results',value)
+              page.evaluate("""() => {
+                  editor.focus();
+                  editor.setPosition({lineNumber:3,column:8});
+              }""")
+              print("Parameter hint action",page.evaluate('editor.getAction("editor.action.triggerParameterHints")?.isSupported()'))
+              page.keyboard.press("Control+Shift+Space")
+              page.locator("#editor .parameter-hints-widget.visible").wait_for(timeout=4000)
+              print("Visible",page.locator("#editor .parameter-hints-widget.visible").text_content())
+              lang, = case.ws.languages.values()
+              print("Locked",value, "documents",len(lang.versions),"reports",len(lang.reports))
+              assert not lang.versions and not lang.reports
+              assert value[0] and value[1] and value[2:4] == [1,0] and value[4]
+          finally:
+              case.doCleanups()
+          PY
