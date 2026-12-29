@@ -151,7 +151,7 @@ window.createImportModes = (workspace, importMode, clear, changed, validate) => 
     keep.checked = draft.keep;
   }
   function rememberWork() {
-    sessionStorage.setItem(key, JSON.stringify({ work: draft.work, keep: draft.keep }));
+    if (key) sessionStorage.setItem(key, JSON.stringify({ work: draft.work, keep: draft.keep }));
   }
   function saveExport() {
     const selection = draft;
@@ -177,9 +177,9 @@ window.createImportModes = (workspace, importMode, clear, changed, validate) => 
     saveExport();
     clear();
   };
-  work.onchange = keep.onchange = () => {
-    draft.work = work.checked;
-    draft.keep = keep.checked;
+  work.onchange = keep.onchange = (event) => {
+    if (event.target === work) draft.work = work.checked;
+    else draft.keep = keep.checked;
     rememberWork();
     changed();
   };

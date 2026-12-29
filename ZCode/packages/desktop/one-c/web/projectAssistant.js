@@ -473,7 +473,7 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
         (app ? "" : check("Bind", tr("Начать разработку на этой информационной базе"), !importApp?.base.listedId) +
           '<div id="wsWork">' +
           check("WorkEngine", tr("После импорта взаимодействовать с базой, используя автономный сервер"), false) +
-          check("KeepConnection", tr("Держать соединение с базой (держит ОЗУ)"), false) +
+          '<label class="wsCheck"><input type="checkbox" id="wsKeepConnection"><span id="wsKeepLabel"></span></label>' +
           '</div>') + '<hr>' +
         `<div class="wsSelectionBar"><strong>${esc(tr("Расширения базы"))}</strong><span id="wsCount"></span>` +
         `<button id="wsReadExtensions" type="button">${esc(tr("Обновить список"))}</button></div>` +
@@ -508,7 +508,7 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
           label: main.checked ? val("Label") : "",
           bind: binds(),
           application: binds()
-            ? { useStandalone: work.checked, keepConnection: work.checked && $("wsKeepConnection").checked }
+            ? { useStandalone: work.checked, keepConnection: $("wsKeepConnection").checked }
             : undefined,
           path: val("Path"),
           extensions: rows.filter((r) => r.box.checked).map(({ box, input }) => ({
@@ -534,7 +534,9 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
       db.show($("wsEngine").checked || autonomous, autonomous && $("wsKeepConnection").checked);
       configuration.input.closest("label").hidden = $("wsBind").closest("label").hidden = !main.checked;
       $("wsWork").hidden = !binds();
-      $("wsKeepConnection").closest("label").hidden = !work.checked;
+      // 两种连接方式都支持保持连接，切换时只改标签，保留用户选择。
+      $("wsKeepLabel").textContent = work.checked
+        ? tr("Держать соединение с базой (держит ОЗУ)") : tr("Держать соединение с базой через агент Конфигуратора");
       login.show();
       $("wsLoginHint").textContent = binds()
         ? tr("Пароль будет зашифрован для текущего пользователя.") : tr("Пароль нужен только для импорта и не сохранится.");
@@ -671,6 +673,7 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
       loading = { requestId, timer: setInterval(progress, 1000) };
       try {
         read.textContent = tr("Остановить");
+        // 等列表读取完毕后再播报结果，避免读屏器每秒朗读进度。
         box.setAttribute("aria-busy", "true");
         validate();
         progress();

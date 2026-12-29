@@ -21,6 +21,7 @@ from storage import root_key
 WAY = "Использовать автономный сервер"
 WORK = "После импорта взаимодействовать с базой, используя автономный сервер"
 BIND, KEEP = "Начать разработку на этой информационной базе", "Держать соединение с базой (держит ОЗУ)"
+AGENT = "Держать соединение с базой через агент Конфигуратора"
 SECRET = "protected"
 
 
@@ -339,19 +340,30 @@ class ImportWindow(ImportWindowFixture):
         with self.assertRaises(ValueError):
             ide_settings.import_mode(direct, dict(folder=folder, useStandalone="false"))
 
+    def test_export_choice_read_error(self):
+        self.window("Файловая")
+        page = self.page
+        message = "Не удалось прочитать настройки"
+        page.route("**/api/import-mode*", lambda route: route.fulfill(status=500, json={"error": message}), times=1)
+        page.fill("#wsBase", "Вторая")
+        page.press("#wsBase", "Enter")
+        expect(page.locator("#wsError")).to_have_text(message)
+        for button in ("#wsReadExtensions", "#wsApply"):
+            expect(page.locator(button)).to_be_disabled()
+        self.choose("Файловая")
+        expect(page.locator("#wsError")).to_be_empty()
+        expect(self.field(WAY)).to_be_checked()
+
     def test_file_base(self):
-        for number, (way, (work, keep)) in enumerate(product((False, True), (
-            (False, False), (True, False), (True, True),
-        ))):
+        for number, (way, work, keep) in enumerate(product((False, True), repeat=3)):
             with self.subTest(way=way, work=work, keep=keep):
                 self.window("Файловая")
                 expect(self.field(BIND)).to_be_checked()
                 self.field(WAY).set_checked(way)
                 self.field(WORK).set_checked(work)
-                if work:
-                    self.field(KEEP).set_checked(keep)
-                else:
-                    expect(self.page.locator("#wsKeepConnection")).to_be_hidden()
+                hold = self.field(KEEP if work else AGENT)
+                expect(hold).to_be_visible()
+                hold.set_checked(keep)
                 expect(self.page.locator("#wsWorkHint")).to_have_count(0)
                 with patch("projects.list_extensions", return_value=[]) as read:
                     self.page.click("#wsReadExtensions")
@@ -373,18 +385,42 @@ class ImportWindow(ImportWindowFixture):
             expect(self.field(label)).to_be_disabled()
             expect(self.field(label)).to_have_attribute("aria-describedby", "wsEngineHint")
         expect(self.page.locator("#wsEngineHint")).to_contain_text(reason)
-        expect(self.page.locator("#wsKeepConnection")).to_be_hidden()
+        expect(self.field(AGENT)).to_be_visible()
+        expect(self.field(AGENT)).to_be_enabled()
 
     def test_server_base(self):
-        self.window("Серверная")
-        expect(self.field(WAY)).to_be_enabled()
-        expect(self.field(WAY)).not_to_be_checked()
-        expect(self.page.locator("#wsDatabaseFields")).to_be_hidden()
-        expect(self.field(WORK)).to_be_enabled()
-        expect(self.field(WORK)).not_to_be_checked()
-        self.assertFalse(self.submit()[1])
-        self.assertEqual(self.saved(), (False, False))
-        self.assertEqual(self.ws.state["apps"][-1]["base"]["kind"], "server")
+        for number, (way, work, keep) in enumerate(product((False, True), repeat=3)):
+            with self.subTest(way=way, work=work, keep=keep):
+                self.window("Серверная")
+                page = self.page
+                for label in (WAY, WORK):
+                    expect(self.field(label)).to_be_enabled()
+                    if number == 0:
+                        expect(self.field(label)).not_to_be_checked()
+                self.field(WAY).set_checked(way)
+                self.field(WORK).set_checked(not work)
+                self.field(AGENT if work else KEEP).set_checked(keep)
+                self.field(WORK).set_checked(work)
+                hold = self.field(KEEP if work else AGENT)
+                expect(hold).to_be_visible()
+                self.assertEqual(hold.is_checked(), keep)
+                if way or work:
+                    expect(page.locator("#wsDbWarning")).to_be_visible()
+                    if page.locator("#wsDbWindows").is_visible():
+                        page.uncheck("#wsDbWindows")
+                    page.fill("#wsDbUser", "Reader")
+                    page.check("#wsDbIsolated")
+                    page.click("#wsConnection summary")
+                    page.fill("#wsUser", "Developer")
+                else:
+                    expect(page.locator("#wsDatabaseFields")).to_be_hidden()
+                page.fill("#wsLabel", f"Серверная {number}")
+                with patch("project_setup.server_generation", return_value="a" * 40):
+                    request, _ = self.submit()
+                self.assertEqual(request["base"]["directRead"], way)
+                self.assertEqual(request["application"], dict(useStandalone=work, keepConnection=keep))
+                self.assertEqual(self.saved(), (work, keep))
+                self.assertEqual(self.ws.state["apps"][-1]["base"]["kind"], "server")
 
     def test_server_mode_read_failure(self):
         self.window("Файловая")
@@ -574,12 +610,15 @@ class ImportWindow(ImportWindowFixture):
         self.page.click("#wsConnection summary")
         self.page.select_option("#wsVersion", "8.3.1")
         self.restricted("нет ibcmd")
+        expect(self.field(AGENT)).to_be_checked()
+        self.field(AGENT).uncheck()
+        self.field(AGENT).check()
         self.page.select_option("#wsVersion", "8.3.27.2490")
         for label in (WAY, WORK, KEEP):
             expect(self.field(label)).to_be_checked()
         self.page.select_option("#wsVersion", "8.3.1")
         self.assertFalse(self.submit()[1])
-        self.assertEqual(self.saved(), (False, False))
+        self.assertEqual(self.saved(), (False, True))
 
     def test_preserve_designer_agent(self):
         self.change(self.ws, op="bind", owner="main", base=self.base("Файловая", keepConnection=True))
@@ -587,7 +626,8 @@ class ImportWindow(ImportWindowFixture):
         self.window("Файловая")
         expect(self.field(WAY)).to_be_checked()
         expect(self.field(WORK)).not_to_be_checked()
-        expect(self.page.locator("#wsKeepConnection")).to_be_hidden()
+        expect(self.field(AGENT)).to_be_checked()
+        self.field(AGENT).uncheck()
         request, _ = self.submit()
         self.assertFalse(request["application"]["keepConnection"])
         self.assertEqual(self.saved(), (False, False))
@@ -604,7 +644,7 @@ class ImportWindow(ImportWindowFixture):
         self.field(BIND).uncheck()
         expect(hint).to_contain_text("не сохранится")
         expect(self.page.locator("#wsPassword")).to_have_value("secret")
-        for label in (WORK, KEEP):
+        for label in (WORK, AGENT):
             expect(self.field(label)).to_be_hidden()
         self.page.click("#wsConnection summary")
         self.shots("file-unbound")
@@ -621,7 +661,7 @@ class ImportWindow(ImportWindowFixture):
         self.window("Файловая")
         expect(self.field(WAY)).to_be_checked()
         self.page.uncheck("#wsImportConfiguration")
-        for label in (BIND, WORK, KEEP):
+        for label in (BIND, WORK, AGENT):
             expect(self.field(label)).to_be_hidden()
         expect(self.page.locator("#wsLabel")).to_be_hidden()
         self.page.click("#wsReadExtensions")
@@ -660,7 +700,7 @@ class ImportWindow(ImportWindowFixture):
         expect(self.field(WORK)).to_be_checked()
         expect(self.field(KEEP)).to_be_checked()
         self.field(WORK).uncheck()
-        expect(self.page.locator("#wsKeepConnection")).to_be_hidden()
+        expect(self.field(AGENT)).to_be_checked()
         self.page.click("#wsCancel")
         self.window("Файловая")
         expect(self.field(WAY)).not_to_be_checked()
@@ -670,7 +710,7 @@ class ImportWindow(ImportWindowFixture):
         expect(self.field(KEEP)).to_be_checked()
         self.field(WORK).uncheck()
         self.submit()
-        self.assertEqual(self.saved(), (False, False))
+        self.assertEqual(self.saved(), (False, True))
 
     def test_import_layout(self):
         page = self.page
@@ -726,7 +766,7 @@ class ImportWindow(ImportWindowFixture):
             item = rect(selector)
             self.assertAlmostEqual(dialog["x"] + dialog["width"] - item["x"] - item["width"], 20, delta=1)
         for parent, child in (("#wsImportConfiguration", "#wsBind"), ("#wsBind", "#wsWorkEngine"),
-                              ("#wsWorkEngine", "#wsKeepConnection")):
+                              ("#wsBind", "#wsKeepConnection")):
             self.assertEqual(rect(child)["x"] - rect(parent)["x"], 24)
         self.assertAlmostEqual(rect("#wsTitle")["y"] - dialog["y"], 20, delta=1)
         button = rect("#wsCancel")
@@ -741,14 +781,20 @@ class ImportWindow(ImportWindowFixture):
         space("label:has(#wsWorkEngine)", "label:has(#wsKeepConnection)")
         space("#wsConnection", "label:has(#wsImportConfiguration)", 16)
         space("label:has(#wsKeepConnection)", ".wsDatabase .wsSelectionBar", 16)
-        for selector in ("#wsDialog", "#wsFields"):
-            self.assertTrue(page.locator(selector).evaluate(
-                "e => e.scrollHeight <= e.clientHeight && e.scrollWidth <= e.clientWidth"))
-        page.evaluate("document.activeElement.blur()")
-        for theme in ("light", "dark"):
-            page.emulate_media(color_scheme=theme)
-            if folder := os.environ.get("BT_IMPORT_SHOTS"):
-                page.locator("#wsDialog").screenshot(path=str(Path(folder) / f"{theme}.png"))
+        position = rect("#wsKeepConnection")
+        for work, label, name in ((True, KEEP, "standalone"), (False, AGENT, "agent")):
+            self.field(WORK).set_checked(work)
+            expect(self.field(label)).to_be_checked()
+            self.assertEqual(rect("#wsKeepConnection"), position)
+            for selector in ("#wsDialog", "#wsFields"):
+                self.assertTrue(page.locator(selector).evaluate(
+                    "e => e.scrollHeight <= e.clientHeight && e.scrollWidth <= e.clientWidth"))
+            page.evaluate("document.activeElement.blur()")
+            page.mouse.move(0, 0)
+            for theme in ("light", "dark"):
+                page.emulate_media(color_scheme=theme)
+                if folder := os.environ.get("BT_IMPORT_SHOTS"):
+                    page.locator("#wsDialog").screenshot(path=str(Path(folder) / f"{name}-{theme}.png"))
         page.set_viewport_size(dict(width=770, height=509))
         for selector in ("#wsDialog", "#wsFields"):
             self.assertTrue(page.locator(selector).evaluate("e => e.scrollWidth <= e.clientWidth"))

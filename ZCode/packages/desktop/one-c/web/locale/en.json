@@ -798,6 +798,7 @@
   "ДеревоЗначений": "ValueTree",
   "Держать соединение с базой": "Keep infobase connection open",
   "Держать соединение с базой (держит ОЗУ)": "Keep the infobase connection open (uses RAM)",
+  "Держать соединение с базой через агент Конфигуратора": "Keep the infobase connection open through the Designer agent",
   "Детальное расписание дня": "Detailed daily schedule",
   "Диагностика недоступна": "Diagnostics unavailable",
   "Динамический список": "Dynamic list",
