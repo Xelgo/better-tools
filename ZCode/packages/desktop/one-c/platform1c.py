@@ -137,10 +137,13 @@ def choose_path(mode):
     return dict(path=reply.stdout.decode("utf8").strip())
 
 
-def arguments(base, *, create=False):
-    if create:
-        # The quotes belong to the connection string. Popen quotes the whole argument on Windows.
-        return [f'File="{base["folder"]}";']
+def create_temp_base_command(designer, db, log):
+    # Windows 上 1С 无法解析 argv 中转义的引号。两个调用方都以 db.parent 为工作目录，只传固定的子目录名。
+    return [designer, "CREATEINFOBASE", f"File={db.name};", "/DisableStartupDialogs", "/DisableStartupMessages",
+            "/Out", log]
+
+
+def arguments(base):
     args = ["/F", base["folder"]] if base["kind"] == "file" else ["/S", base["server"] + "\\" + base["ref"]]
     if base.get("windowsAuth"):
         if os.name != "nt":
@@ -319,10 +322,8 @@ class Platform:
             log = Path(temp) / "designer.log"
             output = Path(staging) / (source.stem + ".xml")
             ibcmd = folder / program("ibcmd")
-            # CREATEINFOBASE разбирает строку подключения отдельно и не принимает путь с пробелами из argv.
             create = ([ibcmd, "infobase", "create", f"--db-path={db}", f"--data={temp}/data"] if available(ibcmd) else
-                      [designer, "CREATEINFOBASE", "File=db;", "/DisableStartupDialogs", "/DisableStartupMessages",
-                       "/Out", log])
+                      create_temp_base_command(designer, db, log))
             for args in (
                 create,
                 [designer, "DESIGNER", "/F", db, "/DisableStartupDialogs", "/DisableStartupMessages",

@@ -848,7 +848,7 @@ class ImportWindow(unittest.TestCase):
         db = Path(cwd) / "db"
         self.assertTrue(db.is_relative_to(self.ws.runtime))
         if args[1] == "CREATEINFOBASE":
-            self.assertEqual(args[2], f'File="{db}";')
+            self.assertEqual(args[2], "File=db;")
             self.assertNotIn("/AddInList", args)
         else:
             self.assertEqual(args[1:3], ["infobase", "create"])
