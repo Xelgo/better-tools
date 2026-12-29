@@ -79,7 +79,7 @@ def check_link_fallback(base):
         (out / "ConfigDumpInfo.xml").write_bytes(b"new")
 
     def run():
-        db = dict(kind="file", useStandalone=True, folder=str(base))
+        db = dict(kind="file", useStandalone=True, fastExport=True, folder=str(base))
         _, generation, inventory, files = project_setup.prepare_export(base, db, base, target, "", activity, 2)
         assert generation == "b" * 40
         assert (target / "ConfigDumpInfo.xml").read_bytes() == b"new"
