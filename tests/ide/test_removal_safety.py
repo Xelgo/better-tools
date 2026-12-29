@@ -341,9 +341,32 @@ class RemovalSafety(unittest.TestCase):
         self.assertFalse(list(self.root.rglob("Module.bsl")))
         self.assertFalse(record.exists())
 
+    def test_remounted_volume_resumes_with_new_device_number(self):
+        for counted in (False, True):
+            with self.subTest(counted=counted):
+                self.base = Path(self.enterContext(TemporaryDirectory())).resolve()
+                self.root = self.base / name()
+                with patch("project_removal.rename_new", side_effect=OSError(errno.ENOTSUP, "rename")):
+                    ws, record = self.pending_volume(counted)
+                paths = ws.removals.active_paths()
+                self.assertTrue(paths)
+                self.other_volume(self.root)
+                self.assertEqual(ws.removals.active_paths(), paths)
+                other = Workspace(Dump(Path(ws.state["workspacePath"])), ws.index)
+                self.addCleanup(other.close)
+                other.removals.worker.join()
+                self.assertEqual(other.progress()["removals"][0]["state"], "done")
+                self.assertFalse(record.exists())
+                self.assertFalse(list(self.root.rglob("Module.bsl")))
+
     def test_reassigned_device_keeps_job_and_files(self):
         ws, record = self.pending_volume(True)
+        data = json.loads(record.read_bytes())
+        for item in data["targets"]:
+            item["parent"] += 1
+        record.write_text(json.dumps(data), "utf8")
         self.other_volume(self.root)
+        self.assertFalse(ws.removals.active_paths())
         self.assert_deferred(ws, record)
         self.assertTrue(list(self.root.rglob("Module.bsl")))
 

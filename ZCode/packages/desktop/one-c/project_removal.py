@@ -282,6 +282,32 @@ def return_target(source, original):
         source.unlink()
 
 
+def reconnect(record, data):
+    # Device numbers can change on remount. Only trust a recorded parent together
+    # with a surviving staged entry. Keep the new device check for the entire job.
+    volumes = {}
+    targets = list(remaining_paths(record, data))
+    for _, slot, item in targets:
+        if "parent" not in item:
+            continue
+        try:
+            parent = checked(slot.parent).stat()
+            if parent.st_dev == item["identity"][0] or parent.st_ino != item["parent"]:
+                continue
+            entry = checked(slot).lstat()
+        except (OSError, ValueError, RuntimeError):
+            continue  # present() will defer if the volume is unavailable.
+        expected = item.get("container", item["identity"])
+        if entry.st_dev == parent.st_dev and identity(entry)[1:] == expected[1:]:
+            volumes[slot.parent, item["parent"], item["identity"][0]] = parent.st_dev
+    for _, slot, item in targets:
+        device = volumes.get((slot.parent, item.get("parent"), item["identity"][0]))
+        if device is not None:
+            item["identity"][0] = device
+            if "container" in item:
+                item["container"][0] = device
+
+
 def check_volumes(record, data):
     for _, path, item in remaining_paths(record, data):
         present(path, item)
@@ -403,6 +429,7 @@ class SourceRemovals:
                 data = json.loads(checked(record).read_text("utf8"))
                 if data["workspace"] != str(self.workspace.file):
                     continue
+                reconnect(record, data)
                 for _, slot, item in remaining_paths(record, data):
                     if present(slot, item):
                         verify_target(payload(slot, item), item, partial=True)
@@ -452,7 +479,7 @@ class SourceRemovals:
                 protected = list(protected_paths(self.workspace.state, {"id": None, "path": ""}, self.workspace.index))
                 if any(p.is_relative_to(path) for _, path, _ in targets for p in protected):
                     raise ValueError(tr("Путь изменился после подтверждения"))
-                self.enqueue(record, data, lease)
+                self.enqueue(record, data, lease, resumed=True)
             except (ValueError, OSError, KeyError, TypeError, RuntimeError) as error:
                 self.workspace.events.add("error", tr("Проекты"), str(error), str(record))
 
@@ -530,7 +557,7 @@ class SourceRemovals:
         except (OSError, ValueError, RuntimeError, KeyError, TypeError) as failure:
             return str(failure)
 
-    def enqueue(self, record, data, lease):
+    def enqueue(self, record, data, lease, *, resumed=False):
         label = tr("Удаление исходников · {label}", {"label": data["label"]})
 
         def publish(process, state="running", message=label):
@@ -550,6 +577,8 @@ class SourceRemovals:
                     check_stop(self.stopped)
                     if data.get("held"):
                         raise ValueError(data["held"])
+                    if resumed:
+                        reconnect(record, data)
                     check_volumes(record, data)
                     self.finish(record, data, activity)
                     for _, slot, item in remaining_paths(record, data):
