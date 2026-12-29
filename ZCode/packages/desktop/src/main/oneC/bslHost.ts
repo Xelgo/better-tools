@@ -40,9 +40,12 @@ export function createBslHost(
     if (children.has(id)) return;
     // 旧版在 Windows 上总是启动 .node，导致已验证的官方应用无法运行。
     // 只有私有 reader 管道能指定已解析的文件，命令参数由宿主固定。
-    const [provider, file, language] = JSON.parse(Buffer.from(value, "base64").toString("utf8"));
+    // 没有工作区时 reader 不传缓存路径，保留原来的启动目录。
+    const [provider, file, language, cache = join(dirname(temp), "platform-help")] = JSON.parse(
+      Buffer.from(value, "base64").toString("utf8"),
+    );
     const tr = translator(cwd, language);
-    if (!["module", "upstream", "legacy", "override"].includes(provider) || !isAbsolute(file)) {
+    if (!["module", "upstream", "legacy", "override"].includes(provider) || !isAbsolute(file) || !isAbsolute(cache)) {
       throw new Error(tr("Неверная команда запуска BSL Analyzer"));
     }
     const embedded = provider === "module";
@@ -58,8 +61,7 @@ export function createBslHost(
         TEMP: temp,
         TMP: temp,
         TMPDIR: temp,
-        // The same folder as in bsl_service.py, which reads it.
-        BSL_PLATFORM_HELP_CACHE_DIR: join(dirname(temp), "platform-help"),
+        BSL_PLATFORM_HELP_CACHE_DIR: cache,
         ...(embedded && { ELECTRON_RUN_AS_NODE: "1" }),
         BSL_VFS_READERS: process.env.BSL_VFS_READERS || "2",
         BSL_LSP_WORKERS: process.env.BSL_LSP_WORKERS || workers,
