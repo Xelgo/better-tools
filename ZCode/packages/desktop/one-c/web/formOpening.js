@@ -143,14 +143,35 @@ window.formOpening = (() => {
     const task = new AbortController();
     t.panelWork = task;
     async function fill(host, rows) {
-      const staging = document.createElement("div");
-      for (let i = 0; i < rows.length; i += 64) {
-        staging.insertAdjacentHTML("beforeend", rows.slice(i, i + 64).join(""));
-        await yieldInput();
-        if (task.signal.aborted) return false;
+      if (rows.length <= 64) {
+        host.innerHTML = rows.join("");
+        return true;
       }
-      host.replaceChildren(...staging.childNodes);
-      return true;
+      // Detached nodes defer all style and layout work to a single frame.
+      // Lay out batches below the loading message, outside the scrollport.
+      const loading = document.createElement("div");
+      loading.style.height = "100%";
+      loading.textContent = tr("Загрузка…");
+      host.inert = true;
+      host.setAttribute("aria-busy", "true");
+      host.replaceChildren(loading);
+      function unlock() {
+        host.inert = false;
+        host.removeAttribute("aria-busy");
+        loading.remove();
+      }
+      task.signal.addEventListener("abort", unlock, { once: true });
+      try {
+        for (let i = 0; i < rows.length; i += 64) {
+          host.insertAdjacentHTML("beforeend", rows.slice(i, i + 64).join(""));
+          await new Promise(done => requestAnimationFrame(done));
+          if (task.signal.aborted) return false;
+        }
+        return true;
+      } finally {
+        task.signal.removeEventListener("abort", unlock);
+        if (!task.signal.aborted) unlock();
+      }
     }
     try {
       for (const draw of t.dataFirst ? [data, elements] : [elements, data]) {

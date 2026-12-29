@@ -157,6 +157,24 @@ class CompactPreview(unittest.TestCase):
         page.evaluate("historyStep(false)")
         self.assertTrue(page.evaluate("!active.dirty && !active.removed.length"))
 
+    def test_replace_panel_while_drawing(self):
+        page, _ = self.first_view()
+        page.evaluate("""() => {
+            const host = $("outline");
+            const observer = new MutationObserver(() => {
+                if (!host.inert || !host.querySelector("[data-ref]")) return;
+                observer.disconnect();
+                window.replaced = active.panelWork;
+                $("elementTabs").querySelector('[data-pane="interface"]').click();
+            });
+            observer.observe(host, {childList:true});
+            resume();
+        }""")
+        page.evaluate("openingForm.then(() => {})")
+        self.assertTrue(page.evaluate("""() => window.replaced?.signal.aborted &&
+            active.leftPane === "interface" && !$("outline").inert && !$("formData").inert &&
+            !$("outline").querySelector(".elementLine") && !$("outline").hasAttribute("aria-busy")"""))
+
     def test_close_during_properties(self):
         page, _ = self.first_view()
         page.evaluate("closeOwners(tabs.slice())")
