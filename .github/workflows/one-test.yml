@@ -1,0 +1,71 @@
+name: One test check
+
+on:
+  push:
+    branches: [check/p5b-analyzer-locked]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: p5b-analyzer-locked-check
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: ${{ matrix.os }} (${{ matrix.code }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+        code: [fixed, main]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    env:
+      ONEC_SYSTEM_LANGUAGE: "ru-RU"
+      NO_PROXY: "127.0.0.1,localhost"
+      PYTHONUTF8: "1"
+      ONEC_NO_LSP: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: "24.14.0"
+      - name: Install test tools
+        run: |
+          npm ci --prefix ci --ignore-scripts --no-audit --no-fund
+          python -m pip install -r ci/requirements.txt
+          python -m playwright install --with-deps --only-shell chromium
+      - name: Prepare verified web dependencies
+        working-directory: ZCode/packages/desktop/one-c
+        run: python vendor.py --download-grammar
+      - name: Old code
+        if: matrix.code == 'main'
+        run: git checkout 5956978f -- ZCode/packages/desktop
+      - name: Baseline
+        if: matrix.code == 'main'
+        run: |
+          if PYTHONPATH=tests/ide python -B -m unittest -v test_analyzer_startup test_mcp_check.McpCheck.test_analyzer_threads > baseline.log 2>&1; then
+            cat baseline.log
+            exit 1
+          fi
+          cat baseline.log
+          grep -q "Ran 14 tests" baseline.log
+          grep -q "FAIL: test_locked_import_and_reload" baseline.log
+          grep -q "FAIL: test_mixed_rules" baseline.log
+          grep -q "FAIL: test_analyzer_threads" baseline.log
+      - name: Test
+        if: matrix.code == 'fixed'
+        run: |
+          (cd ZCode && node scripts/check-workspace-freshness.mjs --no-fetch)
+          (cd ZCode && node ../ci/node_modules/oxlint/bin/oxlint packages/desktop/one-c/web/{ide,projects,metadataWatch,bslContext}.js packages/desktop/src/main/oneC/bslHost.ts)
+          PYTHONPATH=tests/ide python -B -m unittest -v test_analyzer_startup test_mcp_check.McpCheck.test_analyzer_threads test_mcp_check.McpCheck.test_direct_opening test_mcp_check.McpCheck.test_rename_preview_restores_analyzer_buffer test_mcp_check.McpCheck.test_electron_uses_the_same_help_cache
