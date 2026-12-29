@@ -183,6 +183,23 @@ class InfobaseImport(unittest.TestCase):
         self.assertEqual((target / "extra").read_bytes(), b"new")
         self.assertFalse((target / "ConfigDumpInfo.xml").exists())
 
+    def test_save_during_return_survives_staging_cleanup(self):
+        target = self.area / "Imported"
+
+        def race(source, destination):
+            if source == target:
+                write(source, "cf/Ext/Late.bsl", "// saved at rollback")
+                (source / "cf/Configuration.xml").write_bytes(b"later version")
+            storage.rename_new(source, destination)
+
+        with (patch("project_setup.rename_new", side_effect=race),
+              patch.object(self.ws, "save", side_effect=ValueError("registration failure"))):
+            self.assertEqual(self.finish(self.change())["state"], "error")
+        self.assert_empty_registry()
+        self.assertEqual((target / "cf/Ext/Late.bsl").read_text("utf-8-sig"), "// saved at rollback")
+        self.assertEqual((target / "cf/Configuration.xml").read_bytes(), b"later version")
+        self.assertFalse((target / "cf/ConfigDumpInfo.xml").exists())
+
     def test_late_file_wins(self):
         target = self.area / "Imported"
 
@@ -238,6 +255,59 @@ class InfobaseImport(unittest.TestCase):
                 self.fail("cancelled export reached registration")
         self.assertFalse((self.area / "One").exists())
         self.assertFalse((self.area / "Two").exists())
+
+    def fail_old_removal(self):
+        self.assertEqual(self.finish(self.change())["state"], "done")
+        root = self.area / "Imported/cf"
+        write(root, "Reports/Old.xml", "old report")
+        entered, release = threading.Event(), threading.Event()
+
+        def held(*args, **kwargs):
+            entered.set()
+            if not release.wait(10):
+                raise AssertionError("Missing test signal")
+            raise PermissionError("busy")
+
+        self.enterContext(patch("project_removal.delete_directory", held))
+        self.addCleanup(release.set)
+        self.ws.change(dict(op="detach", revision=1, id="main", deleteSources=True))
+        self.assertTrue(entered.wait(5))
+        return root, release
+
+    def test_failed_removal_cannot_mix_old_reports_into_reimport(self):
+        root, release = self.fail_old_removal()
+        second = self.finish(self.change())
+        self.assertEqual(second["state"], "done", second)
+        release.set()
+        self.ws.removals.worker.join()
+        self.assertFalse((root / "Reports").exists())
+        old, = root.rglob("Old.xml")
+        job, = self.ws.progress()["removals"]
+        self.assertEqual(job["state"], "error")
+        self.assertIn(str(old.parent), job["message"])
+        self.assertTrue((root / "Configuration.xml").is_file())
+        self.assertEqual(len(list((self.ws.runtime / "removals").glob("*.json"))), 1)
+
+    def test_failed_removal_interrupts_export_before_publication(self):
+        root, release = self.fail_old_removal()
+        stopped = threading.Event()
+
+        def exporting(*args, **kwargs):
+            control = self.ws.platform.active
+            release.set()
+            if control.stopped.wait(5):
+                stopped.set()
+            control.check()
+            self.fail("export ran to completion")
+
+        self.export.side_effect = exporting
+        result = self.finish(self.change())
+        self.assertTrue(stopped.is_set(), result)
+        self.assertEqual(result["state"], "cancelled")
+        self.ws.removals.worker.join()
+        self.assertEqual(self.ws.state["projects"], [])
+        self.assertTrue((root / "Reports/Old.xml").is_file())
+        self.assertTrue((root / "Configuration.xml").is_file())
 
     def test_import_while_old_files_are_being_removed(self):
         def dump(*args, **options):

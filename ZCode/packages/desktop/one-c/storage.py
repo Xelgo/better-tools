@@ -245,6 +245,18 @@ def temporary_directory(**options):
     return tempfile.TemporaryDirectory(dir=temp_parent(), **options)
 
 
+@contextmanager
+def import_staging():
+    """A returned tree can contain other writers' files. Keep it on a restore conflict."""
+    root = Path(tempfile.mkdtemp(prefix="bt-import-", dir=temp_parent())).resolve()
+    retained = set()
+    try:
+        yield root, retained
+    finally:
+        if not retained:
+            shutil.rmtree(root)
+
+
 def process_env(env=None):
     temp = temp_parent()
     if not temp:

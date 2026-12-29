@@ -1149,6 +1149,9 @@ class Workspace:
             return revision
 
         def on_result(result):
+            self.removals.end_import()
+            if import_ticket is None:
+                return
             if result["state"] == "cancelled":
                 result = dict(result, message=tr("Импорт ИБ остановлен. Проект и приложение не зарегистрированы."))
             import_ticket["outcome"] = result
@@ -1157,7 +1160,8 @@ class Workspace:
         total = 2 * count + 1 + int(create)
         title = labels[""] if main else ", ".join(labels.values())
         self.platform.start_transfer(tr("Импорт · {value} · {title}", {"value": base["name"], "title": title}), total, import_database, import_new=create,
-                                     on_result=on_result if import_ticket is not None else None)
+                                     on_result=on_result)
+        self.removals.begin_import(paths.values(), self.platform.active)
         if import_ticket is not None:
             operation_id = self.platform.chain_id
             import_ticket["operationId"] = operation_id
@@ -1627,7 +1631,7 @@ class Workspace:
                 existing = {p["id"] for p in self.state["projects"]}
                 for key in self.dumps.keys() - existing:
                     self.release_project(key)
-            failure = self.removals.start(removal, item["label"]) if removal else None
+            failure = self.removals.start(removal, item) if removal else None
             git = self.initialize_git(projects[previous_count], b) if op in ("newProject", "newExternalMember") else {}
             result = self.view()
             result.update(git)
