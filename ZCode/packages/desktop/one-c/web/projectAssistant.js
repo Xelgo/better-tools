@@ -557,7 +557,7 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
         names.set(id, (names.get(id) || 0) + 1);
       }
       const taken = app ? null : new Set(state().projects.map((p) => key(p.label)));
-      let valid = !!entry && (!!app || !!val("Path")) && chosen.length > 0 && !loading && !modes?.pending && !modes?.blocked;
+      let valid = !!entry && (!!app || !!val("Path")) && chosen.length > 0 && !loading && !modes?.pending;
       for (const { box: pick, input, error } of items) {
         input.disabled = !pick.checked;
         input.required = pick.checked;
@@ -592,7 +592,7 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
         : !chosen.length ? tr("Выберите основную конфигурацию или хотя бы одно расширение.")
         : app && chosen.some((r) => !r.input.value.trim()) ? tr("Укажите папку XML для каждого выбранного объекта.")
         : valid ? app ? tr("Объектов для выгрузки: {count}", { count: chosen.length }) : tr("Новых проектов: {count}", { count: chosen.length }) : "";
-      read.disabled = !entry || !!modes?.pending || !!modes?.blocked;
+      read.disabled = !entry || !!modes?.pending;
       $("wsApply").disabled = !valid;
       return valid;
     }
@@ -650,7 +650,7 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
     };
     main.onchange = configuration.input.oninput = box.oninput = changed;
     if (!app) {
-      modes = window.createImportModes(importMode, clear, changed, validate, login);
+      modes = window.createImportModes(importMode, clear, changed, validate);
       choose = window.createBasePicker(bases, selectBase, browse, post);
       if (importApp) choose(importApp.base);
       else selectBase(null);

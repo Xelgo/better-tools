@@ -362,10 +362,6 @@ window.createPlatformLogin = (field, val, dialog, supportsWindowsAuth, { note, p
       `<p id="wsWorkHint" hidden>${esc(tr("В выбранной версии платформы нет ibcmd. Для дальнейшей работы выберите Конфигуратор."))}</p>` +
       '<label class="wsCheck"><input type="checkbox" id="wsKeepConnection">' +
       `${esc(tr("Держать соединение с базой"))}</label>` : "") +
-    `<label class="wsCheck" hidden title="${esc(tr("По умолчанию быстрая выгрузка выключена. IDE запомнит ваш выбор для этой базы."))}">` +
-    '<input type="checkbox" id="wsFastExport" aria-describedby="wsFastHint">' +
-      `${esc(tr("Быстрая выгрузка конфигурации (ibcmd-rs)"))}</label>` +
-    `<p id="wsFastHint" role="status" hidden>${esc(tr("Доступна только для платформы {version}", { version: document.documentElement.dataset.fastFamilies }))}</p>` +
     `<label class="wsCheck"><input type="checkbox" id="wsWindowsAuth">${esc(tr("Вход Windows (в том числе доменный)"))}</label>` +
     (application ? "" : '<div class="wsCredentials">') +
     field(tr("Пользователь 1С"), "User", "", "", tr("По умолчанию")) +
@@ -379,12 +375,10 @@ window.createPlatformLogin = (field, val, dialog, supportsWindowsAuth, { note, p
   // The import assistant has no application checkboxes and passes usesStandalone instead.
   function loginControls(changed, usesStandalone, installed) {
     const engine = $("wsUseStandalone"), windows = $("wsWindowsAuth"), user = $("wsUser");
-    const fast = $("wsFastExport");
     const password = $("wsPassword"), keep = $("wsKeepPassword"), connection = $("wsKeepConnection");
     const standalone = usesStandalone || (() => !engine.closest("label").hidden && engine.checked);
-    let savedId, selected, work, preferFast;
+    let savedId, selected, work;
     const supported = new Set(document.documentElement.dataset.ibcmdVersions?.split(" "));
-    const fastBuilds = new Set(document.documentElement.dataset.fastBuilds?.split(" ").filter(Boolean));
     function selectedBuild() {
       const version = val("Version");
       return installed ? installed.find(v => !version || v === version || v.startsWith(version + ".")) : version;
@@ -397,11 +391,6 @@ window.createPlatformLogin = (field, val, dialog, supportsWindowsAuth, { note, p
         $("wsWorkHint").hidden = !engine.disabled;
       }
       const active = standalone();
-      const visible = selected && (active || $("wsReadServer")?.checked);
-      fast.closest("label").hidden = !visible;
-      fast.disabled = !fastBuilds.has(build);
-      fast.checked = !fast.disabled && preferFast;
-      $("wsFastHint").hidden = !visible || !fast.disabled;
       windows.closest("label").hidden = !supportsWindowsAuth() || active || !selected;
       const explicit = selected && (active || !windows.checked);
       user.closest("label").hidden = !explicit;
@@ -427,25 +416,11 @@ window.createPlatformLogin = (field, val, dialog, supportsWindowsAuth, { note, p
       work = engine.checked;
       windows.onchange();
     };
-    fast.onchange = () => {
-      preferFast = fast.checked;
-      changed();
-    };
     user.oninput = resetSecret;
     password.oninput = changed;
     return {
-      get fastSupported() {
-        return fastBuilds.has(selectedBuild());
-      },
-      get fastPreference() {
-        return preferFast;
-      },
-      set fastPreference(value) {
-        preferFast = value;
-      },
       reset(entry, id) {
         selected = !!entry;
-        preferFast = entry?.fastExport === true;
         if (engine) {
           engine.closest("label").hidden = !selected;
           work = entry?.useStandalone === true;
@@ -463,8 +438,6 @@ window.createPlatformLogin = (field, val, dialog, supportsWindowsAuth, { note, p
       values() {
         const windowsAuth = !standalone() && windows.checked;
         const params = { windowsAuth, user: windowsAuth ? "" : val("User") };
-        // Keep the preference when a different platform temporarily disables the checkbox.
-        params.fastExport = preferFast;
         if (engine) Object.assign(params, { useStandalone: standalone(), keepConnection: connection.checked });
         if (selected && !windowsAuth) {
           if (keep.checked) params.passwordFrom = savedId;

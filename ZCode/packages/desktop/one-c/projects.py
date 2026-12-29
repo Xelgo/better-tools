@@ -1175,8 +1175,6 @@ class Workspace:
                         import_ticket["imported"] = dict(projectId=key, applicationId=app["id"],
                                                          configurationPath=path.relative_to(parent).as_posix())
                 revision = self.publish_import(state, activity, projects[index:], base, generations, hashes)
-                if bind and not create and len(paths) == 1 and activity.fast_exported and not activity.fast_export_failed:
-                    activity.event("info", tr("Логин и пароль проверит 1С при первом обновлении базы или запуске"))
             # 注册完成后，通知窗口或创建 Git 仓库失败不能回滚已登记的目录。
             if import_ticket is not None:
                 import_ticket["imported"].update(self.initialize_git(projects[index], import_ticket["options"]))
@@ -1637,8 +1635,6 @@ class Workspace:
                 if base["kind"] == "server":
                     if "directRead" in b["base"] and server_database.direct(base) != server_database.direct(previous_base):
                         preferences["useStandalone"] = server_database.direct(base)
-                if "fastExport" in base and base["fastExport"] != previous_base.get("fastExport", False):
-                    preferences["fastExport"] = base["fastExport"]
                 app["base"] = base
                 defaults.setdefault(key, app["id"])
                 if b.get("createBase") is True:

@@ -52,8 +52,6 @@ def _settings(row):
     if not re.fullmatch(r"[\w.-]+" + suffix, server):
         raise ValueError(tr("Укажите адрес СУБД в формате хост,порт для SQL Server или хост:порт для PostgreSQL."))
     result = dict(dbms=dbms, server=server, name=_field(row, "name"))
-    if dbms == SQL_SERVER and "trustServerCertificate" in row:
-        result["trustServerCertificate"] = row["trustServerCertificate"] is True
     if row.get("windowsAuth") is True:
         if dbms != SQL_SERVER or os.name != "nt":
             raise ValueError(tr("Вход Windows в СУБД доступен только для SQL Server в Windows."))
@@ -126,25 +124,23 @@ def validate_stock(base, program, *, reading=False):
         raise error(tr("Отключите базу от кластера 1С и других автономных серверов и подтвердите это в параметрах СУБД."))
 
 
-def server_option(db, fast):
-    if not fast and db["dbms"] == POSTGRES:
+def server_option(db):
+    if db["dbms"] == POSTGRES:
         return db["server"].replace(":", " port=")
     return db["server"]
 
 
-def parameters(base, *, fast=False):
+def parameters(base):
     db = base["database"]
     _settings(db)
-    args = ["--dbms=" + db["dbms"], "--db-server=" + server_option(db, fast), "--db-name=" + db["name"]]
-    if fast and db["dbms"] == SQL_SERVER and db.get("trustServerCertificate") is True:
-        args.append("--trust-server-certificate")
+    args = ["--dbms=" + db["dbms"], "--db-server=" + server_option(db), "--db-name=" + db["name"]]
     if db.get("windowsAuth"):
         return args, None
     try:
         password = ibcmd_auth.password_bytes(db) or b""
     except ValueError:
         raise ValueError(tr("Не удалось прочитать пароль СУБД. Введите его заново.")) from None
-    return [*args, "--db-user=" + db["user"], "-W" if fast else "--request-db-pwd"], password
+    return [*args, "--db-user=" + db["user"], "--request-db-pwd"], password
 
 
 def diagnostic(base, output, *, passwords=None):
@@ -166,47 +162,31 @@ def diagnostic(base, output, *, passwords=None):
     for value in sorted(private, key=len, reverse=True):
         output = output.replace(value, "[…]")
     host = re.split(r"[:,/\\]", db["server"])[0]
-    identifiers = {db["server"], server_option(db, False), host, db.get("user", ""), base.get("user", "")}
+    identifiers = {db["server"], server_option(db), host, db.get("user", ""), base.get("user", "")}
     for value in sorted(identifiers - {""}, key=len, reverse=True):
         # A short login or host can also occur inside a form name or a platform message.
         output = re.sub(r"(?<!\w)" + re.escape(value) + r"(?!\w)", "[…]", output, flags=re.I)
     return output.strip()
 
 
-def command(base, program, operation):
-    label = program + " · config " + operation
-    if direct(base) or autonomous(base):
-        label += " · " + ("SQL Server" if base["database"]["dbms"] == SQL_SERVER else POSTGRES)
-    return label
+def command(base, operation):
+    dbms = "SQL Server" if base["database"]["dbms"] == SQL_SERVER else POSTGRES
+    return "ibcmd · config " + operation + " · " + dbms
 
 
 def failure(message):
     return ValueError(tr("{message} Для импорта через кластер выберите Конфигуратор.", {"message": message}))
 
 
-def certificate_error():
-    return tr('Не удалось проверить сертификат SQL Server. Если вы проверили сервер, включите "Доверять сертификату сервера" и повторите проверку.')
-
-
-def check_error(base, output):
-    """Classify engine errors without forwarding connection details, even in the journal."""
-    if message := problem(output, fast_sql=base["database"]["dbms"] == SQL_SERVER):
-        raise failure("ibcmd-rs · " + message)
-
-
-def problem(output, *, reading=True, fast_sql=False):
+def problem(output, *, reading=True):
     text = output.casefold()
     if re.search(r"unknown ?issuer|certificate|сертификат", text):
-        if fast_sql:
-            return certificate_error()
         return tr("Не удалось проверить сертификат сервера СУБД.")
     if re.search(r"4060|3d000|cannot open database|database .* does not exist|база данных .* не существует", text):
         return tr("СУБД не открыла базу. Проверьте имя базы и доступ к ней.")
     if re.search(r"18456|28p01|28000|login failed|password authentication failed|authentication failed for user|"
                  r"неверн.*парол|проверку подлинности|ошибка входа пользователя", text):
         return tr("СУБД отклонила вход. Проверьте пользователя и пароль СУБД.")
-    if "visible storage definitions" in text:
-        return tr("Для проверки версии и списка расширений нужны права VIEW DEFINITION в базе SQL Server.")
     if re.search(r"lock request time out|lock timeout|code: 1222|55p03|монопольн|исключительной блокировки|"
                  r"блокировк. информационной базы|exclusive (lock|access)|infobase is locked|active sessions|активны. сеанс", text):
         if not reading:
@@ -217,7 +197,7 @@ def problem(output, *, reading=True, fast_sql=False):
         if not reading:
             return tr("Недостаточно прав в СУБД. Проверьте права на чтение и изменение базы.")
         return tr("Недостаточно прав на чтение данных СУБД. Проверьте права SELECT.")
-    if re.search(r"missing ordinary metadata relation|missing postgresql configuration relation|42p01|"
+    if re.search(r"42p01|"
                  r"invalid object name|not (?:a |an )?(?:1c|infobase)|не является информационной базой", text):
         return tr("Не найдены таблицы 1С. Выберите информационную базу 1С.")
     if re.search(r"connection refused|connect to (?:sql server|postgresql)|could not connect|failed to connect|"

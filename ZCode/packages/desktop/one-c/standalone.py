@@ -5,7 +5,6 @@ import re
 import subprocess
 from pathlib import Path
 from storage import temporary_directory
-import fast_ibcmd
 import server_database
 import ibcmd_auth
 from platform_paths import available, build_number, program
@@ -173,18 +172,11 @@ def _server(folder, base, flags, on_return, timeout, *, reading=False):
         if names is None:
             raise failure(tr("Не удалось прочитать список расширений ibcmd"))
         return names
-    if reading and operation == ("config", "export") and flags[2] != "objects":
+    if reading and operation == ("config", "export"):
         files = (Path(flags[-1]) / file for file in ("Configuration.xml", "ConfigDumpInfo.xml"))
         if not all(file.is_file() and file.stat().st_size for file in files):
             raise failure(tr("ibcmd не выгрузил все файлы конфигурации."))
     return [tr("ibcmd · В справке возможны неверные ссылки.")] if warnings else []
-
-
-def export_form(folder, base, output, form, on_return):
-    flags = ["config", "export", "objects", "--out=" + str(output), form]
-    if server_database.direct(base):
-        return _server(folder, base, flags, on_return, None, reading=True)
-    return run(folder, base, *flags, on_return=on_return)
 
 
 def export_args(target, *, extension=""):
@@ -198,20 +190,12 @@ def export(folder, base, target, index=False, *, extension="", on_return=None):
     if server_database.direct(base):
         if index:
             raise ValueError(tr("Недопустимая операция чтения СУБД."))
-
-        def stock():
-            read_server(folder, base, "export", target=target, extension=extension, on_return=on_return)
-
-        if extension:
-            stock()
-        else:
-            fast_ibcmd.server_read(lambda: fast_ibcmd.export(folder, base, target, on_return),
-                                   stock, reader_processes.current_activity())
+        read_server(folder, base, "export", target=target, extension=extension, on_return=on_return)
     elif index:
         target.mkdir()
         options = ["--extension=" + extension] if extension else []
         run(folder, base, "config", "export", "info", *options, "--out=" + str(target), on_return=on_return)
-    elif extension or not fast_ibcmd.export(folder, base, target, on_return):
+    else:
         run(folder, base, *export_args(target, extension=extension), on_return=on_return)
 
 
