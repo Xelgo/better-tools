@@ -101,9 +101,12 @@ pub(crate) fn metadata_stamp(info: &std::fs::Metadata) -> Option<Vec<u64>> {
 // writes can share a change-time tick even with the NTFS ChangeTime field.
 // Compare against the start of the search, not the end of a long read.
 pub(crate) fn search_stamp(path: &Path, cutoff: std::time::SystemTime) -> Option<Vec<u64>> {
+    trusted_stamp(stamp(path).ok()??, cutoff)
+}
+
+pub(crate) fn trusted_stamp(key: Vec<u64>, cutoff: std::time::SystemTime) -> Option<Vec<u64>> {
     use std::time::{Duration, UNIX_EPOCH};
 
-    let key = stamp(path).ok()??;
     #[cfg(windows)]
     let ns = key[4].checked_sub(116444736000000000)?.checked_mul(100)?;
     #[cfg(unix)]

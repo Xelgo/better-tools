@@ -152,6 +152,82 @@ def check_export(base):
     print("Export inventory, stamps and SHA-256 match after rename", flush=True)
 
 
+def cached_module_search(root, created):
+    dump = Dump(root)
+    native = core.ModuleIndex()
+    candidates = []
+
+    class Observe:
+        def search(self, *args):
+            def receive(n, path, revision, lines, state):
+                if lines:
+                    candidates.append(path)
+                return args[-1](n, path, revision, lines, state)
+
+            native.search(*args[:-1], receive)
+
+    dump.module_index = Observe()
+
+    def query(text, case=False, **options):
+        candidates.clear()
+        hits = bsl_service.search_code(dump, text, case, 100, panel=lambda *a, **kw: None, **options)
+        return [item["match"] for item in hits["results"]]
+
+    # The initial write must have left the two-second timestamp margin. A
+    # rare character forces a Python callback if the file is actually scanned.
+    time.sleep(max(0, 2.05 - (time.monotonic() - created)))
+    path = root / "Child" / "Text.bsl"
+    rel = "Child/Text.bsl"
+    stamp = core.Cache(b"{}").probe(root, [rel])[0][0]
+    assert not query("absent") and candidates == [rel]
+    assert not query("other") and candidates == [rel]
+    for word in ("ABSENT", "pReAbsentLonger"):
+        assert not query(word)
+        if stamp:
+            assert not candidates
+    assert query("text", whole_word=True) == []
+    assert query("textbook") == ["Textbook"]
+    assert query("strasse", case=True) == []
+    assert query("strasse") == ["Straße"]
+    assert query("absent", drafts={rel: "Absent"}) == ["Absent"]
+    assert not query("absent")
+    old = path.stat()
+    path.write_bytes(path.read_bytes().replace(b"Textbook", b"Absent12"))
+    os.utime(path, ns=(old.st_atime_ns, old.st_mtime_ns))
+    assert query("Absent12") == ["Absent12"]
+
+    # A replacement of the same folder must invalidate the list even if
+    # the new folder is given the old modification time.
+    child = path.parent
+    old = child.stat()
+    child.rename(root.parent / "Removed")
+    child.mkdir()
+    (child / "New.bsl").write_bytes(b"Absent123")
+    os.utime(child, ns=(old.st_atime_ns, old.st_mtime_ns))
+    assert query("Absent123") == ["Absent123"]
+    outside = root.parent / "Elsewhere"
+    outside.mkdir()
+    (outside / "New.bsl").write_bytes(b"Elsewhere")
+    child.rename(root.parent / "Moved")
+    if os.name == "nt":
+        import _winapi
+        _winapi.CreateJunction(str(outside), str(child))
+    else:
+        child.symlink_to(outside, target_is_directory=True)
+        (root / "Alias.bsl").symlink_to(outside / "New.bsl")
+    assert not query("Elsewhere")
+    assert not candidates
+
+    locked = dump.support
+    locked.file_state = "Distributive"
+    locked.new_warning_mode = 0
+    locked.rules["item"] = (2, 0, 0)
+    (root / "Locked.bsl").write_bytes(b"target")
+    with patch.object(dump, "owner_id", side_effect=AssertionError("Redundant owner lookup")):
+        hit, = bsl_service.search_code(dump, "target", False, 10)["results"]
+        assert hit["readOnly"] and hit["modulePath"] == "Locked.bsl"
+
+
 def module_search(base):
     """Compare complete ordered output and progress, ignoring empty clock ticks."""
     rng = random.Random(479)
@@ -363,8 +439,13 @@ if __name__ == "__main__":
     tmp = runtime(args.workspace.resolve()) / "tmp"
     tmp.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=tmp) as folder:
+        cached = Path(folder) / "Cached"
+        (cached / "Child").mkdir(parents=True)
+        (cached / "Child/Text.bsl").write_bytes("Textbook Straße".encode())
+        created = time.monotonic()
         exercise(Path(folder))
         module_search(Path(folder))
+        cached_module_search(cached, created)
     if args.inventory:
         files = compare("Inventory dump", lambda _: sources.inventory(args.inventory.resolve()))
         print(len(files), "files")
