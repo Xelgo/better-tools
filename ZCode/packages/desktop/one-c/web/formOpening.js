@@ -1,6 +1,6 @@
 // A first view has no editing rights. Only publish the maps after all properties arrive.
 window.formOpening = (() => {
-  const yieldInput = () => window.scheduler?.yield?.() || new Promise(done => setTimeout(done));
+  const yieldInput = () => window.scheduler?.yield ? window.scheduler.yield() : new Promise(done => setTimeout(done));
 
   // A single request supplies both the exact XML fragments used by FormContext
   // and the parsed references used by the editor. Keep it only for this opening.

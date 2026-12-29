@@ -157,6 +157,31 @@ class CompactPreview(unittest.TestCase):
         page.evaluate("historyStep(false)")
         self.assertTrue(page.evaluate("!active.dirty && !active.removed.length"))
 
+    def test_edit_during_first_panel_batch(self):
+        page, _ = self.first_view()
+        page.evaluate("""() => {
+            const host = $("outline");
+            const observer = new MutationObserver(() => {
+                if (!host.inert || !host.querySelector("[data-ref]")) return;
+                observer.disconnect();
+                window.drawing = active.panelWork;
+                const field = active.doc.nodes.find(n => n.name === "Поле1");
+                const prop = field.props.find(p => p.key === "DataPath");
+                active.changes[prop.id] = "Данные2";
+                window.changedRow = '[data-ref="' + field.id + '"]';
+                scheduleFormEdit(active, field, prop);
+            });
+            observer.observe(host, {childList:true});
+            resume();
+        }""")
+        page.evaluate("openingForm.then(() => {})")
+        self.assertTrue(page.evaluate("window.drawing?.signal.aborted"))
+        page.wait_for_function("""() => {
+            const row = $("outline").querySelector(changedRow);
+            return !active.pendingOutline && row?.classList.contains("modified") && row.title.includes("Данные2");
+        }""")
+        self.assertFalse(page.evaluate('$("outline").inert || $("formData").inert'))
+
     def test_replace_panel_while_drawing(self):
         page, _ = self.first_view()
         page.evaluate("""() => {

@@ -310,6 +310,9 @@ function attributeActions(t, node, member) {
   ];
 }
 
+function panelError(error) {
+  status(error.message, true);
+}
 async function formDataRows(t, groups, focus, fill) {
   const host = $("formData");
   const top = host.scrollTop;
@@ -332,7 +335,7 @@ async function formDataRows(t, groups, focus, fill) {
   // Обновление ветки владельца меняет только поля связанных реквизитов.
   // Замена строк дерева под мышью прерывает перенос.
   host.refreshSource = source => {
-    if (attr && entries.some(n => formAttributeSource(t, n) === source)) formDataRows(t, groups, false);
+    if (attr && entries.some(n => formAttributeSource(t, n) === source)) formDataRows(t, groups, false).catch(panelError);
   };
   const main = n => formProp(t,n,"MainAttribute")==="true";
   const listed = attr && formProp(t,t.doc.nodes[0],"SaveDataInSettings") === "UseList";
@@ -410,12 +413,12 @@ async function formDataRows(t, groups, focus, fill) {
       // 多次重绘可等待同一个请求。只更新仍在显示的属性面板，保留元素树和预览。
       const currentRows = () => active === t && t.doc === doc && host.firstChild === head && t.openFields.has(path);
       formList.expand(t, path).then(fields => {
-        if (fields && currentRows()) formDataRows(t, groups, false);
+        if (fields && currentRows()) formDataRows(t, groups, false).catch(panelError);
       }).catch(error => {
         if (!currentRows()) return;
         t.openFields.delete(path);
         status(error.message, true);
-        formDataRows(t, groups, false);
+        formDataRows(t, groups, false).catch(panelError);
       });
     }
     const inner = open || t.changedFormOnly ? subs.map(c=>row(c,depth+1,path,root)).join("") : "";
@@ -580,7 +583,7 @@ async function formDataRows(t, groups, focus, fill) {
     if (key) {
       if (t.openFields.has(key)) t.openFields.delete(key);
       else t.openFields.add(key);
-      formDataRows(t,groups,false);
+      formDataRows(t,groups,false).catch(panelError);
       return;
     }
     const id = rowId(e);
@@ -602,7 +605,10 @@ function scheduleFormEdit(t, node, prop) {
   window.formCoreBridge.invalidate(t);
   const sizeEdit = prop.kind === "number" && ["Width", "Height"].includes(prop.key);
   // Mark each changed row even when the next edit supersedes the pending render.
-  if (!sizeEdit || !updateFormSizeMarker(t, node)) t.pendingOutline = true;
+  if (t.panelWork || !sizeEdit || !updateFormSizeMarker(t, node)) {
+    t.panelWork?.abort();
+    t.pendingOutline = true;
+  }
   const redraw = () => {
     if (active !== t) return;
     if (t.pendingOutline) paintOutline(t);
@@ -659,8 +665,8 @@ window.paintFormPanels = (t,groups,lineage,focus,previous) => {
     t.panelsReady = formOpening.panels(t, elements, data, finish);
     return;
   }
-  elements();
-  data();
+  elements().catch(panelError);
+  data().catch(panelError);
   finish();
 };
 for (const id of ["elementTabs","dataTabs"]) {

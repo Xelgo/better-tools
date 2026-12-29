@@ -140,6 +140,11 @@ class AnalyzerStartup(ImportWindowFixture):
         self.ready()
         self.attach(self.sources("Другой", ""))
         self.ready()
+        editable = self.page.evaluate("projects.nodes[1].cfg.path")
+        with self.page.expect_request("**/api/bsl") as startup:
+            self.page.reload()
+        self.assertEqual(startup.value.post_data_json["path"], editable)
+        self.assertEqual(startup.value.post_data_json["action"], "status")
 
     def test_module_first(self):
         # Hold the automatic call until the editor has asked for the same project.

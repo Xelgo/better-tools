@@ -65,7 +65,10 @@ window.projects = (() => {
     }
     return n;
   }
-  const firstForBsl = () => nodes.find(n => n.cfg && !n.error && !n.data.delivery.error);
+  function firstForBsl() {
+    const available = nodes.filter(n => n.cfg && !n.error && !n.data.delivery.error);
+    return available.find(n => !n.data.delivery.locked) || available[0];
+  }
   async function render(next, refresh = []) {
     for (const id of refresh) forgetProject(id, true);
     const entries = await Promise.all(next.projects.map((p) => {
