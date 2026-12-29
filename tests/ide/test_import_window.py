@@ -340,10 +340,86 @@ class ImportWindow(unittest.TestCase):
 
     def test_server_base(self):
         self.window("Серверная")
-        self.restricted("только Конфигуратор")
+        expect(self.field(WAY)).to_be_enabled()
+        expect(self.field(WAY)).not_to_be_checked()
+        expect(self.page.locator("#wsDatabaseFields")).to_be_hidden()
+        expect(self.page.locator("#wsEngineHint")).to_contain_text("Конфигуратор")
         self.assertFalse(self.submit()[1])
         self.assertEqual(self.saved(), (False, False))
         self.assertEqual(self.ws.state["apps"][-1]["base"]["kind"], "server")
+
+    def test_database_fields(self):
+        self.window("Серверная")
+        page = self.page
+        self.field(WAY).check()
+        warning = page.locator("#wsDbWarning")
+        expect(warning).to_be_visible()
+        expect(warning).to_have_text("Экспериментальный режим, возможны сбои")
+        expect(page.locator("#wsDbServer")).to_have_value("localhost")
+        expect(page.locator("#wsDbName")).to_have_value("demo")
+        expect(page.locator("#wsDbms")).to_have_value("MSSQLServer")
+        expect(page.locator("#wsDbPassword")).to_have_attribute("type", "password")
+        positions = page.evaluate("""() => [...document.querySelectorAll(
+            'label:has(#wsEngine), #wsDatabaseFields > *')].filter(e => e.offsetHeight)
+            .map(e => { const r = e.getBoundingClientRect(); return [r.left, r.top, r.bottom]; })""")
+        self.assertGreaterEqual(len(positions), 8)
+        for prior, current in zip(positions, positions[1:]):
+            self.assertAlmostEqual(current[0] - positions[0][0], 24, delta=1)
+            self.assertAlmostEqual(current[1] - prior[2], 8, delta=1)
+        page.select_option("#wsDbms", "PostgreSQL")
+        page.fill("#wsDbServer", "db:5432")
+        page.fill("#wsDbName", "sample")
+        page.fill("#wsDbUser", "Reader")
+        page.fill("#wsDbPassword", "demo-db-secret")
+        with patch("project_setup.server_generation", return_value="a" * 40) as gen:
+            page.click("#wsCheckDatabase")
+            expect(page.locator("#wsDatabaseStatus")).to_contain_text("Подключение установлено")
+            self.assertEqual(gen.call_args.args[1]["database"]["protectedPassword"], SECRET)
+            request, _ = self.submit()
+        self.assertTrue(request["base"]["directRead"])
+        saved = self.ws.state["apps"][-1]["base"]
+        self.assertEqual(saved["database"], dict(dbms="PostgreSQL", server="db:5432", name="sample",
+                                                 user="Reader", protectedPassword=SECRET))
+        for output in (self.ws.file.read_text("utf8"), str(self.ws.view()), str(self.ws.events.read(0))):
+            self.assertNotIn("demo-db-secret", output)
+        self.assertNotIn(SECRET, str(self.ws.view()))
+        page.reload()
+        wait_for_ide(page)
+        for button in ("#addProject", "#wsAssistant", "#wsDatabaseImport"):
+            page.click(button)
+        self.choose("Серверная")
+        expect(self.field(WAY)).to_be_checked()
+        expect(page.locator("#wsDbUser")).to_have_value("Reader")
+        expect(page.locator("#wsKeepDbPassword")).to_be_checked()
+        self.field(WAY).uncheck()
+        expect(warning).to_be_hidden()
+        self.choose("Файловая")
+        expect(page.locator("#wsDatabaseFields")).to_be_hidden()
+
+    def test_database_properties(self):
+        base = dict(kind="server", server="localhost:1541", ref="demo", name="Server")
+        self.change(self.ws, op="bind", owner="main", base=base)
+        page = self.page
+        page.goto(self.url)
+        wait_for_ide(page)
+        def properties():
+            connection.BaseConnection.properties(self, page, "Server")
+        properties()
+        expect(page.locator("#wsDbWarning")).to_be_hidden()
+        page.check("#wsReadServer")
+        expect(page.locator("#wsDbWarning")).to_have_text("Экспериментальный режим, возможны сбои")
+        expect(page.locator("#wsDbWarning")).to_be_visible()
+        expect(page.locator("#wsDbServer")).to_have_value("localhost")
+        page.fill("#wsDbUser", "Reader")
+        page.fill("#wsDbPassword", "demo-db-secret")
+        page.click("#wsApply")
+        expect(page.locator("#wsDialog")).to_be_hidden()
+        properties()
+        expect(page.locator("#wsKeepDbPassword")).to_be_checked()
+        expect(page.locator("#wsDbPassword")).to_have_value("")
+        page.fill("#wsDbServer", "other")
+        expect(page.locator("#wsKeepDbPassword")).to_be_hidden()
+        expect(page.locator("#wsDbPassword")).to_be_enabled()
 
     def test_platform_without_ibcmd(self):
         self.ws.platform.versions["8.3.1"] = self.outside
@@ -425,7 +501,10 @@ class ImportWindow(unittest.TestCase):
         self.field(WAY).uncheck()
         expect(self.field(WORK)).to_be_checked()
         self.choose("Серверная")
-        self.restricted("только Конфигуратор")
+        expect(self.field(WAY)).to_be_enabled()
+        expect(self.field(WAY)).not_to_be_checked()
+        expect(self.page.locator("#wsDatabaseFields")).to_be_hidden()
+        expect(self.page.locator("#wsEngineHint")).to_contain_text("Конфигуратор")
         self.choose("Вторая")
         for label in (WAY, WORK, KEEP):
             expect(self.field(label)).to_be_checked()
@@ -506,7 +585,8 @@ class ImportWindow(unittest.TestCase):
         self.assertEqual(rect("#wsPasswordHelp")["x"] - password["x"] - password["width"], 8)
         space("#wsBase", "#wsPath")
         space("#wsPath", "label:has(#wsEngine)")
-        space("#wsVersion", "#wsUser")
+        space("#wsVersion", "label:has(#wsFastExport)")
+        space("label:has(#wsFastExport)", "#wsUser")
         space("label:has(#wsWorkEngine)", "label:has(#wsKeepConnection)")
         space("#wsConnection", "label:has(#wsImportConfiguration)", 16)
         space("label:has(#wsKeepConnection)", ".wsDatabase .wsSelectionBar", 16)

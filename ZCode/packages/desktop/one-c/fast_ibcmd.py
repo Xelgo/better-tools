@@ -1,4 +1,4 @@
-"""Optional read-only file infobase export. The platform owns all other commands."""
+"""Optional read-only infobase export. The platform owns all other commands."""
 
 import ctypes
 import os
@@ -11,6 +11,7 @@ import sys
 from language import tr
 from platform_paths import available, build_number, program
 import reader_processes
+import server_database
 from storage import move_verified, temporary_directory
 
 BINARY = Path(__file__).resolve().parent / "native" / program("ibcmd-rs")
@@ -57,7 +58,7 @@ def check_reader(folder, base):
         raise Unavailable(tr("программа недоступна"))
     if os.path.lexists(BINARY.with_name("ibcmd-rs.toml")):
         raise Unavailable(tr("рядом с программой есть ibcmd-rs.toml"))
-    size = (Path(base["folder"]) / "1Cv8.1CD").stat().st_size
+    size = 0 if server_database.direct(base) else (Path(base["folder"]) / "1Cv8.1CD").stat().st_size
     # Estimate peak usage from the file size and reserve 1 GiB for the system.
     if available_memory() < max(1 << 30, size * 3 // 2) + (1 << 30):
         raise Unavailable(tr("недостаточно свободной памяти"))
@@ -72,18 +73,35 @@ def environment(work):
     return env
 
 
-def _read(base, work, target, on_return):
-    operation = "generation-id" if target is None else "export"
-    args = [BINARY, "infobase", "config", operation, "--platform=" + PLATFORM, "--db-path=" + base["folder"]]
+def _read(base, work, target, on_return, *, extensions=False):
+    operation = ["extension", "list"] if extensions else ["generation-id" if target is None else "export"]
+    args = [BINARY, "infobase", "config", *operation, "--platform=" + PLATFORM]
+    direct = server_database.direct(base)
+    secret = None
+    if direct:
+        params, secret = server_database.parameters(base)
+        args.extend(params)
+    else:
+        args.append("--db-path=" + base["folder"])
     if target is not None:
         args.append(target)
-    result = reader_processes.run_batch(args, capture_output=True, cwd=work, env=environment(work),
-                                        timeout=60 if target is None else None)
+    try:
+        result = reader_processes.run_batch(args, capture_output=True, cwd=work, env=environment(work),
+                                            db_password=secret, timeout=60 if target is None else None)
+    except subprocess.TimeoutExpired:
+        if direct:
+            raise server_database.failure(tr("Сервер СУБД не ответил за 60 секунд.")) from None
+        raise
     if on_return:
         on_return(result.returncode)
-    if result.returncode:
-        raise Unavailable(tr("код завершения {code}", {"code": result.returncode}))
-    if any(re.search(rb"\[(?:ERROR|FATAL)\s*\]", stream, re.I) for stream in (result.stdout, result.stderr)):
+    streams = result.stdout, result.stderr
+    if result.returncode or any(re.search(rb"\[(?:ERROR|FATAL)\s*\]", stream, re.I) for stream in streams):
+        if direct:
+            server_database.check_error(b"\n".join(streams).decode("utf8", errors="replace"))
+            if result.returncode:
+                raise Unavailable(server_database.exit_message("ibcmd-rs", result.returncode))
+        if result.returncode:
+            raise Unavailable(tr("код завершения {code}", {"code": result.returncode}))
         raise Unavailable(tr("программа сообщила об ошибке"))
     return result.stdout
 
@@ -97,7 +115,8 @@ def fallback(activity, reason):
 
 
 def ready(folder, base, activity):
-    if (base.get("kind") != "file" or not base.get("useStandalone") or base.get("fastExport") is False
+    file = base.get("kind") == "file" and base.get("useStandalone")
+    if (not (file or server_database.direct(base)) or base.get("fastExport") is False
             or activity and activity.fast_export_failed):
         return False
     try:
@@ -110,11 +129,23 @@ def ready(folder, base, activity):
     return False
 
 
+def extensions(folder, base):
+    if not ready(folder, base, None):
+        return None
+    try:
+        with temporary_directory(prefix="bt-extensions-") as work:
+            raw = _read(base, work, None, None, extensions=True)
+            return server_database.extension_names(raw.decode("utf-8-sig"))
+    except (Unavailable, OSError, UnicodeError, subprocess.TimeoutExpired):
+        reader_processes.check_batch()
+        return None
+
+
 def generation(folder, base, activity, label):
     if not ready(folder, base, activity):
         return None
     if activity:
-        activity.step(tr("{label} · Поколение", {"label": label}), "ibcmd-rs · config generation-id")
+        activity.step(tr("{label} · Поколение", {"label": label}), server_database.command(base, "ibcmd-rs", "generation-id"))
     try:
         with temporary_directory(prefix="bt-generation-") as work:
             raw = _read(base, work, None, activity.returned if activity else None).strip()
@@ -166,7 +197,9 @@ def export(folder, base, target, on_return=None):
     if target.exists() or not ready(folder, base, activity):
         return False
     if activity:
-        activity.command("ibcmd-rs · config export")
+        activity.command(server_database.command(base, "ibcmd-rs", "export"))
+        if server_database.direct(base) and activity.event:
+            activity.event("info", activity.current["command"])
     try:
         with temporary_directory(prefix="bt-ibcmd-rs-") as work:
             out = Path(work) / "xml"
@@ -182,9 +215,13 @@ def export(folder, base, target, on_return=None):
     except (Unavailable, OSError, subprocess.TimeoutExpired) as exc:
         if target.exists():
             raise
-        fallback(activity, str(exc) if isinstance(exc, Unavailable) else tr("не удалось выполнить выгрузку"))
+        reason = str(exc) if isinstance(exc, Unavailable) else tr("не удалось выполнить выгрузку")
+        if server_database.direct(base):
+            reason = str(server_database.failure(reason))
+        fallback(activity, reason)
         if activity:
-            activity.step(activity.current["title"], "ibcmd config export")
+            activity.step(activity.current["title"], server_database.command(base, "ibcmd", "export")
+                          if server_database.direct(base) else "ibcmd config export")
         return False
     if activity:
         activity.fast_exported = True

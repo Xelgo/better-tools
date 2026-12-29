@@ -16,6 +16,7 @@ from bsl_service import LanguageServer
 from base_status import BaseStatus
 from event_log import EventLog
 import ibcmd_auth
+import server_database
 import ide_settings
 import bsl_settings
 from metadata import Dump, EXTERNAL_FORMATS
@@ -644,8 +645,9 @@ class Workspace:
             data = deepcopy(self.state)
         for app in data["apps"]:
             base = app["base"]
-            if base.pop("protectedPassword", None):
-                base["hasPassword"] = True
+            for login in (base, base.get("database", {})):
+                if login.pop("protectedPassword", None):
+                    login["hasPassword"] = True
         roots = {}
         bsl_defaults = bsl_settings.read(self)
         for p in data["projects"]:
@@ -702,6 +704,7 @@ class Workspace:
 
     def requested_base(self, row):
         base = connection(row)
+        server_database.configure(base, row, lambda key: self.require(self.state["apps"], key)["base"])
         if base.get("windowsAuth"):
             return base
         if row.get("password"):
@@ -1106,7 +1109,8 @@ class Workspace:
             address = database_address(base)
             if any(database_address(app["base"]) == address for app in state["apps"]):
                 raise ValueError("Эта файловая ИБ уже привязана к проекту рабочей области. Проверьте list_projects.")
-        self.release_connection(base)
+        if not server_database.direct(base):
+            self.release_connection(base)
         bind = main and body.get("bind", True)
         application = base
         if bind and (work := body.get("application")):
@@ -1118,6 +1122,8 @@ class Workspace:
 
         def import_database(activity):
             activity.importing = True
+            if server_database.direct(base):
+                activity.event("info", tr("Экспериментальный режим, возможны сбои"))
             if create:
                 create_file_base(folder, application, activity)
             # 导出和计算校验和只操作独立副本，持有工作区锁会阻塞其他项目的读写。
@@ -1314,16 +1320,26 @@ class Workspace:
                 raise ValueError(tr("Настройки уже изменены. Перечитайте рабочую область."))
             if self.busy() or (self.extension_query and not self.extension_query[1].stopped.is_set()):
                 raise ValueError(tr("Дождитесь завершения команды платформы"))
-            if b.get("id"):
+            checking = b["op"] == "checkDatabase"
+            if checking:
+                base = self.requested_base(b["base"])
+                if not server_database.direct(base):
+                    raise ValueError(tr("Заполните параметры СУБД или выберите Конфигуратор."))
+            elif b.get("id"):
                 app = self.command_app(b)
                 base = command_connection(app["base"], dict(b, command="importExtension"))
             else:
                 base = self.requested_base(b["base"])
-            self.release_connection(base)
+            if not server_database.direct(base):
+                self.release_connection(base)
             control = BatchControl()
             self.extension_query = request_id, control
         # 连接期间释放工作区锁，允许取消和读取状态。旧请求结束时不能清理新的请求。
         try:
+            if checking:
+                from project_setup import check_database
+                control.run(check_database, self.platform, base)
+                return {}
             return dict(extensions=control.run(list_extensions, self.platform, base))
         except OperationStopped:
             return dict(extensions=[], stopped=True)
@@ -1343,7 +1359,7 @@ class Workspace:
             if not file_base_exists(Path(base["folder"]), existing_only=True):
                 raise ValueError(tr("В папке нет файла 1Cv8.1CD. Выберите папку файловой базы."))
             return base
-        if op in ("listExtensions", "cancelExtensionList"):
+        if op in ("listExtensions", "cancelExtensionList", "checkDatabase"):
             return self.extension_list(b)
         binding = op == "bind" or (op == "databaseImport" and b.get("bind", True) and b.get("importConfiguration", True))
         if b.get("createBase") is True:

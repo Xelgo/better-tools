@@ -118,12 +118,17 @@ def _bind_windows_job():
 
 
 def run_batch(args, *, cwd=None, capture_output=False, timeout=None, password=None, ibcmd_user=None,
-              client_base=None, env=None):
+              client_base=None, env=None, db_password=None):
     # 批处理必须继承工作区的 Job。只有用户打开的交互窗口可以脱离它。
     if _job_error is not None:
         raise OSError(tr("Не удалось привязать процессы 1С к сеансу IDE. {str}", {'str': (str(_job_error))}))
     output = subprocess.PIPE if capture_output else subprocess.DEVNULL
     ibcmd = capture_output and os.path.normcase(Path(args[0]).name) == program("ibcmd")
+    if db_password is not None and (
+        "--request-db-pwd" not in args or not capture_output
+        or not ibcmd and os.path.normcase(Path(args[0]).name) != program("ibcmd-rs")
+    ):
+        raise ValueError(tr("Пароль СУБД можно передать только ibcmd или ibcmd-rs."))
     if (ibcmd_user or password is not None) and not ibcmd:
         raise ValueError(tr("Пароль разрешён только для ibcmd"))
     control = _current.get()
@@ -136,7 +141,7 @@ def run_batch(args, *, cwd=None, capture_output=False, timeout=None, password=No
             args, client_base, batch=True,
             cwd=cwd,
             env=env,
-            stdin=subprocess.PIPE if ibcmd_user or password is not None else subprocess.DEVNULL,
+            stdin=subprocess.PIPE if ibcmd_user or password is not None or db_password is not None else subprocess.DEVNULL,
             stdout=output,
             stderr=output,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
@@ -148,7 +153,10 @@ def run_batch(args, *, cwd=None, capture_output=False, timeout=None, password=No
         with process:
             try:
                 if ibcmd:
-                    stdout, stderr = ibcmd_auth.communicate(process, password, timeout, user=ibcmd_user)
+                    stdout, stderr = ibcmd_auth.communicate(process, password, timeout, user=ibcmd_user,
+                                                            db_password=db_password)
+                elif db_password is not None:
+                    stdout, stderr = process.communicate(input=db_password + b"\n", timeout=timeout)
                 else:
                     stdout, stderr = process.communicate(timeout=timeout)
             except subprocess.TimeoutExpired:

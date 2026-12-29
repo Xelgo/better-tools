@@ -22,6 +22,7 @@ from platform1c import arguments
 from platform_paths import available, build_number, program
 import client_auth
 import fast_ibcmd
+import server_database
 import reader_processes
 from platform_execution import current_execution
 from sources import EXTERNAL_FOLDER_MARKER, directory, external_bin, external_member_name, external_tree, identify
@@ -126,7 +127,7 @@ def create_file_base(folder, base, activity):
 
 
 def export(folder, base, output, *, index=False, extension="", on_return=None):
-    if current_execution(base).ibcmd:
+    if server_database.direct(base) or current_execution(base).ibcmd:
         return standalone.export(folder, base, output, index, extension=extension, on_return=on_return)
     options = []
     if index:
@@ -209,6 +210,8 @@ def import_generation(folder, base, name, activity):
     label = name or tr("Основная конфигурация")
 
     def generation(title):
+        if server_database.direct(base):
+            return server_generation(folder, base, name, activity, title)
         if not name and current_execution(base).ibcmd:
             value = fast_ibcmd.generation(folder, base, activity, title)
             if value:
@@ -242,8 +245,26 @@ def export_delta(folder, base, output, name, previous, callback):
 EXTENSION_TIMEOUT = 60
 
 
+def server_generation(folder, base, name, activity, label):
+    # The pinned reader only implements generation-id for the main configuration.
+    if not name and (value := fast_ibcmd.generation(folder, base, activity, label)):
+        return value
+    if activity:
+        activity.step(tr("{label} · Поколение", {"label": label}),
+                      server_database.command(base, "ibcmd", "generation-id"))
+    return standalone.read_server(folder, base, "generation-id", extension=name,
+                                  on_return=activity.returned if activity else None)
+
+
+def check_database(platform, base):
+    server_generation(platform.platform_folder(base), base, "", None, "")
+
+
 def list_extensions(platform, base):
     folder = platform.platform_folder(base)
+    if server_database.direct(base):
+        names = fast_ibcmd.extensions(folder, base)
+        return names if names is not None else standalone.read_server(folder, base, "extension list")
     if base.get("useStandalone"):
         try:
             # 顶层 extension list 不支持 --user，必须用 config 子命令才能按绑定的用户登录。
@@ -446,8 +467,10 @@ def new_project(platform, body, target, *, compatibility=None, external_member=F
 
 
 def export_object(folder, base, output, path, name, activity):
-    autonomous = base.get("useStandalone")
+    autonomous = base.get("useStandalone") or server_database.direct(base)
     command = "ibcmd config export" if autonomous else "1cv8 DESIGNER /DumpConfigToFiles"
+    if server_database.direct(base):
+        command = server_database.command(base, "ibcmd", "export")
     if name:
         activity.step(tr("Выгрузка расширения · {name}", {'name': name}), command + (" --extension" if autonomous else " -Extension"))
     else:

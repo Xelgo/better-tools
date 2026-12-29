@@ -141,11 +141,12 @@ window.createImportModes = (workspace, clear, changed) => {
   let key, base, draft;
   function show() {
     const reason = !base ? "" : base.kind === "server"
-      ? tr("Для серверной базы доступен только Конфигуратор.")
+      ? tr("Для прямого импорта укажите параметры СУБД. Без них используйте Конфигуратор.")
       : !supported.has(version.value) ? tr("В выбранной версии платформы нет ibcmd") : "";
     hint.textContent = reason;
     hint.hidden = !reason;
-    way.disabled = work.disabled = !base || !!reason;
+    work.disabled = !base || !!reason;
+    way.disabled = !base || base.kind === "file" && !!reason;
     way.checked = !way.disabled && draft.export;
     work.checked = !work.disabled && draft.work;
     keep.checked = draft.keep;
@@ -175,7 +176,7 @@ window.createImportModes = (workspace, clear, changed) => {
       base = entry;
       key = base && JSON.stringify(["import", workspace, base.folder, base.server, base.ref]);
       draft = (key && JSON.parse(sessionStorage.getItem(key))) || {
-        export: !bound || !!base.useStandalone,
+        export: base?.kind === "server" ? !!base.directRead : !bound || !!base.useStandalone,
         work: !!base?.useStandalone,
         keep: !!base?.keepConnection,
       };

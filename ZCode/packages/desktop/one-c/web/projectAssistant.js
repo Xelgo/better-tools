@@ -433,7 +433,8 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
     let entry = app?.base, loading = null, rows = [], choose;
     const base = () => {
       if (!entry) throw Error(tr("Выберите базу из списка или укажите её папку."));
-      return { ...entry, version: val("Version"), useStandalone: $("wsEngine").checked, ...login.values() };
+      return { ...entry, version: val("Version"), useStandalone: entry.kind === "file" && $("wsEngine").checked,
+        ...login.values(), ...db.values() };
     };
     const exportEngine = () => $("wsEngine")?.value;
     const engines = [["designer", tr("Конфигуратор")], ["ibcmd", tr("Автономный сервер (ibcmd)")]];
@@ -519,6 +520,7 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
     let readByWindows, modes;
     const binds = () => main.checked && $("wsBind").checked;
     function showWork() {
+      db.show($("wsEngine").checked);
       configuration.input.closest("label").hidden = $("wsBind").closest("label").hidden = !main.checked;
       $("wsWork").hidden = !binds();
       $("wsKeepConnection").closest("label").hidden = !work.checked;
@@ -602,7 +604,10 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
       $("wsError").textContent = "";
       validate();
     }
-    const login = app ? null : loginControls(clear, () => $("wsEngine").checked || (binds() && work.checked));
+    const login = app ? null : loginControls(clear, () => entry?.kind === "file" && $("wsEngine").checked || (binds() && work.checked));
+    const db = app ? null : window.mountServerDatabase($("wsEngine").closest("label"), {
+      field, select, post, changed: clear, request: base, windowsSupported: state().windowsAuthSupported,
+    });
     function selectBase(value) {
       const matches = value ? state().apps.filter((a) => same(value, a.base)) : [];
       const saved = value === importApp?.base ? importApp : matches.length === 1 ? matches[0] : null;
@@ -611,6 +616,7 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
         (v) => !entry?.version || v === entry.version || v.startsWith(entry.version + "."),
       );
       $("wsVersion").value = version || state().versions[0] || "";
+      db.reset(entry, saved?.id);
       modes.select(entry, saved && !entry.listedId);
       login.reset(entry, saved?.id);
       $("wsLabel").value = entry?.name || "";

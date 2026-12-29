@@ -39,14 +39,20 @@ def read(scope, token):
     raise ValueError(tr("Не удалось прочитать сохранённый пароль 1С. Введите его заново."))
 
 
+def logins(state):
+    for app in state["apps"]:
+        base = app["base"]
+        yield base
+        if "database" in base:
+            yield base["database"]
+
+
 def saved_accounts(state, scope):
-    if state:
-        for app in state["apps"]:
-            base = app["base"]
-            with suppress(KeyError, ValueError, TypeError):
-                token = base64.b64decode(base["protectedPassword"], validate=True)
-                if valid(token):
-                    yield account(scope(base), token)
+    for base in logins(state) if state else ():
+        with suppress(KeyError, ValueError, TypeError):
+            token = base64.b64decode(base["protectedPassword"], validate=True)
+            if valid(token):
+                yield account(scope(base), token)
 
 
 def forget(key):
@@ -58,8 +64,7 @@ def forget(key):
 def saving(state, previous, scope):
     created = []
     try:
-        for app in state["apps"]:
-            base = app["base"]
+        for base in logins(state):
             pending = base.get("protectedPassword")
             if not isinstance(pending, Pending):
                 continue

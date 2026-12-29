@@ -16,6 +16,8 @@ class Blob(ct.Structure):
 
 
 def _scope(base):
+    if "dbms" in base:
+        return "\0".join(("BetterTools/dbms", base["dbms"], base["server"], base["name"], base["user"])).encode()
     if base["kind"] == "server":
         scope = "\0".join(("BetterTools/server", base["server"], base["ref"], base["user"])).encode()
     else:
@@ -119,11 +121,13 @@ def decode(raw):
         return raw.decode("oem" if os.name == "nt" else "cp866", errors="replace")
 
 
-def communicate(process, password, timeout, *, user=None):
+def communicate(process, password, timeout, *, user=None, db_password=None):
     # stdin 为 NUL 时 ibcmd 会不停输出无换行的登录提示。必须在进程退出前同时读取两条管道。
     lock = Lock()
     # session --pid 不支持 --user。它按顺序询问用户名和密码，空密码也要单独占一行。
     expected = ["user", "password"] if user else (["password"] if password is not None else [])
+    if db_password is not None:
+        expected.insert(0, "password")
     rejected = False
 
     def read(stream):
@@ -155,12 +159,15 @@ def communicate(process, password, timeout, *, user=None):
         out = pool.submit(read, process.stdout)
         err = pool.submit(read, process.stderr)
         try:
-            if user or password is not None:
+            if user or password is not None or db_password is not None:
                 try:
                     with process.stdin:
+                        if db_password is not None:
+                            process.stdin.write(db_password + b"\n")
                         if user:
                             process.stdin.write(user.encode() + b"\n")
-                        process.stdin.write((password or b"") + b"\n")
+                        if user or password is not None:
+                            process.stdin.write((password or b"") + b"\n")
                 except BrokenPipeError:
                     pass
             process.wait(timeout=timeout)
