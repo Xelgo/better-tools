@@ -874,7 +874,11 @@ def role_owner(text, markup, pos):
 
 CONDITION_TOKEN = re.compile(r"\w+|\S")
 DOT = re.compile(r"\s*\.")
-BRANCH = words("Тогда Then Иначе Else")
+BRANCH = words("Тогда Then Иначе Else КонецЕсли EndIf")
+CONSTANTS = re.compile(r"(?<!\w)(?:Константы|Constants)(?!\w)", re.I)
+# Tables a template can receive. A role or a subsystem has no records to restrict.
+TABLES = frozenset(("Catalog", "Document", "DocumentJournal", "ExchangePlan", "ChartOfCharacteristicTypes", "ChartOfAccounts",
+                    "ChartOfCalculationTypes", "BusinessProcess", "Task", "Sequence", *REGISTERS))
 
 
 def condition_words(query, matches):
@@ -900,11 +904,10 @@ def restriction_filter(target, query, context):
     field = isinstance(target, Member)
     obj = target.owner if field else target
     parts = owner.casefold().split(".", 2)
-    own = tag == "restrictionTemplate" or parts[:2] == [obj.kind.casefold(), obj.key]
-    other = parts[1] if not own and len(parts) > 1 else None
-    implicit = not field and not own and any(
-        KIND_BY_NAME.get(k.casefold().replace("ё", "е")) == obj.kind and n.casefold() == obj.key and not alias
-        for k, n, alias in TABLE.findall(query))
+    own = tag == "restrictionTemplate" and obj.kind in TABLES or parts[:2] == [obj.kind.casefold(), obj.key]
+    named = not field and any(m[0].casefold() == obj.key and obj.reference(query, m.start())
+                              for m in word_pattern([obj.key]).finditer(query))
+    constants = obj.kind == "Constant" and CONSTANTS.search(query)
 
     def classify(match, prev, last, quoted, call):
         if not field and obj.reference(query, match.start()):
@@ -912,20 +915,19 @@ def restriction_filter(target, query, context):
         if not field and obj.kind in ("SessionParameter", "FunctionalOption"):
             kind = "запрос" if obj.kind == "SessionParameter" else POSSIBLE
             return kind if last == "&" else None
-        prefix = prev if last == "." else ""
-        if last in ("#", "&", "как", "as") or prefix.replace("ё", "е") in OWNER_KIND:
+        if last in ("#", "&", "как", "as"):
             return None
-        # 子查询的来源不能决定外层字段的归属。只有明确属于其他对象时才排除。
+        # A prefix proves nothing: an alias or a field may be called Документ or repeat the owner. An extra row is cheaper.
         if field:
-            return None if prefix and prefix == other else QUERY_FIELD
+            return QUERY_FIELD
         if obj.kind in FIELDS:
-            return None if obj.kind == "Constant" and last == "." else MEMBER
+            return None if obj.kind == "Constant" and last == "." and not constants else MEMBER
         if last == ".":
             return None
         if quoted:
             return "запрос" if own and call else None
         start = not last or prev == "#" and last in BRANCH
-        qualifier = (own or implicit) and DOT.match(query, match.end())
+        qualifier = (own or named) and DOT.match(query, match.end())
         return "запрос" if own and start or qualifier else None
 
     return classify

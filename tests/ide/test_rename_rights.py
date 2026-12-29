@@ -76,21 +76,29 @@ class RenameRights(unittest.TestCase):
         self.check_conditions([
             ("ГДЕ Артикул В (ВЫБРАТЬ Н.Код ИЗ РегистрСведений.Настройки КАК Н)", 1),
             ("ИЗ Справочник.Другие КАК Д, Справочник.Товары КАК Т ГДЕ Артикул=1", 1),
-            ("Справочник.Артикул", 0), ("#Артикул(", 0), ("&Артикул", 0),
+            ("Т.Документ.Артикул = 1", 1), ("Документ.Артикул = 1", 1), ('#ПоЗначениям("Документ.Артикул")', 1),
+            ("Справочник.Артикул", 1), ("#Артикул(", 0), ("&Артикул", 0),
             ("Код КАК Артикул", 0), ("Code AS Артикул", 0),
             ("// Артикул\nТ.Артикул /* Артикул */", 1),
         ])
-        self.check_conditions([("Заказ ГДЕ Заказ.Артикул", 0), ("Заказ ГДЕ Т.Артикул", 1)], owner="Document.Заказ")
+        self.check_conditions([
+            ("Заказ ГДЕ Заказ.Ссылка В (ВЫБРАТЬ Заказ.Ссылка ИЗ Справочник.Товары КАК Заказ ГДЕ Заказ.Артикул = 1)", 1),
+            ("Заказ ГДЕ Т.Заказ.Артикул", 1), ("Заказ ГДЕ Т.Артикул", 1)], owner="Document.Заказ")
+        self.check_conditions([("ИЗ Справочник.Товары ГДЕ Товары.Артикул = 1", 1)], owner="InformationRegister.Товары")
 
     def test_bare_tables(self):
         self.check_conditions([
             ("#Если &А #Тогда Товары #Иначе Товары #КонецЕсли", 2),
             ("#If &A #Then Товары #Else Товары #EndIf", 2),
+            ("#Если &А #Тогда Т #КонецЕсли Товары ГДЕ ИСТИНА", 1),
             ("#Если &А #Тогда Т #ИначеЕсли &Б #Тогда Товары #КонецЕсли", 1),
             ('#Ш("ЗначениеРазрешено(Склад)", "Товары.Артикул")', 1),
             ('Т ГДЕ Т.Код = "Товары.Артикул"', 0),
             ("ИЗ Документ.Заказ.Товары КАК Товары ГДЕ Товары.Номенклатура", 1),
         ], suffix="")
+        self.check_conditions([
+            ("ВЫБРАТЬ Товары.Ссылка ИЗ Справочник.Другие КАК Д, Справочник.Товары ГДЕ Товары.Код = 1", 3),
+        ], suffix="", owner="Document.Заказ")
         template = "<restrictionTemplate><name>Отбор</name><condition>Товары ГДЕ Товары.Код = 1</condition></restrictionTemplate>"
         write(self.root, ROLE, rights("Т", template))
         rows = self.review(self.workspace())["attention"]
@@ -99,11 +107,20 @@ class RenameRights(unittest.TestCase):
     def test_constant_and_common_attribute(self):
         ws = self.workspace()
         dump = ws.resolve(CARD)[0]
-        for kind, expected in (("Constant", ["организация", "ОРГАНИЗАЦИЯ"]), ("CommonAttribute", ["Организация"])):
+        for kind, expected in (
+                ("Constant", ["Организация", "организация", "ОРГАНИЗАЦИЯ"]),
+                ("CommonAttribute", ["Организация", "организация", "ОРГАНИЗАЦИЯ"])):
             target = usages.Object(dump, kind + ".Организация", {(kind, "организация"): "Организация"}, [dump], set())
             scan = usages.Search(target, [(dump, "", True)], {}, [], ws)
             text = rights("Т.Организация = Константы.организация И Constants.ОРГАНИЗАЦИЯ = 1")
             self.assertEqual([m.group() for m, _, _, _ in scan.markup(ROLE, text, True)], expected)
+        for kind, query, count in (("Constant", "ВЫБРАТЬ К.Организация ИЗ Константы КАК К", 1),
+                                   ("Constant", "Т.Организация = 1", 0),
+                                   ("CommonAttribute", "Т.Документ.Организация = 1", 1)):
+            with self.subTest(kind=kind, query=query):
+                target = usages.Object(dump, kind + ".Организация", {(kind, "организация"): "Организация"}, [dump], set())
+                scan = usages.Search(target, [(dump, "", True)], {}, [], ws)
+                self.assertEqual(len(list(scan.markup(ROLE, rights(query), True))), count)
 
     def test_language_change_after_review(self):
         template = "<restrictionTemplate><name>Отбор</name><condition>Т.Артикул</condition></restrictionTemplate>"
