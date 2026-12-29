@@ -201,7 +201,8 @@ def project_hashes(project, folder, activity, *, threads=DEFAULT_HASH_THREADS, r
     reused = 0
     with ThreadPoolExecutor(max_workers=threads, thread_name_prefix="sync-sha256") as pool:
         # Include the supplier files even when comparison excludes them.
-        names = list(inventory(root, full_copy=True, pool=pool, stop=stop))
+        modules = getattr(background, "modules", None)
+        names = list(inventory(root, full_copy=True, pool=pool, stop=stop, modules=modules))
         total = len(names)
         width = min(32, max(1, total // threads))
         # A large supplier archive must not hold up progress from other batches.

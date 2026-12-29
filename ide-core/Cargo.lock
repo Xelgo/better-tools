@@ -31,6 +31,7 @@ name = "bt-reader"
 version = "0.1.0"
 dependencies = [
  "aho-corasick",
+ "memchr",
  "pyo3",
  "roxmltree",
  "serde_json",

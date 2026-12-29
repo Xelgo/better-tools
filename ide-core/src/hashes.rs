@@ -92,6 +92,20 @@ fn stamp(path: &Path) -> PyResult<Option<Vec<u64>>> {
         .then(|| vec![info.dev(), info.ino(), info.size(), written, changed]))
 }
 
+// Do not put a freshly written file in the search cache. Two same-size
+// writes can share a change-time tick even with the NTFS ChangeTime field.
+// Compare against the start of the search, not the end of a long read.
+pub(crate) fn search_stamp(path: &Path, cutoff: std::time::SystemTime) -> Option<Vec<u64>> {
+    use std::time::{Duration, UNIX_EPOCH};
+
+    let key = stamp(path).ok()??;
+    #[cfg(windows)]
+    let ns = key[4].checked_sub(116444736000000000)?.checked_mul(100)?;
+    #[cfg(unix)]
+    let ns = key[4];
+    (UNIX_EPOCH.checked_add(Duration::from_nanos(ns))? < cutoff).then_some(key)
+}
+
 type Entries = HashMap<String, (Vec<u64>, String)>;
 type Probe = (Option<Vec<u64>>, Option<String>);
 

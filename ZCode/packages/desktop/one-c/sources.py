@@ -212,7 +212,7 @@ def linked(entry):
     return False
 
 
-def inventory(root, *, full_copy=False, pool=None, stop=None, prefix=""):
+def inventory(root, *, full_copy=False, pool=None, stop=None, prefix="", modules=None):
     """Merge excludes the platform's support archive. Conversion keeps it intact."""
     files = {}
     invalid = re.compile(r'[\\:<>"|?*\x00-\x1f]').search
@@ -251,6 +251,8 @@ def inventory(root, *, full_copy=False, pool=None, stop=None, prefix=""):
 
     def scan(batch):
         if core:
+            if modules is not None:
+                return core.scan(batch, METADATA_DIRS, full_copy, pool is None, stop, modules)
             return core.scan(batch, METADATA_DIRS, full_copy, pool is None, stop)
         found, children = {}, []
         for folder, prefix in batch:
