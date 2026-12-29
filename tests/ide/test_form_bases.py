@@ -36,6 +36,31 @@ class FormBases(unittest.TestCase):
         self.assertEqual(form_preview.batch(dump, self.rel, request)["items"],
                          [row[1] if row else None for row in data["files"].values()])
 
+    def test_first_view_uses_only_form_resources(self):
+        self.change("First")
+        raw = self.dump.path(self.rel).read_bytes()
+        with patch.object(self.dump, "important_commands", wraps=self.dump.important_commands) as commands, \
+                patch.object(self.dump, "document_bases", wraps=self.dump.document_bases) as bases:
+            view = form_preview.first_view(self.dump, self.rel, raw, "current", "stamp")
+            commands.assert_not_called()
+            bases.assert_not_called()
+            full = self.dump.form(self.rel, raw)
+            commands.assert_called_once()
+            bases.assert_called_once()
+
+        def fields(node):
+            yield node["name"], node["ref"]
+            for child in node["children"] + node["bar"]:
+                yield from fields(child)
+
+        self.assertEqual(list(fields(view["layout"])), list(fields(full)))
+        self.assertEqual(view["layout"]["pictures"], full["pictures"])
+        self.assertEqual(view["layout"]["previewInterface"], full["previewInterface"])
+        self.assertTrue(view["layout"]["parts"])
+        self.assertIn(full["barRef"], view["layout"]["parts"].values())
+        self.assertIn("pendingBases", view["layout"])
+        self.assertNotIn("pendingBases", full)
+
     def test_stamps_and_replacement(self):
         for core in (reader_core.core, None):
             with self.subTest(native=bool(core)), patch.object(reader_core, "core", core):
@@ -125,6 +150,12 @@ class CommandLoading(unittest.TestCase):
     api = test_reader.Reader.api
 
     def test_visible_before_commands(self):
+        self.check_loading("index")
+
+    def test_visible_before_command_titles(self):
+        self.check_loading("title")
+
+    def check_loading(self, pause):
         from check_forms import basis_project, sync_playwright
 
         data = basis_project(self.root)
@@ -134,19 +165,22 @@ class CommandLoading(unittest.TestCase):
         page = browser.new_page(viewport={"width": 1760, "height": 1100})
         page.goto(f"http://127.0.0.1:{self.server.server_port}/")
         page.wait_for_selector("#tree .row")
-        page.evaluate("""path => {
+        page.evaluate("""([path, pause]) => {
             const original = metadataTools.post;
             const gate = Promise.withResolvers();
             window.resume = gate.resolve;
             metadataTools.post = async (name, body, ...rest) => {
-                if (body?.formBases) {
+                const batch = body?.formContext;
+                const titles = batch?.filter === "configuration-properties" &&
+                    batch.files.some(file => file.includes("/Documents/"));
+                if (pause === "index" ? body?.formBases : titles) {
                     window.waiting = true;
                     await gate.promise;
                 }
                 return original(name, body, ...rest);
             };
             window.opening = openReference(path);
-        }""", data["path"] + ".xml")
+        }""", [data["path"] + ".xml", pause])
         page.wait_for_function("""() => window.waiting && $("notice").hidden &&
             $("preview").firstElementChild?.root?.querySelector("[data-control]")""")
         self.assertTrue(page.evaluate('!active.ready && $("save").disabled'))

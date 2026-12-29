@@ -109,6 +109,15 @@ window.formOpening = (() => {
     }
   }
 
+  function whenReady(t, action) {
+    const opening = t.opening;
+    if (!opening) return;
+    opening.prioritize?.();
+    t.loading.then(() => {
+      if (active === t && t.ready && !opening.signal.aborted) action();
+    }, () => {});
+  }
+
   // Ignore the previous tab's handlers. The chosen action resumes with the new data.
   document.addEventListener("click", event => {
     const t = active;
@@ -124,9 +133,9 @@ window.formOpening = (() => {
       paneTabs(data ? "dataTabs" : "elementTabs", button.dataset.pane);
       return;
     }
-    if (button) t.loading.then(() => {
-      if (active === t && t.ready && button.isConnected && !button.hidden) button.click();
-    }, () => {});
+    if (button) whenReady(t, () => {
+      if (button.isConnected && !button.hidden) button.click();
+    });
   }, true);
   // The inspector is complete before this point. A selection or another tab
   // can supersede this initial paint without appending rows to a newer tree.
@@ -134,14 +143,35 @@ window.formOpening = (() => {
     const task = new AbortController();
     t.panelWork = task;
     async function fill(host, rows) {
-      const staging = document.createElement("div");
-      for (let i = 0; i < rows.length; i += 64) {
-        staging.insertAdjacentHTML("beforeend", rows.slice(i, i + 64).join(""));
-        await yieldInput();
-        if (task.signal.aborted) return false;
+      if (rows.length <= 64) {
+        host.innerHTML = rows.join("");
+        return true;
       }
-      host.replaceChildren(...staging.childNodes);
-      return true;
+      // Detached nodes defer all style and layout work to a single frame.
+      // Lay out batches below the loading message, outside the scrollport.
+      const loading = document.createElement("div");
+      loading.style.height = "100%";
+      loading.textContent = tr("Загрузка…");
+      host.inert = true;
+      host.setAttribute("aria-busy", "true");
+      host.replaceChildren(loading);
+      function unlock() {
+        host.inert = false;
+        host.removeAttribute("aria-busy");
+        loading.remove();
+      }
+      task.signal.addEventListener("abort", unlock, { once: true });
+      try {
+        for (let i = 0; i < rows.length; i += 64) {
+          host.insertAdjacentHTML("beforeend", rows.slice(i, i + 64).join(""));
+          await new Promise(done => requestAnimationFrame(done));
+          if (task.signal.aborted) return false;
+        }
+        return true;
+      } finally {
+        task.signal.removeEventListener("abort", unlock);
+        if (!task.signal.aborted) unlock();
+      }
     }
     try {
       for (const draw of t.dataFirst ? [data, elements] : [elements, data]) {
@@ -153,6 +183,32 @@ window.formOpening = (() => {
       if (t.panelWork === task) delete t.panelWork;
     }
   }
+
+  function remember(t, next) {
+    if (t !== next) formCoreBridge.leave(t);
+    if (t.ready) t.scrolls = ["outline", "formData", "preview"].map(id => [id, $(id).scrollLeft, $(id).scrollTop]);
+  }
+
+  function modes(t, parent) {
+    const form = t.mode === "form", n = t.n;
+    $("splitter").hidden = !form;
+    $("layoutToggle").hidden = !form;
+    $("work").classList.toggle("withForm", form);
+    $("work").classList.toggle("onlyPreview", !!t.onlyPreview);
+    $("formModes").hidden = parent.mode !== "form";
+    const formCode = parent.n.children?.find(x => x.kind === "bsl");
+    $("formDesign").setAttribute("aria-selected", String(form));
+    $("formModule").setAttribute("aria-selected", String(!!t.formTab));
+    $("formModule").disabled = !formCode;
+    $("formModule").title = formCode ? tr("Открыть модуль формы") : tr("В выгрузке отсутствует модуль формы");
+    $("formDesign").onclick = () => { if (!form) activate(parent).catch(e => notice(e.message)); };
+    $("formPurpose").hidden = $("formEvents").hidden = $("bindCommand").hidden = $("placeFormFields").hidden = true;
+    $("formDescriptor").hidden = !form;
+    $("formDescriptor").title = tr("Свойства описания формы в отдельном файле");
+    $("formDescriptor").onclick = () => show(n, "object");
+    $("formModule").onclick = () => { if (form && formCode) show(formCode).catch(e => notice(e.message)); };
+  }
+
   async function restart(t) {
     await t.loading.catch(() => {});
     return active === t;
@@ -167,5 +223,5 @@ window.formOpening = (() => {
     for (const [id, x, y] of t.scrolls || []) $(id).scrollTo(x, y);
     return true;
   }
-  return { open, panels, restart, restorePanels };
+  return { open, panels, remember, modes, restart, restorePanels, whenReady };
 })();

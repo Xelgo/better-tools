@@ -119,6 +119,62 @@ class CompactPreview(unittest.TestCase):
         self.assertTrue(page.evaluate("""() => active.ready && active.dataPane === "Команды" &&
             port.isConnected && port.scrollTop === 80"""))
 
+    def test_switch_during_properties(self):
+        page, _ = self.first_view()
+        page.evaluate("""async () => {
+            window.design = active;
+            window.oldRequest = editRequest;
+            await show(design.n.children.find(n => n.kind === "xml"), "xml");
+        }""")
+        self.assertTrue(page.evaluate('oldRequest.aborted && active.mode === "xml" && !design.doc'))
+        page.evaluate("resume()")
+        page.evaluate("openingForm.then(() => {})")
+        page.evaluate("activate(design).then(() => {})")
+        self.assertTrue(page.evaluate("""() => active === design && active.ready && !active.dirty &&
+            oldRequest !== editRequest && formCoreBridge.reusable(design) &&
+            $("preview").firstElementChild.drawn.times.reused"""))
+
+    def test_inspector_waits_for_properties(self):
+        page, _ = self.first_view()
+        page.frame_locator("#preview iframe").locator('[data-name="Поле1"][data-control]').first.click()
+        page.evaluate('$("panelToggle").click()')
+        self.assertTrue(page.evaluate('$("inspector").hidden && !active.doc && $("save").disabled'))
+        page.evaluate("resume()")
+        page.evaluate("openingForm.then(() => {})")
+        self.assertTrue(page.evaluate("""() => active.ready && !$("inspector").hidden &&
+            active.byId.get(active.ref).name === "Поле1" && !active.dirty"""))
+
+    def test_delete_waits_for_properties(self):
+        page, _ = self.first_view()
+        field = page.frame_locator("#preview iframe").locator('[data-name="Поле1"][data-control]').first
+        field.click()
+        key = page.evaluate("active.ref")
+        field.dispatch_event("keydown", {"key": "Delete", "code": "Delete", "bubbles": True})
+        self.assertTrue(page.evaluate('!active.doc && !active.dirty && $("save").disabled'))
+        page.evaluate("resume()")
+        page.evaluate("openingForm.then(() => {})")
+        self.assertTrue(page.evaluate("ref => active.ready && active.dirty && active.removed.includes(ref)", key))
+        page.evaluate("historyStep(false)")
+        self.assertTrue(page.evaluate("!active.dirty && !active.removed.length"))
+
+    def test_replace_panel_while_drawing(self):
+        page, _ = self.first_view()
+        page.evaluate("""() => {
+            const host = $("outline");
+            const observer = new MutationObserver(() => {
+                if (!host.inert || !host.querySelector("[data-ref]")) return;
+                observer.disconnect();
+                window.replaced = active.panelWork;
+                $("elementTabs").querySelector('[data-pane="interface"]').click();
+            });
+            observer.observe(host, {childList:true});
+            resume();
+        }""")
+        page.evaluate("openingForm.then(() => {})")
+        self.assertTrue(page.evaluate("""() => window.replaced?.signal.aborted &&
+            active.leftPane === "interface" && !$("outline").inert && !$("formData").inert &&
+            !$("outline").querySelector(".elementLine") && !$("outline").hasAttribute("aria-busy")"""))
+
     def test_close_during_properties(self):
         page, _ = self.first_view()
         page.evaluate("closeOwners(tabs.slice())")

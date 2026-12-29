@@ -1219,7 +1219,7 @@ class Dump:
         return {"Version85": "light", "Taxi": "taxi"}.get(selected, default)
 
     def form(self, rel, raw=None, *, source=..., picture_sources=None, copied=None, minimal=False, preview=None,
-             defer_bases=False):
+             defer_bases=False, first_view=False):
         root=xml(self.path(rel) if raw is None else raw)
         if root.tag!='Form': raise ValueError(tr('Нет описания управляемой формы'))
         reader = self
@@ -1283,6 +1283,9 @@ class Dump:
             import dynamic_list
             data = dynamic_list.settings(attr)
             kind, _, source = data["table"].partition('.')
+            if first_view:
+                list_sources[name] = dict(kind=kind, source=source)
+                return
             import list_sections
             list_sources[name] = dict(kind=kind, source=source, settings=data, sections=list_sections.describe(attr),
                                       userSettings=list_sections.user_settings(attr))
@@ -1306,6 +1309,8 @@ class Dump:
         for attr in attributes.values():
             if attr.findtext('Type/Type', '').split(':')[-1] == 'DynamicList':
                 list_source(attr)
+            if first_view:
+                continue
             for column in attr.findall('Columns/Column'):
                 key = attr.get('name', '') + '.' + column.get('name', '')
                 if key in bindings:
@@ -1359,6 +1364,33 @@ class Dump:
                 pictures[ref] = reader.preview_picture(ref)
             return ref
 
+        def control_pictures(x, command, fields):
+            formatted = x.find("Title[@formatted='true']")
+            if formatted is not None:
+                fields['formattedTitle']=True
+                for content in formatted.findall("item/content"):
+                    for match in TITLE_IMAGE.finditer(content.text or ""):
+                        if len(pictures) >= 128:
+                            break
+                        key = match[1]
+                        pictures[key] = None
+                        title_images[key] = key[2:].lower()
+            if command is not None:
+                fields['commandRepresentation']=command.findtext('Representation','Auto')
+            own = item_picture(x)
+            inherited = item_picture(command)
+            if x.find("HeaderPicture") is not None:
+                fields["HeaderPicture"] = item_picture(x, "HeaderPicture")
+            if x.tag in ("PictureField", "InputField"):
+                key = "ValuesPicture" if x.tag == "PictureField" else "ChoiceButtonPicture"
+                reference = item_picture(x, key)
+                if reference:
+                    fields[key] = reference
+            if own or inherited:
+                fields.update(picture=own or inherited, ownPicture=own, commandPicture=inherited)
+
+        parts = {}
+
         def control(x,ref):
             n=x.get('name','')
             data=x.findtext('DataPath','')
@@ -1379,6 +1411,13 @@ class Dump:
                 if cmd not in common_commands:
                     common_commands[cmd] = reader.preview_properties(cmd, 'CommonCommand')
                 command = common_commands[cmd]
+            if first_view:
+                control_pictures(x, command, {})
+                for child, child_ref in indexed(x, ref):
+                    if child.get("name") and (child.tag == "AutoCommandBar" or child.tag.endswith("Addition")):
+                        parts[child.get("name")] = child_ref
+                return dict(ref=ref, name=n, children=[control(c, r) for c, r in indexed(x, ref, "ChildItems")],
+                            bar=[control(c, r) for c, r in indexed(x, ref, "AutoCommandBar", "ChildItems")])
             if command is not None and not title:
                 title = localized(command, 'Title') or localized(command, 'Synonym')
             fields={k:x.findtext(k) for k in ('Group','Representation','ShowTitle','TitleLocation','Visible',
@@ -1420,29 +1459,7 @@ class Dump:
                                 lengths[target]['inputCodeLength'] = props.findtext('CodeLength')
                     fields.update(lengths[target])
             color_refs.update(fields[key] for key in color_keys if key in fields)
-            formatted = x.find("Title[@formatted='true']")
-            if formatted is not None:
-                fields['formattedTitle']=True
-                for content in formatted.findall("item/content"):
-                    for match in TITLE_IMAGE.finditer(content.text or ""):
-                        if len(pictures) >= 128:
-                            break
-                        key = match[1]
-                        pictures[key] = None
-                        title_images[key] = key[2:].lower()
-            if command is not None:
-                fields['commandRepresentation']=command.findtext('Representation','Auto')
-            own = item_picture(x)
-            inherited = item_picture(command)
-            if x.find("HeaderPicture") is not None:
-                fields["HeaderPicture"] = item_picture(x, "HeaderPicture")
-            if x.tag in ("PictureField", "InputField"):
-                key = "ValuesPicture" if x.tag == "PictureField" else "ChoiceButtonPicture"
-                reference = item_picture(x, key)
-                if reference:
-                    fields[key] = reference
-            if own or inherited:
-                fields.update(picture=own or inherited, ownPicture=own, commandPicture=inherited)
+            control_pictures(x, command, fields)
             for key in ('InputHint','NonselectedPictureText','EditFormat','Format','ToolTip','FooterText'):
                 if x.find(key) is not None:
                     fields[key]=localized(x,key)
@@ -1486,9 +1503,9 @@ class Dump:
         if not self.external and (main_type.startswith("cfg:DocumentObject.") or
                                   any(info["kind"] == "Document" for info in list_sources.values())):
             target = main_type.replace("cfg:DocumentObject.", "Document.", 1)
-            if defer_bases:
+            if first_view or defer_bases:
                 layout["pendingBases"] = target
-            bases = set() if defer_bases else reader.document_bases()
+            bases = set() if first_view or defer_bases else reader.document_bases()
             layout["canCreateBasedOn"] = target in bases
             for info in list_sources.values():
                 info["canCreateBasedOn"] = f"{info['kind']}.{info['source']}" in bases
@@ -1498,7 +1515,9 @@ class Dump:
             group.findtext('CommandSource') == 'Form' for form in forms for group in form.findall('AutoCommandBar//ButtonGroup')))
         global_source = any(g.findtext('CommandSource') == 'FormCommandPanelGlobalCommands' and
                             not g.findall('ChildItems/*') for form in forms for g in form.iter('ButtonGroup'))
-        if not self.external and (form_source or (global_source and ('Object.' in main_type or list_sources))):
+        # Without a dump index important_commands may visit every descriptor.
+        # The preview resolves automatic commands after placement.
+        if not first_view and not self.external and (form_source or (global_source and ('Object.' in main_type or list_sources))):
             targets = {}
             if 'Object.' in main_type:
                 layout['globalCommands'] = []
@@ -1545,9 +1564,9 @@ class Dump:
         if owner is not None:
             owner_xml = reader.owner(owner.relative_to(self.root).as_posix()) if reader is not self else (
                 xml(owner) if owner.is_file() else None)
-            if owner_xml is not None:
-                if preview is not None:
-                    preview["owner"] = ET.tostring(owner_xml, encoding="unicode")
+            if owner_xml is not None and preview is not None:
+                preview["owner"] = ET.tostring(owner_xml, encoding="unicode")
+            if owner_xml is not None and not first_view:
                 type_sources.append(owner_xml)
                 props=owner_xml.find('*/Properties')
                 if props is not None:
@@ -1576,6 +1595,9 @@ class Dump:
                         standard.setdefault('Date', {})['dataType'] = TYPE_NAMES['DateTime']
                         number = standard.setdefault('Number', {})
                         number['length'] = props.findtext('NumberLength', '0')
+        if first_view:
+            layout["parts"] = parts
+            return layout
         layout['numericTypes'] = sorted(TYPE_NAMES['DefinedType'] + '.' + t.split('.', 1)[1]
                                   for t in {e.text for src in type_sources for e in src.iter('TypeSet')}
                                   if t and t.startswith('cfg:DefinedType.') and base_types(t) == {'xs:decimal'})

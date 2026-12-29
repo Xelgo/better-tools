@@ -129,6 +129,7 @@ window.formCoreBridge = (() => {
       for (const child of [...node.children || [], ...node.bar || []]) visit(child);
     }
     visit(doc.layout);
+    if (doc.firstView) for (const [name, ref] of Object.entries(doc.layout.parts)) names.set(name, ref);
     const commands = new Map(model.commands.map(cmd => ["Form.Command." + cmd.name, cmd.properties]));
     for (const node of doc.nodes || []) {
       if (node.kind.endsWith("Addition") || node.kind === "AutoCommandBar") names.set(node.name, node.id);
@@ -279,6 +280,12 @@ window.formCoreBridge = (() => {
         if (event.key === "F4" && !event.altKey && !event.ctrlKey && !event.metaKey) {
           event.preventDefault();
           $("panelToggle").click();
+        } else if (event.key === "Delete" && !event.repeat && frame.t.ref) {
+          event.preventDefault();
+          const ref = frame.t.ref;
+          formOpening.whenReady(frame.t, () => {
+            if (frame.t.ref === ref) $("preview").dispatchEvent(new KeyboardEvent("keydown", event));
+          });
         }
         return;
       }
@@ -540,9 +547,10 @@ window.formCoreBridge = (() => {
       if (request.doc.firstView) {
         const first = Promise.withResolvers();
         frame.complete = frame.resolver.resolve(source.file, xml, context => {
-          // If the index arrived during iframe startup, include its commands
-          // in this layout. A slow lookup must never hold up the first page.
-          if (!frame.bases?.ready) first.resolve(context);
+          // Coalesce commands already arriving this frame. Even with a warm
+          // index there may still be many titles and pictures to read.
+          if (frame.bases?.ready) requestAnimationFrame(() => first.resolve(context));
+          else first.resolve(context);
         });
         frame.context = Promise.race([first.promise, frame.complete]);
       } else frame.context = frame.resolver.resolve(source.file, xml);
@@ -655,8 +663,7 @@ window.formCoreBridge = (() => {
     const before = drawn?.doc, doc = t.doc;
     if (!before?.firstView) return;
     if (before.revision !== doc.revision || before.stamp !== doc.stamp ||
-        JSON.stringify(before.formPreview) !== JSON.stringify(doc.formPreview) ||
-        JSON.stringify(before.layout.pictures) !== JSON.stringify(doc.layout.pictures)) {
+        JSON.stringify(before.formPreview) !== JSON.stringify(doc.formPreview)) {
       t.ref = doc.nodes[0].id;
       release(frame);
       frame.remove();
@@ -664,7 +671,10 @@ window.formCoreBridge = (() => {
     }
     t.firstPanels = true;
     drawn.doc = doc;
-    drawn.settings = frame.commandsChanged ? null : settingsOf(t, drawn.look);
+    // An automatic command can add its own picture. Keep the first page and
+    // its selection until the renderer replaces the scene with scroll restored.
+    const picturesChanged = JSON.stringify(before.layout.pictures) !== JSON.stringify(doc.layout.pictures);
+    drawn.settings = frame.commandsChanged || picturesChanged ? null : settingsOf(t, drawn.look);
     drawn.key = "{}";
     frame.map = index(t, drawn.model);
     mark(frame);
