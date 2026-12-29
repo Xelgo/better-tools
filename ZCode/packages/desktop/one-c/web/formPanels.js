@@ -446,7 +446,8 @@ function* formDataRows(t, groups, focus) {
       '<div>'+arrow+'<button data-field="'+esc(id)+'" title="'+esc(hint)+'">'+formNodeIcon(t,n)+'<span>'+esc(name)+'</span></button></div>'+
       (attr?'<span class="usage">'+usage+'</span>':"")+
       (listed?savedCell(n,depth,path,root,type):"")+
-      (cmd && type && !inherited ? '<button class="formActionLink" data-handler="'+esc(type)+`" title="${esc(tr("Открыть обработчик · {handler}", { handler: type }))}`+'"><span>'+esc(type)+'</span>'+icon("arrow-up-right")+'</button>' :
+      (cmd && !inherited && t.doc.bindingInfo ? '<div data-action-ref="'+esc(id)+'">'+
+        (type ? '<button class="formActionLink" data-handler="'+esc(type)+`" title="${esc(tr("Открыть обработчик · {handler}", { handler: type }))}`+'"><span>'+esc(type)+'</span>'+icon("arrow-up-right")+'</button>' : "") + '</div>' :
       '<span title="'+esc(tooltip)+'">'+esc(primary?"("+text+")":text)+'</span>')+'</div>'+(open ? inner : "");
   }
   host.classList.toggle("attributeList",attr);
@@ -471,6 +472,8 @@ function* formDataRows(t, groups, focus) {
     });
   }
   formBindings.commands(t,host);
+  for (const box of host.querySelectorAll("[data-action-ref]"))
+    formBindings.actionField(t, t.byId.get(box.dataset.actionRef), box);
   host.scrollTop=top;
   const fields = new Map(Array.from(host.querySelectorAll("[data-field]"), el => [el.dataset.field, el]));
   const visible = [...fields.keys()];
@@ -518,19 +521,20 @@ function* formDataRows(t, groups, focus) {
     button?.focus({preventScroll:true});
     if (e.type === "keydown") button?.scrollIntoView({block:"nearest"});
   }
-  host.oncontextmenu = attr ? e => {
+  const actionsFor = (node, member) => cmd ? formBindings.commandActions(t, member ? null : node) : attributeActions(t, node, member);
+  host.oncontextmenu = attr || cmd ? e => {
     if (active !== t || t.saving) return;
     e.preventDefault();
     const id = rowId(e);
     if (id) pick(e,id,false);
     const member = members.get(id);
-    const actions = attributeActions(t, t.byId.get(member?.parent || id), member);
+    const actions = actionsFor(t.byId.get(member?.parent || id), member);
     formRemoval.showMenu(t, e, add => actions.forEach(args => add(...args)));
   } : null;
-  host.onkeydown = attr ? e => {
+  host.onkeydown = attr || cmd ? e => {
     if (active !== t || t.saving || !e.target.closest("[data-field]")) return;
     const id = rowId(e);
-    if ((e.ctrlKey || e.metaKey) && !e.altKey && e.code === "KeyA") {
+    if (attr && (e.ctrlKey || e.metaKey) && !e.altKey && e.code === "KeyA") {
       e.preventDefault();
       return pick(e, id, true, true);
     }
@@ -548,7 +552,7 @@ function* formDataRows(t, groups, focus) {
     e.preventDefault();
     $("context").hidden = true;
     pick(e, rowId(e), false);
-    const action = attributeActions(t, t.byId.get(t.ref), t.formMember).find(item => item[4] === shortcut);
+    const action = actionsFor(t.byId.get(t.ref), t.formMember).find(item => item[4] === shortcut);
     if (action && !action[2]) action[3]();
   } : null;
   host.onchange = e => {
@@ -576,7 +580,8 @@ function* formDataRows(t, groups, focus) {
   host.onclick = e => {
     if (e.target.closest("[data-saved], [data-always]")) return;
     const handler=e.target.closest("[data-handler]")?.dataset.handler;
-    if(handler) return openHandler(t,handler);
+    if(handler) return openHandler(t,handler,true);
+    if (e.target.closest(".commandAction")) return;
     const key = e.target.closest("[data-expand]")?.dataset.expand;
     if (key) {
       if (t.openFields.has(key)) t.openFields.delete(key);
@@ -587,12 +592,14 @@ function* formDataRows(t, groups, focus) {
     const id = rowId(e);
     if (!id) return;
     const node = members.get(id) || t.byId.get(id);
-    if (e.detail === 2 && formList.settings(t, node)) {
+    if (e.detail === 2 && cmd && node?.kind === "Command" && formProp(t, node, "Action")) {
+      openHandler(t, formProp(t, node, "Action"), true);
+    } else if (e.detail === 2 && formList.settings(t, node)) {
       formList.open(t, node);
     } else if (e.detail === 2 && metadataTools.editableType(t, t.byId.get(id))) {
       // 第一次选择会重建行，浏览器可能不再向原节点发送 dblclick。
       metadataTools.changeType(t, t.byId.get(id));
-    } else pick(e,id,attr || members.has(id));
+    } else pick(e,id,attr || cmd || members.has(id));
   };
 }
 // Selecting another visible control changes neither the tree rows nor the data panel.
@@ -749,18 +756,13 @@ document.addEventListener("keydown", (event) => {
 });
 $("formProperties").onclick=()=>$("panelToggle").click();
 for(const id of ["outline","formData"]) $(id).ondblclick = e=>{
-  if (e.target.closest("[data-saved]")) return;
+  if (e.target.closest("[data-saved],.commandAction")) return;
   const row = e.target.closest(id === "formData" ? ".dataRow" : "[data-ref]");
   const ref = id === "formData" ? row?.querySelector("[data-field]")?.dataset.field : row?.dataset.ref;
   const target = active?.byId?.get(ref);
   if (target && !e.target.closest("[data-expand]") && metadataTools.editableType(active, target) &&
       !document.querySelector("dialog[open]")) {
     metadataTools.changeType(active, target);
-    return;
-  }
-  const node=active?.mode==="form" && active.byId.get(active.ref);
-  if (node?.kind==="Command" && id==="formData" && formProp(active,node,"Action")) {
-    openHandler(active, formProp(active,node,"Action"));
     return;
   }
   if (active.mode==="form" && active.panelClosed && e.target.closest("[data-ref],[data-field]")) $("panelToggle").click();

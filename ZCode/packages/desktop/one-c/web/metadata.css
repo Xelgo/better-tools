@@ -310,6 +310,27 @@
 }
 .dataRow .formActionLink:hover { text-decoration: underline; }
 .dataRow .formActionLink svg { flex-shrink: 0; }
+.commandAction {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.commandAction input, .commandAction select { min-width: 0; flex: 1; }
+.commandAction :is(input, .formActionLink) + select {
+  flex: 0 0 22px;
+  width: 22px;
+  padding: 0;
+  text-indent: -999px;
+}
+.commandAction select option { text-indent: 0; }
+.dataRow .commandAction select { height: 20px; border: 0; background-color: transparent; font: inherit; }
+.dataRow .commandAction button:not(.formActionLink), #palette .commandAction button {
+  flex: none;
+  width: 22px;
+  padding: 3px;
+  color: var(--accent);
+}
+.commandAction button svg { width: 14px; height: 14px; }
 
 #newListColumns {max-height:38vh; overflow:auto}
 #newListColumns summary {cursor:pointer; padding:6px 0}

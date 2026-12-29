@@ -329,6 +329,123 @@ window.formBindings = (() => {
   function launch(t, ...args) {
     open(t, ...args).catch(error);
   }
+  function writable(t, node) {
+    return node?.kind === "Command" && t.doc.bindingInfo && node.support && t.support &&
+      !["borrowed", "source"].includes(node.extensionOrigin);
+  }
+  function handlers(t) {
+    const model = t.moduleTab?.model;
+    if (!model) return t.doc.bindingInfo.handlers;
+    // 模块未保存时，以编辑器当前版本为准，不能使用打开表单时的过程列表。
+    const { methods, routines } = bslOutline(model);
+    const procedures = new Set(methods.filter(m => m.kind === "Процедура").map(m => m.line));
+    return routines.filter(r => procedures.has(r.line) &&
+      ["наклиенте", "atclient", "наклиентенасерверебезконтекста", "atclientatservernocontext"].includes(r.directive) &&
+      [...r.variables.values()].filter(v => v.kind === "Параметр").length === 1).map(r => r.name);
+  }
+  function actionField(t, node, box, label) {
+    const current = formProp(t, node, "Action");
+    const locked = !writable(t, node);
+    const input = label && document.createElement("input");
+    const picker = document.createElement("select");
+    box.classList.add("commandAction");
+    const reset = () => {
+      if (input) input.value = current;
+      picker.value = current;
+    };
+    function change(value) {
+      const name = value.trim();
+      if (locked || t.byId.get(node.id) !== node || name === current) return reset();
+      const handler = name && handlers(t).find(n => n.toLowerCase() === name.toLowerCase());
+      if (name && !handler) {
+        reset();
+        return status(tr("Выберите клиентскую процедуру с одним параметром."), true);
+      }
+      formElementsDraft.editCommand(t, {name: node.name, handler}).catch(e => {
+        reset();
+        error(e);
+      });
+    }
+    if (input) {
+      input.id = label.htmlFor = "commandAction";
+      input.value = current;
+      input.disabled = locked;
+      input.autocomplete = "off";
+      input.onchange = () => change(input.value);
+      input.onkeydown = e => {
+        if (e.key === "Escape") reset();
+        if (e.key === "Enter") {
+          e.preventDefault();
+          input.blur();
+        }
+      };
+      box.append(input);
+    }
+    picker.title = tr("Выбрать обработчик");
+    picker.setAttribute("aria-label", picker.title + " · " + node.name);
+    picker.disabled = locked;
+    function populate() {
+      const names = handlers(t);
+      picker.replaceChildren(new Option(tr("Нет привязки"), ""));
+      for (const name of names) picker.add(new Option(name, name));
+      if (current && !names.includes(current)) {
+        const missing = new Option(current, current);
+        missing.disabled = true;
+        picker.add(missing);
+      }
+      picker.value = current;
+      picker.onfocus = picker.onpointerdown = null;
+    }
+    if (input) populate();
+    else {
+      // 仅展开行内下拉框时填充，避免为每条命令重复解析模块和创建所有选项。
+      picker.add(new Option(current || tr("Нет привязки"), current));
+      picker.onfocus = picker.onpointerdown = populate;
+    }
+    picker.onchange = () => change(picker.value);
+    box.append(picker);
+    function tool(glyph, title, click, disabled) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.title = title;
+      button.setAttribute("aria-label", title);
+      button.innerHTML = icon(glyph);
+      button.disabled = disabled;
+      button.onclick = click;
+      box.append(button);
+    }
+    if (current) tool("x", tr("Снять привязку · {handler}", {handler: current}), () => change(""), locked);
+    if (input && current) tool("search", tr("Открыть обработчик · {handler}", {handler: current}),
+      () => openHandler(t, current, true), false);
+  }
+  async function remove(t, node) {
+    const doc = t.doc;
+    const key = "form.command." + node.name.toLowerCase();
+    const buttons = doc.bindingInfo.buttons.filter(b => b.command.trim().toLowerCase() === key).map(b => b.name);
+    const message = [tr("Удалить команду «{name}»?", {name: node.name}),
+      buttons.length && tr("Кнопки останутся без команды · {buttons}", {buttons: buttons.join(", ")}),
+      tr("Процедура останется в модуле.")].filter(Boolean).join("\n");
+    if (!await ask(message, {title: tr("Удалить команду"), yes: tr("Удалить"), danger: true})) return;
+    if (active !== t || t.doc !== doc) throw Error(tr("Форма изменилась. Повторите действие."));
+    await formElementsDraft.editCommand(t, {name: node.name, remove: true});
+  }
+  function commandActions(t, node) {
+    const locked = !writable(t, node) || t.previewing || t.saving;
+    const handler = node && formProp(t, node, "Action");
+    function properties(edit) {
+      t.propQuery = $("filterProps").value = "";
+      selectItem(t, node.id, false, true);
+      if (edit) $("commandAction")?.select();
+      else $("filterProps").focus();
+    }
+    return [
+      [tr("Создать команду"), "plus", !t.doc.bindingInfo || !t.support, () => launch(t, "create")],
+      [tr("Изменить"), "pencil", locked, () => properties(true), "F2"],
+      [tr("Удалить"), "trash-2", locked, () => remove(t, node).catch(error), "Alt+Shift+Del"],
+      [tr("Перейти"), "arrow-up-right", !handler, () => openHandler(t, handler, true), "F12"],
+      [tr("Свойства"), "sliders-horizontal", !node, () => properties(false), "Alt+Enter"],
+    ];
+  }
   function toolbar(t) {
     $("formPurpose").hidden = !t.doc.documentPurpose;
     $("formPurpose").disabled = !t.support;
@@ -354,5 +471,5 @@ window.formBindings = (() => {
     }
     host.prepend(bar);
   }
-  return { toolbar, commands, launch, syncModule, callFields };
+  return { toolbar, commands, launch, syncModule, callFields, actionField, commandActions };
 })();

@@ -6,11 +6,11 @@ from pathlib import Path
 from xml.sax.saxutils import escape
 
 from creation import owner_chain, validate_name
-from metadata import xml
+from metadata import existing_name, xml
 from module_methods import Module, insertion
 from module_rules import conflict_message, NO_CONTEXT
 from module_slots import FORM_METHODS
-from properties import _spans
+from properties import _spans, inspect_xml
 from form_events import CALL_TYPES, available, target as event_target, describe_events
 from extension_forms import borrowed_items, original
 
@@ -290,6 +290,60 @@ def bind(raw, button, command, handler, title, event=None, before_button=None, e
     else:
         assign(btn, "CommandName", target, ("Parameter", "ExtendedTooltip", "Events"))
     return apply()
+
+
+def edit(raw, spec, support, mode, original):
+    """Edit only a local command. The module and the buttons remain in place."""
+    if not isinstance(spec, dict) or not (spec.keys() == {"name", "handler"} or
+                                         spec.keys() == {"name", "remove"} and spec["remove"] is True):
+        raise ValueError(tr("Укажите команду формы"))
+    name = existing_name(spec["name"])
+    root = xml(raw)
+    matches = [c for c in root.findall("Commands/Command") if c.get("name", "").casefold() == name.casefold()]
+    if len(matches) != 1 or matches[0].get("name") != name:
+        raise ValueError(tr("Команда формы «{name}» не найдена или неоднозначна.", {"name": name}))
+    command = matches[0]
+    inherited = borrowed_items(root)
+    if command in inherited or original is not None and any(
+            c.get("name", "").casefold() == name.casefold() for c in original.findall("Commands/Command")):
+        raise ValueError(tr('Команда "{command}" принадлежит основной форме. Укажите другое имя.', {"command": name}))
+    refs = {root: "0"}
+    for parent in root.iter():
+        for index, item in enumerate(parent):
+            refs[item] = f"{refs[parent]}.{index}"
+    touched = {command}
+    edits = {}
+    if spec.get("remove"):
+        edits[refs[command]] = b""
+        target = "form.command." + name.casefold()
+        for button in buttons(root):
+            for link in button.findall("CommandName"):
+                if (link.text or "").strip().casefold() != target:
+                    continue
+                if button in inherited or link.attrib or len(link):
+                    raise ValueError(tr("Составная привязка доступна только для просмотра"))
+                touched.add(button)
+                edits[refs[link]] = b"<CommandName>0</CommandName>"
+    else:
+        actions = command.findall("Action")
+        if len(actions) > 1 or any(a.attrib or len(a) for a in actions):
+            raise ValueError(tr("Составная привязка доступна только для просмотра"))
+        if spec["handler"] == "" and actions:
+            edits[refs[actions[0]]] = b""
+    if not mode:
+        raise ValueError(tr("Форма доступна только для чтения"))
+    if support.rules:
+        nodes = inspect_xml(raw)["nodes"]
+        support.annotate(nodes, mode)
+        writable = {n["id"] for n in nodes if n["support"]}
+        if any(refs[item] not in writable for item in touched):
+            raise ValueError(tr("Изменение элемента запрещено правилами поддержки"))
+    if "handler" in spec and spec["handler"] != "":
+        return bind(raw, None, name, existing_name(spec["handler"]), ""), name
+    spans = _spans(raw, edits, whole=True)
+    for ref, (start, end) in sorted(spans.items(), key=lambda pair: pair[1], reverse=True):
+        raw = raw[:start] + edits[ref] + raw[end:]
+    return raw, None if spec.get("remove") else name
 
 
 def save(dump, rel, raw, binding, data, revision, document, commit, conflict):

@@ -538,6 +538,11 @@ window.formPropertyGroups = (() => {
     const primary = titleMode && formPrimaryTitle(t, node);
     const props = node.props.filter((p) => p.key !== "BaseForm" && !known.has(p.event) && p !== titleMode &&
       !(primary && p.key === "Title" && p !== primary));
+    if (node.kind === "Command" && info && node.extensionOrigin !== "source") {
+      const index = props.findIndex(p => p.key === "Action");
+      const action = index < 0 ? { id: node.id + "@Action", key: "Action", value: "" } : props.splice(index, 1)[0];
+      props.push({ ...action, kind: "commandAction", label: tr("Действие"), group: tr.mark("Основные") });
+    }
     if (primary) props[props.indexOf(primary)] = { ...primary, titleMode };
     const result = [];
     if (node.kind === "Attribute" && node.parent === "0") {

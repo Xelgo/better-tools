@@ -515,7 +515,11 @@ function propertyRow(t, node, p, central, lists) {
   row.onpointerenter = describe;
   const qualifier = p.group === tr.mark("Тип данных");
   const editor = t.mode === "form" ? formPropertyEditor(p) : p.kind;
-  if (editor === "commandSet") {
+  if (p.kind === "commandAction") {
+    const box = document.createElement("div");
+    formBindings.actionField(t, node, box, label);
+    row.append(box);
+  } else if (editor === "commandSet") {
     row.append(formPropertyGroups.commandSet(t, node, p, label));
   } else if (editor === "userVisible") {
     row.append(formPropertyGroups.visibility(t, node, p, label));
