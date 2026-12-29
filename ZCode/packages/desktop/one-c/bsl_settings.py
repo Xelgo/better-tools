@@ -191,7 +191,31 @@ def disabled(settings):
     return rules.keys() == RULES.keys() and not any(rules.values())
 
 
-def native_rules(project):
+def json_options(data, configuration):
+    """ProjectConfig → TomlConfig in BSL Analyzer 0.4.10. The IDE owns the source root."""
+    aliases = {"targetPlatformVersion": "target_platform_version", "minPlatformVersion": "min_platform_version",
+               "compatibilityMode": "compatibility_mode", "platformHelp": "platform_help", "codeLens": "code_lens"}
+    supported = {"diagnostics", "formatting", "features", "analysis", "output", "search", *aliases.values()}
+    options = {aliases.get(k, k): v for k, v in data.items() if aliases.get(k, k) in supported}
+    sources = {k: data[k] for k in ("extensions", "externals") if configuration and k in data}
+    ignored = data.keys() - supported - aliases.keys() - sources.keys() - {"configurationRoot"}
+
+    def rename(table, **keys):
+        return {keys.get(k, k): v for k, v in table.items()}
+
+    if isinstance(options.get("analysis"), dict):
+        options["analysis"] = rename(options["analysis"], diffBase="diff_base", ignoredAuthors="ignored_authors")
+    search = options.get("search")
+    if isinstance(search, dict) and isinstance(search.get("baseline"), dict):
+        baseline = rename(search["baseline"], workspaceCode="workspace_code")
+        if isinstance(baseline.get("postgres"), dict):
+            baseline["postgres"] = rename(baseline["postgres"], vaultRoleBase="vault_role_base",
+                                          credentialHelper="credential_helper")
+        options["search"] = dict(search, baseline=baseline)
+    return options, sources, sorted(ignored)
+
+
+def native_rules(project, *, ignored=None, workspace=None):
     """Known nonstandard defaults, before applying the selected profile."""
     from bsl_service import SETTINGS, UNRESOLVED_NAME
     if not project:
@@ -208,6 +232,9 @@ def native_rules(project):
                 return {}
             text = file.read_text("utf-8-sig")
             data = tomllib.loads(text) if name.endswith(".toml") else json.loads(text)
+            if (ignored is not None and name.endswith(".json") and isinstance(data, dict)
+                    and (project.get("owner") or workspace.runtime.is_relative_to(folder))):
+                ignored[project["id"]] = json_options(data, project["kind"] == "configuration")[2]
             values = data.get("diagnostics", {}).get("parameters", {})
             return {k: v for k, v in values.items() if k in ANALYZER_CODES}
     except (AttributeError, OSError, ValueError, RecursionError):
@@ -236,10 +263,11 @@ def command(workspace, body):
         if body.get("revision") != workspace.state["revision"]:
             raise ValueError(tr("Список проектов изменился. Откройте настройки заново."))
         if body.get("op") == "read":
-            native = {key: native_rules(p) for key, p in scopes.items()}
+            ignored = {}
+            native = {key: native_rules(p, ignored=ignored, workspace=workspace) for key, p in scopes.items()}
             stamps, errors = {}, {}
             return dict(stamps=stamps, errors=errors, defaults=DEFAULTS, limits=LIMITS, rules=RULES, local=CODES, parameters=PARAMETERS,
-                        native={k: native_parameters(values) for k, values in native.items()},
+                        ignoredJsonFields=ignored, native={k: native_parameters(values) for k, values in native.items()},
                         activation={k: {c: v is not False for c, v in values.items()} for k, values in native.items()},
                         scopes={k: read(workspace, p, stamps=stamps, errors=errors) for k, p in scopes.items()})
         changes = body.get("changes")

@@ -293,6 +293,13 @@ window.bslSettings = (() => {
           ${button("bslReset", tr("Восстановить по умолчанию"))}
           <input hidden type="file" id="bslSettingsFile" accept=".json,application/json"></div>
         <div role="status" id="bslResult"></div>`;
+      const ignored = state.ignoredJsonFields[scope];
+      if (ignored?.length) {
+        const warning = document.createElement("div");
+        warning.textContent = tr("При переносе настроек в TOML анализатор пропустит поля JSON — {fields}.",
+          { fields: ignored.join(", ") });
+        panel.prepend(warning);
+      }
       for (const [key, path] of Object.entries(state.errors)) {
         const warning = document.createElement("div"), reset = document.createElement("button");
         warning.textContent = tr("Не удалось прочитать настройки BSL из файла {path}.", { path });

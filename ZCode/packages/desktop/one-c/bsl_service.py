@@ -237,6 +237,42 @@ def search_code(dump, query, case_sensitive, limit, skip=(), *, panel=None, scop
     return result(False)
 
 
+def anchor_paths(data, folder):
+    # 临时配置文件的相对路径仍从项目目录算起。
+    def anchor(entry, *keys):
+        for key in keys:
+            if not isinstance(entry, dict):
+                return
+            parent, entry = entry, entry.get(key)
+        if isinstance(entry, str):
+            parent[key] = (folder / entry).as_posix()
+
+    for name in ("platformHelp", "platform_help"):
+        anchor(data, name, "path")
+    for name in ("extensions", "externals"):
+        entries = data.get(name)
+        for i, entry in enumerate(entries if isinstance(entries, list) else []):
+            if isinstance(entry, str):
+                entries[i] = (folder / entry).as_posix()
+            else:
+                anchor(entry, "path")
+    for key in ("path", "directory"):
+        anchor(data, "diagnostics", "baseline", key)
+    anchor(data, "search", "baseline", "embedding", "tokenizerFile")
+
+
+def toml_fields(options):
+    # TOML 内联表也要引用 JSON 的键，不能把包含点或换行符的键当成配置指令。
+    def literal(value):
+        if isinstance(value, dict):
+            return "{" + ", ".join(f"{literal(k)} = {literal(v)}" for k, v in value.items() if v is not None) + "}"
+        if isinstance(value, list):
+            return "[" + ", ".join(literal(item) for item in value if item is not None) + "]"
+        return json.dumps(value, ensure_ascii=False, allow_nan=False).replace("\x7f", "\\u007f")
+
+    return "".join(f"{key} = {literal(value)}\n" for key, value in options.items() if value is not None)
+
+
 class LanguageServer:
     @staticmethod
     def configuration_dump(dump):
@@ -265,7 +301,7 @@ class LanguageServer:
         self.platform_version = platform_version if re.fullmatch(r"\d+(\.\d+){2,3}", platform_version) else ""
         self.platform = None
         self.external_root = None
-        self.json_root = None
+        self.ignored_json_fields = []
         self.analysis_dir = None
         self.loaded = threading.Event()
         self.closed = False
@@ -350,23 +386,12 @@ class LanguageServer:
         # On direct open [source].exclude would also remove the EPF root
         # inside Workspace metadata. Only mirror the overlapping source root.
         from sources import inventory
-        files = inventory(source)
-        if target.is_dir():
-            for rel in inventory(target).keys() - files.keys():
-                (target / rel).unlink(missing_ok=True)
-        for rel in files:
+        for rel in inventory(source):
             if rel.lower().endswith((".xml", ".bsl")):
                 destination = target / rel
-                if destination.is_file() and filecmp.cmp(source / rel, destination, shallow=False):
-                    continue
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(source / rel, destination)
         return target
-
-    def _json_document(self, path):
-        if not self.json_root:
-            return path
-        return self.json_root / path.relative_to(self.dump.source_root)
 
     def _own_settings(self):
         return next((f for name in SETTINGS if (f := self.dump.source_root / name).is_file()), None)
@@ -424,8 +449,22 @@ class LanguageServer:
             return folder
         alone = (tuned or bool(self.analyzer_rules)) and not known
 
-        self.analysis_dir = temporary_directory(prefix="better-tools-bsl-", ignore_cleanup_errors=True)
-        root = Path(self.analysis_dir.name).resolve()
+        # 准备期间目录由启动线程持有，关闭窗口不用等外部处理的快照。
+        directory = temporary_directory(prefix="better-tools-bsl-", ignore_cleanup_errors=True)
+        root = Path(directory.name).resolve()
+        try:
+            self._write_settings(root, base, own, tuned, alone, excluded, skipped)
+            with self.lifecycle:
+                if not self.closed:
+                    self.analysis_dir = directory
+                    return root
+        finally:
+            if self.analysis_dir is not directory:
+                directory.cleanup()
+        return root
+
+    def _write_settings(self, root, base, own, tuned, alone, excluded, skipped):
+        folder = self.dump.source_root
 
         def quoted(path):
             return json.dumps(path.as_posix(), ensure_ascii=False)
@@ -441,9 +480,12 @@ class LanguageServer:
         elif alone:
             excluded = []
 
-        # JSON has no extends. Composite projects still require TOML for the source edges.
-        parameters = {"UnresolvedName": UNRESOLVED_NAME} if tuned and known else {}
-        if own and own.suffix == ".json" and (self.analyzer_rules or self.configuration):
+        config = folder / "bsl-analyzer.toml"
+        settings = f"extends = {quoted(config)}\n" if config.is_file() else ""
+        parameters = {"UnresolvedName": UNRESOLVED_NAME} if tuned and not alone else {}
+        options, sources = {}, {}
+        if own and own.suffix == ".json":
+            from bsl_settings import json_options
             data = json.loads(checked(own).read_text("utf-8-sig"))
             if not isinstance(data, dict):
                 raise ValueError(tr("Не удалось прочитать настройки модулей BSL."))
@@ -451,46 +493,26 @@ class LanguageServer:
             parameters = diagnostics.setdefault("parameters", {}) if isinstance(diagnostics, dict) else None
             if not isinstance(parameters, dict):
                 raise ValueError(tr("Не удалось прочитать настройки модулей BSL."))
-            from bsl_settings import ANALYZER_CODES, native_parameters
-            portable = {k: v for k, v in parameters.items() if k in ANALYZER_CODES and type(v) is bool}
-            portable.update(native_parameters(parameters))
-            # JSON has no source.exclude and TOML cannot represent e.g. language.
-            # Only use the TOML bridge if the entire configuration survives it.
-            needs_exclusions = excluded or any(path.exists() for path in skipped)
-            lossless = (data.keys() == {"diagnostics"} and diagnostics.keys() == {"parameters"}
-                        and portable == parameters and same_volume(folder, root))
-            if self.configuration and (not needs_exclusions or not lossless):
-                if needs_exclusions:
-                    base = self.json_root = self._configuration_snapshot(folder, root / "configuration")
+            anchor_paths(data, folder)
+            options, sources, ignored = json_options(data, self.configuration)
+            # 工作区目录必须排除。其他目录不值得丢掉 JSON 字段，更不能用会过期的源码副本。
+            if self.configuration and not excluded and (
+                    ignored or not same_volume(folder, root) or not any(path.exists() for path in skipped)):
                 self._apply_rules(parameters)
-                data["configurationRoot"] = base.as_posix()
-                # Relative paths in a JSON file start at its original directory.
-                def anchor(entry, key):
-                    if isinstance(entry, dict) and isinstance(entry.get(key), str):
-                        entry[key] = (folder / entry[key]).as_posix()
-
-                for name in ("platformHelp", "platform_help"):
-                    anchor(data.get(name), "path")
-                for name in ("extensions", "externals"):
-                    entries = data.get(name)
-                    for i, entry in enumerate(entries if isinstance(entries, list) else []):
-                        if isinstance(entry, str):
-                            entries[i] = (folder / entry).as_posix()
-                        else:
-                            anchor(entry, "path")
-                for key in ("path", "directory"):
-                    anchor(diagnostics.get("baseline"), key)
+                data["configurationRoot"] = folder.as_posix()
                 (root / own.name).write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-                return root
-            parameters = portable
-
-        config = folder / "bsl-analyzer.toml"
-        settings = f"extends = {quoted(config)}\n" if config.is_file() else ""
+                return
+            self.ignored_json_fields = ignored
+        self._apply_rules(parameters, extends=config.is_file())
+        if parameters:
+            options.setdefault("diagnostics", {})["parameters"] = parameters
+        settings += toml_fields(options)
         if tuned and self.platform_version:
             settings += f'min_platform_version = "{self.platform_version}"\n'
-        if (tuned or self.analyzer_rules) and same_volume(folder, root):
+        if (tuned or self.analyzer_rules or excluded) and same_volume(folder, root):
             excluded += skipped
         settings += "[source]\n" if alone else f"[source]\nroot = {quoted(base)}\n"
+        settings += toml_fields(sources)
         if self.base_dump is not None or alone:
             # Never import another project's own edges. Each process receives
             # only the roots explicitly selected by its consumer.
@@ -521,19 +543,7 @@ class LanguageServer:
             # exclude 只接受相对配置文件的目录。服务目录和临时配置始终在工作区的同一卷上。
             paths = [Path(os.path.relpath(path, root)).as_posix() for path in excluded]
             settings += f"exclude = {json.dumps(paths, ensure_ascii=False)}\n"
-        self._apply_rules(parameters, extends=config.is_file())
-        if parameters:
-            settings += "[diagnostics.parameters]\n"
-            for code, value in sorted(parameters.items()):
-                if isinstance(value, dict):
-                    # The reader verifies identifiers against the catalog. JSON scalars and
-                    # string arrays use the same quoting rules as TOML basic strings.
-                    fields = ", ".join(f"{k} = {json.dumps(v, ensure_ascii=False)}" for k, v in value.items())
-                    settings += f"{code} = {{ {fields} }}\n"
-                else:
-                    settings += f"{code} = {str(value).lower()}\n"
         (root / "bsl-analyzer.toml").write_text(settings, encoding="utf-8")
-        return root
 
     def _start(self):
         try:
@@ -547,7 +557,10 @@ class LanguageServer:
                     return
                 if self.activity:
                     self.activity.log.step(tr("Запуск языкового сервера"))
-                folder = self._analysis_root()
+            folder = self._analysis_root()
+            with self.lifecycle:
+                if self.closed:
+                    return
                 if self.analyzer_host:
                     self.process = self.analyzer_host.open(self.provider, executable)
                 else:
@@ -814,6 +827,8 @@ class LanguageServer:
             result = dict(self._diagnose(uri, rel, text), revision=sha256(raw).hexdigest(), platform=self.platform)
             if saved:
                 result["textHash"] = sha256(lines(text).encode()).hexdigest()
+                if self.ignored_json_fields:
+                    result["ignoredJsonFields"] = self.ignored_json_fields
                 if self.disabled:
                     result["disabledByIDE"] = sorted(self.disabled)
             return result
@@ -825,7 +840,7 @@ class LanguageServer:
 
     def receiver_types(self, path, text, positions):
         """Read hovers from one saved module without replacing an editor draft."""
-        uri = self._json_document(path).as_uri()
+        uri = path.as_uri()
         with self.requests:
             lock = self.documents.setdefault(uri, threading.Lock())
         with lock:
@@ -877,8 +892,6 @@ class LanguageServer:
             return dict(state='unsupported')
         if action == 'projectFiles':
             if body.get('rebuild') and not self.skip_checks:
-                if self.json_root:
-                    self._configuration_snapshot(self.dump.source_root, self.json_root)
                 self.callers._build(reset=True)
             return dict(paths=[] if self.skip_checks else sorted(project_files(self.dump)))
         path = self.dump.path(body['path'])
@@ -888,15 +901,8 @@ class LanguageServer:
             if self.external_root:
                 self._refresh_external()
             elif not self.skip_analyzer:
-                document = self._json_document(path)
-                if self.json_root:
-                    if path.is_file():
-                        document.parent.mkdir(parents=True, exist_ok=True)
-                        shutil.copyfile(path, document)
-                    else:
-                        document.unlink(missing_ok=True)
                 self._send(method='workspace/didChangeWatchedFiles', params=dict(
-                    changes=[dict(uri=document.as_uri(), type=2 if path.is_file() else 3)]))
+                    changes=[dict(uri=path.as_uri(), type=2 if path.is_file() else 3)]))
             return dict(paths=self.callers.dependents(body['path']))
         if (action not in ('completion','signatureHelp','hover','close','diagnostic','checkFile')
                 or path.suffix.lower() != '.bsl'):
@@ -905,7 +911,7 @@ class LanguageServer:
             from module_slots import missing
             missing(self.dump,body['path'])
         document = self.external_root / path.relative_to(self.dump.root) if self.external_root else path
-        uri = self._json_document(document).as_uri()
+        uri = document.as_uri()
         if self.skip_checks and (action == 'diagnostic' or action == 'checkFile' and not body.get('saved')):
             return dict(skipped=True, items=[])
         if self.external_root and action in ('close','checkFile'):
