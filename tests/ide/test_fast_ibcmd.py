@@ -1,6 +1,7 @@
 """Read-only file exports with a real child process and a stand-in for the platform."""
 
 from hashlib import sha256
+from itertools import count
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -40,8 +41,8 @@ from pathlib import Path
 import json, os, sys, time
 
 root = Path(__file__).parent
-args = sys.argv[1:]
-with (root / "calls").open("a", encoding="utf8") as out:
+args = sys.argv[2:]
+with Path(sys.argv[1]).open("x", encoding="utf8") as out:
     print(json.dumps([args, os.getcwd(), dict(os.environ)]), file=out)
 mode = (root / "mode").read_text()
 if mode in ("pair", "abort", "cancel_pair"):
@@ -106,10 +107,13 @@ class FastExport(unittest.TestCase):
         self.mode("ok")
         self.stock = []
         spawn = subprocess.Popen
+        sequence = count()
 
         def fake(args, **options):
             if args[0] == self.exe:
-                return spawn([sys.executable, "-I", "-B", self.root / "child.py", *args[1:]], **options)
+                # Generation and export can start together. Separate records preserve launch order.
+                record = self.root / f"call-{next(sequence):04d}.json"
+                return spawn([sys.executable, "-I", "-B", self.root / "child.py", record, *args[1:]], **options)
             if args[0] != self.folder / program("ibcmd"):
                 return spawn(args, **options)
             self.stock.append(args)
@@ -135,8 +139,7 @@ class FastExport(unittest.TestCase):
         (self.root / "mode").write_text(value, "utf8")
 
     def calls(self):
-        path = self.root / "calls"
-        return [json.loads(line) for line in path.read_text("utf8").splitlines()] if path.exists() else []
+        return [json.loads(path.read_text("utf8")) for path in sorted(self.root.glob("call-*.json"))]
 
     def read(self, name=""):
         def run():
@@ -218,7 +221,7 @@ class FastExport(unittest.TestCase):
         self.assertEqual(ws.platform.progress["state"], "error", ws.platform.progress)
         self.assertIn("Проверьте логин и пароль 1С в свойствах приложения", ws.platform.progress["message"])
         self.assertTrue(self.stock)
-        self.assertEqual(len(self.calls()), 3)
+        self.assertEqual([row[0][2] for row in self.calls()], ["generation-id", "export", "generation-id"])
 
     def test_event_preserves_bytes(self):
         before = b'\xef\xbb\xbf<Form>\r\n<!--' + EVENT + b'--><![CDATA[' + EVENT + b']]><Table>\r\n'
