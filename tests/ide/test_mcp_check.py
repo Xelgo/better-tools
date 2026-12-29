@@ -958,14 +958,35 @@ class McpCheck(unittest.TestCase):
         self.electron_cache(cache, cache)
         self.electron_cache(None, self.ws.runtime / "platform-help")
 
-    def electron_cache(self, cache, expected):
+    def test_analyzer_threads(self):
+        self.serve()
+        names = ["BSL_VFS_READERS", "BSL_LSP_WORKERS", "RAYON_NUM_THREADS"]
+        (self.folder / "lsp").write_text(
+            f"process.stdout.write({json.dumps(names)}.map(name => process.env[name]).join(','))")
+        for cores, expected in [(1, "2,1,1"), (8, "2,3,3"), (9, "4,3,3"), (16, "4,7,7"), (32, "4,8,8"),
+                                (4, "5,6,7")]:
+            with self.subTest(cores=cores), patch.dict(os.environ), patch("os.cpu_count", return_value=cores):
+                for i, name in enumerate(names):
+                    os.environ.pop(name, None)
+                    if cores == 4:
+                        os.environ[name] = str(i + 5)
+                env = bsl_service.analyzer_environment(None)
+                self.assertEqual(",".join(env[k] for k in names), expected)
+                mock_cpu = f"""import os from 'node:os';
+                    import {{syncBuiltinESMExports}} from 'node:module';
+                    os.availableParallelism = () => {cores};
+                    syncBuiltinESMExports();
+                """
+                self.electron_cache(None, expected, mock_cpu + HOST)
+
+    def electron_cache(self, cache, expected, script=HOST):
         pipe = app.ElectronHost()
         with patch.object(pipe, "send") as send:
             pipe.open("override", shutil.which("node"), cache)
         frame = send.call_args.args[1].decode()
         host = BASE / "ZCode/packages/desktop/src/main/oneC/bslHost.ts"
         result = subprocess.run(
-            ["node", "--input-type=module", "-e", HOST, host.as_uri(), str(self.folder), str(self.ws.runtime / "tmp"), frame],
+            ["node", "--input-type=module", "-e", script, host.as_uri(), str(self.folder), str(self.ws.runtime / "tmp"), frame],
             stdin=subprocess.DEVNULL, capture_output=True, encoding="utf8", timeout=40)
         data = [line.split()[2] for line in result.stdout.splitlines() if line.startswith("1 data ")]
         self.assertEqual(b64decode("".join(data)).decode(), str(expected), result.stderr)

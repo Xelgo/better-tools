@@ -150,5 +150,11 @@ while True:
         log(method=method, uri=uri)
     elif method == "workspace/didChangeWatchedFiles":
         log(method=method, uris=[change["uri"] for change in params["changes"]])
+    elif method in ("textDocument/hover", "textDocument/signatureHelp") and enabled("assist"):
+        uri = params["textDocument"]["uri"]
+        assert "Расчёт(1)" in documents[uri][1]
+        answer = (dict(contents="Описание") if method.endswith("/hover")
+                  else dict(signatures=[dict(label="Расчёт(Сумма)")]))
+        send(id=message["id"], result=answer)
     elif "id" in message:
         send(id=message["id"], result=documents.get(params["textDocument"]["uri"], (0, None))[1])
