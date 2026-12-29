@@ -36,6 +36,31 @@ class FormBases(unittest.TestCase):
         self.assertEqual(form_preview.batch(dump, self.rel, request)["items"],
                          [row[1] if row else None for row in data["files"].values()])
 
+    def test_first_view_uses_only_form_resources(self):
+        self.change("First")
+        raw = self.dump.path(self.rel).read_bytes()
+        with patch.object(self.dump, "important_commands", wraps=self.dump.important_commands) as commands, \
+                patch.object(self.dump, "document_bases", wraps=self.dump.document_bases) as bases:
+            view = form_preview.first_view(self.dump, self.rel, raw, "current", "stamp")
+            commands.assert_not_called()
+            bases.assert_not_called()
+            full = self.dump.form(self.rel, raw)
+            commands.assert_called_once()
+            bases.assert_called_once()
+
+        def fields(node):
+            yield node["name"], node["ref"]
+            for child in node["children"] + node["bar"]:
+                yield from fields(child)
+
+        self.assertEqual(list(fields(view["layout"])), list(fields(full)))
+        self.assertEqual(view["layout"]["pictures"], full["pictures"])
+        self.assertEqual(view["layout"]["previewInterface"], full["previewInterface"])
+        self.assertTrue(view["layout"]["parts"])
+        self.assertIn(full["barRef"], view["layout"]["parts"].values())
+        self.assertIn("pendingBases", view["layout"])
+        self.assertNotIn("pendingBases", full)
+
     def test_stamps_and_replacement(self):
         for core in (reader_core.core, None):
             with self.subTest(native=bool(core)), patch.object(reader_core, "core", core):

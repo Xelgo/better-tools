@@ -33,7 +33,8 @@ def first_view(dump, rel, raw, revision, stamp):
         if source:
             preview["base"] = source[1].decode("utf-8-sig")
             minimal = describe_changes(raw, source[1], []).get("minimal", False)
-    layout = dump.form(rel, raw, source=source, minimal=minimal, preview=preview, defer_bases=True)
+    layout = dump.form(rel, raw, source=source, minimal=minimal, preview=preview,
+                       first_view=True)
     return dict(firstView=True, revision=revision, stamp=stamp, layout=layout,
                 formPreview=preview, extensionForm=dict(minimal=minimal))
 

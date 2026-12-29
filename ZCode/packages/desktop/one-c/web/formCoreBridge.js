@@ -129,6 +129,7 @@ window.formCoreBridge = (() => {
       for (const child of [...node.children || [], ...node.bar || []]) visit(child);
     }
     visit(doc.layout);
+    if (doc.firstView) for (const [name, ref] of Object.entries(doc.layout.parts)) names.set(name, ref);
     const commands = new Map(model.commands.map(cmd => ["Form.Command." + cmd.name, cmd.properties]));
     for (const node of doc.nodes || []) {
       if (node.kind.endsWith("Addition") || node.kind === "AutoCommandBar") names.set(node.name, node.id);
@@ -662,8 +663,7 @@ window.formCoreBridge = (() => {
     const before = drawn?.doc, doc = t.doc;
     if (!before?.firstView) return;
     if (before.revision !== doc.revision || before.stamp !== doc.stamp ||
-        JSON.stringify(before.formPreview) !== JSON.stringify(doc.formPreview) ||
-        JSON.stringify(before.layout.pictures) !== JSON.stringify(doc.layout.pictures)) {
+        JSON.stringify(before.formPreview) !== JSON.stringify(doc.formPreview)) {
       t.ref = doc.nodes[0].id;
       release(frame);
       frame.remove();
@@ -671,7 +671,10 @@ window.formCoreBridge = (() => {
     }
     t.firstPanels = true;
     drawn.doc = doc;
-    drawn.settings = frame.commandsChanged ? null : settingsOf(t, drawn.look);
+    // An automatic command can add its own picture. Keep the first page and
+    // its selection until the renderer replaces the scene with scroll restored.
+    const picturesChanged = JSON.stringify(before.layout.pictures) !== JSON.stringify(doc.layout.pictures);
+    drawn.settings = frame.commandsChanged || picturesChanged ? null : settingsOf(t, drawn.look);
     drawn.key = "{}";
     frame.map = index(t, drawn.model);
     mark(frame);
