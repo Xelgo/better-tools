@@ -187,6 +187,23 @@ class ServerDatabase(unittest.TestCase):
         self.assertTrue(any(e[0] == "warning" and path in e[1] for e in self.events))
         self.assertEqual([tool for tool, _ in self.calls()], ["ibcmd-rs"] * 3)
 
+    def test_cluster_form_events_with_login(self):
+        self.mode("events")
+        self.base.update(user="Jane")
+        self.base["database"].pop("isolated")
+        self.export()
+        path = "CommonForms/Search/Ext/Form.xml"
+        self.assertIn(b"cdf36690-e995-488f-877f-111111111111", (self.target / path).read_bytes())
+        self.assertTrue(any(e[0] == "warning" and path in e[1] and "кластер" in e[1] for e in self.events))
+        self.assertTrue(self.activity.fast_exported)
+        self.assertEqual([tool for tool, _ in self.calls()], ["ibcmd-rs"] * 3)
+
+    def test_server_generation_keeps_its_limit(self):
+        with patch.object(fast_ibcmd.reader_processes, "run_batch",
+                          wraps=fast_ibcmd.reader_processes.run_batch) as run:
+            project_setup.verify_generation(self.folder, self.base, "", self.activity, "a" * 40, scanning=True)
+        self.assertEqual(run.call_args.kwargs["timeout"], 60)
+
     def test_form_events_with_login(self):
         self.mode("events")
         self.base["user"] = "Jane"

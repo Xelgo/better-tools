@@ -214,19 +214,19 @@ def generation_id(folder, base, name, activity, label, *, timeout=None):
     return value
 
 
-def read_import_generation(folder, base, name, activity, *, verify=False):
+def read_import_generation(folder, base, name, activity, *, verify=False, scanning=False):
     label = (name or tr("Основная конфигурация")) + (tr(" · Сверка") if verify else "")
     if server_database.direct(base):
         return server_generation(folder, base, name, activity, label)
     if not name and current_execution(base).ibcmd:
-        value = fast_ibcmd.generation(folder, base, activity, label)
+        value = fast_ibcmd.generation(folder, base, activity, label, scanning=scanning)
         if value:
             return value
     return generation_id(folder, base, name, activity, label)
 
 
-def verify_generation(folder, base, name, activity, before):
-    if before and read_import_generation(folder, base, name, activity, verify=True) != before:
+def verify_generation(folder, base, name, activity, before, *, scanning=False):
+    if before and read_import_generation(folder, base, name, activity, verify=True, scanning=scanning) != before:
         label = name or tr("Основная конфигурация")
         raise ValueError(tr("Во время выгрузки изменились данные в базе · {label}. Повторите импорт.", {'label': format(label)}))
 
@@ -799,7 +799,7 @@ def scan_export(folder, base, name, activity, path, before, threads, *, fast=Fal
     if before:
         with activity.control.companion() as (child, submit):
             pending = submit(scan, child)
-            verify_generation(folder, base, name, activity, before)
+            verify_generation(folder, base, name, activity, before, scanning=True)
             show()
             result = pending.result()
     else:

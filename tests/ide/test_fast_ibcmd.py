@@ -318,6 +318,13 @@ class FastExport(unittest.TestCase):
         self.assertIn("Проверка версии в базе", self.activity.steps[0]["title"])
         self.assertEqual(sorted(row[0][2] for row in self.calls()), ["export", "generation-id"])
 
+    def test_generation_while_hashing_shares_disk_bandwidth(self):
+        with patch.object(reader_processes, "run_batch", wraps=reader_processes.run_batch) as run:
+            self.activity.control.run(project_setup.prepare_export, self.folder, self.base, self.root,
+                                      self.out, "", self.activity, 2)
+        limits = [call.kwargs["timeout"] for call in run.call_args_list if "generation-id" in call.args[0]]
+        self.assertEqual(limits, [120, 120] if hasattr(project_setup.core, "export_tree") else [60, 60])
+
     def test_memory_for_one_reader_keeps_fast_export_sequential(self):
         with (patch.object(fast_ibcmd, "available_memory", return_value=2 << 30),
               patch.object(reader_processes, "run_batch", wraps=reader_processes.run_batch) as run):

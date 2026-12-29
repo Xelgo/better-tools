@@ -88,7 +88,7 @@ def environment(work):
     return env
 
 
-def _read(family, base, work, target, on_return, *, extensions=False, on_started=None):
+def _read(family, base, work, target, on_return, *, extensions=False, on_started=None, scanning=False):
     operation = ["extension", "list"] if extensions else ["generation-id" if target is None else "export"]
     args = [BINARY, "infobase", "config", *operation, "--platform=" + family]
     direct = server_database.direct(base)
@@ -101,7 +101,7 @@ def _read(family, base, work, target, on_return, *, extensions=False, on_started
     if target is not None:
         args.append(target)
     # 并行读取同一文件时，代次查询与导出共享磁盘带宽。服务器查询仍有独立的 60 秒限制。
-    timeout = 120 if on_started is not None and not direct else 60
+    timeout = 120 if (on_started is not None or scanning) and not direct else 60
     try:
         result = reader_processes.run_batch(args, capture_output=True, cwd=work, env=environment(work),
                                             db_password=secret, timeout=timeout if target is None else None,
@@ -183,15 +183,15 @@ def extensions(folder, base):
     raise Unavailable(tr("не удалось прочитать список расширений"))
 
 
-def read_generation(family, base, on_return, on_started=None):
+def read_generation(family, base, on_return, on_started=None, *, scanning=False):
     with temporary_directory(prefix="bt-generation-") as work:
-        raw = _read(family, base, work, None, on_return, on_started=on_started).strip()
+        raw = _read(family, base, work, None, on_return, on_started=on_started, scanning=scanning).strip()
         if not re.fullmatch(rb"[a-fA-F0-9]{40}", raw):
             raise Unavailable(tr("не удалось прочитать версию конфигурации"))
         return raw.decode("ascii").lower()
 
 
-def generation(folder, base, activity, label):
+def generation(folder, base, activity, label, *, scanning=False):
     family = ready(folder, base, activity)
     if not family:
         return None
@@ -205,7 +205,7 @@ def generation(folder, base, activity, label):
     if activity:
         activity.step(tr("{label} · Проверка версии в базе", {"label": label}), server_database.command(base, "ibcmd-rs", "generation-id"))
     try:
-        return read_generation(family, base, activity.returned if activity else None)
+        return read_generation(family, base, activity.returned if activity else None, scanning=scanning)
     except Unavailable as exc:
         fallback(base, activity, str(exc))
     except (OSError, subprocess.TimeoutExpired):
@@ -274,11 +274,17 @@ def restore_form(folder, base, root, rel, guid, activity, on_return):
 
     reader_processes.check_batch()
     path = rel.as_posix()
-    if not base.get("user"):
+    attached = server_database.direct(base) and base["database"].get("isolated") is not True
+    if not base.get("user") or attached:
         if activity and activity.event:
-            activity.event("warning", tr("ibcmd-rs · Неизвестное событие {guid} в {path}. "
-                                         "Укажите логин 1С и повторите выгрузку формы.", {"guid": guid, "path": path}))
-        return
+            values = {"guid": guid, "path": path}
+            message = (tr("ibcmd-rs · Неизвестное событие {guid} в {path}. "
+                          "Для повторной выгрузки формы через ibcmd база должна быть отключена от кластера.", values)
+                       if attached and base.get("user") else
+                       tr("ibcmd-rs · Неизвестное событие {guid} в {path}. "
+                          "Укажите логин 1С и повторите выгрузку формы.", values))
+            activity.event("warning", message)
+        return False
     # The version record names the layout. The stock command takes its owning form.
     form = record_name(path, "").removesuffix(".Form")
     if not form or not all(part.isidentifier() for part in form.split(".")):
@@ -293,6 +299,7 @@ def restore_form(folder, base, root, rel, guid, activity, on_return):
         if not source.is_file() or not source.stat().st_size:
             raise Unavailable(tr("нет файла {name}", {"name": path}))
         (root / rel).write_bytes(source.read_bytes())
+    return True
 
 
 def parallel_export(family, base, work, out, activity):
@@ -358,9 +365,10 @@ def export(folder, base, target, on_return=None, *, prepare=None):
             if prepare:
                 inventory, files, candidates = prepare(out, before)
             unknown = normalize_xml(out, mac=sys.platform == "darwin", candidates=candidates, changed=changed)
+            restored = False
             for rel, guid in unknown.items():
-                restore_form(folder, base, out, rel, guid, activity, on_return)
-                if base.get("user"):
+                if restore_form(folder, base, out, rel, guid, activity, on_return):
+                    restored = True
                     changed.add(rel.as_posix())
             reader_processes.check_batch()
             publishing = True
@@ -380,5 +388,5 @@ def export(folder, base, target, on_return=None, *, prepare=None):
         return False
     if activity:
         # A stock form export already used the credentials.
-        activity.fast_exported = not (unknown and base.get("user"))
+        activity.fast_exported = not restored
     return (before, inventory, files, changed) if prepare else True
