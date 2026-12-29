@@ -216,8 +216,6 @@ def toml_options(data, parameters):
             rules[code] = value
         elif code in rules:
             ignored.extend(f"{path}.{k}" for k in value.keys() - rules[code].keys() if value[k] is not None)
-            if value and not rules[code]:
-                del rules[code]
         elif value is not None:
             ignored.append(path)
     return versions, rules, ignored
@@ -246,6 +244,10 @@ def json_options(file, configuration, excluded, skipped, temp):
                      {"path": str(file), "error": str(error)})
         return None, {}, {}, dict(jsonSettingsError=message)
 
+    # The IDE itself starts the analyzer in this folder. Only another root is lost.
+    source = data.get("configurationRoot")
+    if isinstance(source, str) and Path(os.path.normpath(file.parent / source)) == file.parent:
+        del data["configurationRoot"]
     versions, rules, ignored = toml_options(data, parameters)
     if configuration and not excluded and (
             ignored or not same_volume(file.parent, temp) or not any(path.exists() for path in skipped)):

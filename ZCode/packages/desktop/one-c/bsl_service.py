@@ -484,8 +484,7 @@ class LanguageServer:
                 (root / own.name).write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
                 return
             for key, value in versions.items():
-                literal = json.dumps(value, ensure_ascii=False).replace("\x7f", "\\u007f")
-                settings += f"{key} = {literal}\n"
+                settings += f"{key} = {json.dumps(value, ensure_ascii=False)}\n"
         if tuned and self.platform_version:
             settings += f'min_platform_version = "{self.platform_version}"\n'
         if (tuned or self.analyzer_rules or excluded) and same_volume(folder, root):

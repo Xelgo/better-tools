@@ -489,14 +489,14 @@ class McpCheck(unittest.TestCase):
         self.write("ОШИБКА")
         params = dict(MagicNumber=False, Unknown=True, LineLength=dict(maxLineLength=145, extra=2),
                       CognitiveComplexity=dict(complexityThreshold=False))
-        config = dict(minPlatformVersion=42, compatibility_mode="DontUse",
+        config = dict(configurationRoot=".", minPlatformVersion=42, compatibility_mode="DontUse",
                       diagnostics=dict(parameters=params, baseline=dict(path="baseline.json")))
         (self.root / ".bsl-analyzer.json").write_text(json.dumps(config))
         settings = self.start()[1]
         self.assertNotIn("min_platform_version", settings)
         self.assertEqual(settings["compatibility_mode"], "DontUse")
         self.assertEqual(settings["diagnostics"], dict(parameters=dict(
-            MagicNumber=False, LineLength=dict(maxLineLength=145))))
+            MagicNumber=False, LineLength=dict(maxLineLength=145), CognitiveComplexity={})))
         self.assertEqual(self.reply["ignoredJsonFields"], [
             "diagnostics.baseline", "diagnostics.parameters.CognitiveComplexity.complexityThreshold",
             "diagnostics.parameters.LineLength.extra", "diagnostics.parameters.Unknown", "minPlatformVersion"])
