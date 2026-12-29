@@ -6,11 +6,13 @@ import sys
 import time
 import unittest
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 IDE = Path(__file__).resolve().parents[2] / "ZCode/packages/desktop/one-c"
 sys.path.insert(0, str(IDE))
 import module_rules
+from metadata import Dump
 from module_slots import filter_diagnostics
 
 # One parameter without a value. Every case of silence changes one thing in it.
@@ -289,6 +291,55 @@ class AwaitOutsideAsync(unittest.TestCase):
 
 class BuiltinMethodConflict(unittest.TestCase):
     form = "CommonForms/Проверка/Ext/Form/Module.bsl"
+
+    def test_chart_names(self):
+        for path, allowed in (
+            ("ChartsOfAccounts/А/Ext/ObjectModule.bsl", "ПолучитьМакет"),
+            ("ChartsOfAccounts/А/Ext/ObjectModule.bsl", "GetTemplate"),
+            ("ChartsOfCalculationTypes/А/Ext/ManagerModule.bsl", "GetNewCalculationTypeForm"),
+        ):
+            with self.subTest(name=allowed):
+                self.assertEqual(module_rules.check(method(name=allowed), path), [])
+        for path, name in (
+            ("ChartsOfAccounts/А/Ext/ManagerModule.bsl", "GetTemplate"),
+            ("ChartsOfCalculationTypes/А/Ext/ManagerModule.bsl", "ПолучитьФормуНовогоВидаРасчета"),
+        ):
+            self.assertEqual(len(module_rules.check(method(name=name), path)), 1)
+
+    def test_characteristic_compatibility(self):
+        path = "ChartsOfCharacteristicTypes/А/Ext/ObjectModule.bsl"
+        dump = Dump(self.enterContext(TemporaryDirectory()))
+        with self.subTest(mode="unknown"):
+            self.assertEqual(module_rules.check(method(name="FullDescr"), path, dump), [])
+        for mode, conflict in (
+            ("Version8_2_16", False), ("Version8_3_9", False), ("Version8_3_10", False),
+            ("Version8_3_14", False), ("Version8_3_16", False), ("Version8_3_17", True),
+            ("Version8_3_27", True), ("Version8_5_1", True), ("DontUse", True),
+            ("Unknown8_3_17", False),
+        ):
+            dump.path("Configuration.xml").write_text(
+                f"<MetaDataObject><Configuration><Properties><CompatibilityMode>{mode}</CompatibilityMode>"
+                "</Properties></Configuration></MetaDataObject>", encoding="utf8")
+            for name in ("ПолноеНаименование", "FullDescr", "Write"):
+                with self.subTest(mode=mode, name=name):
+                    items = module_rules.check(method(name=name), path, dump)
+                    self.assertEqual([item["code"] for item in items],
+                                     ["BuiltinMethodConflict"] if conflict or name == "Write" else [])
+
+    def test_idle_handlers_without_form_context(self):
+        for directive in ("НаКлиентеНаСервереБезКонтекста", "AtClientAtServerNoContext"):
+            for name in ("ПодключитьОбработчикОжидания", "AttachIdleHandler",
+                         "ОтключитьОбработчикОжидания", "DetachIdleHandler"):
+                with self.subTest(directive=directive, name=name):
+                    source = f"&НаСервереБезКонтекста\n{method(name=name)}\n&{directive} {method(name=name)}"
+                    items = module_rules.check(source, self.form)
+                    self.assertEqual([(d["code"], d["range"]["start"]["line"]) for d in items],
+                                     [("BuiltinMethodConflict", 3)])
+
+    def test_idle_handler_generation(self):
+        from form_commands import handler_source
+        with self.assertRaisesRegex(ValueError, "AttachIdleHandler"):
+            handler_source(None, "AttachIdleHandler", True, "НаКлиентеНаСервереБезКонтекста", "")
 
     def test_context(self):
         for path, reserved, allowed in (
