@@ -19,6 +19,24 @@ def describe(dump, rel, raw):
     return dict(xml=raw.decode("utf-8-sig"), file=prefix + rel, title=".".join(part for part in title if part))
 
 
+def first_view(dump, rel, raw, revision, stamp):
+    """Read-only input for the renderer. The editor still needs a complete document."""
+    preview = describe(dump, rel, raw)
+    source = None
+    minimal = False
+    if b"<BaseForm" in raw:
+        from extension_forms import original
+        from extension_form_merge import describe_changes
+
+        source = original(dump, rel)
+        if source:
+            preview["base"] = source[1].decode("utf-8-sig")
+            minimal = describe_changes(raw, source[1], []).get("minimal", False)
+    layout = dump.form(rel, raw, source=source, minimal=minimal, preview=preview, defer_bases=True)
+    return dict(firstView=True, revision=revision, stamp=stamp, layout=layout,
+                formPreview=preview, extensionForm=dict(minimal=minimal))
+
+
 def _target(dump, rel, name):
     if not isinstance(name, str) or len(name) > 1024:
         return None

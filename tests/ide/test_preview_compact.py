@@ -65,6 +65,52 @@ class CompactPreview(unittest.TestCase):
         }""", path))
         self.compare(page, path)
 
+    def first_view(self):
+        path = fixture(self.root, 160)
+        self.api("workspace")
+        page = self.editor()
+        page.evaluate("""path => {
+            const fetch = window.apiFetch;
+            const paused = Promise.withResolvers();
+            window.resume = paused.resolve;
+            window.apiFetch = async (route, options) => {
+                if (options?.headers?.["X-Better-Tools-Form"] === "compact-v1") {
+                    window.editRequest = options.signal;
+                    await paused.promise;
+                }
+                return fetch(route, options);
+            };
+            window.openingForm = window.openReference(path);
+        }""", path)
+        page.wait_for_function("""() => window.editRequest && $("notice").hidden &&
+            $("preview").firstElementChild?.drawn?.doc.firstView""")
+        return page, path
+
+    def test_selection_before_properties(self):
+        page, path = self.first_view()
+        field = page.frame_locator("#preview iframe").locator('[data-name="Поле1"][data-control]').first
+        field.click()
+        self.assertTrue(page.evaluate("""() => {
+            const frame = $("preview").firstElementChild;
+            window.firstField = frame.root.querySelector('[data-name="Поле1"][data-control]');
+            return firstField.classList.contains("controlSelected") && !active.ready && !active.doc &&
+                !active.dirty && $("save").disabled;
+        }"""))
+        page.evaluate("resume()")
+        page.evaluate("openingForm.then(() => {})")
+        self.assertTrue(page.evaluate("""() => active.ready && active.byId.get(active.ref).name === "Поле1" &&
+            firstField.isConnected && firstField.classList.contains("controlSelected") &&
+            formCoreBridge.reusable(active) && !active.dirty"""))
+        self.compare(page, path[:-4] + "/Ext/Form.xml")
+
+    def test_close_during_properties(self):
+        page, _ = self.first_view()
+        page.evaluate("closeOwners(tabs.slice())")
+        self.assertTrue(page.evaluate("editRequest.aborted"))
+        page.evaluate("resume()")
+        page.evaluate("openingForm.then(() => {})")
+        self.assertTrue(page.evaluate('!active && !$("preview").firstElementChild'))
+
     def test_external_processor(self):
         file, form = external_form(self.root.parent / "Внешние", "ExternalDataProcessor", "Пример")
         controls = '<ChildItems><InputField name="А" id="1"><DataPath>Объект.Порог</DataPath></InputField>' \

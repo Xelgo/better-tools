@@ -1239,7 +1239,8 @@ class Dump:
                 break
         return {"Version85": "light", "Taxi": "taxi"}.get(selected, default)
 
-    def form(self, rel, raw=None, *, source=..., picture_sources=None, copied=None, minimal=False, preview=None):
+    def form(self, rel, raw=None, *, source=..., picture_sources=None, copied=None, minimal=False, preview=None,
+             defer_bases=False):
         root=xml(self.path(rel) if raw is None else raw)
         if root.tag!='Form': raise ValueError(tr('Нет описания управляемой формы'))
         reader = self
@@ -1503,7 +1504,7 @@ class Dump:
                 if main_type.startswith("cfg:CatalogObject."):
                     layout["catalogMain"] = main_name
                 break
-        if not self.external and (main_type.startswith("cfg:DocumentObject.") or
+        if not defer_bases and not self.external and (main_type.startswith("cfg:DocumentObject.") or
                                   any(info["kind"] == "Document" for info in list_sources.values())):
             bases = reader.document_bases()
             layout["canCreateBasedOn"] = main_type.replace("cfg:DocumentObject.", "Document.", 1) in bases

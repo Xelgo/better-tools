@@ -173,7 +173,7 @@ $("refreshExtensionForm").onclick = () => {
       }
     });
 };
-function formElements(t, groups, lineage, focus) {
+async function formElements(t, groups, lineage, focus, fill) {
   const q = normalized(t.outlineQuery);
   const outline = $("outline");
   const scroll = outline.scrollTop;
@@ -214,7 +214,10 @@ function formElements(t, groups, lineage, focus) {
       '<button class="part" '+(c.ref?'data-ref="'+c.ref+'"':"disabled")+'>'+formNodeIcon(t,t.byId.get(c.ref),"Command")+
       '<span>'+esc(c.command==="1"?tr("Авто · {index}", { index: (c.index) + "" }):c.command)+'</span><small>'+esc(panels[c.panel]||c.panel)+(c.visible==="false"?tr(" · скрыта"):"")+'</small></button>').join("") || `<p>${esc(tr("Нет команд"))}</p>`;
   } else {
-    outline.innerHTML = item(t.doc.nodes[0],0,false);
+    const html = item(t.doc.nodes[0],0,false);
+    if (fill) {
+      if (!await fill(outline, html.split(/(?=<div class="elementLine")/))) return;
+    } else outline.innerHTML = html;
   }
   outline.scrollTop = scroll;
   outline.onclick = e => {
@@ -307,7 +310,7 @@ function attributeActions(t, node, member) {
   ];
 }
 
-function formDataRows(t, groups, focus) {
+async function formDataRows(t, groups, focus, fill) {
   const host = $("formData");
   const top = host.scrollTop;
   const tab = t.dataPane;
@@ -445,9 +448,13 @@ function formDataRows(t, groups, focus) {
   }
   host.classList.toggle("attributeList",attr);
   host.classList.toggle("withSaved",listed);
-  host.innerHTML = '<div class="dataRow dataHead"><span>'+(attr?tr("Реквизит"):cmd?tr("Команда"):tr("Параметр"))+'</span>'+
-    (attr?`<span>${esc(tr("Использовать всегда"))}</span>`:"")+(listed?`<span>${esc(tr("Сохранение"))}</span>`:"")+'<span>'+(cmd?tr("Действие"):tr("Тип"))+'</span></div>'+
-    (entries.map(n=>row(n)).join("") || '<p>'+(q?tr("Ничего не найдено"):tr("Нет записей"))+'</p>');
+  const heading = '<div class="dataRow dataHead"><span>'+(attr?tr("Реквизит"):cmd?tr("Команда"):tr("Параметр"))+'</span>'+
+    (attr?`<span>${esc(tr("Использовать всегда"))}</span>`:"")+(listed?`<span>${esc(tr("Сохранение"))}</span>`:"")+'<span>'+(cmd?tr("Действие"):tr("Тип"))+'</span></div>';
+  const rows = entries.map(n=>row(n)).filter(Boolean);
+  if (!rows.length) rows.push('<p>'+(q?tr("Ничего не найдено"):tr("Нет записей"))+'</p>');
+  if (fill) {
+    if (!await fill(host, [heading, ...rows])) return;
+  } else host.innerHTML = heading + rows.join("");
   for (const box of host.querySelectorAll("[data-partial]")) box.indeterminate = true;
   if (loading.size && t.loadingAttributeSources !== t.doc) {
     const doc = t.doc;
@@ -638,13 +645,23 @@ window.paintFormPanels = (t,groups,lineage,focus,previous) => {
   t.openFields ??= new Set();
   t.leftPane ??= "elements";
   t.dataPane ??= "Реквизиты";
+  t.panelWork?.abort();
   if (moveFormSelection(t, previous, focus)) return;
-  formElements(t,groups,lineage,focus);
-  formDataRows(t,groups,focus);
-  formDrag.prepare(t);
-  // При отмене или смене вкладки таймер не сработает. Обе панели уже обновлены.
-  t.pendingOutline = false;
-  renderedForms.set(t.doc, $("outline").firstElementChild);
+  const elements = fill => formElements(t,groups,lineage,focus,fill);
+  const data = fill => formDataRows(t,groups,focus,fill);
+  const finish = () => {
+    formDrag.prepare(t);
+    t.pendingOutline = false;
+    renderedForms.set(t.doc, $("outline").firstElementChild);
+  };
+  if (t.firstPanels) {
+    delete t.firstPanels;
+    t.panelsReady = formOpening.panels(t, elements, data, finish);
+    return;
+  }
+  elements();
+  data();
+  finish();
 };
 for (const id of ["elementTabs","dataTabs"]) {
   $(id).onclick = e => {
@@ -670,7 +687,7 @@ formLook.value = document.documentElement.dataset.formLook || "auto";
 let savingLook = Promise.resolve();
 formLook.onchange = () => {
   const value = formLook.value;
-  if (active?.mode === "form") paintForm(active);
+  if (active?.mode === "form" && active.ready) paintForm(active);
   savingLook = savingLook.then(() => projects.post({ formLook: value }, "form-look"))
     .catch(error => status(tr("Не удалось сохранить вид формы. {message}", { message: (error.message) + "" }), true));
 };

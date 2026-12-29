@@ -10,8 +10,17 @@ try {
   self.importScripts = loadCore;
 }
 
-let previous = {}, currentOwner;
-self.onmessage = async ({ data: { owner, forget, model, width, height, edits } }) => {
+let previous = {}, currentOwner, lastLayout;
+// Keep one immutable measurement. postMessage clones it before the scene can mutate it.
+function layoutKey(model, width, height) {
+  try {
+    const key = JSON.stringify([width, height, model]);
+    return key.length <= 4 * 1024 * 1024 ? key : null;
+  } catch {
+    return null;
+  }
+}
+self.onmessage = async ({ data: { owner, forget, model, width, height, edits, opening } }) => {
   if (forget !== undefined) {
     if (forget === currentOwner) previous = {};
     return;
@@ -21,6 +30,11 @@ self.onmessage = async ({ data: { owner, forget, model, width, height, edits } }
   try {
     const start = performance.now();
     for (const { item, value } of edits || []) item.properties.Width = item.authoredProperties.Width = value;
+    const key = opening && layoutKey(model, width, height);
+    if (key && lastLayout?.key === key) {
+      self.postMessage({ result: lastLayout.result, layoutMs: 0, picturesMs: 0, reused: true });
+      return;
+    }
     const parser = self.FormPreview, layout = self.LayoutModel;
     const profile = parser.isInterface85Mode(model.interfaceMode) ? "clean-8.5.1" :
       parser.isPlatform85Model(model) ? "taxi-8.5.1" : "taxi-8.3.27";
@@ -64,6 +78,7 @@ self.onmessage = async ({ data: { owner, forget, model, width, height, edits } }
     const result = layout.layout(model, context);
     // The procedure contains closures used only during measurement.
     delete result.procedure;
+    if (opening) lastLayout = key ? { key, result } : null;
     self.postMessage({ result, layoutMs: performance.now() - measured, picturesMs: measured - start });
   } catch (error) {
     self.postMessage({ error: String(error) });

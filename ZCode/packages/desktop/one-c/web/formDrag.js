@@ -28,6 +28,7 @@ window.formDrag = (() => {
   function start(e) {
     finish();
     if (active?.mode !== "form") return;
+    if (!active.ready) return e.preventDefault();
     const row = e.target.closest("#formData .dataRow[draggable=true]");
     const selected = row?.classList.contains("picked") && formElementsDraft.selectedPaths(active);
     const path = row?.dataset.formPath || selected?.dataPaths?.[0];
