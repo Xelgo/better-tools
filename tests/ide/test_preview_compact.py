@@ -103,6 +103,22 @@ class CompactPreview(unittest.TestCase):
             formCoreBridge.reusable(active) && !active.dirty"""))
         self.compare(page, path[:-4] + "/Ext/Form.xml")
 
+    def test_pending_pane_and_scroll(self):
+        page, _ = self.first_view()
+        page.locator('#dataTabs [data-pane="Команды"]').click()
+        self.assertTrue(page.evaluate("""() => {
+            const frame = $("preview").firstElementChild;
+            window.port = [...frame.root.querySelectorAll(".fp-scene-viewport, .fp-body"), frame.root,
+                frame.contentDocument.scrollingElement].find(n => n.scrollHeight > n.clientHeight + 100);
+            if (!port) return false;
+            port.scrollTop = 80;
+            return port.scrollTop === 80 && active.dataPane === "Команды" && !active.ready;
+        }"""))
+        page.evaluate("resume()")
+        page.evaluate("openingForm.then(() => {})")
+        self.assertTrue(page.evaluate("""() => active.ready && active.dataPane === "Команды" &&
+            port.isConnected && port.scrollTop === 80"""))
+
     def test_close_during_properties(self):
         page, _ = self.first_view()
         page.evaluate("closeOwners(tabs.slice())")

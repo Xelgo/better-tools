@@ -100,6 +100,29 @@ def _filtered(data, mode):
     return data
 
 
+def _links(dump, files, cap):
+    # Old clients and later draft renders still request individual packets.
+    # Keep unknown file shapes on the regular scoped reader.
+    base = getattr(dump, "base_dump", None)
+    result = {}
+    for project, prefix in ((base or dump, "/project/cf/"), (dump if base else None, "/project/cfe/extension/")):
+        if not project or project.external:
+            continue
+        objects = {}
+        for name in files:
+            if not isinstance(name, str) or len(name) > 1024 or not name.startswith(prefix):
+                continue
+            path = name[len(prefix):]
+            folder, _, leaf = path.partition("/")
+            kind = form_bases.DIRECTORIES.get(folder)
+            if kind and leaf.endswith(".xml") and leaf[:-4].isidentifier() and re.fullmatch(r"\w+\.xml", leaf):
+                objects[path] = kind
+        if objects:
+            for path, entry in project.form_bases.read(project, objects, limit=cap).items():
+                result[prefix + path] = entry.links if entry and entry.size <= cap else None
+    return result
+
+
 def batch(dump, rel, request):
     files = request["files"]
     if (not valid_form(rel) or not isinstance(files, list) or len(files) > 512
@@ -108,25 +131,28 @@ def batch(dump, rel, request):
     exists = request.get("exists", False)
     cap = min(_LIMIT, max(0, int(request.get("limit") or _LIMIT)))
     left = _LIMIT
+    mode = request.get("filter")
+    cached = _links(dump, files, cap) if mode == "md-links" and not exists else {}
     results = []
     for name in files:
         value = False if exists else None
         try:
-            target = _target(dump, rel, name)
-            if target and target.is_file():
-                if exists:
-                    value = True
-                elif (size := target.stat().st_size) <= cap:
-                    with target.open("rb") as stream:
-                        data = stream.read(size + 1)
-                    if len(data) != size:
-                        results.append(None)
-                        continue
-                    if len(data) <= cap:
-                        data = _filtered(data, request.get("filter"))
-                        if len(data) <= left:
-                            left -= len(data)
-                            value = base64.b64encode(data).decode("ascii")
+            data = None
+            if isinstance(name, str) and name in cached:
+                data = cached[name]
+            else:
+                target = _target(dump, rel, name)
+                if target and target.is_file():
+                    if exists:
+                        value = True
+                    elif (size := target.stat().st_size) <= cap:
+                        with target.open("rb") as stream:
+                            raw = stream.read(size + 1)
+                        if len(raw) == size:
+                            data = _filtered(raw, mode)
+            if data is not None and len(data) <= left:
+                left -= len(data)
+                value = base64.b64encode(data).decode("ascii")
         except (OSError, ValueError, RuntimeError):
             pass  # Missing and out-of-scope resources are unavailable to the renderer.
         results.append(value)

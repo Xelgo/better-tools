@@ -3,6 +3,7 @@ import base64
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
+import subprocess
 import unittest
 from unittest.mock import patch
 
@@ -77,6 +78,33 @@ class FormBases(unittest.TestCase):
             data = form_preview.bases(extension, self.rel, None)
             self.assertEqual(data["base"], ["Document." + source])
         self.assertIsNone(form_preview.bases(extension, self.rel, lambda: True))
+
+    def test_editor_save_and_git_checkout(self):
+        from app import revision, save
+
+        write(self.root, "Configuration.xml", descriptor("Configuration", "Example",
+              "<Document>Order</Document><Document>Invoice</Document>"))
+        write(self.root, "Documents/Order.xml", descriptor("Document", "Order"))
+        path = "Documents/Invoice.xml"
+        write(self.root, path, descriptor("Document", "Invoice", properties="<BasedOn/>"))
+        git = ["git", "-C", str(self.root)]
+        subprocess.run([*git, "init", "-q"], check=True)
+        subprocess.run([*git, "add", "--", path], check=True)
+        self.compare(self.dump, set())
+        save(self.dump, dict(path=path, changes={}, revision=revision(self.dump.path(path).read_bytes()),
+                             structure=dict(basedOn=["Document.Order"])))
+        self.compare(self.dump, {"Document.Order"})
+        subprocess.run([*git, "checkout", "--", path], check=True)
+        self.compare(self.dump, set())
+
+    def test_limit_and_missing_file(self):
+        self.change("First")
+        self.compare(self.dump, {"Document.First"})
+        files = ["/project/cf/Catalogs/Target.xml", "/project/cf/Catalogs/Missing.xml"]
+        request = dict(files=files, filter="md-links", limit=self.path.stat().st_size - 1)
+        self.assertEqual(form_preview.batch(self.dump, self.rel, request)["items"], [None, None])
+        self.assertEqual(form_preview.batch(self.dump, self.rel, dict(request, exists=True))["items"], [True, False])
+        self.compare(self.dump, {"Document.First"})
 
     def test_configuration_and_import(self):
         self.change("First")

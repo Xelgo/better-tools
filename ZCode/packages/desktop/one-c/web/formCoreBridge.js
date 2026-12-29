@@ -46,9 +46,15 @@ window.formCoreBridge = (() => {
   }
 
   function expand(doc) {
+    const rows = expandRows(doc);
+    while (!rows.next().done) { /* Legacy callers need the entire document synchronously. */ }
+  }
+
+  function* expandRows(doc) {
     const { propertyTemplates, linkTargets } = doc;
     const choices = doc.baseFormAttributes && linkTargets ? new Map() : null;
-    for (const { id, props } of doc.nodes) {
+    for (const node of doc.nodes) {
+      const { id, props } = node;
       for (let i = 0; i < props.length; i++) {
         const entry = props[i];
         if (typeof entry === "number") {
@@ -68,6 +74,7 @@ window.formCoreBridge = (() => {
           });
         }
       }
+      yield node;
     }
     if (choices?.size) compactLinks.set(doc.nodes, { targets: linkTargets, choices });
     delete doc.linkTargets;
@@ -268,7 +275,13 @@ window.formCoreBridge = (() => {
       setTimeout(() => { if (frame.click === event) frame.click = null; }, 0);
     }, true);
     doc.addEventListener("keydown", event => {
-      if (!frame.t.ready) return;
+      if (!frame.t.ready) {
+        if (event.key === "F4" && !event.altKey && !event.ctrlKey && !event.metaKey) {
+          event.preventDefault();
+          $("panelToggle").click();
+        }
+        return;
+      }
       if (event.key === "Escape") return;
       if (event.key === "Delete" || event.ctrlKey || event.metaKey) {
         const forwarded = new KeyboardEvent("keydown", event);
@@ -526,7 +539,11 @@ window.formCoreBridge = (() => {
     if (frame.xml !== xml) {
       if (request.doc.firstView) {
         const first = Promise.withResolvers();
-        frame.complete = frame.resolver.resolve(source.file, xml, first.resolve);
+        frame.complete = frame.resolver.resolve(source.file, xml, context => {
+          // If the index arrived during iframe startup, include its commands
+          // in this layout. A slow lookup must never hold up the first page.
+          if (!frame.bases?.ready) first.resolve(context);
+        });
         frame.context = Promise.race([first.promise, frame.complete]);
       } else frame.context = frame.resolver.resolve(source.file, xml);
       frame.xml = xml;
@@ -606,7 +623,11 @@ window.formCoreBridge = (() => {
       frame.context = frame.complete;
       frame.commandsChanged = complete.commonCommands !== initial.commonCommands;
     } catch (error) {
-      if (current(frame, request)) console.warn("Form preview", error);
+      if (current(frame, request)) {
+        console.warn("Form preview", error);
+        refreshContext(t);
+        frame.commandsChanged = true;
+      }
     } finally {
       frame.bases = frame.complete = null;
       prepared();
@@ -701,5 +722,5 @@ window.formCoreBridge = (() => {
     const frame = $("preview").firstElementChild;
     if (frame?.t === t) cancel(frame);
   }
-  return { headers, expand, nodeSnapshot, first, attach, show, refreshContext, invalidate, leave, reusable, panels: (t, times) => panelTimes.set(t, times), traces: () => traces.slice() };
+  return { headers, expand, expandRows, nodeSnapshot, first, attach, show, refreshContext, invalidate, leave, reusable, panels: (t, times) => panelTimes.set(t, times), traces: () => traces.slice() };
 })();

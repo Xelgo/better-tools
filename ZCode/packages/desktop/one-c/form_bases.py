@@ -47,18 +47,26 @@ class Index:
         self.lock = Lock()
         self.entries = {}
 
-    def _fallback(self, dump, rel, kind, stamp):
+    def _fallback(self, dump, rel, kind, stamp, limit):
         file = dump.path(rel)
         before = stamp(str(file)) if stamp else None
         old = self.entries.get(rel)
         if before and old and old.stamp == before:
             return old
-        raw = file.read_bytes()
+        if limit is not None:
+            if (size := file.stat().st_size) > limit:
+                return None
+            with file.open("rb") as stream:
+                raw = stream.read(size + 1)
+            if len(raw) != size:
+                return None
+        else:
+            raw = file.read_bytes()
         if before and (len(raw) != before[2] or stamp(str(file)) != before):
             return None
         return project(kind, before, len(raw), raw)
 
-    def read(self, dump, objects, stop=None):
+    def read(self, dump, objects, stop=None, *, limit=None):
         """Only definitive file stamps allow reuse. Never cache absence or a failed read."""
         from sync_hashes import stamp_reader
 
@@ -70,7 +78,7 @@ class Index:
             while batch := list(islice(paths, 256)):
                 if stop and stop():
                     return None
-                native = probe if stamp else None
+                native = probe if stamp and (limit is None or limit >= 4 * 1024 * 1024) else None
                 if native:
                     try:
                         for folder in {rel.partition("/")[0] for rel in batch}:
@@ -86,7 +94,7 @@ class Index:
                     kind = objects[rel]
                     if row is None:
                         try:
-                            entry = self._fallback(dump, rel, kind, stamp)
+                            entry = self._fallback(dump, rel, kind, stamp, limit)
                         except (OSError, ValueError, RuntimeError):
                             entry = None
                     else:
@@ -95,7 +103,8 @@ class Index:
                     if entry and entry.stamp:
                         self.entries[rel] = entry
                     else:
-                        self.entries.pop(rel, None)
+                        if limit is None:
+                            self.entries.pop(rel, None)
                     result[rel] = entry
         return result
 

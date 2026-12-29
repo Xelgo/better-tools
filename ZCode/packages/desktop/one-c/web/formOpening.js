@@ -5,7 +5,7 @@ window.formOpening = (() => {
   // A single request supplies both the exact XML fragments used by FormContext
   // and the parsed references used by the editor. Keep it only for this opening.
   function bases(t, signal) {
-    let pending;
+    let pending, ready = false;
     const snapshot = () => pending ??= metadataTools.post("preview", { path: t.path, formBases: true }, null, signal);
     async function links(files, limit) {
       const all = (await snapshot()).files;
@@ -26,7 +26,12 @@ window.formOpening = (() => {
       for (const info of Object.values(layout.listSources))
         info.canCreateBasedOn = targets.has(info.kind + "." + info.source);
     }
-    return { links, apply };
+    function start() {
+      // The iframe and the index are independent. Let the caller see errors
+      // when it consumes the result, even if the tab closed in the meantime.
+      snapshot().then(() => { ready = true; }, () => {});
+    }
+    return { links, apply, start, get ready() { return ready; } };
   }
 
   async function read(t, controller) {
@@ -42,9 +47,17 @@ window.formOpening = (() => {
     const view = await request("open-v1");
     if (!view.firstView) return view;
     const prepared = Promise.withResolvers();
+    controller.prioritize = prepared.resolve;
     const index = bases(t, signal);
+    if (Object.hasOwn(view.layout, "pendingBases")) index.start();
     const visible = formCoreBridge.first(t, view, prepared.resolve, index);
-    await prepared.promise;
+    const aborted = () => prepared.reject(signal.reason);
+    signal.addEventListener("abort", aborted, { once: true });
+    try { await prepared.promise; }
+    finally {
+      signal.removeEventListener("abort", aborted);
+      delete controller.prioritize;
+    }
     signal.throwIfAborted();
     const [doc] = await Promise.all([request("properties-v1"), visible]);
     signal.throwIfAborted();
@@ -60,6 +73,8 @@ window.formOpening = (() => {
     $("outline").textContent = $("formData").textContent = tr("Загрузка…");
     $("palette").replaceChildren();
     $("formData").refreshSource = null;
+    $("outline").onclick = $("formData").onclick = null;
+    $("formData").onkeydown = $("formData").onchange = null;
     $("filterOutline").disabled = $("dataFilter").disabled = true;
     paneTabs("elementTabs", t.leftPane || "elements");
     paneTabs("dataTabs", t.dataPane || "Реквизиты");
@@ -67,10 +82,10 @@ window.formOpening = (() => {
     try {
       const doc = await read(t, controller);
       signal.throwIfAborted();
-      if (doc.propertyTemplates) formCoreBridge.expand(doc);
+      const nodes = doc.propertyTemplates ? formCoreBridge.expandRows(doc) : doc.nodes;
       const props = new Map();
       let until = performance.now() + 8;
-      for (const node of doc.nodes) {
+      for (const node of nodes) {
         for (const p of node.props) props.set(p.id, p);
         if (performance.now() >= until) {
           await yieldInput();
@@ -99,6 +114,7 @@ window.formOpening = (() => {
     if (!t?.opening || !event.target.closest("#structure, #formLook, #panelToggle")) return;
     event.stopImmediatePropagation();
     event.preventDefault();
+    t.opening.prioritize?.();
     const button = event.target.closest("button");
     if (button?.dataset.pane) {
       const data = button.closest("#dataTabs");
