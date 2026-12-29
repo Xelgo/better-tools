@@ -132,3 +132,63 @@ window.createBasePicker = (bases, onSelect, browse, post) => {
   };
   return choose;
 };
+
+// 导入方式和新应用的连接方式互不影响。平台限制只影响当前显示，不覆盖用户选择。
+window.createImportModes = (workspace, clear, changed) => {
+  const way = $("wsEngine"), work = $("wsWorkEngine"), keep = $("wsKeepConnection");
+  const version = $("wsVersion"), hint = $("wsEngineHint");
+  const supported = new Set(document.documentElement.dataset.ibcmdVersions?.split(" ").filter(Boolean));
+  let key, base, draft;
+  function show() {
+    const reason = !base ? "" : base.kind === "server"
+      ? tr("Для серверной базы доступен только Конфигуратор.")
+      : !supported.has(version.value) ? tr("В выбранной версии платформы нет ibcmd") : "";
+    hint.textContent = reason;
+    hint.hidden = !reason;
+    way.disabled = work.disabled = !base || !!reason;
+    way.checked = !way.disabled && draft.export;
+    work.checked = !work.disabled && draft.work;
+    keep.checked = draft.keep;
+  }
+  function remember() {
+    sessionStorage.setItem(key, JSON.stringify(draft));
+  }
+  for (const control of [way, work]) control.setAttribute("aria-describedby", hint.id);
+  way.onchange = () => {
+    draft.export = way.checked;
+    remember();
+    clear();
+  };
+  work.onchange = keep.onchange = () => {
+    draft.work = work.checked;
+    draft.keep = keep.checked;
+    remember();
+    changed();
+  };
+  version.onchange = () => {
+    show();
+    clear();
+  };
+  return {
+    remember,
+    select(entry, bound) {
+      base = entry;
+      key = base && JSON.stringify(["import", workspace, base.folder, base.server, base.ref]);
+      draft = (key && JSON.parse(sessionStorage.getItem(key))) || {
+        export: !bound || !!base.useStandalone,
+        work: !!base?.useStandalone,
+        keep: !!base?.keepConnection,
+      };
+      show();
+    },
+    // The missing-base dialog can redirect the current import to another folder.
+    redirect(choose, target) {
+      const before = draft, build = version.value;
+      choose(target);
+      version.value = build;
+      draft = before;
+      remember();
+      show();
+    },
+  };
+};
