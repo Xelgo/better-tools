@@ -44,6 +44,17 @@ args = sys.argv[1:]
 with (root / "calls").open("a", encoding="utf8") as out:
     print(json.dumps([args, os.getcwd(), dict(os.environ)]), file=out)
 mode = (root / "mode").read_text()
+if mode in ("pair", "abort", "cancel_pair"):
+    (root / (args[2] + ".started")).touch()
+    limit = time.monotonic() + 5
+    while not all((root / (op + ".started")).exists() for op in ("export", "generation-id")):
+        if time.monotonic() >= limit:
+            sys.exit(51)
+        time.sleep(0.01)
+    if mode == "cancel_pair" or mode == "abort" and args[2] == "export":
+        time.sleep(60)
+    if mode == "abort":
+        sys.exit(11)
 if mode == "cancel" and args[2] == "export":
     (root / "sleeping").touch()
     time.sleep(60)
@@ -243,6 +254,31 @@ class FastExport(unittest.TestCase):
         self.assertEqual([row[0][2] for row in self.calls()], ["generation-id", "export", "generation-id"])
         self.assertFalse(self.activity.fast_exported)
 
+    def test_import_after_stock_form_recovery(self):
+        self.base.update(user="Tester")
+        (self.root / "Form.xml").write_bytes(b"<Form>" + EVENT.replace(KNOWN, OTHER) + b"</Form>")
+        target = self.root / "New"
+        hashes = {}
+
+        def publish():
+            with project_setup.export_projects(self.folder, self.base, self.root, {"": target / "cf"},
+                                               self.activity, hashes=hashes):
+                self.assertTrue((target / "cf" / FORM).is_file())
+
+        with patch("project_setup.publication_inventory", wraps=project_setup.publication_inventory) as walk:
+            self.activity.control.run(publish)
+        data = (target / "cf" / FORM).read_bytes()
+        self.assertEqual(data, b'<Form><Event name="BeforeWrite">Other</Event></Form>')
+        count = sum(args[2] == "generation-id" for args, _, _ in self.calls())
+        if hasattr(project_setup.core, "export_tree"):
+            walk.assert_not_called()
+            self.assertEqual(count, 3)
+            self.assertEqual(hashes[""][FORM][1], sha256(data).hexdigest())
+            self.assertEqual(set(hashes[""]), {"Configuration.xml", FORM})
+        else:
+            self.assertEqual(count, 2)
+            self.assertFalse(hashes)
+
     def test_import_plan(self):
         def run():
             self.activity.step("Import", "ibcmd config export")
@@ -257,6 +293,68 @@ class FastExport(unittest.TestCase):
         self.mode("change")
         with self.assertRaisesRegex(ValueError, "Повторите импорт"):
             self.read()
+        self.assertFalse(self.stock)
+
+    def paired_export(self):
+        with storage.temporary_directory() as work:
+            family = fast_ibcmd.check_reader(self.folder, self.base)
+            return self.activity.control.run(fast_ibcmd.parallel_export, family, self.base, work, self.out, self.activity)
+
+    def test_export_and_generation_overlap(self):
+        self.mode("pair")
+        with patch.object(reader_processes, "run_batch", wraps=reader_processes.run_batch) as run:
+            self.assertEqual(self.paired_export(), "a" * 40)
+            first, export = run.call_args_list
+            self.assertEqual(first.kwargs["timeout"], 120)
+            self.assertIsNone(export.kwargs["timeout"])
+        self.assertTrue((self.out / "Configuration.xml").is_file())
+        self.assertEqual(sorted(row[0][2] for row in self.calls()), ["export", "generation-id"])
+
+    def test_memory_for_one_reader_keeps_fast_export_sequential(self):
+        with (patch.object(fast_ibcmd, "available_memory", return_value=2 << 30),
+              patch.object(reader_processes, "run_batch", wraps=reader_processes.run_batch) as run):
+            self.assertTrue(fast_ibcmd.ready(self.folder, self.base, self.activity))
+            self.assertEqual(self.paired_export(), "a" * 40)
+            first, export = run.call_args_list
+            self.assertIsNone(first.kwargs.get("on_started"))
+            self.assertEqual(first.kwargs["timeout"], 60)
+            self.assertIsNone(export.kwargs["timeout"])
+        self.assertEqual([args[2] for args, *_ in self.calls()], ["generation-id", "export"])
+        self.assertFalse(self.stock)
+
+    def test_first_query_failure_stops_export(self):
+        self.mode("abort")
+        with self.assertRaisesRegex(fast_ibcmd.Unavailable, "11"):
+            self.paired_export()
+        self.assertTrue((self.root / "export.started").exists())
+        self.assertFalse(self.out.exists())
+        self.activity.control.check()
+        self.assertIsNone(self.activity.control.child)
+        self.assertFalse(list(storage.temp_parent().iterdir()))
+
+    def test_stop_both_commands(self):
+        self.mode("cancel_pair")
+        stopped = []
+
+        def cancel():
+            until = time.monotonic() + 8
+            while time.monotonic() < until:
+                if all((self.root / (op + ".started")).exists() for op in ("export", "generation-id")):
+                    control = self.activity.control
+                    stopped.extend([control.process, control.child.process])
+                    break
+                time.sleep(0.01)
+            self.activity.control.stop()
+
+        thread = threading.Thread(target=cancel)
+        thread.start()
+        try:
+            with self.assertRaises(reader_processes.OperationStopped):
+                self.paired_export()
+        finally:
+            thread.join()
+        self.assertEqual(len(stopped), 2)
+        self.assertTrue(all(process.poll() is not None for process in stopped))
         self.assertFalse(self.stock)
 
     def test_cancel(self):

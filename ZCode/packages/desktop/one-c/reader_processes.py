@@ -5,7 +5,9 @@ import os
 import subprocess
 import threading
 import weakref
-from contextvars import ContextVar
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from contextvars import ContextVar, copy_context
 from pathlib import Path
 from uuid import uuid4
 
@@ -36,6 +38,7 @@ class BatchControl:
         self.token = uuid4().hex
         self.stopped = threading.Event()
         self.process = None
+        self.child = None
         self.committed = False
 
     def run(self, action, *args, **kwargs):
@@ -60,9 +63,34 @@ class BatchControl:
         with _guard:
             if self.committed:
                 raise ValueError(tr("Операция уже завершена"))
-            self.stopped.set()
-            if self.process is not None:
-                self.process.kill()
+            self._interrupt()
+
+    def _interrupt(self):
+        self.stopped.set()
+        if self.process is not None:
+            self.process.kill()
+        if self.child is not None:
+            self.child._interrupt()
+
+    @contextmanager
+    def companion(self):
+        """A concurrent read may be interrupted without cancelling the whole import."""
+        child = BatchControl()
+        with _guard:
+            self.check()
+            self.child = child
+        try:
+            with ThreadPoolExecutor(max_workers=1, thread_name_prefix="import-read") as pool:
+                def submit(action, *args):
+                    return pool.submit(copy_context().run, child.run, action, *args)
+                try:
+                    yield child, submit
+                except BaseException:
+                    child.stop()
+                    raise
+        finally:
+            with _guard:
+                self.child = None
 
 
 def bind_reader_lifetime():
@@ -118,7 +146,7 @@ def _bind_windows_job():
 
 
 def run_batch(args, *, cwd=None, capture_output=False, timeout=None, password=None, ibcmd_user=None,
-              client_base=None, env=None, db_password=None):
+              client_base=None, env=None, db_password=None, on_started=None):
     # 批处理必须继承工作区的 Job。只有用户打开的交互窗口可以脱离它。
     if _job_error is not None:
         raise OSError(tr("Не удалось привязать процессы 1С к сеансу IDE. {str}", {'str': (str(_job_error))}))
@@ -154,6 +182,12 @@ def run_batch(args, *, cwd=None, capture_output=False, timeout=None, password=No
     try:
         with process:
             try:
+                if on_started:
+                    try:
+                        on_started()
+                    except BaseException:
+                        process.kill()
+                        raise
                 if ibcmd:
                     stdout, stderr = ibcmd_auth.communicate(process, password, timeout, user=ibcmd_user,
                                                             db_password=db_password)

@@ -65,7 +65,8 @@ if "import" in args or "apply" in args or "load" in args:
     if mode == "busy":
         print("[WARN] exclusive access denied", flush=True)
 elif "generation-id" in args:
-    print(("b" if mode == "change" and (root / "exported").exists() else "a") * 40)
+    changed = mode == "saved" or mode == "change" and (root / "exported").exists()
+    print(("b" if changed else "a") * 40)
 elif "list" in args:
     print('name                         : "Addon"')
 elif "objects" in args:
@@ -284,6 +285,38 @@ class ServerDatabase(unittest.TestCase):
         self.assertIn("42", str(self.events))
         self.assertIn("Конфигуратор", str(self.events))
         self.calls()
+
+    def test_save_between_server_connections_cannot_publish(self):
+        # Simulate a save after the first read returns, before the export connects.
+        read = fast_ibcmd._read
+        sequence = []
+
+        def save(*args, **options):
+            target = args[3]
+            if target is None and not sequence:
+                self.assertIsNone(options.get("on_started"))
+                first = read(*args, **options)
+                sequence.append(("first", first.strip()))
+                self.mode("saved")
+                return first
+            if target is not None:
+                self.assertEqual(sequence, [("first", b"a" * 40)])
+                sequence.append(("export", None))
+                return read(*args, **options)
+            second = read(*args, **options)
+            sequence.append(("second", second.strip()))
+            return second
+
+        def run():
+            with project_setup.export_projects(self.folder, self.base, self.root, {"": self.target}, self.activity):
+                self.fail("a changed generation reached registration")
+
+        with patch.object(fast_ibcmd, "_read", save), self.assertRaisesRegex(ValueError, "Повторите импорт"):
+            self.activity.control.run(run)
+        self.assertEqual(sequence, [("first", b"a" * 40), ("export", None), ("second", b"b" * 40)])
+        self.assertFalse(self.target.exists())
+        self.assertFalse(list(storage.temp_parent().iterdir()))
+        self.assertEqual([args[2] for _, args in self.calls()], ["generation-id", "export", "generation-id"])
 
     def test_failed_import_never_publishes(self):
         self.base.update(user="Jane")

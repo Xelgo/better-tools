@@ -34,7 +34,7 @@ fn reserved(name: &str) -> bool {
         .is_some_and(|n| n.chars().count() == 1 && "123456789¹²³".contains(n))
 }
 
-fn invalid(name: &str) -> bool {
+pub(crate) fn invalid(name: &str) -> bool {
     #[cfg(windows)]
     if reserved(name) {
         return true;

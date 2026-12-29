@@ -47,6 +47,11 @@ def supported_family(build):
     return match[1] if match and match[1] in PROVEN_FAMILIES else None
 
 
+def reader_peak(base):
+    size = (Path(base["folder"]) / "1Cv8.1CD").stat().st_size
+    return max(1 << 30, size * 3 // 2)
+
+
 def check_reader(folder, base):
     build = build_number(folder)
     family = supported_family(build)
@@ -65,11 +70,7 @@ def check_reader(folder, base):
     if os.path.lexists(BINARY.with_name("ibcmd-rs.toml")):
         raise Unavailable(tr("рядом с программой есть ibcmd-rs.toml"))
     # Round a measured 3.2 GB peak for a large server export up to 4 GiB. Reserve 1 GiB for the OS.
-    if server_database.direct(base):
-        peak = 4 << 30
-    else:
-        size = (Path(base["folder"]) / "1Cv8.1CD").stat().st_size
-        peak = max(1 << 30, size * 3 // 2)
+    peak = 4 << 30 if server_database.direct(base) else reader_peak(base)
     if available_memory() < peak + (1 << 30):
         if server_database.direct(base):
             raise Unavailable(tr("для быстрой выгрузки серверной базы нужно 5 ГиБ доступной памяти"))
@@ -86,7 +87,7 @@ def environment(work):
     return env
 
 
-def _read(family, base, work, target, on_return, *, extensions=False):
+def _read(family, base, work, target, on_return, *, extensions=False, on_started=None):
     operation = ["extension", "list"] if extensions else ["generation-id" if target is None else "export"]
     args = [BINARY, "infobase", "config", *operation, "--platform=" + family]
     direct = server_database.direct(base)
@@ -98,9 +99,12 @@ def _read(family, base, work, target, on_return, *, extensions=False):
         args.append("--db-path=" + base["folder"])
     if target is not None:
         args.append(target)
+    # 并行读取同一文件时，代次查询与导出共享磁盘带宽。服务器查询仍有独立的 60 秒限制。
+    timeout = 120 if on_started is not None and not direct else 60
     try:
         result = reader_processes.run_batch(args, capture_output=True, cwd=work, env=environment(work),
-                                            db_password=secret, timeout=60 if target is None else None)
+                                            db_password=secret, timeout=timeout if target is None else None,
+                                            on_started=on_started)
     except subprocess.TimeoutExpired:
         if direct:
             raise server_database.failure(tr("Сервер СУБД не ответил за 60 секунд.")) from None
@@ -178,6 +182,14 @@ def extensions(folder, base):
     raise Unavailable(tr("не удалось прочитать список расширений"))
 
 
+def read_generation(family, base, on_return, on_started=None):
+    with temporary_directory(prefix="bt-generation-") as work:
+        raw = _read(family, base, work, None, on_return, on_started=on_started).strip()
+        if not re.fullmatch(rb"[a-fA-F0-9]{40}", raw):
+            raise Unavailable(tr("не удалось прочитать версию конфигурации"))
+        return raw.decode("ascii").lower()
+
+
 def generation(folder, base, activity, label):
     family = ready(folder, base, activity)
     if not family:
@@ -192,11 +204,7 @@ def generation(folder, base, activity, label):
     if activity:
         activity.step(tr("{label} · Поколение", {"label": label}), server_database.command(base, "ibcmd-rs", "generation-id"))
     try:
-        with temporary_directory(prefix="bt-generation-") as work:
-            raw = _read(family, base, work, None, activity.returned if activity else None).strip()
-            if not re.fullmatch(rb"[a-fA-F0-9]{40}", raw):
-                raise Unavailable(tr("не удалось прочитать версию конфигурации"))
-            return raw.decode("ascii").lower()
+        return read_generation(family, base, activity.returned if activity else None)
     except Unavailable as exc:
         fallback(base, activity, str(exc))
     except (OSError, subprocess.TimeoutExpired):
@@ -217,7 +225,7 @@ def _modifiers(match):
     return b"<Shortcut>" + keys + match[2] + b"</Shortcut>"
 
 
-def normalize_xml(root, *, mac):
+def normalize_xml(root, *, mac, candidates=None, changed=None):
     """Correct the staging tree before either index or snapshot can see it."""
     unknown = {}
 
@@ -232,24 +240,30 @@ def normalize_xml(root, *, mac):
         unknown.setdefault(path.relative_to(root), match[1].decode("ascii"))
         return match[0]
 
-    for directory, _, files in os.walk(root, onerror=fail):
-        reader_processes.check_batch()
-        descriptors = mac and "Ext" not in Path(directory).relative_to(root).parts
-        for name in files:
-            if name != "Form.xml" and not (descriptors and name.endswith(".xml") and name != "ConfigDumpInfo.xml"):
-                continue
+    def xml_files():
+        for directory, _, files in os.walk(root, onerror=fail):
             reader_processes.check_batch()
-            path = Path(directory) / name
-            if path.is_symlink():
-                raise Unavailable(tr("в выгрузке обнаружена ссылка"))
-            data = path.read_bytes()
-            normalized = data
-            if name == "Form.xml" and re.search(EVENT, data):
-                normalized = EVENT_NAME.sub(event, data)
-            if descriptors and b"<Shortcut>" in data and b"<MetaDataObject" in data[:1024]:
-                normalized = SHORTCUT.sub(_modifiers, normalized)
-            if normalized != data:
-                path.write_bytes(normalized)
+            descriptors = mac and "Ext" not in Path(directory).relative_to(root).parts
+            for name in files:
+                if name == "Form.xml" or (descriptors and name.endswith(".xml") and name != "ConfigDumpInfo.xml"):
+                    yield Path(directory) / name
+
+    paths = xml_files() if candidates is None else (checked(root / rel) for rel in candidates)
+    for path in paths:
+        reader_processes.check_batch()
+        if path.is_symlink():
+            raise Unavailable(tr("в выгрузке обнаружена ссылка"))
+        data = path.read_bytes()
+        normalized = data
+        if path.name == "Form.xml" and re.search(EVENT, data):
+            normalized = EVENT_NAME.sub(event, data)
+        if (mac and "Ext" not in path.relative_to(root).parts
+                and b"<Shortcut>" in data and b"<MetaDataObject" in data[:1024]):
+            normalized = SHORTCUT.sub(_modifiers, normalized)
+        if normalized != data:
+            path.write_bytes(normalized)
+            if changed is not None:
+                changed.add(path.relative_to(root).as_posix())
     return unknown
 
 
@@ -280,7 +294,37 @@ def restore_form(folder, base, root, rel, guid, activity, on_return):
         (root / rel).write_bytes(source.read_bytes())
 
 
-def export(folder, base, target, on_return=None):
+def parallel_export(family, base, work, out, activity):
+    label = tr("Основная конфигурация")
+    activity.step(tr("{label} · Поколение", {"label": label}), server_database.command(base, "ibcmd-rs", "generation-id"))
+    # 服务器的两个连接不共享快照。先读完代次，再允许导出建立连接。
+    # 文件库可并行读取，但需为两个读进程各预留峰值内存，另给系统留 1 GiB。
+    if server_database.direct(base) or available_memory() < 2 * reader_peak(base) + (1 << 30):
+        before = read_generation(family, base, activity.returned)
+        activity.step(tr("Выгрузка конфигурации"), server_database.command(base, "ibcmd-rs", "export"))
+        _read(family, base, work, out, activity.returned)
+        return before
+
+    # 查询失败时等待另一个进程退出，才能切换到独占访问。
+    with activity.control.companion() as (_, submit):
+        result = None
+        codes = []
+
+        def start():
+            nonlocal result
+            result = submit(_read, family, base, work, out, codes.append)
+
+        before = read_generation(family, base, activity.returned, start)
+        activity.step(tr("Выгрузка конфигурации"), server_database.command(base, "ibcmd-rs", "export"))
+        try:
+            result.result()
+        finally:
+            if codes:
+                activity.returned(codes[0])
+        return before
+
+
+def export(folder, base, target, on_return=None, *, prepare=None):
     activity = reader_processes.current_activity()
     family = ready(folder, base, activity)
     if not family:
@@ -290,20 +334,31 @@ def export(folder, base, target, on_return=None):
         raise ValueError(tr("Выберите новую или пустую папку XML · {path}", {"path": str(target)}))
     publishing = False
     if activity:
-        activity.command(server_database.command(base, "ibcmd-rs", "export"))
+        command = server_database.command(base, "ibcmd-rs", "export")
+        if prepare is None:
+            activity.command(command)
         if server_database.direct(base) and activity.event:
-            activity.event("info", activity.current["command"])
+            activity.event("info", command)
     try:
         with temporary_directory(prefix="bt-ibcmd-rs-") as work:
             out = Path(work) / "xml"
-            _read(family, base, work, out, on_return)
+            if prepare is None:
+                _read(family, base, work, out, on_return)
+            else:
+                before = parallel_export(family, base, work, out, activity)
             for name in ("Configuration.xml", "ConfigDumpInfo.xml"):
                 file = out / name
                 if not file.is_file() or not file.stat().st_size or file.is_symlink():
                     raise Unavailable(tr("нет файла {name}", {"name": name}))
-            unknown = normalize_xml(out, mac=sys.platform == "darwin")
+            candidates = None
+            changed = set()
+            if prepare:
+                inventory, files, candidates = prepare(out, before)
+            unknown = normalize_xml(out, mac=sys.platform == "darwin", candidates=candidates, changed=changed)
             for rel, guid in unknown.items():
                 restore_form(folder, base, out, rel, guid, activity, on_return)
+                if base.get("user"):
+                    changed.add(rel.as_posix())
             reader_processes.check_batch()
             publishing = True
             if existing:
@@ -316,11 +371,11 @@ def export(folder, base, target, on_return=None):
             raise
         reason = str(exc) if isinstance(exc, Unavailable) else tr("не удалось выполнить выгрузку")
         fallback(base, activity, reason)
-        if activity:
+        if activity and prepare is None:
             activity.step(activity.current["title"], server_database.command(base, "ibcmd", "export")
                           if server_database.direct(base) else "ibcmd config export")
         return False
     if activity:
         # A stock form export already used the credentials.
         activity.fast_exported = not (unknown and base.get("user"))
-    return True
+    return (before, inventory, files, changed) if prepare else True

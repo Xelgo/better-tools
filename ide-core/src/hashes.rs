@@ -73,7 +73,6 @@ pub(crate) fn stamp(path: &Path) -> PyResult<Option<Vec<u64>>> {
 
 #[cfg(unix)]
 pub(crate) fn stamp(path: &Path) -> PyResult<Option<Vec<u64>>> {
-    use std::os::unix::fs::MetadataExt;
     let info = path.symlink_metadata()?;
     if !info.is_file() {
         return Err(pyo3::exceptions::PyValueError::new_err(format!(
@@ -81,15 +80,21 @@ pub(crate) fn stamp(path: &Path) -> PyResult<Option<Vec<u64>>> {
             path.display()
         )));
     }
+    Ok(metadata_stamp(&info))
+}
+
+#[cfg(unix)]
+pub(crate) fn metadata_stamp(info: &std::fs::Metadata) -> Option<Vec<u64>> {
+    use std::os::unix::fs::MetadataExt;
     let ns = |s: i64, n: i64| u64::try_from(i128::from(s) * 1_000_000_000 + i128::from(n)).ok();
     let (Some(written), Some(changed)) = (
         ns(info.mtime(), info.mtime_nsec()),
         ns(info.ctime(), info.ctime_nsec()),
     ) else {
-        return Ok(None);
+        return None;
     };
-    Ok((info.nlink() == 1 && info.ino() != 0 && changed != 0)
-        .then(|| vec![info.dev(), info.ino(), info.size(), written, changed]))
+    (info.nlink() == 1 && info.ino() != 0 && changed != 0)
+        .then(|| vec![info.dev(), info.ino(), info.size(), written, changed])
 }
 
 type Entries = HashMap<String, (Vec<u64>, String)>;
