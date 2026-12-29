@@ -89,7 +89,8 @@ def exercise(root, version, mode, outside):
                 return result
 
             def update(expected="done"):
-                change(op="run", id=app["id"], command="update", confirm=app["id"])
+                options = {} if keep else {"engine": mode}
+                change(op="run", id=app["id"], command="update", confirm=app["id"], **options)
                 return wait(expected)
 
             def writes(result):

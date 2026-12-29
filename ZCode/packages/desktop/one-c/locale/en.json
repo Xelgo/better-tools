@@ -107,6 +107,8 @@
   "{label} · Список изменений": "{label} · Change list",
   "{label} · Требуется полная выгрузка для сверки": "{label} · Verification requires full dump",
   "{label} · вид элемента": "{label} · item type",
+  "{label} · соединение на время обновления": "{label} · connected for this update",
+  "Не удалось открыть агент для обновления. Используется пакетный режим.": "Could not start the update agent. Using batch mode.",
   "{label} · открыто постоянное соединение с базой": "{label} · persistent infobase connection opened",
   "{label} · перемещение": "{label} · move",
   "{label} · порядок": "{label} · order",

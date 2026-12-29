@@ -104,7 +104,7 @@ class IbsrvApply(unittest.TestCase):
         self.apply = ["/UpdateDBCfg"]
 
     def update(self, *answers, name=""):
-        update = Mock(connection=None, check_only=False, projects={}, apply_steps={1: name})
+        update = Mock(connection=None, temporary_agent=False, check_only=False, projects={}, apply_steps={1: name})
         update.before.return_value = None
         update.loaded.side_effect = lambda target: self.pending.touch()
         update.pending_file.return_value = self.pending

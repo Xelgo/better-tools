@@ -273,6 +273,11 @@ class Workspace:
                 update.body = dict(update.body, verifyReview=True)
         else:
             self.release_connection(update.base)
+            # Explicit batch requests and a running debug client must keep their own transport.
+            if (not kept and not body.get("engine") and not update.check_only and update.mode != "compare"
+                    and not (update.debug_client and update.debug_client.active())):
+                update.temporary_agent = True
+                update.body = dict(update.body, verifyReview=True)
         worker.start(app, projects, body, update)
         if worker is not self.platform and worker not in self.parallel:
             self.parallel.append(worker)

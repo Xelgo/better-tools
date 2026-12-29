@@ -662,6 +662,17 @@ class Incremental(unittest.TestCase):
             self.assertEqual(repeat.prepare([(name, self.root)], self.folder, activity), [])
             self.assertEqual(commands[3:], ["generation-id"])
 
+    def test_temporary_agent_rechecks_database_after_review(self):
+        update = self.sync_fixture()
+        update.temporary_agent = True
+        update.review_versions = {"": "old"}
+        agent = Mock(autonomous=False)
+        with patch("platform_execution.active_session", return_value=agent), \
+                patch.object(update, "inspect", return_value={"": "external"}) as inspect:
+            with self.assertRaisesRegex(ValueError, "база изменилась"):
+                update.verify_review(self.folder, self.activity)
+            inspect.assert_called_once()
+
     def test_server_agent_partial_extension(self):
         self.check_server_agent(extension=True)
 

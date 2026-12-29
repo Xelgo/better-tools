@@ -119,6 +119,8 @@ class SnapshotOwner(unittest.TestCase):
             "infobase_sync.export_delta": self.db.delta,
         }.items():
             self.enterContext(patch(target, value))
+        # This fixture only emulates Designer's ZIP interface. Exercise the batch fallback.
+        self.enterContext(patch("platform_session.PlatformSession", side_effect=OSError("Batch only")))
         self.enterContext(patch.object(DesignerBatch, "run", lambda _, *args: self.db.run(*args)))
 
     def sources(self, folder, properties):

@@ -40,9 +40,9 @@ def move(source, target):
 MODULE = "Catalogs/Товары/Ext/ObjectModule.bsl"
 EXTENSION = "<ConfigurationExtensionPurpose>Customization</ConfigurationExtensionPurpose>"
 MODES = {
-    "Batch": ("designer", {}),
+    "Batch": ("temporaryAgent", {}),
     "Agent": ("agent", dict(keepConnection=True)),
-    "Ibcmd": ("ibcmd", dict(useStandalone=True)),
+    "Ibcmd": ("temporaryIbsrv", dict(useStandalone=True)),
     "Ibsrv": ("ibsrv", dict(useStandalone=True, keepConnection=True)),
 }
 
@@ -122,7 +122,7 @@ class BaseStatusTest(unittest.TestCase):
                 snapshots = [self.synchronize(ws, key).state_file("") for key in keys.values()]
                 saved = [file.read_bytes() for file in snapshots]
                 self.check(ws, keys["Batch"])
-                expected = {name: mode for name, (mode, _) in MODES.items()} | {"Server": "designer", "Server agent": "agent"}
+                expected = {name: mode for name, (mode, _) in MODES.items()} | {"Server": "temporaryAgent", "Server agent": "agent"}
                 for key in keys.values():
                     self.wait(ws, key, "none", counts=dict(added=0, changed=0, deleted=0, restructure=0))
                 files = sorted(self.root.rglob("*")) if area else None
@@ -447,7 +447,7 @@ class BaseStatusTest(unittest.TestCase):
         # Мышь, клавиатура и возврат фокуса.
         dialog, button = page.locator("#wsDialog"), self.icon(page, "Ibcmd", pending)
         button.click()
-        self.assertIn("автономный сервер (ibcmd)", dialog.locator(".wsSummary").get_attribute("title"))
+        self.assertIn("автономный сервер (ibsrv)", dialog.locator(".wsSummary").get_attribute("title"))
         expect(dialog.locator("dd")).to_have_text(["0", "1", "0"])
         expect(page.locator("#wsApply")).to_be_hidden()
         self.screenshot(page, "window")
@@ -491,7 +491,7 @@ class BaseStatusTest(unittest.TestCase):
         # Открытое окно следует за расчётом.
         self.icon(page, "Batch", pending).click()
         expect(dialog.locator(".wsChanges summary")).to_be_visible()
-        expect(dialog).not_to_contain_text("монопольного доступа")
+        self.assertIn("агент Конфигуратора", dialog.locator(".wsSummary").get_attribute("title"))
         write(self.root, MODULE, "// 1")
         expect(dialog.locator(".wsSummary")).to_have_text("Изменений к обновлению нет")
         expect(dialog).not_to_contain_text("Проект совпадает")

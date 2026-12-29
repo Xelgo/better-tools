@@ -438,7 +438,8 @@ def option(flags, key, default=None):
 
 
 class WorkspaceConnection:
-    def __init__(self, events, extension_paths=None):
+    def __init__(self, events, extension_paths=None, *, temporary=False):
+        self.temporary = temporary
         self.events = events
         self.extension_paths = extension_paths
         self.lock = threading.Lock()
@@ -477,11 +478,16 @@ class WorkspaceConnection:
                     generation_id(folder, base, "", None, base["name"], timeout=20)
                     if base["kind"] == "file" and self.extension_paths:
                         self.warm_extensions(folder, base)
-                self.events.add("info", tr("1С"), tr("{label} · открыто постоянное соединение с базой", {'label': self.session.label}))
+                if self.temporary:
+                    self.events.add("info", tr("1С"), tr("{label} · соединение на время обновления", {"label": self.session.label}))
+                else:
+                    self.events.add("info", tr("1С"), tr("{label} · открыто постоянное соединение с базой", {'label': self.session.label}))
                 return self.session
             except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
                 self.release()
-                self.events.add("warning", tr("1С"), tr("Не удалось удержать соединение с базой. Используется пакетный режим."), str(exc))
+                message = (tr("Не удалось открыть агент для обновления. Используется пакетный режим.") if self.temporary
+                           else tr("Не удалось удержать соединение с базой. Используется пакетный режим."))
+                self.events.add("warning", tr("1С"), message, str(exc))
             except BaseException:
                 self.release()
                 raise

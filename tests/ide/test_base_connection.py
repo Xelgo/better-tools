@@ -334,6 +334,71 @@ class BaseConnection(unittest.TestCase):
         self.change(ws, op="unbind", id=saved["id"])
         self.assertFalse(any(s.open for s in self.sessions))
 
+    def test_one_agent_per_update_does_not_displace_the_kept_base(self):
+        ws = self.workspace(self.outside)
+        self.bind(ws, "Kept", keepConnection=True)
+        self.held(ws, "Kept")
+        kept, = self.sessions
+        seen = []
+
+        def before(update, folder, base, activity):
+            seen.append(current_execution(base).session)
+            self.assertTrue(update.body["verifyReview"])
+            self.assertTrue(seen[-1].alive())
+
+        with patch("infobase_sync.Update.before", before), patch("infobase_sync.Update.prepare", return_value=[]):
+            for standalone in (False, True):
+                key = self.bind(ws, "Standalone" if standalone else "Designer", useStandalone=standalone)
+                for _ in range(2):
+                    self.change(ws, op="run", command="update", id=key, confirm=key)
+                    self.until(lambda: not ws.busy())
+                    self.assertEqual(ws.platform.progress["state"], "done", ws.platform.progress)
+                    self.assertFalse(seen[-1].alive())
+                    self.assertEqual(seen[-1].autonomous, standalone)
+                    self.assertIs(ws.main_connection.session, kept)
+                    self.assertTrue(kept.alive())
+        self.assertEqual(len(set(seen)), 4)
+
+    def test_temporary_agent_closed_before_review_error_and_cancellation(self):
+        ws = self.workspace()
+        key = self.bind(ws, "Transient")
+
+        def before(update, folder, base, activity):
+            self.assertIs(current_execution(base).session, self.sessions[-1])
+            if outcome == "error":
+                raise ValueError("failed")
+            if outcome == "cancelled":
+                activity.control.stop()
+                activity.control.check()
+            return SimpleNamespace(token="review", close=lambda: None)
+
+        with patch("infobase_sync.Update.before", before):
+            for outcome in ("error", "cancelled", "review"):
+                self.change(ws, op="run", command="update", id=key, confirm=key)
+                self.until(lambda: not ws.busy())
+                self.assertEqual(ws.platform.progress["state"], outcome, ws.platform.progress)
+                self.assertFalse(self.sessions[-1].alive())
+        self.assertEqual(len(self.sessions), 3)
+
+    def test_update_falls_back_only_when_connecting(self):
+        ws = self.workspace()
+        key = self.bind(ws, "Unavailable")
+        seen = []
+
+        def before(update, folder, base, activity):
+            seen.append(current_execution(base))
+
+        with patch("project_setup.generation_id", side_effect=OSError("unavailable")), \
+                patch("infobase_sync.Update.before", before), patch("infobase_sync.Update.prepare", return_value=[]):
+            for params in ({}, {"engine": "designer"}):
+                self.change(ws, op="run", command="update", id=key, confirm=key, **params)
+                self.until(lambda: not ws.busy())
+                self.assertEqual(ws.platform.progress["state"], "done", ws.platform.progress)
+        self.assertEqual(len(self.sessions), 1)
+        self.assertFalse(self.sessions[0].alive())
+        self.assertEqual([type(item) for item in seen], [DesignerBatch, DesignerBatch])
+        self.assertTrue(any("пакетный режим" in e["message"] for e in ws.events.read(0)["entries"]))
+
     def test_running_update_keeps_the_session(self):
         ws = self.workspace()
         first = self.bind(ws, "First", keepConnection=True)

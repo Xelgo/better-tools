@@ -740,6 +740,11 @@ class Platform:
         return message, {"platformDetails": exc.details} if exc.details else {}
 
     def _execute(self, folder, base, common, plan, update, merge, activity, publish):
+        # Publish terminal states only after the temporary agent has released the base.
+        result = self._run_plan(folder, base, common, plan, update, merge, activity, publish)
+        self.drain_builds(result)
+
+    def _run_plan(self, folder, base, common, plan, update, merge, activity, publish):
         from process_log import PlatformFailure
 
         completed = []
@@ -747,28 +752,33 @@ class Platform:
         archives = None
         scope = ExitStack()
         try:
-            if update and update.connection:
-                from platform_session import session_scope
+            if update and (update.connection or update.temporary_agent):
+                from platform_session import WorkspaceConnection, session_scope
 
-                report_connection = (lambda: activity.step(tr("Подключение к базе"))) if update.check_only else None
-                connection = update.connection.ensure(folder or self.platform_folder(base), base,
-                                                      on_connect=report_connection)
+                manager = update.connection
+                if update.temporary_agent:
+                    # Owned by this worker only. Never evict a kept session of another base.
+                    manager = WorkspaceConnection(self.events, temporary=True)
+                    scope.callback(manager.close)
+                def report_connection():
+                    activity.step(tr("Подключение к базе"))
+
+                report = report_connection if update.check_only or update.temporary_agent else None
+                connection = manager.ensure(folder or self.platform_folder(base), base, on_connect=report)
                 scope.enter_context(session_scope(connection))
-                if not merge:
+                if not merge and update.connection:
                     update.connection_session = connection
             if update and update.check_only:
                 reason = update.debug_status(folder, update.inspection_base(), activity)
                 activity.control.commit()
-                self.drain_builds(dict(state="done", process=activity.finish("done"), debugReason=reason,
-                                       message=base["name"] + " · " + (reason or tr("База актуальна"))))
-                return
+                return dict(state="done", process=activity.finish("done"), debugReason=reason,
+                            message=base["name"] + " · " + (reason or tr("База актуальна")))
             if merge:
                 plan = merge()
                 if plan is None:
                     activity.control.commit()
-                    self.drain_builds(dict(state="done", process=activity.finish("done"),
-                                           message=tr("{value} · Файлы проекта записаны. База не изменена.", {'value': base["name"]})))
-                    return
+                    return dict(state="done", process=activity.finish("done"),
+                                message=tr("{value} · Файлы проекта записаны. База не изменена.", {'value': base["name"]}))
                 folder = self.platform_folder(base)
                 common = arguments(base)
             elif update and update.mode == "compare":
@@ -776,21 +786,19 @@ class Platform:
                 self.review = update.compare_only(folder, update.inspection_base(), activity)
                 activity.control.commit()
                 if self.review:
-                    self.drain_builds(dict(state="review", review=self.review.token, process=activity.finish("review"),
-                                           message=tr("{value} · Найдены различия. База не изменена.", {'value': base["name"]})))
+                    return dict(state="review", review=self.review.token, process=activity.finish("review"),
+                                message=tr("{value} · Найдены различия. База не изменена.", {'value': base["name"]}))
                 else:
-                    self.drain_builds(dict(state="done", process=activity.finish("done"), identical=True,
-                                           message=tr("{value} · Различий нет", {'value': base["name"]})))
-                return
+                    return dict(state="done", process=activity.finish("done"), identical=True,
+                                message=tr("{value} · Различий нет", {'value': base["name"]}))
             if update:
                 review = None if merge else update.before(folder, update.inspection_base(), activity)
                 if review:
                     self.review = review
                     activity.control.commit()
-                    self.drain_builds(dict(state="review", review=review.token,
-                                           process=activity.finish("review"),
-                                           message=tr("{value} · Требуется сравнение. База не изменена.", {'value': base["name"]})))
-                    return
+                    return dict(state="review", review=review.token,
+                                process=activity.finish("review"),
+                                message=tr("{value} · Требуется сравнение. База не изменена.", {'value': base["name"]}))
                 archives = temporary_directory(prefix="bt-update-", ignore_cleanup_errors=True)
                 plan = update.prepare(plan, Path(archives.name), activity, folder=folder)
                 activity.total = activity.completed = len(plan) + 2 if plan else 1
@@ -806,11 +814,10 @@ class Platform:
                         update.loaded(target)
                     report = self._plan_step(folder, base, common, title, flags, update, activity, target)
                     if report is None:
-                        self.drain_builds({
+                        return {
                             "state": "cancelled", "process": activity.finish("cancelled"),
                             "message": tr("{value} · Обновление отменено. Ранее выполненные шаги сохранены.", {'value': base["name"]}),
-                        })
-                        return
+                        }
                     if target is not None:
                         update.pending_file(target).unlink(missing_ok=True)
                     completed.extend(report)
@@ -830,13 +837,11 @@ class Platform:
                 if self.review:
                     self.review.close()
                     self.review = None
-                self.drain_builds(dict(self._cancelled(activity), process=activity.finish("cancelled")))
-                return
+                return dict(self._cancelled(activity), process=activity.finish("cancelled"))
             try:
                 message, details = self._diagnosed(folder, base, exc, activity)
             except reader_processes.OperationStopped:
-                self.drain_builds(dict(self._cancelled(activity), process=activity.finish("cancelled")))
-                return
+                return dict(self._cancelled(activity), process=activity.finish("cancelled"))
             if isinstance(exc, PlatformFailure) and message == str(exc) and {"-partial", "--partial"} & set(flags):
                 message += tr("\nЕсли ошибка повторится, выберите \"Полное обновление из проекта\".")
             if activity.merged_projects:
@@ -854,7 +859,7 @@ class Platform:
             finally:
                 scope.close()
         result["process"] = activity.finish(result["state"])
-        self.drain_builds(result)
+        return result
 
     def enqueue_build(self, source, base, *, report, **options):
         with self.guard:

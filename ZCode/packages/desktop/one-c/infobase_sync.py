@@ -74,6 +74,7 @@ class Update:
         self.sources = getattr(workspace, "sources", None)
         self.events = getattr(workspace, "events", None)
         self.connection = self.connection_session = None
+        self.temporary_agent = False
         self.debug_client = None
         self.hash_threads = getattr(workspace, "hash_threads", DEFAULT_HASH_THREADS)
         self.projects = {}
@@ -527,7 +528,8 @@ class Update:
     def verify_review(self, folder, activity):
         # MCP 的用户确认可能跨越多轮对话。写入前重新读取版本，避免覆盖等待期间的改动。
         session = current_execution(self.base).session
-        if not session or not session.alive() or self.base["kind"] != "file":
+        # A fresh temporary agent does not hold the lock across the review dialog.
+        if self.temporary_agent or not session or not session.alive() or self.base["kind"] != "file":
             with temporary_directory(prefix="bt-review-") as temp:
                 actual = self.inspect(folder, self.inspection_base(), Path(temp), activity, tr("Проверка версий после решения"), {})
             if actual != self.review_versions:

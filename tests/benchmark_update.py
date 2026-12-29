@@ -24,6 +24,7 @@ import psutil
 from check_incremental import Dump, Workspace, catalog, create, installed, standalone
 import client_auth
 import project_setup
+from platform_session import WorkspaceConnection
 from storage import is_service_path, runtime, temporary_directory, workspace_scope
 
 
@@ -61,8 +62,11 @@ def verify(folder, base, addon):
 class Meter:
     """Measure the platform executables we actually started, including short-lived batches."""
 
-    def __init__(self, connection):
-        self.ensure = connection.ensure
+    def __init__(self):
+        self.ensure = WorkspaceConnection.ensure
+        self.close = WorkspaceConnection.close
+        self.close_time = 0
+        self.agent = None
         self.connecting = False
         self.generations = []
         self.designer_run = project_setup.run
@@ -75,9 +79,15 @@ class Meter:
     def connect(self, *args, **kwargs):
         self.connecting = True
         try:
-            return self.ensure(*args, **kwargs)
+            self.agent = self.ensure(*args, **kwargs)
+            return self.agent
         finally:
             self.connecting = False
+
+    def disconnect(self, connection):
+        start = monotonic()
+        self.close(connection)
+        self.close_time += monotonic() - start
 
     def generation(self, target, run, *args, **kwargs):
         start = monotonic()
@@ -181,21 +191,20 @@ def exercise(ws, folder, base, addon, args):
 
 def measure(ws, folder, base, addon, repeats, mode, number, bind, update):
     engine, lifecycle = mode.split("-")
-    batch = lifecycle == "batch"
     autonomous = engine in ("ibcmd", "ibsrv")
     connection = ws.main_connection
     connection.pause()
-    meter = Meter(connection)
+    meter = Meter()
     monitor = threading.Thread(target=meter.sample, daemon=True)
     monitor.start()
     try:
         with (patch.object(client_auth, "spawn", meter.launch),
-              patch.object(connection, "ensure", meter.connect),
+              patch.object(WorkspaceConnection, "ensure", autospec=True, side_effect=meter.connect),
+              patch.object(WorkspaceConnection, "close", autospec=True, side_effect=meter.disconnect),
               patch.object(project_setup, "run", meter.designer),
               patch.object(standalone, "run", meter.ibcmd)):
-            # Prevent asynchronous warm-up. Start the kept agent explicitly here,
-            # or let the timed update open a fresh session in the one-shot case.
-            props = dict(base, useStandalone=autonomous, keepConnection=not batch)
+            # Start the kept agent explicitly so warm-up has its own timer.
+            props = dict(base, useStandalone=autonomous, keepConnection=lifecycle == "kept")
             with patch.object(ws, "start_main_connection", lambda: None):
                 bind(props)
             held = None
@@ -230,16 +239,15 @@ def trial(mode, meter, connection, held, update, command, run, count):
     meter.generations.clear()
     before = len(meter.processes)
     meter.peak = meter.rss()
+    meter.close_time = 0
+    meter.agent = None
+    options = {"engine": engine} if batch else {}
     start = monotonic()
-    commands = update(command)
-    done = monotonic()
-    session = connection.session
-    if not batch:
-        assert session and session.alive() and session.autonomous == autonomous
-        assert once or session is held
-    if once:
-        connection.pause()
+    commands = update(command, **options)
     finish = monotonic()
+    if not batch:
+        assert meter.agent and meter.agent.autonomous == autonomous
+        assert not meter.agent.alive() if once else meter.agent is held and held.alive()
     new = meter.processes[before:]
     actual = [name for name, _ in new]
     if batch:
@@ -255,7 +263,7 @@ def trial(mode, meter, connection, held, update, command, run, count):
     else:
         assert not any("/UpdateDBCfg" in c or "ibcmd config apply" in c for c in commands)
     report(mode=mode, run=run, command=command, modules=count, seconds=round(finish - start, 4),
-           close_s=round(finish - done, 4), starts=len(new), peak_mib=meter.peak,
+           close_s=round(meter.close_time, 4), starts=len(new), peak_mib=meter.peak,
            idle_mib=meter.rss(), pid=held.process.pid if held else None, generations=meter.generations)
 
 
