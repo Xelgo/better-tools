@@ -4,6 +4,8 @@ from bisect import bisect_right
 from codecs import BOM_UTF8
 from collections import Counter, OrderedDict
 from concurrent.futures import ThreadPoolExecutor
+from heapq import merge
+from html import unescape
 import os
 from pathlib import Path
 import re
@@ -653,11 +655,43 @@ class Object:
             return None
         return MEMBER if before.endswith(".") or rel.endswith(FIELD_FILES) else None
 
+    def restriction(self, text, match, owner):
+        before = text[:match.start()].rstrip()
+        if self.reference(text, match.start()):
+            return "запрос"
+        if self.kind in ("SessionParameter", "FunctionalOption"):
+            if before.endswith("&"):
+                return "запрос" if self.kind == "SessionParameter" else POSSIBLE
+            return None
+        if before.endswith(("&", "#")) or re.search(r"\b(?:КАК|AS)\s*$", before, re.I):
+            return None
+        if self.kind in FIELDS:
+            prefix = re.search(r"(\w+)\s*\.$", before)
+            if prefix and prefix[1].casefold() in KIND_BY_NAME:
+                return None
+            return MEMBER
+        if before.endswith("."):
+            return None
+        own = owner.casefold().split(".")[:2] == [self.kind.casefold(), self.key]
+        if before.count('"') % 2:
+            # A template can receive the restricted table as a string parameter.
+            return "запрос" if own and re.search(r"#\w+\s*\([^)]*$", before) else None
+        qualifier = text[match.end():].lstrip().startswith(".")
+        if own and (not before or qualifier):
+            return "запрос"
+        # Another restriction can refer to the implicit name of a table in a subquery.
+        if qualifier and any(KIND_BY_NAME.get(kind.casefold().replace("ё", "е")) == self.kind
+                             and name.casefold() == self.key and not alias for kind, name, alias in TABLE.findall(text)):
+            return "запрос"
+        return None
+
     def markup(self, rel, text, match, stack, extends):
         tag, tags = stack[-1][0], {t for t, _ in stack}
         call = self.calls.get(match.group().casefold())
         if call:
             return POSSIBLE if call.markup(rel, text, match, stack, False) == POSSIBLE else None
+        if tag == "condition" and rel.endswith("/Ext/Rights.xml") and match.group().casefold() == self.key:
+            return self.restriction(text, match, stack[-2][1] if stack[-2][0] == "object" else "")
         if match.group().lower() not in self.ids and not self.reference(text, match.start()):
             return self.unqualified(rel, text, match, tag, tags)
         if "BaseForm" in tags:
@@ -809,6 +843,8 @@ class Member:
             form = self.qualified.search(text, max(0, match.start() - 256), match.start())
             if not form or not form[1]:
                 return None
+        elif "condition" in tags and rel.endswith("/Ext/Rights.xml"):
+            return self.query(text[:match.start()], text[match.end():])
         elif tags & QUERIES:
             before = text[text.rfind(">", 0, match.start()) + 1:match.start()]
             if commented(before.split("\n")[-1]):
@@ -822,6 +858,67 @@ class Member:
         if rel.endswith("/Ext/Rights.xml"):
             return "права роли"
         return "форма" if rel.endswith("/Ext/Form.xml") else "свойство"
+
+
+CONDITION = re.compile(r"<(?:[\w.-]+:)?condition\b[^>]*(?<!/)>(.*?)</(?:[\w.-]+:)?condition\s*>", re.S)
+XML_LITERAL = re.compile(r"<!--.*?-->|<!\[CDATA\[.*?]]>", re.S)
+XML_PART = re.compile(r"<!--.*?-->|<!\[CDATA\[(.*?)]]>|&(?:#\d+|#x[\da-fA-F]+|amp|quot|apos|lt|gt);", re.S)
+ROLE_HEADER = re.compile(r"<(?:[\w.-]+:)?(object|restrictionTemplate)\b[^>]*>\s*<(?:[\w.-]+:)?name\b[^>]*>(.*?)</(?:[\w.-]+:)?name>", re.S)
+QUERY_COMMENT = re.compile(r'"(?:[^"]|"")*"|//[^\r\n]*|/\*.*?\*/', re.S)
+
+
+def mask_comment(match):
+    return match[0] if match[0].startswith('"') else " " * len(match[0])
+
+
+def xml_text(raw):
+    """Map decoded characters back to the source, for navigation in the original XML."""
+    if "&" not in raw and "<" not in raw:
+        return raw, range(len(raw))
+    parts, offsets, cursor = [], [], 0
+    for token in XML_PART.finditer(raw):
+        parts.append(raw[cursor:token.start()])
+        offsets.extend(range(cursor, token.start()))
+        if token[1] is not None:
+            parts.append(token[1])
+            offsets.extend(range(token.start(1), token.end(1)))
+        elif token[0].startswith("&"):
+            parts.append(unescape(token[0]))
+            offsets.append(token.start())
+        cursor = token.end()
+    parts.append(raw[cursor:])
+    offsets.extend(range(cursor, len(raw)))
+    return "".join(parts), offsets
+
+
+def role_owner(text, markup, pos):
+    # Read the nearest object or template header only for a matching condition.
+    size = 512
+    while True:
+        start = max(0, pos - size)
+        headers = list(ROLE_HEADER.finditer(markup, start, pos))
+        if headers:
+            header = headers[-1]
+            name, _ = xml_text(text[header.start(2):header.end(2)])
+            return header[1], name.strip()
+        if not start:
+            return "object", ""
+        size *= 2
+
+
+class ConditionMatch:
+    def __init__(self, match, raw, offsets, start):
+        self.match = match
+        first, last = offsets[match.start()], offsets[match.end() - 1]
+        self.pos = start + first
+        end = raw.index(";", last) + 1 if raw.startswith("&#", last) else last + 1
+        self.length = len(raw[first:end].encode("utf-16-le")) // 2
+
+    def start(self):
+        return self.pos
+
+    def group(self):
+        return self.match.group()
 
 
 def places(text, matches):
@@ -937,6 +1034,8 @@ class Search:
                 utf16 = raw.startswith((b"\xff\xfe", b"\xfe\xff"))
                 missed = self.needles and not utf16 and not self.contains(raw)
                 # Without the UTF-8 mark the filter could miss a name in another encoding.
+                if missed and rel.endswith("/Ext/Rights.xml") and b"&#" in raw:
+                    missed = False
                 if missed and raw.startswith(BOM_UTF8):
                     continue
                 text = raw.decode("utf-16" if utf16 else "utf-8-sig")
@@ -1012,19 +1111,57 @@ class Search:
                 else:
                     yield match, kind, method, ""
 
+    def role_matches(self, rel, text, extends):
+        # Only inspect the nearest tag on a normal dump. CDATA and numeric entities
+        # can hide a match, so include whole conditions in that case.
+        special = "<!" in text
+        markup = XML_LITERAL.sub(lambda m: " " * len(m[0]), text) if special else text
+        matches = self.pattern.finditer(markup)
+        if special or "&#" in text:
+            matches = merge(matches, CONDITION.finditer(markup), key=lambda m: m.start())
+        cursor = 0
+        for match in matches:
+            if match.start() < cursor:
+                continue
+            start = markup.rfind("<", 0, match.start() + 1)
+            tag = ELEMENT.match(markup, start)
+            if not tag:
+                continue
+            if tag[1] == "condition":
+                part = CONDITION.match(markup, start)
+                if part:
+                    cursor = part.end()
+                    yield from self.restriction_matches(rel, text, markup, part, extends)
+            else:
+                stack = [("Rights", ""), ("object", ""), (tag[1], "")]
+                kind = self.target.markup(rel, markup, match, stack, extends)
+                if kind:
+                    yield match, kind, "", ""
+
+    def restriction_matches(self, rel, text, markup, part, extends):
+        raw = text[part.start(1):part.end(1)]
+        query, offsets = xml_text(raw)
+        if "//" in query or "/*" in query:
+            query = QUERY_COMMENT.sub(mask_comment, query)
+        owner = None
+        for match in self.pattern.finditer(query):
+            if owner is None:
+                tag, owner = role_owner(text, markup, part.start())
+                title = tr("шаблон {name}", {"name": owner}) if tag == "restrictionTemplate" else owner
+                stack = [("Rights", ""), (tag, owner), ("condition", "")]
+            kind = self.target.markup(rel, query, match, stack, extends)
+            if kind:
+                yield ConditionMatch(match, raw, offsets, part.start(1)), kind, title, ""
+
     def markup(self, rel, text, extends):
-        matches = self.pattern.finditer(text)
         if extends and self.target.adopted(rel) and "<ObjectBelonging>Adopted<" in text:
             match = re.search(r"<Name>", text)
             if match:
                 yield match, "заимствован в расширении", "", ""
-        if rel.endswith("/Ext/Rights.xml") and "<!" not in text:
-            # Rights of a big configuration are long, the closest element is enough when there are no comments.
-            found = ((m, [["Rights", ""], ["object", ""], [tag[1], ""]]) for m in matches
-                     if (tag := ELEMENT.match(text, text.rfind("<", 0, m.start()))))
-        else:
-            found = places(text, matches)
-        for match, stack in found:
+        if rel.endswith("/Ext/Rights.xml"):
+            yield from self.role_matches(rel, text, extends)
+            return
+        for match, stack in places(text, self.pattern.finditer(text)):
             kind = self.target.markup(rel, text, match, stack, extends) if stack else None
             if kind:
                 yield match, kind, ".".join(name for _, name in stack[2:] if name), ""

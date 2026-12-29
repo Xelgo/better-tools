@@ -357,14 +357,22 @@ class Plan:
                 self.expected.setdefault(file, writes.digest(raw))
                 continue
             scan = self.scanner.code if bsl else self.scanner.markup
-            rows = [location(rel, text, match.start(), match.group(), kind=kind,
-                             reason=note or usages.REASONS.get(kind) or (
-                                 "Проверьте тип получателя, запрос или динамический вызов" if bsl else
-                                 "Ссылка не разрешена однозначно для автоматической записи"))
-                    for match, kind, _, note in scan(rel, text, True)
-                    if match.group().casefold() == self.name.casefold()
-                    and not form_declaration(rel, text, match.start())
-                    and not any(start <= match.start() < end for start, end in covered)]
+            rows = []
+            for match, kind, element, note in scan(rel, text, True):
+                pos = match.start()
+                if (match.group().casefold() != self.name.casefold() or form_declaration(rel, text, pos)
+                        or any(start <= pos < end for start, end in covered)):
+                    continue
+                row = location(rel, text, pos, match.group(), kind=kind)
+                if isinstance(match, usages.ConditionMatch):
+                    row.update(restriction=True, length=match.length)
+                    row["reason"] = tr("Роль {role}, {owner}. Проверьте ограничение доступа и исправьте ссылки вручную.",
+                                       {"role": rel.split("/")[-3], "owner": element})
+                else:
+                    row["reason"] = note or usages.REASONS.get(kind) or (
+                        "Проверьте тип получателя, запрос или динамический вызов" if bsl else
+                        "Ссылка не разрешена однозначно для автоматической записи")
+                rows.append(row)
             self.attention.extend(rows)
             if candidates or rows:
                 revision = writes.digest(raw)

@@ -15,7 +15,8 @@ window.renameMetadataItem = async (tab, node) => {
   const message = $("renameStatus"), error = $("renameError");
   const controller = new AbortController(), { signal } = controller;
   const review = args => metadataTools.post("attribute-rename-review", { ...body, ...args }, null, signal);
-  const skip = $("renameSkip");
+  const skip = $("renameSkip"), restrictions = $("renameRestrictions");
+  restrictions.hidden = true;
   const changes = [], attention = [], selected = new Set(), touched = new Set(), suggested = new Set();
   const size = 80;
   let rows = [], moduleCount = 0, page = 0, ready = false, saving = false, showPreview = false;
@@ -137,6 +138,7 @@ window.renameMetadataItem = async (tab, node) => {
         !module ? tr("Проверьте вручную") : !row.editable ? tr("Только чтение") :
         row.confirmed ? tr("Ссылка на объект") : suggested.has(index) ? tr("Тип подтверждён") : tr("Совпадение по имени");
       caption.textContent = [kind, row.path, row.line + ":" + row.column].join(" · ");
+      if (row.restriction) caption.textContent += " · " + row.reason;
       box.setAttribute("aria-label", caption.textContent);
       if (module) {
         const mark = document.createElement("mark"), after = document.createElement("ins");
@@ -278,6 +280,10 @@ window.renameMetadataItem = async (tab, node) => {
       row.index = index;
       if (row.confirmed && row.editable) selected.add(index);
     });
+    if (attention.some(row => row.restriction)) {
+      restrictions.textContent = tr("Мастер не меняет ограничения доступа. Проверьте их и исправьте ссылки вручную. Иначе при чтении данных может возникнуть ошибка.");
+      restrictions.hidden = false;
+    }
     const modules = attention.filter(r => r.kind === "BSL");
     moduleCount = modules.filter(row => row.editable).length;
     rows = [...modules, ...changes.map(r => ({ ...r, required: true })),

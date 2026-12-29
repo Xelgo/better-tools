@@ -122,6 +122,19 @@ class RenameAttribute(unittest.TestCase):
         return dict(fqn=OLD, newName="Пробный", reviewToken=review["reviewToken"],
                     revision=review["revision"], confirmed=True)
 
+    def test_restriction_review(self):
+        self.fixture()
+        rule = "<restrictionTemplate><name>Отбор</name><condition>Т.Временный = 1</condition></restrictionTemplate>"
+        path = self.ext / RIGHTS
+        write(self.ext, RIGHTS, path.read_text("utf-8-sig").replace("</Rights>", "\n" + rule + "</Rights>"))
+        review = self.preview()
+        row, = [r for r in review["attention"] if r["path"] == RIGHTS and "Отбор" in r["text"]]
+        self.assertIn("Роль ТД_Оператор, шаблон Отбор", row["reason"])
+        self.assertIn("вручную", row["reason"])
+        self.call("rename_object_attribute", **self.apply_args(review))
+        self.assertIn(rule, path.read_text("utf-8-sig"))
+        self.assertEqual(xml(path).findtext("object/name"), NEW)
+
     def test_review_lists_paths_through_a_reference(self):
         goods, order = "Catalog.Товары", "Document.Заказ"
         self.create(goods, goods + ".Attribute.Артикул", order, project=MAIN)

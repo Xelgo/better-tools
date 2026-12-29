@@ -82,6 +82,8 @@ class ObjectPlan(Plan):
         edits = defaultdict(list)
         declarations = 0
         for node, ref, parents in elements(root):
+            if node.tag == "condition" and rel.endswith("/Ext/Rights.xml"):
+                continue
             value = link_text(node)
             declaration = (rel == self.rel and parents == ("MetaDataObject", self.target.kind, "Properties")
                            and node.tag == "Name")

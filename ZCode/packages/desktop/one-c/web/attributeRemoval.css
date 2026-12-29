@@ -145,6 +145,7 @@
 #renameAttribute .renameNames label { display: flex; gap: 10px; align-items: center; white-space: nowrap; }
 #renameAttribute .renameNames input { min-width: 0; margin: 0; }
 #renameStatus { margin: 5px 0; }
+#renameRestrictions { margin-bottom: 6px; }
 #renameList { min-height: 85px; flex: 2 1 0; overflow: auto; }
 #renameList > div {
   display: flex;
