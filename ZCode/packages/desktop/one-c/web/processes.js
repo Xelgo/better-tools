@@ -102,16 +102,17 @@ window.createProcesses = ({ modal, post, progress, refreshProgress, openReview }
     ibsrv: tr("Агент ibsrv"),
     rac: "rac",
   };
+  const fileNumber = count => count.toLocaleString(document.documentElement.lang);
   function stepInfo(step) {
     const parts = [];
     if (step.engine) parts.push(engines[step.engine] || step.engine);
     if (step.threads === 1) parts.push(tr("один поток"));
     if (step.cores) parts.push(tr("доступно ядер: {count}", { count: step.cores }));
-    if (step.exporting) parts.push(tr("Выгружено файлов: {count}", { count: step.files.toLocaleString(document.documentElement.lang) }));
+    if (step.exporting) parts.push(tr("Выгружено файлов: {count}", { count: fileNumber(step.files) }));
     if (step.state === "running" && step.fileCount > step.files)
-      parts.push(tr("Осталось файлов: {count}", { count: step.fileCount - step.files }));
+      parts.push(tr("Осталось файлов: {count}", { count: fileNumber(step.fileCount - step.files) }));
     else if (step.state === "running" && step.previousFiles > step.files)
-      parts.push(tr("Осталось примерно {count} файлов", { count: step.previousFiles - step.files }));
+      parts.push(tr("Осталось примерно {count} файлов", { count: fileNumber(step.previousFiles - step.files) }));
     return parts.join(" · ");
   }
 

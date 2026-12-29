@@ -347,6 +347,35 @@ class ImportWindow(unittest.TestCase):
         expect(page.locator("#wsPassword")).to_have_value("")
         self.assertNotIn("corrected", json.dumps(self.ws.state))
 
+    def test_designer_retry_cancel_extension_list(self):
+        from process_log import PlatformFailure
+        page = self.page
+        self.window("Файловая")
+        page.click("#wsConnection summary")
+        page.fill("#wsUser", "Демо")
+        page.fill("#wsPassword", "invalid")
+        error = PlatformFailure("Отказ", "Идентификация пользователя не выполнена")
+        with patch("project_setup.export", side_effect=error):
+            page.click("#wsApply")
+            expect(page.locator("#wsError")).to_contain_text("Отказ")
+        expect(page.locator("#wsUser")).to_have_value("Демо")
+        expect(page.locator("#wsPassword")).to_have_value("invalid")
+        pending = []
+        def hold(route):
+            if "listExtensions" in (route.request.post_data or ""):
+                pending.append(route)
+            else:
+                route.continue_()
+
+        page.route("**/api/**", hold)
+        with page.expect_request(lambda r: "listExtensions" in (r.post_data or "")) as read:
+            page.click("#wsReadExtensions")
+        with page.expect_request(lambda r: "cancelExtensionList" in (r.post_data or "")) as cancel:
+            page.click("#wsCancel")
+        self.assertEqual(cancel.value.post_data_json["requestId"], read.value.post_data_json["requestId"])
+        pending[0].fulfill(json={"extensions": []})
+        expect(page.locator("#wsDialog")).to_be_hidden()
+
     def test_process_export_details(self):
         page = self.page
         page.set_viewport_size(dict(width=1210, height=820))
@@ -375,9 +404,10 @@ class ImportWindow(unittest.TestCase):
         expect(row).to_contain_text("один поток")
         expect(row).to_contain_text("Выгружено файлов: 123")
         expect(row.locator("time")).to_have_count(2)
-        step.update(files=56000)
+        step.update(files=56000, previousFiles=125000)
         refresh()
         expect(row).to_contain_text("56 000")
+        expect(row).to_contain_text("Осталось примерно 69 000 файлов")
         self.assertNotIn("%", row.inner_text())
         row.click()
         expect(page.locator("#processSteps")).to_contain_text("/GetConfigGenerationID")
@@ -491,6 +521,13 @@ class ImportWindow(unittest.TestCase):
         # Расширения прочитаны под другим пользователем.
         expect(self.page.locator("#wsAllExtensions")).to_have_count(0)
         self.field(BIND).uncheck()
+        expect(self.page.locator("#wsWindowsAuth")).to_be_checked()
+        expect(self.page.locator("#wsUser")).to_be_hidden()
+
+        from ibcmd_auth import WindowsLoginError
+        with patch("project_setup.export", side_effect=WindowsLoginError("Вход Windows не выполнен")):
+            self.page.click("#wsApply")
+            expect(self.page.locator("#wsError")).to_contain_text("Вход Windows не выполнен")
         expect(self.page.locator("#wsWindowsAuth")).to_be_checked()
         expect(self.page.locator("#wsUser")).to_be_hidden()
 

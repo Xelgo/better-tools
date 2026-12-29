@@ -596,6 +596,7 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
       return valid;
     }
     function resetReading() {
+      $("wsDialog").removeEventListener("close", stopReading);
       clearInterval(loading.timer);
       loading = null;
       read.textContent = tr("Обновить список");
@@ -608,7 +609,6 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
         if (!loading && box.isConnected && $("wsDialog").open) $("wsError").textContent = error.message;
       });
     }
-    $("wsDialog").addEventListener("close", stopReading, { once: true });
     const previous = new Map();
     function clear() {
       stopReading();
@@ -679,6 +679,7 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
       };
       if (!app) readByWindows = login.values().windowsAuth;
       loading = { requestId, timer: setInterval(progress, 1000) };
+      $("wsDialog").addEventListener("close", stopReading);
       try {
         read.textContent = tr("Остановить");
         validate();

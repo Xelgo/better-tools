@@ -231,7 +231,17 @@ def project_lock(root):
     return exclusive_lock(marker, tr("Другая операция записывает файлы проекта. Повторите позже."), project=True)
 
 
-_batch_temp = ContextVar("batch_temp", default=None)
+_process_temp = ContextVar("process_temp", default=None)
+
+
+@contextmanager
+def process_temp(folder):
+    """Use the lifetime of the batch or service that owns this directory."""
+    token = _process_temp.set(folder)
+    try:
+        yield
+    finally:
+        _process_temp.reset(token)
 
 
 def isolated_export_temp(run):
@@ -242,11 +252,8 @@ def isolated_export_temp(run):
         if not export or _workspace.get() is None:
             return run(args, *values, **options)
         with temporary_directory(prefix="bt-platform-", ignore_cleanup_errors=True) as folder:
-            token = _batch_temp.set(folder)
-            try:
+            with process_temp(folder):
                 return run(args, *values, **options)
-            finally:
-                _batch_temp.reset(token)
 
     return invoke
 
@@ -265,7 +272,7 @@ def temporary_directory(**options):
 
 
 def process_env(env=None):
-    temp = _batch_temp.get() or temp_parent()
+    temp = _process_temp.get() or temp_parent()
     if not temp:
         return env
     return dict(os.environ if env is None else env, TEMP=str(temp), TMP=str(temp), TMPDIR=str(temp))
