@@ -88,7 +88,7 @@ GENERATIONS = {"client": "НаКлиенте", "server": "НаСервере", "
 
 
 def handler_source(source, name, create, context, args, generation=None, *, empty_body=False, alternatives=()):
-    if context.casefold() not in NO_CONTEXT and name.casefold() in FORM_METHODS:
+    if name.casefold() in NO_CONTEXT.get(context.casefold(), FORM_METHODS):
         raise ValueError(conflict_message(name))
     if generation is not None and (not isinstance(generation, str) or generation not in GENERATIONS
                                    or context != "НаКлиенте" and GENERATIONS[generation] != context):

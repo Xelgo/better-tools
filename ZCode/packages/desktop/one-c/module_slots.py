@@ -92,7 +92,17 @@ def builtin_methods(rel, dump=None):
     if len(parts) >= 5 and parts[-5] in ("Forms", "CommonForms") and parts[-3:] == ("Ext", "Form", "Module.bsl"):
         return FORM_METHODS
     if len(parts) >= 4 and parts[-2] == "Ext":
-        return SLOT_METHODS.get((parts[-4], parts[-1]), ())
+        names = SLOT_METHODS.get((parts[-4], parts[-1]), ())
+        if names is METHODS["ChartOfCharacteristicTypesObject"]:
+            from creation import compatibility_mode
+            # 1C 在 8.3.10 兼容模式下允许这两个名称。无法读取模式时也不报错。
+            try:
+                mode = compatibility_mode(dump) if dump else None
+            except (ValueError, OSError, SyntaxError):
+                mode = None
+            if not mode or mode == "Version8_3_10":
+                return names - {"полноенаименование", "fulldescr"}
+        return names
     if dump and dump.external and parts == (Path(dump.external).stem, "Ext", "ObjectModule.bsl"):
         try:
             return METHODS[external_object(dump.path(dump.external)).tag]
