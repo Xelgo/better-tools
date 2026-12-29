@@ -80,9 +80,9 @@ def location(rel, text, pos, before, *, previous=None, **extra):
     line += text.count("\n", offset, pos)
     start = max(text.rfind("\n", offset, pos), text.rfind("\r", offset, pos)) + 1
     column = (1 if start else column) + len(text[max(start, offset):pos].encode("utf-16-le")) // 2
-    left = re.split(r"[\r\n]", text[max(0, pos-75):pos])[-1]
-    right = re.split(r"[\r\n]", text[pos:pos+100], 1)[0]
-    return dict(path=rel, line=line, column=column, before=before, text=(left + right).strip(), **extra)
+    sample, at = text[max(0, pos-75):pos+100], min(pos, 75)
+    return dict(path=rel, line=line, column=column, before=before,
+                text=sample[usages.line_start(sample, at):usages.line_end(sample, at)].strip(), **extra)
 
 
 def attention_row(row):
