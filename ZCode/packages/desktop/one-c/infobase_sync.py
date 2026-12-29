@@ -15,6 +15,7 @@ from metadata import NO_DELIVERIES
 from metadata_merge import Comparison, changed_files, read
 from platform1c import command_connection, extension_name, update_targets
 from process_log import PlatformFailure
+from export_progress import count_export
 from platform_execution import current_execution
 from project_setup import configuration_changes, export, export_delta, export_objects, generation_id
 from storage import checked, open_shared, write_json
@@ -250,7 +251,8 @@ class Update:
                     command += " --config-dump-info-for-changes" + (" --extension" if name else "")
             activity.step(tr("{label} · Выгрузка изменений", {'label': label}), command)
         try:
-            export_delta(folder, base, dest, name, previous.text, callback)
+            with count_export(activity, dest):
+                export_delta(folder, base, dest, name, previous.text, callback)
         except PlatformFailure as error:
             # 恢复数据库后旧索引可能不再适用；锁定和权限错误必须直接返回。
             if not full_export_required(error):
@@ -264,7 +266,8 @@ class Update:
             if session:
                 command = session.label + " · config dump-config-to-files"
             activity.step(tr("{label} · Требуется полная выгрузка для сверки", {'label': label}), command)
-        export(folder, base, full, extension=name, on_return=callback)
+        with count_export(activity, full, self.baselines.get(name)):
+            export(folder, base, full, extension=name, on_return=callback)
         return VersionIndex.read(full)
 
     def read_index(self, folder, base, out, number, name, label, activity, *, recover=False):
@@ -290,7 +293,8 @@ class Update:
             elif full:
                 label += tr(" · Выгрузка для чтения версий")
             activity.step(label, command)
-        export(folder, base, target, index=not full, extension=name, on_return=activity.returned if activity else None)
+        with count_export(activity if full else None, target, self.baselines.get(name)):
+            export(folder, base, target, index=not full, extension=name, on_return=activity.returned if activity else None)
         return VersionIndex.read(target)
 
     def agent_changes(self, folder, base, out, number, name, label, previous, activity):
@@ -566,7 +570,8 @@ class Update:
         if session:
             command = session.label + " · config dump-config-to-files"
         activity.step(tr("Выгрузка для сравнения · {value}", {'value': (self.projects[name]["label"])}), command)
-        export(folder, base, source, extension=name, on_return=activity.returned)
+        with count_export(activity, source, self.baselines.get(name)):
+            export(folder, base, source, extension=name, on_return=activity.returned)
 
     def incoming_source(self, folder, base, review, number, name, activity):
         previous = self.baselines[name].get("index")
@@ -581,7 +586,8 @@ class Update:
                 # 部分平台只导出对象描述而省略关联文件，按元数据名补取后重新验证闭包。
                 activity.step(tr("{value} · Выгрузка объектов", {'value': (self.projects[name]["label"])}),
                               execution.session.label + " · config dump-config-to-files --list-file")
-                export_objects(folder, base, partial, name, scope.objects, activity.returned)
+                with count_export(activity, partial):
+                    export_objects(folder, base, partial, name, scope.objects, activity.returned)
                 paths = selected_files(partial, previous, current)
             if paths and not name and RULES not in paths:
                 root = Path(self.projects[name]["path"])

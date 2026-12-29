@@ -10,6 +10,7 @@ from uuid import uuid4
 
 import client_auth
 from platform_paths import program
+from storage import isolated_export_temp
 import ibcmd_auth
 
 _job_error = None
@@ -110,6 +111,7 @@ def _bind_windows_job():
     # On success the OS owns the handle until reader exit. Never inherit it.
 
 
+@isolated_export_temp
 def run_batch(args, *, cwd=None, capture_output=False, timeout=None, password=None, ibcmd_user=None, client_base=None):
     # 批处理必须继承工作区的 Job。只有用户打开的交互窗口可以脱离它。
     if _job_error is not None:
