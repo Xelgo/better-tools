@@ -88,6 +88,9 @@ class ImportWindowFixture(unittest.TestCase):
     def window(self, name):
         self.page.goto(self.url)
         wait_for_ide(self.page)
+        self.open_import(name)
+
+    def open_import(self, name):
         for button in ("#addProject", "#wsAssistant", "#wsDatabaseImport"):
             self.page.click(button)
         self.choose(name)
@@ -361,14 +364,40 @@ class ImportWindow(ImportWindowFixture):
         self.page.fill("#wsLabel", "Копия")
         self.assertFalse(self.submit()[1])
 
-    def test_work_choices_survive_cancel_and_restart(self):
-        self.window("Серверная")
-        self.field(WORK).check()
+    def check_and_cancel(self, label):
         with self.page.expect_response(lambda r: r.url.endswith("/api/import-mode")
                                        and r.request.post_data_json.get("keepConnection")) as saved:
-            self.field(KEEP).check()
+            self.field(label).check()
+        self.assertTrue(saved.value.ok)
         saved.value.finished()
         self.page.click("#wsCancel")
+
+    def test_work_choices_survive_cancel_and_restart(self):
+        self.window("Файловая")
+        self.field(WAY).uncheck()
+        self.field(WORK).check()
+        self.check_and_cancel(KEEP)
+        self.open_import("Серверная")
+        self.check_and_cancel(AGENT)
+        self.assertEqual(self.ws.state["apps"], [])
+        self.ide.close()
+        self.start_ide()
+        self.window("Файловая")
+        expect(self.field(WAY)).not_to_be_checked()
+        expect(self.field(WORK)).to_be_checked()
+        expect(self.field(KEEP)).to_be_checked()
+        self.choose("Серверная")
+        expect(self.field(WAY)).not_to_be_checked()
+        expect(self.field(WORK)).not_to_be_checked()
+        expect(self.field(AGENT)).to_be_checked()
+        self.choose("Вторая")
+        expect(self.field(WORK)).not_to_be_checked()
+        expect(self.field(AGENT)).not_to_be_checked()
+
+    def test_server_work_choices_survive_cancel_and_restart(self):
+        self.window("Серверная")
+        self.field(WORK).check()
+        self.check_and_cancel(KEEP)
         self.ide.close()
         self.start_ide()
         self.window("Серверная")
@@ -385,12 +414,30 @@ class ImportWindow(ImportWindowFixture):
         self.field(WORK).check()
         self.field(KEEP).check()
         self.submit()
-        app = self.ws.state["apps"][-1]
-        self.change(self.ws, op="bind", id=app["id"], owner=app["owner"],
-                    base=self.base("Файловая", useStandalone=False, keepConnection=False))
+        application = self.ws.state["apps"][-1]
+        base = self.base("Файловая", useStandalone=False, keepConnection=False)
+        base["name"] = "Другое название"
+        self.change(self.ws, op="bind", id=application["id"], owner=application["owner"], base=base)
         self.window("Файловая")
         expect(self.field(WAY)).not_to_be_checked()
         expect(self.field(WORK)).not_to_be_checked()
+        expect(self.field(AGENT)).not_to_be_checked()
+
+    def test_turn_off_holding_in_properties_then_import_in_same_session(self):
+        self.change(self.ws, op="bind", owner="main", base=self.base("Файловая", keepConnection=True))
+        page = self.page
+        page.set_viewport_size(dict(width=1280, height=900))
+        self.window("Файловая")
+        self.field(AGENT).uncheck()
+        self.check_and_cancel(AGENT)
+        connection.BaseConnection.properties(self, page, "Файловая")
+        expect(page.locator("#wsKeepConnection")).to_be_checked()
+        page.uncheck("#wsKeepConnection")
+        page.click("#wsApply")
+        expect(page.locator("#wsDialog")).to_be_hidden()
+        self.assertFalse(self.ws.state["apps"][0]["base"].get("keepConnection"))
+        self.open_import("Файловая")
+        expect(self.field(AGENT)).to_be_visible()
         expect(self.field(AGENT)).not_to_be_checked()
 
     def test_direct_project_has_its_own_export_choice(self):
@@ -401,6 +448,9 @@ class ImportWindow(ImportWindowFixture):
         self.assertEqual(ide_settings.import_mode(self.ws, dict(folder=folder)), {"useStandalone": True})
         with self.assertRaises(ValueError):
             ide_settings.import_mode(direct, dict(folder=folder, useStandalone="false"))
+        for key in ("workStandalone", "keepConnection"):
+            with self.assertRaises(ValueError):
+                ide_settings.import_mode(direct, {"folder": folder, key: 1})
 
     def test_export_choice_read_error(self):
         self.window("Файловая")
