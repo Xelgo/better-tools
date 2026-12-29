@@ -165,33 +165,86 @@ def remaining_paths(record, data):
         yield original, original.with_name(f".bt-removing-{record.stem}-{number}"), item
 
 
-def restore(record, data, error):
-    paths = []
+class RemovalDeferred(ValueError):
+    """An unavailable source volume is not evidence that a file was removed."""
+
+
+def ensure_volume(path, item):
+    try:
+        parent = checked(path.parent).stat()
+        if (parent.st_dev == item["identity"][0]
+                and parent.st_ino == item.get("parent", parent.st_ino)):
+            return
+    except (OSError, ValueError, RuntimeError):
+        pass
+    raise RemovalDeferred(tr("Удаление отложено. Проверьте подключение диска и путь {path}", {"path": str(path)}))
+
+
+def present(path, item):
+    ensure_volume(path, item)
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        ensure_volume(path, item)
+        return False
+    except OSError as error:
+        raise RemovalDeferred(tr("Удаление отложено. Проверьте подключение диска и путь {path}", {"path": str(path)})) from error
+    if info.st_dev != item["identity"][0]:
+        raise RemovalDeferred(tr("Удаление отложено. Проверьте подключение диска и путь {path}", {"path": str(path)}))
+    return True
+
+
+def check_volumes(record, data):
+    for _, path, item in remaining_paths(record, data):
+        present(path, item)
+
+
+def restore(record, data, error, *, busy=False, moved=None):
     reason = str(error)
-    for original, temporary, item in remaining_paths(record, data):
-        if os.path.lexists(temporary):
+    targets = list(remaining_paths(record, data))
+    pending = []
+    paths = []
+    for original, temporary, item in targets:
+        if os.path.lexists(original):
+            if moved is None or original in moved:
+                busy = True
+            if moved is not None:
+                paths.append(str(original))
+        if moved is not None and original not in moved:
+            continue
+        if present(temporary, item):
+            pending.append((original, temporary, item))
+            try:
+                verify_target(temporary, item, partial=True)
+            except (OSError, ValueError, RuntimeError):
+                busy = True
+    # 任一原名被占用都不能把其它旧目录接到新项目下。
+    if not busy:
+        for original, temporary, item in pending:
             try:
                 verify_target(temporary, item, partial=True)
                 rename_new(temporary, original)
                 reason = reason.replace(str(temporary), str(original))
+                paths.append(str(original))
             except (OSError, ValueError, RuntimeError):
-                paths.append(str(temporary))
-                continue
-        elif "total" in data:
-            continue
-        if os.path.lexists(original):
-            paths.append(str(original))
-    with suppress(OSError):
-        record.unlink(missing_ok=True)
-    return tr("Удаление исходников остановлено. {error}. Остались файлы и папки · {paths}", {
+                break
+    leftovers = [str(path) for _, path, item in pending if present(path, item)]
+    paths.extend(leftovers)
+    message = tr("Удаление исходников остановлено. {error}. Остались файлы и папки · {paths}", {
         "error": reason, "paths": ", ".join(paths) or str(record)})
+    if leftovers:
+        # При следующем запуске показываем остатки, но не продолжаем необратимое удаление после отказа.
+        write_json(record, dict(data, held=message), durable=True)
+    else:
+        record.unlink(missing_ok=True)
+    return message
 
 
 def walk_targets(record, data, stopped, deleted=None):
     count = 0
     for _, path, item in remaining_paths(record, data):
         check_stop(stopped)
-        if not os.path.lexists(path):
+        if not present(path, item):
             if "total" not in data:
                 raise ValueError(tr("Путь изменился после подтверждения"))
             continue
@@ -217,6 +270,7 @@ class SourceRemovals:
         self.lock = threading.Lock()
         self.jobs = {}
         self.active = set()
+        self.importing = None
         for record in self.folder.glob("*.json"):
             if re.fullmatch("[a-f0-9]{32}", record.stem):
                 self.resume(record)
@@ -268,25 +322,66 @@ class SourceRemovals:
             except (ValueError, OSError, KeyError, TypeError, RuntimeError) as error:
                 self.workspace.events.add("error", tr("Проекты"), str(error), str(record))
 
-    def start(self, targets, label):
+    def start(self, targets, project):
         record = self.folder / (uuid4().hex + ".json")
-        data = dict(workspace=str(self.workspace.file), label=label, targets=[
+        data = dict(workspace=str(self.workspace.file), label=project["label"], project=project["path"], targets=[
             dict(path=str(path), identity=identity(info), mtime=info.st_mtime_ns, root=root)
             for path, info, root in targets])
+        moved = set()
         try:
             with self.reserve(record) as lease:
-                # 注册表写入可能耗时。移动第一项之前重新核对整批目标。
-                for path, _, item in remaining_paths(record, data):
-                    verify_target(path, item)
-                write_json(record, data, durable=True)
-                for path, temporary, item in remaining_paths(record, data):
-                    verify_target(path, item)
-                    rename_new(path, temporary)
-                    verify_target(temporary, item)
-                self.enqueue(record, data, lease)
+                try:
+                    # 注册表写入可能耗时。移动第一项之前重新核对整批目标。
+                    for path, _, item in remaining_paths(record, data):
+                        verify_target(path, item)
+                        item["parent"] = path.parent.stat().st_ino
+                    write_json(record, data, durable=True)
+                    for path, temporary, item in remaining_paths(record, data):
+                        verify_target(path, item)
+                        rename_new(path, temporary)
+                        moved.add(path)
+                        verify_target(temporary, item)
+                    self.enqueue(record, data, lease)
+                except (OSError, ValueError, RuntimeError) as error:
+                    return restore(record, data, error, moved=moved)
         except (OSError, ValueError, RuntimeError) as error:
-            return restore(record, data, error)
+            return str(error)
         return None
+
+    def begin_import(self, paths, control):
+        self.importing = (set(paths), control, threading.Event())
+
+    def end_import(self):
+        if self.importing:
+            self.importing[2].set()
+            self.importing = None
+
+    def recover(self, record, data, error):
+        try:
+            if data.get("held"):
+                return data["held"]
+            check_volumes(record, data)
+            originals = {path for path, _, _ in remaining_paths(record, data)}
+            if data.get("project"):
+                originals.add(Path(data["project"]))
+
+            def overlaps(folder):
+                return any(path.is_relative_to(folder) or folder.is_relative_to(path) for path in originals)
+
+            while True:
+                # 只在锁内决定能否归还。停止导出后在锁外等待它退出，避免阻塞登记和关闭。
+                with self.workspace.guard:
+                    active = self.importing
+                    if not active or not any(overlaps(path) for path in active[0]) or active[1].committed:
+                        saved = json.loads(checked(self.workspace.file).read_text("utf8"))
+                        busy = any(overlaps(Path(row["path"])) for state in (self.workspace.state, saved)
+                                   for row in state["projects"])
+                        return restore(record, data, error, busy=busy)
+                    _, control, finished = active
+                    control.stop()
+                finished.wait()
+        except (OSError, ValueError, RuntimeError, KeyError, TypeError) as failure:
+            return str(failure)
 
     def enqueue(self, record, data, lease):
         label = tr("Удаление исходников · {label}", {"label": data["label"]})
@@ -307,20 +402,25 @@ class SourceRemovals:
             try:
                 with workspace_scope(self.workspace):
                     check_stop(self.stopped)
+                    if data.get("held"):
+                        raise ValueError(data["held"])
+                    check_volumes(record, data)
                     self.finish(record, data, activity)
+                    check_volumes(record, data)
                     record.unlink()
             except OperationStopped:
                 return  # The record remains for the next reader.
             except (ValueError, OSError, RuntimeError, KeyError, TypeError) as error:
-                message = restore(record, data, error)
+                message = self.recover(record, data, error)
                 self.workspace.events.add("error", tr("Проекты"), message)
                 publish(activity.finish("error"), "error", message)
             else:
                 publish(activity.finish("done"), "done", tr("Исходники удалены безвозвратно"))
             finally:
                 resources.close()
-                with self.lock:
-                    self.active.difference_update(paths)
+                if not record.exists():
+                    with self.lock:
+                        self.active.difference_update(paths)
 
         with self.lock:
             self.active.update(paths)

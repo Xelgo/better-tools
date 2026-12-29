@@ -1,6 +1,7 @@
 """Removal must leave unrelated, protected and partially archived sources intact."""
 
 from hashlib import sha256
+import json
 import os
 from pathlib import Path
 import sys
@@ -146,6 +147,49 @@ class RemovalSafety(unittest.TestCase):
         self.assertTrue((temporary / "Keep.txt").is_file())
         self.assertTrue((self.root / "Other/Module.bsl").is_file())
 
+    def pending_volume(self, counted):
+        write(self.root, "Configuration.xml", descriptor("Configuration", name()))
+        write(self.root, "Ext/Module.bsl", "// old")
+        ws = self.attach(self.root)
+        ws.removals.stopped.set()
+        ws.change(dict(op="detach", revision=1, id="main", deleteSources=True))
+        ws.close()
+        record, = (ws.runtime / "removals").glob("*.json")
+        if counted:
+            record.write_text(json.dumps(dict(json.loads(record.read_bytes()), total=2)), "utf8")
+        return ws, record
+
+    def assert_deferred(self, ws, record):
+        other = Workspace(Dump(Path(ws.state["workspacePath"])), ws.index)
+        self.addCleanup(other.close)
+        other.removals.worker.join()
+        job, = other.progress()["removals"]
+        self.assertEqual(job["state"], "error", job)
+        self.assertIn("отложено", job["message"])
+        self.assertNotIn("удалены безвозвратно", job["message"])
+        self.assertTrue(record.is_file())
+
+    def test_disconnected_volume_keeps_job_before_and_after_count(self):
+        for counted in (False, True):
+            with self.subTest(counted=counted):
+                self.base = Path(self.enterContext(TemporaryDirectory())).resolve()
+                self.root = self.base / name()
+                ws, record = self.pending_volume(counted)
+                offline = self.root.rename(self.base / "offline")
+                self.assert_deferred(ws, record)
+                offline.rename(self.root)
+                again = Workspace(Dump(Path(ws.state["workspacePath"])), ws.index)
+                self.addCleanup(again.close)
+                again.removals.worker.join()
+                self.assertEqual(again.progress()["removals"][0]["state"], "done")
+                self.assertFalse(record.exists())
+
+    def test_reassigned_device_keeps_job_and_files(self):
+        ws, record = self.pending_volume(True)
+        self.other_volume(self.root)
+        self.assert_deferred(ws, record)
+        self.assertTrue(list(self.root.rglob("Module.bsl")))
+
     def test_resume_only_recorded_path_after_close(self):
         write(self.root, "Configuration.xml", descriptor("Configuration", name()))
         for i in range(5):
@@ -207,7 +251,7 @@ class RemovalSafety(unittest.TestCase):
         self.assertIn("busy", job["message"])
         self.assertTrue((self.root / "Ext/New.bsl").is_file())
         self.assertNotEqual(old.parent, self.root / "Ext")
-        self.assertEqual(list((ws.runtime / "removals").glob("*.json")), [])
+        self.assertEqual(len(list((ws.runtime / "removals").glob("*.json"))), 1)
 
     def test_protected_form_without_index(self):
         data = project(self.root)
