@@ -245,6 +245,18 @@ def temporary_directory(**options):
     return tempfile.TemporaryDirectory(dir=temp_parent(), **options)
 
 
+@contextmanager
+def import_staging():
+    """A returned tree can contain other writers' files. Keep it on a restore conflict."""
+    root = Path(tempfile.mkdtemp(prefix="bt-import-", dir=temp_parent())).resolve()
+    retained = set()
+    try:
+        yield root, retained
+    finally:
+        if not retained:
+            shutil.rmtree(root)
+
+
 def process_env(env=None):
     temp = temp_parent()
     if not temp:
@@ -430,7 +442,7 @@ def move_verified(source, target, *, on_verified=None):
         raise
 
 
-def _file_version(path):
+def file_version(path):
     try:
         info = path.lstat()
     except FileNotFoundError:
@@ -442,7 +454,7 @@ def _publish_write(tmp, path):
     if os.name != "nt":
         return os.replace(tmp, path)
     # A reader can briefly block replacement. Never retry over a newer publication.
-    before = _file_version(path)
+    before = file_version(path)
     for delay in (0.01, 0.02, 0.04, 0.08):
         try:
             return os.replace(tmp, path)
@@ -450,14 +462,16 @@ def _publish_write(tmp, path):
             if getattr(error, "winerror", None) not in (5, 32):
                 raise
             time.sleep(delay)
-            if _file_version(path) != before:
+            if file_version(path) != before:
                 raise
     os.replace(tmp, path)
 
 
-def atomic_write(path, content, *, durable=False):
+def atomic_write(path, content, *, durable=False, in_target=False):
     checked(path).parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(dir=publication_dir(path), delete=False) as file:
+    # 在 Windows 上同卷重命名会保留源目录的权限。跨权限边界发布时必须在目标目录创建文件。
+    folder = path.parent if in_target else publication_dir(path)
+    with tempfile.NamedTemporaryFile(dir=folder, delete=False) as file:
         tmp = Path(file.name)
     try:
         with tmp.open("wb") as out:

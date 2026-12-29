@@ -4,6 +4,7 @@ import json
 import os
 import threading
 import unittest
+from contextlib import ExitStack
 from itertools import product
 from pathlib import Path
 from unittest.mock import patch
@@ -11,6 +12,7 @@ from unittest.mock import patch
 import test_base_connection as connection
 import test_snapshot_owner as snapshots
 import app
+import ide_settings
 from check_forms import expect, sync_playwright
 from clean_dump import wait_for_ide
 from platform_paths import program
@@ -47,21 +49,26 @@ class ImportWindow(unittest.TestCase):
             "projects.ibcmd_auth.set_password": lambda base, password: base.update(protectedPassword=SECRET),
         }.items():
             self.enterContext(patch(target, value))
-        self.ws = self.workspace(self.outside)
-        self.ws.platform.versions = {"8.3.27.2490": self.folder}
         (self.folder / program("ibcmd")).touch(mode=0o755)
+        self.playwright = self.enterContext(sync_playwright())
+        self.start_ide()
+
+    def start_ide(self):
+        self.ide = self.enterContext(ExitStack())
+        self.ws = self.workspace(self.outside, cleanup=self.ide.callback)
+        self.ws.platform.versions = {"8.3.27.2490": self.folder}
         server = app.WorkspaceServer(("127.0.0.1", 0), app.Handler)
-        self.addCleanup(server.server_close)
+        self.ide.callback(server.server_close)
         server.workspace, server.writer = self.ws, self.ws.writer
         server.workspace_key, server.mcp_enabled = root_key(self.outside), True
         self.ws.start_guard()
         thread = threading.Thread(target=server.serve_forever, args=(0.02,))
         thread.start()
-        self.addCleanup(thread.join)
-        self.addCleanup(server.shutdown)
+        self.ide.callback(thread.join)
+        self.ide.callback(server.shutdown)
         self.url = f"http://127.0.0.1:{server.server_port}"
-        browser = self.enterContext(sync_playwright()).chromium.launch()
-        self.addCleanup(browser.close)
+        browser = self.playwright.chromium.launch()
+        self.ide.callback(browser.close)
         self.page = browser.new_page(viewport={"width": 770, "height": 509})
         self.page.set_default_timeout(20000)
         errors = []
@@ -75,6 +82,7 @@ class ImportWindow(unittest.TestCase):
         self.page.fill("#wsBase", name)
         self.page.press("#wsBase", "Enter")
         expect(self.page.locator("#wsLabel")).to_have_value(name)
+        expect(self.page.locator("#wsReadExtensions")).to_be_enabled()
 
     def window(self, name):
         self.page.goto(self.url)
@@ -292,15 +300,42 @@ class ImportWindow(unittest.TestCase):
         self.assertFalse(request["base"]["fastExport"])
         self.assertFalse(self.ws.state["apps"][-1]["base"]["fastExport"])
 
-    def test_default_export_after_import(self):
+    def test_export_after_restart(self):
         self.window("Файловая")
         expect(self.field(WAY)).to_be_checked()
         expect(self.field(WORK)).not_to_be_checked()
         self.assertTrue(self.submit()[1])
         self.assertEqual(self.saved(), (False, False))
+        self.window("Вторая")
+        self.field(WAY).uncheck()
+        self.field(WORK).check()
+        self.assertFalse(self.submit()[1])
+        self.assertEqual(self.saved(), (True, False))
+        folder = str(self.folder / "Вторая")
+        modes = ide_settings.stored(self.ws, "importModes")
+        self.assertIs(modes[root_key(folder)], False)
+        self.assertNotIn(folder, json.dumps(modes, ensure_ascii=False))
+
+        # Restart both the workspace reader and Chromium with a fresh browser profile.
+        self.ide.close()
+        self.start_ide()
         self.window("Файловая")
         expect(self.field(WAY)).to_be_checked()
         expect(self.field(WORK)).not_to_be_checked()
+        self.choose("Вторая")
+        expect(self.field(WAY)).not_to_be_checked()
+        expect(self.field(WORK)).to_be_checked()
+        self.page.fill("#wsLabel", "Копия")
+        self.assertFalse(self.submit()[1])
+
+    def test_direct_project_has_its_own_export_choice(self):
+        direct = self.workspace()
+        folder = str(self.folder / "Вторая")
+        ide_settings.import_mode(direct, dict(folder=folder, useStandalone=False))
+        self.assertEqual(ide_settings.import_mode(direct, dict(folder=folder + os.sep)), {"useStandalone": False})
+        self.assertEqual(ide_settings.import_mode(self.ws, dict(folder=folder)), {"useStandalone": True})
+        with self.assertRaises(ValueError):
+            ide_settings.import_mode(direct, dict(folder=folder, useStandalone="false"))
 
     def test_file_base(self):
         for number, (way, (work, keep)) in enumerate(product((False, True), (
@@ -349,6 +384,23 @@ class ImportWindow(unittest.TestCase):
         self.assertEqual(self.saved(), (False, False))
         self.assertEqual(self.ws.state["apps"][-1]["base"]["kind"], "server")
 
+    def test_server_export_after_restart_without_binding(self):
+        self.window("Серверная")
+        self.field(BIND).uncheck()
+        self.field(WAY).check()
+        self.choose("Файловая")
+        self.assertFalse(self.ws.state["apps"])
+        self.ide.close()
+        self.start_ide()
+        self.window("Серверная")
+        expect(self.field(WAY)).to_be_checked()
+        expect(self.field(WORK)).not_to_be_checked()
+        expect(self.page.locator("#wsDbWarning")).to_be_visible()
+        for server, ref, expected in (("LOCALHOST", "DEMO", True), ("other", "demo", False),
+                                      ("localhost", "other", False)):
+            mode = ide_settings.import_mode(self.ws, dict(server=server, ref=ref))
+            self.assertIs(mode["useStandalone"], expected)
+
     def test_database_fields(self):
         self.window("Серверная")
         page = self.page
@@ -384,18 +436,25 @@ class ImportWindow(unittest.TestCase):
         for output in (self.ws.file.read_text("utf8"), str(self.ws.view()), str(self.ws.events.read(0))):
             self.assertNotIn("demo-db-secret", output)
         self.assertNotIn(SECRET, str(self.ws.view()))
-        page.reload()
-        wait_for_ide(page)
-        for button in ("#addProject", "#wsAssistant", "#wsDatabaseImport"):
-            page.click(button)
-        self.choose("Серверная")
+        self.ide.close()
+        self.start_ide()
+        self.window("Серверная")
+        page = self.page
+        warning = page.locator("#wsDbWarning")
+        expect(warning).to_be_visible()
         expect(self.field(WAY)).to_be_checked()
+        expect(self.field(WORK)).not_to_be_checked()
         expect(page.locator("#wsDbUser")).to_have_value("Reader")
         expect(page.locator("#wsKeepDbPassword")).to_be_checked()
         self.field(WAY).uncheck()
         expect(warning).to_be_hidden()
         self.choose("Файловая")
         expect(page.locator("#wsDatabaseFields")).to_be_hidden()
+        self.ide.close()
+        self.start_ide()
+        self.window("Серверная")
+        expect(self.field(WAY)).not_to_be_checked()
+        expect(self.page.locator("#wsDatabaseFields")).to_be_hidden()
 
     def test_server_work(self):
         self.window("Серверная")
@@ -428,6 +487,12 @@ class ImportWindow(unittest.TestCase):
         base = self.ws.state["apps"][-1]["base"]
         self.assertEqual((base["database"]["user"], base["user"]), ("Test", "Developer"))
         self.assertNotIn("directRead", base)
+        self.ide.close()
+        self.start_ide()
+        self.window("Серверная")
+        expect(self.field(WAY)).not_to_be_checked()
+        expect(self.field(WORK)).to_be_checked()
+        expect(self.page.locator("#wsDbIsolated")).to_be_checked()
 
     def test_database_properties(self):
         base = dict(kind="server", server="localhost:1541", ref="demo", name="Server")
@@ -451,6 +516,7 @@ class ImportWindow(unittest.TestCase):
         page.fill("#wsDbPassword", "demo-db-secret")
         page.click("#wsApply")
         expect(page.locator("#wsDialog")).to_be_hidden()
+        self.assertTrue(ide_settings.import_mode(self.ws, base)["useStandalone"])
         properties()
         expect(page.locator("#wsDbTrust")).not_to_be_checked()
         expect(page.locator("#wsKeepDbPassword")).to_be_checked()
@@ -466,6 +532,7 @@ class ImportWindow(unittest.TestCase):
         page.check("#wsDbIsolated")
         page.click("#wsApply")
         expect(page.locator("#wsDialog")).to_be_hidden()
+        self.assertFalse(ide_settings.import_mode(self.ws, base)["useStandalone"])
         properties()
         expect(page.locator("#wsReadServer")).not_to_be_checked()
         expect(page.locator("#wsUseStandalone")).to_be_checked()
@@ -474,6 +541,11 @@ class ImportWindow(unittest.TestCase):
         expect(page.locator("#wsDbIsolated")).not_to_be_checked()
         expect(page.locator("#wsKeepDbPassword")).to_be_hidden()
         expect(page.locator("#wsDbPassword")).to_be_enabled()
+
+    def test_no_platform(self):
+        self.ws.platform.versions = {}
+        self.window("Файловая")
+        self.restricted("Платформа 1С не установлена")
 
     def test_platform_without_ibcmd(self):
         self.ws.platform.versions["8.3.1"] = self.outside
@@ -494,6 +566,7 @@ class ImportWindow(unittest.TestCase):
         self.change(self.ws, op="bind", owner="main", base=self.base("Файловая", keepConnection=True))
         existing = self.ws.state["apps"][0]["base"].copy()
         self.window("Файловая")
+        expect(self.field(WAY)).to_be_checked()
         expect(self.field(WORK)).not_to_be_checked()
         expect(self.page.locator("#wsKeepConnection")).to_be_hidden()
         request, _ = self.submit()
@@ -600,7 +673,11 @@ class ImportWindow(unittest.TestCase):
         page.click("#wsReadExtensions")
         expect(page.locator("#wsApply")).to_be_enabled()
         expect(page.locator("#wsError")).to_be_empty()
-        expect(page.locator("#wsExtensions")).to_be_empty()
+        extensions = page.locator("#wsExtensions")
+        expect(extensions).to_have_text("Расширений нет")
+        expect(extensions).to_be_visible()
+        expect(extensions).to_have_attribute("aria-live", "polite")
+        expect(extensions).to_have_attribute("aria-busy", "false")
         hint = page.locator("#wsLoginHint")
         help_button = page.locator("#wsPasswordHelp")
         expect(hint).to_be_hidden()
@@ -891,6 +968,7 @@ class ImportWindow(unittest.TestCase):
                     base=self.base("Файловая", user="Тест", password="secret"))
         folder = self.empty_folder()
         self.window("Файловая")
+        self.field(WAY).uncheck()
         self.field(WORK).check()
         self.assertTrue(self.page.is_checked("#wsKeepPassword"))
         self.page.click("#wsApply")

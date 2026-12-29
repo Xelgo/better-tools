@@ -1178,6 +1178,9 @@ class Workspace:
             return revision
 
         def on_result(result):
+            self.removals.end_import()
+            if import_ticket is None:
+                return
             if result["state"] == "cancelled":
                 result = dict(result, message=tr("Импорт ИБ остановлен. Проект и приложение не зарегистрированы."))
             import_ticket["outcome"] = result
@@ -1186,7 +1189,8 @@ class Workspace:
         total = 2 * count + 1 + int(create)
         title = labels[""] if main else ", ".join(labels.values())
         self.platform.start_transfer(tr("Импорт · {value} · {title}", {"value": base["name"], "title": title}), total, import_database, import_new=create,
-                                     on_result=on_result if import_ticket is not None else None)
+                                     on_result=on_result)
+        self.removals.begin_import(paths.values(), self.platform.active)
         if import_ticket is not None:
             operation_id = self.platform.chain_id
             import_ticket["operationId"] = operation_id
@@ -1619,6 +1623,9 @@ class Workspace:
                 else:
                     app = dict(id=uuid4().hex, owner=key, updates=[key])
                     apps.append(app)
+                # Only an explicit change of the import option supersedes the wizard's last choice.
+                read_changed = (base["kind"] == "server" and "directRead" in b["base"]
+                                and server_database.direct(base) != server_database.direct(app.get("base", {})))
                 app["base"] = base
                 defaults.setdefault(key, app["id"])
                 if b.get("createBase") is True:
@@ -1661,12 +1668,18 @@ class Workspace:
                 raise ValueError(tr("Неизвестное действие с рабочей областью"))
             if self.state is not s:
                 self.save(s)
+            if op == "bind" and read_changed:
+                try:
+                    ide_settings.import_mode(self, dict(server=base["server"], ref=base["ref"],
+                                                        useStandalone=server_database.direct(base)))
+                except (OSError, ValueError) as exc:
+                    self.events.add("warning", tr("Проекты"), str(exc))
             self.platform.discard_review()
             if op == "detach":
                 existing = {p["id"] for p in self.state["projects"]}
                 for key in self.dumps.keys() - existing:
                     self.release_project(key)
-            failure = self.removals.start(removal, item["label"]) if removal else None
+            failure = self.removals.start(removal, item) if removal else None
             git = self.initialize_git(projects[previous_count], b) if op in ("newProject", "newExternalMember") else {}
             result = self.view()
             result.update(git)

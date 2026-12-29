@@ -12,7 +12,7 @@ import re
 import shutil
 import subprocess
 import threading
-from storage import (checked, is_service_path, local_dir, move_verified, prepare_private_dir,
+from storage import (checked, import_staging, is_service_path, local_dir, move_verified, prepare_private_dir,
                      prepare_external_ignores, publish_base, rename_new, temporary_directory, write_json)
 from uuid import uuid4
 from xml.sax.saxutils import escape
@@ -430,7 +430,7 @@ def copy_project(staging, target, inventory, published, activity):
 
 
 @contextmanager
-def project_publication(staging, target, *, activity=None):
+def project_publication(staging, target, *, activity=None, retained=None):
     """Only the database import owns its export and can consume it by rename."""
     inventory = publication_inventory(staging, activity.control if activity else None)
     moved = activity and rename_export(staging, target, activity.control)
@@ -443,11 +443,22 @@ def project_publication(staging, target, *, activity=None):
         yield published.clear
     except BaseException:
         if moved and published:
-            with suppress(OSError, ValueError):
-                if publication_inventory(target) == published:
+            # 清单检查后仍可能有新文件。先收回目录，再逐项删除本次发布且未改动的文件。
+            try:
+                if publication_stamp(checked(target).lstat()) == published[""]:
                     rename_new(target, staging)
-                    published.clear()
-        rollback_publication(target, published)
+                    if retained is not None:
+                        retained.add(staging)
+                    rollback_publication(staging, published)
+                    if os.path.lexists(staging):
+                        rename_new(staging, target)
+                    if retained is not None:
+                        retained.discard(staging)
+            except (OSError, ValueError) as error:
+                if retained is not None and staging in retained:
+                    raise ValueError(tr("Не удалось вернуть файлы. Они сохранены в {path}", {"path": str(staging)})) from error
+        else:
+            rollback_publication(target, published)
         raise
 
 
@@ -691,7 +702,7 @@ def release_empty(target, expected):
 
 @contextmanager
 def export_projects(folder, base, parent, paths, activity, *, layout=None, removing=frozenset()):
-    with temporary_directory(prefix="bt-import-") as staging, ExitStack() as published:
+    with import_staging() as (staging, retained), ExitStack() as published:
         layout = layout or {}
         output = Path(staging) / "src"
         output.mkdir()
@@ -721,7 +732,7 @@ def export_projects(folder, base, parent, paths, activity, *, layout=None, remov
             for source, target in publication_parts(child, parent / child.name, layout):
                 if target in layout:
                     published.enter_context(release_empty(target, layout[target][0]))
-                published.enter_context(project_publication(source, target, activity=activity))
+                published.enter_context(project_publication(source, target, activity=activity, retained=retained))
         yield sources, generations
 
 

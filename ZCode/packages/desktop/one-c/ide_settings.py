@@ -3,12 +3,13 @@
 from copy import deepcopy
 from html import escape
 import json
+import os
 import re
 
 import language
 from language import tr
 from platform_paths import available, program
-from storage import checked, write_json
+from storage import checked, root_key, write_json
 
 
 FORM_LOOKS = ("auto", "taxi", "light", "dark")
@@ -137,6 +138,33 @@ def stored(workspace, name):
         return json.loads(checked(workspace.file.with_name(name + ".json")).read_text("utf8"))[name]
     except (OSError, ValueError, KeyError, TypeError, RecursionError):
         return None
+
+
+def import_mode(workspace, body):
+    """Remember the export choice independently of any application bound to the same base."""
+    if "useStandalone" in body and type(body["useStandalone"]) is not bool:
+        raise ValueError(tr("Проверьте формат настроек IDE"))
+    if "folder" in body:
+        folder = body["folder"]
+        if (not isinstance(folder, str) or not os.path.isabs(folder) or "\0" in folder
+                or "server" in body or "ref" in body):
+            raise ValueError(tr("Проверьте формат настроек IDE"))
+        key = root_key(os.path.normpath(folder))
+        default = True
+    else:
+        server, ref = body.get("server"), body.get("ref")
+        if not all(isinstance(v, str) and v.strip() and "\0" not in v for v in (server, ref)):
+            raise ValueError(tr("Проверьте формат настроек IDE"))
+        key = root_key(f"server\0{server.strip().casefold()}\0{ref.strip().casefold()}")
+        default = body.get("directRead") is True
+    modes = stored(workspace, "importModes")
+    if not isinstance(modes, dict):
+        modes = {}
+    if "useStandalone" in body:
+        modes[key] = body["useStandalone"]
+        write_json(workspace.file.with_name("importModes.json"), {"importModes": modes})
+    choice = modes.get(key)
+    return {"useStandalone": choice if type(choice) is bool else default}
 
 
 def stored_toolbar(workspace):

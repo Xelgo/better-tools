@@ -121,7 +121,8 @@ class ServerDatabase(unittest.TestCase):
             programs = {self.exe: "ibcmd-rs", self.stock: "ibcmd", self.held: "ibsrv"}
             if args[0] in programs:
                 tool = programs[args[0]]
-                return spawn([sys.executable, "-I", "-B", self.root / "child.py", tool, *args[1:]], **options)
+                # -I ignores PYTHONUTF8. The CLI fixture writes Russian warnings to a pipe.
+                return spawn([sys.executable, "-I", "-X", "utf8", "-B", self.root / "child.py", tool, *args[1:]], **options)
             return spawn(args, **options)
 
         self.enterContext(patch("subprocess.Popen", fake))
