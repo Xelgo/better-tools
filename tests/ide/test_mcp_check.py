@@ -593,7 +593,8 @@ class McpCheck(unittest.TestCase):
         self.assertEqual(self.language.help_dir, self.ws.runtime / "platform-help")
         self.assertTrue((self.language.help_dir / "auto/current").is_file())
         self.serve(self.root)
-        self.codes(self.check())
+        with patch.object(bsl_service.AnalyzerInstall, "select", return_value=("module", sys.executable)):
+            self.codes(self.check())
         self.assertEqual(sum(r["method"] == "unpack" for r in self.log()), 1)
         self.assertTrue(self.language.help_dir.is_relative_to(shared))
         self.assertFalse((self.language.help_dir / "work").exists())
@@ -635,7 +636,7 @@ class McpCheck(unittest.TestCase):
         self.assertEqual(shared.read_bytes(), b"unavailable")
         shared.unlink()
         self.start()
-        self.assertFalse(list(shared.glob("*/ready")))
+        self.assertTrue(list(shared.glob("*/ready")))
         self.assertEqual(sum(r["method"] == "unpack" for r in self.log()), 1)
         self.serve(self.root)
         self.start()
@@ -648,7 +649,7 @@ class McpCheck(unittest.TestCase):
             for _ in range(3):
                 self.start()
             self.assertEqual(sum(r["method"] == "unpack" for r in self.log()), 1)
-            publish.assert_called_once()
+            self.assertEqual(sum(call.args[0].name == "manifest.json" for call in publish.call_args_list), 3)
         self.assertTrue((self.ws.runtime / "platform-help/auto/current").is_file())
         self.assertFalse(list(shared.glob("*/ready")))
 
@@ -659,7 +660,7 @@ class McpCheck(unittest.TestCase):
             self.start()
         copies = [(Path(src), Path(dst)) for (src, dst), _ in replace.call_args_list if Path(dst).is_relative_to(shared)]
         self.assertEqual({dst.name for _, dst in copies},
-                         {"manifest.json", "source.json", "platform_data.json", "current", "ready"})
+                         {"archives", "manifest.json", "source.json", "platform_data.json", "current", "ready"})
         for src, dst in copies:
             self.assertEqual(src.parent, dst.parent)
 
@@ -760,7 +761,7 @@ class McpCheck(unittest.TestCase):
         source.write_bytes(b"bad")
         self.serve(self.root)
         self.start()
-        self.assertEqual(source.read_bytes(), b"identity")
+        self.assertEqual(json.loads(source.read_bytes())["shlang_sha256"], sha256(b"fixture").hexdigest())
         archive = self.folder / "8.5.1.100/shlang_ru.hbk"
         archive.write_bytes(b"updated")
         self.start()

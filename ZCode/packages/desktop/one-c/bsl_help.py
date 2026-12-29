@@ -89,34 +89,24 @@ def lock_unsupported(error):
         errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOLCK, errno.ENOSYS, errno.EINVAL)
 
 
-@contextmanager
-def initializing(cache, stopped, waiting):
-    if cache is None:
-        yield
-        return
-    # Hold the lock only through initialize. Indexing can run concurrently.
-    with ExitStack() as stack:
-        while True:
-            try:
-                stack.enter_context(exclusive_lock(cache / "initialize.lock", tr("Не удалось занять кеш справки платформы.")))
-                break
-            except ValueError as exc:
-                if lock_unsupported(exc.__cause__):
-                    # 无法持锁时仍可启动，但不能清理其他进程的目录。
-                    yield False
-                    return
-                if not isinstance(exc.__cause__, (BlockingIOError, PermissionError)):
-                    raise
-                waiting()
-                if stopped.wait(0.5):
-                    raise RuntimeError(tr.shared("Запуск BSL Analyzer отменён."))
-        with suppress(OSError, ValueError):
-            remove_abandoned(cache)
+def acquire(stack, cache, stopped, waiting):
+    while True:
         try:
-            yield True
-        finally:
-            with suppress(OSError, ValueError):
-                remove_abandoned(cache)
+            stack.enter_context(exclusive_lock(cache / "initialize.lock", tr("Не удалось занять кеш справки платформы.")))
+            return True
+        except ValueError as exc:
+            if lock_unsupported(exc.__cause__):
+                return False
+            if not isinstance(exc.__cause__, (BlockingIOError, PermissionError)):
+                raise
+            waiting()
+            if stopped.wait(0.5):
+                raise RuntimeError(tr.shared("Запуск BSL Analyzer отменён."))
+
+
+def cleanup(cache):
+    with suppress(OSError, ValueError):
+        remove_abandoned(cache)
 
 
 def archives():
@@ -151,20 +141,29 @@ def digest(path):
         return file_digest(stream, "sha256").hexdigest()
 
 
+def archive_hashes(record, paths):
+    key = sha256(json.dumps([(str(p), file_version(p)) for p in paths]).encode()).hexdigest()
+    with suppress(OSError, ValueError):
+        if saved := re.fullmatch(key + r":([0-9a-f]{64}):([0-9a-f]{64})", record.read_text("ascii")):
+            return saved.groups()
+    hashes = tuple(map(digest, paths))
+    with suppress(OSError, ValueError):
+        atomic_write(record, ":".join((key, *hashes)).encode("ascii"), in_target=True)
+    return hashes
+
+
 def shared_cache(version):
     home = profile()
     if not home.is_dir() or not (pair := archives()) or not shutil.disk_usage(home).free:
-        return None
+        return None, None
     folder = pair[0].parent
     platform = folder.parent.name if folder.name.lower() == "bin" else folder.name
-    identity = [platform, version]
-    identity.extend((str(file.resolve()), digest(file)) for file in pair)
-    key = sha256(json.dumps(identity).encode()).hexdigest()[:32]
     base = checked(home / "tools/bsl-analyzer/platform-help")
-    base.mkdir(mode=0o700, parents=True, exist_ok=True)
-    slot = checked(base / key)
-    slot.mkdir(mode=0o700, exist_ok=True)
-    return slot
+    paths = [file.resolve() for file in pair]
+    hashes = archive_hashes(checked(base / "archives"), paths)
+    identity = [platform, version, *zip(map(str, paths), hashes)]
+    key = sha256(json.dumps(identity).encode()).hexdigest()[:32]
+    return checked(base / key), hashes
 
 
 PACKAGE_FILES = ("manifest.json", "source.json", "platform_data.json")
@@ -178,77 +177,78 @@ def package(cache):
     return checked(slot / name)
 
 
+def matches(source, hashes):
+    data = json.loads(source)
+    return isinstance(data, dict) and (data.get("shcntx_sha256"), data.get("shlang_sha256")) == hashes
+
+
 def fingerprint(folder):
-    # The analyzer checks the corpus digest, but re-publishing over broken source.json
-    # alone would leave the old file in place and trigger extraction at every start.
-    hashes = [digest(checked(folder / name)) for name in PACKAGE_FILES]
-    return sha256((folder.name + "".join(hashes)).encode()).hexdigest()
+    # 分析器会在 auto/lock 下校验正文。这里只校验元数据和正文大小。
+    manifest, source, corpus = (checked(folder / name) for name in PACKAGE_FILES)
+    return f"{folder.name}:{digest(manifest)}:{digest(source)}:{corpus.stat().st_size}"
 
 
 def ready(cache):
     try:
-        slot = cache / "auto"
-        with checked(slot / "lock").open("a+b"):
-            return checked(cache / "ready").read_text("ascii") == fingerprint(package(cache))
+        stamp = checked(cache / "ready").read_text("ascii")
+        with checked(cache / "auto/lock").open("a+b"):
+            return stamp == fingerprint(package(cache))
     except (OSError, ValueError):
         return False
 
 
-def package_state(cache):
-    current = file_version(checked(cache / "auto/current"))
-    if current is None:
-        return None
-    folder = package(cache)
-    return current, folder.name, tuple(file_version(checked(folder / name)) for name in PACKAGE_FILES)
-
-
-def publish(local, cache):
-    source = package(local)
-    stamp = fingerprint(source)
-    target = checked(cache / "auto" / source.name)
-    target.mkdir(parents=True, exist_ok=True)
-    # The queue excludes readers. An interrupted copy has no valid completion stamp.
-    checked(cache / "ready").unlink(missing_ok=True)
-    for name in PACKAGE_FILES:
-        atomic_write(target / name, checked(source / name).read_bytes(), in_target=True)
-    atomic_write(target.parent / "current", source.name.encode("ascii"), in_target=True)
-    atomic_write(cache / "ready", stamp.encode("ascii"), in_target=True)
+def publish(local, cache, hashes):
+    folder = package(local)
+    files = {name: checked(folder / name).read_bytes() for name in PACKAGE_FILES}
+    manifest = json.loads(files["manifest.json"])
+    if (not matches(files["source.json"], hashes) or not isinstance(manifest, dict)
+            or manifest.get("sha256") != sha256(files["platform_data.json"]).hexdigest()):
+        return
+    target = checked(cache / "auto" / folder.name)
+    with exclusive_lock(target.parent / "lock", ""):
+        checked(cache / "ready").unlink(missing_ok=True)
+        for name, data in files.items():
+            atomic_write(target / name, data, in_target=True)
+        atomic_write(target.parent / "current", folder.name.encode("ascii"), in_target=True)
+        atomic_write(cache / "ready", fingerprint(target).encode("ascii"), in_target=True)
 
 
 @contextmanager
 def startup_cache(local, version, stopped, waiting):
     """0.4.10 puts work and auto under one root. Only completed auto packages leave the workspace."""
+    shared = None
+    if local and version:
+        with suppress(OSError, ValueError, RuntimeError):
+            shared, hashes = shared_cache(version)
+    if shared and ready(shared):
+        with suppress(OSError, ValueError), exclusive_lock(local / "initialize.lock", ""):
+            remove_abandoned(local)
+        yield shared, True
+        return
     with ExitStack() as stack:
-        shared = None
-        if local and version:
-            with suppress(OSError, ValueError, RuntimeError):
-                shared = shared_cache(version)
-        if shared:
-            try:
-                if not stack.enter_context(initializing(shared, stopped, waiting)):
-                    shared = None
-            except (OSError, ValueError):
-                shared = None
-        if shared and ready(shared):
-            # 上次取消时子进程可能还持有锁。复用公共包时也尝试清理，但不等待本地启动。
-            with suppress(OSError, ValueError):
-                with exclusive_lock(local / "initialize.lock", ""):
-                    remove_abandoned(local)
-            yield shared, True
-            return
-        locked = stack.enter_context(initializing(local, stopped, waiting))
-        if not locked:
-            stack.close()
+        if not local or not acquire(stack, local, stopped, waiting):
             yield local, False
             return
-        # 沿用分析器自己的本地缓存。即使磁盘已满无法发布，下次也无需重新解压。
-        if shared:
-            try:
-                before = package_state(local)
-            except (OSError, ValueError):
-                shared = None
-        yield local, True
-        if shared and not stopped.is_set():
+        cleanup(local)
+        stack.callback(cleanup, local)
+        # 本地已有匹配的包时无需等待其他工作区。初始化后再尝试发布。
+        warm = False
+        with suppress(OSError, ValueError, RecursionError):
+            warm = shared and matches(checked(package(local) / "source.json").read_bytes(), hashes)
+        if shared and not warm:
+            locked = False
             with suppress(OSError, ValueError):
-                if package_state(local) != before:
-                    publish(local, shared)
+                locked = acquire(stack, shared, stopped, waiting)
+            if not locked:
+                shared = None
+            elif ready(shared):
+                stack.close()
+                yield shared, True
+                return
+        yield local, True
+        if shared and not stopped.is_set() and not (warm and ready(shared)):
+            with suppress(OSError, ValueError, RecursionError):
+                if warm:
+                    stack.enter_context(exclusive_lock(shared / "initialize.lock", ""))
+                if not ready(shared):
+                    publish(local, shared, hashes)

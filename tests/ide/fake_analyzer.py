@@ -119,15 +119,18 @@ while True:
         if enabled("package"):
             slot = Path(os.environ["BSL_PLATFORM_HELP_CACHE_DIR"]) / "auto"
             platform = Path(os.environ["BSL_PLATFORM_PATH"])
-            key = sha256(str(platform).encode() + (platform / "shlang_ru.hbk").read_bytes()).hexdigest()
+            source = {name + "_sha256": sha256((platform / f"{name}_ru.hbk").read_bytes()).hexdigest()
+                      for name in ("shcntx", "shlang")}
+            key = sha256((str(platform) + json.dumps(source)).encode()).hexdigest()
             current = slot / "current"
             if not current.is_file() or current.read_text() != key:
                 log(method="unpack", version=platform.name)
                 package = slot / key
                 package.mkdir(parents=True, exist_ok=True)
-                (package / "manifest.json").write_text(json.dumps(dict(platform_version=platform.name)))
+                manifest = dict(platform_version=platform.name, sha256=sha256(b"corpus").hexdigest())
+                (package / "manifest.json").write_text(json.dumps(manifest))
                 (package / "platform_data.json").write_bytes(b"corpus")
-                (package / "source.json").write_bytes(b"identity")
+                (package / "source.json").write_text(json.dumps(source))
                 current.write_text(key)
         send(id=message["id"], result=dict(serverInfo=dict(version="0.4.10"), capabilities={}))
     elif method == "initialized":
