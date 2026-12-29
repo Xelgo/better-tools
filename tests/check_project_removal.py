@@ -34,7 +34,13 @@ def workspace(folder):
     page.on("pageerror", lambda e: errors.append(str(e)))
     try:
         page.set_default_timeout(6000)
-        page.goto(proc.stdout.readline().strip())
+        # Startup checks for interrupted writes after rendering the project tree.
+        with page.expect_response(lambda response: (
+            response.url.endswith("/api/workspace") and response.request.method == "POST"
+            and response.request.post_data_json.get("op") == "unfinishedWrites"
+        )) as startup:
+            page.goto(proc.stdout.readline().strip())
+        assert startup.value.json()["writes"] == []
         page.wait_for_selector("#projectAssistant:visible, .projectRow")
         yield page
         assert not errors, errors
