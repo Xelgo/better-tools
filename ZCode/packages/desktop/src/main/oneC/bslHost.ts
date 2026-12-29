@@ -51,7 +51,8 @@ export function createBslHost(
     const embedded = provider === "module";
     const exe = embedded ? process.execPath : file;
     const args = embedded ? [file] : ["lsp", "--mode", "stdio"];
-    const workers = String(Math.min(4, availableParallelism()));
+    const cores = availableParallelism();
+    const workers = String(Math.max(1, Math.min(8, Math.floor((cores - 2) / 2))));
     const child = spawn(exe, args, {
       cwd,
       windowsHide: true,
@@ -63,7 +64,7 @@ export function createBslHost(
         TMPDIR: temp,
         BSL_PLATFORM_HELP_CACHE_DIR: cache,
         ...(embedded && { ELECTRON_RUN_AS_NODE: "1" }),
-        BSL_VFS_READERS: process.env.BSL_VFS_READERS || "2",
+        BSL_VFS_READERS: process.env.BSL_VFS_READERS || (cores <= 8 ? "2" : "4"),
         BSL_LSP_WORKERS: process.env.BSL_LSP_WORKERS || workers,
         RAYON_NUM_THREADS: process.env.RAYON_NUM_THREADS || workers,
       },
