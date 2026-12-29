@@ -254,6 +254,7 @@ fn cli(mut args: Vec<OsString>) -> Result<Value> {
         ["proxy"] => Ok(proxy::show(&home, session)),
         ["proxySave"] => proxy::save(&home, &form, session),
         ["proxyTest"] => proxy::test(&home, &form, session),
+        ["python", folder] if folder.trim().is_empty() => bail!(tr!("Укажите папку IDE для проверки Python.")),
         ["python", folder] => Ok(python::status(&home, Path::new(folder))),
         ["pythonInstall", folder] => {
             setup::run(&home, session, Path::new(folder), &report)?;
@@ -388,7 +389,7 @@ fn take_request(inbox: &Path) -> Option<Option<PathBuf>> {
 
 // A shortcut can still run 1.1.14, which exits as soon as it writes the request.
 fn finish_launch(app: &mut app::App, inbox: &Path, mut result: Result<Value>) -> Result<Value> {
-    while app.exit {
+    while app.exit && app.window.is_some() {
         let Some(request) = take_request(inbox) else {
             break;
         };
@@ -421,6 +422,7 @@ fn run() -> Result<()> {
         return Ok(());
     };
     let mut app = app::App::new(home.clone())?;
+    app.window = Some(lock);
     if let Some(exe) = app.update() {
         let mut cmd = Command::new(exe);
         if let Some(p) = root {
@@ -519,7 +521,6 @@ fn run() -> Result<()> {
     let (send, recv) = mpsc::channel::<Value>();
     let profile_home = home.clone();
     thread::spawn(move || {
-        let _lock = lock;
         loop {
             let (id, result) = match recv.recv_timeout(Duration::from_millis(500)) {
                 Ok(request) => {
@@ -643,7 +644,9 @@ fn run() -> Result<()> {
                     };
                     req["data"]["picked"] = json!(folder);
                 }
-                busy = send.send(req).is_ok();
+                // A stalled IDE must not trap the user in the starter.
+                let launching = req["action"] == "launch";
+                busy = send.send(req).is_ok() && !launching;
             }
             _ => (),
         }
@@ -684,6 +687,7 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let mut app = app::App::new(home.path().into()).unwrap();
         let inbox = home.path().join("starter-request.json");
+        app.window = lock_window(home.path()).unwrap();
         fs::write(&inbox, "null").unwrap();
         app.exit = true;
         let reply = finish_launch(&mut app, &inbox, Ok(json!({}))).unwrap();

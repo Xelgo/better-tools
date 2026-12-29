@@ -80,6 +80,54 @@ class Look(starter.Window):
         self.reply(self.request(action), info=info, refreshed=True)
         expect(self.page.locator("#updates")).to_be_visible()
 
+    def test_launch_progress(self):
+        self.page.clock.install()
+        for theme in ("light", "dark"):
+            self.theme = theme
+            self.name = theme
+            self.list([dict(AREAS[0], name="Демо", path="/demo/Workspace")])
+            self.page.dblclick(".workspace")
+            request = self.request("launch")
+            button = self.page.locator("#launch")
+            expect(button).to_be_disabled()
+            expect(button).to_have_text("Запускаем…")
+            expect(self.page.locator(".selected time")).to_have_text("Запускаем…")
+            self.shot("launch")
+            self.page.keyboard.press("Enter")
+            self.page.dispatch_event(".workspace", "dblclick")
+            self.assertEqual(self.page.evaluate("sent.length"), 0)
+            self.page.clock.fast_forward(15000)
+            self.page.click("#slowLaunch summary")
+            expect(self.page.locator("#launchDetails")).to_contain_text("/demo/Workspace")
+            self.shot("waiting")
+            self.reply(request, error="Не удалось запустить IDE")
+            expect(button).to_be_enabled()
+            expect(button).to_have_text("Запустить")
+            expect(self.page.locator("#error")).to_have_text("Не удалось запустить IDE")
+            expect(self.page.locator("#slowLaunch")).to_be_hidden()
+            expect(self.page.locator(".selected")).not_to_have_attribute("aria-busy", "true")
+
+    def test_unconfirmed_launch_releases_controls(self):
+        self.list(AREAS)
+        self.page.click("#launch")
+        self.reply(self.request("launch"), entries=AREAS, selected=AREAS[0]["path"], unconfirmed=AREAS[0]["path"])
+        expect(self.page.locator(".selected time")).to_have_text("Окно IDE не подтвердило запуск")
+        expect(self.page.locator("#launch")).to_be_enabled()
+        expect(self.page.locator("#search")).to_be_enabled()
+        self.page.locator(".workspace").nth(1).dblclick()
+        self.reply(self.request("launch"), error="Ошибка запуска")
+        expect(self.page.locator("#error")).to_have_text("Ошибка запуска")
+
+    def test_preview_requires_an_absolute_path(self):
+        self.list(AREAS)
+        self.page.click("#create")
+        self.page.fill("#name", "Демо")
+        for value in ("~/Documents/BT", "BT", "/demo/../other"):
+            self.page.fill("#parent", value)
+            expect(self.page.locator("#preview")).to_contain_text("Укажите полный путь")
+        self.page.fill("#parent", "/demo")
+        expect(self.page.locator("#preview")).to_have_text("Создадим папку /demo/Демо.")
+
     def test_mac_labels(self):
         self.page.add_init_script("Object.defineProperty(navigator, 'platform', {value:'MacIntel'})")
         self.list(AREAS)
@@ -134,6 +182,8 @@ class Look(starter.Window):
         self.list(AREAS)
         self.page.click("#create")
         self.page.fill("#name", "Розница")
+        self.page.fill("#parent", "/demo/new")
+        expect(self.page.locator("#preview")).to_contain_text("Создадим папку /demo/new/Розница")
         self.shot("create")
         self.page.click("#edit .cancel")
         self.page.click("#settings")

@@ -21,7 +21,7 @@
         if (result.offer) offer?.(result);
         if (result.progress) progress?.(result.progress);
         if (result.python) python?.(result.python);
-        if (result.error) error?.(result);
+        if (result.error || result.unconfirmed) error?.(result);
         return;
       }
       replies.get(id)?.(result);

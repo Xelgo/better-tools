@@ -339,7 +339,7 @@ def test(root, version):
             expect(page.locator("#processBar")).to_have_attribute("max", "4")
             expect(processes).to_contain_text("Чтение версий после загрузки")
             expect(processes).to_contain_text("Контрольные суммы")
-            expect(processes).to_contain_text("Подготовка ZIP · полная загрузка · нет подтверждённого снимка проекта")
+            expect(processes).to_contain_text("Подготовка ZIP · полная загрузка · нет проверенной версии проекта для сравнения")
             expect(processes).to_contain_text("Импорт ZIP")
             expect(processes.locator(".processCode")).to_have_text(["0"] * 5)
             expect(processes).to_contain_text("ibcmd config generation-id")

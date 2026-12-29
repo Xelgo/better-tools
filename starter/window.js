@@ -21,6 +21,7 @@ let entries = [];
 let selected, parentFolder, creating;
 let pathSeparator = "\\";
 let pending = false;
+let unconfirmed;
 let savedSettings;
 let deletedVersion;
 let info = { versions: [], releases: [] };
@@ -495,7 +496,14 @@ document.addEventListener("keydown", event => { if (pending && event.key === "Es
 window.starter.onOffer(offerPython);
 window.starter.onPython(displayPython);
 window.starter.onManage(showManager);
-window.starter.onError(result => showError($("#error"), result));
+window.starter.onError(result => {
+  if (result.unconfirmed) {
+    entries = result.entries;
+    unconfirmed = result.unconfirmed;
+    search.value = "";
+    render(unconfirmed);
+  } else showError($("#error"), result);
+});
 manager.oncancel = event => { if (pending) event.preventDefault(); };
 $("#done").onclick = () => (updates.open ? updates : manager).close();
 for (const action of ["online", "local"]) $("#" + action).onclick = () => openUpdates(action);
@@ -673,7 +681,7 @@ function render(preferred = selected) {
     showVersion(row.querySelector(".ideBadge"), item.ideVersion);
     row.title = item.name + "\n" + item.path;
     const time = row.querySelector("time");
-    time.textContent = lastLaunch(item.lastUsed);
+    time.textContent = item.path === unconfirmed ? tr("Окно IDE не подтвердило запуск") : lastLaunch(item.lastUsed);
     if (item.lastUsed) time.title = tr("Последний запуск {time}", { time: new Date(item.lastUsed).toLocaleString(locale) });
     row.onclick = () => {
       list.focus();
@@ -691,9 +699,43 @@ function render(preferred = selected) {
   select(active || list.firstElementChild);
 }
 
+function launching() {
+  const row = $(".selected");
+  const time = row.querySelector("time");
+  const button = $("#launch");
+  const label = tr("Запускаем…");
+  const previous = time.textContent;
+  const content = [...button.childNodes];
+  const controls = [...document.querySelectorAll("nav input, nav button, footer button")].filter(e => !e.disabled);
+  for (const control of controls) control.disabled = true;
+  list.inert = true;
+  row.setAttribute("aria-busy", "true");
+  time.textContent = label;
+  button.textContent = label;
+  button.setAttribute("aria-busy", "true");
+  const notice = $("#slowLaunch");
+  const timer = setTimeout(() => {
+    notice.hidden = false;
+    $("#launchDetails").textContent = tr("Ждём окно IDE. Повторно запускать область не нужно.") +
+      "\n" + row.querySelector(".ideBadge").textContent + " · " + row.dataset.path;
+  }, 15000);
+  return () => {
+    clearTimeout(timer);
+    notice.hidden = true;
+    notice.querySelector("details").open = false;
+    time.textContent = previous;
+    button.replaceChildren(...content);
+    button.removeAttribute("aria-busy");
+    row.removeAttribute("aria-busy");
+    list.inert = false;
+    for (const control of controls) control.disabled = false;
+  };
+}
+
 async function command(action, values = {}) {
   if (pending) return;
   pending = true;
+  const restore = action === "launch" && $(".selected") ? launching() : null;
   const modal = $("dialog[open]");
   const error = modal ? modal.querySelector(".error") : $("#error");
   error.textContent = "";
@@ -729,6 +771,7 @@ async function command(action, values = {}) {
       return;
     }
     if (result.entries) {
+      unconfirmed = result.unconfirmed;
       entries = result.entries;
       if (result.selected) search.value = "";
       modal?.close();
@@ -738,16 +781,20 @@ async function command(action, values = {}) {
   } catch (err) {
     error.textContent = err.message;
   } finally {
+    restore?.();
     pending = false;
     readAnalyzer();
   }
 }
 
 function preview() {
-  const folder = $("#parent")
-    .value.trim()
-    .replace(/[\\/]+$/, "");
-  $("#preview").textContent = folder + pathSeparator + $("#name").value.trim();
+  const value = $("#parent").value.trim();
+  const folder = value.replace(/[\\/]+$/, "");
+  const name = $("#name").value.trim();
+  const absolute = pathSeparator === "/" ? value.startsWith("/") : /^(?:[a-z]:[\\/]|[\\/]{2}[^\\/]+[\\/][^\\/]+)/i.test(value);
+  $("#preview").textContent = !value ? ""
+    : !absolute || value.split(/[\\/]/).includes("..") ? tr('Укажите полный путь к папке без "..".')
+    : name ? tr("Создадим папку {path}.", { path: folder + pathSeparator + name }) : "";
 }
 
 function showEditor(create) {

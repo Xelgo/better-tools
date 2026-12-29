@@ -22,7 +22,7 @@ import ibcmd_auth
 from platform_paths import executable, program
 from process_log import PlatformFailure
 import reader_processes
-from storage import checked, process_env, temporary_directory
+from storage import checked, process_env, process_temp, temporary_directory
 
 
 _active = ContextVar("platform_session", default=None)
@@ -159,7 +159,10 @@ class PlatformSession:
         self.client_url = self.debug_url = None
         self.debug_alias = "BetterTools"
         try:
-            self.start()
+            temp = self.root / "tmp"
+            temp.mkdir()
+            with process_temp(str(temp)):
+                self.start()
         except BaseException:
             self.close()
             raise
@@ -504,7 +507,7 @@ class WorkspaceConnection:
                 # сохраняем, а штатная проверка при обновлении повторит запрос.
                 if not self.session.alive():
                     raise
-                self.events.add("warning", tr("1С"), tr("Не удалось заранее получить поколение расширения · {name}", {'name': path.name}),
+                self.events.add("warning", tr("1С"), tr("Не удалось заранее проверить версию расширения в базе · {name}", {'name': path.name}),
                                 str(exc))
 
     def _matching_session(self, base):

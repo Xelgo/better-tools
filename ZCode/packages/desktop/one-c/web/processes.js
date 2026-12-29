@@ -95,6 +95,49 @@ window.createProcesses = ({ modal, post, progress, refreshProgress, openReview }
     return jobs;
   }
 
+  const engines = {
+    designer: tr("Конфигуратор"),
+    designerAgent: tr("Агент Конфигуратора"),
+    ibcmd: tr("Автономный сервер (ibcmd)"),
+    ibsrv: tr("Агент ibsrv"),
+    rac: "rac",
+  };
+  const fileNumber = count => count.toLocaleString(document.documentElement.lang);
+  function stepInfo(step) {
+    const parts = [];
+    if (step.engine) parts.push(engines[step.engine] || step.engine);
+    if (step.threads === 1) parts.push(tr("один поток"));
+    if (step.cores) parts.push(tr("доступно ядер: {count}", { count: step.cores }));
+    if (step.exporting) parts.push(tr("Выгружено файлов: {count}", { count: fileNumber(step.files) }));
+    if (step.state === "running" && step.fileCount > step.files)
+      parts.push(tr("Осталось файлов: {count}", { count: fileNumber(step.fileCount - step.files) }));
+    else if (step.state === "running" && step.previousFiles > step.files)
+      parts.push(tr("Осталось примерно {count} файлов", { count: fileNumber(step.previousFiles - step.files) }));
+    return parts.join(" · ");
+  }
+
+  function breakdown(run) {
+    if (run?.platformMs == null) return "";
+    return tr("1С {platform} · IDE {ide}", {
+      platform: duration(0, run.platformMs / 1000), ide: duration(0, run.ideMs / 1000),
+    });
+  }
+
+  function summary(select, run, running) {
+    const step = running && run?.steps?.at(-1);
+    const live = step?.state === "running";
+    const info = live ? stepInfo(step) : breakdown(run);
+    const detail = select.lastElementChild;
+    detail.hidden = !info && !live;
+    detail.replaceChildren();
+    if (live) {
+      const clock = document.createElement("time");
+      clock.textContent = duration(step.started);
+      detail.append(clock, " ", step.title);
+    }
+    if (info) detail.append((live ? " · " : "") + info);
+  }
+
   function render(value, pick) {
     const jobs = visible(value);
     const previous = snapshot;
@@ -117,7 +160,7 @@ window.createProcesses = ({ modal, post, progress, refreshProgress, openReview }
         row.className = "processChain";
         row.dataset.chain = key;
         row.innerHTML = '<button class="chainSelect" aria-controls="processDetails processMessages">' +
-          icon("chevron-right") + '<strong></strong><span role="status"></span><time></time></button>' +
+          icon("chevron-right") + '<strong></strong><span role="status"></span><time></time><small hidden></small></button>' +
           '<button class="chainStop">' + icon("x") + "</button>";
         list.append(row);
       }
@@ -156,6 +199,7 @@ window.createProcesses = ({ modal, post, progress, refreshProgress, openReview }
       }
       if (item.missing) state.textContent = tr("Не установлен");
       time.textContent = run ? duration(run.started, run.ended) : "";
+      summary(select, run, item.state === "running" && !item.bsl && !item.cache);
       cancel.disabled = (!request && !item.cancel) || waiting;
       cancel.setAttribute("aria-label", tr("Остановить операцию · {textContent}", { textContent: (title.textContent) + "" }));
       cancel.title = item.cancel ? tr("Остановить") : item.cache ? tr("Остановить расчёт кеша") : tr("Остановить принудительно. Возможна частичная запись изменений.");
@@ -178,7 +222,7 @@ window.createProcesses = ({ modal, post, progress, refreshProgress, openReview }
 
   function duration(started, ended) {
     const elapsed = Math.max(0, (ended ?? Date.now() / 1000) - started);
-    if (ended && elapsed < 1) return tr("<1 с");
+    if (ended != null && elapsed > 0 && elapsed < 1) return tr("<1 с");
     const seconds = Math.floor(elapsed);
     return Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
   }
@@ -195,12 +239,14 @@ window.createProcesses = ({ modal, post, progress, refreshProgress, openReview }
       const step = steps[i];
       if (row.dataset.state && row.dataset.state !== "running") break;
       row.dataset.state = step.state;
-      const files = (step.fileCount ? tr(" · {files} из {fileCount} файлов", { files: (step.files) + "", fileCount: (step.fileCount) + "" }) : "") +
+      const files = (step.fileCount && !step.exporting ? tr(" · {files} из {fileCount} файлов", { files: (step.files) + "", fileCount: (step.fileCount) + "" }) : "") +
         (step.reused != null ? tr(" · Из кеша: {reused} · Вычислено: {value}", { reused: (step.reused) + "", value: (step.files - step.reused) + "" }) : "");
+      const info = step.state === "running" ? "" : stepInfo(step);
+      const note = info ? "<small>" + esc(info) + "</small>" : "";
       const command = step.command ? "<code>" + esc(step.command) + "</code>" : "";
       const code = step.code == null ? "<span>—</span>" : '<span class="processCode">' + step.code + "</span>";
       row.innerHTML = '<div class="processAction"><i title="' + states[step.state] + '">' + icon(icons[step.state]) +
-        "</i><div>" + esc(step.title) + files + command + "</div></div><time>" +
+        "</i><div>" + esc(step.title) + files + note + command + "</div></div><time>" +
         esc(duration(step.started, step.ended)) + "</time>" + code;
     }
   }

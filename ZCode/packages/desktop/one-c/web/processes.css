@@ -45,6 +45,9 @@ main > [data-dock-edge]:has(#processes:not([hidden], .dockInactive)) {
 }
 .processChain .chainSelect {
   flex: 1;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  row-gap: 3px;
   text-align: left;
   padding: 3px 0;
   color: var(--fg);
@@ -59,7 +62,28 @@ main > [data-dock-edge]:has(#processes:not([hidden], .dockInactive)) {
   font-weight: 500;
 }
 .processChain[data-selected] strong { font-weight: 600; }
-.chainSelect span, .chainSelect time { color: var(--muted); font-size: var(--caption); }
+.chainSelect:has(small:not([hidden])) {
+  grid-template-columns: auto minmax(0, max-content) auto minmax(max-content, 1fr);
+}
+.chainSelect:has(small:not([hidden])) > span { grid-area: 1 / 4; justify-self: end; }
+.chainSelect:has(small:not([hidden])) > time { grid-area: 1 / 3; margin-inline-start: 3px; }
+.chainSelect small {
+  grid-column: 2 / -1;
+  color: var(--fg);
+  font-size: inherit;
+  line-height: 1.4;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.processAction small { display: block; color: var(--muted); font-size: inherit; }
+.processChain .chainSelect time, .processRow time {
+  color: var(--fg);
+  font-size: max(14px, var(--control));
+  font-weight: 600;
+  white-space: nowrap;
+}
+.processChain[data-state="running"] .chainSelect time { color: var(--accent); }
+.chainSelect span { color: var(--muted); font-size: var(--caption); }
 .processChain:is([data-state="running"], [data-state="question"], [data-state="review"]) span { color: var(--accent); }
 .processChain[data-state="done"] span { color: var(--green); }
 .processChain[data-state="error"] span, .processChain .chainStop { color: var(--process-error); }

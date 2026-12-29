@@ -432,8 +432,36 @@ window.createPlatformLogin = (field, val, dialog, supportsWindowsAuth, { note, p
       },
     };
   }
+  // Keep only the submitted wizard's DOM identity. Credentials stay in its fields.
+  let importing;
   dialog.onclose = () => {
-    if (!dialog.open && $("wsPassword")) $("wsPassword").value = "";
+    if (!dialog.open && $("wsPassword") && !importing?.connection?.isConnected) $("wsPassword").value = "";
   };
-  return { loginFields, loginControls, browse, offerCreation };
+  function watchImport(chain) {
+    importing = { chain, connection: $("wsConnection") };
+  }
+  function checkImport(chains) {
+    if (!importing) return;
+    const job = chains.find(item => item.chainId === importing.chain);
+    if (!job || job.state === "running") return;
+    const request = importing;
+    const { connection } = request;
+    if (!connection?.isConnected || !job.loginError) {
+      importing = null;
+      if (connection?.isConnected) $("wsPassword").value = "";
+      return;
+    }
+    // An immediate failure can arrive before the submit handler closes the wizard.
+    setTimeout(() => {
+      if (importing !== request) return;
+      importing = null;
+      if (!connection.isConnected || dialog.open) return;
+      connection.open = true;
+      $("wsError").textContent = job.message;
+      dialog.showModal();
+      const password = $("wsPassword");
+      (password.disabled ? $("wsKeepPassword") : password).focus();
+    }, 0);
+  }
+  return { loginFields, loginControls, browse, offerCreation, watchImport, checkImport };
 };

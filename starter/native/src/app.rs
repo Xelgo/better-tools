@@ -14,8 +14,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-#[cfg(not(windows))]
-use std::{fs::File, time::Duration};
+use std::time::Duration;
 
 fn text(v: &Value) -> &str {
     v.as_str().unwrap_or("")
@@ -45,36 +44,66 @@ fn choose<'a>(preferred: &str, versions: &[&'a str]) -> Option<&'a str> {
     versions.first().copied()
 }
 
-/// packaging/ide.mjs prints this line when the page has loaded.
-#[cfg(not(windows))]
+/// packaging/ide.mjs prints this line when the window is ready.
 const STARTED: &str = "Better Tools IDE: started";
 
-/// Without a library or a permission the IDE stops before its first window and nobody sees why.
-/// `log` keeps the errors: a pipe would break when the starter closes.
-#[cfg(not(windows))]
-fn start_ide(command: &mut Command, helper: &Path, log: &File) -> Result<()> {
-    use std::os::unix::fs::FileExt;
-    let errors = || {
-        // The IDE shares the position in this file, so read without moving it.
-        let mut bytes = vec![0; log.metadata().map_or(0, |m| m.len()) as usize];
-        let _ = log.read_exact_at(&mut bytes, 0);
-        String::from_utf8_lossy(&bytes).into_owned()
-    };
-    let mut child = command.stderr(log.try_clone()?).spawn()?;
-    // A cold start from a slow disk is long. After the limit a live IDE counts as started.
-    match python::wait(&mut child, Duration::from_secs(30), || {
-        errors().contains(STARTED)
-    })? {
-        // Success also means that an open window of this workspace got the focus.
-        Some(status) if !status.success() => {
-            Err(failure(&errors(), &status.to_string(), helper).into())
+/// Use separate file offsets: reading a cloned handle could move the writer's cursor.
+/// A pipe would break when the starter closes. Bound the diagnostic even on a noisy launch.
+fn spawn_ide(command: &mut Command, home: &Path) -> Result<(std::process::Child, std::fs::File)> {
+    let log = tempfile::NamedTempFile::new_in(home)?;
+    let reader = log.reopen()?;
+    let writer = log.reopen()?;
+    // Unlink before the user can close the starter during the wait.
+    log.close()?;
+    Ok((command.stderr(writer).spawn()?, reader))
+}
+
+const LAUNCH_LIMIT: Duration = Duration::from_secs(30);
+
+/// False means that an older or stalled IDE is still alive without a ready message.
+fn wait_ide(
+    child: &mut std::process::Child,
+    mut reader: std::fs::File,
+    helper: &Path,
+    limit: Duration,
+) -> Result<bool> {
+    use std::io::Read;
+    let begin = std::time::Instant::now();
+    let mut tail = String::new();
+    loop {
+        let status = child.try_wait()?;
+        loop {
+            if begin.elapsed() >= limit {
+                if status.is_none() {
+                    return Ok(false);
+                }
+                break;
+            }
+            let mut bytes = Vec::new();
+            if reader.by_ref().take(65536).read_to_end(&mut bytes)? == 0 {
+                break;
+            }
+            tail.push_str(&String::from_utf8_lossy(&bytes));
+            if status.is_none() && tail.contains(STARTED) {
+                return Ok(true);
+            }
+            if tail.len() > 131072 {
+                let split = tail.ceil_char_boundary(tail.len() - 65536);
+                tail.drain(..split);
+            }
         }
-        _ => Ok(()),
+        if let Some(status) = status {
+            // The second instance exits successfully after focusing an existing window.
+            if status.success() {
+                return Ok(true);
+            }
+            return Err(failure(&tail, &status.to_string(), helper).into());
+        }
+        std::thread::sleep(Duration::from_millis(100));
     }
 }
 
 /// The IDE has stopped at its start. A terminal gets the whole text, the window shows its parts separately.
-#[cfg(not(windows))]
 #[derive(Debug)]
 struct Stopped {
     reason: String,
@@ -84,7 +113,6 @@ struct Stopped {
     details: String,
 }
 
-#[cfg(not(windows))]
 impl std::fmt::Display for Stopped {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         let text = format!("{}\n{}", self.reason, self.command);
@@ -93,12 +121,10 @@ impl std::fmt::Display for Stopped {
     }
 }
 
-#[cfg(not(windows))]
 impl std::error::Error for Stopped {}
 
 /// The answer to the window about a failed command.
 pub fn refusal(e: &Error) -> Value {
-    #[cfg(not(windows))]
     if let Some(Stopped {
         reason,
         command,
@@ -140,7 +166,6 @@ fn open_folder(program: &str, folder: &Path) -> Result<()> {
     Ok(())
 }
 
-#[cfg(not(windows))]
 fn failure(errors: &str, status: &str, helper: &Path) -> Stopped {
     let lines: Vec<_> = errors.lines().filter(|s| !s.trim().is_empty()).collect();
     let details = lines[lines.len().saturating_sub(8)..].join("\n");
@@ -173,6 +198,7 @@ pub struct App {
     /// The first content of the window when the starter was opened with a path.
     pub first: Value,
     pub exit: bool,
+    pub window: Option<std::fs::File>,
     clipboard: Option<arboard::Clipboard>,
     /// The proxy password when the system has no protected storage for it.
     password: String,
@@ -187,6 +213,7 @@ impl App {
             releases: vec![],
             first: Value::Null,
             exit: false,
+            window: None,
             clipboard: None,
             password: String::new(),
         })
@@ -311,19 +338,36 @@ impl App {
             #[cfg(not(windows))]
             command.env("ONEC_PYTHON", found.path);
         }
-        #[cfg(not(windows))]
-        start_ide(
-            &mut command,
-            &dir.join("chrome-sandbox"),
-            &tempfile::tempfile_in(&self.cat.home)?,
-        )?;
-        #[cfg(windows)]
-        command.spawn()?;
+        let (mut child, reader) = spawn_ide(&mut command, &self.cat.home)?;
         item["lastUsed"] = json!(SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() as u64);
         next.insert(0, item);
         self.cat.save(next, || Ok(()))?;
-        self.exit = true;
-        Ok(json!({}))
+        self.wait_for_window(&root, || {
+            wait_ide(&mut child, reader, &dir.join("chrome-sandbox"), LAUNCH_LIMIT)
+        })
+    }
+    fn wait_for_window(&mut self, root: &Path, wait: impl FnOnce() -> Result<bool>) -> Result<Value> {
+        // Another shortcut may open a starter while this IDE is silent.
+        let had_window = self.window.take().is_some();
+        let ready = wait();
+        if had_window {
+            self.exit = true;
+            self.window = crate::try_lock(&self.cat.home, crate::WINDOW)?;
+            if self.window.is_none() {
+                // The other starter owns the inbox and the catalog now.
+                return Ok(json!({}));
+            }
+            self.cat = Catalog::load(self.cat.home.clone())?;
+            self.apps = apps::list(&self.cat.home)?;
+            self.exit = false;
+        }
+        if ready? {
+            self.exit = true;
+            return Ok(json!({}));
+        }
+        let mut reply = self.list(Some(root));
+        reply["unconfirmed"] = json!(root);
+        Ok(reply)
     }
     /// For the window: without Python it offers to install it and to launch the IDE after that.
     pub fn open(&mut self, p: &Path) -> Result<Value> {
@@ -477,7 +521,8 @@ impl App {
                         && !name.ends_with('.'),
                     tr!("Укажите допустимое имя новой папки.")
                 );
-                let parent = directory(Path::new(text(&d["parent"]).trim()))?;
+                let mut folders = areas::NewFolders::default();
+                let parent = folders.parent(Path::new(text(&d["parent"]).trim()))?;
                 let dir = parent.join(name);
                 // `directory` would give the IDE such a path with the prefix `\\?\` and so another key.
                 ensure!(
@@ -494,7 +539,9 @@ impl App {
                 let mut options = areas::Options::parse(&args)?;
                 options.designer_password_in_args = d["designerPasswordInArgs"].as_bool();
                 areas::create(&self.cat.home, &dir, &options)?;
+                folders.record(&dir);
                 self.cat.add(&dir, version)?;
+                folders.keep();
                 return Ok(self.list(Some(&dir)));
             }
             _ => {
@@ -660,6 +707,29 @@ mod tests {
         assert!(App::new(home).unwrap().cat.entries.is_empty());
     }
     #[test]
+    fn create_missing_parents_and_undo_only_our_work() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = dunce::canonicalize(tmp.path()).unwrap();
+        let mut app = App::new(home.clone()).unwrap();
+        let mut create = |parent: &Path, port| {
+            let form = json!({"name":"Демо","parent":parent,"hashThreads":"4","port":port});
+            app.run("create", &form, &|_| ())
+        };
+        let parent = home.join("Новая").join("Области");
+        assert!(create(&parent, "65536").is_err());
+        assert!(!home.join("Новая").exists());
+        assert!(create(Path::new("relative"), "").unwrap_err().to_string().contains("полный путь"));
+        let file = home.join("file");
+        std::fs::write(&file, b"keep").unwrap();
+        assert!(create(&file.join("child"), "").unwrap_err().to_string().contains("файл"));
+        assert_eq!(std::fs::read(file).unwrap(), b"keep");
+        create(&parent, "").unwrap();
+        assert!(parent.join("Демо").is_dir());
+        assert!(create(&parent, "").is_err());
+        assert!(parent.join("Демо").is_dir());
+    }
+
+    #[test]
     fn workspace_from_first_to_last_day() {
         let folder = tempfile::tempdir().unwrap();
         let home = dunce::canonicalize(folder.path()).unwrap();
@@ -771,6 +841,63 @@ mod tests {
         assert_eq!(root.to_str().unwrap().chars().count(), 256);
         assert_eq!(directory(&root).unwrap(), root);
     }
+    #[test]
+    fn silent_ide_does_not_hold_the_window_or_leave_a_log() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path();
+        let mut app = App::new(home.into()).unwrap();
+        app.window = crate::lock_window(home).unwrap();
+        let mut command = Command::new(if cfg!(windows) { "python" } else { "python3" });
+        command.args(["-c", "import time; time.sleep(60)"]);
+        let logs = tempfile::tempdir().unwrap();
+        let (mut child, reader) = spawn_ide(&mut command, logs.path()).unwrap();
+        drop(command);
+        let reply = app.wait_for_window(home, || {
+            assert!(crate::lock_window(home)?.is_some());
+            wait_ide(&mut child, reader, home, Duration::from_millis(200))
+        }).unwrap();
+        assert!(child.try_wait().unwrap().is_none());
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert_eq!(std::fs::read_dir(logs.path()).unwrap().count(), 0);
+        assert_eq!(reply["unconfirmed"], json!(home));
+        assert!(!app.exit && app.window.is_some());
+        assert_eq!(LAUNCH_LIMIT, Duration::from_secs(30));
+    }
+
+    #[test]
+    fn failed_catalog_write_removes_the_empty_area_and_its_new_parent() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = dunce::canonicalize(temp.path()).unwrap();
+        let mut app = App::new(home.clone()).unwrap();
+        std::fs::create_dir(home.join("launcher.json")).unwrap();
+        let parent = home.join("new");
+        let form = json!({"name":"Demo","parent":parent,"hashThreads":"4"});
+        assert!(app.run("create", &form, &|_| ()).is_err());
+        assert!(!parent.exists());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn missing_volume_is_not_a_parent_to_create() {
+        let path = Path::new("/Volumes").join(format!("absent-{}-bt", std::process::id()));
+        let err = areas::NewFolders::default().parent(&path).unwrap_err();
+        assert!(err.to_string().contains("подключение диска"));
+        assert!(!path.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn read_only_parent() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path();
+        std::fs::set_permissions(home, std::fs::Permissions::from_mode(0o500)).unwrap();
+        let result = areas::NewFolders::default().parent(&home.join("new"));
+        std::fs::set_permissions(home, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(result.unwrap_err().to_string().contains("Нет прав"));
+    }
+
     #[cfg(unix)]
     mod unix {
         use super::super::*;
@@ -778,10 +905,12 @@ mod tests {
 
         fn start(code: &str) -> (Result<()>, Duration) {
             let begin = Instant::now();
-            let log = tempfile::tempfile().unwrap();
+            let home = tempfile::tempdir().unwrap();
             let mut command = Command::new("/bin/sh");
             command.args(["-c", code]);
-            let result = start_ide(&mut command, Path::new("/IDE/chrome-sandbox"), &log);
+            let (mut child, log) = spawn_ide(&mut command, home.path()).unwrap();
+            let result = wait_ide(&mut child, log, Path::new("/IDE/chrome-sandbox"), LAUNCH_LIMIT)
+                .map(|ready| assert!(ready));
             (result, begin.elapsed())
         }
 

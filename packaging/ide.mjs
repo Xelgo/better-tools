@@ -167,10 +167,12 @@ app.whenReady().then(async () => {
   });
   // The starter waits for this line, see STARTED in starter/native/src/app.rs.
   const win = BrowserWindow.getAllWindows().find(isOneCWindow);
-  if (!win) return app.quit();
-  win.webContents.once("did-finish-load", () => console.error("Better Tools IDE: started"));
+  if (!win) return app.exit(1);
+  const started = () => console.error("Better Tools IDE: started");
+  if (win.isVisible()) started();
+  else win.once("show", started);
 }).catch(error => {
   console.error(error.message);
   dialog.showErrorBox(app.name, error.message);
-  app.quit();
+  app.exit(1);
 });
