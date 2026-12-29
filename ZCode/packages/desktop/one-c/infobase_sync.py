@@ -3,6 +3,7 @@
 from language import tr
 import json
 import os
+import server_database
 from storage import temporary_directory
 from hashlib import sha256
 from pathlib import Path
@@ -32,7 +33,11 @@ def generation_version(generation):
 
 
 def full_export_required(error):
-    reason = error.output.casefold()
+    return requires_full_dump(error.output)
+
+
+def requires_full_dump(output):
+    reason = output.casefold()
     return any(msg in reason for msg in (
         "требуется экспортировать конфигурацию полностью", "необходимо выполнить полную выгрузку",
         "full export is required", "full dump is required", "configuration must be exported in full",
@@ -107,6 +112,9 @@ class Update:
         project = self.projects[name]
         app = self.app["id"] if app is None else app
         identity = [app, *database_address(self.base), project["id"], project["path"], name.casefold()]
+        if app and server_database.autonomous(self.base):
+            # A binding can change the DBMS database without changing the 1C cluster alias.
+            identity.extend(server_database.endpoint(self.base))
         digest = sha256(json.dumps(identity).encode()).hexdigest()
         # По имени файла snapshot_cleanup.py узнаёт владельца, не читая снимок.
         return checked(self.folder / (digest + ".json" if older else

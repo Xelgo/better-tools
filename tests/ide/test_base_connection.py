@@ -324,7 +324,7 @@ class BaseConnection(unittest.TestCase):
         self.bind(ws, "First", first)
         self.assertFalse(any(s.open for s in self.sessions))
         server = self.change(ws, op="bind", owner="main", base=dict(
-            kind="server", server="localhost", ref="demo", name="Server", useStandalone=True, keepConnection=True))
+            kind="server", server="localhost", ref="demo", name="Server", keepConnection=True))
         saved = server["apps"][-1]
         self.assertTrue(saved["base"]["keepConnection"])
         self.assertNotIn("useStandalone", saved["base"])
@@ -611,7 +611,8 @@ class BaseConnection(unittest.TestCase):
         expect(boxes[0]).to_be_checked()
         expect(boxes[1]).not_to_be_checked()
         page.select_option("#wsStorage", "server")
-        expect(boxes[0]).to_be_hidden()
+        expect(boxes[0]).to_be_visible()
+        expect(boxes[0]).not_to_be_checked()
         expect(boxes[1]).to_be_visible()
         page.keyboard.press("Escape")
         page.reload()

@@ -140,13 +140,10 @@ window.createImportModes = (workspace, clear, changed) => {
   const supported = new Set(document.documentElement.dataset.ibcmdVersions?.split(" ").filter(Boolean));
   let key, base, draft;
   function show() {
-    const reason = !base ? "" : base.kind === "server"
-      ? tr("Для прямого импорта укажите параметры СУБД. Без них используйте Конфигуратор.")
-      : !supported.has(version.value) ? tr("В выбранной версии платформы нет ibcmd") : "";
+    const reason = !base || supported.has(version.value) ? "" : tr("В выбранной версии платформы нет ibcmd");
     hint.textContent = reason;
     hint.hidden = !reason;
-    work.disabled = !base || !!reason;
-    way.disabled = !base || base.kind === "file" && !!reason;
+    way.disabled = work.disabled = !base || base.kind === "file" && !!reason;
     way.checked = !way.disabled && draft.export;
     work.checked = !work.disabled && draft.work;
     keep.checked = draft.keep;
@@ -175,7 +172,7 @@ window.createImportModes = (workspace, clear, changed) => {
     select(entry, bound) {
       base = entry;
       key = base && JSON.stringify(["import", workspace, base.folder, base.server, base.ref]);
-      draft = (key && JSON.parse(sessionStorage.getItem(key))) || {
+      draft = (key && !(bound && base.kind === "server") && JSON.parse(sessionStorage.getItem(key))) || {
         export: base?.kind === "server" ? !!base.directRead : !bound || !!base.useStandalone,
         work: !!base?.useStandalone,
         keep: !!base?.keepConnection,

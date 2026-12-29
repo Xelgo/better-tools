@@ -58,7 +58,7 @@ window.mountServerDatabase = (anchor, { field, select, post, changed, request, w
     button.disabled = true;
     status.textContent = tr("Проверяем подключение…");
     try {
-      const result = await post({ op: "checkDatabase", requestId, base: request() });
+      const result = await post({ op: "checkDatabase", requestId, base: { ...request(), directRead: true, useStandalone: false } });
       if (pending === requestId && !result.stopped) status.textContent = tr("Подключение установлено. Конфигурация доступна для чтения.");
     } catch (error) {
       if (pending === requestId) status.textContent = error.message;
@@ -92,7 +92,7 @@ window.mountServerDatabase = (anchor, { field, select, post, changed, request, w
       root.hidden = hidden;
     },
     forget,
-    values() {
+    values(directRead) {
       if (!selected) return {};
       if (root.hidden) return { directRead: false, database: undefined, databaseFrom: sourceId || undefined };
       const db = { dbms: dbms.value, server: server.value.trim(), name: name.value.trim() };
@@ -103,7 +103,7 @@ window.mountServerDatabase = (anchor, { field, select, post, changed, request, w
         if (keep.checked) db.passwordFrom = savedId;
         else db.password = password.value;
       }
-      return { directRead: true, database: db };
+      return { directRead, database: db };
     },
   };
 };
@@ -114,22 +114,24 @@ window.serverApplication = ({ field, select, post, val, login, windowsSupported,
   label.className = "wsCheck";
   label.innerHTML = `<input type="checkbox" id="wsReadServer">${esc(tr("Импортировать через автономный сервер"))}`;
   $("wsUseStandalone").closest("label").before(label);
-  const read = $("wsReadServer");
+  const read = $("wsReadServer"), work = $("wsUseStandalone");
   const request = () => ({
     name: val("BaseName"), kind: val("Storage"), folder: val("Folder"),
-    server: val("Server"), ref: val("Ref"), version: val("Version"), ...login.values(), ...db.values(),
+    server: val("Server"), ref: val("Ref"), version: val("Version"), ...login.values(), ...db.values(read.checked),
   });
   const db = window.mountServerDatabase(label, {
     field, select, post, request, windowsSupported, changed: () => { $("wsError").textContent = ""; },
   });
+  const show = () => db.show(read.checked || work.checked);
   function reset() {
     label.hidden = val("Storage") !== "server";
     const same = entry.kind === val("Storage") && entry.server === val("Server") && entry.ref === val("Ref");
     read.checked = same && !!entry.directRead;
     db.reset(same ? entry : { kind: val("Storage"), server: val("Server"), ref: val("Ref") }, same && id);
-    db.show(read.checked);
+    show();
   }
-  read.onchange = () => db.show(read.checked);
+  read.onchange = show;
+  work.addEventListener("change", show);
   $("wsStorage").addEventListener("change", reset);
   for (const [from, to] of [["Server", "DbServer"], ["Ref", "DbName"]]) {
     const source = $("ws" + from), target = $("ws" + to);

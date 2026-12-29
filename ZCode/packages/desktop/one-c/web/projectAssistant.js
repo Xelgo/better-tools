@@ -434,7 +434,7 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
     const base = () => {
       if (!entry) throw Error(tr("Выберите базу из списка или укажите её папку."));
       return { ...entry, version: val("Version"), useStandalone: entry.kind === "file" && $("wsEngine").checked,
-        ...login.values(), ...db.values() };
+        ...login.values(), ...db.values($("wsEngine").checked) };
     };
     const exportEngine = () => $("wsEngine")?.value;
     const engines = [["designer", tr("Конфигуратор")], ["ibcmd", tr("Автономный сервер (ibcmd)")]];
@@ -520,7 +520,7 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
     let readByWindows, modes;
     const binds = () => main.checked && $("wsBind").checked;
     function showWork() {
-      db.show($("wsEngine").checked);
+      db.show($("wsEngine").checked || binds() && work.checked);
       configuration.input.closest("label").hidden = $("wsBind").closest("label").hidden = !main.checked;
       $("wsWork").hidden = !binds();
       $("wsKeepConnection").closest("label").hidden = !work.checked;
@@ -604,7 +604,7 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
       $("wsError").textContent = "";
       validate();
     }
-    const login = app ? null : loginControls(clear, () => entry?.kind === "file" && $("wsEngine").checked || (binds() && work.checked));
+    const login = app ? null : loginControls(clear, () => $("wsEngine").checked || (binds() && work.checked));
     const db = app ? null : window.mountServerDatabase($("wsEngine").closest("label"), {
       field, select, post, changed: clear, request: base, windowsSupported: state().windowsAuthSupported,
     });

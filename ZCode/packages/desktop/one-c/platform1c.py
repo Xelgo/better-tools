@@ -26,6 +26,7 @@ if __name__ != "__main__":
     import client_auth
     from ide_settings import validate_profile
     import reader_processes
+    import server_database
     from ibcmd_auth import check_windows_login
     from platform_execution import current_execution, execution_for
 
@@ -42,7 +43,7 @@ def connection(row):
     if version and not re.fullmatch(r"\d+(?:\.\d+){1,3}", version):
         raise ValueError(tr("Неверная версия платформы"))
     base = dict(name=text(row["name"]), kind=kind, version=version)
-    if row.get("windowsAuth") is True and not (kind == "file" and row.get("useStandalone") is True):
+    if row.get("windowsAuth") is True and row.get("useStandalone") is not True:
         base["windowsAuth"] = True
     elif row.get("user"):
         base["user"] = text(row["user"])
@@ -51,8 +52,6 @@ def connection(row):
         if not path.is_absolute():
             raise ValueError(tr("Укажите полный путь к каталогу файловой базы"))
         base["folder"] = str(path)
-        if row.get("useStandalone") is True:
-            base["useStandalone"] = True
         if row.get("fastExport") is False:
             base["fastExport"] = False
     elif kind == "server":
@@ -62,6 +61,8 @@ def connection(row):
         base.update(server=server, ref=ref)
     else:
         raise ValueError(tr("Выберите файловую или серверную базу"))
+    if row.get("useStandalone") is True:
+        base["useStandalone"] = True
     if row.get("keepConnection") is True:
         base["keepConnection"] = True
     return base
@@ -71,7 +72,14 @@ def command_connection(row, body):
     """Resolve a one-command override without changing the saved binding."""
     base = connection(row)
     transfer = body["command"] in ("update", "extension", "import", "importExtension", "cf", "backup", "restore")
-    eligible = base["kind"] == "file" and transfer
+    server = server_database.autonomous(base) and transfer
+    eligible = transfer and (base["kind"] == "file" or server)
+    if server:
+        if body.get("engine", "ibcmd") != "ibcmd":
+            raise ValueError(tr("Способ работы с серверной базой задаётся в свойствах приложения."))
+        # Take the protected connection from the binding only. directRead belongs to the import wizard.
+        base["database"] = row.get("database")
+        server_database.validate_stock(base, "ibcmd")
     engine = body.get("engine", "ibcmd" if eligible and base.get("useStandalone") else "designer")
     if engine == "designer":
         base.pop("useStandalone", None)

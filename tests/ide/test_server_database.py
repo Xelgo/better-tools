@@ -48,7 +48,13 @@ if passwords != expected:
 if mode.startswith("error ") or (not stock and mode == "fallback"):
     print("[ERROR] " + mode, *[s.decode() for s in passwords], file=sys.stderr)
     sys.exit(7)
-if "generation-id" in args:
+if "import" in args or "apply" in args or "load" in args:
+    print("success", *[s.decode() for s in passwords], flush=True)
+    if mode == "crash":
+        os._exit(42)
+    if mode == "busy":
+        print("[WARN] exclusive access denied", flush=True)
+elif "generation-id" in args:
     print(("b" if mode == "change" and (root / "exported").exists() else "a") * 40)
 elif "list" in args:
     print('name                         : "Addon"')
@@ -253,10 +259,52 @@ class ServerDatabase(unittest.TestCase):
         with patch.object(server_database.os, "name", "nt"):
             server_database.configure(self.base, dict(directRead=True, database=dict(
                 self.base["database"], windowsAuth=True, password=SQL_SECRET)), None)
-        args, secret = server_database.parameters(self.base)
+            args, secret = server_database.parameters(self.base)
         self.assertIsNone(secret)
         self.assertFalse(any(a.startswith("--db-user=") or a == "--request-db-pwd" for a in args))
         self.no_secrets(self.base)
+
+    def test_server_work(self):
+        from base_status import update_mode
+        for read in (True, False):
+            row = dict(self.base, directRead=read, useStandalone=True, user="Jane")
+            for action in ("update", "extension", "cf", "import", "importExtension"):
+                base = command_connection(row, {"command": action})
+                self.assertEqual(update_mode(base), "ibcmd")
+                self.assertNotIn("directRead", base)
+                self.assertEqual(base["database"], self.base["database"])
+            with self.assertRaises(ValueError):
+                command_connection(row, {"command": "update", "engine": "designer"})
+            self.assertEqual(project_setup.generation_id(self.folder, base, "", None, ""), "a" * 40)
+            self.assertEqual(project_setup.list_extensions(self.platform, base), ["Addon"])
+            project_setup.export(self.folder, base, self.root / str(read))
+            for flags in (("import", "files", "--partial"), ("load", "main.cf"),
+                          ("apply", "--extension=Addon", "--force")):
+                standalone.run(self.folder, base, "config", *flags)
+        calls = self.calls()
+        self.assertEqual([args[1] for _, args in calls], ["generation-id", "extension", "export", "import", "load", "apply"] * 2)
+        for tool, args in calls:
+            self.assertEqual(tool, "ibcmd")
+            for flag in ("--user=Jane", "--db-user=Read", "--db-server=db,1433", "--request-db-pwd"):
+                self.assertIn(flag, args)
+            if "apply" in args:
+                for flag in ("--extension=Addon", "--dynamic=disable", "--session-terminate=disable"):
+                    self.assertIn(flag, args)
+                self.assertNotIn("--force", args)
+
+    def test_refuse_work(self):
+        base = dict(self.base, directRead=False, useStandalone=True, user="Jane")
+        for invalid in (dict(base, user=""), dict(base, database=None),
+                        dict(base, database=dict(base["database"], isolated=False))):
+            with self.assertRaisesRegex(ValueError, "ibcmd.*Использовать автономный сервер"):
+                command_connection(invalid, {"command": "update"})
+        self.assertFalse((self.root / "calls").exists())
+        for mode, operation, expected in (("crash", "import", "42"), ("busy", "apply", "занята")):
+            self.mode(mode)
+            with self.assertRaisesRegex(ValueError, "ibcmd.*" + expected + ".*Использовать автономный сервер") as error:
+                standalone.run(self.folder, base, "config", operation)
+            self.no_secrets(error.exception)
+        self.assertEqual(len(self.calls()), 2)
 
     def test_designer(self):
         for command in ("update", "debug", "extension"):

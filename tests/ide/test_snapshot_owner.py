@@ -219,6 +219,28 @@ class SnapshotOwner(unittest.TestCase):
                 self.assertEqual(self.database(), REMOTE)
                 ws.close()
 
+    def test_server_rereads_after_load_failure(self):
+        ws = self.workspace(self.outside)
+        base = dict(kind="server", name="Demo", server="localhost", ref="Sample", user="Developer",
+                    database=dict(dbms="PostgreSQL", name="copy", server="localhost", user="Tester", isolated=True))
+        project = self.load(ws, bind=True, base=base, application=dict(useStandalone=True))
+        key = ws.state["apps"][-1]["id"]
+        write(Path(project["path"]), MODULE, LOCAL)
+        with patch("standalone.run", side_effect=ValueError("ibcmd · 42")) as command:
+            self.assertEqual(self.update(ws, key)[0], "error")
+            self.assertEqual(command.call_args.args[2:4], ("config", "import"))
+            self.assertEqual(command.call_count, 1)
+            self.assertIn("42", ws.platform.progress["message"])
+            self.assertFalse(ws.platform.progress.get("synchronized"))
+            write(self.db.trees[""], MODULE, REMOTE)
+            with patch("infobase_sync.generation_id", wraps=self.db.generation) as read:
+                self.assertEqual(self.update(ws, key)[0], "review")
+                self.assertTrue(read.called)
+                self.assertEqual(read.call_args.args[1]["database"]["name"], "copy")
+            self.assertEqual(command.call_count, 1)
+            self.assertEqual(self.database(), REMOTE)
+        ws.close()
+
     def test_stock_dump_and_delta_after_mac_import(self):
         import fast_ibcmd
         from process_log import ProcessLog

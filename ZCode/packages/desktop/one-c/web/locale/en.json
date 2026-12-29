@@ -828,7 +828,6 @@
   "Для обычного условия укажите поле, оператор и значение": "For a standard condition, specify a field, operator and value",
   "Для отправки создайте первый коммит. Сейчас можно сохранить адрес репозитория.": "To push, create the first commit. You can save the repository URL now.",
   "Для поля \"{path}\" нужен главный реквизит формы \"{main}\". Заимствовать его вместе с используемыми полями исходной формы и добавить поле?": "Field \"{path}\" requires the form main attribute \"{main}\". Adopt it together with the fields used by the original form and add the field?",
-  "Для прямого импорта укажите параметры СУБД. Без них используйте Конфигуратор.": "Enter database settings for direct import. Otherwise, use Designer.",
   "Для ручной установки скачайте файл {file} со страницы выпуска.": "For manual installation, download {file} from the release page.",
   "Для серверной базы укажите адрес сервера отладки. Пароли в профиле не сохраняются.": "For a client/server infobase, specify the debug server address. Profiles do not store passwords.",
   "Для элемента нет доступных событий.": "No events available for this item.",

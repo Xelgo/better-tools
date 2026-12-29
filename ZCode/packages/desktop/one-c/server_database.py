@@ -1,4 +1,4 @@
-"""DBMS settings for reading a server infobase. Never change the 1C execution mode."""
+"""DBMS connection shared by the import reader and the chosen 1C standalone tools."""
 
 import os
 import re
@@ -14,6 +14,16 @@ IDENTITY = ("dbms", "server", "name", "user", "windowsAuth")
 
 def direct(base):
     return base.get("kind") == "server" and base.get("directRead") is True
+
+
+def autonomous(base):
+    return base.get("kind") == "server" and base.get("useStandalone") is True
+
+
+def endpoint(base):
+    db = base.get("database")
+    if db:
+        return db["dbms"], db["server"].casefold(), db["name"]
 
 
 def _field(row, key):
@@ -46,7 +56,7 @@ def configure(base, row, lookup):
     """Only accept a saved secret for the original infobase and DBMS endpoint."""
     if base["kind"] != "server":
         return
-    if row.get("directRead") is not True:
+    if row.get("directRead") is not True and not autonomous(base):
         if row.get("databaseFrom"):
             saved = lookup(row["databaseFrom"])
             if _same_base(base, saved) and saved.get("database"):
@@ -71,21 +81,39 @@ def configure(base, row, lookup):
                     or any(previous.get(k) != db.get(k) for k in IDENTITY)):
                 raise ValueError(tr("Подключение изменилось. Введите пароль СУБД заново."))
             db["protectedPassword"] = previous["protectedPassword"]
-    base.update(directRead=True, database=db)
+    base["database"] = db
+    if row.get("directRead") is True:
+        base["directRead"] = True
+    if autonomous(base):
+        validate_stock(base, "ibcmd")
 
 
 def _same_base(base, saved):
     return all(saved.get(k) == base[k] for k in ("kind", "server", "ref"))
 
 
-def require_isolation(base):
+def work_error(program, message):
+    return ValueError(tr('{program} · {message} Для работы через кластер снимите флажок "Использовать автономный сервер" в свойствах приложения.',
+                         {"program": program, "message": message}))
+
+
+def validate_stock(base, program, *, reading=False):
+    def error(message):
+        return failure(program + " · " + message) if reading else work_error(program, message)
+
+    if not base.get("database"):
+        raise error(tr("Заполните параметры СУБД или выберите Конфигуратор."))
+    if not base.get("user") or base.get("windowsAuth"):
+        raise error(tr("Укажите пользователя 1С и проверьте пароль в параметрах подключения."))
+
     # 1C Administrator Guide, 7.2. --lock only protects --data, not a cluster-managed database.
     if base["database"].get("isolated") is not True:
-        raise ValueError(tr("Отключите базу от кластера 1С и других автономных серверов и подтвердите это в параметрах СУБД."))
+        raise error(tr("Отключите базу от кластера 1С и других автономных серверов и подтвердите это в параметрах СУБД."))
 
 
 def parameters(base):
     db = base["database"]
+    _settings(db)
     args = ["--dbms=" + db["dbms"], "--db-server=" + db["server"], "--db-name=" + db["name"]]
     if db.get("windowsAuth"):
         return args, None
@@ -98,7 +126,7 @@ def parameters(base):
 
 def command(base, program, operation):
     label = program + " · config " + operation
-    if direct(base):
+    if direct(base) or autonomous(base):
         label += " · " + ("SQL Server" if base["database"]["dbms"] == SQL_SERVER else POSTGRES)
     return label
 
@@ -113,28 +141,38 @@ def exit_message(program, code):
 
 def check_error(output):
     """Classify engine errors without forwarding connection details, even in the journal."""
+    if message := problem(output):
+        raise failure("ibcmd-rs · " + message)
+
+
+def problem(output, *, reading=True):
     text = output.casefold()
     if re.search(r"4060|3d000|cannot open database|database .* does not exist|база данных .* не существует", text):
-        raise failure(tr("СУБД не открыла базу. Проверьте имя базы и доступ к ней."))
+        return tr("СУБД не открыла базу. Проверьте имя базы и доступ к ней.")
     if re.search(r"18456|28p01|28000|login failed|password authentication failed|authentication failed for user|"
                  r"неверн.*парол|проверку подлинности|ошибка входа пользователя", text):
-        raise failure(tr("СУБД отклонила вход. Проверьте пользователя и пароль СУБД."))
+        return tr("СУБД отклонила вход. Проверьте пользователя и пароль СУБД.")
     if "visible storage definitions" in text:
-        raise failure(tr("Для проверки версии и списка расширений нужны права VIEW DEFINITION в базе SQL Server."))
+        return tr("Для проверки версии и списка расширений нужны права VIEW DEFINITION в базе SQL Server.")
+    if re.search(r"lock request time out|lock timeout|code: 1222|55p03|монопольн|исключительной блокировки|"
+                 r"блокировк. информационной базы|exclusive (lock|access)|infobase is locked|active sessions|активны. сеанс", text):
+        if not reading:
+            return tr("База занята. Отключите её от кластера и дождитесь завершения сеансов. Проверьте состояние базы перед повторной загрузкой.")
+        return tr("Таблицы конфигурации заняты. Повторите импорт после завершения обновления.")
     if re.search(r"42501|permission denied|permission was denied|not authorized|access denied|insufficient privilege|"
                  r"отказано в доступе|недостаточно прав|нет прав|нет доступа|разрешение .* запрещено", text):
-        raise failure(tr("Недостаточно прав на чтение данных СУБД. Проверьте права SELECT."))
+        if not reading:
+            return tr("Недостаточно прав в СУБД. Проверьте права на чтение и изменение базы.")
+        return tr("Недостаточно прав на чтение данных СУБД. Проверьте права SELECT.")
     if re.search(r"missing ordinary metadata relation|missing postgresql configuration relation|42p01|"
                  r"invalid object name|not (?:a |an )?(?:1c|infobase)|не является информационной базой", text):
-        raise failure(tr("Не найдены таблицы 1С. Выберите информационную базу 1С."))
+        return tr("Не найдены таблицы 1С. Выберите информационную базу 1С.")
     if re.search(r"certificate|сертификат", text):
-        raise failure(tr("Не удалось проверить сертификат сервера СУБД."))
-    if re.search(r"lock request time out|lock timeout|code: 1222|55p03", text):
-        raise failure(tr("Таблицы конфигурации заняты. Повторите импорт после завершения обновления."))
+        return tr("Не удалось проверить сертификат сервера СУБД.")
     if re.search(r"connection refused|connect to (?:sql server|postgresql)|could not connect|failed to connect|"
                  r"timed out|timeout|unreachable|name resolution|no such host|lookup address|"
                  r"не удалось подключиться|сервер недоступен|узел неизвестен", text):
-        raise failure(tr("Сервер СУБД недоступен. Проверьте адрес, порт и подключение к сети."))
+        return tr("Сервер СУБД недоступен. Проверьте адрес, порт и подключение к сети.")
 
 
 def extension_names(output):

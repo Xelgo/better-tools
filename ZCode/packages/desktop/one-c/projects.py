@@ -239,7 +239,10 @@ class Workspace:
         owner = None
         concurrent = False
         for worker in self.platforms():
-            same = worker.sync_app and database_address(worker.sync_app["base"]) == address
+            other = worker.sync_app and worker.sync_app["base"]
+            same = other and (database_address(other) == address or (
+                server_database.autonomous(other) and server_database.autonomous(update.base)
+                and server_database.endpoint(other) == server_database.endpoint(update.base)))
             if same:
                 owner = worker
             if not worker.busy() and not worker.progress.get("review"):

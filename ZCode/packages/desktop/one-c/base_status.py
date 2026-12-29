@@ -19,7 +19,7 @@ from storage import MAX_DIFF_BYTES, atomic_write, checked, in_workspace, open_sh
 
 def update_mode(base):
     """The tool an update chooses by the saved properties. Every one but a batch Designer needs exclusive access."""
-    if base["kind"] == "file" and base.get("useStandalone"):
+    if base.get("useStandalone"):
         return "ibsrv" if base.get("keepConnection") else "ibcmd"
     return "agent" if base.get("keepConnection") else "designer"
 

@@ -379,10 +379,10 @@ window.createPlatformLogin = (field, val, dialog, supportsWindowsAuth, { note, p
     const fast = $("wsFastExport");
     const password = $("wsPassword"), keep = $("wsKeepPassword"), connection = $("wsKeepConnection");
     const standalone = usesStandalone || (() => !engine.closest("label").hidden && engine.checked);
-    let savedId, selected;
+    let savedId, selected, file;
     function show() {
       const active = standalone();
-      fast.closest("label").hidden = !active || !selected;
+      fast.closest("label").hidden = !active || !file;
       windows.closest("label").hidden = !supportsWindowsAuth() || active || !selected;
       const explicit = selected && (active || !windows.checked);
       user.closest("label").hidden = !explicit;
@@ -410,9 +410,10 @@ window.createPlatformLogin = (field, val, dialog, supportsWindowsAuth, { note, p
     return {
       reset(entry, id) {
         selected = !!entry;
+        file = entry?.kind === "file";
         fast.checked = entry?.fastExport !== false;
         if (engine) {
-          engine.closest("label").hidden = entry?.kind !== "file";
+          engine.closest("label").hidden = !selected;
           engine.checked = entry?.useStandalone === true;
           connection.checked = entry?.keepConnection === true;
         }
