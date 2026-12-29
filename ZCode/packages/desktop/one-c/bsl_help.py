@@ -82,10 +82,9 @@ def extracted(cache, process):
 
 
 def lock_unsupported(error):
-    return isinstance(error, OSError) and (
-        error.errno in (errno.ENOTSUP, errno.ENOLCK, errno.ENOSYS)
-        or getattr(error, "winerror", None) in (36, 50)
-    )
+    # msvcrt.locking reports only errno. A volume without locks (Windows errors 1 and 50) gives EINVAL there.
+    return isinstance(error, OSError) and error.errno in (
+        errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOLCK, errno.ENOSYS, errno.EINVAL)
 
 
 @contextmanager

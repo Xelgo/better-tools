@@ -118,9 +118,8 @@ class AnalyzerStartup(unittest.TestCase):
 
     def test_unsupported_lock_skips_cleanup(self):
         lock = "msvcrt.locking" if os.name == "nt" else "fcntl.flock"
-        errors = [OSError(code, "unsupported") for code in (errno.ENOTSUP, errno.ENOLCK, errno.ENOSYS)]
-        if os.name == "nt":
-            errors.extend(OSError(0, "unsupported", None, code) for code in (36, 50))
+        errors = [OSError(code, "unsupported") for code in (
+            errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOLCK, errno.ENOSYS, errno.EINVAL)]
         for error in errors:
             with self.subTest(error=error), patch(lock, side_effect=error), patch("bsl_help.remove_abandoned") as cleanup:
                 with initializing(self.cache, threading.Event(), self.fail):
