@@ -134,11 +134,11 @@ window.createBasePicker = (bases, onSelect, browse, post) => {
 };
 
 // 导入方式和新应用的连接方式互不影响。平台限制只影响当前显示，不覆盖用户选择。
-window.createImportModes = (workspace, importMode, clear, changed, validate) => {
+window.createImportModes = (importMode, clear, changed, validate) => {
   const way = $("wsEngine"), work = $("wsWorkEngine"), keep = $("wsKeepConnection");
   const version = $("wsVersion"), hint = $("wsEngineHint");
   const supported = new Set(document.documentElement.dataset.ibcmdVersions?.split(" ").filter(Boolean));
-  let key, base, draft;
+  let base, draft;
   const current = (selection) => draft === selection && way.isConnected && $("wsDialog").open;
   function show() {
     const reason = !base ? "" : !version.value ? tr("Платформа 1С не установлена.") : base.kind === "server"
@@ -147,27 +147,29 @@ window.createImportModes = (workspace, importMode, clear, changed, validate) => 
     hint.textContent = reason;
     hint.hidden = !reason;
     way.disabled = work.disabled = !base || !!reason || draft.export === undefined;
+    keep.disabled = !base || draft.export === undefined;
     way.checked = !way.disabled && draft.export;
     work.checked = !work.disabled && draft.work;
     keep.checked = draft.keep;
   }
-  function rememberWork() {
-    if (key) sessionStorage.setItem(key, JSON.stringify({ work: draft.work, keep: draft.keep }));
-  }
-  function saveExport() {
+  function saveMode(changes) {
     const selection = draft;
-    const saved = importMode(base.folder, draft.export);
+    const saved = importMode(base, changes);
     draft.saved = saved;
     saved.catch((error) => {
       if (current(selection) && draft.saved === saved) $("wsError").textContent = error.message;
     });
   }
-  // 重启后会话草稿已丢失。按工作区和库目录读取导出方式，不能从应用的连接方式推断。
-  function loadExport() {
+  // 会话草稿在重启时丢失，也可能覆盖刚修改的应用属性。只有未绑定的库才从工作区恢复连接设置。
+  function loadMode(bound) {
     const selection = draft;
-    importMode(base.folder).then((result) => {
+    importMode(base).then((result) => {
       if (!current(selection)) return;
       draft.export = result.useStandalone;
+      if (!bound) {
+        draft.work = result.workStandalone ?? draft.work;
+        draft.keep = result.keepConnection ?? draft.keep;
+      }
       show();
       validate();
     }).catch((error) => {
@@ -177,13 +179,14 @@ window.createImportModes = (workspace, importMode, clear, changed, validate) => 
   for (const control of [way, work]) control.setAttribute("aria-describedby", hint.id);
   way.onchange = () => {
     draft.export = way.checked;
-    saveExport();
+    saveMode({ useStandalone: draft.export });
     clear();
   };
   work.onchange = keep.onchange = (event) => {
     if (event.target === work) draft.work = work.checked;
     else draft.keep = keep.checked;
-    rememberWork();
+    saveMode(base.kind === "server" ? { keepConnection: draft.keep }
+      : { workStandalone: draft.work, keepConnection: draft.keep });
     changed();
   };
   version.onchange = () => {
@@ -195,20 +198,17 @@ window.createImportModes = (workspace, importMode, clear, changed, validate) => 
       return draft.export === undefined;
     },
     remember() {
-      rememberWork();
       return draft.saved;
     },
-    select(entry) {
+    select(entry, bound) {
       base = entry;
-      key = base && JSON.stringify(["import", workspace, base.folder, base.server, base.ref]);
-      const workDraft = key && JSON.parse(sessionStorage.getItem(key));
       draft = {
-        export: base?.kind === "file" ? undefined : false,
-        work: workDraft?.work ?? !!base?.useStandalone,
-        keep: workDraft?.keep ?? !!base?.keepConnection,
+        export: base ? undefined : false,
+        work: !!(bound || base)?.useStandalone,
+        keep: !!(bound || base)?.keepConnection,
       };
       show();
-      if (base?.kind === "file") loadExport();
+      if (base) loadMode(bound);
     },
     // The missing-base dialog can redirect the current import to another folder.
     redirect(choose, target) {
@@ -216,8 +216,7 @@ window.createImportModes = (workspace, importMode, clear, changed, validate) => 
       choose(target);
       version.value = build;
       draft = before;
-      rememberWork();
-      saveExport();
+      saveMode({ useStandalone: draft.export, workStandalone: draft.work, keepConnection: draft.keep });
       show();
     },
   };

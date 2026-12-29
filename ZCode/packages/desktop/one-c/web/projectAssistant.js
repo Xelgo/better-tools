@@ -425,10 +425,11 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
 
   // 关闭窗口时上次写入可能还没完成，重新打开时要等它结束再读。
   let savingMode = Promise.resolve();
-  function importMode(folder, useStandalone) {
-    const request = () => post({ folder, useStandalone }, "import-mode");
+  function importMode(base, changes) {
+    const address = base.kind === "server" ? { server: base.server, ref: base.ref } : { folder: base.folder };
+    const request = () => post({ ...address, ...changes }, "import-mode");
     const result = savingMode.then(request, request);
-    if (useStandalone !== undefined) savingMode = result;
+    if (changes) savingMode = result;
     return result;
   }
   function database({ exportApp: app, importApp } = {}) {
@@ -622,7 +623,9 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
         (v) => !entry?.version || v === entry.version || v.startsWith(entry.version + "."),
       );
       $("wsVersion").value = version || state().versions[0] || "";
-      modes.select(entry);
+      const bound = saved && !entry.listedId ? entry : value?.applicationIds?.length === 1
+        ? state().apps.find(a => a.id === value.applicationIds[0])?.base : null;
+      modes.select(entry, bound);
       login.reset(entry, saved?.id);
       $("wsLabel").value = entry?.name || "";
       clear();
@@ -635,7 +638,7 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
     };
     main.onchange = configuration.input.oninput = box.oninput = changed;
     if (!app) {
-      modes = window.createImportModes(state().workspacePath, importMode, clear, changed, validate);
+      modes = window.createImportModes(importMode, clear, changed, validate);
       choose = window.createBasePicker(bases, selectBase, browse, post);
       if (importApp) choose(importApp.base);
       else selectBase(null);

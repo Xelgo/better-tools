@@ -141,19 +141,35 @@ def stored(workspace, name):
 
 
 def import_mode(workspace, body):
-    """Remember the export choice independently of any application bound to the same base."""
-    folder = body.get("folder")
-    if (not isinstance(folder, str) or not os.path.isabs(folder) or "\0" in folder
-            or "useStandalone" in body and type(body["useStandalone"]) is not bool):
+    """Keep export and post-import choices independent, keyed by the base in this workspace."""
+    keys = {"useStandalone": "", "workStandalone": "work:", "keepConnection": "keep:"}
+    if any(name in body and type(body[name]) is not bool for name in keys):
         raise ValueError(tr("Проверьте формат настроек IDE"))
-    key = root_key(os.path.normpath(folder))
+    if "folder" in body:
+        folder = body["folder"]
+        if (not isinstance(folder, str) or not os.path.isabs(folder) or "\0" in folder
+                or "server" in body or "ref" in body):
+            raise ValueError(tr("Проверьте формат настроек IDE"))
+        key = root_key(os.path.normpath(folder))
+        default = True
+    else:
+        server, ref = body.get("server"), body.get("ref")
+        if not all(isinstance(v, str) and v.strip() and "\0" not in v for v in (server, ref)):
+            raise ValueError(tr("Проверьте формат настроек IDE"))
+        key = root_key(f"server\0{server.strip().casefold()}\0{ref.strip().casefold()}")
+        keys = {"keepConnection": "keep:"}
+        default = False
     modes = stored(workspace, "importModes")
     if not isinstance(modes, dict):
         modes = {}
-    if "useStandalone" in body:
-        modes[key] = body["useStandalone"]
+    # Keep the original boolean entries readable by earlier versions.
+    changes = {prefix + key: body[name] for name, prefix in keys.items() if name in body}
+    if changes:
+        modes.update(changes)
         write_json(workspace.file.with_name("importModes.json"), {"importModes": modes})
-    return {"useStandalone": modes.get(key) is not False}
+    result = {name: modes[prefix + key] for name, prefix in keys.items() if type(modes.get(prefix + key)) is bool}
+    result.setdefault("useStandalone", default)
+    return result
 
 
 def stored_toolbar(workspace):
