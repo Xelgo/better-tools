@@ -676,18 +676,9 @@ window.bslContext = (() => {
     model.onWillDispose(() => source?.dispose());
   }
 
-  // Only a literal path can be inspected while typing, e.g. Items[0].Price.
-  const inspectable = /(?:^|[,(=+*/%<>-])\s*([\p{L}_][\p{L}\d_]*(?:\s*(?:\.\s*[\p{L}_][\p{L}\d_]*|\[\s*\d+\s*\]))*)\s*$/u;
-  function inspectionPath(before) {
-    const match = inspectable.exec(before);
-    if (!match) return;
-    const chain = match[1].match(/[\p{L}_][\p{L}\d_]*|\d+/gu).map(s => /^\d/.test(s) ? Number(s) : s);
-    if (chain.some(part => typeof part === "number" && !Number.isSafeInteger(part))) return;
-    return chain;
-  }
   async function expressionMembers(scope, before) {
     if (!/\.\s*$/.test(before)) return;
-    const chain = inspectionPath(before.replace(/\.\s*$/, ""));
+    const chain = bslInspectionPath(before.replace(/\.\s*$/, ""));
     if (!chain) return;
     const local = chain.length === 1 && scope.locals.find(v => key(v.name) === key(chain[0]));
     const result = await scope.properties(chain).catch(() => undefined);
@@ -804,14 +795,9 @@ window.bslContext = (() => {
     return {contents:[answer.contents].flat().map(markup)};
   }
   async function debugHover(tab, model, pos, token) {
-    const word = model.getWordAtPosition(pos);
-    if (!word || !/^[\p{L}_]/u.test(word.word)) return;
-    const line = bslCodeLine(model.getLineContent(pos.lineNumber));
-    const end = word.endColumn - 1;
-    if (line.slice(word.startColumn - 1, end) !== word.word || /^\s*\(/.test(line.slice(end))) return;
-    const member = /\.\s*$/.test(line.slice(0, word.startColumn - 1));
-    const path = member ? inspectionPath(line.slice(0, end)) : [word.word];
-    if (!path) return;
+    const target = window.bslHoverTarget(model, pos);
+    if (!target) return;
+    const { word, path } = target;
     const version = model.getVersionId();
     const valid = () => !token.isCancellationRequested && !model.isDisposed() &&
       model.getVersionId() === version && debugTools.pausedAt(tab);

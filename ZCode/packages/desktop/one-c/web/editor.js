@@ -23,6 +23,27 @@ function bslCodeLine(text) {
   return text.replace(/(?:^\s*\|[^"]*(?:""[^"]*)*"?)|"(?:[^"]|"")*"?|(?:\/\/.*$)/g, value => " ".repeat(value.length));
 }
 
+// Only a literal path can be inspected while typing, e.g. Items[0].Price.
+const bslInspectable = /(?:^|[,(=+*/%<>-])\s*([\p{L}_][\p{L}\d_]*(?:\s*(?:\.\s*[\p{L}_][\p{L}\d_]*|\[\s*\d+\s*\]))*)\s*$/u;
+function bslInspectionPath(before) {
+  const match = bslInspectable.exec(before);
+  if (!match) return;
+  const chain = match[1].match(/[\p{L}_][\p{L}\d_]*|\d+/gu).map(s => /^\d/.test(s) ? Number(s) : s);
+  if (chain.some(part => typeof part === "number" && !Number.isSafeInteger(part))) return;
+  return chain;
+}
+
+window.bslHoverTarget = (model, pos) => {
+  const word = model.getWordAtPosition(pos);
+  if (!word || !/^[\p{L}_]/u.test(word.word)) return;
+  const line = bslCodeLine(model.getLineContent(pos.lineNumber));
+  const end = word.endColumn - 1;
+  if (line.slice(word.startColumn - 1, end) !== word.word || /^\s*\(/.test(line.slice(end))) return;
+  const member = /\.\s*$/.test(line.slice(0, word.startColumn - 1));
+  const path = member ? bslInspectionPath(line.slice(0, end)) : [word.word];
+  return path && { word, path };
+};
+
 function rememberVariable(scope, name, line, column, kind) {
   const key = name.toLowerCase();
   if (!scope.variables.has(key)) scope.variables.set(key, { name, line, column, kind });
