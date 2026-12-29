@@ -33,7 +33,7 @@ function bslInspectionPath(before) {
   return chain;
 }
 
-function bslHoverTarget(model, pos) {
+window.bslHoverTarget = (model, pos) => {
   const word = model.getWordAtPosition(pos);
   if (!word || !/^[\p{L}_]/u.test(word.word)) return;
   const line = bslCodeLine(model.getLineContent(pos.lineNumber));
@@ -41,8 +41,8 @@ function bslHoverTarget(model, pos) {
   if (line.slice(word.startColumn - 1, end) !== word.word || /^\s*\(/.test(line.slice(end))) return;
   const member = /\.\s*$/.test(line.slice(0, word.startColumn - 1));
   const path = member ? bslInspectionPath(line.slice(0, end)) : [word.word];
-  return path && {word, path};
-}
+  return path && { word, path };
+};
 
 function rememberVariable(scope, name, line, column, kind) {
   const key = name.toLowerCase();

@@ -795,7 +795,7 @@ window.bslContext = (() => {
     return {contents:[answer.contents].flat().map(markup)};
   }
   async function debugHover(tab, model, pos, token) {
-    const target = bslHoverTarget(model, pos);
+    const target = window.bslHoverTarget(model, pos);
     if (!target) return;
     const { word, path } = target;
     const version = model.getVersionId();
