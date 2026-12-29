@@ -1,7 +1,7 @@
 """Check where 1C keeps its files on macOS. Neither 1C nor a Mac is needed."""
+import json
 import os
 import subprocess
-import json
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
@@ -9,9 +9,10 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ZCode/packages/desktop/one-c"))
-import platform_paths
-import ibcmd_auth
 import client_auth
+import ibcmd_auth
+import platform_paths
+import proxy  # urllib must select the host implementation before the platform override.
 
 
 class MacPlatform(unittest.TestCase):
@@ -30,7 +31,7 @@ class MacPlatform(unittest.TestCase):
                 items.pop(args[2])
             return subprocess.CompletedProcess(args, 0, items.get(args[2], "") if len(args) > 2 else "")
 
-        with patch("proxy.security", side_effect=security):
+        with patch.object(proxy, "security", side_effect=security):
             base = dict(kind="file", folder=str(self.home), user="User")
             password = 'test "user"'
             ibcmd_auth.set_password(base, password)
