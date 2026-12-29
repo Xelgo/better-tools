@@ -35,18 +35,19 @@ window.bslContext = (() => {
       badge.textContent = engineName + " " + (info.version || "");
       badge.title = tr("Ctrl+Пробел — подсказки");
     } else if (info.state === "starting") {
-      badge.textContent = tr("{engineName} · запуск…", { engineName: (engineName) + "" });
-      badge.title = "";
+      badge.textContent = info.reason || tr("{engineName} · запуск…", { engineName: (engineName) + "" });
+      badge.title = badge.textContent;
     } else {
       badge.textContent = engineName + " · " + actionLabel(active.path);
       badge.title = info.reason || tr("Сервер BSL недоступен");
     }
   }
   let installing = false;
-  const unavailable = info => info?.state === "missing" || info?.state === "failed";
+  const unavailable = info => ["missing", "failed", "cancelled"].includes(info?.state);
   function actionLabel(path) {
     const info = serverFor(path);
     if (installing) return tr("Установка…");
+    if (info?.state === "cancelled") return tr("Запуск отменён · Подробнее…");
     if (info?.state === "missing" && info.asset) return tr("Не установлен · Установить…");
     return info?.state === "missing" ? tr("Недоступен · Подробнее…") : tr("Ошибка · Подробнее…");
   }
@@ -120,7 +121,10 @@ window.bslContext = (() => {
       Object.assign(info, result, {state: result.state || "failed"});
       if (!info.reported || info.state !== "starting") projects.processStarted();
       info.reported = true;
-      if (info.state === "starting") await new Promise(resolve => setTimeout(resolve, 1200));
+      if (info.state === "starting") {
+        showServer();
+        await new Promise(resolve => setTimeout(resolve, 1200));
+      }
     } while (info.state === "starting");
     showServer();
     return info.state === "ready" && !info.diagnostics ? "unsupported" : info.state;

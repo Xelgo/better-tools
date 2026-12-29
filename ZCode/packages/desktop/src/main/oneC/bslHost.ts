@@ -67,6 +67,8 @@ export function createBslHost(
       },
     });
     children.set(id, child);
+    // 只监测当前子进程的解压目录，不能让其他项目延长超时。
+    if (child.pid) output.write(id + " pid " + child.pid + "\n");
     const ended = (reason: string) => {
       if (children.get(id) !== child) return;
       stop(id);

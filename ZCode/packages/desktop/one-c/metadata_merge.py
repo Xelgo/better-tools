@@ -17,8 +17,8 @@ from xml.etree import ElementTree as ET
 
 from configuration_fields import FORMS
 from form_resources import picture_paths, safe_file, valid_form
-from metadata import EXTRAS, GENERAL, LABELS, MODULES, indexed, object_path, plural, xml
-from merge_support import ComparedDump, DatabaseRules, RULES, link_choices
+from metadata import EXTRAS, GENERAL, LABELS, MODULES, NO_DELIVERIES, indexed, object_path, plural, xml
+from merge_support import ABSENT_RULES, ComparedDump, DatabaseRules, RULES, link_choices
 from project_writes import STALE, commit
 from properties import _LABELS, _spans
 from reader_core import core
@@ -40,11 +40,15 @@ def foreign(rel):
 
 def changed_files(previous, current):
     """Filter only the differences, including files that disappeared since the snapshot."""
+    # 快照保留原始哈希，只有变更计划把零供应商记录与缺失文件视为等价。
+    empty = previous.get(RULES) in ABSENT_RULES and current.get(RULES) in ABSENT_RULES
     for rel, value in current.items():
+        if rel == RULES and empty:
+            continue
         if previous.get(rel) != value and not foreign(rel):
             yield rel
     for rel in previous.keys() - current.keys():
-        if not foreign(rel):
+        if not (rel == RULES and empty) and not foreign(rel):
             yield rel
 
 
@@ -747,8 +751,8 @@ class Comparison:
             raise ValueError(tr("Вид исходников не совпадает с видом проекта"))
         dump, source = ComparedDump(root), ComparedDump(other)
         rules = dump.support
-        replace_identity = (database and ext and not supplier and not rules.raw and not rules.error
-                            and not (other / RULES).exists()
+        replace_identity = (database and ext and not supplier and not rules.rules and not rules.error
+                            and not source.support.rules and not source.support.error
                             and ((only is not None and CONFIG not in only)
                                  or _cfg.findtext("Properties/Name") == ref.findtext("Properties/Name")))
         if supplier:
@@ -798,6 +802,8 @@ class Comparison:
         renamed = defaultdict(dict)
         for rel, left, right in different_files(root, other, sorted(names), local, incoming, progress):
             if foreign(rel):
+                continue
+            if rel == RULES and left in (None, *NO_DELIVERIES) and right in (None, *NO_DELIVERIES):
                 continue
             if ext and right and rel.endswith("/Ext/Form.xml") and valid_form(rel):
                 # Partial database exports can place Items beside the selected XML without separate version IDs.
