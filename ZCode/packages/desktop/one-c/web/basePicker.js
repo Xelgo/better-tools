@@ -132,3 +132,92 @@ window.createBasePicker = (bases, onSelect, browse, post) => {
   };
   return choose;
 };
+
+// 导入方式和新应用的连接方式互不影响。平台限制只影响当前显示，不覆盖用户选择。
+window.createImportModes = (importMode, clear, changed, validate) => {
+  const way = $("wsEngine"), work = $("wsWorkEngine"), keep = $("wsKeepConnection");
+  const version = $("wsVersion"), hint = $("wsEngineHint");
+  const supported = new Set(document.documentElement.dataset.ibcmdVersions?.split(" ").filter(Boolean));
+  let base, draft;
+  const current = (selection) => draft === selection && way.isConnected && $("wsDialog").open;
+  function show() {
+    const reason = !base ? "" : !version.value ? tr("Платформа 1С не установлена.") : base.kind === "server"
+      ? tr("Для серверной базы доступен только Конфигуратор.")
+      : !supported.has(version.value) ? tr("В выбранной версии платформы нет ibcmd") : "";
+    hint.textContent = reason;
+    hint.hidden = !reason;
+    way.disabled = work.disabled = !base || !!reason || draft.export === undefined;
+    keep.disabled = !base || draft.export === undefined;
+    way.checked = !way.disabled && draft.export;
+    work.checked = !work.disabled && draft.work;
+    keep.checked = draft.keep;
+  }
+  function saveMode(changes) {
+    const selection = draft;
+    const saved = importMode(base, changes);
+    draft.saved = saved;
+    saved.catch((error) => {
+      if (current(selection) && draft.saved === saved) $("wsError").textContent = error.message;
+    });
+  }
+  // 会话草稿在重启时丢失，也可能覆盖刚修改的应用属性。只有未绑定的库才从工作区恢复连接设置。
+  function loadMode(bound) {
+    const selection = draft;
+    importMode(base).then((result) => {
+      if (!current(selection)) return;
+      draft.export = result.useStandalone;
+      if (!bound) {
+        draft.work = result.workStandalone ?? draft.work;
+        draft.keep = result.keepConnection ?? draft.keep;
+      }
+      show();
+      validate();
+    }).catch((error) => {
+      if (current(selection)) $("wsError").textContent = error.message;
+    });
+  }
+  for (const control of [way, work]) control.setAttribute("aria-describedby", hint.id);
+  way.onchange = () => {
+    draft.export = way.checked;
+    saveMode({ useStandalone: draft.export });
+    clear();
+  };
+  work.onchange = keep.onchange = (event) => {
+    if (event.target === work) draft.work = work.checked;
+    else draft.keep = keep.checked;
+    saveMode(base.kind === "server" ? { keepConnection: draft.keep }
+      : { workStandalone: draft.work, keepConnection: draft.keep });
+    changed();
+  };
+  version.onchange = () => {
+    show();
+    clear();
+  };
+  return {
+    get pending() {
+      return draft.export === undefined;
+    },
+    remember() {
+      return draft.saved;
+    },
+    select(entry, bound) {
+      base = entry;
+      draft = {
+        export: base ? undefined : false,
+        work: !!(bound || base)?.useStandalone,
+        keep: !!(bound || base)?.keepConnection,
+      };
+      show();
+      if (base) loadMode(bound);
+    },
+    // The missing-base dialog can redirect the current import to another folder.
+    redirect(choose, target) {
+      const before = draft, build = version.value;
+      choose(target);
+      version.value = build;
+      draft = before;
+      saveMode({ useStandalone: draft.export, workStandalone: draft.work, keepConnection: draft.keep });
+      show();
+    },
+  };
+};

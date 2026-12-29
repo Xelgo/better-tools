@@ -362,11 +362,14 @@ window.createPlatformLogin = (field, val, dialog, supportsWindowsAuth, { note, p
       '<label class="wsCheck"><input type="checkbox" id="wsKeepConnection">' +
       `${esc(tr("Держать соединение с базой"))}</label>` : "") +
     `<label class="wsCheck"><input type="checkbox" id="wsWindowsAuth">${esc(tr("Вход Windows (в том числе доменный)"))}</label>` +
+    (application ? "" : '<div class="wsCredentials">') +
     field(tr("Пользователь 1С"), "User", "", "", tr("По умолчанию")) +
     `<label class="wsField"><span>${esc(tr("Пароль 1С"))}</span><span class="wsInput">` +
     '<input id="wsPassword" type="password" autocomplete="new-password" maxlength="1024"></span></label>' +
+    (application ? "" : '<button type="button" id="wsPasswordHelp" aria-describedby="wsLoginHint" ' +
+      `aria-label="${esc(tr("Сохранение пароля 1С"))}">!</button><span role="tooltip" id="wsLoginHint"></span></div>`) +
     `<label class="wsCheck"><input type="checkbox" id="wsKeepPassword">${esc(tr("Использовать сохранённый пароль"))}</label>` +
-    `<p id="wsLoginHint">${esc(tr("Пароль будет зашифрован для текущего пользователя."))}</p>`;
+    (application ? `<p id="wsLoginHint">${esc(tr("Пароль будет зашифрован для текущего пользователя."))}</p>` : "");
 
   // The import assistant has no application checkboxes and passes usesStandalone instead.
   function loginControls(changed, usesStandalone) {
@@ -380,6 +383,7 @@ window.createPlatformLogin = (field, val, dialog, supportsWindowsAuth, { note, p
       const explicit = selected && (active || !windows.checked);
       user.closest("label").hidden = !explicit;
       password.closest("label").hidden = $("wsLoginHint").hidden = !explicit;
+      if (usesStandalone) password.closest(".wsCredentials").hidden = !explicit;
       keep.closest("label").hidden = !explicit || !savedId;
       password.disabled = keep.checked;
       password.placeholder = keep.checked ? tr("Пароль сохранён") : "";
