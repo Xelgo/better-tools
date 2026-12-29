@@ -51,6 +51,33 @@ class FormPreview(unittest.TestCase):
         page.evaluate("path => window.openReference(path)", data["path"] + ".xml")
         return page
 
+    def test_inactive_pages_are_built_on_demand(self):
+        page = self.open_form("""
+          <Pages name="Разделы" id="101"><ChildItems>
+            <Page name="Первая" id="102"><ChildItems>
+              <InputField name="Номер" id="103"><DataPath>{main}.Number</DataPath></InputField>
+            </ChildItems></Page>
+            <Page name="Вторая" id="104"><ChildItems>
+              <UsualGroup name="Группа" id="105"><ChildItems>
+                <InputField name="Дата" id="106"><DataPath>{main}.Date</DataPath></InputField>
+              </ChildItems></UsualGroup>
+            </ChildItems></Page>
+          </ChildItems></Pages>""")
+        view = page.frame_locator("#preview iframe")
+        first = view.locator('[data-name="Номер"][data-control]')
+        second = view.locator('[data-name="Дата"][data-control]')
+        expect(first).to_be_visible()
+        expect(view.locator('[data-name="Дата"]')).to_have_count(0)
+        view.locator('[data-page-source-name="Вторая"]').first.click()
+        expect(second).to_be_visible()
+        second.first.click()
+        page.wait_for_function("active.byId.get(active.ref).name === 'Дата'")
+        view.locator('[data-page-source-name="Первая"]').first.click()
+        expect(first).to_be_visible()
+        view.locator('[data-page-source-name="Вторая"]').first.click()
+        expect(second).to_have_count(1)
+        expect(second).to_be_visible()
+
     def test_button_picture_size(self):
         dot = b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
         pictures = {"Точка": dot, "Значок": png(220, 64, 32)}

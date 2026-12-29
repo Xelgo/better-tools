@@ -188,11 +188,12 @@ function formElements(t, groups, lineage, focus) {
     const hit = matched || !q || normalized(tip).includes(q);
     const children = Array.from(groups.get(n.id) || []).filter(([key]) =>
       ["Элементы","Командная панель"].includes(key)).flatMap(([,nodes])=>nodes);
-    const nested = children.map(c=>item(c,depth+1,hit && depth>0)).join("");
-    const changed = changedFormNode(t, n);
-    if (!nested && depth && (!hit || (t.changedFormOnly && !changed))) return "";
     if (focus && lineage.has(n.id) && n.id !== t.ref) t.collapsed.delete(n.id);
     const closed = !q && t.collapsed.has(n.id);
+    // A filter can match a descendant even when the branch is collapsed.
+    const nested = closed && !t.changedFormOnly ? children.length : children.map(c=>item(c,depth+1,hit && depth>0)).join("");
+    const changed = changedFormNode(t, n);
+    if (!nested && depth && (!hit || (t.changedFormOnly && !changed))) return "";
     const marker = nested ? '<button class="twist" data-fold="'+n.id+'" aria-expanded="'+!closed+'" title="'+(closed?tr("Развернуть"):tr("Свернуть"))+'">'+icon(closed?"chevron-right":"chevron-down")+'</button>' : '<i></i>';
     return '<div class="elementLine" style="--level:'+depth+'">'+marker+
       '<button data-ref="'+n.id+'" class="part '+(n.id===t.ref || t.multi?.has(n.id)?"picked ":"")+(changed?"modified":"")+'" title="'+esc(tip)+'">'+

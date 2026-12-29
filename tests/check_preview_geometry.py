@@ -68,6 +68,9 @@ def capture(page, path, widths, looks, both):
         for width in widths:
             page.set_viewport_size({"width": width, "height": 1000})
             page.evaluate("async () => { await measureForm.tick(); await measureForm.tick(); }")
+            if both:
+                # В эталоне есть и скрытые узлы. Откроем обе страницы перед снимком всего DOM.
+                page.evaluate("measureForm.pages()[1].click()")
             for tab in range(2 if both else 1):
                 if both:
                     page.evaluate("i => measureForm.pages()[i].click()", tab)
