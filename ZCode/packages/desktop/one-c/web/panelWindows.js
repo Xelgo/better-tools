@@ -11,6 +11,11 @@ window.createPanelWindows = (main, tabs, render, restoreTab) => {
   }
 
   function controls(panel) {
+    if (panel === main) {
+      render();
+      editor?.layout();
+      return;
+    }
     const { expand, detach, pin } = actions.get(panel.id);
     const out = floating.has(panel.id);
     expand.hidden = out;
@@ -22,7 +27,7 @@ window.createPanelWindows = (main, tabs, render, restoreTab) => {
   }
 
   function size() {
-    if (!zoom) return;
+    if (!zoom || zoom === main) return;
     const r = main.getBoundingClientRect();
     zoom.style.setProperty("--panel-inset", [r.top, innerWidth-r.right, innerHeight-r.bottom, r.left]
       .map(v => v + "px").join(" "));
@@ -50,7 +55,7 @@ window.createPanelWindows = (main, tabs, render, restoreTab) => {
 
   new ResizeObserver(size).observe(main);
   window.addEventListener("keydown", e => {
-    if (!zoom || e.key !== "Escape" || e.defaultPrevented ||
+    if (!zoom || zoom === main || e.key !== "Escape" || e.defaultPrevented ||
         document.querySelector("dialog[open], :popover-open, #wsMenu:not([hidden])")) return;
     e.preventDefault();
     restoreZoom();
@@ -225,12 +230,13 @@ window.createPanelWindows = (main, tabs, render, restoreTab) => {
   };
   panelDock.restoreZoom = restoreZoom;
   panelDock.focusDetached = focus;
-  panelDock.focusEditor = () => {
-    restoreZoom();
-    if (floating.size) window.focus();
+  panelDock.editorZoomed = () => zoom === main;
+  panelDock.focusEditor = (raise = true) => {
+    if (zoom !== main) restoreZoom();
+    if (raise && floating.size) window.focus();
   };
   return {
-    install, restoreZoom, focus, attach, detached: id => floating.has(id),
+    install, restoreZoom, toggleEditor: () => toggle(main), focus, attach, detached: id => floating.has(id),
     choices: panel => [
       [actions.get(panel.id).expand.title, zoom === panel ? "minimize-2" : "maximize-2", () => toggle(panel)],
       [tr("Открепить панель"), "external-link", () => separate(panel)],

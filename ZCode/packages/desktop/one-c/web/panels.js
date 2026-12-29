@@ -1,6 +1,6 @@
 // Placement is independent of visibility. A panel keeps its slot while closed.
 window.panelDock = {
-  isActive: panel => !panel.hidden && !panel.classList.contains("dockInactive"),
+  isActive: panel => !panel.hidden && !panel.classList.contains("dockInactive") && !panel.closest("main.panelZoom"),
   // The tree works before the layout is read. The layout then shows the panel of the open module itself.
   bslInspector: () => false,
   bindApplications(onOpen) {
@@ -282,7 +282,7 @@ window.initPanels = function initPanels(saved) {
   // Capture only the handle. Moving the actual node is deferred until release.
   function gesture(handle, start) {
     handle.addEventListener("pointerdown", down => {
-      if (handle.ownerDocument !== document || handle.closest(".panelZoom")) return;
+      if (handle.ownerDocument !== document || handle.closest(".panel.panelZoom")) return;
       if (down.button !== 0 || !down.isPrimary) return;
       const action = start(down);
       if (!action) return;
@@ -722,6 +722,11 @@ window.initPanels = function initPanels(saved) {
     };
   });
   restore();
+  panelDock.toggleEditor = () => {
+    if (!active && $("gitDiff").hidden) return;
+    collapse();
+    windows.toggleEditor();
+  };
   panelDock.refresh = refreshPanels;
   panelDock.show = (id, open = true) => {
     if (windows.detached(id)) {

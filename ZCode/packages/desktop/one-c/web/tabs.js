@@ -20,6 +20,7 @@ window.createTabBar = function createTabBar(closeOwners) {
     list = $("tabList"),
     search = $("tabSearch"),
     results = $("tabResults");
+  const gitTab = $("gitDiffTab");
   const actions = $("tabActions"),
     listButton = $("tabListButton");
   const recent = [];
@@ -256,7 +257,8 @@ window.createTabBar = function createTabBar(closeOwners) {
     normal.hidden = !normal.childElementCount;
     fixed.scrollLeft = a;
     normal.scrollLeft = b;
-    listButton.disabled = actions.disabled = !tabs.length && !recent.length;
+    listButton.disabled = !tabs.length && !recent.length;
+    actions.disabled = listButton.disabled && $("gitDiff").hidden;
     const el = buttonAt(current());
     if (focused) el?.focus({ preventScroll: true });
     el?.scrollIntoView({ block: "nearest", inline: "nearest" });
@@ -356,7 +358,8 @@ window.createTabBar = function createTabBar(closeOwners) {
     const available = docs.filter((n) => !n.pinned);
     const title = document.createElement("div");
     title.className = "tabMenuTitle";
-    title.textContent = (t && tabCaption(t)) || tr("Вкладки");
+    const comparison = trigger === gitTab;
+    title.textContent = comparison ? tr("Сравнение Git") : (t && tabCaption(t)) || tr("Вкладки");
     title.title = t?.path || "";
     menu.append(title);
     function add(id, name, glyph, run, disabled = false, key = "") {
@@ -377,6 +380,13 @@ window.createTabBar = function createTabBar(closeOwners) {
       add("pin", t.pinned ? tr("Открепить") : tr("Закрепить"), t.pinned ? "pin-off" : "pin", () =>
         pinTab(t),
       );
+    }
+    if (t || comparison) {
+      const zoomed = panelDock.editorZoomed();
+      add("editorZoom", zoomed ? tr("Восстановить панели") : tr("Развернуть редактор"),
+        zoomed ? "minimize-2" : "maximize-2", panelDock.toggleEditor, false, ideSettings.hint("editorZoom"));
+    }
+    if (t) {
       add("locate", tr("Показать в дереве"), "locate-fixed", async () => {
         showInTree(t.n.deferred ? await resolveFileNode(t.n.path).catch(() => null) : t.n);
       }, t.n === configuration);
@@ -483,7 +493,8 @@ window.createTabBar = function createTabBar(closeOwners) {
       return;
     }
     const r = actions.getBoundingClientRect();
-    openMenu(current(), r.right - 326, r.bottom + 5, actions);
+    const comparison = !$("gitDiff").hidden;
+    openMenu(comparison ? null : current(), r.right - 326, r.bottom + 5, comparison ? gitTab : actions);
   };
   listButton.onclick = () => {
     if (!list.hidden) {
@@ -500,15 +511,25 @@ window.createTabBar = function createTabBar(closeOwners) {
     search.focus();
   };
   search.oninput = listResults;
+  gitTab.ondblclick = () => panelDock.toggleEditor();
+  gitTab.oncontextmenu = e => {
+    e.preventDefault();
+    openMenu(null, e.clientX, e.clientY, gitTab);
+  };
   strip.oncontextmenu = (e) => {
     e.preventDefault();
     const el = e.target.closest(".tab");
     if (el || current() || recent.length) openMenu(el?.doc || current(), e.clientX, e.clientY, el);
   };
+  // Activation redraws the strip. Match the document across the two clicks, not its DOM node.
+  let clickedKey;
   strip.onclick = (e) => {
     const el = e.target.closest(".tab");
+    const previous = clickedKey;
+    clickedKey = el && !e.target.closest("button") ? el.doc.key : null;
     if (!el) return;
-    if (e.target.closest(".tabPin")) pinTab(el.doc);
+    if (e.detail === 2 && clickedKey && clickedKey === previous) panelDock.toggleEditor();
+    else if (e.target.closest(".tabPin")) pinTab(el.doc);
     else if (e.target.closest(".tabClose")) void close([el.doc]);
     else void switchTo(el.doc);
   };
