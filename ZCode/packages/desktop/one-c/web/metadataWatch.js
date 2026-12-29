@@ -89,6 +89,7 @@ window.reloadModule = (t, doc, { agent = false, notified = false } = {}) => {
     moduleSearch.changed(t.path);
   }
   t.revision = doc.revision;
+  const wasLocked = t.support === 0;
   t.support = doc.support;
   t.moduleEvents = doc.moduleEvents;
   const draft = agent && t.dirty;
@@ -99,6 +100,7 @@ window.reloadModule = (t, doc, { agent = false, notified = false } = {}) => {
   const changed = window.reloadText(t, text, agent || replaced, replaced);
   if (warning) t.borrowWarning = warning;
   t.savedText = doc.text;
+  if (wasLocked !== (t.support === 0)) bslContext.attach(t);
   const merged = draft && text.replace(/\r\n?/g, "\n") !== doc.text.replace(/\r\n?/g, "\n");
   t.saved = merged ? null : t.model.getAlternativeVersionId();
   if (agent || replaced) {

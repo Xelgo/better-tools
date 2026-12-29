@@ -1097,13 +1097,13 @@ Show support cubes only for configuration projects. Use the row's own project in
 The desktop reader owns the support snapshot for this dump. Read Designer's Ext/ParentConfigurations.bin, use ConfigDumpInfo.xml as a name index where available and resolve actual owner UUIDs from metadata. No support file means no support. Treat the complete v6 record `{6,0,0,0,1,0}` (optional UTF-8 BOM) as no support too, including comparisons and partial imports. Preserve its bytes and check for concurrent changes on write. Multiple deliveries remain read-only with a specific explanation. Check permissions, MCP read and save, Git restore, missing versus empty deliveries and malformed records. Unreadable or unsupported rules must visibly fail closed. A global prohibition locks all objects. Otherwise the configuration UUID governs Configuration.xml and root modules only. Each object, form and command has its own rule. A module or layout inherits its owner. Protect locked inline metadata even inside an editable document.
 
     load export → reader resolves rules → tree indicators and support overview → document permissions
-    locked → browse, search and navigate only → no automatic or project diagnostics
+    locked → read-only editor → hover, signature help, definition, references, outline and highlighting → no automatic or project diagnostics
     editable with support / without support → normal draft and BSL checks
     save → recheck permissions and revision → atomic replacement or retain draft
 
-Show supplier, version, global permission, configuration rule and individual rules in Russian. The renderer must not admit locked drafts to diagnostics. The reader independently filters project paths and rejects direct checks and edits. Reload reads fresh rules and clears old reports.
+Show supplier, version, global permission, configuration rule and individual rules in Russian. A valid locked delivery participates in analyzer startup. Treat its modules and individually locked modules alike. Use temporary language server buffers for hover and signature help. Restore the previous buffer or close the temporary one under the document lock, even after a failed request or tab reload. Keep local navigation and highlighting available. Never offer insertions, quick fixes or renames in the locked editor. The renderer must not admit locked drafts to diagnostics. The reader independently filters project paths and rejects direct checks and edits. Reload reads fresh rules and clears old reports.
 
-Acceptance on a temporary dump: locked configuration with editable document, locked nested field and form, unlocked form module, global prohibition, removed support, unavailable index and damaged support data. Verify explicit save rejection, editor and palette, project selection and absence of diagnostic requests on opening vendor code.
+Acceptance on a temporary dump: locked configuration with editable document, locked nested field and form, unlocked form module, global prohibition, removed support, unavailable index and damaged support data. Verify explicit save rejection, editor and palette, project selection and absence of diagnostic requests on opening vendor code. Check project scans under mixed rules, an extension on a locked base, tab close, window reload and lock → unlock → lock with the same model. Remove old markers and ignore pending reports when locking.
 
 ### Support editor
 
@@ -1407,7 +1407,13 @@ Workspace определяет единственную основную кон�
 
 Проверить на временных проектах до и после заимствования, с общим модулем, модулем менеджера, неизвестными именами, сменой и снятием привязки. Не подавлять диагностику неизвестных имён. Состав автодополнения формируют существующие механизмы редактора и Rust без дополнительного объединения полей.
 
-BSL Analyzer (Rust) is the only language server in every workspace. Neither the starter nor project settings expose a choice. Ignore earlier engine preferences. Start the current project over private stdio in the background on IDE startup. Other projects start on first use. File discovery and search do not need a server. Bound background indexing parallelism per child without changing system settings. Show the analyzer version and load state. LanguageServer owns startup. Cache lock → initialize → indexing → ready. Serialize initialization across windows and workspaces per shared package. If profile locking fails, keep the workspace queue. Without workspace locking on a local start, skip cleanup, sharing and publication tracking. Renew the inactivity budget on any size change in the live child's extraction or the auto package, including deletion. Ignore failed measurements and keep the last known state. Allow 540 seconds without change while the child has a scratch directory for parsing, otherwise 180 seconds. Report preparation and elapsed seconds in the IDE and MCP check_module (starting). Allow cancellation without affecting other projects. Under the lifecycle lock, only a starting session may launch a process or publish a startup step. Stop on exit or stalled extraction. Clean only known abandoned extractions after the owner exits. Test direct opening, external source roots, concurrent startup, cancellation and stalled or dead children. Missing binaries leave local suggestions available.
+BSL Analyzer (Rust) is the only language server in every workspace. Neither the starter nor project settings expose a choice. Ignore earlier engine preferences. Start the first eligible project over private stdio in the background when the navigator first has one. Other projects start on first use.
+
+Window load or committed workspace revision → projects.render → first loaded project without a delivery error (including a locked configuration) → bslContext.ensureStarted → Workspace.language → LanguageServer.status.
+
+Apply the same transition from zero eligible projects after database import, Git import, folder attachment and project creation. Ignore stale revisions and incomplete imports. Never wait for indexing in the navigator or start a diagnostic scan. Show preparation in the status bar and Processes without an open module. Test a locked delivery followed by an editable project, repeated refresh, a module opening first and window reload. Reuse the pending request per project root and the reader session per dump. A disabled or missing analyzer must not spawn a child.
+
+File discovery and search do not need a server. Bound background indexing per child in Electron and standalone mode. For N logical CPUs use 2 VFS readers up to 8 CPUs, otherwise 4. Set each LSP and Rayon pool to max(1, min(8, floor((N - 2) / 2))). Preserve explicit BSL_VFS_READERS, BSL_LSP_WORKERS and RAYON_NUM_THREADS overrides. Test both launchers at the thresholds and with overrides. Show the analyzer version and load state. LanguageServer owns startup. Cache lock → initialize → indexing → ready. Serialize initialization across windows and workspaces per shared package. If profile locking fails, keep the workspace queue. Without workspace locking on a local start, skip cleanup, sharing and publication tracking. Renew the inactivity budget on any size change in the live child's extraction or the auto package, including deletion. Ignore failed measurements and keep the last known state. Allow 540 seconds without change while the child has a scratch directory for parsing, otherwise 180 seconds. Report preparation and elapsed seconds in the IDE and MCP check_module (starting). Allow cancellation without affecting other projects. Under the lifecycle lock, only a starting session may launch a process or publish a startup step. Stop on exit or stalled extraction. Clean only known abandoned extractions after the owner exits. Test direct opening, external source roots, concurrent startup, cancellation and stalled or dead children. Missing binaries leave local suggestions available.
 
 Desktop Electron main owns the reader and all native BSL processes for its window as direct children. The reader requests a channel per project over private stdio and remains the LSP client. Only a fixed analyzer command may be started. Window close or reader exit releases all channels. A cancelled close keeps them alive. A standalone reader without Electron starts its own child.
 
@@ -2849,6 +2855,14 @@ The merge request may include moduleResults, a list of {index, text} for distinc
 Поиск BSL из IDE и MCP использует одну выборку доступных модулей, без ссылок,
 служебных каталогов и виртуальных модулей. Сохранять сортировку путей, номера
 строк, регистр исходного текста, Unicode casefold и признак превышения лимита.
+
+В панели поиска, при замене и в MCP проверять файлы параллельно на Rust.
+Передавать в Python только строки с искомым текстом. Запрос считать буквальным.
+Границы слова проверять регулярным выражением Python по той же строке после
+casefold. Для редактора считать столбцы в UTF-16 по исходному тексту.
+Сохранять порядок обхода при выдаче результатов, ошибок и счётчиков.
+Остановка прерывает выдачу и отменяет очередь без ожидания медленных файлов.
+Если ядро недоступно, выполнять поиск на Python с теми же правилами.
 
 Ctrl+Shift+F открывает панель "Поиск". В IDE /api/search передаёт совпадения
 по мере обхода, без предварительной загрузки списка файлов. Группировать по

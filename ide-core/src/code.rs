@@ -183,12 +183,16 @@ pub fn modules(
     })
 }
 
-// The reader has already performed universal newline translation and full
-// Unicode casefold. Casefold never introduces a line break.
-fn lines(text: &str) -> impl Iterator<Item = &str> {
-    text.split([
-        '\n', '\r', '\x0b', '\x0c', '\x1c', '\x1d', '\x1e', '\u{85}', '\u{2028}', '\u{2029}',
-    ])
+// After universal newline translation Monaco splits on LF, MCP uses splitlines().
+pub(crate) fn lines(text: &str, panel: bool) -> impl Iterator<Item = &str> {
+    text.split(move |c| {
+        c == '\n'
+            || !panel
+                && matches!(
+                    c,
+                    '\r' | '\x0b' | '\x0c' | '\x1c'..='\x1e' | '\u{85}' | '\u{2028}' | '\u{2029}'
+                )
+    })
 }
 
 #[pyfunction]
@@ -203,8 +207,8 @@ pub fn code_matches(
         if !folded.contains(needle) {
             return Vec::new();
         }
-        lines(folded)
-            .zip(lines(original))
+        lines(folded, false)
+            .zip(lines(original, false))
             .enumerate()
             .filter(|(_, (line, _))| line.contains(needle))
             .take(count)

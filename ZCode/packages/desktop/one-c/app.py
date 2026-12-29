@@ -1038,10 +1038,10 @@ class Handler(BaseHTTPRequestHandler):
         pending = []
         binaries = []
         scanned = missed = unavailable_count = count = 0
-        last = time.monotonic()
+        last = last_check = time.monotonic()
 
         def publish(hit=None, *, checked=False, skipped=False, unavailable=False, **end):
-            nonlocal scanned, missed, unavailable_count, last, count
+            nonlocal scanned, missed, unavailable_count, last, last_check, count
             scanned += checked
             missed += skipped
             if unavailable:
@@ -1051,10 +1051,13 @@ class Handler(BaseHTTPRequestHandler):
                 pending.append(hit)
                 count += 1
             now = time.monotonic()
-            if not end and not (hit and count == 1) and len(pending) + len(binaries) < 40 and now - last < 0.1:
+            flush = end or (hit and count == 1) or len(pending) + len(binaries) >= 40 or now - last >= 0.1
+            if flush or now - last_check >= 0.025:
+                if self.gone():
+                    raise ConnectionAbortedError
+                last_check = now
+            if not flush:
                 return
-            if self.gone():
-                raise ConnectionAbortedError
             packet = dict(results=pending, checked=scanned, skipped=missed, unavailable=unavailable_count,
                           binaries=binaries, **end)
             self.wfile.write((json.dumps(packet, ensure_ascii=False) + "\n").encode())

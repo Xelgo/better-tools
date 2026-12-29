@@ -591,7 +591,7 @@ function ensureLoaded(t) {
 function updateEditorAccess(t) {
   // The user goes on typing during an automatic save.
   const locked = t.mode === "xml" || (!!t.saving && !t.quiet) || t.support === 0;
-  $("bslStatus").hidden = t.mode !== "bsl" || locked;
+  $("bslStatus").hidden = t.mode !== "bsl" || !!projects.forPath(t.path)?.data.delivery.error;
   editor.updateOptions({ readOnly: locked, domReadOnly: locked });
 }
 function refreshDocumentAccess(t) {
@@ -796,9 +796,6 @@ async function init() {
   window.watchMetadata();
   paint();
   if (!projects.nodes.length) return notice("");
-  // 在恢复标签前异步启动语言服务，启动本身不能发起全项目诊断。
-  const first = projects.nodes.find(p => p.cfg && !p.data.delivery.locked && !p.data.delivery.error);
-  if (first) void bslContext.ensureStarted(first.cfg.path);
   if (await supportEditor.restore()) return;
   const restored = await tabBar.restoreSession(session);
   if (restored || active) return;

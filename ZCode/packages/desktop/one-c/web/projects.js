@@ -65,6 +65,7 @@ window.projects = (() => {
     }
     return n;
   }
+  const firstForBsl = () => nodes.find(n => n.cfg && !n.error && !n.data.delivery.error);
   async function render(next, refresh = []) {
     for (const id of refresh) forgetProject(id, true);
     const entries = await Promise.all(next.projects.map((p) => {
@@ -72,6 +73,7 @@ window.projects = (() => {
       return cached?.project.path === p.path && !cached.error && !refresh.includes(p.id) ? cached : load(p);
     }));
     if (data && next.revision < data.revision) return;
+    const previousBslProject = firstForBsl();
     const remaining = new Set(next.projects.map(p => p.id));
     for (const p of data?.projects || []) if (!remaining.has(p.id)) forgetProject(p.id);
     const restored = new Set(entries.filter(n => !n.error && byId.get(n.workspaceId)?.error).map(n => n.workspaceId));
@@ -148,6 +150,9 @@ window.projects = (() => {
     paint();
     if (tabs.length || !$("tabList").hidden) drawTabs();
     gitTools.projectsChanged();
+    // 空工作区启动时还没有项目。只在已提交的列表首次出现可用项目时预热，和模块共用同一个启动请求。
+    const first = !previousBslProject && firstForBsl();
+    if (first) void bslContext.ensureStarted(first.cfg.path);
     // The Git commands depend on the repositories. The first time initPanels does it.
     if (panelDock.refresh) buttonBar.refresh();
   }
