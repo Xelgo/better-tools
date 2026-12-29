@@ -1,5 +1,5 @@
 """Workspace settings shared by the starter, local reader and CLI."""
-from contextlib import closing, contextmanager, suppress
+from contextlib import ExitStack, closing, contextmanager, suppress
 import errno
 from concurrent.futures import Future, wait
 import json
@@ -9,8 +9,10 @@ import select
 import socket
 import sqlite3
 import threading
+import time
 from uuid import uuid4
 
+from language import tr
 from storage import checked, exclusive_lock, known_workspaces, load_registry, profile, root_key
 
 DEFAULT_HASH_THREADS = 16
@@ -102,6 +104,10 @@ def window_file(root):
     return profile() / "readers" / (root_key(root) + ".window")
 
 
+def lock_busy(error):
+    return isinstance(error.__cause__, OSError) and error.__cause__.errno in (errno.EACCES, errno.EAGAIN)
+
+
 def window_open(root):
     # После закрытия IDE файл остаётся. Проверяем блокировку, не создавая новый файл.
     file = checked(window_file(root))
@@ -111,20 +117,29 @@ def window_open(root):
         with exclusive_lock(file, ""):
             return False
     except ValueError as error:
-        return isinstance(error.__cause__, OSError) and error.__cause__.errno in (errno.EACCES, errno.EAGAIN)
+        return lock_busy(error)
 
 
 @contextmanager
 def reader_lock(root, *, desktop=False):
     # 窗口关闭前用户可能已修改端口，锁定工作区路径才能避免重复启动。
-    busy = "Рабочая область уже открыта. Перезапустите её для применения настроек MCP."
-    with exclusive_lock(profile() / "readers" / (root_key(root) + ".lock"), busy):
-        # Отдельный сервер MCP не может принять файл вместо окна IDE.
-        if desktop:
-            with exclusive_lock(window_file(root), busy):
-                yield
-        else:
-            yield
+    busy = tr("Рабочая область уже открыта. Перезапустите её для применения настроек MCP.")
+    files = [profile() / "readers" / (root_key(root) + ".lock")]
+    # Отдельный сервер MCP не может принять файл вместо окна IDE.
+    if desktop:
+        files.append(window_file(root))
+    with ExitStack() as locks:
+        for file in files:
+            # 退出中的进程或窗口探测可能短暂持锁。只重试加锁，不重复执行调用方代码。
+            for delay in (0.01, 0.02, 0.04, 0.08, None):
+                try:
+                    locks.enter_context(exclusive_lock(file, busy))
+                    break
+                except ValueError as error:
+                    if delay is None or not lock_busy(error):
+                        raise
+                    time.sleep(delay)
+        yield
 
 
 def server_url(port):

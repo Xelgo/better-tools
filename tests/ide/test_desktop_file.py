@@ -1,5 +1,6 @@
 """Запуск IDE с файлом не создаёт рабочую область в подключённом проекте."""
 
+from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
@@ -14,8 +15,8 @@ from check_forms import descriptor, project, write
 sys.path.insert(0, str(browser.ROOT / "ZCode/packages/desktop/one-c"))
 from app import Dump, Workspace
 from desktop_file import locate
-from storage import EXTERNAL_FOLDER_MARKER
-from workspace_mcp import reader_lock
+from storage import EXTERNAL_FOLDER_MARKER, exclusive_lock
+from workspace_mcp import reader_lock, window_file, window_open
 
 
 class DesktopFile(unittest.TestCase):
@@ -64,6 +65,24 @@ class DesktopFile(unittest.TestCase):
             self.assertEqual(locate(file)["root"], str(first))
         self.assertEqual(locate(file), ambiguous)
         self.assertFalse((self.source / ".metadata").exists())
+
+    def test_short_reader_collision(self):
+        for suffix in (".lock", ".window"):
+            with self.subTest(suffix=suffix), ExitStack() as other:
+                other.enter_context(exclusive_lock(window_file(self.source).with_suffix(suffix), "busy"))
+                with patch("time.sleep", side_effect=lambda delay: other.close()) as pause:
+                    with reader_lock(self.source, desktop=True):
+                        self.assertTrue(window_open(self.source))
+                    pause.assert_called_once()
+                self.assertFalse(window_open(self.source))
+
+    def test_reader_stays_busy(self):
+        with reader_lock(self.source), patch("time.sleep") as pause:
+            with self.assertRaisesRegex(ValueError, "Рабочая область уже открыта"):
+                with reader_lock(self.source):
+                    self.fail("second reader")
+            self.assertGreater(pause.call_count, 0)
+            self.assertLessEqual(sum(call.args[0] for call in pause.call_args_list), 0.5)
 
     def test_external_folder(self):
         group = self.folder / "Внешние"

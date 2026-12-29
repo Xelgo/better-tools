@@ -2513,6 +2513,7 @@
   "Рабочая область изменилась. Привяжите созданную базу заново.": "Workspace changed. Link the new infobase again.",
   "Рабочая область открыта": "Workspace opened",
   "Рабочая область открыта в другом окне": "Workspace open in another window",
+  "Рабочая область уже открыта. Перезапустите её для применения настроек MCP.": "The workspace is already open. Restart it to apply the MCP settings.",
   "Рабочее место": "Workplace",
   "Разблокируйте хранилище паролей Linux и повторите операцию.": "Unlock Linux password storage and retry.",
   "Развернуть\u0004window": "Zoom",
