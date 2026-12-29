@@ -79,7 +79,7 @@ def _read(base, work, target, on_return, *, extensions=False):
     direct = server_database.direct(base)
     secret = None
     if direct:
-        params, secret = server_database.parameters(base)
+        params, secret = server_database.parameters(base, fast=True)
         args.extend(params)
     else:
         args.append("--db-path=" + base["folder"])

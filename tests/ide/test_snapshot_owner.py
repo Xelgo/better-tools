@@ -219,6 +219,30 @@ class SnapshotOwner(unittest.TestCase):
                 self.assertEqual(self.database(), REMOTE)
                 ws.close()
 
+    def test_server_crash_after_write_needs_apply(self):
+        ws = self.workspace(self.outside)
+        base = dict(kind="server", name="Demo", server="localhost", ref="Sample", user="Developer",
+                    database=dict(dbms="PostgreSQL", name="copy", server="localhost", user="Tester", isolated=True))
+        project = self.load(ws, bind=True, base=base, application=dict(useStandalone=True))
+        key = ws.state["apps"][-1]["id"]
+        write(Path(project["path"]), MODULE, LOCAL)
+        operations = []
+
+        def stock(folder, base, *flags, **options):
+            operations.append(flags[:2])
+            if flags[1] == "import":
+                write(self.db.trees[""], MODULE, LOCAL)
+                raise ValueError("ibcmd · 42")
+            return []
+
+        with patch("standalone.run", stock):
+            self.assertEqual(self.update(ws, key)[0], "error")
+            self.assertTrue(self.job(ws, key).saved("").get("pendingApply"))
+            self.assertEqual(self.update(ws, key)[0], "done", ws.platform.progress)
+            self.assertEqual(operations, [("config", "import"), ("config", "apply")])
+            self.assertFalse(self.job(ws, key).saved("").get("pendingApply"))
+        ws.close()
+
     def test_server_rereads_after_load_failure(self):
         ws = self.workspace(self.outside)
         base = dict(kind="server", name="Demo", server="localhost", ref="Sample", user="Developer",

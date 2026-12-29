@@ -51,6 +51,8 @@ def _settings(row):
     if not re.fullmatch(r"[\w.-]+" + suffix, server):
         raise ValueError(tr("Укажите адрес СУБД в формате хост,порт для SQL Server или хост:порт для PostgreSQL."))
     result = dict(dbms=dbms, server=server, name=_field(row, "name"))
+    if dbms == SQL_SERVER and "trustServerCertificate" in row:
+        result["trustServerCertificate"] = row["trustServerCertificate"] is True
     if row.get("windowsAuth") is True:
         if dbms != SQL_SERVER or os.name != "nt":
             raise ValueError(tr("Вход Windows в СУБД доступен только для SQL Server в Windows."))
@@ -123,17 +125,19 @@ def validate_stock(base, program, *, reading=False):
         raise error(tr("Отключите базу от кластера 1С и других автономных серверов и подтвердите это в параметрах СУБД."))
 
 
-def parameters(base):
+def parameters(base, *, fast=False):
     db = base["database"]
     _settings(db)
     args = ["--dbms=" + db["dbms"], "--db-server=" + db["server"], "--db-name=" + db["name"]]
+    if fast and db["dbms"] == SQL_SERVER and db.get("trustServerCertificate") is True:
+        args.append("--trust-server-certificate")
     if db.get("windowsAuth"):
         return args, None
     try:
         password = ibcmd_auth.password_bytes(db) or b""
     except ValueError:
         raise ValueError(tr("Не удалось прочитать пароль СУБД. Введите его заново.")) from None
-    return [*args, "--db-user=" + db["user"], "--request-db-pwd"], password
+    return [*args, "--db-user=" + db["user"], "-W" if fast else "--request-db-pwd"], password
 
 
 def command(base, program, operation):
@@ -159,6 +163,8 @@ def check_error(output):
 
 def problem(output, *, reading=True):
     text = output.casefold()
+    if "unknownissuer" in text or "unknown issuer" in text:
+        return tr('Неизвестный издатель сертификата SQL Server. Если вы проверили сервер, включите "Доверять сертификату сервера" и повторите проверку.')
     if re.search(r"4060|3d000|cannot open database|database .* does not exist|база данных .* не существует", text):
         return tr("СУБД не открыла базу. Проверьте имя базы и доступ к ней.")
     if re.search(r"18456|28p01|28000|login failed|password authentication failed|authentication failed for user|"

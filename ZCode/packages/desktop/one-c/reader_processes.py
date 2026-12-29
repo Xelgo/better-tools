@@ -125,8 +125,10 @@ def run_batch(args, *, cwd=None, capture_output=False, timeout=None, password=No
     output = subprocess.PIPE if capture_output else subprocess.DEVNULL
     ibcmd = capture_output and os.path.normcase(Path(args[0]).name) == program("ibcmd")
     if db_password is not None and (
-        "--request-db-pwd" not in args or not capture_output
-        or not ibcmd and os.path.normcase(Path(args[0]).name) != program("ibcmd-rs")
+        not capture_output or not (
+            ibcmd and "--request-db-pwd" in args
+            or os.path.normcase(Path(args[0]).name) == program("ibcmd-rs") and "-W" in args
+        )
     ):
         raise ValueError(tr("Пароль СУБД можно передать только ibcmd или ibcmd-rs."))
     if (ibcmd_user or password is not None) and not ibcmd:

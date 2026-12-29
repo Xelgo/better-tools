@@ -90,6 +90,7 @@ class Update:
         self.matched_files = {}
         self.review_files = {}
         self.inputs = {}
+        self.load_steps = {}
         self.apply_steps = {}
         self.source_uuids = {}
         self.migrate = {}
@@ -197,6 +198,10 @@ class Update:
             return files if "Configuration.xml" in files else {}
         except (OSError, ValueError, TypeError, KeyError, RecursionError):
             return {}
+
+    def loading(self, name):
+        # The process may die after writing the configuration. Only a new export can confirm its contents.
+        write_json(self.pending_file(name), {"loading": True}, durable=True)
 
     def loaded(self, name):
         """The last import succeeded. A stop at the very first apply step must already be recoverable."""
@@ -512,6 +517,8 @@ class Update:
                     raise ValueError(tr("Проект изменился во время синхронизации. Повторите проверку."))
                 self.source_uuids[name] = cfg.get("uuid").lower()
                 self.load_indexes[name] = result_dir
+            if server_database.autonomous(self.base):
+                self.load_steps[len(plan)] = name
             plan.extend(steps)
             self.apply_steps[len(plan) - 1] = name
         if not plan:

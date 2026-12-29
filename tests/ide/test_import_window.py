@@ -409,6 +409,8 @@ class ImportWindow(unittest.TestCase):
         expect(page.locator("#wsDbDebug")).to_contain_text("тонкий клиент")
         self.field(KEEP).uncheck()
         expect(page.locator("#wsDbDebug")).to_be_hidden()
+        if page.locator("#wsDbWindows").is_visible():
+            page.uncheck("#wsDbWindows")
         page.fill("#wsDbUser", "Test")
         page.check("#wsDbIsolated")
         page.click("#wsConnection summary")
@@ -441,11 +443,16 @@ class ImportWindow(unittest.TestCase):
         expect(page.locator("#wsDbWarning")).to_have_text("Экспериментальный режим, возможны сбои")
         expect(page.locator("#wsDbWarning")).to_be_visible()
         expect(page.locator("#wsDbServer")).to_have_value("localhost")
+        expect(page.locator("#wsDbTrust")).to_be_checked()
+        page.uncheck("#wsDbTrust")
+        if page.locator("#wsDbWindows").is_visible():
+            page.uncheck("#wsDbWindows")
         page.fill("#wsDbUser", "Reader")
         page.fill("#wsDbPassword", "demo-db-secret")
         page.click("#wsApply")
         expect(page.locator("#wsDialog")).to_be_hidden()
         properties()
+        expect(page.locator("#wsDbTrust")).not_to_be_checked()
         expect(page.locator("#wsKeepDbPassword")).to_be_checked()
         expect(page.locator("#wsDbPassword")).to_have_value("")
         page.check("#wsUseStandalone")
@@ -684,7 +691,27 @@ class ImportWindow(unittest.TestCase):
         base = self.ws.state["apps"][-1]["base"]
         self.assertEqual((base["user"], base["protectedPassword"]), ("Тест", SECRET))
 
-    def test_windows_login(self):
+    def test_sql_server_defaults(self):
+        self.simulate_windows()
+        self.window("Серверная")
+        page = self.page
+        self.field(WAY).check()
+        trust = page.locator("#wsDbTrust")
+        expect(trust).to_be_checked()
+        expect(page.locator("#wsDbWindows")).to_be_checked()
+        expect(page.locator("#wsDbUser")).to_be_hidden()
+        page.fill("#wsDbServer", "localhost.example")
+        expect(trust).not_to_be_checked()
+        trust.check()
+        page.fill("#wsDbServer", "other")
+        expect(trust).not_to_be_checked()
+        page.fill("#wsDbServer", "localhost,1433")
+        expect(trust).to_be_checked()
+        page.select_option("#wsDbms", "PostgreSQL")
+        expect(trust).to_be_hidden()
+        expect(page.locator("#wsDbUser")).to_be_visible()
+
+    def simulate_windows(self):
         def windows(route):
             if route.request.method != "GET":
                 return route.continue_()
@@ -692,6 +719,9 @@ class ImportWindow(unittest.TestCase):
             route.fulfill(response=response, json=dict(response.json(), windowsAuthSupported=True))
 
         self.page.route("**/api/workspace?*", windows)
+
+    def test_windows_login(self):
+        self.simulate_windows()
         self.window("Файловая")
         self.page.click("#wsConnection summary")
         self.field(WAY).uncheck()
