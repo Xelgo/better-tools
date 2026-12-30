@@ -244,11 +244,17 @@ fn clipboard_text(data: &[u8]) -> Result<Value> {
     Ok(json!(text))
 }
 
+// The selection that the page and the shell share on Linux.
+#[cfg(target_os = "linux")]
+fn selection() -> gtk::Clipboard {
+    gtk::Clipboard::get(&gtk::gdk::Atom::intern("CLIPBOARD"))
+}
+
 // WebKitGTK shows the page only text/plain, so the shell reads the selection itself. The wait is
 // a nested main loop, as in the dialogs above; the owner may be this process or another window.
 #[cfg(target_os = "linux")]
 fn read_clipboard(mime: &'static str) -> Result<Value> {
-    let clipboard = gtk::Clipboard::get(&gtk::gdk::Atom::intern("CLIPBOARD"));
+    let clipboard = selection();
     let Some(data) = clipboard.wait_for_contents(&gtk::gdk::Atom::intern(mime)) else {
         return Ok(Value::Null);
     };
@@ -289,24 +295,23 @@ fn read_clipboard(_mime: &'static str) -> Result<Value> {
     anyhow::bail!("unsupported")
 }
 
-// The copy of the page: the target of the page, its name on macOS and both texts of the copy.
-#[cfg(any(target_os = "macos", test))]
+// The copy of the page: the target of the page and both texts of the copy.
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
 #[derive(Debug)]
-struct ClipboardCopy<'a> {
-    mac: &'static str,
-    plain: &'a str,
-    data: &'a str,
+struct ClipboardCopy {
+    mime: &'static str,
+    plain: String,
+    data: String,
 }
 
-// Both texts are checked before the pasteboard is touched: a refused copy keeps the previous one.
-#[cfg(any(target_os = "macos", test))]
-fn clipboard_copy(arg: &Value) -> Result<ClipboardCopy<'_>> {
+// Both texts are checked before the clipboard is touched: a refused copy keeps the previous one.
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
+fn clipboard_copy(arg: &Value) -> Result<ClipboardCopy> {
     let mime = clipboard_type(&arg["mime"])?;
-    let mac = clipboard_mac_type(mime)?;
     let plain = arg["text"].as_str().context("not-text")?;
     let data = arg["data"].as_str().context("not-text")?;
     ensure!(plain.len() <= CLIPBOARD_LIMIT && data.len() <= CLIPBOARD_LIMIT, CLIPBOARD_TOO_LARGE);
-    Ok(ClipboardCopy { mac, plain, data })
+    Ok(ClipboardCopy { mime, plain: plain.to_owned(), data: data.to_owned() })
 }
 
 // WebKit forgets the gesture of the user after the answer of the server, so a write from the page
@@ -320,13 +325,14 @@ fn write_clipboard(arg: &Value) -> Result<Value> {
 }
 
 #[cfg(target_os = "macos")]
-fn write_pasteboard(pasteboard: &objc2_app_kit::NSPasteboard, copy: &ClipboardCopy<'_>) -> Result<()> {
+fn write_pasteboard(pasteboard: &objc2_app_kit::NSPasteboard, copy: &ClipboardCopy) -> Result<()> {
     use objc2_app_kit::NSPasteboardTypeString;
     use objc2_foundation::NSString;
+    let mac = clipboard_mac_type(copy.mime)?;
     pasteboard.clearContents();
-    let plain = NSString::from_str(copy.plain);
-    let data = NSString::from_str(copy.data);
-    let mac = NSString::from_str(copy.mac);
+    let plain = NSString::from_str(&copy.plain);
+    let data = NSString::from_str(&copy.data);
+    let mac = NSString::from_str(mac);
     // SAFETY: AppKit defines this constant for the whole life of the process.
     let text = unsafe { NSPasteboardTypeString };
     ensure!(pasteboard.setString_forType(&plain, text), "not-written");
@@ -334,7 +340,49 @@ fn write_pasteboard(pasteboard: &objc2_app_kit::NSPasteboard, copy: &ClipboardCo
     Ok(())
 }
 
-#[cfg(not(target_os = "macos"))]
+// The text targets that gtk::Clipboard::set_text offers, without COMPOUND_TEXT: its text is not
+// UTF-8 and the shell cannot convert the copy to it. The mime of the page goes first, as info 0.
+#[cfg(any(target_os = "linux", test))]
+const CLIPBOARD_TEXT_TARGETS: [&str; 3] = ["UTF8_STRING", "TEXT", "STRING"];
+
+// The target name and the bytes of one entry of the selection: info 0 is the copy of the page,
+// the others are the plain text of the copy under the usual names.
+#[cfg(any(target_os = "linux", test))]
+fn clipboard_target(copy: &ClipboardCopy, info: u32) -> Option<(&'static str, &[u8])> {
+    if info == 0 {
+        return Some((copy.mime, copy.data.as_bytes()));
+    }
+    CLIPBOARD_TEXT_TARGETS.get(info as usize - 1)
+        .map(|name| (*name, copy.plain.as_bytes()))
+}
+
+// WebKitGTK writes a copy only while the gesture of the user is fresh, and the answer of the
+// server comes later: the shell owns the selection itself, as macOS owns the pasteboard. Both
+// texts are served by this process, so the copy goes away with the window that made it.
+#[cfg(target_os = "linux")]
+fn write_clipboard(arg: &Value) -> Result<Value> {
+    write_selection(clipboard_copy(arg)?)?;
+    Ok(json!({}))
+}
+
+#[cfg(target_os = "linux")]
+fn write_selection(copy: ClipboardCopy) -> Result<()> {
+    use gtk::gdk::{Atom, TargetEntry, TargetFlags};
+    let mut targets = vec![TargetEntry::new(copy.mime, TargetFlags::empty(), 0)];
+    for (index, name) in CLIPBOARD_TEXT_TARGETS.iter().enumerate() {
+        targets.push(TargetEntry::new(name, TargetFlags::empty(), index as u32 + 1));
+    }
+    // The owner keeps both texts until another copy takes the selection: the page reads them back.
+    let written = selection().set_with_data(&targets, move |_clipboard, content, info| {
+        if let Some((name, text)) = clipboard_target(&copy, info) {
+            content.set(&Atom::intern(name), text);
+        }
+    }, |_clipboard| {});
+    ensure!(written, "not-written");
+    Ok(())
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn write_clipboard(_arg: &Value) -> Result<Value> {
     anyhow::bail!("unsupported")
 }
@@ -519,7 +567,8 @@ mod tests {
         let data = r#"[{"kind":"Attribute","paste":"<x/>"}]"#;
         let arg = json!({"mime":mime,"text":plain,"data":data});
         let copy = clipboard_copy(&arg).unwrap();
-        assert_eq!((copy.mac, copy.plain, copy.data), ("com.bettertools.members", plain, data));
+        assert_eq!((clipboard_mac_type(copy.mime).unwrap(), copy.plain.as_str(), copy.data.as_str()),
+            ("com.bettertools.members", plain, data));
         // A refusal of the shell is a short name: the page shows its own text for it.
         for (arg, reason) in [
             (json!({"mime":"text/plain","text":plain,"data":data}), "unknown-type"),
@@ -534,6 +583,24 @@ mod tests {
         // The plain text is limited as the data is, and both fit under the limit.
         let limit = " ".repeat(CLIPBOARD_LIMIT);
         assert!(clipboard_copy(&json!({"mime":mime,"text":limit,"data":limit})).is_ok());
+    }
+
+    #[test]
+    fn a_copy_on_linux_serves_the_page_target_and_the_text_targets() {
+        let mime = "web application/x-bettertools-form-items";
+        let plain = "Состав\n\tТекущее";
+        let data = r#"{"paste":"<x/>","kinds":["InputField"]}"#;
+        let copy = clipboard_copy(&json!({"mime":mime,"text":plain,"data":data})).unwrap();
+        // The page reads exactly the mime of its copy back.
+        assert_eq!(clipboard_target(&copy, 0), Some((mime, data.as_bytes())));
+        // The text targets of the selection carry the plain text of the same copy.
+        assert_eq!(CLIPBOARD_TEXT_TARGETS, ["UTF8_STRING", "TEXT", "STRING"]);
+        for (index, name) in CLIPBOARD_TEXT_TARGETS.iter().enumerate() {
+            assert_eq!(clipboard_target(&copy, index as u32 + 1), Some((*name, plain.as_bytes())));
+        }
+        // Nothing else is served: the selection offers exactly these entries.
+        assert_eq!(clipboard_target(&copy, 4), None);
+        assert_eq!(clipboard_target(&copy, u32::MAX), None);
     }
 
     #[cfg(target_os = "macos")]

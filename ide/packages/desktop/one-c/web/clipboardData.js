@@ -57,6 +57,8 @@ window.ideClipboard = (() => {
   }
 
   async function read(mime, message) {
+    // A paste that comes while a copy is in progress waits for it: the shell writes the copy only
+    // after the answer of the server, and the previous clipboard must not be pasted instead.
     if (writing) await writing;
     // WebKit shows the page only text/plain: there the shell reads the target of the copy.
     const text = shell.read() ? await shellText(mime) : await pageText(mime);
