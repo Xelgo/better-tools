@@ -157,7 +157,12 @@ function installBridge(origin, key, smoke, form, dev, version, nativePanels, lin
   if (linux) window.oneCReadClipboard = mime => call("clipboard", { mime });
   if (macos) {
     window.oneCReadClipboard = mime => call("clipboard", { mime });
-    window.oneCWriteClipboard = (mime, text, data) => call("clipboardWrite", { mime, text, data });
+    window.oneCWriteClipboard = (mime, text, data) => {
+      // The shell drops a request over 80 MB without an answer, and the page would wait for ever.
+      const copy = { mime, text, data };
+      if (new Blob([JSON.stringify(copy)]).size > 79 * 1024 * 1024) return Promise.reject(Error("too-large"));
+      return call("clipboardWrite", copy);
+    };
   }
   window.oneCToolbar = { onOpen(handler) { this.open = handler; } };
   window.oneCOpenDocument = handler => {

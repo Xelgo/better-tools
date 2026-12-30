@@ -293,6 +293,7 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
     let allow = permit.clone();
     let reload = events.create_proxy();
     let origin = url.clone();
+    let copy_head = format!(r#"{{"key":"{secret}","action":"clipboardWrite","#);
     let builder = WebViewBuilder::new_with_web_context(&mut ctx)
         .with_url(&url)
         .with_devtools(cfg!(debug_assertions))
@@ -312,12 +313,13 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
             let _ = titles.send_event(Ui::Title(title));
         })
         .with_ipc_handler(move |req| {
-            if req.uri().to_string() != origin || req.body().len() > CLIPBOARD_IPC_LIMIT { return; }
+            if req.uri().to_string() != origin { return; }
+            // Only a clipboard copy of our own page may be long, and only where the shell writes it.
+            // This is checked before the body is parsed; bridge.js keeps this order of the fields.
+            let copy = cfg!(target_os = "macos") && req.body().starts_with(&copy_head);
+            if req.body().len() > if copy { CLIPBOARD_IPC_LIMIT } else { IPC_LIMIT } { return; }
             if let Ok(msg) = serde_json::from_str::<Value>(req.body()) {
                 if msg["key"].as_str() == Some(secret.as_str()) {
-                    // A clipboard copy is the one request that carries the copied items themselves:
-                    // dialogs checks the size of its texts and answers the page with a refusal.
-                    if msg["action"] != "clipboardWrite" && req.body().len() > IPC_LIMIT { return; }
                     let _ = proxy.send_event(Ui::Message(msg));
                 }
             }

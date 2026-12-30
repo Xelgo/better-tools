@@ -291,6 +291,7 @@ fn read_clipboard(_mime: &'static str) -> Result<Value> {
 
 // The copy of the page: the target of the page, its name on macOS and both texts of the copy.
 #[cfg(any(target_os = "macos", test))]
+#[derive(Debug)]
 struct ClipboardCopy<'a> {
     mac: &'static str,
     plain: &'a str,
@@ -326,7 +327,9 @@ fn write_pasteboard(pasteboard: &objc2_app_kit::NSPasteboard, copy: &ClipboardCo
     let plain = NSString::from_str(copy.plain);
     let data = NSString::from_str(copy.data);
     let mac = NSString::from_str(copy.mac);
-    ensure!(pasteboard.setString_forType(&plain, NSPasteboardTypeString), "not-written");
+    // SAFETY: AppKit defines this constant for the whole life of the process.
+    let text = unsafe { NSPasteboardTypeString };
+    ensure!(pasteboard.setString_forType(&plain, text), "not-written");
     ensure!(pasteboard.setString_forType(&data, &mac), "not-written");
     Ok(())
 }
@@ -514,7 +517,8 @@ mod tests {
         let mime = "web application/x-bettertools-members";
         let plain = "Марка — Строка (25)";
         let data = r#"[{"kind":"Attribute","paste":"<x/>"}]"#;
-        let copy = clipboard_copy(&json!({"mime":mime,"text":plain,"data":data})).unwrap();
+        let arg = json!({"mime":mime,"text":plain,"data":data});
+        let copy = clipboard_copy(&arg).unwrap();
         assert_eq!((copy.mac, copy.plain, copy.data), ("com.bettertools.members", plain, data));
         // A refusal of the shell is a short name: the page shows its own text for it.
         for (arg, reason) in [
