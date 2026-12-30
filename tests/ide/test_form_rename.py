@@ -591,6 +591,14 @@ EndProcedure
         expect(status).to_contain_text(warning)
         page.evaluate("mark(active)" if from_module else "paintDocument(active)")
         expect(status).to_contain_text(warning)
+        # The build of an external form ends after the warning is shown.
+        page.evaluate("""() => {
+            const job = {chainId: "build", build: true, message: "Сборка"};
+            projects.progress({...job, state: "running"});
+            projects.progress({...job, state: "done", message: "Файл собран"});
+        }""")
+        expect(page.locator("#wsProgress")).to_have_attribute("title", "Файл собран")
+        self.assertIn(warning, status.text_content())
         self.assertEqual(xml(self.file.read_bytes()).findtext('ChildItems/Button[@name="Вставить"]/CommandName'),
                          "Form.Item.Состав.StandardCommand.Add")
         expected = edited.replace(".Строки.", ".Состав.").replace(".строки.", ".Состав.")

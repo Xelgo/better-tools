@@ -15,7 +15,7 @@ window.linkProjectTree = (project, treeData) => {
     if (!languages.some(n => n.label === name && n.extensionOrigin !== "unknown")) continue;
     delete t.borrowWarning.languageWarning;
     if (!t.borrowWarning.listWarning && !t.borrowWarning.formWarning) delete t.borrowWarning;
-    if (t === active) mark(t);
+    if (active && ownerTab(t) === ownerTab(active)) mark(active);
   }
 };
 

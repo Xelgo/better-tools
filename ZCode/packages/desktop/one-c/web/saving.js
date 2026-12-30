@@ -11,6 +11,9 @@ function tabWarningText(t) {
   return [skipped, borrowed && borrowWarningText(borrowed)].filter(Boolean).join(". ");
 }
 
+/** A build started by saving must not replace the list of skipped references. */
+const showsSkipped = () => !!active && !!ownerTab(active).skippedWarning;
+
 function borrowStatus(t, {formWarning, listWarning, languageWarning}, message, error = false) {
   const warning = borrowWarningText({formWarning, listWarning, languageWarning});
   if (t) {
@@ -19,8 +22,11 @@ function borrowStatus(t, {formWarning, listWarning, languageWarning}, message, e
   }
   if (warning) message = message ? message + ". " + warning : tr("Форма сохранена. {message}", { message: warning });
   if (!message) return false;
-  if (t && (warning || error) && ownerTab(t) !== ownerTab(active)) window.eventLog?.report("warning", message);
-  else status(message, error || !!warning);
+  if (t && (warning || error) && ownerTab(t) !== ownerTab(active)) {
+    window.eventLog?.report("warning", message);
+    return false;
+  }
+  status(message, error || !!warning);
   return true;
 }
 
