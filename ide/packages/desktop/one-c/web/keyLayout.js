@@ -92,6 +92,16 @@ window.keyLayout = (() => {
     return true;
   }
 
+  /** GTK needs a Latin layout to recognize these shortcuts itself. */
+  function linuxEditorClipboard(event) {
+    const key = keyLetter(event);
+    if (!/^[cxv]$/.test(key) || event.shiftKey || !letter(event.key) || latin(event.key) ||
+        !event.target.closest?.(".monaco-editor") || !window.btDesktop.linuxEditorClipboard) return false;
+    event.preventDefault();
+    window.btDesktop.linuxEditorClipboard(key);
+    return true;
+  }
+
   /** `panel` is the id of the detached panel that the window shows. */
   function install(win, panel) {
     const mac = /Mac/.test(navigator.platform);
@@ -110,6 +120,7 @@ window.keyLayout = (() => {
       const fallback = next => {
         if (next !== event || event.defaultPrevented) return;
         if (emptyCopy(event)) return;
+        if (!mac && !panel && linuxEditorClipboard(event)) return;
         // In the main window the keys reach the menu by themselves.
         if (mac && panel && menuKey(event, panel)) return;
         undo(event, mac);

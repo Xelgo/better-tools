@@ -12,7 +12,8 @@ import unittest
 from test_module_panel import Browser, COMMON, DOCUMENT, expect, open_module
 
 GTK = """() => {
-    Object.defineProperty(window, "btDesktop", {value: {}});
+    Object.defineProperty(window, "btDesktop", {value: {clipboardKeys: [],
+        linuxEditorClipboard(key) { this.clipboardKeys.push(key); }}});
     Object.defineProperty(navigator, "platform", {get: () => "Linux x86_64"});
 }"""
 MAC = """() => {
@@ -119,6 +120,17 @@ class KeyLayout(Browser):
         with self.session() as page:
             self.window(page, gtk=False)
             self.assertEqual(self.fire(page, "KeyZ", "я")[0], 0)
+
+    def test_linux_editor_clipboard_uses_physical_keys_for_cyrillic(self):
+        with self.session() as page:
+            self.window(page)
+            for code, cyrillic, latin in (("KeyC", "с", "c"), ("KeyX", "ч", "x"), ("KeyV", "м", "v")):
+                self.fire(page, code, latin, ord(latin.upper()))
+                self.fire(page, code, cyrillic, shiftKey=True)
+                self.assertFalse(self.fire(page, code, cyrillic)[2])
+            page.locator("#filter").focus()
+            self.fire(page, "KeyV", "м")
+            self.assertEqual(page.evaluate("window.btDesktop.clipboardKeys"), ["c", "x", "v"])
 
     def test_search_fields_undo_typing(self):
         with self.session() as page:

@@ -43,6 +43,9 @@ function installBridge(origin, key, smoke, form, dev, version, nativePanels, lin
     menuKey(id, letter) {
       if (nativePanels && mac) notify("menuKey", { id, letter });
     },
+    linuxEditorClipboard(letter) {
+      if (linux) notify("linuxEditorClipboard", letter);
+    },
     reply(id, value, message) {
       const entry = pending.get(id);
       pending.delete(id);
