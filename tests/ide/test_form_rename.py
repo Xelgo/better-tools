@@ -36,6 +36,12 @@ CODE = """Процедура СтрокиПриИзменении(Элемент
     // Элементы.Строки
 КонецПроцедуры
 """
+# The owner descriptor gains a field: the form panes show the new composition of the related attribute.
+OWNER_FIELDS = [('0b4b9f0c-5f4a-4b3b-9a9e-2f6a6f2a1c11', "Новый"),
+                ('7d3e6a52-1c4f-4d9b-8f0a-6b5c2e1d4a73', "Ещё")]
+# Two tables of the owner share the column name: a row is the same only by its full data path.
+OWNER_TABLES = [("Первая", "3f0c1a7e-8b52-4d61-9c34-5a7e2b6d0f18", "8e5b2d41-6a97-4c03-b8f2-1d4e7a9c6b25"),
+                ("Вторая", "6a1d9c24-7e30-4b85-a1f6-2c8d5e0b7a94", "c4e8f13a-2b76-4d90-8a5e-9f3c6b1d7e42")]
 
 
 class RenameItem(unittest.TestCase):
@@ -450,6 +456,92 @@ EndProcedure
         page.keyboard.press("Alt+Shift+Delete")
         page.click(".question .yes")
         expect(command).to_have_count(0)
+
+    def owner_form(self):
+        """The form and the card of its owner: the branch read after the change reaches the form panes."""
+        rel = self.rel.split("/Forms/")[0] + ".xml"
+        url = self.enterContext(reader(self.root))
+        browser = self.enterContext(sync_playwright()).chromium.launch()
+        self.addCleanup(browser.close)
+        page = browser.new_page(viewport={"width": 1500, "height": 950})
+        page.set_default_timeout(8000)
+        page.goto(url)
+        page.wait_for_selector("#tree .row")
+        page.evaluate("path => window.openReference(path)", rel)
+        page.wait_for_function("path => tabs.some(t => t.mode === 'object' && t.path === path && t.ready)",
+                               arg=rel)
+        page.evaluate("path => window.openReference(path)", self.form + ".xml")
+        page.wait_for_function("active?.mode === 'form' && active.ready")
+        return page, self.root / rel
+
+    def change_owner(self, page, owner, row, uid, name):
+        """The owner descriptor gains a field and the panes wait for it to appear."""
+        before = row.element_handle()
+        attribute = (f'<Attribute uuid="{uid}"><Properties><Name>{name}</Name><Comment/>'
+                     '<Type><Type>xs:string</Type></Type></Properties><ChildObjects/></Attribute>')
+        owner.write_bytes(owner.read_bytes().replace(
+            b"<ChildObjects>", b"<ChildObjects>" + attribute.encode(), 1))
+        page.wait_for_function("""([row, name]) => !row.isConnected &&
+            Object.keys(active.doc.formPaths).some(path => path.endsWith('.' + name)) &&
+            !!$('formData').querySelector('[data-field="' + row.dataset.field + '"]')""",
+                               arg=[before, name])
+
+    def test_focus_after_owner_change(self):
+        page, owner = self.owner_form()
+        item = page.locator("#formData [data-field]").first
+        item.click()
+        expect(item).to_be_focused()
+        self.change_owner(page, owner, item, *OWNER_FIELDS[0])
+        expect(item).to_be_focused()
+
+    def test_filter_keeps_focus_after_owner_change(self):
+        page, owner = self.owner_form()
+        item = page.locator("#formData [data-field]").first
+        search = page.locator("#dataFilter")
+        search.focus()
+        expect(search).to_be_focused()
+        self.change_owner(page, owner, item, *OWNER_FIELDS[1])
+        expect(search).to_be_focused()
+
+    def test_focus_after_column_removal(self):
+        owner = self.root / (self.rel.split("/Forms/")[0] + ".xml")
+
+        def section(name, uid, column):
+            return (f'<TabularSection uuid="{uid}"><Properties><Name>{name}</Name><Comment/></Properties>'
+                    f'<ChildObjects><Attribute uuid="{column}"><Properties><Name>Количество</Name>'
+                    '<Comment/><Type><Type>xs:string</Type></Type></Properties><ChildObjects/></Attribute>'
+                    '</ChildObjects></TabularSection>')
+
+        removed = section(*OWNER_TABLES[0])
+        owner.write_bytes(owner.read_bytes().replace(
+            b"<ChildObjects>", ("<ChildObjects>" + removed + section(*OWNER_TABLES[1])).encode(), 1))
+        page, owner = self.owner_form()
+        # The fields of the owner appear when the attribute and its tables are expanded.
+        page.evaluate("""() => {
+            const open = active.openFields ??= new Set();
+            const main = active.doc.nodes.find(node => node.kind === "Attribute" && node.parent === "0").name;
+            open.add(main);
+            for (const name of ["Первая", "Вторая"]) open.add(main + "." + name);
+            paintOutline(active);
+        }""")
+        row = page.locator('#formData [data-form-path$=".Первая.Количество"] button[data-field]')
+        other = page.locator('#formData [data-form-path$=".Вторая.Количество"] button[data-field]')
+        expect(row).to_have_count(1)
+        expect(other).to_have_count(1)
+        self.assertTrue(page.evaluate(
+            "name => Object.keys(active.doc.formPaths).some(path => path.endsWith(name))",
+            ".Первая.Количество"))
+        row.click()
+        expect(row).to_be_focused()
+        before = row.element_handle()
+        owner.write_bytes(owner.read_bytes().replace(removed.encode(), b""))
+        page.wait_for_function("""([row, name]) => !row.isConnected &&
+            !Object.keys(active.doc.formPaths).some(path => path.endsWith(name))""",
+                               arg=[before, ".Первая.Количество"])
+        expect(row).to_have_count(0)
+        expect(other).to_have_count(1)
+        expect(other).not_to_be_focused()
+        self.assertTrue(page.evaluate("document.activeElement === document.body"))
 
     def test_command_action_and_removal(self):
         self.file.write_bytes(self.file.read_bytes().replace(
