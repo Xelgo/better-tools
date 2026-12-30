@@ -1,3 +1,16 @@
+#proxyOpen:enabled { color: var(--accent); }
+#proxyDialog { width: min(620px, 95vw); }
+#proxyDialog .metadataInputs label:not([hidden]) {
+  display: grid;
+  grid-template-columns: 155px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+}
+#proxyDialog input { min-width: 0; }
+#proxyDialog .metadataFoot { flex-wrap: wrap; }
+#proxyDialog [hidden] { display: none; }
+#proxyWarning, #proxyMessage { color: light-dark(#ae2424, #ffaba7); }
+#proxyOpen[data-connected] { color: var(--green); }
 #bslReason {
   overflow-wrap: anywhere;
 }

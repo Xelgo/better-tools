@@ -88,6 +88,7 @@ import project_writes
 import subsystem_memberships
 import git_workspace
 import workspace_mcp
+import mcp_proxy
 
 WEB = Path(__file__).resolve().parent / 'web'
 mimetypes.add_type('application/wasm', '.wasm')
@@ -1119,7 +1120,7 @@ class Handler(BaseHTTPRequestHandler):
         upload = (self.path in ("/api/create", "/api/save", "/api/bsl")
                   and self.headers.get_content_type() == "application/octet-stream")
         if (not self.local() or self.path not in ('/api/document','/api/workspace','/api/discover','/api/local-platform','/api/browse','/api/save','/api/preview','/api/metadata-stamps','/api/common-modules','/api/create','/api/search','/api/usages','/api/bsl-definition','/api/check-object','/api/attribute-usage','/api/object-usage','/api/remove-object','/api/validate','/api/convert-xml','/api/syntax-help','/api/bsl','/api/pins','/api/session','/api/breakpoints','/api/ide-settings','/api/bsl-settings','/api/theme','/api/language','/api/form-look','/api/toolbar','/api/server-calls','/api/git-colors','/api/git-tree','/api/layout','/api/support','/api/criterion-fields','/api/events','/api/debug','/api/git','/api/git-history','/api/objects',
-                                                 '/api/import-mode','/api/register-recorders','/api/attribute-rename-review','/api/attribute-rename')
+                                                 '/api/mcp-proxy','/api/import-mode','/api/register-recorders','/api/attribute-rename-review','/api/attribute-rename')
                 or self.headers.get('Origin') != 'http://' + self.headers['Host']
                 or self.headers.get('X-1C-Editor') != '1'
                 or not upload and self.headers.get_content_type() != 'application/json'):
@@ -1141,6 +1142,16 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(body,dict):
                 raise ValueError(tr('Неверный формат запроса'))
             workspace=self.server.workspace
+            if self.path == "/api/mcp-proxy":
+                agent = 'X-Better-Tools-Workspace' in self.headers
+                if not self.server.mcp_enabled or agent:
+                    self.send_error(403)
+                    return
+                try:
+                    self.reply(self.server.proxy.control(body, self.server))
+                except (OSError, ValueError) as exc:
+                    self.reply({"error": str(exc)}, 400)
+                return
             if self.path == "/api/preview" and body.get("formBases") is True:
                 import form_preview
                 with self.server.writer:
@@ -1643,6 +1654,7 @@ class WorkspaceServer(ThreadingHTTPServer):
     request_queue_size = 128
 
     def server_bind(self):
+        self.proxy = mcp_proxy.Proxy()
         self.modules = workspace_mcp.ModuleWindows()
         # HTTPServer спрашивает у DNS имя адреса 127.0.0.1. Без ответа (macOS, VPN, нет сети) запуск ждёт десятки секунд.
         TCPServer.server_bind(self)
@@ -1701,6 +1713,7 @@ def run(root,port=None,stdio_parent=False,electron_bsl=False):
         try:
             server.serve_forever()
         finally:
+            server.proxy.close()
             try:
                 stop_processes(server.workspace)
             finally:
