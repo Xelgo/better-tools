@@ -65,6 +65,20 @@ class KeyLayout(Browser):
             self.fire(page, "KeyF", "а")
             expect(page.locator("#editor .find-widget.visible")).to_be_visible()
 
+    @unittest.skipIf(sys.platform == "darwin", "Monaco takes Cmd instead of Ctrl there")
+    def test_first_sign_with_the_english_interface(self):
+        with self.session() as page:
+            self.window(page)
+            page.evaluate("document.documentElement.lang = 'en'")
+            # Other signs say nothing about the layout before the first letter.
+            self.assertEqual(self.fire(page, "Minus", "/", 191)[0], 191)
+            page.evaluate("editor.getModel().setValue('А = 1;')")
+            self.assertEqual(self.fire(page, "Slash", ".", 190), [191, 191, False])
+            self.assertEqual(self.text(page), "// А = 1;")
+            # A Latin letter has shown the layout: there the sign stays as it is.
+            self.fire(page, "KeyQ", "q", 81)
+            self.assertEqual(self.fire(page, "Slash", ".", 190)[0], 190)
+
     def test_keys_that_need_no_help(self):
         with self.session() as page:
             self.window(page)

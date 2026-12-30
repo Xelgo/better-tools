@@ -17,13 +17,16 @@ window.keyLayout = (() => {
     return signs[code];
   }
 
+  /** Before the first letter the layout is a guess: the Russian one gives "." for the key "/". */
+  const guess = event => !document.documentElement.lang.startsWith("ru") && !(event.code === "Slash" && event.key === ".");
+
   /** Monaco reads the key code of the same event later, so it is corrected in place. */
   function correct(event, state) {
     const code = physical(event.code);
     if (!code || event.keyCode === code || event.key === "Dead") return;
     // A letter tells the layout itself. A sign belongs to the layout of the last letter:
     // the key "/" gives "." in the Russian layout, but a German sign stays as it is.
-    if (letter(event.key) ? latin(event.key) : state.latin) return;
+    if (letter(event.key) ? latin(event.key) : state.latin ?? guess(event)) return;
     for (const name of ["keyCode", "which"]) Object.defineProperty(event, name, { configurable: true, value: code });
   }
 
@@ -46,8 +49,7 @@ window.keyLayout = (() => {
   function install(win) {
     const mac = /Mac/.test(navigator.platform);
     if (!window.btDesktop || (!mac && !/Linux/.test(navigator.platform))) return;
-    // Before the first letter the language of the IDE is the best guess.
-    const state = { latin: !document.documentElement.lang.startsWith("ru") };
+    const state = {};
     win.addEventListener("keydown", event => {
       if (event.isComposing || event.keyCode === 229 || event.altKey) return;
       if (letter(event.key)) state.latin = latin(event.key);
