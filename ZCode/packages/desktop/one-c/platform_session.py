@@ -131,13 +131,15 @@ class DesignerTransport:
         with self.request_lock:
             return self._request(timeout, body)
 
-    def _request(self, timeout, body):
-        reader_processes.check_batch()
+    def _request(self, timeout, body, *, cancellable=True):
+        if cancellable:
+            reader_processes.check_batch()
         self.proc.stdin.write(json.dumps(body).encode() + b"\n")
         self.proc.stdin.flush()
         deadline = None if timeout is None else monotonic() + timeout
         while deadline is None or monotonic() < deadline:
-            reader_processes.check_batch()
+            if cancellable:
+                reader_processes.check_batch()
             try:
                 reply = self.replies.get(timeout=0.05)
             except Empty:
@@ -155,8 +157,9 @@ class DesignerTransport:
         if not self.request_lock.acquire(blocking=False):
             return
         try:
-            self._request(3, {"command": "common disconnect-ib"})
-        except (OSError, reader_processes.OperationStopped):
+            # An idle session still needs cleanup if the caller cancelled its batch.
+            self._request(3, {"command": "common disconnect-ib"}, cancellable=False)
+        except OSError:
             pass  # Fall back to stopping the process if the agent is unavailable.
         finally:
             self.request_lock.release()
@@ -175,6 +178,7 @@ class PlatformSession:
         self.debug_client_sessions = set()
         self.debug_clients_lock = threading.Lock()
         self.transport = self.process = None
+        self.ib_connected = False
         self.directory = temporary_directory(prefix="bt-platform-session-")
         self.root = Path(self.directory.name)
         self.files = None
@@ -204,9 +208,11 @@ class PlatformSession:
         with self.debug_clients_lock:
             self.debug_client_sessions.clear()
         if transport:
-            # Designer finalizes ConfigCacheStorage when it disconnects from the base.
-            if not abort and not self.autonomous and self.files and process and process.poll() is None:
+            # Both agents must release the base before their processes stop.
+            # Designer finalizes ConfigCacheStorage during this handshake.
+            if self.ib_connected and not abort and process and process.poll() is None:
                 transport.disconnect()
+            self.ib_connected = False
             transport.close()
         if process:
             reader_processes.stop_service(process)
@@ -276,6 +282,8 @@ class PlatformSession:
         except PlatformFailure as exc:
             if exc.reason != "DesignerAlreadyConnectedToInfoBase":
                 raise
+        # The base is held even if the subsequent file root probe fails.
+        self.ib_connected = True
         if self.autonomous:
             self.files = self.autonomous_file_root(self.files)
         else:
