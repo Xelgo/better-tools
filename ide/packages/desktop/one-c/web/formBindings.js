@@ -15,7 +15,8 @@ window.formBindings = (() => {
     if (!t.doc.bindingInfo || t.doc.bindingInfo.moduleRevision === "missing") return;
     if (!t.n.children.some((n) => n.kind === "bsl")) {
       refreshChildren(t, await api("children", t.n.path));
-      if (active === t) await activate(t);
+      // Строки под мышью не меняем: отложенный проход нарисует форму, когда перенос закончится.
+      if (active === t && !formDrag.holds(t)) await activate(t);
     }
     const m = t.moduleTab;
     if (!m?.ready || m.dirty || m.saving || m.revision === t.doc.bindingInfo.moduleRevision) return;

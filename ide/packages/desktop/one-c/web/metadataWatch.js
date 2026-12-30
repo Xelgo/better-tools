@@ -244,11 +244,11 @@ window.watchMetadata = () => {
     requested = false;
   let token = "", revision = 0;
   const button = $("reload");
-  // Кнопка мыши на строке формы и открытый диалог оставляют форму на потом: перерисовка заменила бы
-  // удерживаемую строку, а новый документ отменил бы диалог.
+  // Кнопка мыши на строке формы и диалог колонок активной формы оставляют форму на потом:
+  // перерисовка заменила бы удерживаемую строку, а новый документ отменил бы диалог.
   const editing = (t) =>
     t.dirty || t.saving || t.previewing || t.loading || formDrag.holds(t) ||
-    (t.mode === "form" && !!$("wsDialog")?.open);
+    (t === active && !!$("wsDialog")?.open && !!$("wsDialog").querySelector("#newListColumns"));
   /** The tabs that are not in the tree and are neither forms nor cards. */
   const watched = (t) => t.ready && (t.model || visualFiles.includes(t.mode));
   function targets() {
@@ -282,12 +282,10 @@ window.watchMetadata = () => {
       project.project.owner !== owner;
     if (n.mode === "form") {
       n.pendingMetadata = true;
-      if (editing(n)) {
-        // Отложенное чтение помнит, что изменилась зависимость: следующий проход перерисует превью
-        // списка, хотя в нём уже нет списка изменённых путей.
-        if (dependencies && /<MainAttribute>/.test(n.doc.formPreview?.xml)) n.pendingPaint = true;
-        return;
-      }
+      // Изменение зависимости меняет превью списка: перерисовка нужна и тогда, когда нажатие на
+      // строку заставит отбросить ответ этого чтения.
+      if (dependencies && /<MainAttribute>/.test(n.doc.formPreview?.xml)) n.pendingPaint = true;
+      if (editing(n)) return;
       const revision = n.revision;
       const sequence = n.formReadSequence = (n.formReadSequence || 0) + 1;
       const doc = await api("document", n.path);
@@ -328,7 +326,6 @@ window.watchMetadata = () => {
       // ждут перерисовки, которую сделает следующий проход.
       if (editing(n) && repaint) n.pendingMetadata = n.pendingPaint = true;
       if (active === n && !editing(n) && (repaint || manual)) {
-        n.pendingPaint = false;
         // Перерисовка заменяет строки списков. Возвращаем фокус на прежнюю строку, если он ушёл
         // на страницу: уход в другой элемент (поле фильтра, панель свойств) отменяет возврат.
         const restore = window.rememberRowFocus(n) ||
