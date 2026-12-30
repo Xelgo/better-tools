@@ -114,6 +114,7 @@ class DesignerTransport:
                                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                                    stderr=subprocess.DEVNULL, cwd=directory, env=env)
         self.replies = Queue()
+        self.request_lock = threading.Lock()
         threading.Thread(target=localized(self.read), daemon=True, name="designer-agent-replies").start()
 
     def read(self):
@@ -127,6 +128,10 @@ class DesignerTransport:
             self.replies.put(None)
 
     def request(self, timeout=60, **body):
+        with self.request_lock:
+            return self._request(timeout, body)
+
+    def _request(self, timeout, body):
         reader_processes.check_batch()
         self.proc.stdin.write(json.dumps(body).encode() + b"\n")
         self.proc.stdin.flush()
@@ -143,6 +148,18 @@ class DesignerTransport:
                 raise OSError(reply["error"])
             return reply["messages"]
         raise OSError(tr("Агент 1С не ответил вовремя"))
+
+    def disconnect(self):
+        # The SSH channel has one reply queue. Never consume another command's
+        # reply or wait behind a stalled operation during IDE shutdown.
+        if not self.request_lock.acquire(blocking=False):
+            return
+        try:
+            self._request(3, {"command": "common disconnect-ib"})
+        except (OSError, reader_processes.OperationStopped):
+            pass  # Fall back to stopping the process if the agent is unavailable.
+        finally:
+            self.request_lock.release()
 
     def close(self):
         reader_processes.stop_service(self.proc)
@@ -180,13 +197,16 @@ class PlatformSession:
         process, transport = self.process, self.transport
         return process is not None and process.poll() is None and (transport is None or transport.proc.poll() is None)
 
-    def close(self):
+    def close(self, *, abort=False):
         self.generations.clear()
         transport, self.transport = self.transport, None
         process, self.process = self.process, None
         with self.debug_clients_lock:
             self.debug_client_sessions.clear()
         if transport:
+            # Designer finalizes ConfigCacheStorage when it disconnects from the base.
+            if not abort and not self.autonomous and self.files and process and process.poll() is None:
+                transport.disconnect()
             transport.close()
         if process:
             reader_processes.stop_service(process)
@@ -327,7 +347,7 @@ class PlatformSession:
         try:
             replies = self.transport.request(timeout, command=command)
         except (OSError, reader_processes.OperationStopped):
-            self.close()
+            self.close(abort=True)
             raise
         messages = []
         failed = False
@@ -352,7 +372,7 @@ class PlatformSession:
                 failed = True
                 reason = reply.get("error-type") or reason or (kind if kind in {"canceled", "cancel"} else None)
             if kind == "question" or reply.get("error-type") == "DesignerNotConnectedToInfoBase":
-                self.close()
+                self.close(abort=True)
         output = "\n".join(messages).strip()
         if failed or not any(reply.get("type") == "success" for reply in replies):
             raise PlatformFailure(self.label + " · " + (output[-1400:] or tr("команда не завершена")), output, reason=reason)
@@ -584,7 +604,11 @@ class WorkspaceConnection:
         with self.lock:
             self.release()
 
-    def close(self):
-        with self.lock:
+    def close(self, *, blocking=True):
+        if not self.lock.acquire(blocking=blocking):
+            return
+        try:
             self.closed = True
             self.release()
+        finally:
+            self.lock.release()
