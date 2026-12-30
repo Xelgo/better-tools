@@ -1,4 +1,4 @@
-# Rule codes of BSL Analyzer 0.4.10: DiagnosticCode in crates/ide-diagnostics/src/code.rs.
+# Rule codes of BSL Analyzer 0.4.11: DiagnosticCode in crates/ide-diagnostics/src/code.rs.
 ParseError
 CanonicalSpellingKeywords
 ConsecutiveEmptyLines
@@ -220,6 +220,8 @@ QueryToMissingMetadata
 QueryParameterSourceWithoutInto
 QueryTotalsInValueTableInto
 UnknownFieldInQuery
+UnionFieldCountMismatch
+UnknownPredefinedValueInQuery
 UnknownQueryFunction
 UnlimitedLengthStringUsageInQuery
 RefOveruse

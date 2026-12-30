@@ -10,11 +10,11 @@
 
 ## BSL Analyzer
 
-[BSL Analyzer 0.4.10](https://github.com/itrous/bsl-analyzer/tree/e30d061e0f14480c19970e267e36fe38772d58fb) © BSL Analyzer Contributors. Код этой версии распространяется на условиях [MIT](https://github.com/itrous/bsl-analyzer/blob/e30d061e0f14480c19970e267e36fe38772d58fb/LICENSE-MIT).
+[BSL Analyzer 0.4.11](https://github.com/itrous/bsl-analyzer/tree/4e595548285746e10c2fe4386ada5ac434d80a34) © BSL Analyzer Contributors. Код этой версии распространяется на условиях [MIT](https://github.com/itrous/bsl-analyzer/blob/4e595548285746e10c2fe4386ada5ac434d80a34/LICENSE-MIT).
 
 Better Tools подключает локальный анализатор через адаптер Electron или протокол LSP. Адаптер собирается из `bsl-electron` и исходников указанной версии. Анализатор устанавливается отдельно.
 
-[Текст лицензии](BSL-Analyzer/LICENSE-MIT) · [Уведомления авторов](BSL-Analyzer/NOTICE) · [Сведения о лицензировании этой версии](https://github.com/itrous/bsl-analyzer/blob/e30d061e0f14480c19970e267e36fe38772d58fb/LICENSING.md)
+[Текст лицензии](BSL-Analyzer/LICENSE-MIT) · [Уведомления авторов](BSL-Analyzer/NOTICE) · [Сведения о лицензировании этой версии](https://github.com/itrous/bsl-analyzer/blob/4e595548285746e10c2fe4386ada5ac434d80a34/LICENSING.md)
 
 ## ibcmd-rs
 
