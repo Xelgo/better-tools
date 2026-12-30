@@ -367,7 +367,7 @@ fn write_clipboard(arg: &Value) -> Result<Value> {
 
 #[cfg(target_os = "linux")]
 fn write_selection(copy: ClipboardCopy) -> Result<()> {
-    use gtk::gdk::{Atom, TargetEntry, TargetFlags};
+    use gtk::{gdk::Atom, TargetEntry, TargetFlags};
     let mut targets = vec![TargetEntry::new(copy.mime, TargetFlags::empty(), 0)];
     for (index, name) in CLIPBOARD_TEXT_TARGETS.iter().enumerate() {
         targets.push(TargetEntry::new(name, TargetFlags::empty(), index as u32 + 1));
@@ -375,9 +375,9 @@ fn write_selection(copy: ClipboardCopy) -> Result<()> {
     // The owner keeps both texts until another copy takes the selection: the page reads them back.
     let written = selection().set_with_data(&targets, move |_clipboard, content, info| {
         if let Some((name, text)) = clipboard_target(&copy, info) {
-            content.set(&Atom::intern(name), text);
+            content.set(&Atom::intern(name), 8, text);
         }
-    }, |_clipboard| {});
+    });
     ensure!(written, "not-written");
     Ok(())
 }
