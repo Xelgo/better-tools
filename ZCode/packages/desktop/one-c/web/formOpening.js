@@ -37,63 +37,78 @@ window.formOpening = (() => {
     return { links, apply, prefetch: () => { snapshot().catch(() => {}); } };
   }
 
-  // One catalog, never a resolved form. Let FormContext validate every dependency
-  // against this project's stamps, fetched alongside the first document.
-  let catalog;
-  function commands(t) {
-    const saved = catalog;
-    const signal = t.opening.signal;
-    const stamps = async files => (await metadataTools.post("preview", {
-      path: t.path, formCommandStamps: files,
-    }, null, signal)).items;
-    const checked = saved && stamps(saved.files).then(values =>
-      values.length === saved.files.length && values.every((stamp, i) => stamp === saved.stamps[i])
-        ? new Map(saved.files.map((file, i) => [file, values[i]])) : null).catch(() => null);
+  // Each project has the same virtual root. Keep at most three catalogs per window.
+  const catalogs = new Map();
+  async function commands(t, project, saved, signal) {
+    let current;
+    if (saved) {
+      const { files, stamps } = saved;
+      const result = await metadataTools.post("preview", {
+        path: t.path, formCommandStamps: files,
+      }, null, signal).catch(() => null);
+      signal.throwIfAborted();
+      if (result?.items.length === files.length && result.items.every((stamp, i) => stamp === stamps[i])) {
+        current = new Map(files.map((file, i) => [file, stamps[i]]));
+      } else if (catalogs.get(project) === saved) {
+        catalogs.delete(project);
+      }
+    }
 
     function install(io, frame) {
       const observed = new Map();
       io.record = (files, { items, stamps }) => {
         files.forEach((file, i) => {
-          if (!observed.has(file)) observed.set(file, items[i] == null ? null : stamps[i]);
+          // A later read may fail (locked file) or see a different revision.
+          // Only a confirmed absence can be reused as a negative result.
+          const stamp = stamps[i];
+          const consistent = !observed.has(file) || observed.get(file) === stamp;
+          const failed = items[i] == null ? stamp !== "missing" : stamp === "missing";
+          observed.set(file, failed || !consistent ? null : stamp);
         });
       };
       io.cacheGet = async (root, key) => {
         if (!key.startsWith("command-catalog:")) return null;
         // On a cold opening the renderer requests this catalog after the first view.
         frame.bases?.prefetch();
-        if (saved?.root === root && saved.key === key && await checked) return saved.value;
+        if (current && saved.root === root && saved.key === key) return saved.value;
         io.commandStamps = true;
         return null;
       };
-      io.statMany = async files => {
-        const current = await checked;
-        return files.map(file => current?.get(file));
-      };
+      io.statMany = files => files.map(file => current?.get(file));
       io.cachePut = (root, key, value) => {
         if (!key.startsWith("command-catalog:")) return;
         io.commandStamps = false;
-        if (signal.aborted) return;
-        catalog = null;
+        if (signal.aborted || projects.forPath(t.path)?.project.path !== project) return;
+        catalogs.delete(project);
         if (value.length > 16 * 1024 * 1024) return;
         // Bind dependencies to the stamps taken before reading those exact bytes.
         const data = JSON.parse(value);
-        if (!data.deps?.length || data.deps.length > 4096) return;
+        if (!data.deps?.length) return;
         const files = data.deps.map(row => row[0]);
         const versions = files.map(file => observed.get(file));
         if (!versions.every(Boolean)) return;
         data.deps = files.map((file, i) => [file, versions[i]]);
-        catalog = { root, key, value: JSON.stringify(data), files, stamps: versions };
+        // ConfigDumpInfo takes precedence when it appears after a fallback to Configuration.
+        if (files[0] === "/project/cf/Configuration.xml") {
+          files.push("/project/cf/ConfigDumpInfo.xml");
+          versions.push("missing");
+        }
+        if (files.length > 4096) return;
+        if (catalogs.size >= 3) catalogs.delete(catalogs.keys().next().value);
+        catalogs.set(project, { root, key, value: JSON.stringify(data), files, stamps: versions });
       };
     }
-    return { install };
+    return { install, verified: !!current };
   }
 
   async function read(t, controller) {
     const { signal } = controller;
+    const project = projects.forPath(t.path)?.project;
+    const saved = catalogs.get(project?.path);
     const url = "document?path=" + encodeURIComponent(t.path);
     async function request(format) {
       const headers = { "X-Better-Tools-Form": format };
-      if (format === "open-v1" && catalog) headers["X-Better-Tools-Commands"] = "cached";
+      if (format === "open-v1" && saved) headers["X-Better-Tools-Commands"] = "candidate";
       const response = await apiFetch(url, { headers, signal });
       const result = await response.json();
       if (!response.ok) throw Object.assign(Error(result.error), { status: response.status });
@@ -102,12 +117,17 @@ window.formOpening = (() => {
     }
     const firstView = request("open-v1");
     const frame = formCoreBridge.start(t);
-    frame.commands = commands(t);
     const view = await firstView;
     if (!view.firstView) return view;
+    const index = bases(t, signal);
+    if (view.commandCache && project?.kind === "configuration") {
+      // Check the two indexes in parallel. A miss never waits for BasedOn to finish.
+      if (view.basesReady && view.layout.pendingBases) index.prefetch();
+      frame.commands = await commands(t, project.path, saved, signal);
+      signal.throwIfAborted();
+    }
     const prepared = Promise.withResolvers();
     controller.prioritize = prepared.resolve;
-    const index = bases(t, signal);
     const visible = formCoreBridge.first(frame, view, prepared.resolve, index);
     const aborted = () => prepared.reject(signal.reason);
     signal.addEventListener("abort", aborted, { once: true });

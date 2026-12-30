@@ -1014,7 +1014,7 @@ class Handler(BaseHTTPRequestHandler):
                      (b"<BaseForm", b"DocumentObject.", b"DynamicList", b"<MainAttribute>")))):
                 import form_preview
                 return form_preview.first_view(dump, rel, raw, revision(raw), metadata_stamp(dump, rel),
-                                               catalog=self.headers.get("X-Better-Tools-Commands") == "cached")
+                                               catalog=self.headers.get("X-Better-Tools-Commands") == "candidate")
             if mode == "properties-v1" and rel.endswith("/Ext/Form.xml"):
                 return document(dump, rel, raw, defer_bases=True)
             return document(dump, rel, raw)

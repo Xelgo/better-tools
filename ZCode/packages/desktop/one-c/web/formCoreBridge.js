@@ -226,7 +226,7 @@ window.formCoreBridge = (() => {
       exists: async file => (await batch([file], true))[0],
       readBytes: async (file, limit) => (await batch([file], false, limit))[0],
     };
-    if (doc.commandCache) frame.commands.install(io, frame);
+    if (doc.commandCache) frame.commands?.install(io, frame);
     return frame.parser.FormContext.createResolver(io);
   }
 
@@ -567,8 +567,7 @@ window.formCoreBridge = (() => {
     if (!frame.resolver) frame.resolver = resolver(frame, t, request.doc);
     if (frame.xml !== xml) {
       if (request.doc.firstView) {
-        if (request.doc.warm) {
-          if (layout.pendingBases) frame.bases.prefetch();
+        if (request.doc.basesReady && frame.commands?.verified) {
           frame.context = frame.complete = frame.resolver.resolve(source.file, xml);
         } else {
           const first = Promise.withResolvers();

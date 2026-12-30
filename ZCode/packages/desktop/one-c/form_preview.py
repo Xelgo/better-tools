@@ -39,12 +39,12 @@ def first_view(dump, rel, raw, revision, stamp, *, catalog=False):
     regular = not dump.external and not getattr(dump, "base_dump", None)
     config = dump.form_bases.configuration
     try:
-        warm = catalog and regular and config is not None and config is dump.preview_configuration()
+        bases_ready = catalog and regular and config is not None and config is dump.preview_configuration()
     except (OSError, ValueError, ET.ParseError, LookupError):
-        warm = False
+        bases_ready = False
     layout = dump.form(rel, raw, source=source, minimal=minimal, preview=preview,
-                       first_view=True, defer_pictures=warm)
-    return dict(firstView=True, commandCache=regular, warm=warm, revision=revision, stamp=stamp, layout=layout,
+                       first_view=True, defer_pictures=bases_ready)
+    return dict(firstView=True, commandCache=regular, basesReady=bases_ready, revision=revision, stamp=stamp, layout=layout,
                 formPreview=preview, extensionForm=dict(minimal=minimal))
 
 
@@ -206,14 +206,25 @@ def command_stamps(dump, rel, files):
             rows = reader_core.core.Cache(b"{}").probe(dump.root, list(paths.values()))
             for i, (value, _) in zip(paths, rows, strict=True):
                 stamps[i] = encode(value)
-            return stamps
         except (OSError, ValueError, RuntimeError):
             pass
     for i, path in paths.items():
+        if stamps[i] is not None:
+            continue
+        target = dump.root / path
         try:
-            stamps[i] = encode(probe(str(dump.root / path)))
+            stamps[i] = encode(probe(str(target)))
         except (OSError, ValueError, RuntimeError):
             pass
+        # A stale dump index may still list deleted commands. Distinguish
+        # absence from a sharing violation or an unreliable file identity.
+        if stamps[i] is None:
+            try:
+                target.lstat()
+            except FileNotFoundError:
+                stamps[i] = "missing"
+            except OSError:
+                pass
     return stamps
 
 
