@@ -8,7 +8,8 @@ import tempfile
 from pathlib import Path
 from uuid import uuid4
 
-sys.path[:0] = [".tools", "ZCode/packages/desktop/one-c"]
+sys.path.insert(0, "ZCode/packages/desktop/one-c")
+sys.path.insert(0, ".tools")
 from platform1c import installed
 from playwright.sync_api import expect, sync_playwright
 from project_setup import run
@@ -509,8 +510,8 @@ def test(root, version):
             initial, extra = root / "out-main", root / "out-addon"
             page.fill("#wsTarget", str(initial))
             page.select_option("#wsEngine", "designer")
-            if not names.locator("tbody").count() and not page.locator("#wsReadExtensions").is_disabled():
-                page.click("#wsReadExtensions")
+            expect(page.locator("#wsReadExtensions")).to_have_text("Получить список")
+            page.click("#wsReadExtensions")
             expect(names).to_contain_text("Пример", timeout=90000)
             choose("Пример", extra)
             finish_export(initial, extra)
@@ -523,12 +524,11 @@ def test(root, version):
             check_database_rules(root, ib, page, open_update)
             open_update("Импортировать конфигурацию/расширение в проект…")
             expect(page.locator("#wsBase")).to_have_value("Демо · " + str(db))
-            expect(page.locator("#wsEngine")).to_have_value("ibcmd")
+            expect(page.locator("#wsEngine")).to_be_checked()
             expect(page.locator("#wsApply")).to_have_text("Импорт")
             expect(page.locator("#wsBack")).to_be_hidden()
             page.fill("#wsPath", str(root))
             page.fill("#wsLabel", "Копия")
-            page.click("#wsReadExtensions")
             expect(names).to_contain_text("Дополнение", timeout=60000)
             row("Дополнение").get_by_role("checkbox").check()
             page.click("#wsApply")
