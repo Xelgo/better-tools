@@ -1,6 +1,7 @@
 """Read-only batch IO for 1c-preview-core's FormContext, scoped to the open dump."""
 import base64
 import re
+from xml.etree import ElementTree as ET
 
 import form_bases
 import reader_core
@@ -22,7 +23,7 @@ def describe(dump, rel, raw):
     return dict(xml=raw.decode("utf-8-sig"), file=prefix + rel, title=".".join(part for part in title if part))
 
 
-def first_view(dump, rel, raw, revision, stamp):
+def first_view(dump, rel, raw, revision, stamp, *, catalog=False):
     """Read-only input for the renderer. The editor still needs a complete document."""
     preview = describe(dump, rel, raw)
     source = None
@@ -35,9 +36,15 @@ def first_view(dump, rel, raw, revision, stamp):
         if source:
             preview["base"] = source[1].decode("utf-8-sig")
             minimal = describe_changes(raw, source[1], []).get("minimal", False)
+    regular = not dump.external and not getattr(dump, "base_dump", None)
+    config = dump.form_bases.configuration
+    try:
+        bases_ready = catalog and regular and config is not None and config is dump.preview_configuration()
+    except (OSError, ValueError, ET.ParseError, LookupError):
+        bases_ready = False
     layout = dump.form(rel, raw, source=source, minimal=minimal, preview=preview,
-                       first_view=True)
-    return dict(firstView=True, revision=revision, stamp=stamp, layout=layout,
+                       first_view=True, defer_pictures=bases_ready)
+    return dict(firstView=True, commandCache=regular, basesReady=bases_ready, revision=revision, stamp=stamp, layout=layout,
                 formPreview=preview, extensionForm=dict(minimal=minimal))
 
 
@@ -91,7 +98,7 @@ def _target(dump, rel, name):
 
 def _resources(dump, rel, files, exists, cap, mode):
     read = getattr(reader_core.core, "form_files", None)
-    if not read or len(files) < 8:
+    if not read:
         return {}
     base = getattr(dump, "base_dump", None)
     results = {}
@@ -158,6 +165,69 @@ def _links(dump, files, cap):
     return result
 
 
+def command_stamps(dump, rel, files):
+    """FormContext compares opaque strings. Keep nanosecond stamps out of JS numbers."""
+    from sync_hashes import SystemStamp, stamp_reader
+
+    if not valid_form(rel) or not isinstance(files, list) or len(files) > 4096 or not dump.path(rel).is_file():
+        raise ValueError("FormContext")
+    if dump.external or getattr(dump, "base_dump", None):
+        return []
+    probe = stamp_reader(dump.root)
+    stamps = [None] * len(files)
+    if not probe:
+        return stamps
+    folders = {}
+    paths = {}
+    for i, name in enumerate(files):
+        if not isinstance(name, str) or len(name) > 1024:
+            continue
+        match = re.fullmatch(r"/project/cf/((?:(\w+)/)?\w+\.xml)", name)
+        if not match:
+            continue
+        folder = match[2] or ""
+        if folder not in folders:
+            try:
+                folders[folder] = checked(dump.root / folder)
+            except (OSError, ValueError, RuntimeError):
+                folders[folder] = None
+        if folders[folder] is not None:
+            paths[i] = match[1]
+
+    def encode(value):
+        if value:
+            return ":".join(map(str, [value[2], *value[:2], *value[3:]]))
+        return None
+
+    # One native query releases the GIL for the whole catalog. If a file is
+    # missing, the ordinary reader can still confirm the remaining entries.
+    if reader_core.core and isinstance(probe, SystemStamp) and paths:
+        try:
+            rows = reader_core.core.Cache(b"{}").probe(dump.root, list(paths.values()))
+            for i, (value, _) in zip(paths, rows, strict=True):
+                stamps[i] = encode(value)
+        except (OSError, ValueError, RuntimeError):
+            pass
+    for i, path in paths.items():
+        if stamps[i] is not None:
+            continue
+        target = dump.root / path
+        try:
+            stamps[i] = encode(probe(str(target)))
+        except (OSError, ValueError, RuntimeError):
+            pass
+        # A stale dump index may still list deleted commands. Distinguish
+        # absence from a sharing violation or an unreliable file identity.
+        if stamps[i] is None:
+            try:
+                target.lstat()
+            except FileNotFoundError:
+                stamps[i] = "missing"
+            except OSError:
+                pass
+    return stamps
+
+
 def batch(dump, rel, request):
     files = request["files"]
     if (not valid_form(rel) or not isinstance(files, list) or len(files) > 512
@@ -167,6 +237,7 @@ def batch(dump, rel, request):
     cap = min(_LIMIT, max(0, int(request.get("limit") or _LIMIT)))
     left = _LIMIT
     mode = request.get("filter")
+    stamps = command_stamps(dump, rel, files) if request.get("commandStamps") and not exists else None
     cached = (_links(dump, files, cap) if mode == "md-links" and not exists
               else _resources(dump, rel, files, exists, cap, mode))
     results = []
@@ -195,7 +266,7 @@ def batch(dump, rel, request):
         except (OSError, ValueError, RuntimeError):
             pass  # Missing and out-of-scope resources are unavailable to the renderer.
         results.append(value)
-    return {"items": results}
+    return {"items": results, "stamps": stamps} if stamps is not None else {"items": results}
 
 
 def compact(doc):

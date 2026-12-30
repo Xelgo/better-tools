@@ -33,25 +33,101 @@ window.formOpening = (() => {
       for (const info of Object.values(layout.listSources))
         info.canCreateBasedOn = targets.has(info.kind + "." + info.source);
     }
-    return { links, apply };
+    // Both consumers await the same promise, including any error.
+    return { links, apply, prefetch: () => { snapshot().catch(() => {}); } };
+  }
+
+  // Each project has the same virtual root. Keep at most three catalogs per window.
+  const catalogs = new Map();
+  async function commands(t, project, saved, signal) {
+    let current;
+    if (saved) {
+      const { files, stamps } = saved;
+      const result = await metadataTools.post("preview", {
+        path: t.path, formCommandStamps: files,
+      }, null, signal).catch(() => null);
+      signal.throwIfAborted();
+      if (result?.items.length === files.length && result.items.every((stamp, i) => stamp === stamps[i])) {
+        current = new Map(files.map((file, i) => [file, stamps[i]]));
+      } else if (catalogs.get(project) === saved) {
+        catalogs.delete(project);
+      }
+    }
+
+    function install(io, frame) {
+      const observed = new Map();
+      io.record = (files, { items, stamps }) => {
+        files.forEach((file, i) => {
+          // A later read may fail (locked file) or see a different revision.
+          // Only a confirmed absence can be reused as a negative result.
+          const stamp = stamps[i];
+          const consistent = !observed.has(file) || observed.get(file) === stamp;
+          const failed = items[i] == null ? stamp !== "missing" : stamp === "missing";
+          observed.set(file, failed || !consistent ? null : stamp);
+        });
+      };
+      io.cacheGet = async (root, key) => {
+        if (!key.startsWith("command-catalog:")) return null;
+        // On a cold opening the renderer requests this catalog after the first view.
+        frame.bases?.prefetch();
+        if (current && saved.root === root && saved.key === key) return saved.value;
+        io.commandStamps = true;
+        return null;
+      };
+      io.statMany = files => files.map(file => current?.get(file));
+      io.cachePut = (root, key, value) => {
+        if (!key.startsWith("command-catalog:")) return;
+        io.commandStamps = false;
+        if (signal.aborted || projects.forPath(t.path)?.project.path !== project) return;
+        catalogs.delete(project);
+        if (value.length > 16 * 1024 * 1024) return;
+        // Bind dependencies to the stamps taken before reading those exact bytes.
+        const data = JSON.parse(value);
+        if (!data.deps?.length) return;
+        const files = data.deps.map(row => row[0]);
+        const versions = files.map(file => observed.get(file));
+        if (!versions.every(Boolean)) return;
+        data.deps = files.map((file, i) => [file, versions[i]]);
+        // ConfigDumpInfo takes precedence when it appears after a fallback to Configuration.
+        if (files[0] === "/project/cf/Configuration.xml") {
+          files.push("/project/cf/ConfigDumpInfo.xml");
+          versions.push("missing");
+        }
+        if (files.length > 4096) return;
+        if (catalogs.size >= 3) catalogs.delete(catalogs.keys().next().value);
+        catalogs.set(project, { root, key, value: JSON.stringify(data), files, stamps: versions });
+      };
+    }
+    return { install, verified: !!current };
   }
 
   async function read(t, controller) {
     const { signal } = controller;
+    const project = projects.forPath(t.path)?.project;
+    const saved = catalogs.get(project?.path);
     const url = "document?path=" + encodeURIComponent(t.path);
     async function request(format) {
-      const response = await apiFetch(url, { headers: { "X-Better-Tools-Form": format }, signal });
+      const headers = { "X-Better-Tools-Form": format };
+      if (format === "open-v1" && saved) headers["X-Better-Tools-Commands"] = "candidate";
+      const response = await apiFetch(url, { headers, signal });
       const result = await response.json();
       if (!response.ok) throw Object.assign(Error(result.error), { status: response.status });
       signal.throwIfAborted();
       return result;
     }
+    const firstView = request("open-v1");
     const frame = formCoreBridge.start(t);
-    const view = await request("open-v1");
+    const view = await firstView;
     if (!view.firstView) return view;
+    const index = bases(t, signal);
+    if (view.commandCache && project?.kind === "configuration") {
+      // Check the two indexes in parallel. A miss never waits for BasedOn to finish.
+      if (view.basesReady && view.layout.pendingBases) index.prefetch();
+      frame.commands = await commands(t, project.path, saved, signal);
+      signal.throwIfAborted();
+    }
     const prepared = Promise.withResolvers();
     controller.prioritize = prepared.resolve;
-    const index = bases(t, signal);
     const visible = formCoreBridge.first(frame, view, prepared.resolve, index);
     const aborted = () => prepared.reject(signal.reason);
     signal.addEventListener("abort", aborted, { once: true });
@@ -163,9 +239,9 @@ window.formOpening = (() => {
       }
       task.signal.addEventListener("abort", unlock, { once: true });
       try {
-        for (let i = 0; i < rows.length; i += 64) {
-          host.insertAdjacentHTML("beforeend", rows.slice(i, i + 64).join(""));
-          await new Promise(done => requestAnimationFrame(done));
+        for (let i = 0; i < rows.length; i += 128) {
+          host.insertAdjacentHTML("beforeend", rows.slice(i, i + 128).join(""));
+          await yieldInput();
           if (task.signal.aborted) return false;
         }
         return true;

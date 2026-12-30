@@ -26,9 +26,8 @@ class Entry:
 def project(kind, stamp, size, raw):
     refs = frozenset()
     if b"</BasedOn>" in raw:
-        from metadata import xml
         try:
-            items = xml(raw).findall(kind + "/Properties/BasedOn/Item")
+            items = ET.fromstring(raw).findall("{*}" + kind + "/{*}Properties/{*}BasedOn/{*}Item")
             refs = frozenset((ref.text or "").strip() for ref in items)
         except (ValueError, ET.ParseError, LookupError):
             pass  # The preview still needs the original fragment even for malformed XML.
@@ -46,6 +45,7 @@ class Index:
     def __init__(self):
         self.lock = Lock()
         self.entries = {}
+        self.configuration = None
 
     def _fallback(self, dump, rel, kind, stamp, limit):
         file = dump.path(rel)
@@ -111,7 +111,8 @@ class Index:
     def snapshot(self, dump, stop=None):
         if dump.external or not dump.path("Configuration.xml").is_file():
             return set(), {}
-        objects = {object_path(kind, name): kind for kind, name in dump.preview_configuration().objects
+        config = dump.preview_configuration()
+        objects = {object_path(kind, name): kind for kind, name in config.objects
                    if (kind in _EDITABLE or kind in _CLASSES) and name.isidentifier()}
         entries = self.read(dump, objects, stop)
         if entries is None:
@@ -120,4 +121,5 @@ class Index:
         for rel, item in entries.items():
             if item and objects[rel] in _EDITABLE:
                 refs.update(item.refs)
+        self.configuration = config
         return refs, entries

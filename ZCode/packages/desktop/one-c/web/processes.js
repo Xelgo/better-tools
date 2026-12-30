@@ -417,6 +417,7 @@ window.createProcesses = ({ modal, post, progress, refreshProgress, openReview }
     // status() replaces the text node even if the new text is identical.
     if (!last && request && request.status !== $("status").firstChild) return;
     const message = current.message.split("\n")[0];
+    if (current.build && current.state !== "error" && showsSkipped()) return;
     if (!last || last.state !== current.state || last.message.split("\n")[0] !== message)
       status(message, current.state === "error", false);
   }

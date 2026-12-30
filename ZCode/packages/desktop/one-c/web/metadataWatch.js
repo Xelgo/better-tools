@@ -15,7 +15,7 @@ window.linkProjectTree = (project, treeData) => {
     if (!languages.some(n => n.label === name && n.extensionOrigin !== "unknown")) continue;
     delete t.borrowWarning.languageWarning;
     if (!t.borrowWarning.listWarning && !t.borrowWarning.formWarning) delete t.borrowWarning;
-    if (t === active) mark(t);
+    if (active && ownerTab(t) === ownerTab(active)) mark(active);
   }
 };
 
@@ -97,8 +97,11 @@ window.reloadModule = (t, doc, { agent = false, notified = false } = {}) => {
   // 内容变更通知会清除提示。保留被替换的草稿，直到用户编辑或保存，文件重载也并入同一步撤销。
   const replaced = !t.dirty && t.mcpNotice;
   const warning = !t.dirty && t.borrowWarning;
+  // 重读模块时 Monaco 会同步触发 mark，暂时把模块标为已修改。保留所属表单的提示。
+  const skipped = !t.dirty && t.formTab?.skippedWarning;
   const changed = window.reloadText(t, text, agent || replaced, replaced);
   if (warning) t.borrowWarning = warning;
+  if (skipped) t.formTab.skippedWarning = skipped;
   t.savedText = doc.text;
   if (t.mode === "bsl" && wasLocked !== (t.support === 0)) bslContext.attach(t);
   const merged = draft && text.replace(/\r\n?/g, "\n") !== doc.text.replace(/\r\n?/g, "\n");
@@ -259,6 +262,21 @@ window.watchMetadata = () => {
     return result;
   }
 
+  function rememberRowFocus(t) {
+    for (const [panel, key] of [["formData", "field"], ["outline", "ref"]]) {
+      const host = $(panel);
+      const doc = host.ownerDocument;
+      const row = doc.activeElement;
+      const id = row?.dataset[key];
+      if (!id || !host.contains(row) || id !== (t.formMember?.id || t.ref)) continue;
+      return () => {
+        if (row.isConnected || doc.activeElement !== doc.body || active !== t ||
+            id !== (t.formMember?.id || t.ref) || host.ownerDocument !== doc) return;
+        host.querySelector(`button[data-${key}="${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
+      };
+    }
+  }
+
   async function update(n, manual, typeOnly = false, dependencies = false) {
     const project = projects.forPath(n.path);
     if (!project) return;
@@ -305,7 +323,8 @@ window.watchMetadata = () => {
       await formBindings.syncModule(n);
       if (active === n && !editing(n) && (repaint || manual)) {
         // 保存后的文件通知会刷新已展开的引用字段。只在表单和节点未替换时恢复当前属性的焦点。
-        const restore = !changed && previous === n.byId ? window.rememberPaletteFocus(n) : null;
+        const restore = !changed && previous === n.byId
+          ? rememberRowFocus(n) || window.rememberPaletteFocus(n) : null;
         paintDocument(n);
         restore?.();
       }

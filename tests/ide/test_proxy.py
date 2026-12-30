@@ -157,7 +157,8 @@ class HttpProxy(StreamRequestHandler):
                 name, value = header.split(": ", 1)
                 headers[name.lower()] = value
             kind, _, value = headers.get("proxy-authorization", "").partition(" ")
-            server.seen.append((line.split()[1], kind))
+            address = line.split()[1]
+            server.seen.append((address, kind))
             if server.auth == "refuse":
                 self.wfile.write(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n")
                 continue
@@ -170,16 +171,17 @@ class HttpProxy(StreamRequestHandler):
                 if status == 0x90312:
                     offers = [f"{kind} {token}"]
                 else:
-                    server.users.append(windows.user() if status == 0 else hex(status))
+                    server.users.append((address, windows.user() if status == 0 else hex(status)))
                     windows, offers = None, offers if status else []
             elif way == "ntlm":
                 message = base64.b64decode(value)
                 if message[8] == 1:
                     offers = ["NTLM " + ntlm_challenge()]
                 else:
-                    server.users.append(ntlm_user(message))
+                    user = ntlm_user(message)
+                    server.users.append((address, user))
                     # The answer to the password is not checked, only the name shows a wrong encoding.
-                    offers = [] if server.users[-1].isascii() else offers
+                    offers = [] if user.isascii() else offers
             elif (way == "basic" and base64.b64decode(value).decode() == f"{LOGIN}:{PASSWORD}"
                     or way == "digest" and digest_accepted(value)):
                 offers = []
@@ -191,6 +193,11 @@ class HttpProxy(StreamRequestHandler):
                 self.wfile.write(b"HTTP/1.1 200 Connected\r\n\r\n")
                 relay(self.connection, target)
             return
+
+
+def users_for(server, address):
+    # Other programs also use the system proxy. Keep every attempt for this CONNECT target.
+    return [user for target, user in server.users if target == address]
 
 
 class SocksProxy(StreamRequestHandler):
@@ -324,10 +331,10 @@ class Proxies(unittest.TestCase):
                 self.check(self.form(server, login=LOGIN, password=PASSWORD))
             return
         self.check(self.form(server, login=LOGIN, password=PASSWORD))
-        self.assertEqual(server.users, ["user"])
+        self.assertEqual(server.users, [("api.github.com:443", "user")])
         if os.name == "nt":
             self.check(self.form(server))
-            self.assertEqual(server.users[-1].lower(), os.environ["USERNAME"].lower())
+            self.assertEqual(server.users[-1][1].lower(), os.environ["USERNAME"].lower())
         with self.assertRaisesRegex(proxy.SignInError, "латинские"):
             self.check(self.form(server, login="юзер", password=PASSWORD))
         # The same letters in the address of the system.
@@ -967,7 +974,8 @@ class NativeProxies(Proxies):
                 # Not for curl: the sign-in with NTLM and an exception for one name without the names below it.
                 # These settings belong to the whole system: programs of Windows, such as Edge, come here too.
                 self.assertEqual({host for host, _ in server.seen if "github" in host}, {"api.github.com:443"})
-                self.assertEqual({*server.users}, {f"{os.environ['COMPUTERNAME']}\\{os.environ['USERNAME']}"})
+                self.assertEqual(set(users_for(server, "api.github.com:443")),
+                                 {f"{os.environ['COMPUTERNAME']}\\{os.environ['USERNAME']}"})
                 self.starter("remove", "1.2.3")
         # This setting means SOCKS4, and the proxy of the test does not know it. Only curl tries.
         address = "127.0.0.1:%d" % self.proxy(SocksProxy).server_address[1]
@@ -1000,7 +1008,8 @@ class NativeProxies(Proxies):
         # Other programs of Windows, such as Edge, use the script of the system too.
         for server, expected in ((first, "api.github.com:443"), (second, "github.com:443")):
             self.assertEqual({host for host, _ in server.seen if "github" in host}, {expected})
-        self.assertEqual(second.users, [f"{os.environ['COMPUTERNAME']}\\{os.environ['USERNAME']}"])
+        self.assertEqual(users_for(second, "github.com:443"),
+                         [f"{os.environ['COMPUTERNAME']}\\{os.environ['USERNAME']}"])
 
     @unittest.skipUnless(os.name == "nt", "The library of Windows runs the script")
     def test_script_without_http_proxy(self):
@@ -1027,7 +1036,7 @@ class NativeProxies(Proxies):
                 with self.subTest(auth=auth, login=login):
                     server = self.proxy(auth=auth, windows=True)
                     self.check(self.form(server, login=login, password=password))
-                    self.assertEqual(server.users, [f"{computer}\\{name}"])
+                    self.assertEqual(server.users, [("api.github.com:443", f"{computer}\\{name}")])
         # One attempt for every way, the account must not be locked.
         for auth, login, refused, kinds in (
                 ("negotiate ntlm digest basic", USER, 2, ["Negotiate", "NTLM"]),
@@ -1040,7 +1049,7 @@ class NativeProxies(Proxies):
             with self.subTest(auth, login=login):
                 with self.assertRaisesRegex(StarterError, "требует вход"):
                     self.check(self.form(server, login=login, password="wrong"))
-                self.assertEqual(server.users, ["0x8009030c"] * refused)
+                self.assertEqual(server.users, [("api.github.com:443", "0x8009030c")] * refused)
                 # Negotiate and NTLM need two messages for one attempt.
                 messages = [kind for kind in kinds for _ in range(2 if kind in ("Negotiate", "NTLM") else 1)]
                 self.assertEqual([kind for _, kind in server.seen if kind], messages)
@@ -1072,7 +1081,7 @@ class NativeProxies(Proxies):
                         with self.assertRaisesRegex(StarterError, "HTTP 401"):
                             self.check({"mode": "system"})
                         # The proxy has got the account, so the starter was ready to give it.
-                        self.assertEqual(len(server.users), through)
+                        self.assertEqual(len(users_for(server, "api.github.com:443")), through)
         self.assertEqual(len(GitHub.requests), 14)
         self.assertFalse([headers for _, headers in GitHub.requests if "Authorization" in headers])
 
@@ -1081,13 +1090,13 @@ class NativeProxies(Proxies):
             return super().test_ntlm()
         server = self.proxy(auth="ntlm")
         self.check(self.form(server, login=LOGIN, password=PASSWORD))
-        self.assertEqual(server.users, ["user"])
+        self.assertEqual(server.users, [("api.github.com:443", "user")])
         # The same letters in the address of the system.
         server = self.proxy(auth="ntlm", windows=True)
         address = f"http://{quote(USER)}:{quote(PASSWORD)}@127.0.0.1:{server.server_address[1]}"
         with patch.dict(os.environ, https_proxy=address):
             self.check({"mode": "system"})
-        self.assertEqual(server.users, [f"{os.environ['COMPUTERNAME']}\\{USER}"])
+        self.assertEqual(server.users, [("api.github.com:443", f"{os.environ['COMPUTERNAME']}\\{USER}")])
 
     @contextmanager
     def direct(self, *hosts, alive=True):

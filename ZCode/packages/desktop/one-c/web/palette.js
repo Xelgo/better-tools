@@ -373,8 +373,10 @@ function bindingAction(t, p) {
   if (p.key === "DataPath") return window.formDataPathAction(t, parts);
 }
 function paintPalette(t, editing) {
-  if (active === t && t.mode !== "bsl" && !t.dirty && !t.borrowWarning)
-    status(supportEditor.label(t.byId?.get(t.ref)?.support ?? t.support));
+  if (active === t && t.mode !== "bsl" && !t.dirty) {
+    if (t.skippedWarning) status(tabWarningText(t), true, false);
+    else if (!t.borrowWarning) status(supportEditor.label(t.byId?.get(t.ref)?.support ?? t.support));
+  }
   const area = $("palette"), help = $("propHelp"), subject = $("subject");
   const compare = formPropertyGroups.comparison(t);
   const q = normalized(t.propQuery);
