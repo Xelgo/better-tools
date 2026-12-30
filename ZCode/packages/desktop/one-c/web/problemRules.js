@@ -47,7 +47,8 @@ window.problemRules = (() => {
     `
     CodeBlockBeforeSub GlobalContextMethodCollision8312 IncorrectUseOfStrTemplate
     MissingEventSubscriptionHandler ProcedureReturnsValue QueryToMissingMetadata ThisObjectAssign
-    UnaryPlusInConcatenation UnsafeSafeModeMethodCall WrongUseFunctionProceedWithCall`,
+    UnaryPlusInConcatenation UnionFieldCountMismatch UnknownPredefinedValueInQuery
+    UnsafeSafeModeMethodCall WrongUseFunctionProceedWithCall`,
   );
   add(
     "CRITICAL",

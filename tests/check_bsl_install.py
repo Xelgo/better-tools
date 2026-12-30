@@ -5,7 +5,8 @@ import sys
 from zipfile import ZipFile
 from tempfile import TemporaryDirectory
 
-sys.path.insert(0, ".tools")
+sys.path[:0] = [".tools", "ZCode/packages/desktop/one-c"]
+from bsl_install import VERSION
 from playwright.sync_api import expect, sync_playwright
 from clean_dump import dump, launch, open_module, serve, OBJECT_MODULE
 
@@ -40,9 +41,9 @@ def check(browser, base, binary):
         page.click("#bslDismiss")
         badge.click()
         expect(page.locator("#bslRelease")).to_have_attribute(
-            "href", "https://github.com/itrous/bsl-analyzer/releases/tag/v0.4.10")
+            "href", f"https://github.com/itrous/bsl-analyzer/releases/tag/v{VERSION}")
         name = page.locator("#bslAsset").inner_text()
-        target = base / "profile/one-c/tools/bsl-analyzer/upstream/v0.4.10"
+        target = base / f"profile/one-c/tools/bsl-analyzer/upstream/v{VERSION}"
         assert not (runtime / "tools").exists()
         assert not list(target.glob("*/*"))
         install = page.locator('.processChain[data-chain="bsl-install"]')
@@ -78,7 +79,7 @@ def check(browser, base, binary):
         expect(install).to_have_attribute("data-state", "done", timeout=150000)
         assert len(list(target.glob("*/*"))) == 1
         expect(badge).to_have_attribute("data-state", "ready", timeout=150000)
-        expect(badge).to_contain_text("0.4.10")
+        expect(badge).to_contain_text(VERSION)
         expect(page.locator("#checkProject")).to_be_enabled()
         page.wait_for_function("""() => monaco.editor.getModelMarkers({resource:editor.getModel().uri})
             .some(m => m.severity === monaco.MarkerSeverity.Error)""")

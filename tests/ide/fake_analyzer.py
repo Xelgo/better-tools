@@ -1,4 +1,4 @@
-"""Stand-in for BSL Analyzer 0.4.10 over stdio: diagnostics are marker words in the text.
+"""Stand-in for BSL Analyzer 0.4.11 over stdio: diagnostics are marker words in the text.
 
 Like the original, it reports a document only after didOpen or didChange and lets checks of one
 document see the text of the others. A closed document falls back to its file, and without a file
@@ -132,7 +132,7 @@ while True:
                 (package / "platform_data.json").write_bytes(b"corpus")
                 (package / "source.json").write_text(json.dumps(source))
                 current.write_text(key)
-        send(id=message["id"], result=dict(serverInfo=dict(version="0.4.10"), capabilities=dict(
+        send(id=message["id"], result=dict(serverInfo=dict(version="0.4.11"), capabilities=dict(
             documentHighlightProvider=enabled("assist"))))
     elif method == "initialized":
         threading.Thread(target=loaded, daemon=True).start()
