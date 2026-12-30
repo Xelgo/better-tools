@@ -229,6 +229,9 @@ function selectItem(t, ref, focus = true, inspect = true, event, member = null, 
 }
 function paintDocument(t, focus = false, returningToForm = false) {
   clearTimeout(t.previewTimer);
+  // Отложенная перерисовка снята: строки собраны из текущего документа. Во время переноса
+  // документ ещё не перечитан, поэтому признак остаётся до следующего прохода.
+  if (!formDrag.holds(t)) t.pendingPaint = false;
   if (!t.byId.has(t.ref)) t.ref = t.doc.nodes[0].id;
   if (t.mode === "object") window.renderObjectEditor(t);
   const start = performance.now();

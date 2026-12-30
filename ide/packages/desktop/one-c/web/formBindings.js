@@ -15,7 +15,12 @@ window.formBindings = (() => {
     if (!t.doc.bindingInfo || t.doc.bindingInfo.moduleRevision === "missing") return;
     if (!t.n.children.some((n) => n.kind === "bsl")) {
       refreshChildren(t, await api("children", t.n.path));
-      if (active === t) await activate(t);
+      // Строки под мышью не меняем: форму с кнопкой модуля нарисует конец переноса.
+      const show = async () => {
+        if (formDrag.holds(t)) formDrag.defer(t, () => show().catch(error));
+        else if (active === t) await activate(t);
+      };
+      await show();
     }
     const m = t.moduleTab;
     if (!m?.ready || m.dirty || m.saving || m.revision === t.doc.bindingInfo.moduleRevision) return;

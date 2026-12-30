@@ -3,10 +3,11 @@
 from language import current, tr
 import os
 import subprocess
+import sys
 import threading
 import weakref
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar, copy_context
 from pathlib import Path
 from uuid import uuid4
@@ -164,7 +165,10 @@ def run_batch(args, *, cwd=None, capture_output=False, timeout=None, password=No
     if (ibcmd_user or password is not None) and not ibcmd:
         raise ValueError(tr("Пароль разрешён только для ibcmd"))
     control = _current.get()
-    with _guard:
+    stdin = subprocess.PIPE if ibcmd_user or password is not None or db_password is not None else subprocess.DEVNULL
+    input_stream = (ibcmd_auth.seekable_stdin(password, user=ibcmd_user, db_password=db_password)
+                    if ibcmd and sys.platform.startswith("linux") and stdin == subprocess.PIPE else nullcontext(stdin))
+    with input_stream as stdin, _guard:
         if control:
             control.check()
         if _closing:
@@ -173,7 +177,7 @@ def run_batch(args, *, cwd=None, capture_output=False, timeout=None, password=No
             args, client_base, batch=True,
             cwd=cwd,
             env=env,
-            stdin=subprocess.PIPE if ibcmd_user or password is not None or db_password is not None else subprocess.DEVNULL,
+            stdin=stdin,
             stdout=output,
             stderr=output,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),

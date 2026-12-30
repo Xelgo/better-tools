@@ -21,6 +21,7 @@ sys.path.insert(
 import app
 import check_forms
 from check_forms import expect, sync_playwright
+from creation import replace_checked
 from storage import root_key
 
 # The request transport of the MCP adapter. Its tool layer needs packages that the CI does not install.
@@ -91,7 +92,9 @@ class LiveRefresh(unittest.TestCase):
         self.assertIn(old, text)
         stage = self.folder / "stage"
         stage.write_text(text.replace(old, new), "utf-8-sig")
-        stage.replace(file)
+        # Windows does not replace a file that is open for reading, whatever its sharing mode is.
+        # Git and the IDE itself repeat the attempt until the short background reading ends.
+        replace_checked(stage, file, lambda: None)
 
     def scenario(self, area, native):
         self.serve(area, native)

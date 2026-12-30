@@ -11,6 +11,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[cfg(target_os = "linux")]
+use std::os::unix::process::CommandExt;
+
 pub fn hidden(program: &Path) -> Command {
     #[allow(unused_mut)]
     let mut command = Command::new(program);
@@ -156,8 +159,10 @@ impl Reader {
     }
 
     pub fn start(&mut self, root: &Path, debug: impl Fn(bool) + Send + 'static) -> Result<String> {
-        let mut child = self.command("app.py")
-            .args(["--native", "--stdio-parent"]).arg(root)
+        let mut command = self.command("app.py");
+        #[cfg(target_os = "linux")]
+        command.process_group(0);
+        let mut child = command.args(["--native", "--stdio-parent"]).arg(root)
             .stdin(Stdio::piped()).spawn()?;
         let output = child.stdout.take().unwrap();
         self.child = Some(child);
@@ -194,19 +199,73 @@ pub fn port(url: &str) -> Option<u16> {
         .parse::<u16>().ok().filter(|p| *p > 0)
 }
 
+fn stop_child(child: &mut Child, timeout: Duration) {
+    drop(child.stdin.take());
+    let deadline = Instant::now() + timeout;
+    while child.try_wait().is_ok_and(|status| status.is_none()) {
+        if Instant::now() >= deadline {
+            force_stop(child);
+            let _ = child.wait();
+            break;
+        }
+        thread::sleep(Duration::from_millis(40));
+    }
+}
+
+fn force_stop(child: &mut Child) {
+    #[cfg(target_os = "linux")]
+    if let Ok(group) = libc::pid_t::try_from(child.id()) {
+        // This unreaped child started as the leader of a new process group.
+        // Interactive 1C clients start outside it.
+        if group > 1 && unsafe { libc::killpg(group, libc::SIGKILL) } == 0 {
+            return;
+        }
+    }
+    let _ = child.kill();
+}
+
 impl Drop for Reader {
     fn drop(&mut self) {
         if let Some(mut child) = self.child.take() {
-            drop(child.stdin.take());
-            let deadline = Instant::now() + Duration::from_secs(8);
-            while child.try_wait().is_ok_and(|s| s.is_none()) {
-                if Instant::now() >= deadline {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    break;
-                }
-                thread::sleep(Duration::from_millis(40));
-            }
+            stop_child(&mut child, Duration::from_secs(8));
         }
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+    use std::{fs::File, os::fd::AsRawFd};
+
+    #[test]
+    fn timeout_stops_reader_group_and_releases_agent_lock() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let lock = temp.path().join("agent.lock");
+        let code = r#"
+import fcntl, os, sys, time
+if os.fork() == 0:
+    with open(sys.argv[1], "w") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        print("locked", flush=True)
+        time.sleep(6)
+    os._exit(0)
+os.wait()
+"#;
+        let mut child = Command::new("python3").args(["-B", "-c", code]).arg(&lock)
+            .process_group(0).stdout(Stdio::piped()).spawn()?;
+        let mut stdout = BufReader::new(child.stdout.take().unwrap());
+        let mut ready = String::new();
+        stdout.read_line(&mut ready)?;
+        assert_eq!(ready.trim(), "locked");
+        let handle = File::open(lock)?;
+        let try_lock = || unsafe { libc::flock(handle.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0;
+        assert!(!try_lock());
+        stop_child(&mut child, Duration::ZERO);
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !try_lock() {
+            assert!(Instant::now() < deadline, "Agent still holds the lock after reader shutdown");
+            thread::sleep(Duration::from_millis(20));
+        }
+        Ok(())
     }
 }

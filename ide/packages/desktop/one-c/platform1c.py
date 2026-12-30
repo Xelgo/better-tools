@@ -506,6 +506,7 @@ class Platform:
             try:
                 client = client_auth.spawn(
                     args, base, creationflags=getattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0),
+                    start_new_session=sys.platform.startswith("linux"),
                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
                 )
             except Exception:

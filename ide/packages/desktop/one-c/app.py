@@ -12,6 +12,7 @@ from pathlib import Path
 import re
 import select
 import shutil
+import signal
 import socket
 import sys
 import tempfile
@@ -1655,10 +1656,19 @@ class Handler(BaseHTTPRequestHandler):
 
 class WorkspaceServer(ThreadingHTTPServer):
     mcp_enabled = False
+    stop_requested = False
     # Windows 的 SO_REUSEADDR 允许第二个进程抢占正在监听的端口。
     allow_reuse_address = os.name != "nt"
     # Страница открывает много коротких соединений. При полной очереди Windows сразу отказывает браузеру.
     request_queue_size = 128
+
+    def request_stop(self, _signal, _frame):
+        # A signal can interrupt a lock holder. Shut down from the server loop.
+        self.stop_requested = True
+
+    def service_actions(self):
+        if self.stop_requested:
+            raise SystemExit(0)
 
     def server_bind(self):
         self.proxy = mcp_proxy.Proxy()
@@ -1705,42 +1715,47 @@ def run(root,port=None,stdio_parent=False,electron_bsl=False,native=False):
         server = WorkspaceServer(('127.0.0.1',port),Handler)
     except OSError as exc:
         raise ValueError(tr("Порт MCP {port} занят или недоступен. Проверьте настройки рабочей области (F2).", {'port': format(port)})) from exc
-    with server, workspace_mcp.reader_lock(dump.root, desktop=desktop) if managed else nullcontext():
+    lock = workspace_mcp.reader_lock(dump.root, desktop=desktop) if managed else nullcontext()
+    with server, lock, ExitStack() as lifetime:
         server.workspace_key = root_key(dump.root)
         server.mcp_enabled = enabled
         host = ElectronHost() if electron_bsl else None
         server.workspace=Workspace(dump, analyzer_host=host)
         server.writer=server.workspace.writer
         server.workspace.notify_import = server.modules.workspace
-        with using(ide_settings.request_language(server.workspace, os.environ.get("ONEC_SYSTEM_LANGUAGE", "ru"))):
-            server.workspace.start_guard()
-            server.workspace.start_main_connection()
-            server.workspace.snapshots.start()
-        if stdio_parent or host:
-            # py.exe 是启动器。父进程关闭管道后由实际运行的 Python 结束服务。
-            def watch_parent():
-                try:
-                    if host:
-                        host.serve()
-                    else:
-                        sys.stdin.buffer.read(1)
-                finally:
+        if (sys.platform.startswith("linux") and not electron_bsl
+                and threading.current_thread() is threading.main_thread()):
+            previous = signal.signal(signal.SIGTERM, server.request_stop)
+            lifetime.callback(signal.signal, signal.SIGTERM, previous)
+        try:
+            with using(ide_settings.request_language(server.workspace, os.environ.get("ONEC_SYSTEM_LANGUAGE", "ru"))):
+                server.workspace.start_guard()
+                server.workspace.start_main_connection()
+                server.workspace.snapshots.start()
+            if stdio_parent or host:
+                # py.exe 是启动器。父进程关闭管道后由实际运行的 Python 结束服务。
+                def watch_parent():
                     try:
-                        stop_processes(server.workspace)
+                        if host:
+                            host.serve()
+                        else:
+                            # SIGTERM can finish the reader while this wait is still blocked.
+                            os.read(sys.stdin.fileno(), 1)
                     finally:
                         server.shutdown()
-            threading.Thread(target=watch_parent, daemon=True).start()
-        print(workspace_mcp.server_url(server.server_port) + "/", flush=True)
-        if native:
-            server.workspace.platform.on_debug_stop = notify_debug_window
-        try:
+                threading.Thread(target=watch_parent, daemon=True).start()
+            print(workspace_mcp.server_url(server.server_port) + "/", flush=True)
+            if native:
+                server.workspace.platform.on_debug_stop = notify_debug_window
             server.serve_forever()
         finally:
-            server.proxy.close()
             try:
                 stop_processes(server.workspace)
             finally:
-                server.workspace.close()
+                try:
+                    server.proxy.close()
+                finally:
+                    server.workspace.close()
 
 
 if __name__=='__main__':

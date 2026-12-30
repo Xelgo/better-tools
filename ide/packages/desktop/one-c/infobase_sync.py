@@ -3,6 +3,7 @@
 from language import localized, tr
 import json
 import os
+import re
 import server_database
 from storage import temporary_directory
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -11,7 +12,7 @@ from pathlib import Path
 from xml.etree import ElementTree as ET
 
 from incremental import FullPlan, PartialPlan, VersionIndex, apply_step, command_line_plan, module_plan
-from incoming import emptied_modules, missing_files, selected_files, selection
+from incoming import Incomplete, emptied_modules, missing_files, selected_files, selection
 from merge_support import RULES, matches_snapshot
 from metadata import NO_DELIVERIES
 from metadata_merge import Comparison, changed_files, read
@@ -41,10 +42,12 @@ def full_export_required(error):
 
 def requires_full_dump(output):
     reason = output.casefold()
-    return any(msg in reason for msg in (
+    if any(msg in reason for msg in (
         "требуется экспортировать конфигурацию полностью", "необходимо выполнить полную выгрузку",
         "full export is required", "full dump is required", "configuration must be exported in full",
-    ))
+    )):
+        return True
+    return re.search(r"(?:^|[.\n])\s*export a full configuration(?:[.\r\n]|$)", reason) is not None
 
 
 def missing_extension(name, message):
@@ -694,15 +697,21 @@ class Update:
         if not source.is_dir() and previous and self.mode == "auto" and self.generations.get(name):
             partial = review.folder / f"index-{number}"
             execution = current_execution(base)
+            source_files = self.baselines[name].get("files")
             paths = selected_files(partial, previous, current, designer=not execution.ibsrv and not execution.ibcmd,
-                                   stop=activity.control.stopped)
-            if not paths and execution.ibsrv and (scope := selection(previous, current)):
+                                   stop=activity.control.stopped, project=Path(self.projects[name]["path"]),
+                                   baseline=source_files)
+            if isinstance(paths, Incomplete) and execution.ibsrv and (scope := selection(previous, current)):
                 # 部分平台只导出对象描述而省略关联文件，按元数据名补取后重新验证闭包。
                 activity.step(tr("{value} · Выгрузка объектов", {'value': (self.projects[name]["label"])}),
                               execution.session.label + " · config dump-config-to-files --list-file")
                 with count_export(activity, partial):
                     export_objects(folder, base, partial, name, scope.objects, activity.returned)
-                paths = selected_files(partial, previous, current)
+                paths = selected_files(partial, previous, current, project=Path(self.projects[name]["path"]),
+                                       baseline=source_files)
+                if isinstance(paths, Incomplete):
+                    # Запрос не дополнил ответ: дальше только полная выгрузка.
+                    paths = None
             if paths and not name and RULES not in paths:
                 root = Path(self.projects[name]["path"])
                 raw = read(root, RULES)

@@ -499,6 +499,11 @@ class GitStart(Repository):
                 path = Path(trial("rev-parse", "--show-toplevel").strip())
                 self.assertTrue(path.is_relative_to(self.workspace.runtime))
                 self.assertEqual(trial("rev-parse", "HEAD").strip(), self.head)
+                # The trial must not start a second monitor that races directory cleanup.
+                monitor = subprocess.run(["git", "-C", str(path), "fsmonitor--daemon", "status"],
+                                         capture_output=True)
+                self.assertEqual(monitor.returncode, 1, monitor.stderr)
+            git(self.repo, "fsmonitor--daemon", "status")
             self.assertFalse(path.exists())
             self.assertEqual(git(self.repo, "worktree", "list", "--porcelain"), before)
 

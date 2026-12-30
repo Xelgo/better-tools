@@ -380,6 +380,7 @@ class Operations(OperationsFixture):
         self.assertEqual(git(self.repo, "status", "--porcelain"), "")
 
     def test_sparse_trial_and_relative_hook(self):
+        git(self.repo, "config", "core.fsmonitor", ".local-hooks/monitor")
         run = git_workspace.run
         config = self.repo / ".git/config"
         before = config.read_bytes()
@@ -392,6 +393,7 @@ class Operations(OperationsFixture):
                 self.assertTrue(trial.is_relative_to(self.workspace.runtime))
                 self.assertFalse((trial / "cf/Configuration.xml").exists())
                 self.assertIn("core.longpaths=true", args)
+                self.assertNotIn("core.fsmonitor=false", args)
             return run(root, args, **kwargs)
 
         with patch.object(git_workspace, "run", inspect):
