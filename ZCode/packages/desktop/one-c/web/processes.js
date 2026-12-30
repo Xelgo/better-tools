@@ -386,7 +386,8 @@ window.createProcesses = ({ modal, post, progress, refreshProgress, openReview }
     for (const key of deadlines.keys()) if (!keys.has(key)) deadlines.delete(key);
     activeJobs = active;
     render(job);
-    return active.length > 0 || bslContext.installing;
+    // 首次进度快照可能早于 BSL 启动，返回时启动通知已经发出，仍需继续轮询。
+    return active.length > 0 || bslContext.installing || bslContext.starting;
   }
 
   function indicator(job, jobs, active, previous) {

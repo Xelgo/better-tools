@@ -1,10 +1,11 @@
 """Inspect every target before loading XML and keep synchronization state in the workspace."""
 
-from language import tr
+from language import localized, tr
 import json
 import os
 import server_database
 from storage import temporary_directory
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from hashlib import sha256
 from pathlib import Path
 from xml.etree import ElementTree as ET
@@ -19,6 +20,7 @@ from process_log import PlatformFailure
 from export_progress import count_export
 from platform_execution import current_execution
 from project_setup import configuration_changes, export, export_delta, export_objects, generation_id
+from sources import configuration_descriptor, inventory
 from storage import checked, open_shared, write_json
 from sync_hashes import file_digest, imported_hashes, project_hashes
 from workspace_mcp import DEFAULT_HASH_THREADS
@@ -90,6 +92,9 @@ class Update:
         self.generations = {}
         self.matched_files = {}
         self.review_files = {}
+        self.full_review_files = {}
+        self.review_generations = {}
+        self.review_accepted = False
         self.inputs = {}
         self.load_steps = {}
         self.apply_steps = {}
@@ -499,7 +504,15 @@ class Update:
             label = project["label"]
             previous = self.baselines[name]
             current = self.indexes.get(name)
+            expected = self.review_generations.get(name) if self.review_accepted else None
             files = self.file_hashes(name, activity)
+            if expected:
+                # 等待用户确认期间，批处理连接无法锁定数据库。写入或推进快照前重新检查代次。
+                if not self.check_generation(folder, self.inspection_base(), name, activity, expected):
+                    previous = {}
+                elif files == self.full_review_files.get(name):
+                    self.migrate[name] = files
+                    continue
             if name in self.matched_files:
                 if files != self.matched_files[name]:
                     raise ValueError(tr("Проект изменился во время синхронизации. Повторите проверку."))
@@ -579,10 +592,51 @@ class Update:
             state = self.inspect(folder, base, Path(temp), activity, tr("Сверка версий перед применением"))
         return state, sources
 
-    def accept_review(self):
-        # 代理在比较与上传之间持有数据库，直接沿用本次索引及已核对的增量文件。
+    def accept_review(self, review, activity):
         for name, files in self.review_files.items():
             self.baselines[name] = dict(version=self.indexes[name].version, files=files)
+        # 只有用户选择继续更新时才读取完整导出。窗口关闭后临时目录即被删除。
+        for name in self.review_generations:
+            if name not in self.review_files:
+                source = review.targets[self.projects[name]["id"]][1]
+                self.check_full_dump(name, source, activity)
+        self.review_accepted = True
+
+    def check_full_dump(self, name, source, activity):
+        project = self.projects[name]
+        config = self.indexes[name].configuration
+        if not config:
+            return
+        activity.step(tr("Проверка совпадения · {value}", {"value": project["label"]}))
+        stop = activity.control.stopped
+
+        @localized
+        def calculate(batch):
+            result = {}
+            for rel in batch:
+                activity.control.check()
+                result[rel] = file_digest(source / rel, stop)
+            return result
+
+        with ThreadPoolExecutor(max_workers=self.hash_threads, thread_name_prefix="sync-sha256") as pool:
+            # Окно сравнения пропускает архивы поставщиков. Здесь нужен весь состав загрузки.
+            incoming = inventory(source, full_copy=True, pool=pool, stop=stop)
+            local = inventory(Path(project["path"]), full_copy=True, pool=pool, stop=stop)
+            if incoming.keys() != local.keys() or any(info[0] != local[rel][0] for rel, info in incoming.items()):
+                return
+            if configuration_descriptor(source)[0].get("uuid") != config[0]:
+                return
+            activity.step(tr("Контрольные суммы выгрузки · {value} · SHA-256 · Потоков: {threads}",
+                             {"value": project["label"], "threads": self.hash_threads}))
+            names = list(incoming)
+            del incoming, local
+            width = min(32, max(1, len(names) // self.hash_threads))
+            pending = [pool.submit(calculate, names[i:i + width]) for i in range(0, len(names), width)]
+            hashes = {}
+            for batch in as_completed(pending):
+                hashes.update(batch.result())
+                activity.files(len(hashes), len(names))
+            self.full_review_files[name] = hashes
 
     def verify_review(self, folder, activity):
         # MCP 的用户确认可能跨越多轮对话。写入前重新读取版本，避免覆盖等待期间的改动。
@@ -664,6 +718,18 @@ class Update:
             raise ValueError(tr("Во время выгрузки база изменилась. Повторите обновление."))
         return source, None
 
+    def check_generation(self, folder, base, name, activity, expected):
+        label = tr("Проверка совпадения · {value}", {"value": self.projects[name]["label"]})
+        # 首次同步没有快照，verify_review 只读索引，可能将内存中的代次置空。
+        actual = generation_id(folder, base, name, activity, label)
+        if not actual:
+            self.generations[name] = None
+            return False
+        if actual != expected:
+            raise ValueError(tr("Во время сравнения база изменилась. Повторите синхронизацию."))
+        self.generations[name] = expected
+        return True
+
     def match_unchanged(self, folder, base, scopes, compared, activity):
         # 仅在比较没有差异时复用已核对的文件，不能在用户确认前自动写入项目。
         if self.mode != "auto":
@@ -686,8 +752,7 @@ class Update:
             same = files == saved.get("files") or files == received
             if not same and not (paths and all(files.get(rel) == received.get(rel) for rel in paths)):
                 continue
-            label = tr("Проверка совпадения · {value}", {'value': (self.projects[name]["label"])})
-            if generation_id(folder, base, name, activity, label) != generation:
+            if not self.check_generation(folder, base, name, activity, generation):
                 raise ValueError(tr("Во время сравнения база изменилась. Повторите синхронизацию."))
             if same:
                 self.matched_files[name] = files
@@ -783,6 +848,8 @@ class Update:
             if not review.rows and not alerts:
                 self.match_unchanged(folder, base, scopes, compared, activity)
                 return None
+            if self.mode == "auto":
+                self.review_generations = {name: self.generations[name] for name in scopes if self.generations.get(name)}
             # The decision resumes the whole batch, including its initially unchanged projects.
             if self.body.get("verifyReview"):
                 self.review_versions = state
