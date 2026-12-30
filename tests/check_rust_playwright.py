@@ -54,7 +54,7 @@ def check_menu(page):
     print("Playwright: menu, IDE settings and native zoom verified", flush=True)
 
 
-def check_close(proc, base):
+def check_close(proc, base, page):
     """Exercise the Windows title-bar close path while the reader is still shutting down."""
     import ctypes
     from ctypes import wintypes as w
@@ -73,6 +73,38 @@ def check_close(proc, base):
     user.EnumWindows(collect, 0)
     assert windows, "IDE window not found"
     window = max(windows, key=user.GetWindowTextLengthW)
+    # Exercise the actual native dialog, scoped to the disposable IDE process.
+    page.evaluate("editor.focus()")
+    page.keyboard.insert_text("// unsaved")
+    page.wait_for_function("active?.dirty === true")
+    for action in ("reload", "close"):
+        if action == "reload":
+            page.keyboard.press("Control+r")
+        else:
+            assert user.PostMessageW(window, 0x0010, 0, 0)
+        deadline = monotonic() + 10
+        dialog = None
+        while dialog is None and monotonic() < deadline:
+            windows.clear()
+            user.EnumWindows(collect, 0)
+            for candidate in windows:
+                name = ctypes.create_unicode_buffer(96)
+                user.GetClassNameW(candidate, name, len(name))
+                if name.value == "#32770":
+                    dialog = candidate
+                    break
+            sleep(0.05)
+        assert dialog is not None, f"Missing {action} confirmation"
+        assert user.PostMessageW(dialog, 0x0100, 13, 0)  # Enter must cancel
+        while user.IsWindowVisible(dialog):
+            assert monotonic() < deadline, "Confirmation did not close"
+            sleep(0.05)
+        assert user.IsWindowVisible(window)
+        assert page.evaluate("active.dirty && editor.getValue().includes('// unsaved')")
+    page.keyboard.press("Control+s")
+    page.wait_for_function("active && !active.dirty && !active.saving")
+    print("Playwright: Enter cancelled reload and close without losing the draft", flush=True)
+
     start = monotonic()
     assert user.PostMessageW(window, 0x0010, 0, 0)  # WM_CLOSE
     while user.IsWindowVisible(window):
@@ -141,7 +173,7 @@ def run(exe, base, screenshot=None):
                     context.tracing.stop(path=Path(screenshot).with_suffix(".zip"))
                 if "--inspect" in sys.argv:
                     page.pause()
-                check_close(proc, base)
+                check_close(proc, base, page)
             except Exception:
                 if screenshot and "context" in locals() and proc.poll() is None:
                     from contextlib import suppress

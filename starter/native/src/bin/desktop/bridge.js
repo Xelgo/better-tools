@@ -28,13 +28,13 @@
       if (message) entry?.reject(Error(message));
       else entry?.resolve(value);
     },
-    async close() {
+    async checkChanges(id) {
       // Ask the IDE's own beforeunload handlers, including pending writes and unsaved tabs.
       try {
         await Promise.race([Promise.resolve(window.flushTabs?.()), new Promise(r => setTimeout(r, 2000))]);
       } finally {
         const allowed = window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
-        notify("close", { allowed });
+        notify("checked", { id, allowed });
       }
     },
     document(target) {
@@ -84,10 +84,15 @@
   window.oneCOpenDocument = handler => {
     if (!document.getElementById("btMenuBar")) createMenu(notify, version);
     open = handler;
-    notify("ready");
+    notify("ready", document.documentElement.lang);
   };
   window.oneCTheme = theme => notify("theme", theme);
-  window.oneCReload = () => location.reload();
+  window.oneCReload = () => notify("requestReload");
+  // A WebKit reload from the built-in page menu can skip beforeunload.
+  // Keep the editor and input context menus, but suppress the page menu.
+  window.addEventListener("contextmenu", event => {
+    if (!event.target.closest("input,textarea,[contenteditable=true]")) event.preventDefault();
+  });
   window.oneCErrorArrival = {
     onPending(handler) { debugPending = handler; },
     raise: () => notify("focus"),
@@ -99,7 +104,7 @@
       notify("zoom", { Equal: 1, Minus: -1, Digit0: 0 }[event.code]);
     } else if (dev && (event.ctrlKey || event.metaKey) && event.code === "KeyR") {
       event.preventDefault();
-      location.reload();
+      window.oneCReload();
     } else if (event.key === "F11" && !event.defaultPrevented && !event.shiftKey) {
       event.preventDefault();
       notify("fullscreen");

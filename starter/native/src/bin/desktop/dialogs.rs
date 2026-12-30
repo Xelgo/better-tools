@@ -90,6 +90,81 @@ pub fn folder(win: &Window, initial: &Path) -> Option<PathBuf> {
     choose(win, Mode::Folder, initial, &[])
 }
 
+struct ClosePrompt {
+    warning: &'static str,
+    cancel: &'static str,
+    discard: &'static str,
+}
+
+impl ClosePrompt {
+    fn new(language: &str, timeout: bool, reload: bool) -> Self {
+        if language == "en" {
+            Self {
+                warning: if timeout {
+                    "The IDE is not responding. Unsaved changes may be lost."
+                } else {
+                    "You have unsaved changes. They will be lost."
+                },
+                cancel: "Cancel",
+                discard: if reload { "Reload without saving" } else { "Close without saving" },
+            }
+        } else {
+            Self {
+                warning: if timeout {
+                    "IDE не отвечает. Несохранённые изменения могут быть потеряны."
+                } else {
+                    "Несохранённые изменения будут потеряны."
+                },
+                cancel: "Отмена",
+                discard: if reload { "Перезагрузить без сохранения" } else { "Закрыть без сохранения" },
+            }
+        }
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn buttons(&self) -> rfd::MessageButtons {
+        // The first button is the default. On Windows common-controls-v6
+        // keeps the second custom button distinct from Escape and Alt+F4.
+        rfd::MessageButtons::OkCancelCustom(self.cancel.into(), self.discard.into())
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn show(&self, win: &Window) -> bool {
+        use rfd::{MessageDialog, MessageLevel};
+        let answer = MessageDialog::new().set_title("Better Tools IDE").set_parent(win)
+            .set_level(MessageLevel::Warning).set_description(self.warning)
+            .set_buttons(self.buttons()).show();
+        self.discards(answer)
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn discards(&self, answer: rfd::MessageDialogResult) -> bool {
+        matches!(answer, rfd::MessageDialogResult::Custom(label) if label == self.discard)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn show(&self, win: &Window) -> bool {
+        use gtk::prelude::*;
+        use gtk::ResponseType;
+        use tao::platform::unix::WindowExtUnix;
+        let dialog = gtk::MessageDialog::new(
+            Some(win.gtk_window()), gtk::DialogFlags::MODAL,
+            gtk::MessageType::Warning, gtk::ButtonsType::None, self.warning,
+        );
+        let cancel = dialog.add_button(self.cancel, ResponseType::Cancel);
+        dialog.add_button(self.discard, ResponseType::Accept);
+        dialog.set_default_response(ResponseType::Cancel);
+        cancel.grab_focus();
+        let answer = dialog.run();
+        dialog.hide();
+        answer == ResponseType::Accept
+    }
+}
+
+pub fn confirm_close(win: &Window, language: &str, timeout: bool, reload: bool) -> bool {
+    ClosePrompt::new(language, timeout, reload).show(win)
+}
+
 #[cfg(not(target_os = "linux"))]
 pub fn confirm(win: &Window, text: &str) -> bool {
     use rfd::{MessageButtons, MessageDialog, MessageDialogResult, MessageLevel};
@@ -216,6 +291,34 @@ pub fn execute(win: &Window, url: &str, action: &str, arg: &Value) -> Result<Val
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn close_prompt_requires_an_explicit_discard_even_after_a_timeout() {
+        for (language, cancel, close, reload) in [
+            ("ru", "Отмена", "Закрыть без сохранения", "Перезагрузить без сохранения"),
+            ("en", "Cancel", "Close without saving", "Reload without saving"),
+        ] {
+            for (is_reload, discard) in [(false, close), (true, reload)] {
+                let normal = ClosePrompt::new(language, false, is_reload);
+                let timeout = ClosePrompt::new(language, true, is_reload);
+                assert_ne!(normal.warning, timeout.warning);
+                for prompt in [normal, timeout] {
+                    assert_eq!((prompt.cancel, prompt.discard), (cancel, discard));
+                    #[cfg(not(target_os = "linux"))]
+                    {
+                        use rfd::MessageDialogResult::*;
+                        assert!(matches!(prompt.buttons(),
+                            rfd::MessageButtons::OkCancelCustom(first, second)
+                            if first == cancel && second == discard));
+                        for answer in [Cancel, Ok, Yes, No, Custom(cancel.into())] {
+                            assert!(!prompt.discards(answer));
+                        }
+                        assert!(prompt.discards(Custom(discard.into())));
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn restricted_file_types_and_suggestions() {

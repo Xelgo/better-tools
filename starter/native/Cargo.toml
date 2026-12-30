@@ -25,7 +25,7 @@ zip = { version = "=9.9.0", default-features = false, features = ["deflate-flate
 
 [target.'cfg(not(target_os = "linux"))'.dependencies]
 base64 = "0.23"
-rfd = { version = "0.17", default-features = false }
+rfd = { version = "0.17", default-features = false, features = ["common-controls-v6"] }
 
 # Already here with tao. The dialogs of rfd need a desktop portal or zenity, and its own GTK thread would wait for ours.
 [target.'cfg(target_os = "linux")'.dependencies]

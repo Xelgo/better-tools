@@ -4,6 +4,10 @@
 mod dialogs;
 #[path = "desktop/reader.rs"]
 mod reader;
+#[path = "desktop/instance.rs"]
+mod instance;
+
+use instance::{incoming, single_instance, window_folder};
 
 use anyhow::{ensure, Context, Result};
 use reader::Reader;
@@ -11,7 +15,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
     env, fs,
-    io::Write,
+    sync::{Arc, atomic::{AtomicBool, Ordering}},
     path::{Path, PathBuf},
     process::Command,
     time::{Duration, Instant},
@@ -29,6 +33,56 @@ enum Ui {
     Message(Value),
     Title(String),
     Debug(bool),
+    Reload,
+}
+
+struct ChangeRequest {
+    id: u64,
+    reload: bool,
+    deadline: Instant,
+}
+
+impl ChangeRequest {
+    fn accept(self, win: &Window, web: &WebView, permit: &AtomicBool, flow: &mut ControlFlow) {
+        if self.reload {
+            permit.store(true, Ordering::Release);
+            if web.reload().is_err() {
+                permit.store(false, Ordering::Release);
+            }
+        } else {
+            win.set_visible(false);
+            *flow = ControlFlow::Exit;
+        }
+    }
+}
+
+#[derive(Default)]
+struct ChangeGuard {
+    sequence: u64,
+    pending: Option<ChangeRequest>,
+}
+
+impl ChangeGuard {
+    // A late answer from a hung page must not override a cancellation or
+    // grant permission to a later request, including a different action.
+    fn start(&mut self, web: &WebView, reload: bool) {
+        if self.pending.is_some() { return; }
+        self.sequence += 1;
+        let id = self.sequence;
+        let sent = web.evaluate_script(&format!("window.btDesktop.checkChanges({id})")).is_ok();
+        let wait = if sent { Duration::from_secs(5) } else { Duration::ZERO };
+        self.pending = Some(ChangeRequest { id, reload, deadline: Instant::now() + wait });
+    }
+
+    fn finish(&mut self, id: Option<u64>) -> Option<ChangeRequest> {
+        if self.pending.as_ref()?.id != id? { return None; }
+        self.pending.take()
+    }
+
+    fn expired(&mut self, now: Instant) -> Option<ChangeRequest> {
+        if now < self.pending.as_ref()?.deadline { return None; }
+        self.pending.take()
+    }
 }
 
 fn main() {
@@ -74,33 +128,6 @@ fn settings(playwright: bool) -> Result<PathBuf> {
     Ok(profile)
 }
 
-fn window_folder(profile: &Path, root: &Path) -> Result<PathBuf> {
-    let root = root.to_string_lossy();
-    let name = if cfg!(windows) { root.replace('/', "\\").to_lowercase() } else { root.into_owned() };
-    let id = format!("{:x}", Sha256::digest(name.as_bytes()));
-    let folder = profile.join("one-c/windows").join(&id[..24]);
-    fs::create_dir_all(&folder)?;
-    ensure!(dunce::canonicalize(&folder)? == folder, "Недопустимый путь окна рабочей области");
-    Ok(folder)
-}
-
-// A second launch delivers its file to the first window. No network listener or remote command API.
-fn single_instance(folder: &Path, target: &Value) -> Result<Option<fs::File>> {
-    let lock = fs::OpenOptions::new().read(true).write(true).create(true)
-        .truncate(false).open(folder.join("window.lock"))?;
-    match lock.try_lock() {
-        Ok(()) => Ok(Some(lock)),
-        Err(fs::TryLockError::WouldBlock) => {
-            let mut message = tempfile::Builder::new().prefix("bt-open-").tempfile_in(folder)?;
-            message.write_all(&serde_json::to_vec(target)?)?;
-            let name = message.path().with_extension("request");
-            message.persist_noclobber(name)?;
-            Ok(None)
-        }
-        Err(fs::TryLockError::Error(err)) => Err(err.into()),
-    }
-}
-
 fn focus(window: &Window) {
     window.set_minimized(false);
     window.set_visible(true);
@@ -109,27 +136,6 @@ fn focus(window: &Window) {
 
 fn deliver(web: &WebView, target: &Value) {
     let _ = web.evaluate_script(&format!("window.btDesktop.document({target})"));
-}
-
-fn incoming(folder: &Path, root: &Path, window: &Window, web: &WebView) {
-    let Ok(list) = fs::read_dir(folder) else { return };
-    for entry in list.flatten() {
-        let file = entry.path();
-        if !entry.file_name().to_string_lossy().starts_with("bt-open-")
-            || file.extension().is_none_or(|ext| ext != "request")
-            || !entry.file_type().is_ok_and(|t| t.is_file())
-            || !entry.metadata().is_ok_and(|m| m.len() < 128 * 1024)
-        {
-            continue;
-        }
-        let Ok(data) = fs::read(&file) else { continue };
-        let Ok(target) = serde_json::from_slice::<Value>(&data) else { continue };
-        if target["root"].as_str().map(Path::new) == Some(root) {
-            focus(window);
-            deliver(web, &target);
-            let _ = fs::remove_file(file);
-        }
-    }
 }
 
 fn launch_file(file: &Path) {
@@ -172,9 +178,10 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
     if target.is_none() && !smoke {
         target = dialogs::folder(&win, Path::new(""));
         if target.is_none() { return Ok(()); }
+        win.set_visible(false);
     }
     let file = target.context("Укажите рабочую область")?;
-    let mut reader = Reader::new(&profile)?;
+    let reader = Reader::new(&profile)?;
     let initial = if file.is_dir() {
         json!({"root":dunce::canonicalize(&file)?})
     } else {
@@ -186,6 +193,8 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
         ensure!(!smoke, "Для проверки требуется отдельная рабочая область.");
         return Ok(());
     };
+    // The server must stop before another launcher acquires the lock, including error paths.
+    let mut reader = reader;
     let debug = events.create_proxy();
     let url = reader.start(root, move |error_view| {
         let _ = debug.send_event(Ui::Debug(error_view));
@@ -197,13 +206,25 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
     let titles = events.create_proxy();
     let mut ctx = WebContext::new(Some(folder.join("webview")));
     let nav = url.clone();
+    // One navigation per approved reload. Native menu reloads, F5 and location.reload()
+    // must use the same unsaved-work check, even when WebKit skips beforeunload.
+    let permit = Arc::new(AtomicBool::new(true));
+    let allow = permit.clone();
+    let reload = events.create_proxy();
     let origin = url.clone();
     let builder = WebViewBuilder::new_with_web_context(&mut ctx)
         .with_url(&url)
         .with_devtools(cfg!(debug_assertions))
         // WebKit also asks about the srcdoc frames used for form previews.
         // They do not receive the main window's IPC credentials.
-        .with_navigation_handler(move |u| u == nav || u == "about:srcdoc")
+        .with_clipboard(cfg!(target_os = "linux"))
+        .with_navigation_handler(move |u| {
+            if u == "about:srcdoc" { return true; }
+            if u != nav { return false; }
+            if allow.swap(false, Ordering::AcqRel) { return true; }
+            let _ = reload.send_event(Ui::Reload);
+            false
+        })
         .with_new_window_req_handler(|uri, _| {
             if uri == "about:blank" { wry::NewWindowResponse::Allow }
             else { wry::NewWindowResponse::Deny }
@@ -240,14 +261,17 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
     if !smoke || !cfg!(windows) { win.set_visible(true); }
     let deadline = Instant::now() + Duration::from_secs(45);
     let mut ready = false;
+    let mut loaded = false;
     let mut pending = Some(initial.clone());
     let mut next = Instant::now();
-    let mut closing = false;
+    let mut guard = ChangeGuard::default();
+    let mut language = String::from("ru");
     let mut zoom = 10_i32;
     let mut result = Ok(());
     events.run_return(|event, _, flow| {
         *flow = ControlFlow::WaitUntil(next);
         match event {
+            Event::UserEvent(Ui::Reload) => guard.start(&web, true),
             Event::UserEvent(Ui::Title(title)) => win.set_title(&title),
             Event::UserEvent(Ui::Debug(true)) => {
                 let _ = web.evaluate_script("window.btDesktop.debug()");
@@ -257,6 +281,9 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
                 let data = &message["data"];
                 match message["action"].as_str().unwrap_or("") {
                     "ready" => {
+                        loaded = true;
+                        permit.store(false, Ordering::Release);
+                        language = data.as_str().unwrap_or("ru").to_owned();
                         if !ready {
                             ready = true;
                             eprintln!("Better Tools IDE: started");
@@ -273,9 +300,8 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
                         }
                         *flow = ControlFlow::Exit;
                     }
-                    "requestClose" if !closing => {
-                        closing = web.evaluate_script("window.btDesktop.close()").is_ok();
-                    }
+                    "requestClose" => guard.start(&web, false),
+                    "requestReload" => guard.start(&web, true),
                     "minimize" => win.set_minimized(true),
                     "maximize" => win.set_maximized(!win.is_maximized()),
                     "zoom" => {
@@ -286,11 +312,12 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
                         };
                         if web.zoom(f64::from(next) / 10.0).is_ok() { zoom = next; }
                     }
-                    "close" if closing || playwright => {
-                        closing = false;
-                        if data["allowed"] == true || dialogs::confirm(&win, "Закрыть окно и отбросить несохранённые изменения?") {
-                            win.set_visible(false);
-                            *flow = ControlFlow::Exit;
+                    "checked" => {
+                        if let Some(request) = guard.finish(data["id"].as_u64()) {
+                            if data["allowed"] == true || dialogs::confirm_close(&win, &language, false, request.reload) {
+                                loaded = false;
+                                request.accept(&win, &web, &permit, flow);
+                            }
                         }
                     }
                     "focus" => focus(&win),
@@ -306,8 +333,8 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
                 if !ready {
                     *flow = ControlFlow::Exit;
-                } else if !closing {
-                    closing = web.evaluate_script("window.btDesktop.close()").is_ok();
+                } else {
+                    guard.start(&web, false);
                 }
             }
             Event::Opened { urls } => {
@@ -321,10 +348,15 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
                 if reader.stopped() {
                     result = Err(anyhow::anyhow!("Сервер IDE завершился."));
                     *flow = ControlFlow::Exit;
-                } else if (smoke || !ready) && Instant::now() >= deadline {
+                } else if smoke && Instant::now() >= deadline {
                     result = Err(anyhow::anyhow!("Не удалось загрузить интерфейс IDE за 45 секунд."));
                     *flow = ControlFlow::Exit;
-                } else if ready {
+                } else if let Some(request) = guard.expired(Instant::now()) {
+                    if dialogs::confirm_close(&win, &language, true, request.reload) {
+                        loaded = false;
+                        request.accept(&win, &web, &permit, flow);
+                    }
+                } else if loaded && guard.pending.is_none() {
                     incoming(&folder, root, &win, &web);
                 }
             }
@@ -338,6 +370,7 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
     drop(ctx);
     drop(win);
     drop(reader);
+    drop(_lock);
     result
 }
 
@@ -346,28 +379,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn second_launch_delivers_to_the_right_window_only() {
-        let temp = tempfile::tempdir().unwrap();
-        let profile = dunce::canonicalize(temp.path()).unwrap();
-        let a = profile.join("Первая область");
-        let b = profile.join("Вторая область");
-        let first = window_folder(&profile, &a).unwrap();
-        let second = window_folder(&profile, &b).unwrap();
-        let initial = json!({"root":a});
-        let target = json!({"root":a,"project":"Общий","path":"Документ.xml"});
-        let lock = single_instance(&first, &initial).unwrap().unwrap();
-        assert!(single_instance(&first, &target).unwrap().is_none());
-        let _other = single_instance(&second, &json!({"root":b})).unwrap().unwrap();
-        let requests = |folder| {
-            fs::read_dir(folder).unwrap().flatten()
-                .filter(|entry| entry.path().extension().is_some_and(|e| e == "request"))
-                .map(|entry| serde_json::from_slice::<Value>(&fs::read(entry.path()).unwrap()).unwrap())
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(requests(&first), vec![target]);
-        assert!(requests(&second).is_empty());
-        drop(lock);
-        assert!(single_instance(&first, &initial).unwrap().is_some());
+    fn a_late_close_reply_cannot_authorize_a_reload() {
+        let deadline = Instant::now();
+        let mut guard = ChangeGuard::default();
+        guard.pending = Some(ChangeRequest { id: 1, reload: false, deadline });
+        assert!(guard.expired(deadline - Duration::from_secs(1)).is_none());
+        assert!(!guard.expired(deadline).unwrap().reload);
+        assert!(guard.finish(Some(1)).is_none());
+        guard.pending = Some(ChangeRequest { id: 2, reload: true, deadline });
+        assert!(guard.finish(Some(1)).is_none());
+        assert!(guard.finish(None).is_none());
+        assert!(guard.finish(Some(2)).unwrap().reload);
+        assert!(guard.finish(Some(2)).is_none());
     }
 
     #[test]
