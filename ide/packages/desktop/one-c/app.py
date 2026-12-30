@@ -1674,7 +1674,12 @@ def stop_processes(workspace):
         if workspace.platform.debug_session:
             workspace.platform.debug_session.close()
     finally:
-        reader_processes.stop_batches()
+        try:
+            # Give an established agent time to flush its cache. Do not wait
+            # behind a pending login that needs stop_batches to interrupt it.
+            workspace.main_connection.close(blocking=False)
+        finally:
+            reader_processes.stop_batches()
 
 
 def notify_debug_window(*, error_view=False):
