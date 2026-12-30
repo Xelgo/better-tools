@@ -375,16 +375,16 @@ window.queryEditor = (() => {
     if (
       !model ||
       model.getLanguageId() !== "bsl" ||
-      editor.getOption(monaco.editor.EditorOption.readOnly) ||
       active?.saving ||
       dialog.open
     )
       return;
     const selection = editor.getSelection();
-    target = { model, version: model.getVersionId(), ...capture(model, selection) };
+    const readOnly = editor.getOption(monaco.editor.EditorOption.readOnly);
+    target = { model, readOnly, version: model.getVersionId(), ...capture(model, selection) };
     const line = model.getLineContent(selection.endLineNumber);
     const tail = line.slice(selection.endColumn - 1);
-    if (target.mode === "new" && !line.trim()) {
+    if (!readOnly && target.mode === "new" && !line.trim()) {
       const row = selection.endLineNumber;
       target.processingRange = new monaco.Range(row, 1, row, line.length + 1);
     }
@@ -428,9 +428,13 @@ window.queryEditor = (() => {
     origin.textContent = title + (extra.size ? tr(" · Контекст IDE · наличие таблиц в ИБ не проверено") : "");
     origin.title = [origin.textContent, ...extra.values()].join("\n");
     $("queryApply").textContent = target.project ? tr("Оставить черновик") : tr("ОК");
+    $("queryApply").hidden = !!target.readOnly;
+    $("queryCancel").textContent = target.readOnly ? tr("Закрыть") : tr("Отмена");
     $("queryProcessingOption").hidden = !target.processingRange;
     $("queryProcessing").checked = false;
-    $("queryHint").textContent = target.project
+    $("queryHint").textContent = target.readOnly
+      ? tr("Исходный модуль доступен только для чтения.")
+      : target.project
       ? tr("Только проектирование · черновик хранится до закрытия окна IDE")
       : target.list
       ? tr("Изменения попадут в настройки списка · Ctrl+Enter")
@@ -447,7 +451,7 @@ window.queryEditor = (() => {
     } else load(target.source, true);
   }
   function apply() {
-    if ($("queryApply").disabled) return;
+    if (!target || target.readOnly || $("queryApply").disabled) return;
     if (target.project) {
       drafts.set(target.project, $("queryText").value);
       dialog.close();
@@ -493,7 +497,7 @@ window.queryEditor = (() => {
       label: tr("Конструктор запроса…"),
       contextMenuGroupId: "1_modification",
       contextMenuOrder: 1,
-      precondition: "editorLangId == bsl && !editorReadonly",
+      precondition: "editorLangId == bsl",
       keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyMod.Alt | monaco.KeyCode.KeyQ],
       run: open,
     });
@@ -555,7 +559,7 @@ window.queryEditor = (() => {
           tr('На вкладке "Пакет запросов" показана схема: какой запрос создаёт временную таблицу и где она нужна. Нажмите на блок, чтобы открыть запрос. Кнопка "Поля" показывает, откуда берётся каждое поле.'),
         ),
         empty(tr(
-          "Кнопка «Запрос» разворачивает текст. После ручного изменения нажмите «Разобрать текст». {value}Esc отменяет изменения. Выполнение запроса недоступно.", { value: (target.project ? tr("Ctrl+Enter оставляет черновик для этого проекта до закрытия окна IDE. ") :
+          "Кнопка «Запрос» разворачивает текст. После ручного изменения нажмите «Разобрать текст». {value}Esc отменяет изменения. Выполнение запроса недоступно.", { value: (target.readOnly ? "" : target.project ? tr("Ctrl+Enter оставляет черновик для этого проекта до закрытия окна IDE. ") :
             tr("Ctrl+Enter применяет изменения в черновике. ")) + "" }
         )),
         button(tr("Закрыть"), () => d.close()),

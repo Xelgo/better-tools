@@ -271,7 +271,7 @@ zh_TW`.split(/\s+/);
   }
 
   function apply() {
-    if ($("formatApply").disabled) return;
+    if (!target?.commit || $("formatApply").disabled) return;
     if (text.value !== target.initial && !target.commit(text.value)) {
       message(tr("Исходные данные изменились. Скопируйте строку и откройте конструктор заново."), true);
       return;
@@ -340,6 +340,9 @@ zh_TW`.split(/\s+/);
     if (!dialog) init();
     if (dialog.open) return;
     target = { initial, commit, restore };
+    $("formatApply").hidden = !commit;
+    $("formatCancel").textContent = commit ? tr("Отмена") : tr("Закрыть");
+    $("formatHeading").textContent = tr("Конструктор форматной строки") + (commit ? "" : tr(" · Только чтение"));
     text.value = initial;
     samples.number.value = "-987 654,321";
     const now = new Date();
@@ -357,21 +360,19 @@ zh_TW`.split(/\s+/);
   function install(instance) {
     function fromEditor() {
       const model = instance.getModel();
-      if (
-        model?.getLanguageId() !== "bsl" ||
-        active?.saving ||
-        instance.getOption(monaco.editor.EditorOption.readOnly)
-      )
-        return;
+      if (model?.getLanguageId() !== "bsl" || active?.saving) return;
+      const readOnly = instance.getOption(monaco.editor.EditorOption.readOnly);
       const version = model.getVersionId();
       const captured = bslLiteral.capture(model, instance.getSelection());
       const initial =
         captured.mode === "selection" && !captured.source.includes("=") ? "" : captured.source;
       open(
         initial,
-        (value) => {
-          if (instance.getModel() !== model || active?.saving || model.getVersionId() !== version)
-            return false;
+        readOnly ? null : (value) => {
+          if (
+            instance.getModel() !== model || active?.saving || model.getVersionId() !== version ||
+            instance.getOption(monaco.editor.EditorOption.readOnly)
+          ) return false;
           instance.pushUndoStop();
           const ok = instance.executeEdits("formatBuilder", [
             {
@@ -392,7 +393,7 @@ zh_TW`.split(/\s+/);
       label: tr("Конструктор форматной строки…"),
       contextMenuGroupId: "1_modification",
       contextMenuOrder: 2,
-      precondition: "editorLangId == bsl && !editorReadonly",
+      precondition: "editorLangId == bsl",
       keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyMod.Alt | monaco.KeyCode.KeyF],
       run: fromEditor,
     });
