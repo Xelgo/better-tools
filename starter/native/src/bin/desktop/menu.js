@@ -2,6 +2,8 @@
 (notify, version) => {
   const byId = id => document.getElementById(id);
   const text = (ru, en) => document.documentElement.lang.startsWith("en") ? en : ru;
+  // AppKit runs the editing commands of the native menu itself and shows no "Paste" bubble.
+  const mac = /Mac/.test(navigator.platform);
   const bar = document.createElement("nav");
   bar.id = "btMenuBar";
   bar.setAttribute("role", "menubar");
@@ -92,6 +94,8 @@
   const zoom = delta => () => notify("zoom", delta);
   const edit = op => async () => {
     const target = document.activeElement;
+    // WebKit shows its own "Paste" bubble when the page reads the clipboard.
+    if (op === "paste" && mac) return notify("paste");
     if (op === "paste") {
       try {
         const value = await navigator.clipboard.readText();
@@ -133,7 +137,8 @@
   ]);
   group("Help", text("Справка", "Help"), [
     ["Syntax", text("Синтакс-помощник", "Syntax assistant"), click("syntaxButton")],
-    ["About", text("О программе", "About"), () => window.alert("Better Tools IDE " + version + "\nRust · WebView")],
+    ["About", text("О программе", "About"), () => mac ? notify("about")
+      : window.alert("Better Tools IDE " + version + "\nRust · WebView")],
   ]);
 
   window.addEventListener("keydown", event => {

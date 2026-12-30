@@ -86,6 +86,8 @@
     open = handler;
     notify("ready");
   };
+  // The native menu of macOS follows the language of the page.
+  window.oneCLanguage = lang => notify("language", lang);
   window.oneCTheme = theme => notify("theme", theme);
   window.oneCReload = () => location.reload();
   window.oneCErrorArrival = {
@@ -93,8 +95,10 @@
     raise: () => notify("focus"),
   };
   // Let the IDE use the browser versions of its debug and panel menus.
+  const mac = /Mac/.test(navigator.platform);
   addEventListener("keydown", event => {
-    if (event.ctrlKey && !event.metaKey && ["Equal", "Minus", "Digit0"].includes(event.code) && !event.altKey && !event.defaultPrevented) {
+    // Cmd zooms on macOS as Ctrl does elsewhere. ideSettings never binds Meta with the sign keys.
+    if ((event.ctrlKey || mac && event.metaKey) && !event.altKey && ["Equal", "Minus", "Digit0"].includes(event.code) && !event.defaultPrevented) {
       event.preventDefault();
       notify("zoom", { Equal: 1, Minus: -1, Digit0: 0 }[event.code]);
     } else if (dev && (event.ctrlKey || event.metaKey) && event.code === "KeyR") {
