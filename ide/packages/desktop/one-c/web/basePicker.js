@@ -25,12 +25,13 @@ window.createBasePicker = (bases, onSelect, browse, post) => {
     input.setAttribute("aria-expanded", "false");
     input.removeAttribute("aria-activedescendant");
   }
-  function choose(entry) {
+  function choose(entry, defaults) {
     ++request;
+    if (defaults) entry = listed(entry.folder) || entry;
     input.value = caption(entry);
     input.setSelectionRange(0, 0);
     close();
-    if (selected !== entry) onSelect(entry);
+    if (selected !== entry || defaults) onSelect(entry, defaults);
     selected = entry;
   }
   const button = $("wsBaseFolder");
@@ -134,7 +135,7 @@ window.createBasePicker = (bases, onSelect, browse, post) => {
 };
 
 // 导入方式和新应用的连接方式互不影响。平台限制只影响当前显示，不覆盖用户选择。
-window.createImportModes = (importMode, clear, changed, validate, login) => {
+window.createImportModes = (importMode, changed, validate, login, loaded) => {
   const way = $("wsEngine"), work = $("wsWorkEngine"), keep = $("wsKeepConnection");
   const version = $("wsVersion"), hint = $("wsEngineHint");
   const supported = new Set(document.documentElement.dataset.ibcmdVersions?.split(" ").filter(Boolean));
@@ -175,6 +176,7 @@ window.createImportModes = (importMode, clear, changed, validate, login) => {
       if (result.fastExport !== undefined) login.fastPreference = result.fastExport;
       show();
       validate();
+      loaded();
     }).catch((error) => {
       if (current(selection)) $("wsError").textContent = error.message;
     });
@@ -189,7 +191,7 @@ window.createImportModes = (importMode, clear, changed, validate, login) => {
     draft.export = way.checked;
     saveMode({ useStandalone: draft.export });
     show();
-    clear();
+    validate();
   };
   work.onchange = keep.onchange = (event) => {
     if (event.target === work) draft.work = work.checked;
@@ -199,7 +201,7 @@ window.createImportModes = (importMode, clear, changed, validate, login) => {
   };
   version.onchange = () => {
     show();
-    clear();
+    validate();
   };
   return {
     get blocked() {
@@ -211,24 +213,21 @@ window.createImportModes = (importMode, clear, changed, validate, login) => {
     remember() {
       return draft.saved;
     },
-    select(entry, bound) {
+    select(entry, bound, defaults) {
       base = entry;
+      const workBase = bound || defaults || base;
       draft = {
         export: base ? undefined : false,
-        work: !!(bound || base)?.useStandalone,
-        keep: !!(bound || base)?.keepConnection,
+        work: !!workBase?.useStandalone,
+        keep: !!workBase?.keepConnection,
       };
       show();
       if (base) loadMode(draft, bound);
     },
     // The missing-base dialog can redirect the current import to another folder.
     redirect(choose, target) {
-      const before = draft, build = version.value;
-      choose(target);
-      version.value = build;
-      draft = before;
-      saveMode({ useStandalone: draft.export, workStandalone: draft.work, keepConnection: draft.keep });
-      show();
+      // 恢复旧 draft 会丢弃新目录的答复。仅在新库没有设置时沿用原工作选项。
+      choose(target, { useStandalone: draft.work, keepConnection: draft.keep });
     },
   };
 };

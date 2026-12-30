@@ -281,6 +281,8 @@ workspaceRevision. Use databaseImport in the project assistant for registration.
 listExtensions accepts a saved application id and optional engine in place of the wizard's base.
 Workspace admits one lookup under its guard, then waits outside both workspace locks for at most
 60 seconds. The wizard passes a requestId and can send cancelExtensionList with the same id.
+A cancellation that arrives before its own request is remembered for a short while, so the
+late request does not start Platform.
 The result contains only extension names. Designer mode runs the selected platform's
 `DESIGNER /DumpDBCfgList -AllExtensions` and reads `/Out` from workspace scratch storage.
 It uses the same client authentication as other Designer commands. Standalone mode uses

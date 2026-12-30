@@ -5,6 +5,7 @@ import os
 import re
 import threading
 import templates
+from collections import deque
 from contextlib import contextmanager, nullcontext, suppress
 from copy import deepcopy
 from pathlib import Path
@@ -121,6 +122,8 @@ class Workspace:
         self.guard = threading.RLock()
         self.writer = threading.Lock()
         self.extension_query = None
+        # Cancellations that came before their own request: a late request must not start 1C.
+        self.cancelled_queries = deque(maxlen=8)
         self.dump_ticket = None
         self.mcp_import = None
         self.notify_import = None
@@ -1351,7 +1354,13 @@ class Workspace:
             if b["op"] == "cancelExtensionList":
                 if request_id and self.extension_query and self.extension_query[0] == request_id:
                     self.extension_query[1].stop()
+                elif request_id:
+                    # The request may still be on its way: a late one must not start 1C.
+                    self.cancelled_queries.append(request_id)
                 return {}
+            if request_id and request_id in self.cancelled_queries:
+                self.cancelled_queries.remove(request_id)
+                return dict(extensions=[], stopped=True)
             if b.get("revision") != self.state["revision"]:
                 raise ValueError(tr("Настройки уже изменены. Перечитайте рабочую область."))
             if self.busy() or (self.extension_query and not self.extension_query[1].stopped.is_set()):
