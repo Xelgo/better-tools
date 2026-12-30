@@ -720,6 +720,12 @@ window.formPropertyGroups = (() => {
         locked || !handler, () => launch("remove"));
       tool("openEvent", "search", handler ? tr("Открыть обработчик · {handler}", { handler: (handler) + "" }) : tr("Создать обработчик…"),
         !handler && locked, () => handler ? openHandler(t, handler) : launch("edit"));
+      // 本事件的处理器随表单一起进入扩展；点击时取当前绑定，避免用过期的处理器。
+      if (handler && projects.borrowTargets(t.n).length)
+        tool("borrowEvent", "file-plus", tr("Добавить в расширение"), false, () => {
+          const current = events(t.doc.bindingInfo, node.id).find(e => e.event === event.event)?.handler;
+          if (current) projects.borrowHandler(t, current).catch(e => status(e.message, true));
+        });
       list.append(box);
     }
     div.append(list);
