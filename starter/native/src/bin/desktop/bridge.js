@@ -38,10 +38,10 @@ function installBridge(origin, key, smoke, form, dev, version, nativePanels, lin
     panelWindowClose(id) {
       window.oneCPanelClose?.(id);
     },
-    // The window of a panel has no menu of its own, and WebKit may give a key that its page left
-    // to nobody: the page hands the keys of the system menu to the shell, which has the menu.
-    menuKey(letter) {
-      if (nativePanels && mac) notify("menuKey", letter);
+    // WebKit does not pass a key that the page of a panel left to the menu of the application:
+    // the page hands the keys of the menu to the shell.
+    menuKey(id, letter) {
+      if (nativePanels && mac) notify("menuKey", { id, letter });
     },
     reply(id, value, message) {
       const entry = pending.get(id);

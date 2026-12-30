@@ -443,14 +443,13 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
                     // WebKit shows an extra "Paste" bubble for a clipboard read in the page.
                     #[cfg(target_os = "macos")]
                     "paste" => menu::paste(),
-                    // The window of a panel has no menu of its own: the page hands the keys of the
-                    // system menu to the shell, which runs the item of the menu of the application.
+                    // The keys of a panel do not reach the menu: the page hands them to the shell,
+                    // which runs the item of the menu of the application.
                     #[cfg(target_os = "macos")]
                     "menuKey" => {
-                        use tao::platform::macos::WindowExtMacOS;
-                        // The page answers long after the key: another window may be in front.
-                        if panels.key_window(win.ns_window() as usize) {
-                            menu::key(data.as_str().unwrap_or(""));
+                        // The page answers after the key: another window may be in front by now.
+                        if panels.is_key(data["id"].as_str().unwrap_or("")) {
+                            menu::key(data["letter"].as_str().unwrap_or(""));
                         }
                     }
                     // window.alert does nothing in the web view on macOS.
