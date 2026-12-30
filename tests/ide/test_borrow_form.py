@@ -1098,7 +1098,7 @@ class BorrowForm(McpArea):
             self.event_command(page, "OnActivateRow").click()
             text = self.interception(page, MODULE, "before")
         self.assertIn('&НаКлиенте\n&Перед("ПриАктивизацииСтроки")\n'
-                      "Процедура Расш_ПриАктивизацииСтроки(Элемент)", text)
+                      "Процедура Расш_ПриАктивизацииСтрокиПеред(Элемент)", text)
         self.assertIsNotNone(xml(self.ext / BODY).find("BaseForm/ChildItems/Table"))
         self.assertFalse((self.ext / MODULE).exists())
 
@@ -1132,6 +1132,7 @@ class BorrowForm(McpArea):
         with self.page() as page:
             self.designer(page)
             self.select_ref(page, "0")
+            expect(self.event_command(page, "OnCreateAtServer")).to_be_visible()
             page.locator('#palette .eventProperty[data-key="OnCreateAtServer"] .clearEvent').click()
             expect(page.locator("#wsTitle")).to_have_text("Снять привязку")
             page.click("#wsApply")
@@ -1150,7 +1151,7 @@ class BorrowForm(McpArea):
             page.locator("#outline [data-ref]").filter(has_text="Таблица").first.click(button="right")
             page.locator("#context button").filter(has_text="Добавить в расширение").click()
             page.wait_for_function("path => active?.path === path && active.mode === 'form' && active.ready",
-                                   arg=f"@{self.target}/{FORM}.xml")
+                                   arg=f"@{self.target}/{BODY}")
             expect(page.locator("#wsDialog")).not_to_be_visible()
         self.assertIsNotNone(xml(self.ext / BODY).find("BaseForm/ChildItems/Table"))
         self.assertFalse((self.ext / MODULE).exists())

@@ -218,7 +218,7 @@ window.workspaceActions = ({
     const tab = tabs.find(t => t.mode === "bsl" && t.path === module.path);
     return !!tab?.model && tab.model.getVersionId() === method.version;
   }
-  function borrow(n, method) {
+  function borrow(n, method, fresh) {
     const targets = borrowTargets(n);
     if (!targets.length) return status(tr("Подключите расширение к этой конфигурации в настройках проекта."), true);
     const revision = currentRevision();
@@ -236,6 +236,7 @@ window.workspaceActions = ({
       note(method ? tr(method.kind) + " " + method.name : n.label) + choice +
       (method ? formBindings.callFields({methodKind: method.kind}) : ""),
       method ? tr("ОК") : tr("Добавить"), async () => {
+        if (fresh && !fresh()) throw Error(tr("Форма изменилась. Повторите действие."));
         if ((n.kind === "bsl" && treeRequest !== serial) || (method && !await sameSource(n, module, method)))
           throw Error(tr("Исходный модуль изменился. Повторите команду."));
         const handler = method && {...method, call: $("wsFields").querySelector('input[name="callType"]:checked').value};
@@ -266,16 +267,20 @@ window.workspaceActions = ({
     return method;
   }
   // 采用表单和插入所选过程的拦截器是同一个动作。
+  let handlerRequest = 0;
   async function borrowHandler(t, handler) {
+    const call = ++handlerRequest;
     if (!String(handler || "").trim()) return borrow(t.n);
     const serial = treeRequest;
-    const node = t.n;
+    const node = t.n, doc = t.doc;
+    // 更换绑定会替换文档，但标签页和节点不变。
+    const fresh = () => active === t && t.n === node && t.doc === doc && treeRequest === serial;
     const method = await designerMethod(t, handler);
-    if (method === null) return;
+    // 后一次命令取代仍在读取模块的前一次命令。
+    if (method === null || call !== handlerRequest) return;
     // 读模块期间可能切换表单或刷新树，打开窗口前再核对一次。
-    if (active !== t || t.n !== node || treeRequest !== serial)
-      throw Error(tr("Форма изменилась. Повторите действие."));
-    return borrow(node, method);
+    if (!fresh()) throw Error(tr("Форма изменилась. Повторите действие."));
+    return borrow(node, method, fresh);
   }
   function adopted(n) {
     return n?.extensionOrigin === "borrowed" && n.kind !== "group" && !!(n.owner || n.path) &&
