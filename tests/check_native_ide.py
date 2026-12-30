@@ -106,7 +106,7 @@ def check(exe, base, env):
             steps = result.get("panelSteps") or []
             assert [step["step"] for step in steps] == [
                 "detach 1", "return 1", "detach 2", "return 2", "detach 3", "return 3",
-                "detach two", "return two"], result
+                "detach first", "detach two", "return two"], result
             sizes = []
             for step in steps:
                 panels = step["panels"]

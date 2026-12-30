@@ -1,7 +1,7 @@
 // A detached panel keeps its nodes and handlers. Only its document changes.
 window.createPanelWindows = (main, tabs, render, restoreTab) => {
   const floating = new Map(), actions = new Map(), sizes = new Map();
-  let zoom, leaving = false;
+  let zoom, leaving = false, windowNumber = 0;
   // The Rust shell owns the window of a detached panel and closes it after `panelClosed`.
   const owned = () => window.btDesktop?.panelWindows === true;
 
@@ -151,7 +151,9 @@ window.createPanelWindows = (main, tabs, render, restoreTab) => {
     // Electron and WebView2 take the name and keep the plain address.
     const address = owned() ? "about:blank#bt-panel=" + id + "&width=" + Math.round(width) +
       "&height=" + Math.round(height) : "about:blank";
-    const child = window.open(address, "bt-panel-" + id,
+    // WebKit releases a closed window later: the same name would open the panel in the window that
+    // is about to disappear. Electron and WebView2 close it at once and know the panel by its name.
+    const child = window.open(address, "bt-panel-" + id + (owned() ? "-" + ++windowNumber : ""),
       "popup,width=" + width + ",height=" + height);
     if (!child) return status(tr("Не удалось открыть окно панели. Разрешите всплывающие окна."), true);
     const doc = child.document;

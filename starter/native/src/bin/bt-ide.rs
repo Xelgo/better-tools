@@ -7,6 +7,9 @@ mod dialogs;
 mod menu;
 #[path = "desktop/panels.rs"]
 mod panels;
+#[cfg(target_os = "macos")]
+#[path = "desktop/panel_view.rs"]
+mod panel_view;
 #[path = "desktop/reader.rs"]
 mod reader;
 #[path = "desktop/instance.rs"]
@@ -172,8 +175,13 @@ fn deliver(web: &WebView, target: &Value) {
 
 fn launch_file(file: &Path) {
     if let Ok(exe) = env::current_exe() {
-        let _ = Command::new(exe).env_remove("ZCODE_1C_ROOT")
+        let child = Command::new(exe).env_remove("ZCODE_1C_ROOT")
             .env_remove("ZCODE_DESKTOP_USER_DATA_DIR").arg(file).spawn();
+        // An ended child stays a zombie until someone waits for it, and the event loop must not
+        // wait: a thread of its own does it.
+        if let Ok(mut child) = child {
+            std::thread::spawn(move || { let _ = child.wait(); });
+        }
     }
 }
 

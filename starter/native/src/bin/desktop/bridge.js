@@ -118,9 +118,14 @@ function installBridge(origin, key, smoke, form, dev, version, nativePanels, lin
           // are hidden until they are asked for, as a user does with F4.
           if (document.getElementById("inspector").hidden)
             document.getElementById("panelToggle")?.click();
+          // One after another, as a user does: the second window must not take the first one away.
           detach("navigator");
+          if (!await waitFor(() => detached("navigator"))) throw Error("первая из двух панелей не открепилась");
+          await probe("detach first");
           detach("inspector");
-          if (!await waitFor(() => detached("navigator") && detached("inspector")))
+          if (!await waitFor(() => detached("inspector"))) throw Error("вторая панель не открепилась");
+          await sleep(300);
+          if (!detached("navigator") || !detached("inspector"))
             throw Error("две панели не открепились");
           await probe("detach two");
           panelDock.findDetached("navigator").querySelector(".panelDetach").click();
