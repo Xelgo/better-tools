@@ -996,3 +996,15 @@ class Objects(unittest.TestCase):
         page.click("#wsApply")
         expect(tree.get_by_text("Заказы1", exact=True)).to_be_visible()
         expect(tree.get_by_text("Товары1", exact=True)).to_be_visible()
+        # Undo with an open copy closes its tab and still returns to the owner.
+        tree.get_by_text("Заказы1", exact=True).click()
+        page.wait_for_function("() => active?.ready && active.path === 'Catalogs/Заказы1.xml'")
+        tree.get_by_text("Заказы1", exact=True).click(button="right")
+        page.locator("#context").get_by_role("menuitem", name="Отменить вставку").click()
+        expect(page.locator("#status")).to_contain_text("Вставка отменена")
+        expect(tree.get_by_text("Заказы1", exact=True)).to_have_count(0)
+        self.assertFalse(page.evaluate("tabs.some(t => t.path === 'Catalogs/Заказы1.xml')"))
+        self.assertTrue(page.evaluate("""() => {
+            const project = pathOf(selected)[0];
+            return selected === (project.byPath.get('Configuration.xml') || project);
+        }"""))
