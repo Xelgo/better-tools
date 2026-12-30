@@ -247,6 +247,10 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
     let _ = icon::set_icon(&win);
     if target.is_none() && !smoke {
         target = dialogs::folder(&win, Path::new(""));
+        // A file that came while the question was open answers it, or opens beside the folder.
+        let mut late = launch::pending().into_iter();
+        if target.is_none() { target = late.next(); }
+        spread.extend(late);
         if target.is_none() { return Ok(()); }
         win.set_visible(false);
     }

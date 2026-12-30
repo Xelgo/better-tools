@@ -147,7 +147,7 @@ def processes(exe):
     reader = exe.parent / "../Resources/app/one-c/app.py"
     rows = ps()
     found = {pid for pid, _, args in rows
-             if args == str(exe) or args.startswith(str(exe) + " ") or str(reader) in args}
+             if args == str(exe) or args.startswith(str(exe) + " ") or f"{reader} " in args and "--stdio-parent" in args}
     while True:
         children = {pid for pid, ppid, _ in rows if ppid in found and pid not in found}
         if not children:
@@ -193,9 +193,8 @@ def finder_open(exe, base, source):
 
     LaunchServices may deliver the open-documents event after the application has finished
     launching: a window that decides about its folder before the event has come asks for the
-    folder instead. Success is the reader of that project: it locks the workspace of the
-    profile only after it has bound its port, so a reader that is still about to fail is not
-    taken for one that serves the file.
+    folder instead. Success is the reader of that project: it has opened the lock of the
+    workspace and is still alive five seconds later, so a failing start does not count.
     """
     if source or sys.platform != "darwin":
         return
@@ -211,7 +210,7 @@ def finder_open(exe, base, source):
     for name, value in (("ZCODE_DATA_BASE_DIR", profile), ("ONEC_NO_LSP", "1"),
                         ("ONEC_PYTHON", sys.executable)):
         command += ["--env", f"{name}={value}"]
-    start = monotonic()
+    start, alive = monotonic(), 0
     try:
         # The IDE is not running: the smoke run has ended and nothing of the copy is left.
         assert not processes(exe), processes(exe)
@@ -219,7 +218,8 @@ def finder_open(exe, base, source):
         while True:
             server = [pid for pid, args in processes(exe)
                       if "--stdio-parent" in args and str(root) in args]
-            if server and lock.is_file():
+            alive = alive + 1 if server and lock.is_file() else 0
+            if alive > 10:
                 print(f"{module.name}: opened from Finder by pid {server[0]} "
                       f"in {monotonic()-start:.1f}s")
                 return

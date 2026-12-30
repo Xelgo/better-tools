@@ -18,7 +18,18 @@ pub fn opened() -> Vec<PathBuf> {
     Vec::new()
 }
 
-/// Paths macOS delivered after `opened()` had returned. Recording stops here: the event loop
+/// Paths macOS delivered after `opened()` had returned. Recording goes on. Empty on other systems.
+#[cfg(not(target_os = "macos"))]
+pub fn pending() -> Vec<PathBuf> {
+    Vec::new()
+}
+
+#[cfg(target_os = "macos")]
+pub fn pending() -> Vec<PathBuf> {
+    platform::drain()
+}
+
+/// The rest of these paths. Recording stops here: the event loop
 /// of tao takes over. Empty on other systems.
 #[cfg(not(target_os = "macos"))]
 pub fn late() -> Vec<PathBuf> {
@@ -77,7 +88,7 @@ mod platform {
 
     /// How long a launch that gets no answer of LaunchServices waits for one.
     const LIMIT: Duration = Duration::from_secs(3);
-    /// One turn of the queue. The date ends it, so the wait is not a busy loop.
+    /// The longest wait for one event of the queue.
     const SLICE: f64 = 0.05;
 
     /// The delegate method tao installed before we wrapped it.
