@@ -128,21 +128,46 @@ def check(exe, base, env):
               f"exit in {monotonic()-start:.2f}s")
 
 
-def processes(base):
-    """Processes whose command line names the installed copy in the temporary folder."""
-    listing = subprocess.check_output(["ps", "-axww", "-o", "pid=,args="], text=True)
-    found = []
+def ps():
+    """Rows of pid, ppid and command line. A command line alone cannot name a foreign process."""
+    listing = subprocess.check_output(
+        ["ps", "-axww", "-o", "pid=,ppid=,args="], text=True, timeout=60)
+    rows = []
     for line in listing.splitlines():
-        pid, _, args = line.strip().partition(" ")
-        if pid.isdigit() and str(base) in args:
-            found.append((int(pid), args))
-    return found
+        fields = line.split(None, 2)
+        if len(fields) < 2 or not fields[0].isdigit() or not fields[1].isdigit():
+            continue
+        rows.append((int(fields[0]), int(fields[1]), fields[2] if len(fields) > 2 else ""))
+    return rows
 
 
-def stop(base):
-    """Ends the processes this test started and checks that none of them is left."""
+def processes(exe):
+    """The IDE of this copy, its reader and their children: nothing else of the machine."""
+    # reader.rs starts the reader through the folder of the executable, without normalizing it.
+    reader = exe.parent / "../Resources/app/one-c/app.py"
+    rows = ps()
+    found = {pid for pid, _, args in rows
+             if args == str(exe) or args.startswith(str(exe) + " ") or str(reader) in args}
+    while True:
+        children = {pid for pid, ppid, _ in rows if ppid in found and pid not in found}
+        if not children:
+            return [(pid, args) for pid, _, args in rows if pid in found]
+        found |= children
+
+
+def describe(exe, profile):
+    """What was found when a step failed: the processes of the copy and the files of its profile."""
+    for pid, args in processes(exe):
+        print(f"  pid {pid}: {args}")
+    paths = sorted(profile.rglob("*")) if profile.is_dir() else []
+    for path in paths[:200]:
+        print(f"  {path.relative_to(profile)}")
+
+
+def stop(exe):
+    """Ends the processes of this copy and checks that none of them is left."""
     def send(number):
-        for pid, _ in processes(base):
+        for pid, _ in processes(exe):
             try:
                 os.kill(pid, number)
             except ProcessLookupError:
@@ -150,7 +175,7 @@ def stop(base):
 
     def gone(limit):
         end = monotonic() + limit
-        while processes(base):
+        while processes(exe):
             if monotonic() >= end:
                 return False
             sleep(0.2)
@@ -160,16 +185,17 @@ def stop(base):
     if gone(20):
         return
     send(signal.SIGKILL)
-    assert gone(10), processes(base)
+    assert gone(10), processes(exe)
 
 
 def finder_open(exe, base, source):
     """A .bsl opened from Finder while the IDE is closed: the window goes on with that file.
 
-    LaunchServices sends the open-documents event after the application has finished
-    launching: a window that decides about its folder before the event has come asks for
-    the folder instead. The folder of a window is created only for a project that the IDE
-    really has, and the server of that project follows it.
+    LaunchServices may deliver the open-documents event after the application has finished
+    launching: a window that decides about its folder before the event has come asks for the
+    folder instead. Success is the reader of that project: it locks the workspace of the
+    profile only after it has bound its port, so a reader that is still about to fail is not
+    taken for one that serves the file.
     """
     if source or sys.platform != "darwin":
         return
@@ -179,33 +205,32 @@ def finder_open(exe, base, source):
     root = (base / "Finder project").resolve()
     data = project(root)
     module = root / f"Documents/{data['doc']}/Ext/ObjectModule.bsl"
+    lock = profile / "one-c/readers" / (sha256(str(root).encode()).hexdigest() + ".lock")
     # Exactly as Finder does: no path in the arguments of the program, environment by --env.
     command = ["open", "-n", "-a", str(bundle)]
-    for name, value in (("ZCODE_DATA_BASE_DIR", profile), ("ONEC_NO_LSP", "1")):
+    for name, value in (("ZCODE_DATA_BASE_DIR", profile), ("ONEC_NO_LSP", "1"),
+                        ("ONEC_PYTHON", sys.executable)):
         command += ["--env", f"{name}={value}"]
-    # The IDE is not running: the smoke run has ended and nothing of the copy is left.
-    assert not processes(base), processes(base)
-    subprocess.run(command + [str(module)], check=True, timeout=60)
-    folder = profile / "one-c/windows" / sha256(str(root).encode()).hexdigest()[:24]
     start = monotonic()
     try:
+        # The IDE is not running: the smoke run has ended and nothing of the copy is left.
+        assert not processes(exe), processes(exe)
+        subprocess.run(command + [str(module)], check=True, timeout=60)
         while True:
-            server = [pid for pid, args in processes(base)
+            server = [pid for pid, args in processes(exe)
                       if "--stdio-parent" in args and str(root) in args]
-            if server and (folder / "window.lock").is_file():
+            if server and lock.is_file():
                 print(f"{module.name}: opened from Finder by pid {server[0]} "
-                      f"in {monotonic()-start:.1f}s, window {folder.name}")
+                      f"in {monotonic()-start:.1f}s")
                 return
             if monotonic() - start >= 120:
-                for pid, args in processes(base):
-                    print(f"  pid {pid}: {args}")
-                paths = sorted(profile.rglob("*")) if profile.is_dir() else []
-                for path in paths[:200]:
-                    print(f"  {path.relative_to(profile)}")
-                raise AssertionError(f"The IDE did not open {module.name} from Finder: {folder}")
+                raise AssertionError(f"The IDE did not open {module.name} from Finder")
             sleep(0.5)
+    except BaseException:
+        describe(exe, profile)
+        raise
     finally:
-        stop(base)
+        stop(exe)
 
 
 if __name__ == "__main__":

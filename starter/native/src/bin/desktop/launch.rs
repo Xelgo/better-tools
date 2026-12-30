@@ -1,14 +1,14 @@
 //! The files and folders macOS asks to open at launch.
 //!
-//! LaunchServices sends the open-documents Apple event at the end of the launch,
-//! and on a current macOS it arrives after `finishLaunching()` has returned:
-//! AppKit answers it only while the queue of the application is pumped. The launch
-//! is therefore completed before the window is built and the queue is pumped until
-//! the answer has come. tao turns that answer into `Event::Opened` for a running
-//! loop only, and `run_return` cannot be called twice in one process: the control
-//! flow stays `ExitWithCode` in a static, so a loop that only waits for the launch
-//! would stop the real one at once. `application:openURLs:` is therefore wrapped to
-//! keep the paths it receives.
+//! LaunchServices sends the open-documents Apple event, and AppKit answers it only while
+//! the queue of the application is read: on a current macOS the event may come after
+//! `finishLaunching()` has returned. The launch is therefore completed before the window
+//! is built and the queue is pumped until the answer has come; a path that arrives later
+//! is taken before the event loop starts. tao turns that answer into `Event::Opened` for a
+//! running loop only, and `run_return` cannot be called twice in one process: the control
+//! flow stays `ExitWithCode` in a static, so a loop that only waits for the launch would
+//! stop the real one at once. `application:openURLs:` is therefore wrapped to keep the
+//! paths it receives, and the delegate itself keeps its own methods.
 
 use std::path::PathBuf;
 
@@ -18,41 +18,52 @@ pub fn opened() -> Vec<PathBuf> {
     Vec::new()
 }
 
+/// Paths macOS delivered after `opened()` had returned. Recording stops here: the event loop
+/// of tao takes over. Empty on other systems.
+#[cfg(not(target_os = "macos"))]
+pub fn late() -> Vec<PathBuf> {
+    Vec::new()
+}
+
 #[cfg(target_os = "macos")]
 pub fn opened() -> Vec<PathBuf> {
     use objc2::MainThreadMarker;
     use objc2_app_kit::NSApplication;
     let Some(mtm) = MainThreadMarker::new() else { return Vec::new() };
     let app = NSApplication::sharedApplication(mtm);
-    // An ordinary launch is announced by a notification, a launch with documents by the
-    // paths: both come during the launch or while the queue is pumped, so the observer
-    // is installed first.
-    let watching = unsafe { platform::watch(&app) };
+    // The answer may come during the launch or while the queue is read: the observer and the
+    // wrapped method come before both.
+    let watching = platform::watch(mtm);
     unsafe {
         platform::wrap(&app);
         app.finishLaunching();
         platform::wait(&app);
     }
-    // The delegate keeps no listener of the launch after this point, whatever it received.
+    // The launch is known by now, whatever it was. Paths that come later go to `late`.
     drop(watching);
+    platform::drain()
+}
+
+#[cfg(target_os = "macos")]
+pub fn late() -> Vec<PathBuf> {
     platform::take()
 }
 
 #[cfg(target_os = "macos")]
 mod platform {
     use objc2::{
-        ffi,
+        define_class, msg_send,
         rc::Retained,
-        runtime::{AnyClass, AnyObject, Imp, ProtocolObject, Sel},
-        sel,
+        runtime::{AnyClass, AnyObject, Imp, Sel},
+        sel, MainThreadMarker, MainThreadOnly,
     };
     use objc2_app_kit::{
-        NSApplication, NSApplicationDelegate, NSApplicationDidFinishLaunchingNotification,
+        NSApplication, NSApplicationDidFinishLaunchingNotification,
         NSApplicationLaunchIsDefaultLaunchKey, NSEventMask,
     };
     use objc2_foundation::{
         NSArray, NSDate, NSDefaultRunLoopMode, NSNotification, NSNotificationCenter, NSNumber,
-        NSString, NSURL,
+        NSObject, NSString, NSURL,
     };
     use std::{
         mem,
@@ -71,7 +82,7 @@ mod platform {
 
     /// The delegate method tao installed before we wrapped it.
     static ORIGINAL: AtomicUsize = AtomicUsize::new(0);
-    /// AppKit keeps sending open documents here. Only the launch is recorded.
+    /// AppKit keeps sending open documents here. Only the launch and the gap before the loop are recorded.
     static RECORD: AtomicBool = AtomicBool::new(true);
     static OPENED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
     /// AppKit said that this launch opens no document.
@@ -79,19 +90,47 @@ mod platform {
 
     type OpenUrls = unsafe extern "C-unwind" fn(&AnyObject, Sel, &NSApplication, &NSArray<NSURL>);
 
-    /// The delegate as the observer of the end of the launch. Removes the observer when dropped.
+    define_class!(
+        // SAFETY: NSObject has no subclassing requirements. AppKit posts the notification on the main thread.
+        #[unsafe(super = NSObject)]
+        #[thread_kind = MainThreadOnly]
+        #[name = "BtLaunchObserver"]
+        struct LaunchObserver;
+
+        impl LaunchObserver {
+            // - (void)launchFinished:(NSNotification *)note
+            #[unsafe(method(launchFinished:))]
+            fn finished(&self, note: &NSNotification) {
+                let info = note.userInfo();
+                let value = info.as_deref().and_then(|info| {
+                    // SAFETY: the keys of the user info of a notification are strings, and
+                    // AppKit puts a number under this key of this notification.
+                    unsafe {
+                        let info = info.cast_unchecked::<NSString, AnyObject>();
+                        info.objectForKey(NSApplicationLaunchIsDefaultLaunchKey)
+                    }
+                });
+                // A launch that opens a document says NO here: only YES ends the wait.
+                let ordinary = value.and_then(|value| value.downcast::<NSNumber>().ok());
+                if ordinary.is_some_and(|value| value.boolValue()) {
+                    ORDINARY.store(true, Ordering::Release);
+                }
+            }
+        }
+    );
+
+    /// Our observer of the end of the launch. Leaves the notification centre when dropped.
     pub(super) struct Watching {
         center: Retained<NSNotificationCenter>,
-        delegate: Retained<ProtocolObject<dyn NSApplicationDelegate>>,
+        observer: Retained<LaunchObserver>,
     }
 
     impl Drop for Watching {
         fn drop(&mut self) {
-            let observer = AsRef::<AnyObject>::as_ref(&*self.delegate);
-            // SAFETY: the pair is exactly what `watch` registered.
+            // SAFETY: the pair is exactly what `watch` registered, and only that.
             unsafe {
                 self.center.removeObserver_name_object(
-                    observer,
+                    &self.observer,
                     Some(NSApplicationDidFinishLaunchingNotification),
                     None,
                 );
@@ -99,28 +138,22 @@ mod platform {
         }
     }
 
-    /// Adds `btIdeLaunchFinished:` to the class of the delegate and listens there.
-    pub(super) unsafe fn watch(app: &NSApplication) -> Option<Watching> {
-        let delegate = app.delegate()?;
-        let class: &AnyClass = AsRef::<AnyObject>::as_ref(&*delegate).class();
-        let selector = sel!(btIdeLaunchFinished:);
-        if class.instance_method(selector).is_none() {
-            let method: unsafe extern "C-unwind" fn(&AnyObject, Sel, &NSNotification) = launched;
-            ffi::class_addMethod(
-                class as *const AnyClass as *mut AnyClass,
-                selector,
-                mem::transmute::<_, Imp>(method),
-                b"v@:@\0".as_ptr().cast(),
+    /// Registers an observer of our own: the delegate keeps every method AppKit gave it.
+    pub(super) fn watch(mtm: MainThreadMarker) -> Watching {
+        let observer = LaunchObserver::alloc(mtm).set_ivars(());
+        // SAFETY: NSObject has no requirements, and this object is ours alone.
+        let observer: Retained<LaunchObserver> = unsafe { msg_send![super(observer), init] };
+        let center = NSNotificationCenter::defaultCenter();
+        // SAFETY: the observer implements `launchFinished:` with the signature of a notification.
+        unsafe {
+            center.addObserver_selector_name_object(
+                &observer,
+                sel!(launchFinished:),
+                Some(NSApplicationDidFinishLaunchingNotification),
+                None,
             );
         }
-        let center = NSNotificationCenter::defaultCenter();
-        center.addObserver_selector_name_object(
-            AsRef::<AnyObject>::as_ref(&*delegate),
-            selector,
-            Some(NSApplicationDidFinishLaunchingNotification),
-            None,
-        );
-        Some(Watching { center, delegate })
+        Watching { center, observer }
     }
 
     /// Replaces `application:openURLs:` of the delegate class and keeps the old method.
@@ -159,28 +192,20 @@ mod platform {
         }
     }
 
-    pub(super) fn take() -> Vec<PathBuf> {
-        RECORD.store(false, Ordering::Release);
+    /// Paths recorded so far. Recording goes on.
+    pub(super) fn drain() -> Vec<PathBuf> {
         OPENED.lock().map(|mut paths| mem::take(&mut *paths)).unwrap_or_default()
     }
 
-    /// Whether the wrapped delegate has received a path of this launch.
-    fn received() -> bool {
-        OPENED.lock().is_ok_and(|paths| !paths.is_empty())
+    /// The paths of a late launch. Recording stops: tao delivers the next ones to its loop.
+    pub(super) fn take() -> Vec<PathBuf> {
+        RECORD.store(false, Ordering::Release);
+        drain()
     }
 
-    /// `- (void)btIdeLaunchFinished:(NSNotification *)note`
-    unsafe extern "C-unwind" fn launched(_this: &AnyObject, _cmd: Sel, note: &NSNotification) {
-        let info = note.userInfo();
-        let ordinary = info.as_deref().and_then(|info| {
-            // SAFETY: AppKit puts an NSNumber under this key of this notification.
-            let info = info.cast_unchecked::<NSString, NSNumber>();
-            info.objectForKey(NSApplicationLaunchIsDefaultLaunchKey).map(|value| value.boolValue())
-        });
-        // A launch that opens a document says NO here, and its paths come as the event.
-        if ordinary == Some(true) {
-            ORDINARY.store(true, Ordering::Release);
-        }
+    /// Whether the wrapped delegate has received a path that nobody has taken yet.
+    fn received() -> bool {
+        OPENED.lock().is_ok_and(|paths| !paths.is_empty())
     }
 
     unsafe extern "C-unwind" fn open_urls(

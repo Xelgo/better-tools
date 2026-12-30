@@ -225,8 +225,8 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
     let mut target = env::var_os("ZCODE_1C_ROOT").filter(|s| !s.is_empty())
         .or_else(|| env::args_os().skip(1).find(|s| !s.to_string_lossy().starts_with('-')))
         .map(PathBuf::from);
-    // macOS hands a file opened from Finder to the launch sequence, and the answer comes
-    // only while the AppKit queue is pumped. The window must not appear before it, and tao
+    // macOS hands a file opened from Finder to the launch sequence, and the answer may come
+    // only while the AppKit queue is read. The window must not appear before it, and tao
     // cannot run its loop twice: the control flow of a first run stays "exit" in a static.
     // The launch and the wait happen here instead, and the paths come from the delegate.
     let mut spread = Vec::new();
@@ -363,6 +363,9 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
     // gets none, so requests of a second launch and the time limits below would stand still.
     #[cfg(target_os = "linux")]
     gtk::glib::timeout_add_local(Duration::from_millis(350), || gtk::glib::ControlFlow::Continue);
+    // A file that came while the window was built reaches nobody else: tao would drop it before
+    // its loop has a callback. It goes the way of the other files of one launch.
+    for rest in launch::late() { launch_file(&rest); }
     events.run_return(|event, event_loop, flow| {
         *flow = ControlFlow::WaitUntil(next);
         match event {
