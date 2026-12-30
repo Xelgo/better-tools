@@ -101,12 +101,17 @@ class AnalyzerStartup(ImportWindowFixture):
             expect(self.page.locator("#wsDialog")).to_be_hidden()
         self.ready()
 
+    def wait_for_startup_poll(self):
+        # Finish polling before Playwright starts listening for the new page's request or response.
+        self.assertEqual(self.page.evaluate("bslContext.ensureStarted(projects.nodes[0].cfg.path)"), "ready")
+
     def test_attach_and_reload(self):
         self.attach(self.root)
         self.ready()
         self.attach(self.sources("Второй", ""))
         self.page.evaluate("projects.syncWorkspace({refresh: true})")
         self.ready()
+        self.wait_for_startup_poll()
         with self.page.expect_response("**/api/bsl") as status:
             self.page.reload()
         self.assertEqual(status.value.json()["state"], "ready")
@@ -128,6 +133,7 @@ class AnalyzerStartup(ImportWindowFixture):
         self.submit()
         self.ready()
         self.assertTrue(self.page.evaluate("projects.nodes[0].data.delivery.locked"))
+        self.wait_for_startup_poll()
         with self.page.expect_response("**/api/bsl") as response:
             self.page.reload()
         self.assertEqual(response.value.json()["state"], "ready")
@@ -141,8 +147,7 @@ class AnalyzerStartup(ImportWindowFixture):
         self.attach(self.sources("Другой", ""))
         self.ready()
         editable = self.page.evaluate("projects.nodes[1].cfg.path")
-        # The page polls a starting analyzer. Its last request must not be taken for the one after the reload.
-        self.assertEqual(self.page.evaluate("bslContext.ensureStarted(projects.nodes[0].cfg.path)"), "ready")
+        self.wait_for_startup_poll()
         with self.page.expect_request("**/api/bsl") as startup:
             self.page.reload()
         self.assertEqual(startup.value.post_data_json["path"], editable)
