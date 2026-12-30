@@ -815,5 +815,9 @@ window.bslContext = (() => {
       signatures:answer.signatures.map(s=>({label:s.label,documentation:markup(s.documentation),
         parameters:(s.parameters||[]).map(p=>({label:p.label,documentation:markup(p.documentation)}))}))}};
   }
-  return {get installing() { return installing; },details,actionLabel,attach,attachPreview,attachExpression,complete,hover,signature,highlights,group,children,standard,expandMetadata,exportsOf,definition,goToDefinition,usageTarget,openDefinition,clearPreview,rpc,resetProject,ensureStarted,showServer,engineName};
+  return {
+    get starting() { return [...servers.values()].some(info => info.state === "starting"); },
+    get installing() { return installing; },
+    details,actionLabel,attach,attachPreview,attachExpression,complete,hover,signature,highlights,group,children,standard,expandMetadata,exportsOf,definition,goToDefinition,usageTarget,openDefinition,clearPreview,rpc,resetProject,ensureStarted,showServer,engineName,
+  };
 })();
