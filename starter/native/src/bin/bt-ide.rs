@@ -151,7 +151,7 @@ fn bridge(url: &str, secret: &str, smoke: bool) -> String {
     let menu = include_str!("desktop/menu.js");
     let version = option_env!("BT_VERSION").unwrap_or("dev");
     let args = json!([url, secret, smoke, form, cfg!(debug_assertions), version]);
-    format!("({script})(...{args}, {menu});")
+    format!("(() => {{\n{script}\n{menu}\ninstallBridge(...{args}, createApplicationMenu);\n}})();")
 }
 
 fn reply(win: &Window, web: &WebView, url: &str, action: &str, msg: &Value) {

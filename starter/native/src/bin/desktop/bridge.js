@@ -1,5 +1,5 @@
 // This runs before the web application. Never expose native actions to an embedded form.
-(origin, key, smoke, form, dev, version, createMenu) => {
+function installBridge(origin, key, smoke, form, dev, version, createMenu) {
   if (window !== window.top || location.href !== origin) return;
   const send = window.ipc.postMessage.bind(window.ipc);
   const notify = (action, data, id) => send(JSON.stringify({ key, action, data, id }));

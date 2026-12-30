@@ -1,5 +1,5 @@
 // The Rust shell supplies the application menu to the top-level IDE only.
-(notify, version) => {
+function createApplicationMenu(notify, version) {
   const byId = id => document.getElementById(id);
   const text = (ru, en) => document.documentElement.lang.startsWith("en") ? en : ru;
   const bar = document.createElement("nav");
