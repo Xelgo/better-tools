@@ -27,7 +27,14 @@ window.objectClipboard = (() => {
     return {text, data:paste, count:items.length};
   }
 
+  // locate clears the filter. Do not discard a search or selection made during the write or tree refresh.
+  function trackNavigation() {
+    const request = treeRequest, query = filter.value;
+    return () => request === treeRequest && query === filter.value;
+  }
+
   async function revert(project) {
+    const unchanged = trackNavigation();
     const {token, path, paths} = undo.get(project);
     saved(paths);
     await post({op:"undo", path, token});
@@ -35,7 +42,7 @@ window.objectClipboard = (() => {
     const closed = tabs.filter(t => t.path !== path && paths.includes(t.path) && !t.dirty && !t.saving).map(ownerTab);
     if (closed.length) closeOwners(closed);
     await window.refreshBorrowedMetadata(project, [path]);
-    locate(project.byPath.get(path) || project);
+    if (unchanged()) locate(project.byPath.get(path) || project);
     status(tr("Вставка отменена"));
   }
 
@@ -88,6 +95,7 @@ window.objectClipboard = (() => {
           }
         }
         saved([plan.path]);
+        const unchanged = trackNavigation();
         const result = await post({...request, op:"paste", digest:plan.digest});
         undo.set(project, result);
         $("wsDialog").close();
@@ -97,7 +105,7 @@ window.objectClipboard = (() => {
         const node = walkTree(owner === project.cfg ? project.children : owner?.children || [], item =>
           item.label === result.names[0] && (result.paths.includes(item.path) ||
           item.kind === "Command" && item.owner === result.path));
-        if (node) { locate(node); reveal(); }
+        if (node && unchanged()) { locate(node); reveal(); }
         status(tr("Вставлено объектов — {count}. Отменить вставку можно в меню проекта.", { count: result.names.length }));
       });
     if (address) $("treeCopyName").oninput = () => {

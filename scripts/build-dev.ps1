@@ -289,7 +289,7 @@ try {
         Push-Location (Join-Path $src 'ide')
         try {
             if (!$env:NODE_EXTRA_CA_CERTS) {
-                $saved['NODE_EXTRA_CA_CERTS'] = $null
+                $saved['NODE_EXTRA_CA_CERTS'] = $env:NODE_EXTRA_CA_CERTS
                 $caFile = Join-Path $scratch 'windows-ca.pem'
                 Invoke-Checked node @('-e', "require('node:fs').writeFileSync(process.argv[1], require('node:tls').getCACertificates('system').join(String.fromCharCode(10)))", $caFile)
                 $env:NODE_EXTRA_CA_CERTS = $caFile
@@ -347,7 +347,7 @@ try {
     Stop-DevApplications @($testIde)
 
     $testStarter = Start-Process -FilePath $newStarter -WorkingDirectory (Split-Path -Parent $newStarter) -PassThru
-    Wait-ForWindow $testStarter '*Рабочие области*'
+    Wait-ForWindow $testStarter '* · better tools'
     Stop-DevApplications @($testStarter)
     foreach ($previous in $listing.ide.PSObject.Properties.Name) {
         if ($previous -match '^0\.0\.[0-9]+$' -and ([version] $previous).Build -ge 126 -and ([version] $previous) -lt ([version] $version)) {
@@ -376,7 +376,11 @@ try {
     Remove-Item -LiteralPath $stateFile
     Write-Host "BetterTools $version установлен. Прежние версии стартера можно удалить, когда штатный установщик получит такую команду."
 } finally {
-    foreach ($key in $saved.Keys) { [Environment]::SetEnvironmentVariable($key, $saved[$key], 'Process') }
+    foreach ($key in $saved.Keys) {
+        # PowerShell converts an untyped $null to an empty string, which .NET now retains.
+        $original = $saved[$key] ?? [NullString]::Value
+        [Environment]::SetEnvironmentVariable($key, $original, 'Process')
+    }
     $lock.Dispose()
 }
 
@@ -396,4 +400,7 @@ foreach ($root in $roots) {
         Write-Warning "Не удалось открыть «$root». $($_.Exception.Message)"
     }
 }
-if ($showStarter -or !$opened) { Start-Process -FilePath $link }
+if ($showStarter -or !$opened) {
+    $starter = Start-Process -FilePath $newStarter -WorkingDirectory (Split-Path -Parent $newStarter) -PassThru
+    Wait-ForWindow $starter '* · better tools'
+}

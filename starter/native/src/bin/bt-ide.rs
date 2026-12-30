@@ -142,7 +142,7 @@ fn settings(playwright: bool) -> Result<PathBuf> {
         env::set_var("PATH", env::join_paths(folders)?);
     }
     let normal = dirs::config_dir().context("Нет каталога профиля")?.join("BetterTools");
-    let override_dir = env::var_os("ZCODE_DATA_BASE_DIR").map(PathBuf::from);
+    let override_dir = env::var_os("ZCODE_DATA_BASE_DIR").filter(|path| !path.is_empty()).map(PathBuf::from);
     if playwright {
         ensure!(override_dir.as_deref().is_some_and(Path::is_absolute),
             "Для Playwright укажите абсолютный путь к отдельному профилю ZCODE_DATA_BASE_DIR.");
