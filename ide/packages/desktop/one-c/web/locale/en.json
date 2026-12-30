@@ -1337,6 +1337,7 @@
   "Исходные данные изменились. Скопируйте строку и откройте конструктор заново.": "Source data changed. Copy the string and reopen the wizard.",
   "Исходный XML": "Source XML",
   "Исходный XML · только чтение": "Source XML · read-only",
+  "Исходный модуль доступен только для чтения.": "The source module is read-only.",
   "Исходный модуль изменился. Повторите команду.": "Source module changed. Repeat the command.",
   "Исходный объект изменился. Обновите навигатор и повторите переход.": "Source object changed. Refresh the navigator and try again.",
   "Исходный текст": "Original text",
