@@ -1,5 +1,5 @@
 // This runs before the web application. Never expose native actions to an embedded form.
-function installBridge(origin, key, smoke, form, dev, version, createMenu) {
+function installBridge(origin, key, smoke, form, dev, version, nativePanels, createMenu) {
   if (window !== window.top || location.href !== origin) return;
   const send = window.ipc.postMessage.bind(window.ipc);
   const notify = (action, data, id) => send(JSON.stringify({ key, action, data, id }));
@@ -18,9 +18,27 @@ function installBridge(origin, key, smoke, form, dev, version, createMenu) {
   }
   let open;
   let debugPending;
+  const mac = /Mac/.test(navigator.platform);
   const dispatch = {
     debug() {
       debugPending?.();
+    },
+    // The shell owns the window of a detached panel only where it creates it itself.
+    panelWindows: nativePanels,
+    panelClosed(id) {
+      notify("panelClosed", id);
+    },
+    panelTitle(id, title) {
+      notify("panelTitle", { id, title });
+    },
+    // The close button of a panel window: the page returns the panel, then reports it closed.
+    panelWindowClose(id) {
+      window.oneCPanelClose?.(id);
+    },
+    // WebKit does not pass a key that the page of a panel left to the menu of the application:
+    // the page hands the keys of the menu to the shell.
+    menuKey(id, letter) {
+      if (nativePanels && mac) notify("menuKey", { id, letter });
     },
     reply(id, value, message) {
       const entry = pending.get(id);
@@ -28,11 +46,13 @@ function installBridge(origin, key, smoke, form, dev, version, createMenu) {
       if (message) entry?.reject(Error(message));
       else entry?.resolve(value);
     },
-    async checkChanges(id) {
+    async checkChanges(id, reload) {
       // Ask the IDE's own beforeunload handlers, including pending writes and unsaved tabs.
       try {
         await Promise.race([Promise.resolve(window.flushTabs?.()), new Promise(r => setTimeout(r, 2000))]);
       } finally {
+        // Drafts kept for a reload survive only that reload, not the end of the program.
+        if (!reload) window.ideLanguage?.cancelReload();
         const allowed = window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
         notify("checked", { id, allowed });
       }
@@ -70,6 +90,60 @@ function installBridge(origin, key, smoke, form, dev, version, createMenu) {
           result.ready = false;
           result.error = String(error);
         }
+        // A detached panel must come back into the IDE without a window of its own left behind.
+        // The shell reports the native windows that are really on screen after every step.
+        try {
+          const sleep = ms => new Promise(r => setTimeout(r, ms));
+          const detached = id => !!panelDock.findDetached(id);
+          const waitFor = async done => {
+            for (let i = 0; i < 100 && !done(); i++) await sleep(50);
+            return done();
+          };
+          const detach = id => document.querySelector("#" + id + " .panelDetach")?.click();
+          const probe = async step => { notify("panelProbe", step); await sleep(50); };
+          let child;
+          for (let cycle = 1; cycle <= 3; cycle++) {
+            detach("navigator");
+            if (!await waitFor(() => detached("navigator"))) throw Error("панель не открепилась: " + cycle);
+            const panel = panelDock.findDetached("navigator");
+            if (!child) {
+              child = panel.ownerDocument.defaultView;
+              result.panelDetached = !!child;
+              result.panelTitle = child?.document.title || "";
+              result.panelSize = [child?.outerWidth || 0, child?.outerHeight || 0];
+            }
+            await probe("detach " + cycle);
+            panel.querySelector(".panelDetach").click();
+            if (!await waitFor(() => !detached("navigator"))) throw Error("панель не вернулась: " + cycle);
+            await probe("return " + cycle);
+          }
+          // Two panels at once: the navigator and the properties of the open form. The properties
+          // are hidden until they are asked for, as a user does with F4.
+          if (document.getElementById("inspector").hidden)
+            document.getElementById("panelToggle")?.click();
+          // One after another, as a user does: the second window must not take the first one away.
+          detach("navigator");
+          if (!await waitFor(() => detached("navigator"))) throw Error("первая из двух панелей не открепилась");
+          await probe("detach first");
+          detach("inspector");
+          if (!await waitFor(() => detached("inspector"))) throw Error("вторая панель не открепилась");
+          await sleep(300);
+          if (!detached("navigator") || !detached("inspector"))
+            throw Error("две панели не открепились");
+          await probe("detach two");
+          panelDock.findDetached("navigator").querySelector(".panelDetach").click();
+          panelDock.findDetached("inspector").querySelector(".panelDetach").click();
+          if (!await waitFor(() => !detached("navigator") && !detached("inspector")))
+            throw Error("две панели не вернулись");
+          await probe("return two");
+          result.panelReturned = !detached("navigator") && !detached("inspector");
+          result.panelClosed = await waitFor(() => child?.closed === true);
+          notify("probe", "detached panels returned");
+        } catch (error) {
+          result.panelError = String(error);
+        }
+        // The shell has no page of its own: the reason of a refusal is only in the page's status.
+        result.panelStatus = document.getElementById("status")?.textContent || "";
         notify("smoke", result);
       };
       setTimeout(check, 100);
@@ -86,6 +160,8 @@ function installBridge(origin, key, smoke, form, dev, version, createMenu) {
     open = handler;
     notify("ready", document.documentElement.lang);
   };
+  // The native menu of macOS follows the language of the page.
+  window.oneCLanguage = lang => notify("language", lang);
   window.oneCTheme = theme => notify("theme", theme);
   window.oneCReload = () => notify("requestReload");
   // A WebKit reload from the built-in page menu can skip beforeunload.
@@ -99,7 +175,8 @@ function installBridge(origin, key, smoke, form, dev, version, createMenu) {
   };
   // Let the IDE use the browser versions of its debug and panel menus.
   addEventListener("keydown", event => {
-    if (event.ctrlKey && !event.metaKey && ["Equal", "Minus", "Digit0"].includes(event.code) && !event.altKey && !event.defaultPrevented) {
+    // Cmd zooms on macOS as Ctrl does elsewhere. ideSettings never binds Meta with the sign keys.
+    if ((event.ctrlKey || mac && event.metaKey) && !event.altKey && ["Equal", "Minus", "Digit0"].includes(event.code) && !event.defaultPrevented) {
       event.preventDefault();
       notify("zoom", { Equal: 1, Minus: -1, Digit0: 0 }[event.code]);
     } else if (dev && (event.ctrlKey || event.metaKey) && event.code === "KeyR") {

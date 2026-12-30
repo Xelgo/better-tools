@@ -262,6 +262,8 @@ export async function showOneCWindow(root?: OneCWorkspace["root"], refreshMenu?:
     }
   });
   win.webContents.setWindowOpenHandler(({ url, frameName }) => {
+    // The page puts the panel into the name for Electron; the Rust shell of macOS and Linux
+    // reads it and the size from the fragment of its own address.
     if (url === "about:blank" && /^bt-panel-[a-zA-Z][a-zA-Z0-9]{0,47}$/.test(frameName) &&
         win === current && !panels.has(frameName.slice(9))) {
       return {

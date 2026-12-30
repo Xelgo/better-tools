@@ -1,7 +1,9 @@
 // A detached panel keeps its nodes and handlers. Only its document changes.
 window.createPanelWindows = (main, tabs, render, restoreTab) => {
-  const floating = new Map(), actions = new Map();
-  let zoom, leaving = false;
+  const floating = new Map(), actions = new Map(), sizes = new Map();
+  let zoom, leaving = false, windowNumber = 0;
+  // The Rust shell owns the window of a detached panel and closes it after `panelClosed`.
+  const owned = () => window.btDesktop?.panelWindows === true;
 
   function command(button, title, glyph, click) {
     button.title = title;
@@ -78,6 +80,9 @@ window.createPanelWindows = (main, tabs, render, restoreTab) => {
     if (!entry || leaving) return;
     if (!closing && zoom === main) restoreZoom();
     const { panel, child, doc } = entry;
+    // The user may have resized the window: the next detach opens the panel at that size.
+    if (child.innerWidth > 0 && child.innerHeight > 0)
+      sizes.set(id, [child.innerWidth, child.innerHeight]);
     const restoreScroll = scrollState(panel);
     for (const menu of doc.querySelectorAll("#wsMenu, #context")) {
       menu.hidden = true;
@@ -89,7 +94,8 @@ window.createPanelWindows = (main, tabs, render, restoreTab) => {
     restoreTab(id);
     panel.dispatchEvent(new Event("panelvisibility"));
     restoreScroll();
-    if (!closing && !child.closed) child.close();
+    if (owned()) window.btDesktop.panelClosed(id);
+    else if (!closing && !child.closed) child.close();
     if (zoom !== main) tabs.get(id).focus({ preventScroll: true });
     editor?.layout();
   }
@@ -137,13 +143,23 @@ window.createPanelWindows = (main, tabs, render, restoreTab) => {
   function separate(panel) {
     const id = panel.id;
     if (focus(id)) return;
-    const width = Math.min(1100, Math.max(600, panel.clientWidth));
-    const height = Math.min(850, Math.max(500, panel.clientHeight));
-    const child = window.open("about:blank", "bt-panel-" + id, "popup,width=" + width + ",height=" + height);
+    // The size the user chose for this panel in this session, else the size of the dock.
+    const [width, height] = sizes.get(id) ||
+      [Math.min(1100, Math.max(600, panel.clientWidth)), Math.min(850, Math.max(500, panel.clientHeight))];
+    // The shell reads the panel and its size from the fragment: the features of `window.open`
+    // do not reach WebKitGTK, and the native window needs them before the page is there.
+    // Electron and WebView2 take the name and keep the plain address.
+    const address = owned() ? "about:blank#bt-panel=" + id + "&width=" + Math.round(width) +
+      "&height=" + Math.round(height) : "about:blank";
+    // WebKit releases a closed window later: the same name would open the panel in the window that
+    // is about to disappear. Electron and WebView2 close it at once and know the panel by its name.
+    const child = window.open(address, "bt-panel-" + id + (owned() ? "-" + ++windowNumber : ""),
+      "popup,width=" + width + ",height=" + height);
     if (!child) return status(tr("Не удалось открыть окно панели. Разрешите всплывающие окна."), true);
     const doc = child.document;
     const { title, pin } = actions.get(id);
     doc.title = title + " · Better Tools";
+    window.btDesktop?.panelTitle?.(id, doc.title);
     const base = doc.createElement("base");
     base.href = document.baseURI;
     doc.head.append(base);
@@ -168,6 +184,8 @@ window.createPanelWindows = (main, tabs, render, restoreTab) => {
     bar.classList.remove("grouped");
     bar.querySelector(".dockTabs").append(tabs.get(id));
     host.append(panel);
+    // The keys of the detached window are corrected before the page reads them.
+    keyLayout.install(child, id);
     child.addEventListener("keydown", e => documentKey(e, id), true);
     child.addEventListener("keyup", ideSettings.released, true);
     doc.addEventListener("visibilitychange", () => panel.dispatchEvent(new Event("panelvisibility")));
@@ -223,8 +241,13 @@ window.createPanelWindows = (main, tabs, render, restoreTab) => {
   window.addEventListener("pagehide", () => {
     leaving = true;
     observer.disconnect();
-    for (const { child } of floating.values()) child.close();
+    for (const [id, { child }] of floating) {
+      if (owned()) window.btDesktop.panelClosed(id);
+      else child.close();
+    }
   });
+  // The shell asks before it closes the window of a panel: the page returns the panel first.
+  window.oneCPanelClose = id => attach(id, true);
   panelDock.findDetached = id => {
     for (const { doc } of floating.values()) {
       const el = doc.getElementById(id);

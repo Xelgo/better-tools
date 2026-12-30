@@ -18,6 +18,11 @@ The workspace may open temporary, named about:blank panel windows. The original 
 the panel nodes, editor, debugger and layout. Electron owns window activation, always-on-top
 and display bounds. Only the workspace main frame can control its own panels. Child navigation
 and further windows are blocked. Closing a panel window returns its content to the dock.
+The fragment of that address names the panel and its size for the Rust shell, which creates and
+closes the window itself; Electron reads the window name. On macOS the menu of the application does
+not get the keys of a panel window, so its page hands Cmd+A, C, X, V, H, M and Q to the shell through
+menuKey(id, letter); the shell runs that item of its menu while the window of this panel still has the
+keyboard. A copy or a cut of nothing is stopped by the page: it would wipe the clipboard.
 
 workspace_mcp owns the profile's loopback port assignments keyed by canonical workspace root.
 Its persistent_connections table is the legacy workspace value of base.keepConnection. The reader copies it

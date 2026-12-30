@@ -69,11 +69,15 @@ def build_native(root, version, kind="starter"):
 
 def bundle_native(exe, version, kind):
     name = product(kind)
-    info = dict(LSMinimumSystemVersion=macos.minimum_version(exe),
+    ide = kind == "ide"
+    info = dict(LSMinimumSystemVersion=macos.minimum_system_version(exe, ide),
                 CFBundleName=name, CFBundleDisplayName=name, CFBundleExecutable=name,
                 CFBundleIdentifier=f"com.bettertools.{kind}", CFBundleShortVersionString=version,
                 CFBundleVersion=version, CFBundlePackageType="APPL", NSHighResolutionCapable=True,
                 CFBundleLocalizations=macos.LANGUAGES, CFBundleDevelopmentRegion="en", CFBundleIconFile=macos.ICON)
+    if ide:
+        # Only the IDE opens .bsl files: the starter launches programs and names no documents.
+        info["CFBundleDocumentTypes"] = macos.DOCUMENT_TYPES
     (exe.parents[1] / "Info.plist").write_bytes(plistlib.dumps(info))
     macos.write_resources(exe.parents[2], name)
     macos.sign(exe.parents[2])

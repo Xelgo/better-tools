@@ -188,6 +188,30 @@ class EditorZoom(Browser):
             self.maximized(page)
             expect(nav).to_be_visible()
 
+    def test_detached_panel_window(self):
+        """The shell reads the panel and its size from the fragment and closes the window on request."""
+        with self.session() as page:
+            open_module(page, COMMON)
+            page.evaluate("""() => {
+                window.btDesktop = {panelWindows: true, closed: [], titled: [],
+                    panelClosed(id) { this.closed.push(id); },
+                    panelTitle(id, title) { this.titled.push([id, title]); }};
+            }""")
+            with page.expect_popup() as event:
+                page.click("#navigator .panelDetach")
+            window = event.value
+            self.assertRegex(window.url, r"^about:blank#bt-panel=navigator&width=\d+&height=\d+$")
+            expect(window.locator("#navigator")).to_be_visible()
+            self.assertEqual(window.evaluate("document.title"), "Навигатор · Better Tools")
+            self.assertEqual(page.evaluate("window.btDesktop.titled"),
+                             [["navigator", "Навигатор · Better Tools"]])
+            # The shell closes the window itself: the page only reports the panel back.
+            window.click("#navigator .panelDetach")
+            expect(page.locator("#navigator")).to_be_visible()
+            self.assertFalse(window.is_closed())
+            self.assertEqual(page.evaluate("window.btDesktop.closed"), ["navigator"])
+            window.close()
+
     def test_external_project_and_pinned_tab(self):
         addon = self.folder / "addon"
         write(addon, "Configuration.xml", descriptor("Configuration", "Правки",

@@ -89,11 +89,42 @@ def check(exe, base, env):
         p = subprocess.run([exe, target], env=env, capture_output=True, timeout=65)
         assert p.returncode == 0, (p.stdout, p.stderr.decode("utf8", "replace"))
         result = json.loads(p.stdout)
+        result["stderr"] = p.stderr.decode("utf8", "replace")[-2000:]
         assert result["ready"] and result["tree"] and result["bsl"] and result["preview"], result
         if target == module:
             assert result["document"].endswith(module.relative_to(root).as_posix()), result
         assert module.read_bytes() == original
-        print(f"{target.name}: BSL, undo, form preview ({result['preview']} elements), exit in {monotonic()-start:.2f}s")
+        panel = ""
+        if sys.platform != "win32":
+            # The detached panel got a window of its own and gave it back: only the IDE window is left.
+            assert result.get("panelDetached") and result.get("panelReturned"), result
+            # Three cycles of the navigator, then the navigator and the inspector at once.
+            assert result.get("panelOpened", 0) >= 5, result
+            assert result.get("panelWindows") == 0, result
+            assert result.get("panelTitle", "").endswith(" · Better Tools"), result
+            # After every step the shell reported the native windows really on screen.
+            steps = result.get("panelSteps") or []
+            assert [step["step"] for step in steps] == [
+                "detach 1", "return 1", "detach 2", "return 2", "detach 3", "return 3",
+                "detach first", "detach two", "return two"], result
+            sizes = []
+            for step in steps:
+                panels = step["panels"]
+                assert step["windows"] == len(panels), step
+                if step["step"].startswith("detach"):
+                    assert len(panels) == (2 if step["step"] == "detach two" else 1), step
+                    assert all(item["title"].endswith(" · Better Tools") for item in panels), step
+                    assert all(item["width"] >= 320 and item["height"] >= 200 for item in panels), step
+                    if len(panels) == 1:
+                        sizes.append((panels[0]["width"], panels[0]["height"]))
+                else:
+                    assert not panels, step
+            # The size of the window is remembered for the session and reused by the next detach.
+            assert sizes and all(abs(width - sizes[0][0]) <= 8 and abs(height - sizes[0][1]) <= 8
+                                 for width, height in sizes[1:]), sizes
+            panel = f", panel {result['panelSize']} {result['panelTitle']!r}"
+        print(f"{target.name}: BSL, undo, form preview ({result['preview']} elements){panel}, "
+              f"exit in {monotonic()-start:.2f}s")
 
 
 if __name__ == "__main__":

@@ -83,7 +83,8 @@ window.ideLanguage = (() => {
   async function change(language) {
     const result = await projects.post({ language }, "language");
     document.documentElement.dataset.language = language;
-    window.oneCLanguage?.(result.lang);
+    // The native menu follows the language of this document, not the chosen one: "Later" keeps
+    // the document as it is, and a reloaded page reports its language itself.
     if (result.lang === document.documentElement.lang) return;
     const title = tr("Язык интерфейса");
     if (hasDrafts()) return showDrafts();

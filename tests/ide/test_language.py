@@ -541,15 +541,19 @@ class Workspace(browser.Browser):
             page.keyboard.type("// local changes")
             text = page.evaluate("active.model.getValue()")
             expect(page.locator("#tabs .tab.active.dirty")).to_have_count(1)
-            page.evaluate("window.oneCLanguage = lang => window.menuLang = lang")
+            report = "window.oneCLanguage = lang => { window.menuLang = lang; };"
+            page.evaluate("() => { " + report + " }")
+            page.add_init_script(report)
             self.settings(page)
             page.select_option("#wsLanguage", "en")
             page.click("#wsApply")
             expect(page.locator(".question")).to_be_visible()
-            self.assertEqual(page.evaluate("menuLang"), "en")
+            # "Later" keeps this document in its language, so only the reloaded page reports the new one.
+            self.assertIsNone(page.evaluate("window.menuLang"))
             with page.expect_navigation():
                 page.click(".question .yes")
             page.wait_for_function("active?.dirty && editor.getModel() === active.model")
+            self.assertEqual(page.evaluate("window.menuLang"), "en")
             expect(page.locator("html")).to_have_attribute("lang", "en")
             self.assertEqual(page.evaluate("active.model.getValue()"), text)
             self.assertEqual(path.read_bytes(), before)

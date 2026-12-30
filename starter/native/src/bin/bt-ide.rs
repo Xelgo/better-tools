@@ -2,10 +2,19 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 #[path = "desktop/dialogs.rs"]
 mod dialogs;
+#[cfg(target_os = "macos")]
+#[path = "desktop/menu.rs"]
+mod menu;
+#[path = "desktop/panels.rs"]
+mod panels;
 #[path = "desktop/reader.rs"]
 mod reader;
 #[path = "desktop/instance.rs"]
 mod instance;
+#[path = "desktop/launch.rs"]
+mod launch;
+#[path = "desktop/quit.rs"]
+mod quit;
 #[cfg(any(windows, target_os = "linux"))]
 #[path = "../icon.rs"]
 mod icon;
@@ -37,6 +46,11 @@ enum Ui {
     Title(String),
     Debug(bool),
     Reload,
+    Quit,
+    /// A panel window waits for the event loop that owns the native windows.
+    PanelOpen,
+    /// The window of a panel was not created: the page must return the panel into the IDE.
+    PanelReturn(String),
 }
 
 struct ChangeRequest {
@@ -46,17 +60,32 @@ struct ChangeRequest {
 }
 
 impl ChangeRequest {
-    fn accept(self, win: &Window, web: &WebView, permit: &AtomicBool, flow: &mut ControlFlow) {
+    // True when the page is really being reloaded.
+    fn accept(self, win: &Window, web: &WebView, permit: &AtomicBool, flow: &mut ControlFlow,
+              reader: &mut Option<Reader>, panels: &panels::Panels) -> bool {
         if self.reload {
             permit.store(true, Ordering::Release);
-            if web.reload().is_err() {
+            let started = web.reload().is_ok();
+            if started {
+                // The detached panels hold nodes of the document that goes away.
+                panels.close_all();
+            } else {
                 permit.store(false, Ordering::Release);
             }
+            quit::answer(false);
+            started
         } else {
-            win.set_visible(false);
-            *flow = ControlFlow::Exit;
+            finish_close(win, flow, reader);
+            false
         }
     }
+}
+
+// A confirmed close hides the window and stops the server before the loop ends.
+fn finish_close(win: &Window, flow: &mut ControlFlow, reader: &mut Option<Reader>) {
+    win.set_visible(false);
+    drop(reader.take());
+    *flow = ControlFlow::Exit;
 }
 
 #[derive(Default)]
@@ -72,7 +101,7 @@ impl ChangeGuard {
         if self.pending.is_some() { return; }
         self.sequence += 1;
         let id = self.sequence;
-        let sent = web.evaluate_script(&format!("window.btDesktop.checkChanges({id})")).is_ok();
+        let sent = web.evaluate_script(&format!("window.btDesktop.checkChanges({id},{reload})")).is_ok();
         let wait = if sent { Duration::from_secs(5) } else { Duration::ZERO };
         self.pending = Some(ChangeRequest { id, reload, deadline: Instant::now() + wait });
     }
@@ -143,8 +172,13 @@ fn deliver(web: &WebView, target: &Value) {
 
 fn launch_file(file: &Path) {
     if let Ok(exe) = env::current_exe() {
-        let _ = Command::new(exe).env_remove("ZCODE_1C_ROOT")
+        let child = Command::new(exe).env_remove("ZCODE_1C_ROOT")
             .env_remove("ZCODE_DESKTOP_USER_DATA_DIR").arg(file).spawn();
+        // An ended child stays a zombie until someone waits for it, and the event loop must not
+        // wait: a thread of its own does it.
+        if let Ok(mut child) = child {
+            std::thread::spawn(move || { let _ = child.wait(); });
+        }
     }
 }
 
@@ -153,7 +187,7 @@ fn bridge(url: &str, secret: &str, smoke: bool) -> String {
     let form = smoke.then(|| env::var("BT_IDE_SMOKE_FORM").ok()).flatten();
     let menu = include_str!("desktop/menu.js");
     let version = option_env!("BT_VERSION").unwrap_or("dev");
-    let args = json!([url, secret, smoke, form, cfg!(debug_assertions), version]);
+    let args = json!([url, secret, smoke, form, cfg!(debug_assertions), version, panels::NATIVE]);
     format!("(() => {{\n{script}\n{menu}\ninstallBridge(...{args}, createApplicationMenu);\n}})();")
 }
 
@@ -170,9 +204,33 @@ fn reply(win: &Window, web: &WebView, url: &str, action: &str, msg: &Value) {
 fn run(smoke: bool, playwright: bool) -> Result<()> {
     let profile = settings(playwright)?;
     let mut events = EventLoopBuilder::<Ui>::with_user_event().build();
+    let wake = events.create_proxy();
+    quit::install(move || wake.send_event(Ui::Quit).is_ok());
+    // The menu must exist before the web view becomes the first responder: AppKit passes
+    // Cmd+C, Cmd+V and Cmd+X to the page only through its items.
+    #[cfg(target_os = "macos")]
+    let menu = {
+        let quit = events.create_proxy();
+        menu::install(move || {
+            let _ = quit.send_event(Ui::Quit);
+        })
+    };
     let mut target = env::var_os("ZCODE_1C_ROOT").filter(|s| !s.is_empty())
         .or_else(|| env::args_os().skip(1).find(|s| !s.to_string_lossy().starts_with('-')))
         .map(PathBuf::from);
+    // macOS hands a file opened from Finder to the launch sequence. The window
+    // must not appear before the answer, and tao cannot run its loop twice: the
+    // control flow of a first run stays "exit" in a static. The launch is
+    // completed here instead, and the paths come from the delegate itself.
+    let mut spread = Vec::new();
+    if target.is_none() && !smoke {
+        let mut opened = launch::opened().into_iter();
+        if let Some(first) = opened.next() {
+            // The first file opens in this window, the others arrive as a second launch.
+            spread.extend(opened);
+            target = Some(first);
+        }
+    }
     let win = WindowBuilder::new().with_title("Better Tools IDE")
         .with_visible(!smoke && target.is_none())
         .with_inner_size(LogicalSize::new(1260.0, 850.0))
@@ -187,14 +245,20 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
     }
     let file = target.context("Укажите рабочую область")?;
     let reader = Reader::new(&profile)?;
+    // The other files of one launch reach this window as a second launch does. A file that cannot
+    // be opened must not take them with it.
+    let others = || for rest in &spread { launch_file(rest); };
     let initial = if file.is_dir() {
         json!({"root":dunce::canonicalize(&file)?})
     } else {
-        reader.locate(&file)?
+        reader.locate(&file).inspect_err(|_| others())?
     };
     let root = Path::new(initial["root"].as_str().context("Нет папки проекта")?);
-    let folder = window_folder(&profile, root)?;
-    let Some(_lock) = single_instance(&folder, &initial)? else {
+    let folder = window_folder(&profile, root).inspect_err(|_| others())?;
+    let lock = single_instance(&folder, &initial);
+    others();
+    let lock = lock?;
+    let Some(_lock) = lock else {
         ensure!(!smoke, "Для проверки требуется отдельная рабочая область.");
         return Ok(());
     };
@@ -209,6 +273,8 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
     let secret = format!("{:x}", Sha256::digest(random));
     let proxy = events.create_proxy();
     let titles = events.create_proxy();
+    let panels = panels::Panels::new(events.create_proxy(), smoke);
+    let windows = panels.clone();
     let mut ctx = WebContext::new(Some(folder.join("webview")));
     let nav = url.clone();
     // One navigation per approved reload. Native menu reloads, F5 and location.reload()
@@ -230,10 +296,7 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
             let _ = reload.send_event(Ui::Reload);
             false
         })
-        .with_new_window_req_handler(|uri, _| {
-            if uri == "about:blank" { wry::NewWindowResponse::Allow }
-            else { wry::NewWindowResponse::Deny }
-        })
+        .with_new_window_req_handler(move |uri, features| windows.request(&uri, features))
         .with_initialization_script(bridge(&url, &secret, smoke))
         .with_document_title_changed_handler(move |title| {
             let _ = titles.send_event(Ui::Title(title));
@@ -261,6 +324,10 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
     };
     #[cfg(not(target_os = "linux"))]
     let web = builder.build(&win).context("Проверьте установку системного WebView")?;
+    // WebKit and WebKitGTK refuse a window opened by a script without a click: the smoke test
+    // has no user, so it is allowed there only.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    if smoke { panels::allow_script_windows(&web); }
     // WebKit suspends animation frames and iframe rendering in unmapped windows.
     // Exercise the mapped window on Xvfb and macOS as it would be opened by the user.
     if !smoke || !cfg!(windows) { win.set_visible(true); }
@@ -269,14 +336,32 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
     let mut loaded = false;
     let mut pending = Some(initial.clone());
     let mut next = Instant::now();
+    // A reloaded page has not restored the drafts yet: its answer about them would be wrong.
+    let mut reloading = false;
+    let mut deferred: Option<Instant> = None;
+    // The close of the window and of the program stops the server inside the loop.
+    let mut reader = Some(reader);
     let mut guard = ChangeGuard::default();
     let mut language = String::from("ru");
     let mut zoom = 10_i32;
+    let mut steps = Vec::new();
     let mut result = Ok(());
-    events.run_return(|event, _, flow| {
+    quit::started();
+    // tao waits for GTK events without a limit on Linux and ignores WaitUntil: a minimized window
+    // gets none, so requests of a second launch and the time limits below would stand still.
+    #[cfg(target_os = "linux")]
+    gtk::glib::timeout_add_local(Duration::from_millis(350), || gtk::glib::ControlFlow::Continue);
+    events.run_return(|event, event_loop, flow| {
         *flow = ControlFlow::WaitUntil(next);
         match event {
-            Event::UserEvent(Ui::Reload) => guard.start(&web, true),
+            Event::UserEvent(Ui::Reload) => if !reloading { guard.start(&web, true); },
+            Event::UserEvent(Ui::PanelOpen) => panels.finish(event_loop),
+            // The window of the panel was not created: the page brings the panel back itself.
+            Event::UserEvent(Ui::PanelReturn(id)) => {
+                let _ = web.evaluate_script(&format!(
+                    "window.btDesktop?.panelWindowClose?.(\"{id}\")"
+                ));
+            }
             Event::UserEvent(Ui::Title(title)) => win.set_title(&title),
             Event::UserEvent(Ui::Debug(true)) => {
                 let _ = web.evaluate_script("window.btDesktop.debug()");
@@ -287,6 +372,7 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
                 match message["action"].as_str().unwrap_or("") {
                     "ready" => {
                         loaded = true;
+                        reloading = false;
                         permit.store(false, Ordering::Release);
                         language = data.as_str().unwrap_or("ru").to_owned();
                         if !ready {
@@ -296,17 +382,67 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
                         if let Some(target) = pending.take() {
                             deliver(&web, &target);
                         }
+                        if deferred.take().is_some() { guard.start(&web, false); }
                     }
                     "probe" if smoke => eprintln!("WebView test: {data}"),
                     "smoke" if smoke => {
-                        println!("{data}");
-                        if data["ready"] != true || data["bsl"] != true || data["preview"] == 0 {
+                        let mut report = data.clone();
+                        report["panelWindows"] = json!(panels.windows());
+                        report["panelOpened"] = json!(panels.opened());
+                        report["panelSteps"] = Value::Array(steps.clone());
+                        println!("{report}");
+                        if report["ready"] != true || report["bsl"] != true
+                            || report["preview"] == 0
+                        {
                             result = Err(anyhow::anyhow!("Не прошла проверка IDE."));
                         }
                         *flow = ControlFlow::Exit;
                     }
+                    // The page names a step of the panel test; the shell reports what is on screen.
+                    "panelProbe" if smoke => {
+                        let shown = panels.shown().into_iter().map(|panel| json!({
+                            "title": panel.title,
+                            "width": panel.width.round() as i64,
+                            "height": panel.height.round() as i64,
+                        })).collect::<Vec<_>>();
+                        steps.push(json!({
+                            "step": data.as_str().unwrap_or(""),
+                            "windows": shown.len(),
+                            "panels": shown,
+                        }));
+                    }
+                    "requestClose" if reloading => {
+                        deferred.get_or_insert(Instant::now() + Duration::from_secs(5));
+                    }
                     "requestClose" => guard.start(&web, false),
-                    "requestReload" => guard.start(&web, true),
+                    // One reload at a time: a second check would end the protection of the first.
+                    "requestReload" => if !reloading { guard.start(&web, true); },
+                    // The page knows its language: the native menu follows document.documentElement.lang.
+                    "language" => {
+                        #[cfg(target_os = "macos")]
+                        {
+                            menu::language(data.as_str().unwrap_or(""));
+                            menu.translate();
+                        }
+                        // Elsewhere the page draws the menu itself.
+                        #[cfg(not(target_os = "macos"))]
+                        let _ = data;
+                    }
+                    // WebKit shows an extra "Paste" bubble for a clipboard read in the page.
+                    #[cfg(target_os = "macos")]
+                    "paste" => menu::paste(),
+                    // The keys of a panel do not reach the menu: the page hands them to the shell,
+                    // which runs the item of the menu of the application.
+                    #[cfg(target_os = "macos")]
+                    "menuKey" => {
+                        // The page answers after the key: another window may be in front by now.
+                        if panels.is_key(data["id"].as_str().unwrap_or("")) {
+                            menu::key(data["letter"].as_str().unwrap_or(""));
+                        }
+                    }
+                    // window.alert does nothing in the web view on macOS.
+                    #[cfg(target_os = "macos")]
+                    "about" => menu::about(),
                     "minimize" => win.set_minimized(true),
                     "maximize" => win.set_maximized(!win.is_maximized()),
                     "zoom" => {
@@ -320,8 +456,11 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
                     "checked" => {
                         if let Some(request) = guard.finish(data["id"].as_u64()) {
                             if data["allowed"] == true || dialogs::confirm_close(&win, &language, false, request.reload) {
-                                loaded = false;
-                                request.accept(&win, &web, &permit, flow);
+                                reloading = request.accept(&win, &web, &permit, flow, &mut reader, &panels);
+                                loaded = loaded && !reloading;
+                            } else {
+                                // A refusal of a quit keeps the window and cancels a logout.
+                                quit::answer(false);
                             }
                         }
                     }
@@ -332,14 +471,40 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
                         Some("dark") => Some(Theme::Dark),
                         _ => None,
                     }),
+                    "panelClosed" => panels.close(data.as_str().unwrap_or("")),
+                    "panelTitle" => panels.title(
+                        data["id"].as_str().unwrap_or(""),
+                        data["title"].as_str().unwrap_or(""),
+                    ),
                     action => reply(&win, &web, &url, action, &message),
                 }
             }
-            Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
-                if !ready {
-                    *flow = ControlFlow::Exit;
+            // The Dock, a quit Apple event, `osascript -e quit` and logout ask AppKit first.
+            Event::UserEvent(Ui::Quit) => {
+                if reloading {
+                    deferred.get_or_insert(Instant::now() + Duration::from_secs(5));
                 } else {
+                    // The first page takes edits before it reports "ready", so it is asked at once.
+                    // With a question already open its answer ends this request as well.
                     guard.start(&web, false);
+                }
+            }
+            Event::WindowEvent { window_id, event: WindowEvent::CloseRequested, .. } => {
+                if window_id == win.id() {
+                    // Only the window of the IDE starts the unsaved-work check. A close event of a
+                    // panel that is already gone must not close the IDE.
+                    if reloading {
+                        deferred.get_or_insert(Instant::now() + Duration::from_secs(5));
+                    } else {
+                        guard.start(&web, false);
+                    }
+                } else if let Some(id) = panels.close_requested(window_id) {
+                    // The panel keeps its nodes while its window is on screen: the page returns
+                    // them first and only then is the window closed. The shell never destroys
+                    // the window here.
+                    let _ = web.evaluate_script(&format!(
+                        "window.btDesktop?.panelWindowClose?.(\"{id}\")"
+                    ));
                 }
             }
             Event::Opened { urls } => {
@@ -350,16 +515,26 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
             Event::MainEventsCleared if Instant::now() >= next => {
                 next = Instant::now() + Duration::from_millis(350);
                 *flow = ControlFlow::WaitUntil(next);
-                if reader.stopped() {
+                if reader.as_mut().is_some_and(|reader| reader.stopped()) {
                     result = Err(anyhow::anyhow!("Сервер IDE завершился."));
                     *flow = ControlFlow::Exit;
                 } else if smoke && Instant::now() >= deadline {
                     result = Err(anyhow::anyhow!("Не удалось загрузить интерфейс IDE за 45 секунд."));
                     *flow = ControlFlow::Exit;
+                } else if deferred.is_some_and(|limit| Instant::now() >= limit) {
+                    // The page hangs while it loads and cannot tell about the drafts: ask the user.
+                    deferred = None;
+                    if dialogs::confirm_close(&win, &language, true, false) {
+                        finish_close(&win, flow, &mut reader);
+                    } else {
+                        quit::answer(false);
+                    }
                 } else if let Some(request) = guard.expired(Instant::now()) {
                     if dialogs::confirm_close(&win, &language, true, request.reload) {
-                        loaded = false;
-                        request.accept(&win, &web, &permit, flow);
+                        reloading = request.accept(&win, &web, &permit, flow, &mut reader, &panels);
+                        loaded = loaded && !reloading;
+                    } else {
+                        quit::answer(false);
                     }
                 } else if loaded && guard.pending.is_none() {
                     incoming(&folder, root, &win, &web);
@@ -367,10 +542,13 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
             }
             _ => {}
         }
+        // AppKit does not leave its own loop, nor lets this one end, without an answer.
+        if matches!(*flow, ControlFlow::ExitWithCode(_)) { quit::closing(); }
     });
     // Reader shutdown may take several seconds. Never leave an empty native
     // window on screen after WebView has released its drawing surface.
     win.set_visible(false);
+    panels.close_all();
     drop(web);
     drop(ctx);
     drop(win);
