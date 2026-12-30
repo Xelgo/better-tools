@@ -579,6 +579,22 @@ class GitPanel(Tree):
             expect(page.locator("#gitCommitInfo")).to_contain_text("Копия репозитория неполная")
             expect(page.locator("#gitCommitInfo [data-patch]")).to_have_count(0)
 
+    def test_perspective_waits_for_layout(self):
+        self.commit("Первый коммит")
+        with self.session() as page:
+            # The navigator can appear before the perspective buttons have handlers.
+            held = []
+            page.route("**/api/layout*", lambda route: held.append(route))
+            page.reload()
+            page.wait_for_function("() => projects.nodes.length")
+            git = page.locator("#perspective button[value=git]")
+            expect(git).to_be_disabled()
+            held[0].continue_()
+            page.unroute("**/api/layout*")
+            git.click()
+            expect(git).to_have_attribute("aria-pressed", "true")
+            expect(self.subjects(page)).to_have_text(["Первый коммит"])
+
     def test_date_without_russian_locale(self):
         self.commit("Первый коммит")
         with self.session() as page:

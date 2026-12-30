@@ -758,8 +758,10 @@ window.initPanels = function initPanels(saved) {
     editor?.layout();
     if (name === "git") gitTools.open();
   };
-  for (const button of $("perspective").children)
+  for (const button of $("perspective").children) {
     button.onclick = () => panelDock.switchTo(button.value);
+    button.disabled = false;
+  }
   panelDock.together = (a, b) => areaOf(a.id) === areaOf(b.id);
 
   function bindSplit(key) {
