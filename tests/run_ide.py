@@ -62,10 +62,13 @@ def write(text):
     sys.stdout.flush()
 
 
-def main(options=(), *, part=None):
+def main(options=(), *, part=None, skip_proxy=False):
     """`options` go to Python before "-m unittest". Return whether all tests have passed."""
     start, total, counts, failed = monotonic(), 0, {}, []
     files = ide_files(part)
+    if skip_proxy:
+        files = [file for file in files if file.name != "test_proxy.py"]
+        print("Skipped test_proxy.py (macOS integration with the login keychain)", flush=True)
     with ThreadPoolExecutor(int(os.environ.get("BT_TEST_JOBS") or os.cpu_count())) as pool:
         tasks = {pool.submit(run, file, options): file for file in files}
         for task in as_completed(tasks):
@@ -92,4 +95,6 @@ def main(options=(), *, part=None):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--windows-part", type=int, choices=(1, 2))
-    sys.exit(not main(part=parser.parse_args().windows_part))
+    parser.add_argument("--skip-proxy", action="store_true", help="omit the proxy integration test file")
+    args = parser.parse_args()
+    sys.exit(not main(part=args.windows_part, skip_proxy=args.skip_proxy))
