@@ -5,6 +5,8 @@ mod dialogs;
 #[cfg(target_os = "macos")]
 #[path = "desktop/menu.rs"]
 mod menu;
+#[path = "desktop/panels.rs"]
+mod panels;
 #[path = "desktop/reader.rs"]
 mod reader;
 #[path = "desktop/instance.rs"]
@@ -39,6 +41,8 @@ enum Ui {
     Reload,
     #[cfg(target_os = "macos")]
     Quit,
+    /// A panel window waits for the event loop that owns the native windows.
+    PanelOpen,
 }
 
 struct ChangeRequest {
@@ -155,7 +159,7 @@ fn bridge(url: &str, secret: &str, smoke: bool) -> String {
     let form = smoke.then(|| env::var("BT_IDE_SMOKE_FORM").ok()).flatten();
     let menu = include_str!("desktop/menu.js");
     let version = option_env!("BT_VERSION").unwrap_or("dev");
-    let args = json!([url, secret, smoke, form, cfg!(debug_assertions), version]);
+    let args = json!([url, secret, smoke, form, cfg!(debug_assertions), version, panels::NATIVE]);
     format!("(() => {{\n{script}\n{menu}\ninstallBridge(...{args}, createApplicationMenu);\n}})();")
 }
 
@@ -218,6 +222,8 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
     let secret = format!("{:x}", Sha256::digest(random));
     let proxy = events.create_proxy();
     let titles = events.create_proxy();
+    let panels = panels::Panels::new(events.create_proxy());
+    let windows = panels.clone();
     let mut ctx = WebContext::new(Some(folder.join("webview")));
     let nav = url.clone();
     // One navigation per approved reload. Native menu reloads, F5 and location.reload()
@@ -239,10 +245,7 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
             let _ = reload.send_event(Ui::Reload);
             false
         })
-        .with_new_window_req_handler(|uri, _| {
-            if uri == "about:blank" { wry::NewWindowResponse::Allow }
-            else { wry::NewWindowResponse::Deny }
-        })
+        .with_new_window_req_handler(move |uri, features| windows.request(&uri, features))
         .with_initialization_script(bridge(&url, &secret, smoke))
         .with_document_title_changed_handler(move |title| {
             let _ = titles.send_event(Ui::Title(title));
@@ -282,10 +285,11 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
     let mut language = String::from("ru");
     let mut zoom = 10_i32;
     let mut result = Ok(());
-    events.run_return(|event, _, flow| {
+    events.run_return(|event, event_loop, flow| {
         *flow = ControlFlow::WaitUntil(next);
         match event {
             Event::UserEvent(Ui::Reload) => guard.start(&web, true),
+            Event::UserEvent(Ui::PanelOpen) => panels.finish(event_loop),
             Event::UserEvent(Ui::Title(title)) => win.set_title(&title),
             Event::UserEvent(Ui::Debug(true)) => {
                 let _ = web.evaluate_script("window.btDesktop.debug()");
@@ -298,6 +302,9 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
                         loaded = true;
                         permit.store(false, Ordering::Release);
                         language = data.as_str().unwrap_or("ru").to_owned();
+                        // A reloaded page has lost its detached panels: their windows hold nodes
+                        // of the document that is gone.
+                        panels.close_all();
                         if !ready {
                             ready = true;
                             eprintln!("Better Tools IDE: started");
@@ -308,8 +315,13 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
                     }
                     "probe" if smoke => eprintln!("WebView test: {data}"),
                     "smoke" if smoke => {
-                        println!("{data}");
-                        if data["ready"] != true || data["bsl"] != true || data["preview"] == 0 {
+                        let mut report = data.clone();
+                        report["panelWindows"] = json!(panels.windows());
+                        report["panelOpened"] = json!(panels.opened());
+                        println!("{report}");
+                        if report["ready"] != true || report["bsl"] != true
+                            || report["preview"] == 0
+                        {
                             result = Err(anyhow::anyhow!("Не прошла проверка IDE."));
                         }
                         *flow = ControlFlow::Exit;
@@ -358,14 +370,26 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
                         Some("dark") => Some(Theme::Dark),
                         _ => None,
                     }),
+                    "panelClosed" => panels.close(data.as_str().unwrap_or("")),
+                    "panelTitle" => panels.title(
+                        data["id"].as_str().unwrap_or(""),
+                        data["title"].as_str().unwrap_or(""),
+                    ),
                     action => reply(&win, &web, &url, action, &message),
                 }
             }
-            Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
-                if !ready {
-                    *flow = ControlFlow::Exit;
-                } else {
-                    guard.start(&web, false);
+            Event::WindowEvent { window_id, event: WindowEvent::CloseRequested, .. } => {
+                match panels.close_requested(window_id) {
+                    // The panel keeps its nodes while its window is on screen: the page returns
+                    // them first and only then is the window closed.
+                    Some(panels::Asked::Page(id)) => {
+                        let _ = web.evaluate_script(&format!(
+                            "window.btDesktop?.panelWindowClose?.(\"{id}\")"
+                        ));
+                    }
+                    Some(panels::Asked::Now(id)) => panels.close(&id),
+                    None if !ready => *flow = ControlFlow::Exit,
+                    None => guard.start(&web, false),
                 }
             }
             // Quit asks the page about unsaved text exactly as the window button does.
@@ -406,6 +430,7 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
     // Reader shutdown may take several seconds. Never leave an empty native
     // window on screen after WebView has released its drawing surface.
     win.set_visible(false);
+    panels.close_all();
     drop(web);
     drop(ctx);
     drop(win);

@@ -93,7 +93,16 @@ def check(exe, base, env):
         if target == module:
             assert result["document"].endswith(module.relative_to(root).as_posix()), result
         assert module.read_bytes() == original
-        print(f"{target.name}: BSL, undo, form preview ({result['preview']} elements), exit in {monotonic()-start:.2f}s")
+        panel = ""
+        if sys.platform != "win32":
+            # The detached panel got a window of its own and gave it back: only the IDE window is left.
+            assert result.get("panelDetached") and result.get("panelReturned"), result
+            assert result.get("panelOpened", 0) >= 1, result
+            assert result.get("panelWindows") == 0, result
+            assert result.get("panelTitle", "").endswith(" · Better Tools"), result
+            panel = f", panel {result['panelSize']} {result['panelTitle']!r}"
+        print(f"{target.name}: BSL, undo, form preview ({result['preview']} elements){panel}, "
+              f"exit in {monotonic()-start:.2f}s")
 
 
 if __name__ == "__main__":

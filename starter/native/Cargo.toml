@@ -30,12 +30,16 @@ rfd = { version = "0.17", default-features = false, features = ["common-controls
 # Already here with tao. The dialogs of rfd need a desktop portal or zenity, and its own GTK thread would wait for ours.
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.19"
+# Already used by wry. A detached panel shares the web process of its opener as a related view.
+webkit2gtk = "3.1"
 
 # Also used by tao and wry.
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["NSApplication", "NSEvent", "NSMenu", "NSMenuItem", "NSResponder", "NSWindow"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["NSArray", "NSLocale", "NSString"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["NSApplication", "NSEvent", "NSMenu", "NSMenuItem", "NSResponder", "NSView", "NSWindow"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["NSArray", "NSGeometry", "NSLocale", "NSString", "objc2-core-foundation"] }
+# Already used by wry. A detached panel is built from the configuration that WebKit passes to the opener.
+objc2-web-kit = { version = "0.3", default-features = false, features = ["WKWebView", "WKWebViewConfiguration"] }
 
 # AppKit requires the main thread. The default test harness runs tests on worker threads.
 [[test]]
