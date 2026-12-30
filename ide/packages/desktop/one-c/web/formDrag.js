@@ -1,5 +1,7 @@
 window.formDrag = (() => {
-  let drag, marker;
+  let drag, marker, held;
+  // Перерисовки, пришедшие, пока кнопка мыши удерживает строку вкладки.
+  const waiting = new Map();
 
   function prepare(t) {
     for (const el of $("outline").querySelectorAll("[data-ref]"))
@@ -15,9 +17,55 @@ window.formDrag = (() => {
     if (marker) delete marker.dataset.formDrop;
     marker = null;
   }
-  function finish() {
+  function reset() {
     clear();
     drag = null;
+  }
+  function finish() {
+    reset();
+    release();
+  }
+  // Перерисовка заменяет строки списков. Между нажатием на перетаскиваемую строку и концом
+  // перетаскивания она унесла бы удерживаемую строку или цель, поэтому ждёт и затем читает
+  // новейшее состояние один раз.
+  function postpone(t, job) {
+    if (!held || held.t !== t) return false;
+    waiting.set(t, job);
+    return true;
+  }
+  function release() {
+    if (!held) return;
+    const { off } = held;
+    held = null;
+    for (const remove of off) remove();
+    const jobs = [...waiting.values()];
+    waiting.clear();
+    // За отпусканием кнопки следует щелчок: строки остаются на месте до его обработки.
+    if (jobs.length) setTimeout(() => jobs.forEach((job) => job()), 0);
+  }
+  // Кнопка нажата на перетаскиваемой строке, но перетаскивание ещё не началось: без ожидания
+  // перерисовка заменит строку и браузер не начнёт перенос.
+  function pressed(e) {
+    release();
+    if (e.button !== 0 || active?.mode !== "form") return;
+    const row = e.target.closest?.('[draggable="true"]');
+    if (!row) return;
+    const doc = row.ownerDocument;
+    const win = doc.defaultView;
+    const off = [];
+    const listen = (target, type, handler) => {
+      target.addEventListener(type, handler, true);
+      off.push(() => target.removeEventListener(type, handler, true));
+    };
+    held = { t: active, off };
+    // Отпускание вне окна, Esc, потеря фокуса и скрытие вкладки тоже заканчивают ожидание:
+    // иначе накопленная перерисовка не придёт.
+    listen(doc, "mouseup", () => { if (!drag) release(); });
+    listen(doc, "keydown", (event) => { if (event.key === "Escape") release(); });
+    listen(doc, "visibilitychange", () => { if (doc.hidden) release(); });
+    listen(doc.documentElement, "mouseleave", () => { if (!drag) release(); });
+    listen(win, "blur", release);
+    listen(win, "pagehide", release);
   }
   function targetOf(e) {
     const el = e.target.closest("[data-ref],[data-control],[data-field]");
@@ -26,7 +74,7 @@ window.formDrag = (() => {
     return { el, node: active.byId.get(ref) };
   }
   function start(e) {
-    finish();
+    reset();
     if (active?.mode !== "form") return;
     if (!active.ready) return e.preventDefault();
     const row = e.target.closest("#formData .dataRow[draggable=true]");
@@ -125,7 +173,7 @@ window.formDrag = (() => {
   function drop(e) {
     const where = destination(e);
     const state = drag;
-    finish();
+    reset();
     if (!where) return;
     const { t, node, refs } = state;
     const { node: target, after, command } = where;
@@ -170,6 +218,7 @@ window.formDrag = (() => {
     const host = $(id);
     host.addEventListener("dragstart", start);
     host.addEventListener("dragend", finish);
+    host.addEventListener("mousedown", pressed, true);
     if (id === "formData") continue;
     host.addEventListener("dragover", destination);
     host.addEventListener("dragleave", (e) => {
@@ -180,9 +229,10 @@ window.formDrag = (() => {
   function connectPreview(doc) {
     doc.addEventListener("dragstart", start);
     doc.addEventListener("dragend", finish);
+    doc.addEventListener("mousedown", pressed, true);
     doc.addEventListener("dragover", destination);
     doc.addEventListener("dragleave", clear);
     doc.addEventListener("drop", drop);
   }
-  return { prepare, connectPreview };
+  return { prepare, connectPreview, postpone };
 })();

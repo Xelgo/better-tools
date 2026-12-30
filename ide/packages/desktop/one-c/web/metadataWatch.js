@@ -279,6 +279,10 @@ window.watchMetadata = () => {
     if (n.mode === "form") {
       n.pendingMetadata = true;
       if (editing(n)) return;
+      // Перерисовка заменит удерживаемую строку списка и цель перетаскивания. Новейшее состояние
+      // читается один раз, когда кнопка мыши отпущена или перенос закончен.
+      if (formDrag.postpone(n, () =>
+          update(n, manual, typeOnly, dependencies).catch((error) => status(error.message, true)))) return;
       const revision = n.revision;
       const sequence = n.formReadSequence = (n.formReadSequence || 0) + 1;
       const doc = await api("document", n.path);

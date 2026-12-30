@@ -1,8 +1,10 @@
 """The form wizard places the chosen fields of a list and a document in the chosen order."""
 
 import unittest
+from contextlib import contextmanager
 
 from test_module_panel import Browser, descriptor, expect, write
+from test_session_tabs import reads
 from app import Dump
 from managed_forms import wizard_fields
 from metadata import xml
@@ -192,6 +194,87 @@ class FormWizard(Browser):
             page.click("#wsApply")
             expect(page.locator("#outline .part").get_by_text("Список", exact=True)).to_be_visible()
             self.assertTrue(page.evaluate("active.dirty"))
+
+    @contextmanager
+    def notified(self, page, path):
+        """Serve the file notification of the path on the next poll and wait until it is processed."""
+        polls = []
+
+        def changes(route):
+            response = route.fetch()
+            data = response.json()
+            data.update(paths=[] if polls else [path], roots=[], reset=False, polling=False)
+            polls.append(path)
+            route.fulfill(response=response, json=data)
+
+        with self.polled(page, "**/api/source-changes?*", changes):
+            # The next poll starts only after the notification has been processed.
+            with page.expect_response(lambda r: "/api/source-changes?" in r.url and len(polls) >= 2):
+                pass
+            yield
+
+    def empty_list_form(self, page):
+        """Create a list form without fields: the data pane holds only the main attribute."""
+        box = self.wizard(page, GOODS, "LIST")
+        box.get_by_role("button", name="Снять все", exact=True).click()
+        self.create(page, "Список")
+        expect(page.frame_locator("#preview iframe").locator("#form-preview")).to_be_visible()
+        page.wait_for_function("active.support && !active.previewing && !active.saving && !active.pendingMetadata")
+        return GOODS[:-4] + "/Forms/Список/Ext/Form.xml"
+
+    def write_attribute(self, form):
+        """Write the form once more: its notification arrives when the form is already shown."""
+        body = (self.root / form).read_text("utf-8-sig")
+        write(self.root, form, body.replace("</Attributes>", '<Attribute name="НовыйРеквизит" id="9"/></Attributes>'))
+
+    def outline_root(self, page):
+        return page.evaluate("""() => {
+            const rect = document.querySelector('#outline [data-ref="0"]').getBoundingClientRect();
+            return [rect.x + rect.width / 2, rect.y + rect.height / 2];
+        }""")
+
+    def test_refresh_between_press_and_drag(self):
+        """The notification of the created form does not take the held row away before the drag."""
+        with self.session() as page:
+            form = self.empty_list_form(page)
+            row = page.locator('#formData .mainAttribute[draggable="true"]')
+            row.hover()
+            x, y = self.outline_root(page)
+            page.mouse.down()
+            page.evaluate("""() => {
+                window.heldRow = document.querySelector('#formData .mainAttribute[draggable="true"]');
+            }""")
+            # Форма записана ещё раз, пока кнопка нажата: перерисовка ждёт конца переноса.
+            self.write_attribute(form)
+            with self.notified(page, form):
+                pass
+            # Уведомление обработано, но удерживаемая строка осталась в списке.
+            self.assertTrue(page.evaluate("heldRow.isConnected"))
+            page.mouse.move(x - 2, y)
+            page.mouse.move(x, y)
+            page.mouse.up()
+            columns = page.locator("#newListColumns")
+            expect(columns).to_be_visible()
+            expect(columns.locator('input[value="Список.Description"]')).to_be_checked()
+            # Обновление не потеряно: оно пришло после переноса.
+            expect(page.locator("#formData")).to_contain_text("НовыйРеквизит")
+
+    def test_refresh_after_release_without_drag(self):
+        """A press that ends without a drag lets the postponed refresh come once, after the release."""
+        with self.session() as page:
+            form = self.empty_list_form(page)
+            paths = reads(page)
+            page.locator('#formData .mainAttribute[draggable="true"]').hover()
+            page.mouse.down()
+            self.write_attribute(form)
+            with self.notified(page, form):
+                pass
+            # Пока кнопка нажата, форма не перечитана и строки не заменены.
+            self.assertEqual(paths.count(form), 0)
+            expect(page.locator("#formData")).not_to_contain_text("НовыйРеквизит")
+            page.mouse.up()
+            expect(page.locator("#formData")).to_contain_text("НовыйРеквизит")
+            self.assertEqual(paths.count(form), 1)
 
     def test_replace_table_before_saving(self):
         write(self.root, GOODS, descriptor("Catalog", "Товары", field("Артикул") + field("Файл", "v8:ValueStorage"),
