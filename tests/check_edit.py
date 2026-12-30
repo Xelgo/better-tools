@@ -7,7 +7,7 @@ sys.path.insert(0, '.tools')
 from playwright.sync_api import sync_playwright, expect
 from clean_dump import dump, launch
 
-reader = Path('ZCode/packages/desktop/one-c/app.py')
+reader = Path('ide/packages/desktop/one-c/app.py')
 
 def exercise(pw, root, url):
     browser = launch(pw, headless=True)

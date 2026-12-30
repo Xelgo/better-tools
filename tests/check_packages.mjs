@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { findPython } from "../ZCode/packages/desktop/one-c/python.mjs";
+import { findPython } from "../ide/packages/desktop/one-c/python.mjs";
 
 const [packages, report] = process.argv.slice(2).map((path) => resolve(path));
 const tests = dirname(fileURLToPath(import.meta.url));
@@ -364,7 +364,7 @@ async function main() {
   await openIde(exe);
   if (mac) {
     run(process.execPath, [join(tests, "check_language_menu.cjs"), exe], {
-      env: { ...process.env, NODE_PATH: join(tests, "../ZCode/packages/desktop/node_modules") },
+      env: { ...process.env, NODE_PATH: join(tests, "../ide/node_modules") },
       stdio: "inherit",
     });
   }

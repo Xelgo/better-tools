@@ -31,9 +31,11 @@ def set_flags(env, target, *flags):
     env["CARGO_ENCODED_RUSTFLAGS"] = "\x1f".join(filter(None, [given, *remap, *flags]))
 
 
-def build_native(root, version):
+def build_native(root, version, kind="starter"):
     env = toolchain()
     env["BT_VERSION"] = version
+    env["BT_BUILD_IDE"] = "1" if kind == "ide" else "0"
+    program = f"bt-{kind}"
     target = Path(env.get("CARGO_TARGET_DIR", CRATE / "target")).resolve()
     env["CARGO_TARGET_DIR"] = str(target)
     # The starter must open on Windows without the Visual C++ runtime.
@@ -41,11 +43,11 @@ def build_native(root, version):
     cargo = shutil.which("cargo", path=env["PATH"])
     if not cargo:
         raise RuntimeError("Установите Rust и Cargo для сборки стартера.")
-    subprocess.run([cargo, "build", "--locked", "--release", "--jobs", "4"], cwd=CRATE, env=env, check=True)
+    subprocess.run([cargo, "build", "--locked", "--release", "--jobs", "4", "--bin", program], cwd=CRATE, env=env, check=True)
     release = target / "release"
-    exe = root / executable("starter")
+    exe = root / executable(kind)
     exe.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy(release / ("bt-starter.exe" if SYSTEM == "win" else "bt-starter"), exe)
+    shutil.copy(release / (program + ".exe" if SYSTEM == "win" else program), exe)
     if SYSTEM == "win":
         # GNU uses a loader DLL. The MSVC target statically links the same loader.
         if b"webview2loader.dll" in exe.read_bytes().lower():
@@ -54,15 +56,15 @@ def build_native(root, version):
                 raise RuntimeError("WebView2Loader.dll not found")
             shutil.copy(max(loaders, key=lambda p: p.stat().st_mtime), root)
     elif SYSTEM == "mac":
-        bundle_starter(exe, version)
-    print(f"Starter executable: {exe.stat().st_size:,} bytes")
+        bundle_native(exe, version, kind)
+    print(f"{kind} executable: {exe.stat().st_size:,} bytes")
 
 
-def bundle_starter(exe, version):
-    name = product("starter")
+def bundle_native(exe, version, kind):
+    name = product(kind)
     info = dict(LSMinimumSystemVersion=macos.minimum_version(exe),
                 CFBundleName=name, CFBundleDisplayName=name, CFBundleExecutable=name,
-                CFBundleIdentifier="com.bettertools.starter", CFBundleShortVersionString=version,
+                CFBundleIdentifier=f"com.bettertools.{kind}", CFBundleShortVersionString=version,
                 CFBundleVersion=version, CFBundlePackageType="APPL", NSHighResolutionCapable=True,
                 CFBundleLocalizations=macos.LANGUAGES, CFBundleDevelopmentRegion="en", CFBundleIconFile=macos.ICON)
     (exe.parents[1] / "Info.plist").write_bytes(plistlib.dumps(info))

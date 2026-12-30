@@ -3,7 +3,7 @@
 import sys, subprocess, tempfile
 from pathlib import Path
 
-sys.path.insert(0, "ZCode/packages/desktop/one-c")
+sys.path.insert(0, "ide/packages/desktop/one-c")
 from app import save, Conflict, Dump, revision
 from creation import create, catalog
 from rights import Rights

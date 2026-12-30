@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 from unittest.mock import patch
 
-sys.path[:0] = [".tools", "ZCode/packages/desktop/one-c"]
+sys.path[:0] = [".tools", "ide/packages/desktop/one-c"]
 import reader_processes
 from app import Dump, Handler, ThreadingHTTPServer, Workspace
 from infobase_sync import Update

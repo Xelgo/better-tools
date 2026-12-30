@@ -131,7 +131,6 @@ def read_settings(top):
 
 
 def explicit_command(command, options):
-    # The desktop worker (no subcommand) classifies its own Git calls.
     action = options[0] if options else None
     if command == "branch":
         return action in ("--", "-d")
@@ -156,11 +155,7 @@ def git_command(root, args, *, protocol="https:ssh:file"):
     if top is None or explicit_command(command, args[pos + 1:]):
         prefix, env = git_start(protocol)
         return [*prefix, *args], env
-    prefix, env = git_start()
-    env["GIT_OPTIONAL_LOCKS"] = "0"
-    settings = read_settings(top)
-    if settings.monitor_command:
-        prefix.extend(("-c", "core.fsmonitor=false"))
+    prefix, env = read_prefix(top, command in CONVERT)
     options = []
     if command in DIFF:
         options.extend(("--no-ext-diff", "--no-textconv"))
@@ -168,7 +163,17 @@ def git_command(root, args, *, protocol="https:ssh:file"):
         options.append("--ignore-submodules=dirty")
     if command == "blame":
         options.append("--no-textconv")
-    if command in CONVERT:
+    return [*prefix, *args[:pos + 1], *options, *args[pos + 1:]], env
+
+
+def read_prefix(top, convert):
+    """Shared by single Git commands and the native panel's read-only subprocesses."""
+    prefix, env = git_start()
+    env["GIT_OPTIONAL_LOCKS"] = "0"
+    settings = read_settings(top)
+    if settings.monitor_command:
+        prefix.extend(("-c", "core.fsmonitor=false"))
+    if convert:
         for driver in settings.drivers:
             if not settings.supports_config_count and "=" in driver:
                 raise ValueError(tr("Для имени фильтра с символом = нужен Git 2.31 или новее."))
@@ -179,7 +184,7 @@ def git_command(root, args, *, protocol="https:ssh:file"):
                     config_entry(env, key, value)
                 else:
                     prefix.extend(("-c", f"{key}={value}"))
-    return [*prefix, *args[:pos + 1], *options, *args[pos + 1:]], env
+    return prefix, env
 
 
 def matches_pointer(path, oid):

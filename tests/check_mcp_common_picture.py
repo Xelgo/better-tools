@@ -14,7 +14,7 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
 
-APP = Path(__file__).resolve().parents[1] / "ZCode/packages/desktop/one-c"
+APP = Path(__file__).resolve().parents[1] / "ide/packages/desktop/one-c"
 sys.path[:0] = [str(APP), str(Path(__file__).resolve().parent / "ide")]
 from check_forms import descriptor, write
 from metadata import Dump

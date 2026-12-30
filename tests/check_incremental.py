@@ -13,7 +13,7 @@ from unittest.mock import patch
 from uuid import uuid4
 from zipfile import ZipFile
 
-sys.path.insert(0, "ZCode/packages/desktop/one-c")
+sys.path.insert(0, "ide/packages/desktop/one-c")
 import reader_processes
 import standalone
 from base_sessions import autonomous_http_sessions

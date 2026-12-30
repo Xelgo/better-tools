@@ -64,7 +64,7 @@ def fields(root, rel):
 @unittest.skipUnless(shutil.which("node") and all(
     any((parent / "node_modules" / package / "package.json").is_file() for parent in (APP, *APP.parents))
     for package in ("@modelcontextprotocol/server", "zod")
-), "The stdio tests need Node.js and the installed ZCode workspace dependencies")
+), "The stdio tests need Node.js and npm ci --prefix ide")
 class RenameAttribute(unittest.TestCase):
     def setUp(self):
         self.folder = Path(self.enterContext(TemporaryDirectory())).resolve()

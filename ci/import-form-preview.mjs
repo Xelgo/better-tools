@@ -6,7 +6,7 @@ import { pathToFileURL } from "node:url";
 import { transformSync } from "esbuild";
 
 const source = process.argv[2];
-const output = new URL("../ZCode/packages/desktop/one-c/web/formCore/", import.meta.url);
+const output = new URL("../ide/packages/desktop/one-c/web/formCore/", import.meta.url);
 const read = name => readFileSync(join(source, name), "utf8").replaceAll("\r\n", "\n");
 const browser = name => read("browser/" + name);
 const manifest = JSON.parse(read("assets.manifest.json"));

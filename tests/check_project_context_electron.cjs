@@ -1,5 +1,5 @@
 // Run from the repository root with the built desktop and the installed BSL analyzer.
-const { _electron } = require("../ZCode/node_modules/playwright-core");
+const { _electron } = require("../ide/node_modules/playwright-core");
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const { execFileSync } = require("node:child_process");
@@ -27,9 +27,9 @@ finally:
 `, root], { encoding: "utf8", env: {...process.env, ZCODE_DATA_BASE_DIR: path.join(root, "profile")} });
   const [base, label, id, moduleName, method, table] = JSON.parse(fixture);
   const app = await _electron.launch({
-    executablePath: process.argv[3] || require("../ZCode/node_modules/electron"),
-    args: [path.resolve("ZCode/packages/desktop")],
-    cwd: path.resolve("ZCode"),
+    executablePath: process.argv[3] || require("../ide/node_modules/electron"),
+    args: [path.resolve("ide/packages/desktop")],
+    cwd: path.resolve("ide"),
     env: {...process.env, ZCODE_1C_ROOT: base, ONEC_NO_LSP: "", PYTHONDONTWRITEBYTECODE: "1",
       ZCODE_DESKTOP_USER_DATA_DIR: path.join(root, "userdata"), ZCODE_DATA_BASE_DIR: path.join(root, "profile"),
       ZCODE_DESKTOP_APPLICATION_NAME: "Context " + process.pid, ZCODE_DISABLE_FIXED_REMOTE_DEBUGGING_PORT: "1"},

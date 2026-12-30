@@ -1,0 +1,201 @@
+//! Dialogs are only reached through a verified main-frame request.
+use super::reader::{hidden, port};
+use anyhow::{ensure, Context, Result};
+use serde_json::{json, Value};
+use std::{
+    fs::{self, OpenOptions},
+    io::{Read, Write},
+    net::{Ipv4Addr, TcpStream},
+    path::{Path, PathBuf},
+    time::Duration,
+};
+use tao::window::Window;
+
+#[derive(Clone, Copy, PartialEq)]
+enum Mode { Folder, Open, Save }
+
+#[cfg(not(target_os = "linux"))]
+fn choose(win: &Window, mode: Mode, suggested: &Path, extensions: &[&str]) -> Option<PathBuf> {
+    let mut dialog = rfd::FileDialog::new().set_parent(win);
+    if let Some(folder) = directory(mode, suggested) {
+        dialog = dialog.set_directory(folder);
+    }
+    if !extensions.is_empty() {
+        dialog = dialog.add_filter(extensions.join(", "), extensions);
+    }
+    match mode {
+        Mode::Folder => dialog.pick_folder(),
+        Mode::Open => dialog.pick_file(),
+        Mode::Save => {
+            if let Some(name) = suggested.file_name() {
+                dialog = dialog.set_file_name(name.to_string_lossy());
+            }
+            dialog.save_file()
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn choose(win: &Window, mode: Mode, suggested: &Path, extensions: &[&str]) -> Option<PathBuf> {
+    use gtk::prelude::*;
+    use tao::platform::unix::WindowExtUnix;
+    let action = match mode {
+        Mode::Folder => gtk::FileChooserAction::SelectFolder,
+        Mode::Open => gtk::FileChooserAction::Open,
+        Mode::Save => gtk::FileChooserAction::Save,
+    };
+    let dialog = gtk::FileChooserNative::new(
+        Some("Better Tools"), Some(win.gtk_window()), action, None, None,
+    );
+    if let Some(folder) = directory(mode, suggested).or_else(dirs::home_dir) {
+        dialog.set_current_folder(folder);
+    }
+    if mode == Mode::Save {
+        dialog.set_do_overwrite_confirmation(true);
+        if let Some(name) = suggested.file_name() {
+            dialog.set_current_name(&name.to_string_lossy());
+        }
+    }
+    if !extensions.is_empty() {
+        let filter = gtk::FileFilter::new();
+        for ext in extensions {
+            filter.add_pattern(&format!("*.{ext}"));
+            filter.add_pattern(&format!("*.{}", ext.to_uppercase()));
+        }
+        dialog.add_filter(filter);
+    }
+    if dialog.run() == gtk::ResponseType::Accept { dialog.filename() } else { None }
+}
+
+fn directory(mode: Mode, name: &Path) -> Option<PathBuf> {
+    let text = name.to_string_lossy();
+    if !name.is_absolute() || text.starts_with("//") || text.starts_with(r"\\") {
+        return None;
+    }
+    if mode == Mode::Folder { Some(name.to_owned()) } else { name.parent().map(Path::to_owned) }
+}
+
+pub fn folder(win: &Window, initial: &Path) -> Option<PathBuf> {
+    choose(win, Mode::Folder, initial, &[])
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn confirm(win: &Window, text: &str) -> bool {
+    use rfd::{MessageButtons, MessageDialog, MessageDialogResult, MessageLevel};
+    MessageDialog::new().set_title("Better Tools").set_parent(win)
+        .set_level(MessageLevel::Warning).set_buttons(MessageButtons::YesNo)
+        .set_description(text).show() == MessageDialogResult::Yes
+}
+
+#[cfg(target_os = "linux")]
+pub fn confirm(win: &Window, text: &str) -> bool {
+    use gtk::prelude::*;
+    use tao::platform::unix::WindowExtUnix;
+    let dialog = gtk::MessageDialog::new(
+        Some(win.gtk_window()), gtk::DialogFlags::MODAL,
+        gtk::MessageType::Warning, gtk::ButtonsType::YesNo, text,
+    );
+    dialog.set_default_response(gtk::ResponseType::No);
+    let answer = dialog.run();
+    dialog.hide();
+    answer == gtk::ResponseType::Yes
+}
+
+pub fn error(text: &str) {
+    #[cfg(not(target_os = "linux"))]
+    rfd::MessageDialog::new().set_title("Better Tools IDE")
+        .set_level(rfd::MessageLevel::Error).set_description(text).show();
+    #[cfg(target_os = "linux")]
+    {
+        use gtk::prelude::*;
+        if gtk::init().is_ok() {
+            let dialog = gtk::MessageDialog::new(
+                None::<&gtk::Window>, gtk::DialogFlags::MODAL,
+                gtk::MessageType::Error, gtk::ButtonsType::Close, text,
+            );
+            dialog.run();
+            dialog.hide();
+        }
+    }
+}
+
+fn export_settings(win: &Window, name: &str, text: &str) -> Result<Value> {
+    ensure!(text.len() <= 65536, "Слишком большой файл настроек.");
+    let settings: Value = serde_json::from_str(text)?;
+    ensure!(settings["version"] == 1 && matches!((name, settings["format"].as_str()),
+        ("better-tools-settings.json", Some("better-tools-ide-settings"))
+        | ("better-tools-bsl.json", Some("better-tools-bsl"))), "Неверный формат настроек.");
+    let Some(mut target) = choose(win, Mode::Save, Path::new(name), &["json"]) else {
+        return Ok(json!({"canceled":true}));
+    };
+    if target.extension().is_none() { target.set_extension("json"); }
+    let mut file = match fs::File::create_new(&target) {
+        Ok(file) => file,
+        Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
+            if !confirm(win, &format!("Заменить файл {}?", target.display())) {
+                return Ok(json!({"canceled":true}));
+            }
+            OpenOptions::new().write(true).truncate(true).open(target)?
+        }
+        Err(err) => return Err(err.into()),
+    };
+    file.write_all(text.as_bytes())?;
+    Ok(json!({}))
+}
+
+// The page can supply an event ID only. Ask the workspace server for its verified output path.
+fn reveal(url: &str, id: u64) -> Result<()> {
+    ensure!(id > 0, "Недопустимый идентификатор");
+    let port = port(url).context("Адрес IDE")?;
+    let timeout = Duration::from_secs(3);
+    let mut socket = TcpStream::connect_timeout(&(Ipv4Addr::LOCALHOST, port).into(), timeout)?;
+    socket.set_read_timeout(Some(timeout))?;
+    write!(socket, "GET /api/events/output?id={id} HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n")?;
+    let mut response = String::new();
+    socket.take(131072).read_to_string(&mut response)?;
+    let (head, body) = response.split_once("\r\n\r\n").context("Ответ IDE")?;
+    ensure!(head.split_whitespace().nth(1) == Some("200"), "Нет файла сборки.");
+    let result: Value = serde_json::from_str(body)?;
+    let path = Path::new(result["outputPath"].as_str().context("Нет файла сборки")?);
+    ensure!(path.is_absolute() && path.exists(), "Нет файла сборки.");
+    #[cfg(windows)]
+    hidden(&PathBuf::from(std::env::var_os("WINDIR").context("Windows")?).join("explorer.exe"))
+        .arg("/select,").arg(path).spawn()?;
+    #[cfg(target_os = "macos")]
+    hidden(Path::new("/usr/bin/open")).arg("-R").arg(path).spawn()?;
+    #[cfg(target_os = "linux")]
+    hidden(Path::new("xdg-open")).arg(path.parent().context("Нет папки")?).spawn()?;
+    Ok(())
+}
+
+pub fn execute(win: &Window, url: &str, action: &str, arg: &Value) -> Result<Value> {
+    if action == "reveal" {
+        return Ok(json!(reveal(url, arg["id"].as_u64().unwrap_or_default()).is_ok()));
+    }
+    let name = arg["name"].as_str().context("Нет имени файла")?;
+    ensure!(name.len() <= 32767 && !name.contains(['\0', '\r', '\n']), "Неверный путь");
+    if action == "settings" {
+        return export_settings(win, name, arg["text"].as_str().context("Нет настроек")?);
+    }
+    let name = Path::new(name);
+    if action == "folder" {
+        return Ok(json!(folder(win, name).unwrap_or_default()));
+    }
+    ensure!(action == "file", "Неизвестная команда");
+    let (mode, extensions): (_, &[&str]) = match arg["mode"].as_str() {
+        Some("processor") => (Mode::Open, &["epf", "erf", "xml"]),
+        Some("restore") => (Mode::Open, &["dt"]),
+        Some("backup") => (Mode::Save, &["dt"]),
+        Some("cf") => (Mode::Save, &["cf"]),
+        Some("cfe") => (Mode::Save, &["cfe"]),
+        _ => anyhow::bail!("Неизвестный режим выбора пути"),
+    };
+    let Some(mut selected) = choose(win, mode, name, extensions) else { return Ok(json!("")) };
+    if mode == Mode::Save && selected.extension().is_none() {
+        selected.set_extension(extensions[0]);
+        if selected.exists() && !confirm(win, &format!("Заменить файл {}?", selected.display())) {
+            return Ok(json!(""));
+        }
+    }
+    Ok(json!(selected))
+}

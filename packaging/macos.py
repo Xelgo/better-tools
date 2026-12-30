@@ -5,7 +5,7 @@ import re
 import struct
 import subprocess
 
-BRAND = Path(__file__).resolve().parents[1] / "ZCode/packages/desktop/one-c/web/brand"
+BRAND = Path(__file__).resolve().parents[1] / "ide/packages/desktop/one-c/web/brand"
 ICON = "better-tools.icns"
 LANGUAGES = ["ru", "en"]
 # Pixel size of an image: its types in the icns container. A retina type stores the doubled size.

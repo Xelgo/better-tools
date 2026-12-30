@@ -281,7 +281,7 @@ class DcsDefaults(Browser):
     def test_view_mode_places(self):
         page = self.browser.new_page()
         self.addCleanup(page.close)
-        page.add_script_tag(path=ROOT / "ZCode/packages/desktop/one-c/web/dcs/core.min.js")
+        page.add_script_tag(path=ROOT / "ide/packages/desktop/one-c/web/dcs/core.min.js")
         self.assertEqual(len(PLACES), 11)
         for place in PLACES:
             key = "variant:0/s" + place
@@ -310,7 +310,7 @@ class DcsDefaults(Browser):
     def test_defaults(self):
         page = self.browser.new_page()
         self.addCleanup(page.close)
-        page.add_script_tag(path=ROOT / "ZCode/packages/desktop/one-c/web/dcs/core.min.js")
+        page.add_script_tag(path=ROOT / "ide/packages/desktop/one-c/web/dcs/core.min.js")
         text = schema(link(), comparison())
         for key, prop, usual, other, written in DEFAULTS:
             with self.subTest(prop):

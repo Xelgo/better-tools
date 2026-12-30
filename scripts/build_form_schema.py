@@ -219,7 +219,7 @@ print(
     {section: len(data) for section, data in base.items()},
     {section: len(data) for section, data in delta.items()},
 )
-out = Path("ZCode/packages/desktop/one-c/form_schema.json")
+out = Path("ide/packages/desktop/one-c/form_schema.json")
 
 
 def dump(v):

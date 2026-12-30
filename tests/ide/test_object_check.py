@@ -11,7 +11,7 @@ from unittest.mock import patch
 from uuid import NAMESPACE_OID, uuid5
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "ZCode/packages/desktop/one-c")]
+sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "ide/packages/desktop/one-c")]
 import app
 import clean_dump
 import creation

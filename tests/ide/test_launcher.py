@@ -16,7 +16,7 @@ from starter import workspace
 
 class Launcher(unittest.TestCase):
     def setUp(self):
-        self.repo = Path(self.enterContext(TemporaryDirectory())).resolve() / "Проект/ZCode"
+        self.repo = Path(self.enterContext(TemporaryDirectory())).resolve() / "Проект/ide"
         self.dist = self.repo / "node_modules/electron/dist"
         self.run_tool = self.enterContext(patch.object(subprocess, "run"))
         self.popen = self.enterContext(patch.object(subprocess, "Popen"))

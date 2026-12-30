@@ -1,0 +1,17 @@
+{
+  "name": "better-tools-ide",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@modelcontextprotocol/server": "2.0.0",
+    "esbuild": "0.25.12",
+    "ssh2": "1.17.0",
+    "zod": "4.6.5"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/client": "2.0.0",
+    "electron": "44.7.0",
+    "electron-winstaller": "5.4.0",
+    "playwright-core": "1.59.1"
+  }
+}

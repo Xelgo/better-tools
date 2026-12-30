@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 from unittest.mock import patch
 
-sys.path[:0] = [".tools", "ZCode/packages/desktop/one-c"]
+sys.path[:0] = [".tools", "ide/packages/desktop/one-c"]
 import base_sessions
 import standalone
 from creation import catalog, create
@@ -145,7 +145,7 @@ def test_browser(root, folder, version):
                   "revision": catalog(dump)["revision"]}, ValueError)
     env = dict(os.environ, ZCODE_DATA_BASE_DIR=str(root / "profile"), ONEC_NO_LSP="1", APPDATA=str(root))
     reader = subprocess.Popen(
-        [sys.executable, "-B", "-I", "-X", "utf8", "ZCode/packages/desktop/one-c/app.py", root / "src", "--port", "0"],
+        [sys.executable, "-B", "-I", "-X", "utf8", "ide/packages/desktop/one-c/app.py", root / "src", "--port", "0"],
         stdout=subprocess.PIPE, text=True, env=env,
     )
     designer = subprocess.Popen(

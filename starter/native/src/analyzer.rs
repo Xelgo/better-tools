@@ -28,7 +28,7 @@ const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// The version, sizes and SHA-256. The IDE reads the same file.
 fn release() -> Value {
-    let text = include_str!("../../../ZCode/packages/desktop/one-c/bsl_analyzer.json");
+    let text = include_str!("../../../ide/packages/desktop/one-c/bsl_analyzer.json");
     // Tests have a file of their own. A released program does not contain this line.
     #[cfg(debug_assertions)]
     let text = &env::var("BT_TEST_ANALYZER").unwrap_or(text.into());

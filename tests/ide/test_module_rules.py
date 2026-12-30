@@ -9,7 +9,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-IDE = Path(__file__).resolve().parents[2] / "ZCode/packages/desktop/one-c"
+IDE = Path(__file__).resolve().parents[2] / "ide/packages/desktop/one-c"
 sys.path.insert(0, str(IDE))
 import module_rules
 from metadata import Dump

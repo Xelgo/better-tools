@@ -14,7 +14,7 @@ def development_install(checkout):
 
 def installation():
     reader = Path(__file__).resolve().parent
-    if reader.parts[-4:] == ("ZCode", "packages", "desktop", "one-c"):
+    if reader.parts[-4:] == ("ide", "packages", "desktop", "one-c"):
         return development_install(reader.parents[3])
     return reader / "native"
 
@@ -37,3 +37,4 @@ def load():
 core = load()
 SEARCH_WASM = installation() / "tree_search.wasm"
 SOURCE_WATCH = installation() / "bt_source_watch.exe"
+GIT_WORKER = installation() / ("bt_git.exe" if os.name == "nt" else "bt_git")

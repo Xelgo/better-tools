@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
-const web = path.resolve(__dirname, "../ZCode/packages/desktop/one-c/web");
+const web = path.resolve(__dirname, "../ide/packages/desktop/one-c/web");
 const read = name => fs.readFileSync(path.join(web, name), "utf8");
 
 function page(lang) {

@@ -16,7 +16,7 @@ import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
-IDE = ROOT / "ZCode/packages/desktop/one-c"
+IDE = ROOT / "ide/packages/desktop/one-c"
 sys.path.insert(0, str(ROOT / "tests"))
 sys.path.insert(0, str(IDE))
 from check_forms import write

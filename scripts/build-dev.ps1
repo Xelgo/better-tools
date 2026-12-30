@@ -7,7 +7,7 @@ pwsh -File scripts/build-dev.ps1
 .EXAMPLE
 pwsh -File scripts/build-dev.ps1 -Workspace 'C:\Users\USER\Documents\ERP_TEST' -BuildOnly
 .NOTES
-Нужны Git, Python 3.11+, Node.js 24 с Corepack и Rust с target wasm32-unknown-unknown.
+Нужны Git, Python 3.11+, Node.js 24.14.0 с npm и Rust с target wasm32-unknown-unknown.
 Путь рабочей области по умолчанию берётся из последней открытой области стартера.
 Сохранённая сборка продолжается автоматически. При конфликте разрешите его в src, выполните там git add и запустите скрипт снова.
 Перед установкой скрипт закрывает окна установленной IDE и стартера без подтверждения.
@@ -112,7 +112,7 @@ function Get-OpenWorkspaces {
     # Only its immediate parent is the IDE. A py launcher can have another Python child.
     foreach ($reader in Get-Process 'py', 'python*' -ErrorAction SilentlyContinue) {
         if ($reader.Parent.Id -notin $ids) { continue }
-        if ($reader.CommandLine -match '\bapp\.py"?\s+--electron-bsl\s+"?([^"]+)"?$') {
+        if ($reader.CommandLine -match '\bapp\.py"?\s+(?:--electron-bsl|--native\s+--stdio-parent)\s+"?([^"]+)"?$') {
             $root = $Matches[1]
             if ([IO.Path]::IsPathFullyQualified($root)) { $root }
         }
@@ -155,7 +155,7 @@ if (!$Workspace) {
 }
 if (!$Workspace) { throw 'Откройте рабочую область в стартере или укажите её через -Workspace.' }
 $workspacePath = (Resolve-Path -LiteralPath $Workspace).ProviderPath
-$storage = Join-Path $repo 'ZCode\packages\desktop\one-c'
+$storage = Join-Path $repo 'ide\packages\desktop\one-c'
 $python = (Get-Command py.exe -ErrorAction SilentlyContinue).Source
 $pythonPrefix = @('-3', '-B', '-X', 'utf8')
 if (!$python) {
@@ -286,7 +286,7 @@ try {
         }
     }
     if (!$state.PackagesReady) {
-        Push-Location (Join-Path $src 'ZCode')
+        Push-Location (Join-Path $src 'ide')
         try {
             if (!$env:NODE_EXTRA_CA_CERTS) {
                 $saved['NODE_EXTRA_CA_CERTS'] = $null
@@ -294,12 +294,10 @@ try {
                 Invoke-Checked node @('-e', "require('node:fs').writeFileSync(process.argv[1], require('node:tls').getCACertificates('system').join(String.fromCharCode(10)))", $caFile)
                 $env:NODE_EXTRA_CA_CERTS = $caFile
             }
-            Invoke-Checked corepack @('pnpm', 'install', '--frozen-lockfile', '--ignore-scripts',
-                '--config.node-linker=isolated', '--shamefully-hoist', '--filter', 'zcode', '--filter', '@zcode/desktop...',
-                '--store-dir', (Join-Path $dev 'pnpm-store'))
-            Invoke-Checked node @('node_modules/electron/install.js')
+            Invoke-Checked npm @('ci', '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund',
+                '--cafile', $env:NODE_EXTRA_CA_CERTS, '--cache', (Join-Path $dev 'npm-cache'))
         } finally { Pop-Location }
-        Push-Location (Join-Path $src 'ZCode\packages\desktop\one-c')
+        Push-Location (Join-Path $src 'ide\packages\desktop\one-c')
         try { Invoke-Checked $python ($pythonPrefix + @('vendor.py', '--download-grammar')) }
         finally { Pop-Location }
         foreach ($kind in @('starter', 'ide')) {

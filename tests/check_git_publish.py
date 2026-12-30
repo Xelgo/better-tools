@@ -9,7 +9,7 @@ import tempfile
 
 
 def serve(root):
-    sys.path.insert(0, str(Path("ZCode/packages/desktop/one-c").resolve()))
+    sys.path.insert(0, str(Path("ide/packages/desktop/one-c").resolve()))
     import app
     import git_workspace
     import git_publish

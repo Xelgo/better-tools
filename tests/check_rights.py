@@ -4,7 +4,7 @@ import sys, subprocess, os, tempfile
 from pathlib import Path
 from uuid import uuid4
 
-sys.path[:0] = [".tools", "ZCode/packages/desktop/one-c"]
+sys.path[:0] = [".tools", "ide/packages/desktop/one-c"]
 from playwright.sync_api import sync_playwright, expect
 from clean_dump import launch
 from rights import Rights, empty
@@ -206,7 +206,7 @@ with tempfile.TemporaryDirectory() as name, sync_playwright() as pw:
     root = Path(name)
     path = sample(root)
     proc = subprocess.Popen(
-        [sys.executable, "-I", "-X", "utf8", "ZCode/packages/desktop/one-c/app.py", root, "--port", "0"],
+        [sys.executable, "-I", "-X", "utf8", "ide/packages/desktop/one-c/app.py", root, "--port", "0"],
         stdout=subprocess.PIPE,
         text=True,
         env=dict(os.environ, ZCODE_DATA_BASE_DIR=name, ONEC_NO_LSP="1"),

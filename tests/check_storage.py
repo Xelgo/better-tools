@@ -8,7 +8,7 @@ import sys
 import tempfile
 from uuid import uuid4
 
-sys.path.insert(0, "ZCode/packages/desktop/one-c")
+sys.path.insert(0, "ide/packages/desktop/one-c")
 from app import Dump, Workspace, read_layout, read_pins, write_pins
 from git_workspace import execute
 from metadata_merge import commit

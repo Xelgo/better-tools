@@ -306,7 +306,7 @@ class PythonForIde(Native):
   const show = "import sys; sys.stdout.buffer.write(sys.executable.encode())";
   require("child_process").spawnSync(m.findPython(env), ["-I", "-c", show], { env, stdio: "inherit" });
 })"""
-        script = BASE / "ZCode/packages/desktop/one-c/python.mjs"
+        script = BASE / "ide/packages/desktop/one-c/python.mjs"
         result = subprocess.run([shutil.which("node"), "-e", code, script.as_uri(), self.folder, self.home.parent],
                                 capture_output=True, encoding="utf8", timeout=180)
         self.assertEqual(result.stdout, str(file or ""), result.stderr)

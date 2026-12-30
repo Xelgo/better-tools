@@ -6,7 +6,7 @@ const { performance } = require("node:perf_hooks");
 
 async function run() {
   const wasm = fs.readFileSync(process.argv[2]);
-  const worker = fs.readFileSync("ZCode/packages/desktop/one-c/web/treeSearchWorker.js", "utf8");
+  const worker = fs.readFileSync("ide/packages/desktop/one-c/web/treeSearchWorker.js", "utf8");
   const context = vm.createContext({
     self: {}, importScripts() {}, fetch: async () => ({ status: 200, arrayBuffer: () => wasm }),
     EXACT_HIT: 3, LABEL_HIT: 1, TIP_HIT: 2,

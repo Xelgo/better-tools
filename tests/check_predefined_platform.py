@@ -5,7 +5,7 @@ import tempfile
 from pathlib import Path
 from uuid import uuid4
 
-sys.path.insert(0, "ZCode/packages/desktop/one-c")
+sys.path.insert(0, "ide/packages/desktop/one-c")
 from app import Conflict, Dump, save
 from creation import catalog, create
 from metadata import PREDEFINED

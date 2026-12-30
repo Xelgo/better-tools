@@ -66,7 +66,7 @@ class McpRenameGroup(unittest.TestCase):
 
     @contextmanager
     def client(self, target):
-        if not (APP.parent / "node_modules/@modelcontextprotocol/server/package.json").is_file():
+        if not (APP.parents[2] / "node_modules/@modelcontextprotocol/server/package.json").is_file():
             with reader(target) as origin:
                 yield ReaderClient(origin)
             return

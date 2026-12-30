@@ -14,7 +14,7 @@ from test_module_panel import Browser, COMMON, DOCUMENT, FORM, MANAGER, ROOT, de
 from test_tab_signs import connect
 from clean_dump import dump
 
-sys.path.insert(0, str(ROOT / "ZCode/packages/desktop/one-c"))
+sys.path.insert(0, str(ROOT / "ide/packages/desktop/one-c"))
 import git_workspace
 from metadata import Dump
 from projects import Workspace

@@ -1,7 +1,7 @@
 """Check the OS-14 spreadsheet on disposable copies, including vendor locks."""
 import os, sys, subprocess, shutil, tempfile
 from pathlib import Path
-sys.path[:0]=['.tools','ZCode/packages/desktop/one-c']
+sys.path[:0]=['.tools','ide/packages/desktop/one-c']
 from app import Dump, document, save, Conflict
 from spreadsheet import patch, project
 from playwright.sync_api import sync_playwright, expect
@@ -30,7 +30,7 @@ def test(root):
     else: raise AssertionError('lock ignored')
     assert file.read_bytes()==original
     with sync_playwright() as pw:
-        proc=subprocess.Popen([sys.executable,'-I','-B','ZCode/packages/desktop/one-c/app.py',root,'--port','0'],
+        proc=subprocess.Popen([sys.executable,'-I','-B','ide/packages/desktop/one-c/app.py',root,'--port','0'],
             env=dict(os.environ,ZCODE_DATA_BASE_DIR=str(root.parent/'profile'),ONEC_NO_LSP='1'),stdout=subprocess.PIPE,text=True)
         try:
             browser=pw.chromium.launch(channel='msedge',headless=True)

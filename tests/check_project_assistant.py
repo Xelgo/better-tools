@@ -8,7 +8,7 @@ import tempfile
 import threading
 from unittest.mock import patch
 
-sys.path[:0] = [".tools", "ZCode/packages/desktop/one-c"]
+sys.path[:0] = [".tools", "ide/packages/desktop/one-c"]
 from playwright.sync_api import expect, sync_playwright
 from metadata import xml
 from platform1c import Platform, installed
@@ -215,7 +215,7 @@ def exercise(root, pw, platform_version):
     env = dict(os.environ, ZCODE_DATA_BASE_DIR=str(root / "profile"), APPDATA=str(root), ONEC_NO_LSP="1")
     subprocess.run([sys.executable, "-I", "starter/workspace.py", "settings", area, "--hash-threads", "3"],
                    env=env, check=True, capture_output=True)
-    proc = subprocess.Popen([sys.executable, "-B", "-I", "-X", "utf8", "ZCode/packages/desktop/one-c/app.py",
+    proc = subprocess.Popen([sys.executable, "-B", "-I", "-X", "utf8", "ide/packages/desktop/one-c/app.py",
                              area, "--port", "0"], stdout=subprocess.PIPE, text=True, env=env)
     browser = pw.chromium.launch(channel="msedge")
     try:

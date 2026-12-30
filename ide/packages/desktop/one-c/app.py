@@ -1665,21 +1665,22 @@ def stop_processes(workspace):
         reader_processes.stop_batches()
 
 
-def run(root,port=None,stdio_parent=False,electron_bsl=False):
+def run(root,port=None,stdio_parent=False,electron_bsl=False,native=False):
     dump=Dump(root)
     enabled = True
-    managed = port is None or electron_bsl
+    desktop = native or electron_bsl
+    managed = port is None or desktop
     if managed:
         options = workspace_mcp.settings(dump.root)
         enabled = options["enabled"]
-        if not enabled and not electron_bsl:
+        if not enabled and not desktop:
             raise ValueError(tr("MCP отключён в настройках рабочей области."))
         port = options["port"] if enabled else 0
     try:
         server = WorkspaceServer(('127.0.0.1',port),Handler)
     except OSError as exc:
         raise ValueError(tr("Порт MCP {port} занят или недоступен. Проверьте настройки рабочей области (F2).", {'port': format(port)})) from exc
-    with server, workspace_mcp.reader_lock(dump.root, desktop=electron_bsl) if managed else nullcontext():
+    with server, workspace_mcp.reader_lock(dump.root, desktop=desktop) if managed else nullcontext():
         server.workspace_key = root_key(dump.root)
         server.mcp_enabled = enabled
         host = ElectronHost() if electron_bsl else None
@@ -1721,10 +1722,11 @@ if __name__=='__main__':
     parser.add_argument('--port',type=int)
     parser.add_argument('--stdio-parent',action='store_true')
     parser.add_argument('--electron-bsl',action='store_true')
+    parser.add_argument('--native',action='store_true')
     a=parser.parse_args()
     try:
-        run(a.root,a.port,a.stdio_parent,a.electron_bsl)
+        run(a.root,a.port,a.stdio_parent,a.electron_bsl,a.native)
     except ValueError as exc:
-        if a.electron_bsl:
+        if a.electron_bsl or a.native:
             print(f"error: {exc}", flush=True)
         parser.error(str(exc))

@@ -2,7 +2,7 @@
 import os, shutil, subprocess, sys, tempfile
 from pathlib import Path
 from xml.etree import ElementTree as ET
-sys.path[:0] = ['.tools', 'ZCode/packages/desktop/one-c']
+sys.path[:0] = ['.tools', 'ide/packages/desktop/one-c']
 from app import Conflict, Dump, document, save
 from playwright.sync_api import expect, sync_playwright
 
@@ -31,7 +31,7 @@ def check(root):
         for locked in (True, False):
             if not locked:
                 (root / binary).unlink()
-            proc = subprocess.Popen([sys.executable, '-I', '-B', 'ZCode/packages/desktop/one-c/app.py', root, '--port', '0'],
+            proc = subprocess.Popen([sys.executable, '-I', '-B', 'ide/packages/desktop/one-c/app.py', root, '--port', '0'],
                 env=dict(os.environ, ZCODE_DATA_BASE_DIR=str(root.parent / 'profile'), ONEC_NO_LSP='1'),
                 stdout=subprocess.PIPE, text=True)
             try:

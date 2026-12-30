@@ -5,5 +5,5 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["../ZCode/packages/desktop/src/main/oneC/**/*.ts"]
+  "include": ["../ide/packages/desktop/src/main/oneC/**/*.ts"]
 }

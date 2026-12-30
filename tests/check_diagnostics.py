@@ -11,7 +11,7 @@ sys.path.insert(0, '.tools')
 from playwright.sync_api import expect, sync_playwright
 from clean_dump import launch, scenario_source
 
-reader = Path('ZCode/packages/desktop/one-c/app.py')
+reader = Path('ide/packages/desktop/one-c/app.py')
 broken = 'Процедура Тест()\n   А = ;\nКонецПроцедуры\n'
 clean = '// Исправлено\n'
 closed = 'Catalogs/Валюты/Ext/ObjectModule.bsl'

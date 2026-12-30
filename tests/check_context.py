@@ -458,7 +458,7 @@ def check(page,url,root):
     print('Editor context and query OK')
 
 def run(root, profile):
-    server=subprocess.Popen([sys.executable,'-I','-B','ZCode/packages/desktop/one-c/app.py',root,'--port','0'],
+    server=subprocess.Popen([sys.executable,'-I','-B','ide/packages/desktop/one-c/app.py',root,'--port','0'],
                             stdout=subprocess.PIPE,text=True,env=dict(os.environ,ZCODE_DATA_BASE_DIR=str(profile)))
     try:
         url=server.stdout.readline().strip()

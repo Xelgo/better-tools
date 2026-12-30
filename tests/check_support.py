@@ -2,7 +2,7 @@
 import os, sys, subprocess, tempfile
 from pathlib import Path
 from unittest.mock import Mock, patch
-sys.path[:0] = ['.tools', 'ZCode/packages/desktop/one-c']
+sys.path[:0] = ['.tools', 'ide/packages/desktop/one-c']
 from playwright.sync_api import sync_playwright, expect
 from app import Dump, document, save, save_support, Conflict
 from bsl_service import LanguageServer, project_files
@@ -216,7 +216,7 @@ def check(root):
     (root/rules).write_bytes(original)
 
 def browser_check(root):
-    proc=subprocess.Popen([sys.executable,'-I','-B','ZCode/packages/desktop/one-c/app.py',root,'--port','0'],
+    proc=subprocess.Popen([sys.executable,'-I','-B','ide/packages/desktop/one-c/app.py',root,'--port','0'],
                           stdout=subprocess.PIPE,text=True)
     try:
         url=proc.stdout.readline().strip()
@@ -425,7 +425,7 @@ def platform_check(tmp):
           f'{entries}0,0,{key},{key},'
           '0,0,0,1,0,0,0,1,0,1,0,1,1,1,1}')
     original=(root/rules).read_bytes()
-    proc=subprocess.Popen([sys.executable,'-I','-B','ZCode/packages/desktop/one-c/app.py',root,'--port','0'],
+    proc=subprocess.Popen([sys.executable,'-I','-B','ide/packages/desktop/one-c/app.py',root,'--port','0'],
                           stdout=subprocess.PIPE,text=True)
     try:
         with sync_playwright() as pw:

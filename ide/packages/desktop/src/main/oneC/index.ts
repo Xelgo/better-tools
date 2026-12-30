@@ -165,7 +165,7 @@ export async function showOneCWindow(root?: OneCWorkspace["root"], refreshMenu?:
   const python = findPython(process.env, process.platform, tr);
   if (process.platform !== "win32") process.env.ONEC_PYTHON = python;
 
-  // Only in the application of the IDE: the theme also belongs to the other windows of ZCode.
+  // Apply the saved theme only when this window owns the application menu.
   if (refreshMenu) {
     nativeTheme.themeSource = savedTheme(folder);
     refreshMenu();

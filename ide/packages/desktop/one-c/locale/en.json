@@ -1328,7 +1328,7 @@
   "Не найден Конфигуратор выбранной платформы": "Designer not found for the selected platform",
   "Не найден исходный элемент для копирования": "Source item to copy not found",
   "Не найден каталог выгрузки конфигурации": "Configuration dump directory not found",
-  "Не найден модуль Git ZCode. Проверьте сборку desktop и Node.js.": "ZCode Git module not found. Check desktop build and Node.js.",
+  "Не найден модуль Git. Проверьте сборку IDE.": "Git module not found. Check the IDE build.",
   "Не найден однозначный оригинал реквизита по UUID: {object_name}": "Cannot identify a unique original attribute by UUID: {object_name}",
   "Не найден реестр рабочей области: {registry_path}": "Workspace registry not found: {registry_path}",
   "Не найден режим совместимости базовой конфигурации": "Base configuration compatibility mode not found",

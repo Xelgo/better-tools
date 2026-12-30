@@ -40,7 +40,7 @@ class Browser(unittest.TestCase):
     def session(self, width=1500, *, route=None):
         """Start the reader and a clean page. The next session sees what this one has saved."""
         reader = subprocess.Popen(
-            [sys.executable, "-I", "-X", "utf8", "ZCode/packages/desktop/one-c/app.py", str(self.root), "--port", "0"],
+            [sys.executable, "-I", "-X", "utf8", "ide/packages/desktop/one-c/app.py", str(self.root), "--port", "0"],
             stdout=subprocess.PIPE, text=True, cwd=ROOT,
             env=dict(os.environ, ZCODE_DATA_BASE_DIR=str(self.folder / "profile"), ONEC_NO_LSP="1"))
         page = self.browser.new_page(viewport={"width": width, "height": 900})

@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(
-    0, str(Path(__file__).resolve().parents[2] / "ZCode/packages/desktop/one-c")
+    0, str(Path(__file__).resolve().parents[2] / "ide/packages/desktop/one-c")
 )
 from form_commands import handler_source
 from module_methods import Module, edit

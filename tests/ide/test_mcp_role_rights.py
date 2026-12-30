@@ -12,7 +12,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
-IDE = Path(__file__).resolve().parents[2] / "ZCode/packages/desktop/one-c"
+IDE = Path(__file__).resolve().parents[2] / "ide/packages/desktop/one-c"
 sys.path.insert(0, str(IDE))
 from app import Conflict, save
 from metadata import Dump, object_path

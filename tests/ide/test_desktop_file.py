@@ -12,7 +12,7 @@ from unittest.mock import patch
 import test_module_panel as browser
 from check_forms import descriptor, project, write
 
-sys.path.insert(0, str(browser.ROOT / "ZCode/packages/desktop/one-c"))
+sys.path.insert(0, str(browser.ROOT / "ide/packages/desktop/one-c"))
 from app import Dump, Workspace
 from desktop_file import locate
 from storage import EXTERNAL_FOLDER_MARKER, exclusive_lock

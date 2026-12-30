@@ -18,16 +18,15 @@ from weakref import WeakValueDictionary
 
 import git_ops
 import storage
-from git_command import git_command, status_rows
+from git_command import git_command, matches_pointer, read_prefix, read_settings, status_rows, worktree_root
 from git_connection import RULES, connect, project_folder, repository
 from git_publish import create_github, creation_offer
 from object_kinds import GENERAL, LABELS, plural
-from platform_paths import executable
+from reader_core import GIT_WORKER
 from source_git import repository_address
 from sources import encode_text, external_bin, git_excluded
 from storage import EXTERNAL_FOLDER_MARKER, add_ignore_rules, temporary_directory, workspace_method
 
-WORKER = Path(__file__).resolve().parents[1] / "out/main/oneCGit.js"
 SERVICE = {"status", "fileDiff", "stage", "unstage", "commit", "push", "create", "switch"}
 READ = {"pushInfo", "capabilities", "status", "files", "fileDiff", "diff", "patch", "compare", "blame", "historyOptions",
         "filePair", "moduleHead"}
@@ -79,7 +78,10 @@ def run(root, args, data=None, worker=False, diff=False, limit=LIMIT, gone=None,
             run(root, ["--no-optional-locks", "read-tree", work_base], gone=gone, index=index)
             return run(root, args, gone=gone, index=index)
     try:
-        if project_sources:
+        if worker in READ:
+            prefix, env = read_prefix(worktree_root(root), True)
+            args = [*prefix, "--literal-pathspecs"]
+        elif project_sources:
             # 重导入时旧目录可能尚未删完。只允许这里的固定路径表达式，用户路径仍按字面处理。
             pattern = ":(exclude,glob,icase)**/" + storage.REMOVAL_PATTERN + "*"
             args, env = git_command(root, [*args, "--", ".", pattern, pattern + "/**"])
@@ -104,11 +106,9 @@ def run(root, args, data=None, worker=False, diff=False, limit=LIMIT, gone=None,
             env[f"GIT_{role.upper()}_NAME"] = match[1].strip()
             env[f"GIT_{role.upper()}_EMAIL"] = match[2]
     if worker:
-        node = executable("node", os.environ.get("ONEC_NODE"))
-        if not WORKER.is_file():
-            raise ValueError(tr("Не найден модуль Git ZCode. Проверьте сборку desktop и Node.js."))
-        env["ELECTRON_RUN_AS_NODE"] = "1"
-        args = [node, WORKER]
+        if not GIT_WORKER.is_file():
+            raise ValueError(tr("Не найден модуль Git. Проверьте сборку IDE."))
+        args = [GIT_WORKER, *args]
     try:
         options = dict(cwd=root, env=env, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         result = (run_until(gone, args, data or b"", options, limit) if gone else
@@ -852,11 +852,13 @@ def _execute(workspace, body, project, root, gone):
 
             if not any(staged) or any(p and not permitted(p) for p in staged):
                 raise ValueError(tr("Индекс пуст или содержит файлы вне проекта. Проверьте индекс репозитория."))
-        result = json.loads(run(root, [], json.dumps(body).encode(), worker=True,
+        result = json.loads(run(root, [], json.dumps(body).encode(), worker=op,
                                 identities=body if op == "commit" else None,
                                 limit=STATUS_LIMIT if op == "status" else LIMIT))
         if result.get("error"):
             raise ValueError(safe_error(result["error"]))
+        if op == "fileDiff" and not result.get("text"):
+            result["text"] = tr("Нет различий")
         if op == "status":
             for role in ("author", "committer"):
                 with suppress(ValueError):
@@ -864,13 +866,11 @@ def _execute(workspace, body, project, root, gone):
             for key in ("stagedChanges", "unstagedChanges"):
                 result[key] = [row for row in result[key] if in_project(row["workspaceRelativePath"])
                                and not row["workspaceRelativePath"].endswith("/")]
-            # The review service can omit empty or binary untracked files with zero line stats.
+            # With local filters disabled Git may compare a materialised LFS file to a pointer.
             changes = result["unstagedChanges"]
-            seen = {row["workspaceRelativePath"] for row in changes}
-            for name in git("ls-files", "--others", "--exclude-standard", "-z", "--", *scope, limit=STATUS_LIMIT).split("\0"):
-                if name and name not in seen and not name.endswith("/") and in_project(name):
-                    changes.append(dict(workspaceRelativePath=name, isUntracked=True, isStaged=False,
-                                        added=0, removed=0))
+            lfs = "lfs" in read_settings(worktree_root(root)).drivers
+            changes[:] = [row for row in changes if not (
+                (oid := row.pop("indexOid", None)) and lfs and matches_pointer(root / row["workspaceRelativePath"], oid))]
             changes.sort(key=lambda row: row["workspaceRelativePath"])
             candidates = {row["workspaceRelativePath"] for row in changes + result["stagedChanges"]
                           if not row.get("isUntracked") and not row.get("isConflicted") and row.get("x") not in ("A", "R")}

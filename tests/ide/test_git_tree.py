@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from test_module_panel import CATALOG, COMMON, DOCUMENT, FORM, MANAGER, ROOT, Tree, descriptor, expect, write
 
-sys.path.insert(0, str(ROOT / "ZCode/packages/desktop/one-c"))
+sys.path.insert(0, str(ROOT / "ide/packages/desktop/one-c"))
 import app
 import git_workspace
 

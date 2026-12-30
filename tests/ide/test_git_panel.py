@@ -359,7 +359,7 @@ class GitPanel(Tree):
             expect(page.locator("#gitRestorePlan")).to_be_hidden()
 
     def test_interrupted_writing_is_offered_at_the_start(self):
-        sys.path.insert(0, str(ROOT / "ZCode/packages/desktop/one-c"))
+        sys.path.insert(0, str(ROOT / "ide/packages/desktop/one-c"))
         import project_writes
         from metadata import Dump
         from projects import Workspace

@@ -3,7 +3,7 @@
 from pathlib import Path
 import json, os, subprocess, sys, tempfile
 
-sys.path[:0] = [".tools", "ZCode/packages/desktop/one-c"]
+sys.path[:0] = [".tools", "ide/packages/desktop/one-c"]
 from playwright.sync_api import sync_playwright, expect
 from clean_dump import launch
 
@@ -43,7 +43,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
                 "-I",
                 "-X",
                 "utf8",
-                "ZCode/packages/desktop/one-c/app.py",
+                "ide/packages/desktop/one-c/app.py",
                 str(base / folder),
                 "--port",
                 "0",

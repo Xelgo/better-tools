@@ -10,6 +10,7 @@ anyhow = "1"
 arboard = { version = "3", default-features = false }
 dirs = "6"
 dunce = "1"
+getrandom = "0.4"
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 # Its own SQLite: the one of an old Linux may lack what the library expects.
 rusqlite = { version = "=0.44.0", default-features = false, features = ["bundled"] }

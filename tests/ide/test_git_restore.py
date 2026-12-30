@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tests"))
-sys.path.insert(0, str(ROOT / "ZCode/packages/desktop/one-c"))
+sys.path.insert(0, str(ROOT / "ide/packages/desktop/one-c"))
 from check_forms import descriptor, write
 from clean_dump import CATALOG, DOCUMENT, FORM, dump
 import git_restore
@@ -864,7 +864,7 @@ with workspace_scope(ws):
         for i in range(4):
             before = self.snapshot()
             result = subprocess.run([sys.executable, "-B", "-c", code, str(self.root), self.workspace.state["workspacePath"],
-                                     str(self.workspace.index), str(i), *paths], cwd=ROOT / "ZCode/packages/desktop/one-c")
+                                     str(self.workspace.index), str(i), *paths], cwd=ROOT / "ide/packages/desktop/one-c")
             self.assertEqual(result.returncode, 37)
             rows = project_writes.unfinished(self.workspace)
             if i == 0:

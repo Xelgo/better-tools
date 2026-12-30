@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { transformSync } from "esbuild";
 
 const read = name => readFileSync(join(process.argv[2], "browser", name + ".js"), "utf8").replaceAll("\r\n", "\n");
-const output = new URL("../ZCode/packages/desktop/one-c/web/formCore/diff.min.js", import.meta.url);
+const output = new URL("../ide/packages/desktop/one-c/web/formCore/diff.min.js", import.meta.url);
 const scanner = read("form-edit").match(/function decode\(s\)[\s\S]+?(?=function kid\()/)?.[0];
 if (!scanner) throw Error("Check the form XML scanner");
 

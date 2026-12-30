@@ -11,7 +11,7 @@ LOOK = """() => [document.body, document.querySelector("#editor .monaco-editor-b
     .map(el => getComputedStyle(el).backgroundColor).concat(getComputedStyle(document.body).colorScheme).join(" ")"""
 LIGHT = "rgb(255, 255, 255) rgb(255, 255, 255) normal"
 DARK = "rgb(25, 28, 34) rgb(25, 28, 34) dark"
-DESKTOP = (ROOT / "ZCode/packages/desktop/src/main/oneC/theme.ts").as_uri()
+DESKTOP = (ROOT / "ide/packages/desktop/src/main/oneC/theme.ts").as_uri()
 
 
 class Theme(Browser):

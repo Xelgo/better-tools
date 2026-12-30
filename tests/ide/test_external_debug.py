@@ -7,7 +7,7 @@ from unittest.mock import Mock
 from uuid import uuid4
 from xml.etree import ElementTree as ET
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ZCode/packages/desktop/one-c"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ide/packages/desktop/one-c"))
 from debug_http import DebugHTTP
 from debug_modules import Modules, PROPERTIES
 from project_setup import external_xml

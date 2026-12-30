@@ -1,6 +1,6 @@
 """Exercise the project-specific metadata catalog over real MCP stdio with disposable XML sources.
 
-Run with python -B tests/check_mcp_extension_catalog.py after installing ZCode's Node dependencies.
+Run with python -B tests/check_mcp_extension_catalog.py after npm ci --prefix ide.
 """
 
 from contextlib import contextmanager
@@ -14,7 +14,7 @@ from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 from uuid import uuid4
 
-APP = Path(__file__).resolve().parents[1] / "ZCode/packages/desktop/one-c"
+APP = Path(__file__).resolve().parents[1] / "ide/packages/desktop/one-c"
 sys.path.insert(0, str(APP))
 from designer_xml import ext_xml
 from storage import is_service_path, runtime, temporary_directory

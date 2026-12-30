@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "ZCode/packages/desktop/one-c")]
+sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "ide/packages/desktop/one-c")]
 
 from check_forms import descriptor, write
 from language import using

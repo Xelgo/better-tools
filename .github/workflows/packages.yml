@@ -54,17 +54,12 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev
-      - name: Install ZCode dependencies without install scripts
-        working-directory: ZCode
-        run: |
-          npm install --global --ignore-scripts pnpm@10.33.2
-          # The hoisted layout from .npmrc often breaks here: ENOENT, rename node_modules/tsup/node_modules/esbuild.
-          pnpm install --frozen-lockfile --ignore-scripts --config.node-linker=isolated --shamefully-hoist \
-            --filter zcode --filter "@zcode/desktop..."
+      - name: Install independent desktop dependencies without install scripts
+        run: npm ci --prefix ide --ignore-scripts --no-audit --no-fund
       # The Windows package takes Electron from here. The script checks the file with the checksums of the npm package.
       - name: Download Electron
         if: runner.os == 'Windows'
-        run: node ZCode/node_modules/electron/install.js
+        run: node ide/node_modules/electron/install.js
       # The version is fixed: another compiler gives another file. Update it when the tests pass with a newer one.
       - name: Install Rust for Windows programs
         if: runner.os == 'Windows'
@@ -72,7 +67,7 @@ jobs:
           rustup toolchain install 1.100.1-x86_64-pc-windows-msvc --profile minimal --no-self-update
           rustup default 1.100.1-x86_64-pc-windows-msvc
       - name: Prepare verified web dependencies
-        working-directory: ZCode/packages/desktop/one-c
+        working-directory: ide/packages/desktop/one-c
         run: python vendor.py --download-grammar
       - name: Build packages
         env:
@@ -84,6 +79,8 @@ jobs:
           cargo test --locked --manifest-path starter/native/Cargo.toml -- --test-threads=1
           python -B packaging/build.py starter "$STARTER_VERSION" "$RUNNER_TEMP/packages"
           python -B packaging/build.py ide "$IDE_VERSION" "$RUNNER_TEMP/packages"
+          python -B packaging/build.py ide "$IDE_VERSION" "$RUNNER_TEMP/reference" --electron-reference
+          cp "$RUNNER_TEMP"/packages/*starter* "$RUNNER_TEMP/reference/"
           ls -l "$RUNNER_TEMP/packages"
       # Other folders for sources, crates and results: none of them may change the program.
       - name: Build the starter again
@@ -112,6 +109,12 @@ jobs:
           if ($LASTEXITCODE -ne 2) { throw "Defender did not find the test file: exit code $LASTEXITCODE" }
           & $defender -Scan -ScanType 3 -File "$env:RUNNER_TEMP\unpacked" -DisableRemediation
           exit $LASTEXITCODE
+      - name: Install and exercise the native IDE with the packaged starter
+        run: |
+          prefix=()
+          if [[ $RUNNER_OS == Linux ]]; then prefix=(xvfb-run -a); fi
+          python -m pip install -r ci/requirements.txt
+          "${prefix[@]}" python -B tests/check_native_ide.py "$RUNNER_TEMP/packages"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: packages-${{ matrix.target }}
@@ -119,17 +122,25 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 3
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: runner.os == 'Linux'
+        with:
+          name: control-linux-x64
+          path: ${{ runner.temp }}/reference/better-tools-*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
       # Run against the archive on each build host. The clean Ubuntu containers have no Playwright.
-      - name: Запуск с файлом и проверка диалогов в готовой IDE
+      - name: Electron reference · file opening and dialogs
         run: |
           python -m pip install -r ci/requirements.txt
-          export NODE_PATH="$(node -p 'require("node:path").resolve("ZCode/packages/desktop/node_modules")')"
+          export NODE_PATH="$(node -p 'require("node:path").resolve("ide/node_modules")')"
           exe=$(PYTHONPATH=packaging python -B - <<'PY'
           import hashlib, os, sys
           from pathlib import Path
           from distribution import TARGET, executable, extract
           temp = Path(os.environ["RUNNER_TEMP"])
-          archive, = (temp / "packages").glob(f"better-tools-ide-*-{TARGET}.zip")
+          archive, = (temp / "reference").glob(f"better-tools-ide-*-{TARGET}.zip")
           with archive.open("rb") as stream:
               assert hashlib.file_digest(stream, "sha256").hexdigest() == archive.with_suffix(".zip.sha256").read_text().split()[0]
           extract(archive, temp / "desktop")
@@ -140,9 +151,9 @@ jobs:
           if [[ $RUNNER_OS == Linux ]]; then prefix=(xvfb-run -a); fi
           "${prefix[@]}" node tests/check_desktop_files.cjs "$exe"
       # macOS machines are scarce, so the check runs here, for Windows too. Linux packages are checked in clean containers below.
-      - name: Install and open the packages
+      - name: Install and open the Electron reference packages
         if: runner.os != 'Linux'
-        run: node tests/check_packages.mjs "$RUNNER_TEMP/packages" "$RUNNER_TEMP/report"
+        run: node tests/check_packages.mjs "$RUNNER_TEMP/reference" "$RUNNER_TEMP/report"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always() && runner.os != 'Linux'
         with:
@@ -173,10 +184,10 @@ jobs:
           node-version: "24.14.0"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: packages-linux-x64
+          name: control-linux-x64
           path: ${{ runner.temp }}/packages
       # The runner has many libraries of its own, so the check runs in a container without them.
-      - name: Install and open the packages in a clean container
+      - name: Install and open the Electron reference packages in a clean container
         run: |
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=${{ matrix.restricted }}
           mkdir "$RUNNER_TEMP/report"

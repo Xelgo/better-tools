@@ -6,7 +6,7 @@ import unittest
 from test_module_panel import COMMON, ROOT, Browser, expect, open_module, write
 from clean_dump import CATALOG
 
-WEB = ROOT / "ZCode/packages/desktop/one-c/web"
+WEB = ROOT / "ide/packages/desktop/one-c/web"
 TABLES = ["Справочник.Книги", "Справочник.Полки", "Документ.Выдача", "РегистрНакопления.Остатки", "РегистрСведений.Цены"]
 # Every text is written for this test.
 QUERIES = {

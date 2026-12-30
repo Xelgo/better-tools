@@ -88,7 +88,7 @@ def exercise(page, url):
     print('Search OK')
 
 
-reader = Path('ZCode/packages/desktop/one-c/app.py')
+reader = Path('ide/packages/desktop/one-c/app.py')
 source = sys.argv[1] if len(sys.argv) > 1 else r'E:\ForZCode\cf'
 process = subprocess.Popen([sys.executable, '-I', str(reader), source, '--port', '0'],
                            stdout=subprocess.PIPE, text=True)

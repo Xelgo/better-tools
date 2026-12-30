@@ -1,4 +1,4 @@
-"""Build native starter archives and a separate Electron IDE package."""
+"""Build Rust desktop packages or an Electron reference package for CI."""
 import argparse
 import hashlib
 import json
@@ -21,10 +21,10 @@ from distribution import VERSION, SYSTEM, TARGET, executable, product, resources
 from desktop import desktop_executable
 from native import build_native
 
-ZCODE = BASE / "ZCode"
-DESKTOP = ZCODE / "packages/desktop"
+IDE = BASE / "ide"
+DESKTOP = IDE / "packages/desktop"
 READER = DESKTOP / "one-c"
-RUNTIME = ZCODE / "node_modules/electron/dist"
+RUNTIME = IDE / "node_modules/electron/dist"
 MONACO = Path("vendor/monaco-editor/min/vs")
 # HTML templates can contain scripts and styles. Keep their grammars even without the TS language service.
 GRAMMARS = {"xml", "html", "javascript", "typescript", "css", "less", "scss"}
@@ -41,22 +41,27 @@ def ignore_web(folder, names):
     return ()
 
 
-def bundle(source, target, *extra, modules=ZCODE / "node_modules"):
+def bundle(source, target, *extra, modules=IDE / "node_modules"):
     args = ["node", modules / "esbuild/bin/esbuild", source, "--bundle", "--platform=node",
             "--external:electron", "--format=cjs" if target.suffix == ".cjs" else "--format=esm",
             f"--outfile={target}", *extra]
-    subprocess.run(args, cwd=ZCODE, check=True)
+    subprocess.run(args, cwd=IDE, check=True)
 
 
-def bundle_git(target, *extra, **options):
-    alias = ZCODE / "packages/services/src/git/gitService.ts"
-    bundle(DESKTOP / "src/main/oneC/gitWorker.ts", target,
-           f"--alias:@zcode/services/node={alias}", "--packages=bundle",
-           "--banner:js=import {createRequire} from 'node:module';const require=createRequire(import.meta.url);",
-           *extra, **options)
+def node_runtime(root):
+    """MCP, the designer agent and the source guard use the official Node.js runtime."""
+    binary = shutil.which("node")
+    if not binary:
+        raise RuntimeError("Для IDE нужен Node.js 24.14.0.")
+    version = subprocess.check_output([binary, "--version"], text=True).strip()
+    if version != "v24.14.0":
+        raise RuntimeError(f"Для сборки нужен Node.js 24.14.0, найден {version}.")
+    target = root / resources("ide") / "one-c/native" / ("node.exe" if SYSTEM == "win" else "node")
+    shutil.copy(binary, target)
+    shutil.copytree(BASE / "packaging/node", root / "licenses/Node.js")
 
 
-def build_app(app, kind, version):
+def build_app(app, kind, version, *, reference=False):
     app.mkdir(parents=True)
     if kind == "starter":
         main = "starter/main.cjs"
@@ -72,15 +77,20 @@ def build_app(app, kind, version):
             # esbuild includes the other JS modules in the entry points below.
             if file.name == "sourceGuard.mjs" or (file.suffix in (".json", ".py") and file.name != "vendor.py"):
                 shutil.copyfile(file, reader / file.name)
-        bundle(BASE / "packaging/ide.mjs", app / main)
-        bundle(DESKTOP / "src/main/oneC/debugPreload.ts", app / "out/preload/oneCDebug.cjs")
-        bundle_git(app / "out/main/oneCGit.js")
+        if reference:
+            bundle(BASE / "packaging/ide.mjs", app / main)
+            bundle(DESKTOP / "src/main/oneC/debugPreload.ts", app / "out/preload/oneCDebug.cjs")
+        else:
+            # Earlier starters require this marker for every IDE package.
+            (app / main).parent.mkdir(parents=True)
+            (app / main).write_text("// Better Tools native desktop\n", encoding="utf8")
         bundle(READER / "mcp.mjs", reader / "mcp.mjs",
                "--banner:js=import {createRequire} from 'node:module';const require=createRequire(import.meta.url);")
         bundle(READER / "designerAgent.cjs", reader / "designerAgent.cjs", "--external:cpu-features")
     package = dict(name=f"better-tools-{kind}", version=version, main=main, type="module", license="Apache-2.0")
     if kind == "ide":
         package["profilePython"] = True
+        package["desktop"] = "electron" if reference else "rust"
     (app / "package.json").write_text(json.dumps(package), encoding="utf8")
 
 
@@ -94,16 +104,16 @@ def pack(package, file, name):
         package.write(file, name)
 
 
-def build(kind, version, output):
+def build(kind, version, output, *, reference=False):
     if not re.fullmatch(VERSION, version):
         raise ValueError("Используйте номер версии X.Y.Z")
     output.mkdir(exist_ok=True, parents=True)
     target = output / f"better-tools-{kind}-{version}-{TARGET}.zip"
     with tempfile.TemporaryDirectory(dir=output) as folder:
         root = Path(folder)
-        if kind == "ide" and SYSTEM != "win":
+        if kind == "ide" and reference and SYSTEM != "win":
             electron.install(root, version)
-        build_app(root / resources(kind), kind, version)
+        build_app(root / resources(kind), kind, version, reference=reference)
         shutil.copytree(BASE / "licenses", root / "licenses")
         (root / "licenses/BetterTools").mkdir()
         shutil.copyfile(BASE / "LICENSE", root / "licenses/BetterTools/LICENSE")
@@ -115,22 +125,21 @@ def build(kind, version, output):
                                 "--install", (root / resources(kind) / "one-c/native").resolve()],
                                env=dict(os.environ, BT_VERSION=version), check=True)
             ibcmd_rs.install(root, TARGET)
-            if SYSTEM == "win":
+            if not reference:
+                node_runtime(root)
+                build_native(root, version, kind)
+            elif SYSTEM == "win":
                 exe = root / executable(kind)
-                shutil.copyfile(desktop_executable(ZCODE), exe)
+                shutil.copyfile(desktop_executable(IDE), exe)
                 windows.describe(exe, version)
             elif SYSTEM == "mac":
                 macos.sign(root / f"{product(kind)}.app")
-        notices = root / "licenses/ZCode"
-        notices.mkdir()
-        for name in ("LICENSE", "NOTICE.md", "THIRD-PARTY-NOTICES.md"):
-            shutil.copyfile(ZCODE / name, notices / name)
         archive = root / target.name
         with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as package:
             for file in sorted(root.rglob("*")):
                 if file != archive:
                     pack(package, file, file.relative_to(root))
-            for file in (sorted(RUNTIME.rglob("*")) if kind == "ide" and SYSTEM == "win" else []):
+            for file in (sorted(RUNTIME.rglob("*")) if kind == "ide" and reference and SYSTEM == "win" else []):
                 rel = file.relative_to(RUNTIME)
                 if not file.is_file() or rel.as_posix() in ("electron.exe", "better tools.exe"):
                     continue
@@ -149,5 +158,6 @@ if __name__ == "__main__":
     parser.add_argument("kind", choices=["starter", "ide"])
     parser.add_argument("version")
     parser.add_argument("output", type=Path)
+    parser.add_argument("--electron-reference", action="store_true", help="Control package for Electron integration tests")
     args = parser.parse_args()
-    build(args.kind, args.version, args.output.resolve())
+    build(args.kind, args.version, args.output.resolve(), reference=args.electron_reference)

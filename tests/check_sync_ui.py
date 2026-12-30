@@ -8,7 +8,7 @@ import tempfile
 from pathlib import Path
 from uuid import uuid4
 
-sys.path[:0] = [".tools", "ZCode/packages/desktop/one-c"]
+sys.path[:0] = [".tools", "ide/packages/desktop/one-c"]
 from platform1c import installed
 from playwright.sync_api import expect, sync_playwright
 from project_setup import run
@@ -216,7 +216,7 @@ def test(root, version):
             "-I",
             "-X",
             "utf8",
-            "ZCode/packages/desktop/one-c/app.py",
+            "ide/packages/desktop/one-c/app.py",
             str(root / "src"),
             "--port",
             "0",

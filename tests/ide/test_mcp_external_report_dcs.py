@@ -24,7 +24,7 @@ TEMPLATE = 'ОсновнаяСхемаКомпоновкиДанных'
 FQN = f'ExternalReport.{REPORT}.Template.{TEMPLATE}'
 QUERY = 'ВЫБРАТЬ 42 КАК Значение'
 ARGS = dict(projectName=REPORT, fqn=FQN)
-STDIO = shutil.which('node') and (APP.parent / 'node_modules/@modelcontextprotocol/server/package.json').is_file()
+STDIO = shutil.which('node') and (APP.parents[2] / 'node_modules/@modelcontextprotocol/server/package.json').is_file()
 
 
 class ExternalReportDcs(unittest.TestCase):

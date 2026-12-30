@@ -18,7 +18,7 @@ from xml.etree import ElementTree
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(
-    0, str(Path(__file__).resolve().parents[2] / "ZCode/packages/desktop/one-c")
+    0, str(Path(__file__).resolve().parents[2] / "ide/packages/desktop/one-c")
 )
 import app
 import check_bsl_variables

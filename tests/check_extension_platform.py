@@ -9,7 +9,7 @@ from unittest.mock import Mock
 from uuid import uuid4
 from zipfile import ZipFile
 
-sys.path.insert(0, "ZCode/packages/desktop/one-c")
+sys.path.insert(0, "ide/packages/desktop/one-c")
 from app import Conflict, Dump, revision, save
 from creation import catalog, create
 from data_types import adopted_types

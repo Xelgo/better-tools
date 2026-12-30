@@ -36,10 +36,11 @@ jobs:
         run: |
           python -m pip install -r ci/requirements.txt
           npm ci --prefix ci --ignore-scripts --no-audit --no-fund
+          npm ci --prefix ide --omit=dev --ignore-scripts --no-audit --no-fund
           python -m playwright install --with-deps --only-shell chromium
           echo "RUST=$(rustc --version | cut -d " " -f 2)" >>"$GITHUB_ENV"
       - name: Prepare verified web dependencies
-        working-directory: ZCode/packages/desktop/one-c
+        working-directory: ide/packages/desktop/one-c
         run: python vendor.py --download-grammar
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
@@ -121,10 +122,11 @@ jobs:
         run: |
           python -m pip install -r ci/requirements.txt
           npm ci --prefix ci --ignore-scripts --no-audit --no-fund
+          npm ci --prefix ide --omit=dev --ignore-scripts --no-audit --no-fund
           python -m playwright install --only-shell chromium
           echo "RUST=$(rustc --version | cut -d " " -f 2)" >>"$GITHUB_ENV"
       - name: Prepare verified web dependencies
-        working-directory: ZCode/packages/desktop/one-c
+        working-directory: ide/packages/desktop/one-c
         run: python vendor.py --download-grammar
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: matrix.part != 2
@@ -146,7 +148,7 @@ jobs:
           python -B ide-core/build.py "$RUNNER_TEMP/reader-workspace"
       - name: Check the installed Windows reader, search and file watcher
         if: runner.os == 'Windows'
-        working-directory: ZCode/packages/desktop/one-c
+        working-directory: ide/packages/desktop/one-c
         run: |
           python -B - <<'PY'
           from reader_core import core, SEARCH_WASM, SOURCE_WATCH

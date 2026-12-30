@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "ZCode/packages/desktop/one-c"))
+sys.path.insert(0, str(ROOT / "ide/packages/desktop/one-c"))
 import creation
 import project_writes
 from storage import atomic_write, project_data, project_lock, workspace_scope
@@ -285,7 +285,7 @@ except ValueError:
     pass
 """
         with project_lock(self.root):
-            subprocess.run([sys.executable, "-B", "-c", code, str(self.root)], cwd=ROOT / "ZCode/packages/desktop/one-c", check=True)
+            subprocess.run([sys.executable, "-B", "-c", code, str(self.root)], cwd=ROOT / "ide/packages/desktop/one-c", check=True)
 
     @unittest.skipUnless(os.name == "nt", "Only Windows keeps an open file from being replaced")
     def test_file_open_in_another_program(self):

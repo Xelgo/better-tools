@@ -27,7 +27,7 @@ import distribution as packages
 import windows
 
 POSIX = unittest.skipIf(os.name == "nt", "Windows packages have no links")
-IDE = BASE / "ZCode/packages/desktop/one-c"
+IDE = BASE / "ide/packages/desktop/one-c"
 
 
 def link(package, name, target):
@@ -197,7 +197,7 @@ class FileReader(Folder):
 
 class Runtime(Folder):
     def test_version_matches_the_desktop(self):
-        desktop = json.loads((BASE / "ZCode/packages/desktop/package.json").read_bytes())
+        desktop = json.loads((BASE / "ide/package.json").read_bytes())
         self.assertEqual(desktop["devDependencies"]["electron"], electron.VERSION)
 
     def test_checksum_and_unknown_system(self):
@@ -283,12 +283,12 @@ class Bundle(Folder):
         with patch.object(macos, "sign"), patch.object(subprocess, "check_output") as inspect:
             for version in ("11.0", "13.2.1"):
                 inspect.return_value = f"  cmd LC_BUILD_VERSION\n    minos {version}\n      sdk 15.4\n"
-                native.bundle_starter(exe, "1.2.3")
+                native.bundle_native(exe, "1.2.3", "starter")
                 inspect.assert_called_with(["xcrun", "vtool", "-show-build", exe], text=True)
                 self.assertEqual(self.info(app)["LSMinimumSystemVersion"], version)
             inspect.return_value = "sdk 15.4"
             with self.assertRaises(ValueError):
-                native.bundle_starter(exe, "1.2.3")
+                native.bundle_native(exe, "1.2.3", "starter")
 
     @unittest.skipUnless(sys.platform == "darwin" and os.getenv("BT_STARTER"), "macOS starter build")
     def test_native_deployment_target(self):

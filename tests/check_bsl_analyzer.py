@@ -6,7 +6,7 @@ import subprocess
 import sys
 import tempfile
 
-sys.path[:0] = [".tools", "ZCode/packages/desktop/one-c"]
+sys.path[:0] = [".tools", "ide/packages/desktop/one-c"]
 from playwright.sync_api import expect, sync_playwright
 from clean_dump import launch, scenario_source
 from bsl_install import VERSION
@@ -82,7 +82,7 @@ def run(browser, base, reopen, missing=False):
     env = dict(os.environ, ZCODE_DATA_BASE_DIR=str(base / "profile"), ONEC_NO_LSP="")
     if missing:
         env["ONEC_BSL_ANALYZER"] = str(base / "absent.exe")
-    proc = subprocess.Popen([sys.executable, "-I", "-B", "ZCode/packages/desktop/one-c/app.py",
+    proc = subprocess.Popen([sys.executable, "-I", "-B", "ide/packages/desktop/one-c/app.py",
                              root, "--port", "0"], stdout=subprocess.PIPE, text=True, env=env)
     page = browser.new_page(viewport={"width": 1400, "height": 850})
     errors = []

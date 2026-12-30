@@ -131,7 +131,7 @@ fn set_icon(win: &Window) -> Result<()> {
     use gtk::{gdk_pixbuf::PixbufLoader, prelude::*};
     use tao::platform::unix::WindowExtUnix;
     let picture =
-        include_bytes!("../../../ZCode/packages/desktop/one-c/web/brand/better-tools.png");
+        include_bytes!("../../../ide/packages/desktop/one-c/web/brand/better-tools.png");
     let loader = PixbufLoader::new();
     // X11 does not take the full size of 512.
     loader.set_size(128, 128);
@@ -470,10 +470,10 @@ fn run() -> Result<()> {
                     "text/javascript; charset=utf-8",
                     include_bytes!("../../window.js")[..].into(),
                 ),
-                "/ZCode/packages/desktop/one-c/web/brand/better-tools.svg" => (
+                "/ide/packages/desktop/one-c/web/brand/better-tools.svg" => (
                     "image/svg+xml",
                     include_bytes!(
-                        "../../../ZCode/packages/desktop/one-c/web/brand/better-tools.svg"
+                        "../../../ide/packages/desktop/one-c/web/brand/better-tools.svg"
                     )[..]
                         .into(),
                 ),

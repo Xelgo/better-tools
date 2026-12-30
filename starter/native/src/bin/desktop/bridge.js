@@ -1,0 +1,92 @@
+// This runs before the web application. Never expose native actions to an embedded form.
+(origin, key, smoke, form, dev) => {
+  if (window !== window.top || location.href !== origin) return;
+  const send = window.ipc.postMessage.bind(window.ipc);
+  const notify = (action, data, id) => send(JSON.stringify({ key, action, data, id }));
+  const pending = new Map();
+  let sequence = 0;
+  function call(action, data) {
+    return new Promise((resolve, reject) => {
+      const id = ++sequence;
+      pending.set(id, { resolve, reject });
+      notify(action, data, id);
+    });
+  }
+  let open;
+  const dispatch = {
+    reply(id, value, message) {
+      const entry = pending.get(id);
+      pending.delete(id);
+      if (message) entry?.reject(Error(message));
+      else entry?.resolve(value);
+    },
+    async close() {
+      // Ask the IDE's own beforeunload handlers, including pending writes and unsaved tabs.
+      try {
+        await Promise.race([Promise.resolve(window.flushTabs?.()), new Promise(r => setTimeout(r, 2000))]);
+      } finally {
+        const allowed = window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+        notify("close", { allowed });
+      }
+    },
+    document(target) {
+      if (target.path) open(target.project, target.path);
+      if (!smoke) return;
+      const check = async () => {
+        const tree = document.querySelectorAll("#tree *").length;
+        const path = active?.ready && active.path || "";
+        if (target.path && !path.endsWith(target.path)) return setTimeout(check, 100);
+        const result = { ready: true, tree, title: document.title, url: location.href, document: path };
+        try {
+          const model = monaco.editor.createModel("Процедура Тест()\nКонецПроцедуры", "bsl");
+          const before = model.getValue();
+          model.pushEditOperations([], [{ range: new monaco.Range(1, 11, 1, 15), text: "Проба" }], () => null);
+          model.pushStackElement();
+          const changed = model.getValue().includes("Проба");
+          await model.undo();
+          result.bsl = changed && model.getValue() === before && model.getLanguageId() === "bsl";
+          model.dispose();
+          if (form) {
+            await show(await resolveFileNode(form), "form", false);
+            for (let i = 0; i < 100; i++) {
+              const frame = document.querySelector("#preview iframe")?.contentDocument;
+              result.preview = frame?.body?.querySelectorAll("*").length || 0;
+              if (result.preview) break;
+              await new Promise(r => setTimeout(r, 100));
+            }
+          }
+        } catch (error) {
+          result.ready = false;
+          result.error = String(error);
+        }
+        notify("smoke", result);
+      };
+      setTimeout(check, 100);
+    },
+  };
+  Object.defineProperty(window, "btDesktop", { value: Object.freeze(dispatch) });
+  window.oneCChooseFolder = (name = "") => call("folder", { name });
+  window.oneCChooseFile = (mode, name = "") => call("file", { mode, name });
+  window.oneCSaveSettings = (name, text) => call("settings", { name, text });
+  window.oneCRevealBuild = id => call("reveal", { id });
+  window.oneCOpenDocument = handler => {
+    open = handler;
+    notify("ready");
+  };
+  window.oneCTheme = theme => notify("theme", theme);
+  window.oneCReload = () => location.reload();
+  window.oneCErrorArrival = {
+    onPending() {},
+    raise: () => notify("focus"),
+  };
+  // Let the IDE use the browser versions of its debug and panel menus.
+  addEventListener("keydown", event => {
+    if (dev && (event.ctrlKey || event.metaKey) && event.code === "KeyR") {
+      event.preventDefault();
+      location.reload();
+    } else if (event.key === "F11") {
+      event.preventDefault();
+      notify("fullscreen");
+    }
+  });
+}

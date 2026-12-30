@@ -4,9 +4,9 @@ import { fileURLToPath } from "node:url";
 import { realpath, stat } from "node:fs/promises";
 import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
-import { findPython } from "../ZCode/packages/desktop/one-c/python.mjs";
+import { findPython } from "../ide/packages/desktop/one-c/python.mjs";
 import { createHash } from "node:crypto";
-import { chooseWorkspaceFolder, isOneCWindow, prepareLanguage, tr, oneCDebugMenu, oneCPanelsMenu, oneCToolbarMenu, showOneCWindow, workspaceBrand } from "../ZCode/packages/desktop/src/main/oneC/index.ts";
+import { chooseWorkspaceFolder, isOneCWindow, prepareLanguage, tr, oneCDebugMenu, oneCPanelsMenu, oneCToolbarMenu, showOneCWindow, workspaceBrand } from "../ide/packages/desktop/src/main/oneC/index.ts";
 
 app.setName(workspaceBrand.name);
 app.setAppUserModelId(workspaceBrand.appId);

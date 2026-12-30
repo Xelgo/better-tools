@@ -8,9 +8,9 @@ import sys
 
 BASE = Path(__file__).resolve().parents[1]
 os.environ["BT_DISABLE_RUST"] = "1"  # Do not lock the installed library during a rebuild.
-sys.path[:0] = [str(BASE / "packaging"), str(BASE / "starter"), str(BASE / "ZCode/packages/desktop/one-c")]
+sys.path[:0] = [str(BASE / "packaging"), str(BASE / "starter"), str(BASE / "ide/packages/desktop/one-c")]
 from native import set_flags, toolchain
-from reader_core import SOURCE_WATCH, development_install
+from reader_core import GIT_WORKER, SOURCE_WATCH, development_install
 from storage import runtime, checked, atomic_write
 
 
@@ -31,11 +31,12 @@ def build(workspace, install):
 
     env["BT_FILE"] = "bt_reader.pyd"  # The names are for the file information in Windows.
     run("cargo", "build", "--release", "--locked", "--lib")
-    if sys.platform == "win32":
-        env["BT_FILE"] = SOURCE_WATCH.name
-        # Python brings VCRUNTIME140.dll for the library. The separate program has to include it.
-        run("cargo", "rustc", "--release", "--locked", "--bin", SOURCE_WATCH.stem,
-            "--", "-Ctarget-feature=+crt-static")
+    programs = [GIT_WORKER, SOURCE_WATCH] if os.name == "nt" else [GIT_WORKER]
+    # Python brings VCRUNTIME140.dll for the library. The separate programs must include it.
+    static = ["--", "-Ctarget-feature=+crt-static"] if os.name == "nt" else []
+    for program in programs:
+        env["BT_FILE"] = program.name
+        run("cargo", "rustc", "--release", "--locked", "--bin", program.stem, *static)
     wasm = work / "tree_search.wasm"
     sysroot = env.get("BT_WASM_SYSROOT")
     run("rustc", *(["--sysroot", sysroot] if sysroot else []),
@@ -46,8 +47,11 @@ def build(workspace, install):
     module = install / ("bt_reader.pyd" if os.name == "nt" else "bt_reader.so")
     atomic_write(module, (target / "release" / source).read_bytes())
     atomic_write(install / wasm.name, wasm.read_bytes())
-    if sys.platform == "win32":
-        atomic_write(install / SOURCE_WATCH.name, (target / "release" / SOURCE_WATCH.name).read_bytes())
+    for program in programs:
+        binary = install / program.name
+        atomic_write(binary, (target / "release" / program.name).read_bytes())
+        if os.name != "nt":
+            binary.chmod(0o755)
     print(install)
 
 

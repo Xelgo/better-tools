@@ -73,8 +73,8 @@ asPatch and return Git output in text. The object views render the same XML
 pair as the text panes in an isolated read-only frame. The file view shows
 the current side first, while history follows its selected revision order.
 No temporary checkout or editable document is used.
-A local worker uses ZCode Git
-services and fixed Git operations. Only the connection wizard accepts a destination
+A local Rust worker accepts a fixed set of Git operations.
+Only the connection wizard accepts a destination
 root and a relative project folder. New repositories may supply origin, validated before copying and configured locally before publication. Existing repositories retain their remotes. The reader checks both and resolves the source
 from the registry. POST /api/git connect holds Workspace.writer until publication
 and registry update. A move requires confirmation of the exact source folder. Verify all files, retire the old path, restore it on registry failure and remove only verified entries after saving. Progress and cancellation use the live request ID outside

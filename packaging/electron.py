@@ -9,7 +9,7 @@ import macos
 from distribution import SYSTEM, TARGET, executable, extract, product
 
 VERSION = "44.7.0"
-# From SHASUMS256.txt of the release. Update together with VERSION and ZCode/packages/desktop/package.json.
+# From SHASUMS256.txt of the release. Update together with VERSION and ide/package.json.
 RUNTIMES = {
     "linux-x64": ("linux-x64", "3ae7d5bdad61c664486c6ab61361dd084d064c8c08af8d13a687096e18ce555a"),
     "mac-arm64": ("darwin-arm64", "e04e411b58a0a14375dd21b0ab4a378fd38930a702e4e20e322fee4849404c0b"),
