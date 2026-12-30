@@ -14,7 +14,7 @@ from app import Dump, Handler, ThreadingHTTPServer, Workspace
 from infobase_sync import Update
 from metadata_merge import Comparison
 from playwright.sync_api import expect, sync_playwright
-from clean_dump import launch
+from clean_dump import launch, wait_for_ide
 
 
 def check_position(page, title):
@@ -187,7 +187,9 @@ def exercise(tmp, browser):
                                        arg=apps.index(app) + 2)
             page.reload()
             expect(page.locator(".processChain")).to_have_count(3)
-            page.evaluate("panelDock.show('processes')")
+            wait_for_ide(page)
+            if not page.locator("#processes").is_visible():
+                page.click("#toggleProcesses")
             rows = page.locator(".processChain")
             first, second, cache = [rows.filter(has_text=s) for s in ("Первая", "Вторая", "Кеш")]
             expect(page.locator("#wsProgress")).to_have_text("Выполняется · 3")
@@ -256,7 +258,9 @@ def exercise(tmp, browser):
                     assert not ws.busy()
             page.reload()
             expect(page.locator(".processChain")).to_have_count(3)
-            page.evaluate("panelDock.show('processes')")
+            wait_for_ide(page)
+            if not page.locator("#processes").is_visible():
+                page.click("#toggleProcesses")
             expect(first).to_contain_text("Требуется сравнение")
             expect(second).to_contain_text("Требуется сравнение")
             expect(details).to_be_hidden()
