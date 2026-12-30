@@ -869,8 +869,14 @@ def _execute(workspace, body, project, root, gone):
             # With local filters disabled Git may compare a materialised LFS file to a pointer.
             changes = result["unstagedChanges"]
             lfs = "lfs" in read_settings(worktree_root(root)).drivers
-            changes[:] = [row for row in changes if not (
-                (oid := row.pop("indexOid", None)) and lfs and matches_pointer(root / row["workspaceRelativePath"], oid))]
+            matches = {row["workspaceRelativePath"] for row in changes
+                       if (oid := row.pop("indexOid", None)) and lfs
+                       and matches_pointer(root / row["workspaceRelativePath"], oid)}
+            if matches:
+                changes[:] = [row for row in changes if row["workspaceRelativePath"] not in matches]
+                for row in result["stagedChanges"]:
+                    if row["workspaceRelativePath"] in matches:
+                        row["y"] = " "
             changes.sort(key=lambda row: row["workspaceRelativePath"])
             candidates = {row["workspaceRelativePath"] for row in changes + result["stagedChanges"]
                           if not row.get("isUntracked") and not row.get("isConflicted") and row.get("x") not in ("A", "R")}

@@ -1,5 +1,8 @@
 # Better Tools
 
+Экспериментальная ветка RUST_BUILD · [Быстрый запуск и проверка с Playwright](docs/rust-build.md)
+
+
 Среда разработки для 1С:Предприятия. Модули BSL, формы и метаданные из XML-выгрузки Конфигуратора, отладка, Git и сравнение с информационной базой в одном приложении. Есть версия для Windows и бета-версии для Linux и macOS.
 
 **[Скачать](https://github.com/Xelgo/better-tools/releases/latest)** · [Первые шаги](docs/first-steps.md) · [Руководство](docs/guide.md) · [Группа в Telegram](https://t.me/BetterTools_1c)

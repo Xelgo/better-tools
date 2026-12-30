@@ -3,6 +3,7 @@
 mod windows;
 
 fn main() {
+    println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-env-changed=BT_VERSION");
     println!("cargo:rerun-if-env-changed=BT_BUILD_IDE");
     #[cfg(windows)]

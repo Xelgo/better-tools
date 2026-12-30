@@ -57,6 +57,11 @@ class GitStart(Repository):
         self.assertEqual(start["commits"][0]["hash"], self.head)
         self.assertEqual([row["workspaceRelativePath"] for row in start["unstagedChanges"]],
                          [self.file.name, "пусто.txt"])
+        (self.root / "новый.txt").write_bytes(b"one\ntwo")
+        rows = self.panel("status")["unstagedChanges"]
+        self.assertEqual({row["workspaceRelativePath"]: row["added"] for row in rows},
+                         {self.file.name: 1, "новый.txt": 2, "пусто.txt": 0})
+        self.assertIn("+two", self.panel("fileDiff", path="новый.txt")["text"])
         self.panel("stage", path=self.file.name)
         self.assertIn("+edited", self.panel("fileDiff", path=self.file.name, staged=True)["text"])
         self.panel("unstage", path=self.file.name)
@@ -68,6 +73,12 @@ class GitStart(Repository):
         self.assertEqual(self.panel("status")["summary"]["branchName"], "topic")
         self.panel("switch", branch="main")
         self.assertEqual(self.panel("status")["summary"]["branchName"], "main")
+        other = self.folder / "mirror.git"
+        git(self.repo, "init", "--bare", "-q", str(other))
+        git(self.repo, "remote", "add", "mirror", str(other))
+        self.assertTrue(self.panel("push")["setUpstream"])
+        self.assertEqual(self.panel("status")["summary"]["trackingBranchName"], "mirror/main")
+        self.assertEqual(git(self.repo, "rev-parse", "HEAD"), git(other, "rev-parse", "main"))
 
     def test_initial_commit_omits_pending_deletion(self):
         git(self.repo, "config", "user.name", "Example")
@@ -431,6 +442,7 @@ class GitStart(Repository):
         git(self.repo, "update-ref", "HEAD", self.head)
         staged = self.panel("status")
         self.assertEqual(staged["stagedChanges"][0]["x"], "M")
+        self.assertEqual(staged["stagedChanges"][0]["y"], " ")
         self.assertEqual(staged["unstagedChanges"], [])
         self.assertEqual(self.tree(), 1)
         self.file.write_bytes(b"changed")
@@ -500,10 +512,9 @@ class GitStart(Repository):
         self.file.write_bytes(b"one more edit")
         git_workspace.run(self.repo, ["add", "-A"])
         self.assertIn(b"FSMN", index.read_bytes())
-        if shutil.which("node"):
-            self.file.write_bytes(b"worker edit")
-            self.panel("stage", path=self.file.name)
-            self.assertIn(b"FSMN", index.read_bytes())
+        self.file.write_bytes(b"worker edit")
+        self.panel("stage", path=self.file.name)
+        self.assertIn(b"FSMN", index.read_bytes())
 
     @unittest.skipUnless(os.name == "nt", "Windows hooks")
     def test_windows_hook_batch_file(self):

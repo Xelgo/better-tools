@@ -28,6 +28,7 @@ use wry::{WebContext, WebView, WebViewBuilder};
 enum Ui {
     Message(Value),
     Title(String),
+    Debug(bool),
 }
 
 fn main() {
@@ -90,7 +91,7 @@ fn single_instance(folder: &Path, target: &Value) -> Result<Option<fs::File>> {
     match lock.try_lock() {
         Ok(()) => Ok(Some(lock)),
         Err(fs::TryLockError::WouldBlock) => {
-            let mut message = tempfile::NamedTempFile::new_in(folder)?;
+            let mut message = tempfile::Builder::new().prefix("bt-open-").tempfile_in(folder)?;
             message.write_all(&serde_json::to_vec(target)?)?;
             let name = message.path().with_extension("request");
             message.persist_noclobber(name)?;
@@ -114,7 +115,8 @@ fn incoming(folder: &Path, root: &Path, window: &Window, web: &WebView) {
     let Ok(list) = fs::read_dir(folder) else { return };
     for entry in list.flatten() {
         let file = entry.path();
-        if file.extension().is_none_or(|ext| ext != "request")
+        if !entry.file_name().to_string_lossy().starts_with("bt-open-")
+            || file.extension().is_none_or(|ext| ext != "request")
             || !entry.file_type().is_ok_and(|t| t.is_file())
             || !entry.metadata().is_ok_and(|m| m.len() < 128 * 1024)
         {
@@ -182,7 +184,10 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
         ensure!(!smoke, "Для проверки требуется отдельная рабочая область.");
         return Ok(());
     };
-    let url = reader.start(root)?;
+    let debug = events.create_proxy();
+    let url = reader.start(root, move |error_view| {
+        let _ = debug.send_event(Ui::Debug(error_view));
+    })?;
     let mut random = [0_u8; 32];
     getrandom::fill(&mut random).map_err(|_| anyhow::anyhow!("Не удалось создать ключ окна"))?;
     let secret = format!("{:x}", Sha256::digest(random));
@@ -194,7 +199,9 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
     let builder = WebViewBuilder::new_with_web_context(&mut ctx)
         .with_url(&url)
         .with_devtools(cfg!(debug_assertions))
-        .with_navigation_handler(move |u| u == nav)
+        // WebKit also asks about the srcdoc frames used for form previews.
+        // They do not receive the main window's IPC credentials.
+        .with_navigation_handler(move |u| u == nav || u == "about:srcdoc")
         .with_new_window_req_handler(|uri, _| {
             if uri == "about:blank" { wry::NewWindowResponse::Allow }
             else { wry::NewWindowResponse::Deny }
@@ -226,7 +233,9 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
     };
     #[cfg(not(target_os = "linux"))]
     let web = builder.build(&win).context("Проверьте установку системного WebView")?;
-    if !smoke { win.set_visible(true); }
+    // WebKit suspends animation frames and iframe rendering in unmapped windows.
+    // Exercise the mapped window on Xvfb and macOS as it would be opened by the user.
+    if !smoke || !cfg!(windows) { win.set_visible(true); }
     let deadline = Instant::now() + Duration::from_secs(45);
     let mut ready = false;
     let mut pending = Some(initial.clone());
@@ -237,6 +246,10 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
         *flow = ControlFlow::WaitUntil(next);
         match event {
             Event::UserEvent(Ui::Title(title)) => win.set_title(&title),
+            Event::UserEvent(Ui::Debug(true)) => {
+                let _ = web.evaluate_script("window.btDesktop.debug()");
+            }
+            Event::UserEvent(Ui::Debug(false)) => focus(&win),
             Event::UserEvent(Ui::Message(message)) => {
                 let data = &message["data"];
                 match message["action"].as_str().unwrap_or("") {
@@ -249,6 +262,7 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
                             deliver(&web, &target);
                         }
                     }
+                    "probe" if smoke => eprintln!("WebView test: {data}"),
                     "smoke" if smoke => {
                         println!("{data}");
                         if data["ready"] != true || data["bsl"] != true || data["preview"] == 0 {
@@ -303,4 +317,43 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
     drop(web);
     drop(reader);
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn second_launch_delivers_to_the_right_window_only() {
+        let temp = tempfile::tempdir().unwrap();
+        let profile = dunce::canonicalize(temp.path()).unwrap();
+        let a = profile.join("Первая область");
+        let b = profile.join("Вторая область");
+        let first = window_folder(&profile, &a).unwrap();
+        let second = window_folder(&profile, &b).unwrap();
+        let initial = json!({"root":a});
+        let target = json!({"root":a,"project":"Общий","path":"Документ.xml"});
+        let lock = single_instance(&first, &initial).unwrap().unwrap();
+        assert!(single_instance(&first, &target).unwrap().is_none());
+        let _other = single_instance(&second, &json!({"root":b})).unwrap().unwrap();
+        let requests = |folder| {
+            fs::read_dir(folder).unwrap().flatten()
+                .filter(|entry| entry.path().extension().is_some_and(|e| e == "request"))
+                .map(|entry| serde_json::from_slice::<Value>(&fs::read(entry.path()).unwrap()).unwrap())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(requests(&first), vec![target]);
+        assert!(requests(&second).is_empty());
+        drop(lock);
+        assert!(single_instance(&first, &initial).unwrap().is_some());
+    }
+
+    #[test]
+    fn only_a_local_reader_can_supply_the_document_url() {
+        assert_eq!(reader::port("http://127.0.0.1:12000/"), Some(12000));
+        for url in ["http://127.0.0.1:0/", "http://localhost:100/", "http://127.0.0.1:88/other/",
+                    "http://127.0.0.1:80@other/", "https://example.org/"] {
+            assert!(reader::port(url).is_none());
+        }
+    }
 }

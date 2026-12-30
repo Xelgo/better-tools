@@ -185,7 +185,7 @@ $settings = @{
     COREPACK_HOME = (Join-Path $dev 'corepack')
     COREPACK_ENABLE_DOWNLOAD_PROMPT = '0'
     ELECTRON_CACHE = (Join-Path $dev 'electron-cache')
-    CARGO_TARGET_DIR = (Join-Path $dev 'starter-target')
+    CARGO_TARGET_DIR = (Join-Path $dev 'rust-ide-target')
     ZCODE_DATA_BASE_DIR = $profileRoot
 }
 $saved = @{}

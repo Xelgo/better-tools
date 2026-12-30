@@ -11,7 +11,7 @@ use std::{
 };
 use tao::window::Window;
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum Mode { Folder, Open, Save }
 
 #[cfg(not(target_os = "linux"))]
@@ -75,6 +75,17 @@ fn directory(mode: Mode, name: &Path) -> Option<PathBuf> {
     if mode == Mode::Folder { Some(name.to_owned()) } else { name.parent().map(Path::to_owned) }
 }
 
+fn filter(mode: &Value) -> Result<(Mode, &'static [&'static str])> {
+    Ok(match mode.as_str() {
+        Some("processor") => (Mode::Open, &["xml", "epf", "erf"]),
+        Some("restore") => (Mode::Open, &["dt"]),
+        Some("backup") => (Mode::Save, &["dt"]),
+        Some("cf") => (Mode::Save, &["cf"]),
+        Some("cfe") => (Mode::Save, &["cfe"]),
+        _ => anyhow::bail!("Неизвестный режим выбора пути"),
+    })
+}
+
 pub fn folder(win: &Window, initial: &Path) -> Option<PathBuf> {
     choose(win, Mode::Folder, initial, &[])
 }
@@ -119,20 +130,29 @@ pub fn error(text: &str) {
     }
 }
 
-fn export_settings(win: &Window, name: &str, text: &str) -> Result<Value> {
+fn check_settings(name: &str, text: &str) -> Result<()> {
     ensure!(text.len() <= 65536, "Слишком большой файл настроек.");
     let settings: Value = serde_json::from_str(text)?;
     ensure!(settings["version"] == 1 && matches!((name, settings["format"].as_str()),
         ("better-tools-settings.json", Some("better-tools-ide-settings"))
         | ("better-tools-bsl.json", Some("better-tools-bsl"))), "Неверный формат настроек.");
-    let Some(mut target) = choose(win, Mode::Save, Path::new(name), &["json"]) else {
+    Ok(())
+}
+
+fn export_settings(win: &Window, name: &str, text: &str) -> Result<Value> {
+    check_settings(name, text)?;
+    let Some(target) = choose(win, Mode::Save, Path::new(name), &["json"]) else {
         return Ok(json!({"canceled":true}));
     };
+    write_settings(target, text, |target| confirm(win, &format!("Заменить файл {}?", target.display())))
+}
+
+fn write_settings(mut target: PathBuf, text: &str, replace: impl FnOnce(&Path) -> bool) -> Result<Value> {
     if target.extension().is_none() { target.set_extension("json"); }
     let mut file = match fs::File::create_new(&target) {
         Ok(file) => file,
         Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
-            if !confirm(win, &format!("Заменить файл {}?", target.display())) {
+            if !replace(&target) {
                 return Ok(json!({"canceled":true}));
             }
             OpenOptions::new().write(true).truncate(true).open(target)?
@@ -182,14 +202,7 @@ pub fn execute(win: &Window, url: &str, action: &str, arg: &Value) -> Result<Val
         return Ok(json!(folder(win, name).unwrap_or_default()));
     }
     ensure!(action == "file", "Неизвестная команда");
-    let (mode, extensions): (_, &[&str]) = match arg["mode"].as_str() {
-        Some("processor") => (Mode::Open, &["epf", "erf", "xml"]),
-        Some("restore") => (Mode::Open, &["dt"]),
-        Some("backup") => (Mode::Save, &["dt"]),
-        Some("cf") => (Mode::Save, &["cf"]),
-        Some("cfe") => (Mode::Save, &["cfe"]),
-        _ => anyhow::bail!("Неизвестный режим выбора пути"),
-    };
+    let (mode, extensions) = filter(&arg["mode"])?;
     let Some(mut selected) = choose(win, mode, name, extensions) else { return Ok(json!("")) };
     if mode == Mode::Save && selected.extension().is_none() {
         selected.set_extension(extensions[0]);
@@ -198,4 +211,55 @@ pub fn execute(win: &Window, url: &str, action: &str, arg: &Value) -> Result<Val
         }
     }
     Ok(json!(selected))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn restricted_file_types_and_suggestions() {
+        let (mode, ext) = filter(&json!("processor")).unwrap();
+        assert_eq!(mode, Mode::Open);
+        assert_eq!(ext, ["xml", "epf", "erf"]);
+        for (name, expected, suffix) in [
+            ("restore", Mode::Open, "dt"),
+            ("backup", Mode::Save, "dt"),
+            ("cf", Mode::Save, "cf"),
+            ("cfe", Mode::Save, "cfe"),
+        ] {
+            let (mode, ext) = filter(&json!(name)).unwrap();
+            assert_eq!(mode, expected);
+            assert_eq!(ext, [suffix]);
+        }
+        assert!(filter(&Value::Null).is_err());
+        assert!(filter(&json!("other")).is_err());
+        for name in ["//server/share", r"\\server\share", "relative"] {
+            assert!(directory(Mode::Folder, Path::new(name)).is_none());
+        }
+        let root = tempfile::tempdir().unwrap();
+        let plain = dunce::canonicalize(root.path()).unwrap();
+        assert_eq!(directory(Mode::Save, &plain.join("Копия")), Some(plain));
+    }
+
+    #[test]
+    fn settings_are_validated_before_the_dialog_and_confirmed_after_adding_the_extension() {
+        let settings = r#"{"version":1,"format":"better-tools-ide-settings"}"#;
+        assert!(check_settings("better-tools-settings.json", settings).is_ok());
+        assert!(check_settings("better-tools-bsl.json", settings).is_err());
+        assert!(check_settings("other.json", settings).is_err());
+        assert!(check_settings("better-tools-settings.json", &" ".repeat(65537)).is_err());
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join("Моя копия");
+        let path = file.with_extension("json");
+        fs::write(&path, "old").unwrap();
+        let result = write_settings(file.clone(), settings, |target| {
+            assert_eq!(target, path);
+            false
+        }).unwrap();
+        assert_eq!(result["canceled"], true);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "old");
+        write_settings(file, settings, |_| true).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), settings);
+    }
 }

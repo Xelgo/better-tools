@@ -4,6 +4,7 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::io::{self, Read};
+use std::path::{Component, Path};
 use std::process::{Command, Stdio};
 
 type Result<T> = std::result::Result<T, String>;
@@ -84,6 +85,12 @@ impl Git {
         let status = self.run(&["status", "--ignore-submodules=dirty", "--porcelain=v2", "-z",
                                 "--branch", "--untracked-files=all", "--renames", "--", "."])?;
         let mut snapshot = Snapshot::parse(&status, prefix.trim_end_matches(['\r', '\n']))?;
+        for row in &mut snapshot.work {
+            if row["isUntracked"] == true {
+                let path = Path::new(row["workspaceRelativePath"].as_str().unwrap_or_default());
+                row["added"] = json!(new_lines(path).unwrap_or_default());
+            }
+        }
         for (staged, rows) in [(true, &mut snapshot.index), (false, &mut snapshot.work)] {
             if rows.iter().any(|row| row["isUntracked"] == false) {
                 let stats = self.diff(staged, &["--numstat", "-z"], ".")?;
@@ -104,6 +111,32 @@ impl Git {
         }))
     }
 
+    fn push(&self) -> Result<Value> {
+        let name = self.run(&["symbolic-ref", "--short", "HEAD"])?;
+        let branch = name.trim();
+        let reference = format!("refs/heads/{branch}");
+        let upstream = self.run(&["for-each-ref", "--format=%(upstream:remotename)", &reference])?;
+        let remotes = self.run(&["remote"])?;
+        let remote = if upstream.trim().is_empty() {
+            let mut options = remotes.lines();
+            match (options.next(), options.next()) {
+                (Some(only), None) => only,
+                _ => "origin",
+            }
+        } else {
+            upstream.trim()
+        };
+        let first = upstream.trim().is_empty();
+        if first {
+            self.run(&["push", "--set-upstream", "--", remote, branch])?;
+        } else {
+            self.run(&["push"])?;
+        }
+        let tracking = self.run(&["for-each-ref", "--format=%(upstream:short)", &reference])?;
+        Ok(json!({"branchName":branch, "remoteName":remote, "setUpstream":first,
+                  "trackingBranchName":tracking.trim()}))
+    }
+
     fn execute(&self, input: &Value) -> Result<Value> {
         let field = |key: &str| input[key].as_str().ok_or_else(|| format!("Invalid Git field: {key}"));
         match field("op")? {
@@ -112,13 +145,32 @@ impl Git {
             "stage" => self.run(&["add", "-A", "--", field("path")?])?,
             "unstage" => self.run(&["reset", "-q", "--", field("path")?])?,
             "commit" => self.run(&["commit", "-m", field("message")?])?,
-            "create" => self.run(&["switch", "-c", field("branch")?])?,
-            "switch" => self.run(&["switch", "--", field("branch")?])?,
-            "push" => self.run(&["push"])?,
+            "create" => self.run(&["switch", "--no-guess", "-c", field("branch")?])?,
+            "switch" => self.run(&["switch", "--no-guess", "--", field("branch")?])?,
+            "push" => return self.push(),
             _ => return Err("Unknown Git operation".into()),
         };
         Ok(json!({}))
     }
+}
+
+// Git doesn't include new files in --numstat. Count small text files only,
+// without following a symlink or reading a pipe in a project.
+fn new_lines(path: &Path) -> io::Result<usize> {
+    const MAX: u64 = 1024 * 1024;
+    if !path.components().all(|component| matches!(component, Component::Normal(_))) {
+        return Ok(0);
+    }
+    let info = path.symlink_metadata()?;
+    if !info.is_file() || info.len() > MAX {
+        return Ok(0);
+    }
+    let mut data = Vec::with_capacity(info.len() as usize);
+    std::fs::File::open(path)?.take(MAX + 1).read_to_end(&mut data)?;
+    if data.len() as u64 > MAX || data.contains(&0) || data.is_empty() {
+        return Ok(0);
+    }
+    Ok(data.iter().filter(|&&c| c == b'\n').count() + usize::from(data.last() != Some(&b'\n')))
 }
 
 #[derive(Default)]

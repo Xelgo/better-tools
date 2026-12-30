@@ -1665,6 +1665,14 @@ def stop_processes(workspace):
         reader_processes.stop_batches()
 
 
+def notify_debug_window(*, error_view=False):
+    # A line with no data from the debugger. The IDE reads state through its normal workspace API.
+    try:
+        print("debug error" if error_view else "debug stopped", flush=True)
+    except OSError:
+        pass  # The native window has already closed its pipe.
+
+
 def run(root,port=None,stdio_parent=False,electron_bsl=False,native=False):
     dump=Dump(root)
     enabled = True
@@ -1706,6 +1714,8 @@ def run(root,port=None,stdio_parent=False,electron_bsl=False,native=False):
                         server.shutdown()
             threading.Thread(target=watch_parent, daemon=True).start()
         print(workspace_mcp.server_url(server.server_port) + "/", flush=True)
+        if native:
+            server.workspace.platform.on_debug_stop = notify_debug_window
         try:
             server.serve_forever()
         finally:

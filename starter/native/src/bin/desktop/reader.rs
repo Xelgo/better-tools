@@ -155,7 +155,7 @@ impl Reader {
         Ok(target)
     }
 
-    pub fn start(&mut self, root: &Path) -> Result<String> {
+    pub fn start(&mut self, root: &Path, debug: impl Fn(bool) + Send + 'static) -> Result<String> {
         let mut child = self.command("app.py")
             .args(["--native", "--stdio-parent"]).arg(root)
             .stdin(Stdio::piped()).spawn()?;
@@ -165,9 +165,14 @@ impl Reader {
         thread::spawn(move || {
             let mut lines = BufReader::new(output).lines();
             let _ = tx.send(lines.next());
-            // Drain diagnostics so that no child can block on a full pipe.
+            // Only fixed notifications travel over stdout. Source and debug values stay in the API.
             for line in lines {
-                if line.is_err() { break; }
+                match line.as_deref() {
+                    Ok("debug stopped") => debug(false),
+                    Ok("debug error") => debug(true),
+                    Ok(_) => {}
+                    Err(_) => break,
+                }
             }
         });
         let url = rx.recv_timeout(Duration::from_secs(60))?

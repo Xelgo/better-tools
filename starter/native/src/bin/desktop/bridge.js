@@ -6,6 +6,10 @@
   const pending = new Map();
   let sequence = 0;
   function call(action, data) {
+    if (location.href !== origin) return Promise.reject(Error("Invalid IDE document"));
+    if (pending.size && action !== "reveal") {
+      return Promise.resolve(action === "settings" ? { canceled: true } : "");
+    }
     return new Promise((resolve, reject) => {
       const id = ++sequence;
       pending.set(id, { resolve, reject });
@@ -13,7 +17,11 @@
     });
   }
   let open;
+  let debugPending;
   const dispatch = {
+    debug() {
+      debugPending?.();
+    },
     reply(id, value, message) {
       const entry = pending.get(id);
       pending.delete(id);
@@ -32,6 +40,7 @@
     document(target) {
       if (target.path) open(target.project, target.path);
       if (!smoke) return;
+      notify("probe", target.path ? "open file" : "open workspace");
       const check = async () => {
         const tree = document.querySelectorAll("#tree *").length;
         const path = active?.ready && active.path || "";
@@ -46,8 +55,10 @@
           await model.undo();
           result.bsl = changed && model.getValue() === before && model.getLanguageId() === "bsl";
           model.dispose();
+          notify("probe", "Monaco undo finished");
           if (form) {
             await show(await resolveFileNode(form), "form", false);
+            notify("probe", "form opened");
             for (let i = 0; i < 100; i++) {
               const frame = document.querySelector("#preview iframe")?.contentDocument;
               result.preview = frame?.body?.querySelectorAll("*").length || 0;
@@ -76,7 +87,7 @@
   window.oneCTheme = theme => notify("theme", theme);
   window.oneCReload = () => location.reload();
   window.oneCErrorArrival = {
-    onPending() {},
+    onPending(handler) { debugPending = handler; },
     raise: () => notify("focus"),
   };
   // Let the IDE use the browser versions of its debug and panel menus.

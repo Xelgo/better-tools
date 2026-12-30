@@ -25,11 +25,13 @@ def sandbox():
         yield Path(area.name).resolve()
     finally:
         # WebView2 may retain its profile lock briefly after the window closes.
-        for _ in range(40):
+        for _ in range(40 if os.name == "nt" else 1):
             try:
                 area.cleanup()
                 break
-            except PermissionError:
+            except OSError:
+                if os.name != "nt":
+                    raise
                 sleep(0.25)
         else:
             area.cleanup()
@@ -85,7 +87,7 @@ def check(exe, base, env):
     for target in (root, module):
         start = monotonic()
         p = subprocess.run([exe, target], env=env, capture_output=True, timeout=65)
-        assert p.returncode == 0, (p.stdout, p.stderr)
+        assert p.returncode == 0, (p.stdout, p.stderr.decode("utf8", "replace"))
         result = json.loads(p.stdout)
         assert result["ready"] and result["tree"] and result["bsl"] and result["preview"], result
         if target == module:

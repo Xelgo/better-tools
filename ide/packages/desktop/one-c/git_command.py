@@ -22,8 +22,7 @@ BOOLEAN = {b"", b"true", b"false", b"yes", b"no", b"on", b"off", b"1", b"0"}
 
 def git_start(protocol=None):
     git = executable("git")
-    env = process_env(dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_ALLOW_PROTOCOL=protocol or "none",
-                           ZCODE_GIT_BINARY=git))
+    env = process_env(dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_ALLOW_PROTOCOL=protocol or "none"))
     prefix = [git, "--no-pager", "-c", "core.quotePath=false"]
     if not protocol:
         env["GIT_NO_LAZY_FETCH"] = "1"

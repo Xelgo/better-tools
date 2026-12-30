@@ -11,6 +11,7 @@ import tempfile
 def serve(root):
     sys.path.insert(0, str(Path("ide/packages/desktop/one-c").resolve()))
     import app
+    import git_command
     import git_workspace
     import git_publish
 
@@ -61,8 +62,8 @@ def serve(root):
 
     git_workspace.run = isolated
     git_publish.github_api = api
-    env = git_workspace.process_env
-    git_workspace.process_env = lambda values: dict(env(values), GIT_ALLOW_PROTOCOL="file")
+    env = git_command.process_env
+    git_command.process_env = lambda values: dict(env(values), GIT_ALLOW_PROTOCOL="file")
     app.run(root, 0, False, False)
 
 
