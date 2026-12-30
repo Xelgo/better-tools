@@ -165,7 +165,8 @@ window.workspaceActions = ({
       await window.refreshBorrowedMetadata(target, result.paths, follow || request.typeOnly ? result.path : null, request.typeOnly);
       const draft = follow && await openBorrowed(request, result, target, serial);
       if (module && draft) {
-        if (handler) moduleBorrow.insert(draft, handler, result.prefix);
+        // 旧版表单布局未更新时只跳过拦截器，模块照常打开并显示警告。
+        if (handler && !result.formWarning) moduleBorrow.insert(draft, handler, result.prefix);
         const focus = () => { if (active === draft) editor.focus(); };
         if ($("wsDialog").open) $("wsDialog").addEventListener("close", focus, {once:true});
         else focus();
@@ -203,12 +204,28 @@ window.workspaceActions = ({
     return submitBorrow({op:"borrow", revision:currentRevision(), path, kind:t.n.kind, name:t.n.label, formAttribute},
       target.workspaceId, mainAttribute);
   }
-  function borrow(n, method) {
+  // 过程属于模块文件，表单随同一个请求一起采用。
+  function moduleTarget(n) {
+    if (!isForm(n)) return {path: n.owner || n.path, label: n.label};
+    const child = n.children?.find(c => c.kind === "bsl" && c.path);
+    return {path: child?.path || n.path.replace(/\.xml$/, "/Ext/Form/Module.bsl"),
+      label: child?.label || tr("Модуль формы")};
+  }
+  // 确认“Тип вызова”时必须是用户看到的那段源码，否则会把旧的过程体写进扩展。
+  async function sameSource(n, module, method) {
+    if (n.kind === "bsl") return active?.n === n && !!active.model && active.model.getVersionId() === method.version;
+    if (method.revision !== undefined) return (await api("document", module.path)).revision === method.revision;
+    const tab = tabs.find(t => t.mode === "bsl" && t.path === module.path);
+    return !!tab?.model && tab.model.getVersionId() === method.version;
+  }
+  function borrow(n, method, fresh) {
     const targets = borrowTargets(n);
     if (!targets.length) return status(tr("Подключите расширение к этой конфигурации в настройках проекта."), true);
     const revision = currentRevision();
-    const path = n.owner || n.path;
-    const request = { op:"borrow", revision, path, ref:n.ref || "", kind:n.kind, name:n.label };
+    const module = method || n.kind === "bsl" ? moduleTarget(n) : null;
+    const path = module ? module.path : n.owner || n.path;
+    const request = { op:"borrow", revision, path, ref:module ? "" : n.ref || "",
+      kind:module ? "bsl" : n.kind, name:module ? module.label : n.label };
     const first = targets[0].workspaceId;
     const multiple = targets.length > 1;
     if (!multiple && !method) return submitBorrow(request, first).catch(alertError);
@@ -216,15 +233,54 @@ window.workspaceActions = ({
       targets.map(p => [p.workspaceId, p.project.label]), first) : "";
     const serial = treeRequest;
     modal(method ? tr("Тип вызова") : tr("Добавить в расширение"),
-      note(method ? method.kind + " " + method.name : n.label) + choice +
+      note(method ? tr(method.kind) + " " + method.name : n.label) + choice +
       (method ? formBindings.callFields({methodKind: method.kind}) : ""),
-      method ? tr("ОК") : tr("Добавить"), () => {
-        if (n.kind === "bsl" && (treeRequest !== serial ||
-            (method && (active?.n !== n || active.model.getVersionId() !== method.version))))
+      method ? tr("ОК") : tr("Добавить"), async () => {
+        if (fresh && !fresh()) throw Error(tr("Форма изменилась. Повторите действие."));
+        if ((n.kind === "bsl" && treeRequest !== serial) || (method && !await sameSource(n, module, method)))
           throw Error(tr("Исходный модуль изменился. Повторите команду."));
         const handler = method && {...method, call: $("wsFields").querySelector('input[name="callType"]:checked').value};
         return submitBorrow(request, multiple ? val("BorrowTarget") : first, undefined, handler);
       });
+  }
+  /** 构造器中所选处理器的过程，与模块编辑器光标处得到的描述相同。 */
+  async function designerMethod(t, handler) {
+    const name = String(handler || "").trim().split(".").pop();
+    const path = moduleTarget(t.n).path;
+    if (!name || !path) return;
+    const tab = tabs.find(x => x.mode === "bsl" && x.path === path);
+    let method;
+    if (tab) {
+      await ensureLoaded(tab);
+      method = tab.model && moduleBorrow.named(tab.model, name);
+    } else {
+      const [doc] = await Promise.all([api("document", path), window.editorReady]);
+      const model = monaco.editor.createModel(doc.text || "", "bsl");
+      try { method = moduleBorrow.named(model, name); } finally { model.dispose(); }
+      if (method) method = {...method, revision: doc.revision};
+    }
+    // 过程不存在就没有可插入的内容，不能悄悄只采用表单。
+    if (!method) {
+      status(tr("Процедура «{name}» не обнаружена в модуле формы.", { name: (name) + "" }), true);
+      return null;
+    }
+    return method;
+  }
+  // 采用表单和插入所选过程的拦截器是同一个动作。
+  let handlerRequest = 0;
+  async function borrowHandler(t, handler) {
+    const call = ++handlerRequest;
+    if (!String(handler || "").trim()) return borrow(t.n);
+    const serial = treeRequest;
+    const node = t.n, doc = t.doc;
+    // 更换绑定会替换文档，但标签页和节点不变。
+    const fresh = () => active === t && t.n === node && t.doc === doc && treeRequest === serial;
+    const method = await designerMethod(t, handler);
+    // 后一次命令取代仍在读取模块的前一次命令。
+    if (method === null || call !== handlerRequest) return;
+    // 读模块期间可能切换表单或刷新树，打开窗口前再核对一次。
+    if (!fresh()) throw Error(tr("Форма изменилась. Повторите действие."));
+    return borrow(node, method, fresh);
   }
   function adopted(n) {
     return n?.extensionOrigin === "borrowed" && n.kind !== "group" && !!(n.owner || n.path) &&
@@ -374,5 +430,6 @@ window.workspaceActions = ({
     else if (kind !== "configuration" && owners.length) $("wsParent").focus();
   }
   return {detail, menuAt, gitActions, contextSettings, contextGroup, contextProjects, metadataLabel, metadataTitle, metadataIcon, adopted, projectSettings,
-    originalAction, offerLanguage, borrowTargets, borrow, borrowType, borrowFormAttribute, borrowMenu, borrowShortcut};
+    originalAction, offerLanguage, borrowTargets, borrow, borrowType, borrowFormAttribute, borrowMenu, borrowShortcut,
+    borrowHandler};
 };

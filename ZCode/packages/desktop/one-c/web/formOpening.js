@@ -38,7 +38,20 @@ window.formOpening = (() => {
   }
 
   // Each project has the same virtual root. Keep at most three catalogs per window.
+  // A reused catalog becomes the freshest, so an overflow drops the one unused longest.
   const catalogs = new Map();
+  function recall(project) {
+    const saved = catalogs.get(project);
+    if (!saved) return undefined;
+    catalogs.delete(project);
+    catalogs.set(project, saved);
+    return saved;
+  }
+  function retain(project, entry) {
+    // The caller already dropped the previous entry of this project.
+    if (catalogs.size >= 3) catalogs.delete(catalogs.keys().next().value);
+    catalogs.set(project, entry);
+  }
   async function commands(t, project, saved, signal) {
     let current;
     if (saved) {
@@ -94,8 +107,7 @@ window.formOpening = (() => {
           versions.push("missing");
         }
         if (files.length > 4096) return;
-        if (catalogs.size >= 3) catalogs.delete(catalogs.keys().next().value);
-        catalogs.set(project, { root, key, value: JSON.stringify(data), files, stamps: versions });
+        retain(project, { root, key, value: JSON.stringify(data), files, stamps: versions });
       };
     }
     return { install, verified: !!current };
@@ -104,7 +116,7 @@ window.formOpening = (() => {
   async function read(t, controller) {
     const { signal } = controller;
     const project = projects.forPath(t.path)?.project;
-    const saved = catalogs.get(project?.path);
+    const saved = recall(project?.path);
     const url = "document?path=" + encodeURIComponent(t.path);
     async function request(format) {
       const headers = { "X-Better-Tools-Form": format };
