@@ -73,6 +73,10 @@ def check_close(proc, base, page):
     user.EnumWindows(collect, 0)
     assert windows, "IDE window not found"
     window = max(windows, key=user.GetWindowTextLengthW)
+    user.SendMessageW.restype = w.LPARAM
+    for kind, location in enumerate(("title bar", "taskbar")):
+        assert user.SendMessageW(window, 0x007F, kind, 0), f"Missing {location} icon"  # WM_GETICON
+    print("Playwright: native title bar and taskbar icons verified", flush=True)
     # Exercise the actual native dialog, scoped to the disposable IDE process.
     page.evaluate("editor.focus()")
     page.keyboard.insert_text("// unsaved")
