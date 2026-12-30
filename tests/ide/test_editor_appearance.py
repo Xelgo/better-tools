@@ -11,6 +11,43 @@ WINDOW = (ROOT / "ide/packages/desktop/src/main/oneC/windowSize.ts").as_uri()
 
 
 class EditorAppearance(Browser):
+    def test_interrupted_editor_assets(self):
+        for asset in ("1c-query.tmLanguage.json", "1c.tmLanguage.json", "vscode-oniguruma/release/onig.wasm"):
+            with self.subTest(asset=asset):
+                requests = []
+
+                def interrupt_first(route):
+                    requests.append(route.request.method)
+                    if len(requests) > 1:
+                        return route.continue_()
+                    if asset == "1c.tmLanguage.json":
+                        data = (ROOT / "ide/packages/desktop/one-c/web/vendor" / asset).read_bytes()
+                        return route.fulfill(content_type="application/json", body=data[:3820])
+                    route.abort()
+
+                with self.session(route=("**/vendor/" + asset, interrupt_first)) as page:
+                    page.evaluate("() => editorReady.then(() => true)")
+                    open_module(page, COMMON)
+                    self.assertEqual(page.evaluate("editor.getModel().getLanguageId()"), "bsl")
+                    self.assertEqual(requests, ["GET", "GET"])
+
+    def test_editor_asset_reports_persistent_failure(self):
+        with self.session() as page:
+            page.evaluate("() => editorReady.then(() => true)")
+            for status, count in ((200, 2), (404, 1)):
+                requests = []
+
+                def broken(route):
+                    requests.append(route.request.method)
+                    route.fulfill(status=status, content_type="application/json", body="{")
+
+                path = f"broken-{status}.json"
+                page.route("**/vendor/" + path, broken)
+                message = page.evaluate("""path => editorAsset(path, r => r.json()).then(
+                    () => "unexpected success", error => error.toString())""", path)
+                self.assertIn("SyntaxError" if status == 200 else "HTTP 404", message)
+                self.assertEqual(requests, ["GET"] * count)
+
     def test_debug_line_color_and_pause(self):
         write(self.root, COMMON, "Процедура Проба()\n    А = 1;\n    Б = 2;\n    В = 3;\nКонецПроцедуры")
         reply = dict(session="s1", address="", application="Проба", error="", recording=False, canTerminate=False, version=0,
