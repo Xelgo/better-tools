@@ -190,7 +190,8 @@ class Operations:
             try:
                 self.git(*config, "-c", "core.hooksPath=" + folder, "worktree", "add", "-q",
                          "--detach", "--no-checkout", path, self.head)
-                config.extend(["-c", "core.hooksPath=" + str(hooks)])
+                # A short-lived trial has no use for a daemon watching its index.
+                config.extend(["-c", "core.fsmonitor=false", "-c", "core.hooksPath=" + str(hooks)])
                 if not (amend and (hooks / "pre-commit").is_file()):
                     # Only the linked worktree owns this file. Leave the repository config alone.
                     sparse = Path(run("rev-parse", "--absolute-git-dir").strip()) / "info/sparse-checkout"

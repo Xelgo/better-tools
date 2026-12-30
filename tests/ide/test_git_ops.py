@@ -392,6 +392,7 @@ class Operations(OperationsFixture):
                 self.assertTrue(trial.is_relative_to(self.workspace.runtime))
                 self.assertFalse((trial / "cf/Configuration.xml").exists())
                 self.assertIn("core.longpaths=true", args)
+                self.assertIn("core.fsmonitor=false", args)
             return run(root, args, **kwargs)
 
         with patch.object(git_workspace, "run", inspect):
