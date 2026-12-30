@@ -388,6 +388,8 @@ mod native {
             .build())
     }
 
+    /// The WebView goes into a view of our own: a key that the page left goes up the responder
+    /// chain, and only a view of ours passes it to the main menu (see `panel_view`).
     #[cfg(target_os = "macos")]
     fn attach(window: &Window, view: &View) {
         use objc2_app_kit::{NSAutoresizingMaskOptions, NSView};
@@ -397,7 +399,7 @@ mod native {
         view.setAutoresizingMask(
             NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable,
         );
-        parent.addSubview(view);
+        crate::panel_view::holder(parent).addSubview(view);
     }
 
     /// Keyboard events go to the panel, not to the window of the IDE. The view is first responder
