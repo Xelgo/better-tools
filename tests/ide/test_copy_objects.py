@@ -926,12 +926,15 @@ class Objects(unittest.TestCase):
         page.goto(url)
         tree = page.locator("#tree")
 
-        def select(name):
-            page.fill("#filter", name)
+        def open_result(name):
             tree.get_by_text(name, exact=True).first.click()
             page.wait_for_function("path => active?.ready && active.path === path", arg=MOD if name == "Обмен" else CAT)
             page.click("#locate")
             tree.focus()
+
+        def select(name):
+            page.fill("#filter", name)
+            open_result(name)
 
         select("Товары")
         page.keyboard.press("ControlOrMeta+c")
@@ -950,9 +953,20 @@ class Objects(unittest.TestCase):
         page.click("#wsApply")
         expect(tree.get_by_text("Товары1", exact=True)).to_be_visible()
         tree.get_by_text("Товары1", exact=True).click(button="right")
+
+        # Start the next search while undo is still waiting for the server.
+        def search_before_reply(route):
+            response = route.fetch()
+            page.fill("#filter", "Обмен")
+            route.fulfill(response=response)
+
+        page.route("**/api/objects", search_before_reply, times=1)
         page.locator("#context").get_by_role("menuitem", name="Отменить вставку").click()
+        expect(page.locator("#status")).to_contain_text("Вставка отменена")
+        self.assertEqual(page.input_value("#filter"), "Обмен")
+        self.assertFalse((self.src / "Catalogs/Товары1.xml").exists())
         expect(tree.get_by_text("Товары1", exact=True)).to_have_count(0)
-        select("Обмен")
+        open_result("Обмен")
         requests = []
         page.on("request", lambda req: requests.append(req.post_data_json) if req.url.endswith("/api/objects") else None)
         page.keyboard.press("F9")
