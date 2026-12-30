@@ -121,7 +121,7 @@ def nested_search(page, field, choices, name, count):
 def exercise(browser, root, sources, name):
     env = dict(os.environ, ZCODE_DATA_BASE_DIR=str(root.parent / "profile"), ONEC_NO_LSP="1")
     reader = subprocess.Popen(
-        [sys.executable, "-I", "-X", "utf8", "ZCode/packages/desktop/one-c/app.py", str(root), "--port", "0"],
+        [sys.executable, "-I", "-X", "utf8", "ide/packages/desktop/one-c/app.py", str(root), "--port", "0"],
         env=env, stdout=subprocess.PIPE, text=True,
     )
     page = browser.new_page()

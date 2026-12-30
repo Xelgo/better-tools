@@ -8,13 +8,25 @@ import time
 from pathlib import Path
 from unittest.mock import patch
 
-sys.path[:0] = [".tools", "ZCode/packages/desktop/one-c"]
+sys.path[:0] = [".tools", "ide/packages/desktop/one-c"]
 import reader_processes
 from app import Dump, Handler, ThreadingHTTPServer, Workspace
 from infobase_sync import Update
 from metadata_merge import Comparison
 from playwright.sync_api import expect, sync_playwright
-from clean_dump import launch
+from clean_dump import launch, wait_for_ide
+
+
+def check_position(page, title):
+    expect(page.locator(".processChain[data-selected] + #processDetails")).to_be_visible()
+    assert title.evaluate("""button => {
+        const row = button.parentElement
+        const details = row.nextElementSibling
+        const next = details.nextElementSibling
+        const box = details.getBoundingClientRect()
+        return details.id === "processDetails" && Math.abs(row.getBoundingClientRect().bottom - box.top) < 1 &&
+            (!next || box.bottom <= next.getBoundingClientRect().top + 1)
+    }""")
 
 
 def check_debug_progress(page, ws):
@@ -92,7 +104,9 @@ def check_cleanup(page):
     publish()
     clear = page.get_by_role("menuitem", name="Очистить", exact=True)
     scan = page.locator('.processChain[data-chain="scan"]')
+    page.emulate_media(reduced_motion="reduce")
     scan.locator(".chainSelect").click()
+    assert page.locator("#processDetails").evaluate("el => !el.getAnimations().length")
     scan.click(button="right")
     clear.click()
     expect(page.locator("#processDetails")).to_be_hidden()
@@ -173,6 +187,7 @@ def exercise(tmp, browser):
                                        arg=apps.index(app) + 2)
             page.reload()
             expect(page.locator(".processChain")).to_have_count(3)
+            wait_for_ide(page)
             if not page.locator("#processes").is_visible():
                 page.click("#toggleProcesses")
             rows = page.locator(".processChain")
@@ -188,10 +203,12 @@ def exercise(tmp, browser):
             first_title.locator("strong").click()
             expect(details).to_be_visible()
             expect(page.locator("#processSteps")).to_contain_text("Проверка Первая")
+            check_position(page, first_title)
             second_title.press("Enter")
             expect(first_title).to_have_attribute("aria-expanded", "false")
             expect(second_title).to_have_attribute("aria-expanded", "true")
             expect(page.locator("#processSteps")).to_contain_text("Проверка Вторая")
+            check_position(page, second_title)
             second_title.press("Space")
             expect(second_title).to_have_attribute("aria-expanded", "false")
             expect(details).to_be_hidden()
@@ -216,6 +233,7 @@ def exercise(tmp, browser):
                 pass
             else:
                 raise AssertionError("Late stop accepted")
+            check_position(page, second_title)
             cache.locator(".chainStop").click()
             expect(cache).to_contain_text("Отменено")
             assert ws.sources.worker.is_alive() and not ws.sources.projects["main"].reusable
@@ -240,6 +258,7 @@ def exercise(tmp, browser):
                     assert not ws.busy()
             page.reload()
             expect(page.locator(".processChain")).to_have_count(3)
+            wait_for_ide(page)
             if not page.locator("#processes").is_visible():
                 page.click("#toggleProcesses")
             expect(first).to_contain_text("Требуется сравнение")

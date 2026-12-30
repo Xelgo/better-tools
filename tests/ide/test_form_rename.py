@@ -10,7 +10,7 @@ from unittest.mock import Mock, patch
 from zipfile import ZipFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ZCode/packages/desktop/one-c"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ide/packages/desktop/one-c"))
 from check_forms import expect, project, reader, sync_playwright
 from app import Conflict, commit, revision, save
 from form_elements import DATA_PATHS, attribute_step, update_attribute
@@ -94,7 +94,7 @@ class RenameItem(unittest.TestCase):
             self.assertEqual(update_attribute(raw, spec, False, self.dump.support, 1)[0], expected)
 
     def test_schema_data_paths(self):
-        schema = Path(__file__).resolve().parents[2] / "ZCode/packages/desktop/one-c/form_schema.json"
+        schema = Path(__file__).resolve().parents[2] / "ide/packages/desktop/one-c/form_schema.json"
         profiles = json.loads(schema.read_text(encoding="utf8"))
         paths = {key for profile in profiles.values() for _, fields in profile["types"].values()
                  for key, (kind, _) in fields.items() if kind == "LFEDataPath"}

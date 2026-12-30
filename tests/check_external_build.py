@@ -13,7 +13,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
-sys.path[:0] = [".tools", "ZCode/packages/desktop/one-c"]
+sys.path[:0] = [".tools", "ide/packages/desktop/one-c"]
 from playwright.sync_api import sync_playwright, expect
 from designer_xml import ext_xml
 from metadata import xml as read_xml
@@ -127,7 +127,7 @@ def exercise(root, pw, version, folder):
     cfg.mkdir()
     (cfg / "Configuration.xml").write_text("<MetaDataObject><Configuration><Properties><Name>Demo</Name></Properties></Configuration></MetaDataObject>")
     env = dict(os.environ, ZCODE_DATA_BASE_DIR=str(root / "profile"), APPDATA=str(root / "appdata"), ONEC_NO_LSP="1")
-    proc = subprocess.Popen([sys.executable, "-I", "-X", "utf8", "ZCode/packages/desktop/one-c/app.py",
+    proc = subprocess.Popen([sys.executable, "-I", "-X", "utf8", "ide/packages/desktop/one-c/app.py",
                              cfg, "--port", "0"], stdout=subprocess.PIPE, text=True, env=env)
     try:
         url = proc.stdout.readline().strip().rstrip("/")
@@ -280,7 +280,7 @@ def exercise_folder(root, pw, version, platform, parent):
 
     @contextmanager
     def reader(workspace):
-        proc = subprocess.Popen([sys.executable, "-I", "-B", "-X", "utf8", "ZCode/packages/desktop/one-c/app.py",
+        proc = subprocess.Popen([sys.executable, "-I", "-B", "-X", "utf8", "ide/packages/desktop/one-c/app.py",
                                  workspace, "--port", "0"], stdout=subprocess.PIPE, text=True, env=env)
         try:
             url = proc.stdout.readline().strip().rstrip("/")

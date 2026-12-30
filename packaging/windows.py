@@ -2,7 +2,7 @@
 from pathlib import Path
 import subprocess
 
-RCEDIT = Path(__file__).resolve().parents[1] / "ZCode/node_modules/electron-winstaller/vendor/rcedit.exe"
+RCEDIT = Path(__file__).resolve().parents[1] / "ide/node_modules/electron-winstaller/vendor/rcedit.exe"
 
 
 def describe(file, version):

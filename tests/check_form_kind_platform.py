@@ -7,7 +7,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ZCode/packages/desktop/one-c"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ide/packages/desktop/one-c"))
 from app import Conflict, Dump, revision, save
 from creation import create, catalog
 from extension_borrow import borrow

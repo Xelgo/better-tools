@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tests"))
-sys.path.insert(0, str(ROOT / "ZCode/packages/desktop/one-c"))
+sys.path.insert(0, str(ROOT / "ide/packages/desktop/one-c"))
 import app
 from check_forms import descriptor, expect, sync_playwright, write
 
@@ -80,7 +80,7 @@ class DebugMenu(unittest.TestCase):
     def session(self, area, debug=None):
         """Start the reader with a clean page. The next session of the same area sees its saved settings."""
         reader = subprocess.Popen(
-            [sys.executable, "-I", "-X", "utf8", "ZCode/packages/desktop/one-c/app.py", str(area), "--port", "0"],
+            [sys.executable, "-I", "-X", "utf8", "ide/packages/desktop/one-c/app.py", str(area), "--port", "0"],
             stdout=subprocess.PIPE, text=True, cwd=ROOT,
             env=dict(os.environ, ZCODE_DATA_BASE_DIR=str(area) + "-profile", ONEC_NO_LSP="1"))
         page = self.browser.new_page(viewport={"width": 1280, "height": 900})

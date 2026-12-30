@@ -2,7 +2,6 @@
 
 from contextlib import chdir
 from hashlib import sha256
-import json
 import os
 from pathlib import Path
 import shlex
@@ -23,25 +22,6 @@ import source_git
 from storage import prepare_source, workspace_scope
 
 
-# Node 24 reads these three TypeScript modules directly, without the Electron build.
-PROVIDER = """
-import { registerHooks } from "node:module";
-const packages = process.argv[1];
-registerHooks({
-  resolve(name, context, next) {
-    if (name === "@zcode/shared") name = packages + "/shared/src/git.ts";
-    if (name.startsWith(".") && name.endsWith(".js")) name = name.slice(0, -3) + ".ts";
-    return next(name, context);
-  }
-});
-const { createGitCommandProvider } = await import(packages + "/services/src/git/providers/gitCommandProvider.ts");
-const { translator } = await import(packages + "/desktop/src/main/oneC/language.ts");
-const provider = createGitCommandProvider({ tr: translator(process.argv[2], process.argv[3]) });
-const result = await provider.run({ cwd: process.cwd(), args: process.argv.slice(4) });
-console.log(JSON.stringify(result));
-"""
-
-
 class GitStart(Repository):
     def setUp(self):
         super().setUp()
@@ -59,13 +39,46 @@ class GitStart(Repository):
     def tree(self):
         return git_workspace.tree_status(self.repo, [self.project])["main"]["count"]
 
-    def provider(self, *args, success=True, lang="ru"):
-        result = subprocess.run([executable("node"), "--input-type=module", "-e", PROVIDER,
-                                 IDE.parents[1].as_uri(), IDE, lang, *args], cwd=self.repo,
-                                check=True, capture_output=True, encoding="utf8", timeout=30)
-        answer = json.loads(result.stdout)
-        self.assertEqual(answer["exitCode"] == 0, success, answer["stderr"])
-        return answer
+    def panel(self, op, **options):
+        self.workspace.runtime = self.folder / "area" / ".metadata" / "BetterTools"
+        self.workspace.busy = lambda: False
+        return git_workspace.execute(self.workspace, dict(project="main", op=op, confirm=True, **options))
+
+    def file_diff(self):
+        return self.panel("fileDiff", path=self.file.name)["text"]
+
+    def test_native_worker(self):
+        git(self.repo, "config", "user.name", "Test")
+        git(self.repo, "config", "user.email", "test")
+        (self.root / "пусто.txt").touch()
+        (self.repo / "outside.txt").touch()
+        start = self.panel("status")
+        self.assertEqual(start["summary"]["branchName"], "main")
+        self.assertEqual(start["commits"][0]["hash"], self.head)
+        self.assertEqual([row["workspaceRelativePath"] for row in start["unstagedChanges"]],
+                         [self.file.name, "пусто.txt"])
+        (self.root / "новый.txt").write_bytes(b"one\ntwo")
+        rows = self.panel("status")["unstagedChanges"]
+        self.assertEqual({row["workspaceRelativePath"]: row["added"] for row in rows},
+                         {self.file.name: 1, "новый.txt": 2, "пусто.txt": 0})
+        self.assertIn("+two", self.panel("fileDiff", path="новый.txt")["text"])
+        self.panel("stage", path=self.file.name)
+        self.assertIn("+edited", self.panel("fileDiff", path=self.file.name, staged=True)["text"])
+        self.panel("unstage", path=self.file.name)
+        self.assertEqual(self.panel("status")["stagedChanges"], [])
+        self.panel("stage", path=self.file.name)
+        self.panel("commit", message="Мой коммит")
+        self.assertEqual(self.panel("status")["commits"][0]["subject"], "Мой коммит")
+        self.panel("create", branch="topic")
+        self.assertEqual(self.panel("status")["summary"]["branchName"], "topic")
+        self.panel("switch", branch="main")
+        self.assertEqual(self.panel("status")["summary"]["branchName"], "main")
+        other = self.folder / "mirror.git"
+        git(self.repo, "init", "--bare", "-q", str(other))
+        git(self.repo, "remote", "add", "mirror", str(other))
+        self.assertTrue(self.panel("push")["setUpstream"])
+        self.assertEqual(self.panel("status")["summary"]["trackingBranchName"], "mirror/main")
+        self.assertEqual(git(self.repo, "rev-parse", "HEAD"), git(other, "rev-parse", "main"))
 
     def test_initial_commit_omits_pending_deletion(self):
         git(self.repo, "config", "user.name", "Example")
@@ -92,8 +105,7 @@ class GitStart(Repository):
         self.assertEqual(self.ask("refs")["head"], self.head)
         self.assertIn("+edited", git_workspace.run(self.root, ["diff"]))
         self.assertIn(b"+edited", source_git.git_read(self.root, "diff"))
-        if shutil.which("node"):
-            self.assertIn("+edited", self.provider("diff")["stdout"])
+        self.assertIn("+edited", self.file_diff())
         self.assertFalse(self.marker.exists())
 
     def test_config_changes_and_process_count(self):
@@ -112,8 +124,11 @@ class GitStart(Repository):
         else:
             with self.assertRaisesRegex(ValueError, "2.31"):
                 self.tree()
-        if shutil.which("node"):
-            self.provider("diff", success=supported)
+        if supported:
+            self.file_diff()
+        else:
+            with self.assertRaisesRegex(ValueError, "2.31"):
+                self.file_diff()
         self.assertFalse(self.marker.exists())
 
     def test_filter_name_encoding(self):
@@ -122,9 +137,10 @@ class GitStart(Repository):
             config.write(b'\n[filter "\xff"]\n\tclean = cat\n')
         with self.assertRaisesRegex(ValueError, "UTF-8"):
             self.tree()
-        if shutil.which("node"):
-            self.assertIn("UTF-8", self.provider("diff", success=False)["stderr"])
-            self.assertIn("filter names use UTF-8", self.provider("diff", success=False, lang="en")["stderr"])
+        with self.assertRaisesRegex(ValueError, "UTF-8"):
+            self.file_diff()
+        with using("en"), self.assertRaisesRegex(ValueError, "Git filter name in UTF-8"):
+            self.file_diff()
 
     def test_git_version_message(self):
         tools = self.folder / "tools"
@@ -135,9 +151,10 @@ class GitStart(Repository):
                 self.tree()
             with using("en"), self.assertRaisesRegex(ValueError, "Reading settings requires Git"):
                 self.tree()
-            if shutil.which("node"):
-                self.assertIn("Git 2.26", self.provider("status", success=False)["stderr"])
-                self.assertIn("Reading settings requires Git", self.provider("status", success=False, lang="en")["stderr"])
+            with self.assertRaisesRegex(ValueError, "Git 2.26"):
+                self.panel("status")
+            with using("en"), self.assertRaisesRegex(ValueError, "Reading settings requires Git"):
+                self.panel("status")
 
     def test_user_filter_after_switch(self):
         git(self.repo, "config", "core.autocrlf", "true")
@@ -160,15 +177,13 @@ class GitStart(Repository):
         result = git_workspace.execute(self.workspace, dict(project="main", op="historyOptions", hash=first))
         self.assertEqual(result["reasons"]["amend"], "")
         self.assertEqual(git_workspace.run(self.repo, ["diff"]), "")
-        if shutil.which("node"):
-            self.assertEqual(self.provider("diff")["stdout"], "")
+        self.assertEqual(self.file_diff(), "Нет различий")
         # A worktree setting for one key selects the whole driver.
         git(self.repo, "config", "extensions.worktreeConfig", "true")
         git(self.repo, "config", "--worktree", "filter.custom.required", "true")
         self.file.write_bytes(b"local edit")
         self.assertIn("+local edit", git_workspace.run(self.repo, ["diff"]))
-        if shutil.which("node"):
-            self.assertIn("+local edit", self.provider("diff")["stdout"])
+        self.assertIn("+local edit", self.file_diff())
 
     def test_monitor_and_protocol(self):
         git(self.repo, "config", "core.fsmonitor", "true")
@@ -190,8 +205,8 @@ class GitStart(Repository):
         args = ["cat-file", "blob", "HEAD:cf/" + self.file.name]
         with self.assertRaises(ValueError):
             source_git.git_read(clone, *args)
-        if shutil.which("node"):
-            self.provider(*args, success=False)
+        with self.assertRaises(ValueError):
+            git_workspace.run(clone, list(args))
         self.assertEqual(git(clone, *args), "before")
         self.assertEqual(source_git.git_read(clone, *args), b"before")
 
@@ -210,10 +225,10 @@ class GitStart(Repository):
         args = ["commit", "--allow-empty", "-qm", "Hook"]
         git_workspace.run(self.repo, args)
         self.assertTrue(self.marker.exists())
-        if shutil.which("node"):
-            self.marker.rename(self.folder / "first")
-            self.provider(*args)
-            self.assertTrue(self.marker.exists())
+        self.marker.rename(self.folder / "first")
+        self.panel("stage", path=self.file.name)
+        self.panel("commit", message="Hook")
+        self.assertTrue(self.marker.exists())
 
     def test_log_options(self):
         raw = git(self.repo, "cat-file", "commit", self.head)
@@ -378,8 +393,7 @@ class GitStart(Repository):
             result = git_workspace.execute(self.workspace, dict(project="main", op=op, path=self.file.name))
             self.assertIn("+oid sha256:", result["text"])
             self.assertNotIn("+new content", result["text"])
-        if shutil.which("node"):
-            self.assertIn("+oid sha256:", self.provider("diff")["stdout"])
+        self.assertIn("+oid sha256:", self.file_diff())
 
     @unittest.skipUnless(shutil.which("git-lfs"), "Git LFS")
     def test_lfs_pointer_with_local_extension(self):
@@ -395,17 +409,15 @@ class GitStart(Repository):
         self.assertEqual(self.tree(), 0)
         self.assertEqual(self.compare_files(head), [])
         self.assertEqual(self.compare_files("work", head), [])
-        if shutil.which("node"):
-            self.assertEqual(self.provider("status", "--porcelain=v2", "-z")["stdout"], "")
+        self.assertEqual(self.panel("status")["unstagedChanges"], [])
         self.file.write_bytes(b"new content\n")
         self.assertEqual(self.tree(), 1)
         self.assertIn("+new content", git_workspace.run(self.repo, ["diff"]))
         raw = git(self.repo, "hash-object", "--no-filters", "cf/" + self.file.name)
         args = ["hash-object", "cf/" + self.file.name]
         self.assertEqual(git_workspace.run(self.repo, args).strip(), raw)
-        if shutil.which("node"):
-            self.assertIn("+new content", self.provider("diff")["stdout"])
-            self.assertEqual(self.provider(*args)["stdout"].strip(), raw)
+        self.assertIn("+new content", self.file_diff())
+        self.assertEqual(git_workspace.run(self.repo, args).strip(), raw)
         self.assertFalse(self.marker.exists())
         git(self.repo, *args)
         self.assertTrue(self.marker.exists())
@@ -423,20 +435,19 @@ class GitStart(Repository):
             self.assertEqual(self.file.read_bytes(), b"edited")
             self.assertEqual(self.tree(), 0)
 
-    @unittest.skipUnless(shutil.which("node"), "Node.js")
     def test_worker_commands(self):
         self.pointer()
         git(self.repo, "config", "core.fsmonitor", self.command)
-        status = ("status", "--porcelain=v2", "-z")
-        self.assertEqual(self.provider(*status)["stdout"], "")
+        self.assertEqual(self.panel("status")["unstagedChanges"], [])
         git(self.repo, "update-ref", "HEAD", self.head)
-        staged = self.provider(*status)["stdout"]
-        self.assertIn("1 M. ", staged)
-        self.assertNotIn("1 MM ", staged)
+        staged = self.panel("status")
+        self.assertEqual(staged["stagedChanges"][0]["x"], "M")
+        self.assertEqual(staged["stagedChanges"][0]["y"], " ")
+        self.assertEqual(staged["unstagedChanges"], [])
         self.assertEqual(self.tree(), 1)
         self.file.write_bytes(b"changed")
-        self.assertIn(self.file.name, self.provider(*status)["stdout"])
-        self.assertIn("+changed", self.provider("diff")["stdout"])
+        self.assertIn(self.file.name, [r["workspaceRelativePath"] for r in self.panel("status")["unstagedChanges"]])
+        self.assertIn("+changed", self.file_diff())
         self.assertFalse(self.marker.exists())
 
     @unittest.skipUnless(os.name == "nt", "Windows paths")
@@ -453,8 +464,8 @@ class GitStart(Repository):
             self.assertEqual(self.tree(), 1)
             self.assertEqual(executable("node"), node)
             self.assertEqual(git_publish.github_api("user"), {})
-            answer = self.provider("status", "--porcelain=v2", "-z")
-            self.assertEqual(Path(answer["binaryPath"]), git_folder / "git.exe")
+            self.assertEqual(Path(git_command.read_prefix(self.repo, True)[0][0]), git_folder / "git.exe")
+            self.assertEqual(self.panel("status")["summary"]["branchName"], "main")
             code = ("const m = await import(process.argv[1]); console.log(m.findPython());"
                     "if (process.env.NoDefaultCurrentDirectoryInExePath) process.exit(1)")
             python = subprocess.check_output([node, "--input-type=module", "-e", code,
@@ -501,10 +512,9 @@ class GitStart(Repository):
         self.file.write_bytes(b"one more edit")
         git_workspace.run(self.repo, ["add", "-A"])
         self.assertIn(b"FSMN", index.read_bytes())
-        if shutil.which("node"):
-            self.file.write_bytes(b"worker edit")
-            self.provider("add", "-A")
-            self.assertIn(b"FSMN", index.read_bytes())
+        self.file.write_bytes(b"worker edit")
+        self.panel("stage", path=self.file.name)
+        self.assertIn(b"FSMN", index.read_bytes())
 
     @unittest.skipUnless(os.name == "nt", "Windows hooks")
     def test_windows_hook_batch_file(self):
@@ -520,5 +530,6 @@ class GitStart(Repository):
             git_workspace.run(self.repo, args)
             self.assertTrue(self.marker.exists())
             self.marker.rename(self.folder / "first")
-            self.provider(*args)
+            self.panel("stage", path=self.file.name)
+            self.panel("commit", message="Check")
             self.assertTrue(self.marker.exists())

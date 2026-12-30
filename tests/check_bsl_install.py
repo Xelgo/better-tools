@@ -5,7 +5,7 @@ import sys
 from zipfile import ZipFile
 from tempfile import TemporaryDirectory
 
-sys.path[:0] = [".tools", "ZCode/packages/desktop/one-c"]
+sys.path[:0] = [".tools", "ide/packages/desktop/one-c"]
 from bsl_install import VERSION
 from playwright.sync_api import expect, sync_playwright
 from clean_dump import dump, launch, open_module, serve, OBJECT_MODULE

@@ -13,7 +13,7 @@ import unittest
 from unittest.mock import patch
 
 BASE = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(BASE / "ZCode/packages/desktop/one-c"), str(BASE / "tests"), str(BASE / "tests/ide")]
+sys.path[:0] = [str(BASE / "ide/packages/desktop/one-c"), str(BASE / "tests"), str(BASE / "tests/ide")]
 from playwright.sync_api import expect, sync_playwright
 import bsl_install
 from clean_dump import launch

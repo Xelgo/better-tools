@@ -15,7 +15,7 @@ use std::{
 };
 use zip::ZipArchive;
 
-const MANIFEST: &str = include_str!("../../../ZCode/packages/desktop/one-c/ibcmd_rs.json");
+const MANIFEST: &str = include_str!("../../../ide/packages/desktop/one-c/ibcmd_rs.json");
 const MAX_ARCHIVE: u64 = 256 << 20;
 
 struct Tool {

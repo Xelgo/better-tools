@@ -4,7 +4,7 @@ import re
 import sys
 import unittest
 
-ONEC = Path(__file__).resolve().parents[2] / "ZCode/packages/desktop/one-c"
+ONEC = Path(__file__).resolve().parents[2] / "ide/packages/desktop/one-c"
 sys.path.insert(0, str(ONEC))
 from object_kinds import LABELS
 

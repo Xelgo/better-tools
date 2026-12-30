@@ -1,6 +1,6 @@
 # Виды элементов и свойства управляемой формы
 
-Проверка для [#381](https://github.com/Xelgo/better-tools/issues/381). Выбор при переносе реквизита задаёт `formPaths[path].kind`, варианты создания в порядке Конфигуратора — `formPaths[path].kinds`. Их вычисляет [сервер формы](../ZCode/packages/desktop/one-c/form_controls.py). Редактор и MCP получают состав и порядок строк из [formControlLayout](../ZCode/packages/desktop/one-c/web/formCommon.js).
+Проверка для [#381](https://github.com/Xelgo/better-tools/issues/381). Выбор при переносе реквизита задаёт `formPaths[path].kind`, варианты создания в порядке Конфигуратора — `formPaths[path].kinds`. Их вычисляет [сервер формы](../ide/packages/desktop/one-c/form_controls.py). Редактор и MCP получают состав и порядок строк из [formControlLayout](../ide/packages/desktop/one-c/web/formCommon.js).
 
 ## Как проверяли
 
@@ -100,7 +100,7 @@ MCP проверяет зависимые строки по всем значе�
 
 ## Полнота каталога
 
-Количество свойств получено из `xml_schema.form_fields` для [двух профилей схемы](../ZCode/packages/desktop/one-c/form_schema.json). Число событий взято из [каталога обработчиков](../ZCode/packages/desktop/one-c/form_events.py). Интерфейс дополнительно фильтрует свойства по контексту и добавляет служебное свойство "Вид". Числа в таблице нельзя использовать как количество редактируемых строк в палитре.
+Количество свойств получено из `xml_schema.form_fields` для [двух профилей схемы](../ide/packages/desktop/one-c/form_schema.json). Число событий взято из [каталога обработчиков](../ide/packages/desktop/one-c/form_events.py). Интерфейс дополнительно фильтрует свойства по контексту и добавляет служебное свойство "Вид". Числа в таблице нельзя использовать как количество редактируемых строк в палитре.
 
 | Вид XML | Свойства 2.20 | Свойства 2.21 | События |
 |---|---:|---:|---:|

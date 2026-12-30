@@ -44,7 +44,7 @@ def check_windows(root, kind, version):
     exe = root / executable(kind)
     programs = [exe]
     if kind == "ide":
-        programs += [root / NATIVE / name for name in ("bt_reader.pyd", "bt_source_watch.exe")]
+        programs += [root / NATIVE / name for name in ("bt_reader.pyd", "bt_source_watch.exe", "bt_git.exe")]
     for file in programs:
         check_information(file, version)
         data = file.read_bytes()
@@ -73,7 +73,7 @@ def main(packages, folder, again=None):
             package.extractall(root)
         assert (root / "licenses/BetterTools/LICENSE").read_bytes() == (BASE / "LICENSE").read_bytes()
         for name in ("LICENSE", "NOTICE.md", "THIRD-PARTY-NOTICES.md"):
-            assert (root / "licenses/ZCode" / name).read_bytes() == (BASE / "ZCode" / name).read_bytes(), name
+            assert (root / "licenses/ZCode" / name).read_bytes() == (BASE / "licenses/ZCode" / name).read_bytes(), name
         app = root / resources(kind)
         metadata = json.loads((app / "package.json").read_bytes())
         assert metadata["license"] == "Apache-2.0", archive

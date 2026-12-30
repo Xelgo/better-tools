@@ -7,7 +7,7 @@ import subprocess
 import sys
 import unittest
 
-IDE = Path(__file__).resolve().parents[2] / "ZCode/packages/desktop/one-c"
+IDE = Path(__file__).resolve().parents[2] / "ide/packages/desktop/one-c"
 sys.path.insert(0, str(IDE))
 from form_controls import ELEMENT_TYPES
 from xml_schema import form_elements, form_fields

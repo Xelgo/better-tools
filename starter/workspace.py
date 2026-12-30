@@ -12,7 +12,7 @@ import time
 from types import SimpleNamespace
 
 BASE = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(BASE / "ZCode/packages/desktop/one-c"))
+sys.path.insert(0, str(BASE / "ide/packages/desktop/one-c"))
 import proxy
 from platform_paths import executable
 from storage import prepare_private_dir, profile, root_key, runtime, workspace_scope
@@ -92,10 +92,10 @@ def analyzer(root, install):
 def start(root, config, port):
     sys.path.insert(0, str(BASE / "packaging"))
     from desktop import desktop_executable
-    repo = BASE / "ZCode"
+    repo = BASE / "ide"
     desktop = repo / "packages/desktop"
     if not (desktop / "out/main/index.js").is_file():
-        raise ValueError("IDE не собрана. Сначала соберите ZCode/packages/desktop.")
+        raise ValueError("IDE не собрана. Сначала соберите ide/packages/desktop.")
     executable = desktop_executable(repo)
     user_data = profile() / "windows" / root_key(root)[:24]
     # A pipe would break when the script exits and the IDE keeps running.

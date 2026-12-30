@@ -10,6 +10,7 @@ anyhow = "1"
 arboard = { version = "3", default-features = false }
 dirs = "6"
 dunce = "1"
+getrandom = "0.4"
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 # Its own SQLite: the one of an old Linux may lack what the library expects.
 rusqlite = { version = "=0.44.0", default-features = false, features = ["bundled"] }
@@ -24,7 +25,7 @@ zip = { version = "=9.9.0", default-features = false, features = ["deflate-flate
 
 [target.'cfg(not(target_os = "linux"))'.dependencies]
 base64 = "0.23"
-rfd = { version = "0.17", default-features = false }
+rfd = { version = "0.17", default-features = false, features = ["common-controls-v6"] }
 
 # Already here with tao. The dialogs of rfd need a desktop portal or zenity, and its own GTK thread would wait for ours.
 [target.'cfg(target_os = "linux")'.dependencies]

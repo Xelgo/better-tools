@@ -18,7 +18,7 @@ import test_starter_look as look
 from playwright.sync_api import expect
 
 ROOT = browser.ROOT
-READER = ROOT / "ZCode/packages/desktop/one-c"
+READER = ROOT / "ide/packages/desktop/one-c"
 WEB = READER / "web"
 DESKTOP = READER.parent / "src/main/oneC"
 STARTER = ROOT / "starter"
@@ -35,8 +35,7 @@ FIELD = re.compile(r"\{\w+\}")
 def sources():
     yield WEB, list(WEB.glob("*.js"))
     yield READER, [*READER.glob("*.py"), *READER.glob("*.mjs"), *DESKTOP.glob("*.ts"),
-                   ROOT / "ZCode/packages/services/src/git/providers/gitCommandProvider.ts",
-                   DESKTOP.parent / "desktopApplicationMenu.ts", ROOT / "packaging/ide.mjs"]
+                   ROOT / "packaging/ide.mjs", ROOT / "ide-core/src/bin/bt_git.rs"]
     yield STARTER, [STARTER / "window.js", STARTER / "workspace.py", *(STARTER / "native/src").glob("*.rs")]
 
 

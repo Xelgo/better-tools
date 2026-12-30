@@ -82,17 +82,7 @@ class Operations(OperationsFixture):
         return other
 
     def panel_switch(self):
-        # The desktop worker is absent in CI. Run its switch command in the same project.
-        run = git_workspace.run
-
-        def switch(root, args, *data, **options):
-            if options.get("worker"):
-                run(root, ["switch", "--no-guess", "--", "topic"])
-                return "{}"
-            return run(root, args, *data, **options)
-
-        with patch.object(git_workspace, "run", switch):
-            self.call("switch", branch="topic")
+        self.call("switch", branch="topic")
 
     def test_panel_switch_keeps_ignored_file(self):
         self.ignored_topic("note.txt", "ConfigDumpInfo.xml")

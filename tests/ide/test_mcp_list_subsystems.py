@@ -18,7 +18,7 @@ PARENT, CHILD, EMPTY = "ТД_Прокат", "ТД_Операции", "ТД_Пу�
 PARENT_XML = f"Subsystems/{PARENT}.xml"
 CHILD_XML = f"Subsystems/{PARENT}/Subsystems/{CHILD}.xml"
 TOOL = "list_subsystems"
-SDK = IDE.parent / "node_modules/@modelcontextprotocol/server/package.json"
+SDK = IDE.parents[2] / "node_modules/@modelcontextprotocol/server/package.json"
 
 
 def enum_paths(root, subsystem):

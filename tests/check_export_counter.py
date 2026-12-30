@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 from threading import Event
 from time import monotonic, process_time
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ZCode/packages/desktop/one-c"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ide/packages/desktop/one-c"))
 from export_progress import count_export
 from process_log import ProcessLog
 

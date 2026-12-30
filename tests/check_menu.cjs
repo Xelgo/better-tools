@@ -1,5 +1,5 @@
 // Run with node tests/check_menu.cjs after building the desktop main process.
-const { _electron } = require("../ZCode/node_modules/playwright-core");
+const { _electron } = require("../ide/node_modules/playwright-core");
 const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
 const os = require("node:os");
@@ -116,9 +116,9 @@ async function check(tmp) {
     "<MetaDataObject><Configuration><Properties><Name>Sample</Name></Properties>" +
     "<ChildObjects/></Configuration></MetaDataObject>");
   const desktop = await _electron.launch({
-    executablePath: path.resolve("ZCode/node_modules/electron/dist/electron.exe"),
-    args: [path.resolve("ZCode/packages/desktop")],
-    cwd: path.resolve("ZCode"),
+    executablePath: path.resolve("ide/node_modules/electron/dist/electron.exe"),
+    args: [path.resolve("ide/packages/desktop")],
+    cwd: path.resolve("ide"),
     env: {
       ...process.env, ONEC_NO_LSP: "1", ZCODE_1C_ROOT: root,
       ZCODE_DESKTOP_USER_DATA_DIR: path.join(tmp, "userdata"),

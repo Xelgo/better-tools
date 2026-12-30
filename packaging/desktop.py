@@ -13,7 +13,7 @@ def desktop_executable(repo):
         stock = dist / ("Electron.app/Contents/MacOS/Electron" if sys.platform == "darwin" else "electron")
         if not stock.is_file():
             raise FileNotFoundError(
-                f'Electron не установлен. Выполните "pnpm install --frozen-lockfile" в папке ZCode.\n{stock}')
+                f'Electron не установлен. Выполните "npm ci --ignore-scripts" в папке ide.\n{stock}')
         return stock
 
     original = dist / "electron.exe"
@@ -56,4 +56,4 @@ def desktop_executable(repo):
 
 
 if __name__ == "__main__":
-    print(desktop_executable(Path(__file__).resolve().parents[1] / "ZCode"))
+    print(desktop_executable(Path(__file__).resolve().parents[1] / "ide"))

@@ -11,7 +11,7 @@ import sys
 import tempfile
 from contextlib import contextmanager
 
-APP = Path(__file__).resolve().parents[1] / "ZCode/packages/desktop/one-c"
+APP = Path(__file__).resolve().parents[1] / "ide/packages/desktop/one-c"
 sys.path[:0] = [str(APP), str(APP.parents[3] / ".tools")]
 from metadata import xml, object_path
 import standalone

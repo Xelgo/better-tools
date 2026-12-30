@@ -17,7 +17,7 @@ import test_starter_contract as contract
 from test_starter_contract import link, packages
 
 BASE = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(BASE / "ZCode/packages/desktop/one-c"))
+sys.path.insert(0, str(BASE / "ide/packages/desktop/one-c"))
 from storage import root_key
 
 SCRIPT = [sys.executable, "-I", "-B", "-X", "utf8", BASE / "starter/workspace.py"]

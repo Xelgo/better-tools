@@ -5,7 +5,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
-sys.path[:0] = [".tools", "ZCode/packages/desktop/one-c"]
+sys.path[:0] = [".tools", "ide/packages/desktop/one-c"]
 from playwright.sync_api import expect, sync_playwright
 from clean_dump import launch
 from app import Conflict, Dump
@@ -204,7 +204,7 @@ def run(base, exe=None):
     module.write_text(f"#Область {HANDLER}\n\nФункция {HANDLER}(Запрос)\n"
                       "    Возврат Новый HTTPСервисОтвет(200);\nКонецФункции\n#КонецОбласти\n"
                       "Функция Чтение(Запрос)\n    Возврат Новый HTTPСервисОтвет(200);\nКонецФункции\n", "utf-8-sig")
-    proc = subprocess.Popen([sys.executable, "-I", "-X", "utf8", "ZCode/packages/desktop/one-c/app.py",
+    proc = subprocess.Popen([sys.executable, "-I", "-X", "utf8", "ide/packages/desktop/one-c/app.py",
                              str(root), "--port", "0"], stdout=subprocess.PIPE, text=True,
                             env=dict(os.environ, ZCODE_DATA_BASE_DIR=str(base / "profile"), ONEC_NO_LSP="1"))
     try:

@@ -16,7 +16,7 @@ from urllib.request import Request, urlopen
 
 sys.path.insert(0, ".tools")
 from playwright.sync_api import expect, sync_playwright
-sys.path.insert(0, "ZCode/packages/desktop/one-c")
+sys.path.insert(0, "ide/packages/desktop/one-c")
 from platform1c import Platform
 from platform_paths import installed, program
 from storage import process_env, runtime, temporary_directory, workspace_scope
@@ -417,7 +417,7 @@ def run_scenario(src, workspace, scratch, version, *, outside, launch=False, kee
     shutil.copytree(exported, src, dirs_exist_ok=True)
     env = process_env(dict(os.environ, ZCODE_DATA_BASE_DIR=str(scratch / "profile"), ONEC_NO_LSP="1"))
     proc = subprocess.Popen(
-        [sys.executable, "-I", "-B", "-X", "utf8", "ZCode/packages/desktop/one-c/app.py", workspace, "--port", "0", "--stdio-parent"],
+        [sys.executable, "-I", "-B", "-X", "utf8", "ide/packages/desktop/one-c/app.py", workspace, "--port", "0", "--stdio-parent"],
         stdin=subprocess.PIPE, stdout=subprocess.PIPE,
         text=True,
         env=env,

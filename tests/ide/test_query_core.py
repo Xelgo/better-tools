@@ -3,10 +3,11 @@
 import re
 import unittest
 
-from test_module_panel import COMMON, ROOT, Browser, expect, open_module, write
+from test_module_panel import COMMON, MANAGER, ROOT, Browser, expect, open_module, write
 from clean_dump import CATALOG
+from test_questions import supported
 
-WEB = ROOT / "ZCode/packages/desktop/one-c/web"
+WEB = ROOT / "ide/packages/desktop/one-c/web"
 TABLES = ["Справочник.Книги", "Справочник.Полки", "Документ.Выдача", "РегистрНакопления.Остатки", "РегистрСведений.Цены"]
 # Every text is written for this test.
 QUERIES = {
@@ -268,6 +269,61 @@ class QueryCore(Browser):
         text, notice = page.evaluate("() => { batch[0][0].where = 'К.Код ='; return [queryModel.encode(batch), batch[0].notice]; }")
         self.assertIn("Ожидается выражение", notice)
         self.assertCountEqual(comments(text), comments(QUERIES["comments"]))
+
+    def test_wizard_drafts_cannot_change_a_protected_module(self):
+        supported(self.root)
+        catalog = (self.root / f"Catalogs/{CATALOG}.xml").read_text("utf-8-sig")
+        uid = re.search(r'uuid="([^"]+)"', catalog)[1]
+        rules = self.root / "Ext/ParentConfigurations.bin"
+        rules.write_bytes(rules.read_bytes().replace(f"1,0,{uid},{uid},".encode(), f"0,0,{uid},{uid},".encode()))
+        editable, protected = COMMON, MANAGER
+        source = 'Текст = "ВЫБРАТЬ 1 КАК Число";\nФорматЧисла = "ЧДЦ=1";\n'
+        for path in (editable, protected):
+            write(self.root, path, source)
+        original = (self.root / protected).read_bytes()
+
+        with self.session() as page:
+            open_module(page, protected)
+            page.wait_for_function("active.support === 0 && editor.getRawOptions().readOnly")
+            model = page.evaluate("editor.getValue()")
+            wizards = (
+                ("query", "q", 1, "ВЫБРАТЬ 1 КАК Число", "ВЫБРАТЬ 2 КАК Число"),
+                ("format", "f", 2, "ЧДЦ=1", "ЧДЦ=2"),
+            )
+
+            def open_wizard(name, shortcut, line):
+                page.evaluate("lineNumber => { editor.setPosition({lineNumber, column: 19}); editor.focus(); }", line)
+                page.keyboard.press(f"ControlOrMeta+Alt+{shortcut}")
+                expect(page.locator(f"#{name}Dialog")).to_be_visible()
+                if name == "query":
+                    expect(page.locator("#queryWorkspace:not([inert])")).to_be_visible()
+                    page.click("#queryPreview")
+
+            for name, shortcut, line, initial, draft in wizards:
+                open_wizard(name, shortcut, line)
+                text = page.locator(f"#{name}Text")
+                expect(text).to_have_value(initial)
+                expect(page.locator(f"#{name}Apply")).to_be_hidden()
+                text.fill(draft)
+                text.press("Control+Enter")
+                expect(page.locator(f"#{name}Dialog")).to_be_visible()
+                expect(text).to_have_value(draft)
+                page.locator(f"#{name}Cancel").click()
+                expect(page.locator(f"#{name}Dialog")).to_be_hidden()
+                self.assertEqual(page.evaluate("editor.getValue()"), model)
+                self.assertFalse(page.evaluate("active.dirty"))
+            self.assertEqual((self.root / protected).read_bytes(), original)
+
+            open_module(page, editable)
+            page.wait_for_function("!editor.getRawOptions().readOnly")
+            for name, shortcut, line, initial, draft in wizards:
+                open_wizard(name, shortcut, line)
+                page.locator(f"#{name}Text").fill(draft)
+                apply = page.locator(f"#{name}Apply")
+                expect(apply).to_be_visible()
+                apply.click()
+                expect(page.locator(f"#{name}Dialog")).to_be_hidden()
+                self.assertIn(draft, page.evaluate("editor.getValue()"))
 
     def test_module_comments_between_query_lines(self):
         comments = '\t// | "пропуск\n    // ещё ""'

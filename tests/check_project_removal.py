@@ -6,7 +6,7 @@ import sys
 import tempfile
 from contextlib import contextmanager
 
-sys.path[:0] = [".tools", "ZCode/packages/desktop/one-c"]
+sys.path[:0] = [".tools", "ide/packages/desktop/one-c"]
 from playwright.sync_api import sync_playwright, expect
 from clean_dump import launch
 from metadata import Dump
@@ -26,7 +26,7 @@ def descriptor(folder, name, extension=False):
 def workspace(folder):
     folder.mkdir(exist_ok=True)
     proc = subprocess.Popen(
-        [sys.executable, "-I", "-B", "-X", "utf8", "ZCode/packages/desktop/one-c/app.py", folder, "--port", "0"],
+        [sys.executable, "-I", "-B", "-X", "utf8", "ide/packages/desktop/one-c/app.py", folder, "--port", "0"],
         env=dict(os.environ, ZCODE_DATA_BASE_DIR=str(profile), APPDATA=str(base), ONEC_NO_LSP="1"),
         stdout=subprocess.PIPE, text=True)
     page = browser.new_page(viewport={"width": 1100, "height": 680})

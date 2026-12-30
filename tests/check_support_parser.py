@@ -5,7 +5,7 @@ import sys
 import tempfile
 
 base = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(base/'ZCode/packages/desktop/one-c'))
+sys.path.insert(0, str(base/'ide/packages/desktop/one-c'))
 from metadata import Support
 from sources import configuration_descriptor
 

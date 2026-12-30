@@ -188,7 +188,7 @@ if __name__ == '__main__':
         for rel in ['Configuration.xml', 'Catalogs/Валюты.xml']:
             shutil.copyfile(source/rel, root/rel)
         shutil.copytree(source/'Catalogs/Валюты', root/'Catalogs/Валюты')
-        proc = subprocess.Popen([sys.executable, '-I', 'ZCode/packages/desktop/one-c/app.py',
+        proc = subprocess.Popen([sys.executable, '-I', 'ide/packages/desktop/one-c/app.py',
                                  str(root), '--port', '0'], stdout=subprocess.PIPE, text=True)
         try:
             with sync_playwright() as pw:

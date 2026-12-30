@@ -33,7 +33,7 @@ def descriptor(folder, name, extension=False):
 def workspace(folder):
     folder.mkdir(exist_ok=True)
     process = subprocess.Popen(
-        [sys.executable, "-B", "-I", "-X", "utf8", "ZCode/packages/desktop/one-c/app.py", str(folder), "--port", "0"],
+        [sys.executable, "-B", "-I", "-X", "utf8", "ide/packages/desktop/one-c/app.py", str(folder), "--port", "0"],
         stdout=subprocess.PIPE, text=True,
         env=dict(os.environ, ZCODE_DATA_BASE_DIR=str(base / "profile"), ONEC_NO_LSP="1", APPDATA=str(base)),
     )
@@ -81,7 +81,7 @@ def reject(route, **body):
 
 
 def verify_move_guards(base):
-    sys.path.insert(0, "ZCode/packages/desktop/one-c")
+    sys.path.insert(0, "ide/packages/desktop/one-c")
     from git_workspace import execute
     from metadata import Dump
     from projects import Workspace

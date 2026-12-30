@@ -1,0 +1,409 @@
+//! Native shell for the Better Tools workspace. The reader owns every project operation.
+#![cfg_attr(windows, windows_subsystem = "windows")]
+#[path = "desktop/dialogs.rs"]
+mod dialogs;
+#[path = "desktop/reader.rs"]
+mod reader;
+#[path = "desktop/instance.rs"]
+mod instance;
+#[cfg(any(windows, target_os = "linux"))]
+#[path = "../icon.rs"]
+mod icon;
+
+use instance::{incoming, single_instance, window_folder};
+
+use anyhow::{ensure, Context, Result};
+use reader::Reader;
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::{
+    env, fs,
+    sync::{Arc, atomic::{AtomicBool, Ordering}},
+    path::{Path, PathBuf},
+    process::Command,
+    time::{Duration, Instant},
+};
+use tao::{
+    dpi::LogicalSize,
+    event::{Event, WindowEvent},
+    event_loop::{ControlFlow, EventLoopBuilder},
+    platform::run_return::EventLoopExtRunReturn,
+    window::{Fullscreen, Theme, Window, WindowBuilder},
+};
+use wry::{WebContext, WebView, WebViewBuilder};
+
+enum Ui {
+    Message(Value),
+    Title(String),
+    Debug(bool),
+    Reload,
+}
+
+struct ChangeRequest {
+    id: u64,
+    reload: bool,
+    deadline: Instant,
+}
+
+impl ChangeRequest {
+    fn accept(self, win: &Window, web: &WebView, permit: &AtomicBool, flow: &mut ControlFlow) {
+        if self.reload {
+            permit.store(true, Ordering::Release);
+            if web.reload().is_err() {
+                permit.store(false, Ordering::Release);
+            }
+        } else {
+            win.set_visible(false);
+            *flow = ControlFlow::Exit;
+        }
+    }
+}
+
+#[derive(Default)]
+struct ChangeGuard {
+    sequence: u64,
+    pending: Option<ChangeRequest>,
+}
+
+impl ChangeGuard {
+    // A late answer from a hung page must not override a cancellation or
+    // grant permission to a later request, including a different action.
+    fn start(&mut self, web: &WebView, reload: bool) {
+        if self.pending.is_some() { return; }
+        self.sequence += 1;
+        let id = self.sequence;
+        let sent = web.evaluate_script(&format!("window.btDesktop.checkChanges({id})")).is_ok();
+        let wait = if sent { Duration::from_secs(5) } else { Duration::ZERO };
+        self.pending = Some(ChangeRequest { id, reload, deadline: Instant::now() + wait });
+    }
+
+    fn finish(&mut self, id: Option<u64>) -> Option<ChangeRequest> {
+        if self.pending.as_ref()?.id != id? { return None; }
+        self.pending.take()
+    }
+
+    fn expired(&mut self, now: Instant) -> Option<ChangeRequest> {
+        if now < self.pending.as_ref()?.deadline { return None; }
+        self.pending.take()
+    }
+}
+
+fn main() {
+    let smoke = env::var("BT_IDE_SMOKE").as_deref() == Ok("1");
+    let playwright = cfg!(all(windows, debug_assertions))
+        && env::var("BT_IDE_PLAYWRIGHT").as_deref() == Ok("1");
+    if let Err(error) = run(smoke, playwright) {
+        eprintln!("{error:#}");
+        if !smoke && !playwright {
+            dialogs::error(&format!("{error:#}"));
+        }
+        std::process::exit(1);
+    }
+}
+
+fn settings(playwright: bool) -> Result<PathBuf> {
+    #[cfg(target_os = "macos")]
+    {
+        let path = env::var_os("PATH").unwrap_or_default();
+        let mut folders: Vec<_> = env::split_paths(&path).collect();
+        folders.extend([
+            "/opt/homebrew/bin".into(), "/usr/local/bin".into(),
+            "/Library/Frameworks/Python.framework/Versions/Current/bin".into(),
+        ]);
+        env::set_var("PATH", env::join_paths(folders)?);
+    }
+    let normal = dirs::config_dir().context("Нет каталога профиля")?.join("BetterTools");
+    let override_dir = env::var_os("ZCODE_DATA_BASE_DIR").map(PathBuf::from);
+    if playwright {
+        ensure!(override_dir.as_deref().is_some_and(Path::is_absolute),
+            "Для Playwright укажите абсолютный путь к отдельному профилю ZCODE_DATA_BASE_DIR.");
+    }
+    let profile = override_dir.unwrap_or_else(|| normal.clone());
+    fs::create_dir_all(&profile)?;
+    let profile = dunce::canonicalize(&profile)?;
+    if playwright {
+        let normal = dunce::canonicalize(&normal).unwrap_or(normal);
+        ensure!(!profile.starts_with(normal) && !profile.join("one-c").is_symlink(),
+            "Для Playwright нужен отдельный профиль за пределами основного каталога BetterTools.");
+    }
+    fs::create_dir_all(profile.join("one-c"))?;
+    env::set_var("ZCODE_DATA_BASE_DIR", &profile);
+    Ok(profile)
+}
+
+fn focus(window: &Window) {
+    window.set_minimized(false);
+    window.set_visible(true);
+    window.set_focus();
+}
+
+fn deliver(web: &WebView, target: &Value) {
+    let _ = web.evaluate_script(&format!("window.btDesktop.document({target})"));
+}
+
+fn launch_file(file: &Path) {
+    if let Ok(exe) = env::current_exe() {
+        let _ = Command::new(exe).env_remove("ZCODE_1C_ROOT")
+            .env_remove("ZCODE_DESKTOP_USER_DATA_DIR").arg(file).spawn();
+    }
+}
+
+fn bridge(url: &str, secret: &str, smoke: bool) -> String {
+    let script = include_str!("desktop/bridge.js");
+    let form = smoke.then(|| env::var("BT_IDE_SMOKE_FORM").ok()).flatten();
+    let menu = include_str!("desktop/menu.js");
+    let version = option_env!("BT_VERSION").unwrap_or("dev");
+    let args = json!([url, secret, smoke, form, cfg!(debug_assertions), version]);
+    format!("(() => {{\n{script}\n{menu}\ninstallBridge(...{args}, createApplicationMenu);\n}})();")
+}
+
+fn reply(win: &Window, web: &WebView, url: &str, action: &str, msg: &Value) {
+    let Some(id) = msg["id"].as_u64() else { return };
+    let response = match dialogs::execute(win, url, action, &msg["data"]) {
+        Ok(value) => json!([id, value]),
+        Err(error) if action == "settings" => json!([id, {"error":error.to_string()}]),
+        Err(error) => json!([id, null, error.to_string()]),
+    };
+    let _ = web.evaluate_script(&format!("window.btDesktop.reply(...{response})"));
+}
+
+fn run(smoke: bool, playwright: bool) -> Result<()> {
+    let profile = settings(playwright)?;
+    let mut events = EventLoopBuilder::<Ui>::with_user_event().build();
+    let mut target = env::var_os("ZCODE_1C_ROOT").filter(|s| !s.is_empty())
+        .or_else(|| env::args_os().skip(1).find(|s| !s.to_string_lossy().starts_with('-')))
+        .map(PathBuf::from);
+    let win = WindowBuilder::new().with_title("Better Tools IDE")
+        .with_visible(!smoke && target.is_none())
+        .with_inner_size(LogicalSize::new(1260.0, 850.0))
+        .with_min_inner_size(LogicalSize::new(680.0, 430.0))
+        .build(&events)?;
+    #[cfg(any(windows, target_os = "linux"))]
+    let _ = icon::set_icon(&win);
+    if target.is_none() && !smoke {
+        target = dialogs::folder(&win, Path::new(""));
+        if target.is_none() { return Ok(()); }
+        win.set_visible(false);
+    }
+    let file = target.context("Укажите рабочую область")?;
+    let reader = Reader::new(&profile)?;
+    let initial = if file.is_dir() {
+        json!({"root":dunce::canonicalize(&file)?})
+    } else {
+        reader.locate(&file)?
+    };
+    let root = Path::new(initial["root"].as_str().context("Нет папки проекта")?);
+    let folder = window_folder(&profile, root)?;
+    let Some(_lock) = single_instance(&folder, &initial)? else {
+        ensure!(!smoke, "Для проверки требуется отдельная рабочая область.");
+        return Ok(());
+    };
+    // The server must stop before another launcher acquires the lock, including error paths.
+    let mut reader = reader;
+    let debug = events.create_proxy();
+    let url = reader.start(root, move |error_view| {
+        let _ = debug.send_event(Ui::Debug(error_view));
+    })?;
+    let mut random = [0_u8; 32];
+    getrandom::fill(&mut random).map_err(|_| anyhow::anyhow!("Не удалось создать ключ окна"))?;
+    let secret = format!("{:x}", Sha256::digest(random));
+    let proxy = events.create_proxy();
+    let titles = events.create_proxy();
+    let mut ctx = WebContext::new(Some(folder.join("webview")));
+    let nav = url.clone();
+    // One navigation per approved reload. Native menu reloads, F5 and location.reload()
+    // must use the same unsaved-work check, even when WebKit skips beforeunload.
+    let permit = Arc::new(AtomicBool::new(true));
+    let allow = permit.clone();
+    let reload = events.create_proxy();
+    let origin = url.clone();
+    let builder = WebViewBuilder::new_with_web_context(&mut ctx)
+        .with_url(&url)
+        .with_devtools(cfg!(debug_assertions))
+        // WebKit also asks about the srcdoc frames used for form previews.
+        // They do not receive the main window's IPC credentials.
+        .with_clipboard(cfg!(target_os = "linux"))
+        .with_navigation_handler(move |u| {
+            if u == "about:srcdoc" { return true; }
+            if u != nav { return false; }
+            if allow.swap(false, Ordering::AcqRel) { return true; }
+            let _ = reload.send_event(Ui::Reload);
+            false
+        })
+        .with_new_window_req_handler(|uri, _| {
+            if uri == "about:blank" { wry::NewWindowResponse::Allow }
+            else { wry::NewWindowResponse::Deny }
+        })
+        .with_initialization_script(bridge(&url, &secret, smoke))
+        .with_document_title_changed_handler(move |title| {
+            let _ = titles.send_event(Ui::Title(title));
+        })
+        .with_ipc_handler(move |req| {
+            if req.uri().to_string() != origin || req.body().len() > 512 * 1024 { return; }
+            if let Ok(msg) = serde_json::from_str::<Value>(req.body()) {
+                if msg["key"].as_str() == Some(secret.as_str()) {
+                    let _ = proxy.send_event(Ui::Message(msg));
+                }
+            }
+        });
+    #[cfg(all(windows, debug_assertions))]
+    let builder = if playwright {
+        use wry::WebViewBuilderExtWindows;
+        builder.with_additional_browser_args(
+            "--remote-debugging-port=0 --remote-debugging-address=127.0.0.1",
+        )
+    } else { builder };
+    #[cfg(target_os = "linux")]
+    let web = {
+        use tao::platform::unix::WindowExtUnix;
+        use wry::WebViewBuilderExtUnix;
+        builder.build_gtk(win.default_vbox().context("Не создано окно GTK")?)?
+    };
+    #[cfg(not(target_os = "linux"))]
+    let web = builder.build(&win).context("Проверьте установку системного WebView")?;
+    // WebKit suspends animation frames and iframe rendering in unmapped windows.
+    // Exercise the mapped window on Xvfb and macOS as it would be opened by the user.
+    if !smoke || !cfg!(windows) { win.set_visible(true); }
+    let deadline = Instant::now() + Duration::from_secs(45);
+    let mut ready = false;
+    let mut loaded = false;
+    let mut pending = Some(initial.clone());
+    let mut next = Instant::now();
+    let mut guard = ChangeGuard::default();
+    let mut language = String::from("ru");
+    let mut zoom = 10_i32;
+    let mut result = Ok(());
+    events.run_return(|event, _, flow| {
+        *flow = ControlFlow::WaitUntil(next);
+        match event {
+            Event::UserEvent(Ui::Reload) => guard.start(&web, true),
+            Event::UserEvent(Ui::Title(title)) => win.set_title(&title),
+            Event::UserEvent(Ui::Debug(true)) => {
+                let _ = web.evaluate_script("window.btDesktop.debug()");
+            }
+            Event::UserEvent(Ui::Debug(false)) => focus(&win),
+            Event::UserEvent(Ui::Message(message)) => {
+                let data = &message["data"];
+                match message["action"].as_str().unwrap_or("") {
+                    "ready" => {
+                        loaded = true;
+                        permit.store(false, Ordering::Release);
+                        language = data.as_str().unwrap_or("ru").to_owned();
+                        if !ready {
+                            ready = true;
+                            eprintln!("Better Tools IDE: started");
+                        }
+                        if let Some(target) = pending.take() {
+                            deliver(&web, &target);
+                        }
+                    }
+                    "probe" if smoke => eprintln!("WebView test: {data}"),
+                    "smoke" if smoke => {
+                        println!("{data}");
+                        if data["ready"] != true || data["bsl"] != true || data["preview"] == 0 {
+                            result = Err(anyhow::anyhow!("Не прошла проверка IDE."));
+                        }
+                        *flow = ControlFlow::Exit;
+                    }
+                    "requestClose" => guard.start(&web, false),
+                    "requestReload" => guard.start(&web, true),
+                    "minimize" => win.set_minimized(true),
+                    "maximize" => win.set_maximized(!win.is_maximized()),
+                    "zoom" => {
+                        let next = match data.as_i64() {
+                            Some(1) => (zoom + 1).min(30),
+                            Some(-1) => (zoom - 1).max(5),
+                            _ => 10,
+                        };
+                        if web.zoom(f64::from(next) / 10.0).is_ok() { zoom = next; }
+                    }
+                    "checked" => {
+                        if let Some(request) = guard.finish(data["id"].as_u64()) {
+                            if data["allowed"] == true || dialogs::confirm_close(&win, &language, false, request.reload) {
+                                loaded = false;
+                                request.accept(&win, &web, &permit, flow);
+                            }
+                        }
+                    }
+                    "focus" => focus(&win),
+                    "fullscreen" => win.set_fullscreen(win.fullscreen().is_none().then_some(Fullscreen::Borderless(None))),
+                    "theme" => win.set_theme(match data.as_str() {
+                        Some("light") => Some(Theme::Light),
+                        Some("dark") => Some(Theme::Dark),
+                        _ => None,
+                    }),
+                    action => reply(&win, &web, &url, action, &message),
+                }
+            }
+            Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
+                if !ready {
+                    *flow = ControlFlow::Exit;
+                } else {
+                    guard.start(&web, false);
+                }
+            }
+            Event::Opened { urls } => {
+                for url in urls {
+                    if let Ok(path) = url.to_file_path() { launch_file(&path); }
+                }
+            }
+            Event::MainEventsCleared if Instant::now() >= next => {
+                next = Instant::now() + Duration::from_millis(350);
+                *flow = ControlFlow::WaitUntil(next);
+                if reader.stopped() {
+                    result = Err(anyhow::anyhow!("Сервер IDE завершился."));
+                    *flow = ControlFlow::Exit;
+                } else if smoke && Instant::now() >= deadline {
+                    result = Err(anyhow::anyhow!("Не удалось загрузить интерфейс IDE за 45 секунд."));
+                    *flow = ControlFlow::Exit;
+                } else if let Some(request) = guard.expired(Instant::now()) {
+                    if dialogs::confirm_close(&win, &language, true, request.reload) {
+                        loaded = false;
+                        request.accept(&win, &web, &permit, flow);
+                    }
+                } else if loaded && guard.pending.is_none() {
+                    incoming(&folder, root, &win, &web);
+                }
+            }
+            _ => {}
+        }
+    });
+    // Reader shutdown may take several seconds. Never leave an empty native
+    // window on screen after WebView has released its drawing surface.
+    win.set_visible(false);
+    drop(web);
+    drop(ctx);
+    drop(win);
+    drop(reader);
+    drop(_lock);
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_late_close_reply_cannot_authorize_a_reload() {
+        let deadline = Instant::now();
+        let mut guard = ChangeGuard::default();
+        guard.pending = Some(ChangeRequest { id: 1, reload: false, deadline });
+        assert!(guard.expired(deadline - Duration::from_secs(1)).is_none());
+        assert!(!guard.expired(deadline).unwrap().reload);
+        assert!(guard.finish(Some(1)).is_none());
+        guard.pending = Some(ChangeRequest { id: 2, reload: true, deadline });
+        assert!(guard.finish(Some(1)).is_none());
+        assert!(guard.finish(None).is_none());
+        assert!(guard.finish(Some(2)).unwrap().reload);
+        assert!(guard.finish(Some(2)).is_none());
+    }
+
+    #[test]
+    fn only_a_local_reader_can_supply_the_document_url() {
+        assert_eq!(reader::port("http://127.0.0.1:12000/"), Some(12000));
+        for url in ["http://127.0.0.1:0/", "http://localhost:100/", "http://127.0.0.1:88/other/",
+                    "http://127.0.0.1:80@other/", "https://example.org/"] {
+            assert!(reader::port(url).is_none());
+        }
+    }
+}

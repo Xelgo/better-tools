@@ -12,7 +12,7 @@ from unittest.mock import patch
 from urllib.request import urlopen
 
 BASE = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(BASE / "ZCode/packages/desktop/one-c"))
+sys.path.insert(0, str(BASE / "ide/packages/desktop/one-c"))
 import app
 
 

@@ -9,7 +9,11 @@ fn main() {
     println!("cargo:rerun-if-env-changed=BT_FILE");
     #[cfg(windows)]
     if let (Ok(version), Ok(file)) = (std::env::var("BT_VERSION"), std::env::var("BT_FILE")) {
-        let description = if file.ends_with(".exe") { "source watcher" } else { "source reader" };
+        let description = match file.as_str() {
+            "bt_git.exe" => "Git worker",
+            "bt_source_watch.exe" => "source watcher",
+            _ => "source reader",
+        };
         windows::describe("..", &file, "Better Tools IDE", &format!("Better Tools {description}"), &version, None);
     }
     // The interpreter provides the Python symbols when it loads the extension.

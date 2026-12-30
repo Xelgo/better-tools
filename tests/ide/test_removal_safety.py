@@ -13,7 +13,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-sys.path[:0] = ["tests", "ZCode/packages/desktop/one-c"]
+sys.path[:0] = ["tests", "ide/packages/desktop/one-c"]
 from attribute_removal import review
 from check_forms import descriptor, name, project, write
 from metadata import Dump

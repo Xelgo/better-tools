@@ -1,0 +1,107 @@
+"""Test a packaged Rust IDE (directory with ZIPs) or a debug executable (--source)."""
+import argparse
+from contextlib import contextmanager
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+from time import monotonic, sleep
+
+from form_fixture import project
+
+BASE = Path(__file__).resolve().parents[1]
+READER = BASE / "ide/packages/desktop/one-c"
+sys.path.insert(0, str(BASE / "packaging"))
+from distribution import PACKAGE, TARGET, executable, extract, resources
+
+
+@contextmanager
+def sandbox():
+    area = TemporaryDirectory(prefix="bt-smoke-")
+    try:
+        yield Path(area.name).resolve()
+    finally:
+        # WebView2 may retain its profile lock briefly after the window closes.
+        for _ in range(40 if os.name == "nt" else 1):
+            try:
+                area.cleanup()
+                break
+            except OSError:
+                if os.name != "nt":
+                    raise
+                sleep(0.25)
+        else:
+            area.cleanup()
+
+
+def environment(base, source):
+    env = dict(os.environ, ZCODE_DATA_BASE_DIR=str(base / "profile"), ONEC_NO_LSP="1")
+    for key in ("ZCODE_1C_ROOT", "ZCODE_DESKTOP_USER_DATA_DIR", "BT_IDE_SOURCE", "ONEC_NODE",
+                "BT_IDE_PLAYWRIGHT", "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"):
+        env.pop(key, None)
+    if source:
+        env["BT_IDE_SOURCE"] = str(READER)
+    return env
+
+
+def install(packages, base, env):
+    def archive(kind):
+        file, = packages.glob(f"better-tools-{kind}-*-{TARGET}.zip")
+        digest = sha256(file.read_bytes()).hexdigest()
+        assert file.with_suffix(".zip.sha256").read_text("ascii").split()[0] == digest
+        return file, digest
+
+    starter = base / "starter"
+    starter.mkdir()
+    extract(archive("starter")[0], starter)
+    file, digest = archive("ide")
+    version = PACKAGE.fullmatch(file.name)[2]
+    command = [starter / executable("starter"), "--cli", "install", packages, "ide", version, digest]
+    result = json.loads(subprocess.check_output(command, env=env, timeout=120))
+    exe = Path(result["ide"][version])
+    root = exe.parents[len(Path(executable("ide")).parts) - 1]
+    app = root / resources("ide")
+    assert json.loads((app / "package.json").read_bytes())["desktop"] == "rust"
+    assert not (root / "resources.pak").exists()
+    assert not (root / "Better Tools IDE.app/Contents/Frameworks/Electron Framework.framework").exists()
+    assert not (app / "out/main/oneCGit.js").exists()
+    suffix = ".exe" if os.name == "nt" else ""
+    folder = app / "one-c/native"
+    assert os.access(folder / ("bt_git" + suffix), os.X_OK)
+    assert subprocess.check_output([folder / ("node" + suffix), "--version"]).strip() == b"v24.14.0"
+    if sys.platform == "darwin":
+        subprocess.run(["codesign", "--verify", "--deep", "--strict", root / "Better Tools IDE.app"], check=True)
+    print(f"Rust IDE {version} ZIP {file.stat().st_size / 2**20:.2f} MiB")
+    return exe
+
+
+def check(exe, base, env):
+    root = base / "Test project"
+    data = project(root)
+    module = root / f"Documents/{data['doc']}/Ext/ObjectModule.bsl"
+    original = module.read_bytes()
+    env.update(BT_IDE_SMOKE="1", BT_IDE_SMOKE_FORM=data["path"] + ".xml")
+    for target in (root, module):
+        start = monotonic()
+        p = subprocess.run([exe, target], env=env, capture_output=True, timeout=65)
+        assert p.returncode == 0, (p.stdout, p.stderr.decode("utf8", "replace"))
+        result = json.loads(p.stdout)
+        assert result["ready"] and result["tree"] and result["bsl"] and result["preview"], result
+        if target == module:
+            assert result["document"].endswith(module.relative_to(root).as_posix()), result
+        assert module.read_bytes() == original
+        print(f"{target.name}: BSL, undo, form preview ({result['preview']} elements), exit in {monotonic()-start:.2f}s")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("target", type=Path)
+    parser.add_argument("--source", action="store_true")
+    args = parser.parse_args()
+    with sandbox() as base:
+        env = environment(base, args.source)
+        target = args.target.resolve()
+        check(target if args.source else install(target, base, env), base, env)

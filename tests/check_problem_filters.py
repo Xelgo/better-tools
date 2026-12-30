@@ -62,7 +62,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
     folder = Path(tmp)
     for name in ["Основной", "Магазин"]:
         create(folder / name)
-    proc = subprocess.Popen([sys.executable, "-I", "-B", "ZCode/packages/desktop/one-c/app.py",
+    proc = subprocess.Popen([sys.executable, "-I", "-B", "ide/packages/desktop/one-c/app.py",
                              folder / "Основной", "--port", "0"], stdout=subprocess.PIPE, text=True,
                              env=dict(os.environ, ZCODE_DATA_BASE_DIR=str(folder/"profile"), ONEC_NO_LSP="1"))
     browser = launch(pw, headless=True)

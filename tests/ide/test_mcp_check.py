@@ -19,7 +19,7 @@ from urllib.parse import urlsplit
 from urllib.request import url2pathname
 
 BASE = Path(__file__).resolve().parents[2]
-IDE = BASE / "ZCode/packages/desktop/one-c"
+IDE = BASE / "ide/packages/desktop/one-c"
 sys.path.insert(0, str(BASE / "tests"))
 sys.path.insert(0, str(IDE))
 import app
@@ -984,7 +984,7 @@ class McpCheck(unittest.TestCase):
         with patch.object(pipe, "send") as send:
             pipe.open("override", shutil.which("node"), cache)
         frame = send.call_args.args[1].decode()
-        host = BASE / "ZCode/packages/desktop/src/main/oneC/bslHost.ts"
+        host = BASE / "ide/packages/desktop/src/main/oneC/bslHost.ts"
         result = subprocess.run(
             ["node", "--input-type=module", "-e", script, host.as_uri(), str(self.folder), str(self.ws.runtime / "tmp"), frame],
             stdin=subprocess.DEVNULL, capture_output=True, encoding="utf8", timeout=40)

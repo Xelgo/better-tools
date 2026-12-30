@@ -1,5 +1,5 @@
 // Real desktop and OS process tree, isolated from running workspaces.
-const { _electron } = require("../ZCode/node_modules/playwright-core");
+const { _electron } = require("../ide/node_modules/playwright-core");
 const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
 const os = require("node:os");
@@ -32,7 +32,7 @@ async function checkExecutable() {
   assert.equal(prepare(), executable);
   assert.equal((await fs.stat(executable)).mtimeMs, before.mtimeMs);
 
-  const { Data, NtExecutable, NtExecutableResource, Resource } = require("../ZCode/node_modules/resedit");
+  const { Data, NtExecutable, NtExecutableResource, Resource } = require("../ide/node_modules/resedit");
   const exe = NtExecutable.from(await fs.readFile(executable));
   const { entries } = NtExecutableResource.from(exe);
   const [info] = Resource.VersionInfo.fromEntries(entries);
@@ -40,7 +40,7 @@ async function checkExecutable() {
   assert.equal(strings.FileDescription, "better tools");
   assert.equal(strings.ProductName, "better tools");
   assert.equal(strings.OriginalFilename, "better tools.exe");
-  const icon = Data.IconFile.from(await fs.readFile("ZCode/packages/desktop/one-c/web/brand/better-tools.ico"));
+  const icon = Data.IconFile.from(await fs.readFile("ide/packages/desktop/one-c/web/brand/better-tools.ico"));
   const [group] = Resource.IconGroupEntry.fromEntries(entries);
   assert.deepEqual(
     group.getIconItemsFromEntries(entries).map((item) => Buffer.from(item.bin)),
@@ -62,8 +62,8 @@ async function check(tmp) {
   const executablePath = await checkExecutable();
   const app = await _electron.launch({
     executablePath,
-    args: [path.resolve("ZCode/packages/desktop")],
-    cwd: path.resolve("ZCode"),
+    args: [path.resolve("ide/packages/desktop")],
+    cwd: path.resolve("ide"),
     env: {...process.env, ONEC_NO_LSP: "", ONEC_BSL_ANALYZER: path.join(tmp, "absent.exe"),
       ZCODE_1C_ROOT: roots[0],
       ZCODE_DESKTOP_USER_DATA_DIR: path.join(tmp,"userdata"),

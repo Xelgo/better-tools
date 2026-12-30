@@ -24,7 +24,7 @@ FQN = "Enum." + ENUM
 REL = "Enums/" + ENUM + ".xml"
 MAIN, EXTENSION = "Учёт", "Прокат"
 FIRST, SECOND, THIRD = "Поступление", "Выдача", "Возврат"
-SDK = (APP.parent / "node_modules/@modelcontextprotocol/server/package.json").is_file()
+SDK = (APP.parents[2] / "node_modules/@modelcontextprotocol/server/package.json").is_file()
 
 
 class McpMetadataOrder(McpArea):

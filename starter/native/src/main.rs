@@ -13,6 +13,8 @@ mod curl;
 mod download;
 mod github;
 mod ibcmd;
+#[cfg(any(windows, target_os = "linux"))]
+mod icon;
 mod package;
 mod proxy;
 mod python;
@@ -124,22 +126,6 @@ fn pick_folder(win: &Window, title: &str) -> Option<PathBuf> {
         gtk::ResponseType::Accept => dialog.filename(),
         _ => None,
     }
-}
-
-/// In Windows and macOS the icon belongs to the program file.
-#[cfg(target_os = "linux")]
-fn set_icon(win: &Window) -> Result<()> {
-    use gtk::{gdk_pixbuf::PixbufLoader, prelude::*};
-    use tao::platform::unix::WindowExtUnix;
-    let picture =
-        include_bytes!("../../../ZCode/packages/desktop/one-c/web/brand/better-tools.png");
-    let loader = PixbufLoader::new();
-    // X11 does not take the full size of 512.
-    loader.set_size(128, 128);
-    loader.write(picture)?;
-    loader.close()?;
-    win.gtk_window().set_icon(loader.pixbuf().as_ref());
-    Ok(())
 }
 
 const WINDOW: &str = "starter.lock";
@@ -453,8 +439,8 @@ fn run() -> Result<()> {
         .with_inner_size(LogicalSize::new(620., 600.))
         .with_min_inner_size(LogicalSize::new(510., 390.))
         .build(&events)?;
-    #[cfg(target_os = "linux")]
-    let _ = set_icon(&win); // The starter works without it too.
+    #[cfg(any(windows, target_os = "linux"))]
+    let _ = icon::set_icon(&win);
     let notify = events.create_proxy();
     let mut context = WebContext::new(Some(home.join("starter-web")));
     // Without it the dark window starts with a white flash.
@@ -475,10 +461,10 @@ fn run() -> Result<()> {
                     "text/javascript; charset=utf-8",
                     include_bytes!("../../window.js")[..].into(),
                 ),
-                "/ZCode/packages/desktop/one-c/web/brand/better-tools.svg" => (
+                "/ide/packages/desktop/one-c/web/brand/better-tools.svg" => (
                     "image/svg+xml",
                     include_bytes!(
-                        "../../../ZCode/packages/desktop/one-c/web/brand/better-tools.svg"
+                        "../../../ide/packages/desktop/one-c/web/brand/better-tools.svg"
                     )[..]
                         .into(),
                 ),

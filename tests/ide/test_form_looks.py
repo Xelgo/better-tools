@@ -17,7 +17,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from check_forms import descriptor, expect, project, reader, sync_playwright, write
 
-WEB = Path(__file__).resolve().parents[2] / "ZCode/packages/desktop/one-c/web"
+WEB = Path(__file__).resolve().parents[2] / "ide/packages/desktop/one-c/web"
 EXPECTED = json.loads(Path(__file__).with_name("taxi.json").read_text("utf-8"))
 GAPS = ("None", "Half", "Single", "OneAndHalf", "Double")
 

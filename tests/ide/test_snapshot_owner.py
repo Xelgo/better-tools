@@ -981,7 +981,7 @@ class SnapshotOwner(unittest.TestCase):
         named = folder / f"{uuid4().hex}-main-{'6' * 16}.json"
         named.mkdir()
         ws.close()
-        with subprocess.Popen([sys.executable, "-B", "-X", "utf8", str(connection.BASE / "ZCode/packages/desktop/one-c/app.py"),
+        with subprocess.Popen([sys.executable, "-B", "-X", "utf8", str(connection.BASE / "ide/packages/desktop/one-c/app.py"),
                                str(self.outside), "--port", "0", "--stdio-parent"],
                               env=dict(os.environ), stdin=subprocess.PIPE, stdout=subprocess.PIPE) as reader:
             self.assertIn(b"http://", reader.stdout.readline())

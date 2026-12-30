@@ -28,7 +28,7 @@ def check(root, pw):
     git("add", ".")
     git("commit", "-qm", "initial")
     file.write_text("second", encoding="utf8")
-    process = subprocess.Popen([sys.executable, "-I", "-X", "utf8", "ZCode/packages/desktop/one-c/app.py",
+    process = subprocess.Popen([sys.executable, "-I", "-X", "utf8", "ide/packages/desktop/one-c/app.py",
                                 str(root), "--port", "0"], stdout=subprocess.PIPE, text=True,
                                env=dict(os.environ, ONEC_NO_LSP="1", ZCODE_DATA_BASE_DIR=str(root.parent / "profile")))
     try:

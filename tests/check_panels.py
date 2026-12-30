@@ -16,7 +16,7 @@ from clean_dump import launch
 @contextmanager
 def session(browser, root, profile):
     proc = subprocess.Popen(
-        [sys.executable, "-I", "-B", "-X", "utf8", "ZCode/packages/desktop/one-c/app.py", root, "--port", "0"],
+        [sys.executable, "-I", "-B", "-X", "utf8", "ide/packages/desktop/one-c/app.py", root, "--port", "0"],
         stdout=subprocess.PIPE, text=True,
         env=dict(os.environ, ZCODE_DATA_BASE_DIR=str(profile), ONEC_NO_LSP="1"),
     )

@@ -130,6 +130,7 @@ dependencies = [
  "dirs 6.0.0",
  "dunce",
  "flate2",
+ "getrandom",
  "gtk",
  "objc2",
  "objc2-app-kit",

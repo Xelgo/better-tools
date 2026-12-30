@@ -8,7 +8,7 @@ import tempfile
 from contextlib import closing
 from pathlib import Path
 
-sys.path[:0] = [".tools", "ZCode/packages/desktop/one-c"]
+sys.path[:0] = [".tools", "ide/packages/desktop/one-c"]
 from metadata import Dump
 from metadata_merge import Comparison
 from playwright.sync_api import expect, sync_playwright
@@ -28,7 +28,7 @@ for path in ("C:/Проекты/Моя база", ""):
     runpy.run_path(picker, run_name="__main__")
 """
     output = subprocess.check_output(
-        [sys.executable, "-I", "-X", "utf8", "-c", script, "ZCode/packages/desktop/one-c/platform1c.py"],
+        [sys.executable, "-I", "-X", "utf8", "-c", script, "ide/packages/desktop/one-c/platform1c.py"],
         encoding="utf-8",
     )
     assert output.splitlines() == ["C:/Проекты/Моя база", ""], output
@@ -235,7 +235,7 @@ def exercise(base):
                 "-I",
                 "-X",
                 "utf8",
-                "ZCode/packages/desktop/one-c/app.py",
+                "ide/packages/desktop/one-c/app.py",
                 str(root),
                 "--port",
                 "0",

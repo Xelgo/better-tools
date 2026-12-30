@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 from test_module_panel import CATALOG, COMMON, DOCUMENT, FORM, MANAGER, ROOT, Browser, expect, open_module
 
-sys.path.insert(0, str(ROOT / "ZCode/packages/desktop/one-c"))
+sys.path.insert(0, str(ROOT / "ide/packages/desktop/one-c"))
 import ide_settings
 
 FORM_MODULE = f"Documents/{DOCUMENT}/Forms/{FORM}/Ext/Form/Module.bsl"

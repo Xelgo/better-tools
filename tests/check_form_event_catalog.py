@@ -6,7 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
-sys.path.insert(0, "ZCode/packages/desktop/one-c")
+sys.path.insert(0, "ide/packages/desktop/one-c")
 from check_extension_borrow import describe, descriptor
 from extension_forms import original
 from form_events import CATALOG, available, definitions, describe_events, target

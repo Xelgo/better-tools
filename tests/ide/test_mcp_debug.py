@@ -19,7 +19,7 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 from xml.etree import ElementTree
 
-IDE = Path(__file__).resolve().parents[2] / "ZCode/packages/desktop/one-c"
+IDE = Path(__file__).resolve().parents[2] / "ide/packages/desktop/one-c"
 sys.path.insert(0, str(IDE))
 import app
 import debug_agent

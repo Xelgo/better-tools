@@ -6,7 +6,7 @@ from playwright.sync_api import sync_playwright, expect
 from clean_dump import launch
 
 from check_forms import open_document, project
-reader = Path('ZCode/packages/desktop/one-c/app.py')
+reader = Path('ide/packages/desktop/one-c/app.py')
 
 def inspect(page, url):
     errors=[]

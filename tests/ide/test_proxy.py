@@ -29,7 +29,7 @@ from urllib.parse import quote
 from urllib.request import Request
 
 BASE = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(BASE / "ZCode/packages/desktop/one-c"), str(BASE / "tests/ide")]
+sys.path[:0] = [str(BASE / "ide/packages/desktop/one-c"), str(BASE / "tests/ide")]
 import test_starter_contract as contract
 from test_starter_contract import packages
 from test_starter_downloads import archive

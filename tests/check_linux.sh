@@ -18,7 +18,13 @@ apt-get install -qq --yes --no-install-recommends "${names[@]}" >/dev/null
 
 # Before the tools of the check: they could bring a library that the list lacks.
 unpacked=$(mktemp -d)
-for archive in "$packages"/*.zip; do unzip -q "$archive" -d "$unpacked/$(basename "$archive" .zip)"; done
+unpack_packages() {
+  local archive
+  mkdir -p "$unpacked/$2"
+  for archive in "$1"/*.zip; do unzip -q "$archive" -d "$unpacked/$2/$(basename "$archive" .zip)"; done
+}
+unpack_packages "$packages" electron
+if [[ -n ${BT_NATIVE_PACKAGES:-} ]]; then unpack_packages "$BT_NATIVE_PACKAGES" rust; fi
 missing=0 checked=0
 while IFS= read -r -d "" file; do
   [[ $(head -c 4 "$file" | tr -d '\0') == $'\x7fELF' ]] || continue
@@ -35,6 +41,6 @@ useradd --create-home tester
 echo "tester ALL=(ALL) NOPASSWD: ALL" >/etc/sudoers.d/tester
 mkdir -p "$report"
 chown tester "$report"
-exec sudo -u tester env BT_SUDO=1 BT_SCREEN="$report/Xvfb_screen0" PYTHONDONTWRITEBYTECODE=1 PYTHONUTF8=1 LANG=C.UTF-8 \
+exec sudo -u tester env BT_NATIVE_PACKAGES="${BT_NATIVE_PACKAGES:-}" BT_SUDO=1 BT_SCREEN="$report/Xvfb_screen0" PYTHONDONTWRITEBYTECODE=1 PYTHONUTF8=1 LANG=C.UTF-8 \
   xvfb-run --auto-servernum --server-args="-screen 0 1600x1000x24 -fbdir $report" \
   /opt/node/bin/node "$tests/check_packages.mjs" "$packages" "$report"

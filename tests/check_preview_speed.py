@@ -16,7 +16,7 @@ from tempfile import TemporaryDirectory
 from playwright.sync_api import sync_playwright
 
 HERE = Path(__file__).resolve().parent
-APP = Path("ZCode/packages/desktop/one-c")
+APP = Path("ide/packages/desktop/one-c")
 LOOKS = ("taxi", "light", "dark")
 
 

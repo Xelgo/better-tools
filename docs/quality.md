@@ -16,7 +16,7 @@ SonarQube Community Build 26.12 работает на временном сер�
 | Python, строки и ветви по coverage.py | ≥ 27% |
 | Строки загруженных сценариев интерфейса по c8 | ≥ 30% |
 
-Первые три условия применяет SonarQube. Последние два проверяет [ci/check.py](../ci/check.py) до сканирования. В Sonar учитываются сервер Python и веб-интерфейс в `ZCode/packages/desktop/one-c`, адаптер Electron в `src/main/oneC`, стартер и мост `bsl-electron`. Код импортированной основы ZCode за пределами этих модулей, зависимости редактора и графические ресурсы бренда исключены. LCOV собирается с открытой страницы управляемой формы через Chromium Profiler. Sonar учитывает и файлы без покрытия, поэтому процент отличается от отчёта c8.
+Первые три условия применяет SonarQube. Последние два проверяет [ci/check.py](../ci/check.py) до сканирования. В Sonar учитываются сервер Python и веб-интерфейс в `ide/packages/desktop/one-c`, адаптер Electron в `src/main/oneC`, стартер и мост `bsl-electron`. Код импортированной основы ZCode за пределами этих модулей, зависимости редактора и графические ресурсы бренда исключены. LCOV собирается с открытой страницы управляемой формы через Chromium Profiler. Sonar учитывает и файлы без покрытия, поэтому процент отличается от отчёта c8.
 
 В каждом запуске GitHub Actions есть таблица в Summary. Артефакт `ide-quality-*` хранится 30 дней. В нём находятся `coverage.xml`, `lcov.info`, `sonar.md`, `sonar.json` с условиями, метриками и замечаниями. При сбое сценария формы сохраняется снимок экрана. Только push в main обновляет сводку и SVG в отдельной ветке `codex/quality-metrics`. В сводке есть ссылка на измеренный коммит. Если тесты прервались до анализа, она сохраняет последний доступный результат. Задание анализа имеет только право чтения. Публикацию выполняет отдельное задание без запуска кода из артефакта.
 
@@ -28,7 +28,7 @@ SonarQube Community Build 26.12 работает на временном сер�
 python -m pip install -r ci/requirements.txt
 npm ci --prefix ci --ignore-scripts --no-audit --no-fund
 python -m playwright install --only-shell chromium
-cd ZCode/packages/desktop/one-c
+cd ide/packages/desktop/one-c
 python vendor.py --download-grammar
 cd ../../../..
 python ci/check.py
@@ -54,13 +54,13 @@ python -B tests/check_search_completion.py
 
 Первые четыре сценария без аргумента работают на выгрузке из [tests/clean_dump.py](../tests/clean_dump.py). Чтобы проверить свою выгрузку, передайте её каталог: `python -B tests/check_edit.py "C:\Projects\Demo\cf"`. В ней нужны документ `СчетНаОплатуПокупателю`, справочник `Валюты` и другие объекты, к которым сценарий обращается по имени. `check.py` принимает и адрес запущенного сервера, например `http://127.0.0.1:8741`. `check_edit.py` правит копию выгрузки, `check_definition.py` и `check_module_structure.py` блокируют запись модулей.
 
-Git-сценариям нужен модуль `ZCode/packages/desktop/out/main/oneCGit.js`. Его собирает одна команда, после неё можно запускать проверки:
+Для Git нужен исполняемый файл bt_git. Его вместе с ядром собирает команда ниже. Укажите существующий WORKSPACE.
 
 ```sh
-python -B packaging/git_worker.py
+python -B ide-core/build.py WORKSPACE
 python -B tests/check_git_projects.py
 python -B tests/check_git_publish.py
 python -B tests/check_perspectives.py
 ```
 
-Для сборки хватает пакетов, которые ставит `npm ci --prefix ci --ignore-scripts`: esbuild с исполняемым файлом для текущей системы и zod. Полная установка `ZCode` через pnpm не нужна. Версии в `ci/package.json` совпадают с `ZCode/pnpm-lock.yaml`, при обновлении меняйте их вместе. Ключ `--ignore-scripts` обязателен: скрипт установки esbuild заменяет обёртку на JavaScript, которую запускает сборка.
+Для запуска интерфейсных тестов см. [проверки RUST_BUILD](rust-build.md).

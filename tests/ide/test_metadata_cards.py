@@ -11,7 +11,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[1]),
-                str(Path(__file__).resolve().parents[2] / "ZCode/packages/desktop/one-c")]
+                str(Path(__file__).resolve().parents[2] / "ide/packages/desktop/one-c")]
 from check_forms import descriptor, write
 from test_module_panel import Tree, expect
 import app

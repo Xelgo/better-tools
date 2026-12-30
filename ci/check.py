@@ -9,7 +9,7 @@ import sys
 sys.path.insert(0, "tests")
 import run_ide
 
-IDE = Path("ZCode/packages/desktop/one-c")
+IDE = Path("ide/packages/desktop/one-c")
 PYTHON = sys.executable
 REPORTS = Path("reports")
 
@@ -53,15 +53,15 @@ def main():
     with ThreadPoolExecutor(max_workers=4) as pool:
         list(pool.map(check_script, scripts))
     print(f"Checked {len(scripts)} JavaScript files", flush=True)
-    # The rules, their exceptions and the version are those of "pnpm lint" in ZCode.
+    # Apply the desktop lint rules with the version pinned by CI.
     subprocess.run(
         [
             "node",
             "../ci/node_modules/oxlint/bin/oxlint",
             "--quiet",
-            IDE.relative_to("ZCode"),
+            IDE.relative_to("ide"),
         ],
-        cwd="ZCode",
+        cwd="ide",
         check=True,
     )
 

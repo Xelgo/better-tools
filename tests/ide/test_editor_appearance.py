@@ -7,7 +7,7 @@ import unittest
 
 from test_module_panel import Browser, COMMON, ROOT, expect, open_module, write
 
-WINDOW = (ROOT / "ZCode/packages/desktop/src/main/oneC/windowSize.ts").as_uri()
+WINDOW = (ROOT / "ide/packages/desktop/src/main/oneC/windowSize.ts").as_uri()
 
 
 class EditorAppearance(Browser):

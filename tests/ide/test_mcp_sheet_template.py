@@ -102,7 +102,7 @@ class SheetTemplateReader(unittest.TestCase):
             self.assertEqual(list((runtime(source) / 'tmp').glob('.zcode-*')), [])
 
 
-@unittest.skipUnless(shutil.which('node') and (APP.parent / 'node_modules/@modelcontextprotocol/server/package.json').is_file(),
+@unittest.skipUnless(shutil.which('node') and (APP.parents[2] / 'node_modules/@modelcontextprotocol/server/package.json').is_file(),
                      'The stdio integration test requires the desktop Node dependencies')
 class SheetTemplateMcp(unittest.TestCase):
     def setUp(self):

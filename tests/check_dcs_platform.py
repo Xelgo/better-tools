@@ -3,7 +3,7 @@ import os, subprocess, sys, tempfile
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
-sys.path[:0] = ['.tools', 'ZCode/packages/desktop/one-c']
+sys.path[:0] = ['.tools', 'ide/packages/desktop/one-c']
 from app import Dump, Conflict
 from creation import create, catalog
 from playwright.sync_api import sync_playwright
@@ -47,7 +47,7 @@ with tempfile.TemporaryDirectory() as tmp:
 </DataCompositionSchema>""", encoding='utf-8-sig')
     query = 'ВЫБРАТЬ 2 КАК Результат'
     with sync_playwright() as pw:
-        proc = subprocess.Popen([sys.executable, '-I', '-B', 'ZCode/packages/desktop/one-c/app.py', root, '--port', '0'],
+        proc = subprocess.Popen([sys.executable, '-I', '-B', 'ide/packages/desktop/one-c/app.py', root, '--port', '0'],
             env=dict(os.environ, ZCODE_DATA_BASE_DIR=str(base / 'profile'), ONEC_NO_LSP='1'),
             stdout=subprocess.PIPE, text=True)
         try:

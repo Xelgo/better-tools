@@ -143,7 +143,7 @@ def serve(root=None, **env):
     with TemporaryDirectory() as tmp:
         root = root or dump(Path(tmp) / "src")
         reader = subprocess.Popen(
-            [sys.executable, "-I", "-X", "utf8", "ZCode/packages/desktop/one-c/app.py", str(root), "--port", "0"],
+            [sys.executable, "-I", "-X", "utf8", "ide/packages/desktop/one-c/app.py", str(root), "--port", "0"],
             stdout=subprocess.PIPE, text=True,
             env={**os.environ, "ZCODE_DATA_BASE_DIR": str(Path(tmp) / "profile"), **env})
         try:

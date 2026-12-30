@@ -7,7 +7,7 @@
 Из корня репозитория выполните предварительную проверку. Путь к исходникам должен указывать на каталог, содержащий `Configuration.xml`.
 
 ```powershell
-$converter = "ZCode/packages/desktop/one-c/xml_conversion.py"
+$converter = "ide/packages/desktop/one-c/xml_conversion.py"
 py -3.14 $converter "D:\Project\src" --to 2.21
 ```
 
@@ -37,14 +37,14 @@ py -3.14 $converter "D:\Project\src-2.21" --to 2.20 --output "D:\Project\src-bac
 
 ## Как добавить версию
 
-Реализация находится в [локальном читателе](../ZCode/packages/desktop/one-c/).
+Реализация находится в [локальном читателе](../ide/packages/desktop/one-c/).
 
 | Файл | Назначение |
 | --- | --- |
-| [xml_profiles.py](../ZCode/packages/desktop/one-c/xml_profiles.py) | Базовый профиль, последовательность изменений, порядок полей и отображение значений |
-| [xml_transition.py](../ZCode/packages/desktop/one-c/xml_transition.py) | Правила одного перехода, проверка несовместимостей, замены по байтовым позициям |
-| [xml_conversion.py](../ZCode/packages/desktop/one-c/xml_conversion.py) | Обход, план, проверка ревизии и публикация через CLI и MCP |
-| [form_schema.json](../ZCode/packages/desktop/one-c/form_schema.json) | Схемы элементов управляемых форм и изменения по версиям |
+| [xml_profiles.py](../ide/packages/desktop/one-c/xml_profiles.py) | Базовый профиль, последовательность изменений, порядок полей и отображение значений |
+| [xml_transition.py](../ide/packages/desktop/one-c/xml_transition.py) | Правила одного перехода, проверка несовместимостей, замены по байтовым позициям |
+| [xml_conversion.py](../ide/packages/desktop/one-c/xml_conversion.py) | Обход, план, проверка ревизии и публикация через CLI и MCP |
+| [form_schema.json](../ide/packages/desktop/one-c/form_schema.json) | Схемы элементов управляемых форм и изменения по версиям |
 
 1. Выгрузите один и тот же набор объектов до и после перехода на целевую платформу. Сверьте схему XDTO и байтовый diff. Порядок в реальной выгрузке может отличаться от порядка в XDTO.
 2. Добавьте `Profile` в `PROFILES` и блок версии в схему форм. В `additions` укажите вид владельца, свойство, после которого идёт вставка, и новые поля в порядке записи. Эти же данные использует создание метаданных. Опишите новые виды, пространства имён, новые значения и взаимно однозначные замены. Обновите генератор схемы форм.

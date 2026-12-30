@@ -109,7 +109,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         '<Type><v8:Type>xs:string</v8:Type></Type></Properties></ChartOfCharacteristicTypes></MetaDataObject>',
         encoding="utf8")
     process = subprocess.Popen(
-        [sys.executable, "-I", "-X", "utf8", "ZCode/packages/desktop/one-c/app.py", str(root), "--port", "0"],
+        [sys.executable, "-I", "-X", "utf8", "ide/packages/desktop/one-c/app.py", str(root), "--port", "0"],
         env=dict(os.environ, ZCODE_DATA_BASE_DIR=tmp, ONEC_NO_LSP="1"), stdout=subprocess.PIPE, text=True)
     try:
         browser = launch(pw)

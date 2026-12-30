@@ -17,15 +17,25 @@ jobs:
   ide:
     name: IDE tests and SonarQube
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 40
     env:
       PYTHONUTF8: "1"
       ONEC_NO_LSP: "1"
+      BETTERTOOLS_TEST_MCP_STDIO: "1"
+      BT_TEST_MCP_STDIO: "1"
+      BETTER_TOOLS_TEST_MCP_STDIO: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
+      # Sonar's JGit needs historical blobs, including files renamed from ZCode.
+      # Filter the working tree only after a complete, unfiltered fetch.
+      - name: Exclude ZCode from the working tree
+        run: |
+          git sparse-checkout set --no-cone '/*' '!/ZCode/'
+          test ! -e ZCode
+          test -f ide/package.json
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.14"
@@ -36,10 +46,11 @@ jobs:
         run: |
           python -m pip install -r ci/requirements.txt
           npm ci --prefix ci --ignore-scripts --no-audit --no-fund
+          npm ci --prefix ide --omit=dev --ignore-scripts --no-audit --no-fund
           python -m playwright install --with-deps --only-shell chromium
           echo "RUST=$(rustc --version | cut -d " " -f 2)" >>"$GITHUB_ENV"
       - name: Prepare verified web dependencies
-        working-directory: ZCode/packages/desktop/one-c
+        working-directory: ide/packages/desktop/one-c
         run: python vendor.py --download-grammar
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
@@ -64,6 +75,8 @@ jobs:
           node tests/check_rust_search.cjs "$RUNNER_TEMP/reader-workspace/.metadata/BetterTools/rust-core/tree_search.wasm"
       - name: Native starter
         run: bash ci/starter.sh
+      - name: Exercise the Rust window in WebKitGTK
+        run: xvfb-run -a python -B tests/check_native_ide.py --source "$RUNNER_TEMP/starter-target/debug/bt-ide"
       - name: Геометрия предпросмотра на двух страницах в трёх режимах
         timeout-minutes: 1
         run: python -B tests/check_preview_geometry.py --sizes 50 --compare tests/preview_geometry.json
@@ -107,10 +120,17 @@ jobs:
     env:
       PYTHONUTF8: "1"
       ONEC_NO_LSP: "1"
+      BETTERTOOLS_TEST_MCP_STDIO: "1"
+      BT_TEST_MCP_STDIO: "1"
+      BETTER_TOOLS_TEST_MCP_STDIO: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/ZCode/
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python }}
@@ -121,10 +141,11 @@ jobs:
         run: |
           python -m pip install -r ci/requirements.txt
           npm ci --prefix ci --ignore-scripts --no-audit --no-fund
+          npm ci --prefix ide --omit=dev --ignore-scripts --no-audit --no-fund
           python -m playwright install --only-shell chromium
           echo "RUST=$(rustc --version | cut -d " " -f 2)" >>"$GITHUB_ENV"
       - name: Prepare verified web dependencies
-        working-directory: ZCode/packages/desktop/one-c
+        working-directory: ide/packages/desktop/one-c
         run: python vendor.py --download-grammar
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: matrix.part != 2
@@ -146,7 +167,7 @@ jobs:
           python -B ide-core/build.py "$RUNNER_TEMP/reader-workspace"
       - name: Check the installed Windows reader, search and file watcher
         if: runner.os == 'Windows'
-        working-directory: ZCode/packages/desktop/one-c
+        working-directory: ide/packages/desktop/one-c
         run: |
           python -B - <<'PY'
           from reader_core import core, SEARCH_WASM, SOURCE_WATCH
@@ -166,6 +187,21 @@ jobs:
       - name: Native starter
         if: matrix.part != 2
         run: bash ci/starter.sh
+      - name: Exercise the Rust window and direct opening
+        if: matrix.part != 2
+        run: python -B tests/check_native_ide.py --source "$RUNNER_TEMP/starter-target/debug/bt-ide${{ runner.os == 'Windows' && '.exe' || '' }}"
+      - name: Drive the Rust window through WebView2 and Playwright
+        if: matrix.part == 1
+        run: python -B tests/check_rust_playwright.py "$RUNNER_TEMP/starter-target/debug/bt-ide.exe" "$RUNNER_TEMP/rust-window.png"
+      - name: Publish the WebView2 screenshot
+        if: always() && matrix.part == 1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rust-window
+          path: |
+            ${{ runner.temp }}/rust-window.png
+            ${{ runner.temp }}/rust-window.zip
+          retention-days: 3
       - name: Check Windows test split
         if: matrix.part == 1
         run: python tests/check_ide_split.py

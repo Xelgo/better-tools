@@ -249,7 +249,7 @@ with tempfile.TemporaryDirectory() as temp:
         (root / "Documents").mkdir()
         shutil.copyfile(source / sample, root / sample)
     proc = subprocess.Popen(
-        [sys.executable, "-I", "ZCode/packages/desktop/one-c/app.py", str(root), "--port", "0"],
+        [sys.executable, "-I", "ide/packages/desktop/one-c/app.py", str(root), "--port", "0"],
         stdout=subprocess.PIPE,
         text=True,
     )

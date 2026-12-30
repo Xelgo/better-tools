@@ -14,7 +14,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 BASE = Path(__file__).resolve().parents[2]
-IDE = BASE / "ZCode/packages/desktop/one-c"
+IDE = BASE / "ide/packages/desktop/one-c"
 sys.path.insert(0, str(BASE / "tests"))
 sys.path.insert(0, str(IDE))
 import app

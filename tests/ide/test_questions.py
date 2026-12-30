@@ -10,7 +10,7 @@ from test_module_panel import Browser, CATALOG, COMMON, MANAGER, ROOT, expect, o
 from clean_dump import open_support
 from check_forms import write
 
-sys.path.insert(0, str(ROOT / "ZCode/packages/desktop/one-c"))
+sys.path.insert(0, str(ROOT / "ide/packages/desktop/one-c"))
 from metadata import Support
 
 
