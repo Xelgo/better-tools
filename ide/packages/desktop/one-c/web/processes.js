@@ -9,6 +9,8 @@ window.createProcesses = ({ modal, post, progress, refreshProgress, openReview }
   const apply = $("sessionApply");
   const cancel = $("sessionCancel");
   const list = $("processChains");
+  const stages = $("processDetails");
+  let opening;
   const stopping = new Set();
   const cleared = new Set();
   const deadlines = new Map();
@@ -151,7 +153,7 @@ window.createProcesses = ({ modal, post, progress, refreshProgress, openReview }
     selected = job.chainId;
     const active = new Set(jobs.map((item) => stopRequest(item)?.token));
     for (const token of stopping) if (!active.has(token)) stopping.delete(token);
-    const rows = new Map([...list.children].map((row) => [row.dataset.chain, row]));
+    const rows = new Map([...list.querySelectorAll(".processChain")].map((row) => [row.dataset.chain, row]));
     for (const item of jobs) {
       const key = item.chainId || "current";
       let row = rows.get(key);
@@ -184,6 +186,7 @@ window.createProcesses = ({ modal, post, progress, refreshProgress, openReview }
       const waiting = item.stopping || stopping.has(request?.token);
       const chosen = item === job;
       const open = chosen && expanded;
+      if (open && row.nextElementSibling !== stages) row.after(stages);
       row.toggleAttribute("data-selected", open);
       row.dataset.state = item.state;
       select.setAttribute("aria-expanded", String(open));
@@ -222,7 +225,21 @@ window.createProcesses = ({ modal, post, progress, refreshProgress, openReview }
     const promptAllowed = !stopping.has(stopRequest(job)?.token) && ((pick && expanded) ||
       !jobs.some((other) => other !== job && !other.cache && !other.bsl && !other.removal && ["running", "review", "question"].includes(other.state)));
     details(job, promptAllowed);
+    if (pick && expanded) revealSteps();
     if (job.review && promptAllowed) openReview(job.review);
+  }
+
+  function revealSteps() {
+    opening?.cancel();
+    const row = stages.previousElementSibling;
+    const height = stages.offsetHeight;
+    // Reserve room for the selected header and its steps, even at the bottom of a long list.
+    if (stages.getBoundingClientRect().bottom > list.getBoundingClientRect().bottom)
+      row.scrollIntoView({ block: "start" });
+    if (height && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      opening = stages.animate([{ height: "0px", opacity: 0.4 }, { height: height + "px", opacity: 1 }],
+        { duration: 130, easing: "ease-out" });
+    }
   }
 
   function duration(started, ended) {
@@ -265,7 +282,7 @@ window.createProcesses = ({ modal, post, progress, refreshProgress, openReview }
     const empty = job.state === "idle";
     $("processEmpty").hidden = !empty;
     $("processBody").hidden = empty;
-    $("processDetails").hidden = $("processMessages").hidden = empty || !expanded;
+    stages.hidden = $("processMessages").hidden = empty || !expanded;
     if (empty) return;
     $("processMessages").lastChild.textContent = job.review ? tr("Сравнить…") : tr("Сообщения");
     if (lastRun !== run?.started || history.dataset.chain !== job.chainId) {

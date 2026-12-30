@@ -997,6 +997,18 @@ class ImportWindow(ImportWindowFixture):
         expect(row).to_contain_text("1С 7:10 · IDE 0:03")
         shots("finished")
 
+        # A new background operation must not separate the selected header from its steps.
+        analyzer = dict(title="BSL Analyzer", started=now, done=0, total=1, steps=[])
+        job["bslProcesses"] = [dict(chainId="bsl", bsl=True, state="running", message="Запуск", process=analyzer)]
+        refresh()
+        expect(page.locator('[data-chain="demo"] + #processDetails + [data-chain="bsl"]')).to_be_visible()
+        expect(page.locator("#processSteps")).to_contain_text("Подключение проектов")
+        page.emulate_media(reduced_motion="reduce")
+        page.locator('[data-chain="bsl"] .chainSelect').click()
+        expect(page.locator('[data-chain="bsl"] + #processDetails')).to_be_visible()
+        expect(page.locator("#processSteps")).to_be_empty()
+        self.assertEqual(page.locator("#processDetails").evaluate("el => el.getAnimations().length"), 0)
+
     def test_without_binding(self):
         self.window("Файловая")
         self.page.click("#wsConnection summary")

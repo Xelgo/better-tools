@@ -24,8 +24,8 @@ main > [data-dock-edge]:has(#processes:not([hidden], .dockInactive)) {
 #processes[data-state="done"] { --process-color: var(--green); }
 #processes[data-state="error"] { --process-color: var(--process-error); }
 #processChains {
-  flex: none;
-  max-height: max(84px, 45%);
+  flex: 1;
+  min-height: 0;
   overflow: auto;
   scrollbar-width: thin;
 }
@@ -97,8 +97,13 @@ main > [data-dock-edge]:has(#processes:not([hidden], .dockInactive)) {
   min-height: 0;
 }
 #processBody {
+  flex: 1;
   font-variant-numeric: tabular-nums;
-  overflow: auto;
+}
+#processDetails {
+  max-height: max(120px, calc(100% - 56px));
+  overflow: clip;
+  border-inline-start: 3px solid var(--accent);
 }
 #processSummary {
   padding: 6px 12px;
@@ -212,6 +217,7 @@ main > [data-dock-edge]:has(#processes:not([hidden], .dockInactive)) {
 #sessionQuestion #sessionApply { background: #1768b7; color: white; white-space: normal; }
 #sessionQuestion button:disabled { opacity: 0.6; cursor: wait; }
 @media (prefers-reduced-motion: no-preference) {
+  .chainSelect > svg { transition: rotate 130ms ease-out; }
   .processRow[data-state="running"] svg { animation: processSpin 1.3s linear infinite; }
 }
 @keyframes processSpin { to { transform: rotate(360deg); } }
