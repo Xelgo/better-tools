@@ -133,6 +133,13 @@ process passes it to nativeTheme and repaints the window background. Before the 
 theme from .BetterTools itself. The reader writes the same choice into data-theme of the page.
 The preload exposes oneCSaveSettings(name, text). Electron owns the save dialog and the write.
 It returns canceled, error or an empty object.
+The Rust window on Linux exposes oneCReadClipboard(mime) only. WebKitGTK shows the page
+only text/plain, so the shell reads the GTK CLIPBOARD selection itself and returns the text
+of that target or null when the owner has none. Only the three targets of the web copies
+are accepted: form items, members and objects. Another target, a text over 32 MB or a text
+that is not UTF-8 is an error, and nothing reaches the page. clipboardData.js reads through
+it where it exists and keeps navigator.clipboard in Electron and the browser. A read never
+opens a dialog: it waits for its own answer while another request is pending.
 General settings files are read and checked by the renderer, see exported() and imported().
 The BSL settings dialog exports better-tools-bsl.json through the same file picker. The reader
 validates imports and writes profile and project preferences via /api/bsl-settings. It builds

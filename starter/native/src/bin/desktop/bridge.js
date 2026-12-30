@@ -1,5 +1,5 @@
 // This runs before the web application. Never expose native actions to an embedded form.
-function installBridge(origin, key, smoke, form, dev, version, nativePanels, createMenu) {
+function installBridge(origin, key, smoke, form, dev, version, nativePanels, linux, createMenu) {
   if (window !== window.top || location.href !== origin) return;
   const send = window.ipc.postMessage.bind(window.ipc);
   const notify = (action, data, id) => send(JSON.stringify({ key, action, data, id }));
@@ -7,7 +7,9 @@ function installBridge(origin, key, smoke, form, dev, version, nativePanels, cre
   let sequence = 0;
   function call(action, data) {
     if (location.href !== origin) return Promise.reject(Error("Invalid IDE document"));
-    if (pending.size && action !== "reveal") {
+    // A clipboard read opens no dialog of its own: it waits for its own answer, because an
+    // empty one would look like an empty clipboard.
+    if (pending.size && action !== "reveal" && action !== "clipboard") {
       return Promise.resolve(action === "settings" ? { canceled: true } : "");
     }
     return new Promise((resolve, reject) => {
@@ -143,6 +145,8 @@ function installBridge(origin, key, smoke, form, dev, version, nativePanels, cre
   window.oneCChooseFile = (mode, name = "") => call("file", { mode, name });
   window.oneCSaveSettings = (name, text) => call("settings", { name, text });
   window.oneCRevealBuild = id => call("reveal", { id });
+  // WebKitGTK shows the page only text/plain: the shell reads the targets that the page writes.
+  if (linux) window.oneCReadClipboard = mime => call("clipboard", { mime });
   window.oneCToolbar = { onOpen(handler) { this.open = handler; } };
   window.oneCOpenDocument = handler => {
     if (!document.getElementById("btMenuBar")) createMenu(notify, version);

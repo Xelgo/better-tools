@@ -18,14 +18,19 @@ window.ideClipboard = (() => {
     finally { if (writing === work) writing = null; }
   }
 
+  async function pageText(mime) {
+    const data = (await navigator.clipboard.read()).find(item => item.types.includes(mime));
+    return data ? data.getType(mime).then(blob => blob.text()) : null;
+  }
+
   async function read(mime, message) {
     if (writing) await writing;
-    const data = (await navigator.clipboard.read()).find(item => item.types.includes(mime));
-    if (!data && message === null) return;
-    if (!data) throw Error(message);
-    const blob = await data.getType(mime);
-    if (blob.size > limit) throw Error(tr("В буфере больше 32 МБ."));
-    return JSON.parse(await blob.text());
+    // WebKitGTK shows the page only text/plain: there the shell reads the target of the copy.
+    const text = window.oneCReadClipboard ? await window.oneCReadClipboard(mime) : await pageText(mime);
+    if (text === null && message === null) return;
+    if (text === null) throw Error(message);
+    if (new Blob([text]).size > limit) throw Error(tr("В буфере больше 32 МБ."));
+    return JSON.parse(text);
   }
 
   function clipboardError(error) {

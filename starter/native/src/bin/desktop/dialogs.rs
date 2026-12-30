@@ -205,6 +205,51 @@ pub fn error(text: &str) {
     }
 }
 
+// The page writes its own copies into these targets of the clipboard.
+const CLIPBOARD_TYPES: [&str; 3] = [
+    "web application/x-bettertools-form-items",
+    "web application/x-bettertools-members",
+    "web application/x-bettertools-objects",
+];
+// The same limit as in clipboardData.js.
+#[cfg(any(target_os = "linux", test))]
+const CLIPBOARD_LIMIT: usize = 32 * 1024 * 1024;
+
+// Only the targets of the web files are readable: the page cannot name anything else.
+fn clipboard_type(arg: &Value) -> Result<&'static str> {
+    let name = arg.as_str().unwrap_or_default();
+    CLIPBOARD_TYPES.iter().copied().find(|target| *target == name)
+        .context("Неизвестный тип буфера обмена.")
+}
+
+// The page parses the text as JSON: a broken encoding or a huge text is refused here, before the
+// text goes into the page.
+#[cfg(any(target_os = "linux", test))]
+fn clipboard_text(data: &[u8]) -> Result<Value> {
+    ensure!(data.len() <= CLIPBOARD_LIMIT, "В буфере больше 32 МБ.");
+    let text = std::str::from_utf8(data).context("Буфер обмена содержит не текст.")?;
+    Ok(json!(text))
+}
+
+// WebKitGTK shows the page only text/plain, so the shell reads the selection itself. The wait is
+// a nested main loop, as in the dialogs above; the owner may be this process or another window.
+#[cfg(target_os = "linux")]
+fn read_clipboard(target: &'static str) -> Result<Value> {
+    let clipboard = gtk::Clipboard::get(&gtk::gdk::Atom::intern("CLIPBOARD"));
+    let Some(data) = clipboard.wait_for_contents(&gtk::gdk::Atom::intern(target)) else {
+        return Ok(Value::Null);
+    };
+    let data = data.data();
+    // An owner may answer with no bytes: that is the same as having no such target.
+    if data.is_empty() { return Ok(Value::Null); }
+    clipboard_text(&data)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn read_clipboard(_target: &'static str) -> Result<Value> {
+    anyhow::bail!("Чтение буфера обмена доступно только в Linux.")
+}
+
 fn check_settings(name: &str, text: &str) -> Result<()> {
     ensure!(text.len() <= 65536, "Слишком большой файл настроек.");
     let settings: Value = serde_json::from_str(text)?;
@@ -266,6 +311,9 @@ fn reveal(url: &str, id: u64) -> Result<()> {
 pub fn execute(win: &Window, url: &str, action: &str, arg: &Value) -> Result<Value> {
     if action == "reveal" {
         return Ok(json!(reveal(url, arg["id"].as_u64().unwrap_or_default()).is_ok()));
+    }
+    if action == "clipboard" {
+        return read_clipboard(clipboard_type(&arg["mime"])?);
     }
     let name = arg["name"].as_str().context("Нет имени файла")?;
     ensure!(name.len() <= 32767 && !name.contains(['\0', '\r', '\n']), "Неверный путь");
@@ -343,6 +391,25 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let plain = dunce::canonicalize(root.path()).unwrap();
         assert_eq!(directory(Mode::Save, &plain.join("Копия")), Some(plain));
+    }
+
+    #[test]
+    fn only_the_targets_of_the_web_files_are_readable() {
+        for target in CLIPBOARD_TYPES {
+            assert_eq!(clipboard_type(&json!(target)).unwrap(), target);
+        }
+        for name in ["text/plain", "web application/x-bettertools", "web application/x-bettertools-members ",
+                     "Web application/x-bettertools-members", ""] {
+            assert!(clipboard_type(&json!(name)).is_err());
+        }
+        for arg in [Value::Null, json!(1), json!(["web application/x-bettertools-members"])] {
+            assert!(clipboard_type(&arg).is_err());
+        }
+        let items = r#"{"paste":"<items/>","kinds":["InputField"]}"#;
+        assert_eq!(clipboard_text(items.as_bytes()).unwrap(), json!(items));
+        assert!(clipboard_text(b"\xff\xfe").is_err());
+        assert!(clipboard_text(&vec![b' '; CLIPBOARD_LIMIT + 1]).is_err());
+        assert!(clipboard_text(&vec![b' '; CLIPBOARD_LIMIT]).is_ok());
     }
 
     #[test]

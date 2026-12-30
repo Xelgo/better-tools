@@ -182,7 +182,8 @@ fn bridge(url: &str, secret: &str, smoke: bool) -> String {
     let form = smoke.then(|| env::var("BT_IDE_SMOKE_FORM").ok()).flatten();
     let menu = include_str!("desktop/menu.js");
     let version = option_env!("BT_VERSION").unwrap_or("dev");
-    let args = json!([url, secret, smoke, form, cfg!(debug_assertions), version, panels::NATIVE]);
+    let args = json!([url, secret, smoke, form, cfg!(debug_assertions), version, panels::NATIVE,
+        cfg!(target_os = "linux")]);
     format!("(() => {{\n{script}\n{menu}\ninstallBridge(...{args}, createApplicationMenu);\n}})();")
 }
 

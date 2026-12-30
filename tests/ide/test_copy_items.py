@@ -559,6 +559,70 @@ class CopyItems(unittest.TestCase):
         page.keyboard.press("ControlOrMeta+v")
         expect(page.locator("#status")).to_contain_text("Ошибка чтения")
 
+    def test_paste_from_the_shell(self):
+        page = self.editor()
+
+        def part(name):
+            return page.locator("#outline .part").get_by_text(name, exact=True)
+
+        # WebKitGTK shows the page only text/plain: the shell hands the target of the copy to it.
+        part("Поле").click()
+        page.keyboard.press("ControlOrMeta+c")
+        expect(page.locator("#status")).to_contain_text("Скопировано элементов — 1")
+        text = page.evaluate("""async () => {
+            const mime = "web application/x-bettertools-form-items";
+            const item = (await navigator.clipboard.read()).find(item => item.types.includes(mime));
+            return item ? item.getType(mime).then(blob => blob.text()) : null;
+        }""")
+        self.assertIn("paste", text)
+        page.evaluate("text => { window.oneCReadClipboard = async () => text; }", text)
+        part("Состав").click()
+        page.keyboard.press("ControlOrMeta+v")
+        expect(part("Поле1")).to_be_visible()
+        page.click("#undoDraft")
+        expect(part("Поле1")).to_have_count(0)
+        # The owner has no such target: the same as an empty clipboard.
+        page.evaluate("() => { window.oneCReadClipboard = async () => null; }")
+        page.keyboard.press("ControlOrMeta+v")
+        expect(page.locator("#status")).to_contain_text("Скопируйте элементы формы в IDE.")
+        self.assertFalse(page.evaluate("active.dirty"))
+        # A text of another copy and a text over the limit are refused.
+        page.evaluate("() => { window.oneCReadClipboard = async () => '{}'; }")
+        page.evaluate("status('')")
+        page.keyboard.press("ControlOrMeta+v")
+        expect(page.locator("#status")).to_contain_text("Скопируйте элементы формы заново.")
+        page.evaluate("size => { window.oneCReadClipboard = async () => ' '.repeat(size); }",
+                      32 * 1024 * 1024 + 1)
+        page.evaluate("status('')")
+        page.keyboard.press("ControlOrMeta+v")
+        expect(page.locator("#status")).to_contain_text("В буфере больше 32 МБ.")
+        self.assertFalse(page.evaluate("active.dirty"))
+
+    def test_copy_of_a_form_attribute_keeps_the_copied_items(self):
+        page = self.editor()
+
+        def part(name):
+            return page.locator("#outline .part").get_by_text(name, exact=True)
+
+        part("Поле").click()
+        page.keyboard.press("ControlOrMeta+c")
+        expect(page.locator("#status")).to_contain_text("Скопировано элементов — 1")
+        # WebKitGTK claims the clipboard for a copy without a selection and the copied items are
+        # lost: Chromium writes nothing, so the test checks that the copy of the page never starts.
+        page.evaluate("""() => {
+            window.copies = 0;
+            window.keydowns = [];
+            document.addEventListener("copy", () => copies++);
+            document.addEventListener("keydown", e => keydowns.push([e.code, e.defaultPrevented]));
+        }""")
+        page.locator("#formData .mainAttribute [data-field]").click()
+        page.keyboard.press("ControlOrMeta+c")
+        self.assertEqual(page.evaluate("keydowns.at(-1)"), ["KeyC", True])
+        self.assertEqual(page.evaluate("copies"), 0)
+        part("Состав").click()
+        page.keyboard.press("ControlOrMeta+v")
+        expect(part("Поле1")).to_be_visible()
+
     def editor(self):
         url = self.enterContext(reader(self.root))
         browser = self.enterContext(sync_playwright()).chromium.launch()
