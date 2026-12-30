@@ -314,8 +314,7 @@ window.createTabBar = function createTabBar(closeOwners) {
         return;
       }
     }
-    const docs = documents(),
-      index = docs.indexOf(current());
+    const docs = documents();
     const next = nextTab(group, preferred);
     // History stores the file locator and view only. Discarded text is never recovered.
     for (const t of group) {
