@@ -85,7 +85,7 @@ def selection(previous, current):
         elif len(parts) == 3 and parts[0] == "CommonForm" and parts[2] == "Form":
             files.add(f"CommonForms/{parts[1]}/Ext/Form.xml")
         elif len(parts) == 3 and owner == config and parts[2] in {
-                "HomePageWorkArea", "MainSectionCommandInterface", "ClientApplicationInterface"}:
+                "CommandInterface", "HomePageWorkArea", "MainSectionCommandInterface", "ClientApplicationInterface"}:
             files.add(f"Ext/{parts[2]}.xml")
         elif len(parts) in (4, 5) and parts[2] == "Form" and (len(parts) == 4 or parts[4] == "Form"):
             form = f"{plural(parts[0])}/{parts[1]}/Forms/{parts[3]}"
