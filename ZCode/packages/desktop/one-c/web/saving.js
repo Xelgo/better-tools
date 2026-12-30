@@ -4,6 +4,13 @@ function borrowWarningText({formWarning, listWarning, languageWarning}) {
   return [formWarning, listWarning, languageWarning?.message].filter(Boolean).join(" ");
 }
 
+function tabWarningText(t) {
+  const owner = ownerTab(t);
+  const skipped = owner.skippedWarning;
+  const borrowed = t.borrowWarning || (skipped && owner.borrowWarning);
+  return [skipped, borrowed && borrowWarningText(borrowed)].filter(Boolean).join(". ");
+}
+
 function borrowStatus(t, {formWarning, listWarning, languageWarning}, message, error = false) {
   const warning = borrowWarningText({formWarning, listWarning, languageWarning});
   if (t) {
@@ -12,7 +19,7 @@ function borrowStatus(t, {formWarning, listWarning, languageWarning}, message, e
   }
   if (warning) message = message ? message + ". " + warning : tr("Форма сохранена. {message}", { message: warning });
   if (!message) return false;
-  if (warning && t && t !== active) window.eventLog?.report("warning", message);
+  if (t && (warning || error) && ownerTab(t) !== ownerTab(active)) window.eventLog?.report("warning", message);
   else status(message, error || !!warning);
   return true;
 }
@@ -182,6 +189,8 @@ async function saveTab(t, quiet = false) {
     // Окно здесь остановило бы обновление базы и запуск отладки, которые идут сразу после сохранения.
     const skipped = data.skippedReferences?.length
       ? tr("Форма сохранена. Проверьте пропущенные замены в модуле · {value}", { value: (data.skippedReferences.join(", ")) + "" }) : "";
+    if (skipped) t.skippedWarning = skipped;
+    else delete t.skippedWarning;
     if (!borrowStatus(t, data, skipped, !!skipped) && !quiet && !data.build)
       status(tr("Сохранено · {title}{value}", { title: tabCaption(t), value: (moduleEvents.serviceSaveNote(t)) + "" }));
   } catch (e) {

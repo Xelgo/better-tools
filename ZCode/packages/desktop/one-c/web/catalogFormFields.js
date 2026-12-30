@@ -97,6 +97,7 @@ window.catalogFormFields = (() => {
             changes: {},
             formFields,
           });
+          delete t.skippedWarning;
           window.prepareDocument(t, doc, true);
           if (active === t) paintDocument(t);
           status(tr("Добавлено полей: {length}", { length: (formFields.length) + "" }));

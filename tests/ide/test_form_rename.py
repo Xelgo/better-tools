@@ -586,7 +586,11 @@ EndProcedure
         page.click("#save")
         page.wait_for_function("saveTargets(active).every(t => !t.dirty && !t.saving)")
         self.assertEqual(page.evaluate("active.mode"), "bsl" if from_module else "form")
-        expect(page.locator("#status")).to_contain_text('"Строки" (строка 4)')
+        warning = '"Строки" (строка 4)'
+        status = page.locator("#status")
+        expect(status).to_contain_text(warning)
+        page.evaluate("mark(active)" if from_module else "paintDocument(active)")
+        expect(status).to_contain_text(warning)
         self.assertEqual(xml(self.file.read_bytes()).findtext('ChildItems/Button[@name="Вставить"]/CommandName'),
                          "Form.Item.Состав.StandardCommand.Add")
         expected = edited.replace(".Строки.", ".Состав.").replace(".строки.", ".Состав.")
@@ -594,9 +598,20 @@ EndProcedure
         if not from_module:
             page.click("#formModule")
         page.wait_for_function("active.mode === 'bsl' && active.ready")
+        expect(status).to_contain_text(warning)
+        # Reloading a changed file triggers the same Monaco callback as editing the module.
+        page.evaluate("""async () => {
+            const doc = await api("document", active.path);
+            window.reloadModule(active, {...doc, text: "// reload\\n" + doc.text});
+            window.reloadModule(active, doc);
+        }""")
+        expect(status).to_contain_text(warning)
         page.evaluate("text => active.model.setValue(text)", CODE)
+        expect(status).not_to_contain_text(warning)
+        expect(status).to_contain_text("Есть изменения")
         page.click("#formDesign")
         expect(part("Вставить")).to_be_visible()
+        expect(status).not_to_contain_text(warning)
         page.click("#save")
         page.wait_for_function("!active.moduleTab.dirty")
         self.assertEqual(self.module.read_text("utf-8-sig"), CODE)

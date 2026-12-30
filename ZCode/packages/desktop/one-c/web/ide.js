@@ -515,11 +515,14 @@ function mark(t) {
     drawTabs();
     if (ownerTab(t) === ownerTab(active)) refreshObjectChanges();
   }
-  if (dirty) delete t.borrowWarning;
-  else delete t.autosaveError;
+  if (dirty) {
+    delete t.borrowWarning;
+    delete ownerTab(t).skippedWarning;
+  } else delete t.autosaveError;
   if (active === t) {
     // 文件监视器重读标签页时只恢复提示，不再写入事件日志。
-    if (t.borrowWarning) status(borrowWarningText(t.borrowWarning), true, false);
+    const warning = tabWarningText(t);
+    if (warning) status(warning, true, false);
     else status(
       t.dirty
         ? t.outside || t.autosaveError?.reason || t.mcpNotice || tr("Есть изменения · {key}", { key: ideSettings.saveHint() })

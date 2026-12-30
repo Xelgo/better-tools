@@ -50,6 +50,7 @@ window.formBindings = (() => {
         revision: doc.revision,
         bindCommand: { ...options, moduleRevision: doc.bindingInfo.moduleRevision },
       });
+      delete t.skippedWarning;
       window.prepareDocument(t, result, true);
       await syncModule(t);
       const selected = options.event

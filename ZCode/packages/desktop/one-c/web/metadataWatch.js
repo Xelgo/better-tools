@@ -97,8 +97,11 @@ window.reloadModule = (t, doc, { agent = false, notified = false } = {}) => {
   // 内容变更通知会清除提示。保留被替换的草稿，直到用户编辑或保存，文件重载也并入同一步撤销。
   const replaced = !t.dirty && t.mcpNotice;
   const warning = !t.dirty && t.borrowWarning;
+  // 重读模块时 Monaco 会同步触发 mark，暂时把模块标为已修改。保留所属表单的提示。
+  const skipped = !t.dirty && t.formTab?.skippedWarning;
   const changed = window.reloadText(t, text, agent || replaced, replaced);
   if (warning) t.borrowWarning = warning;
+  if (skipped) t.formTab.skippedWarning = skipped;
   t.savedText = doc.text;
   if (t.mode === "bsl" && wasLocked !== (t.support === 0)) bslContext.attach(t);
   const merged = draft && text.replace(/\r\n?/g, "\n") !== doc.text.replace(/\r\n?/g, "\n");
