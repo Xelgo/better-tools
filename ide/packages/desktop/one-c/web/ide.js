@@ -224,7 +224,8 @@ function refreshChildren(t, refreshed) {
   t.n.children = link(reconcileTree(t.n.children || [], refreshed), t.n);
   paint();
   // Тип реквизита может ссылаться на другой объект. Источник проверяет сама панель.
-  if (active?.ready && active.mode === "form") $("formData").refreshSource?.(t.n);
+  // Строки под мышью не меняем: после переноса форма перерисуется целиком.
+  if (active?.ready && active.mode === "form" && !formDrag.holds(active)) $("formData").refreshSource?.(t.n);
 }
 async function expand(n) {
   await bslContext.expandMetadata(n);

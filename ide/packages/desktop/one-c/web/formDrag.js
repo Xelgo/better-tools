@@ -1,7 +1,5 @@
 window.formDrag = (() => {
-  let drag, marker, held;
-  // Перерисовки, пришедшие, пока кнопка мыши удерживает строку вкладки.
-  const waiting = new Map();
+  let drag, marker, hold;
 
   function prepare(t) {
     for (const el of $("outline").querySelectorAll("[data-ref]"))
@@ -17,55 +15,52 @@ window.formDrag = (() => {
     if (marker) delete marker.dataset.formDrop;
     marker = null;
   }
-  function reset() {
+  // Перерисовка формы ждёт, пока кнопка мыши удерживает строку списка или идёт перенос: замена
+  // строки под мышью не даёт браузеру начать перенос, а замена документа отменяет его.
+  function holds(t) {
+    return !!hold && hold.t === t && active === t;
+  }
+  function unhold() {
+    if (!hold) return;
+    const { off } = hold;
+    hold = null;
+    for (const remove of off) remove();
+  }
+  // Единственный конец переноса: его зовут drop, dragend, отпускание без переноса, Esc, уход
+  // фокуса, скрытие окна и нажатие в другом месте.
+  function finish() {
     clear();
     drag = null;
+    unhold();
   }
-  function finish() {
-    reset();
-    release();
-  }
-  // Перерисовка заменяет строки списков. Между нажатием на перетаскиваемую строку и концом
-  // перетаскивания она унесла бы удерживаемую строку или цель, поэтому ждёт и затем читает
-  // новейшее состояние один раз.
-  function postpone(t, job) {
-    if (!held || held.t !== t) return false;
-    waiting.set(t, job);
-    return true;
-  }
-  function release() {
-    if (!held) return;
-    const { off } = held;
-    held = null;
-    for (const remove of off) remove();
-    const jobs = [...waiting.values()];
-    waiting.clear();
-    // За отпусканием кнопки следует щелчок: строки остаются на месте до его обработки.
-    if (jobs.length) setTimeout(() => jobs.forEach((job) => job()), 0);
-  }
-  // Кнопка нажата на перетаскиваемой строке, но перетаскивание ещё не началось: без ожидания
-  // перерисовка заменит строку и браузер не начнёт перенос.
-  function pressed(e) {
-    release();
-    if (e.button !== 0 || active?.mode !== "form") return;
-    const row = e.target.closest?.('[draggable="true"]');
-    if (!row) return;
-    const doc = row.ownerDocument;
+  function protect(e) {
+    if (holds(active)) return;
+    // Прежнее ожидание, если оно было в другой вкладке, снимаем: его сторожа больше не нужны.
+    unhold();
+    const doc = e.target.ownerDocument || e.currentTarget;
     const win = doc.defaultView;
     const off = [];
-    const listen = (target, type, handler) => {
-      target.addEventListener(type, handler, true);
-      off.push(() => target.removeEventListener(type, handler, true));
+    const on = (target, type, handler) => {
+      target.addEventListener(type, handler);
+      off.push(() => target.removeEventListener(type, handler));
     };
-    held = { t: active, off };
-    // Отпускание вне окна, Esc, потеря фокуса и скрытие вкладки тоже заканчивают ожидание:
-    // иначе накопленная перерисовка не придёт.
-    listen(doc, "mouseup", () => { if (!drag) release(); });
-    listen(doc, "keydown", (event) => { if (event.key === "Escape") release(); });
-    listen(doc, "visibilitychange", () => { if (doc.hidden) release(); });
-    listen(doc.documentElement, "mouseleave", () => { if (!drag) release(); });
-    listen(win, "blur", release);
-    listen(win, "pagehide", release);
+    // Событие приходит и от детей: конец ждём только от самого окна или корня документа.
+    const own = (handler) => (event) => {
+      if (event.target === event.currentTarget) handler();
+    };
+    hold = { t: active, off };
+    on(doc, "mouseup", () => { if (!drag) finish(); });
+    on(doc, "mousemove", (event) => { if (!drag && !event.buttons) finish(); });
+    on(doc, "keydown", (event) => { if (!drag && event.key === "Escape") finish(); });
+    on(doc, "visibilitychange", () => { if (doc.hidden) finish(); });
+    on(doc.documentElement, "mouseleave", own(() => { if (!drag) finish(); }));
+    on(win, "blur", own(() => { if (!drag) finish(); }));
+    on(win, "pagehide", finish);
+  }
+  // Кнопка нажата на перетаскиваемой строке: до отпускания строки и документ не меняются.
+  function press(e) {
+    if (e.button === 0 && active?.mode === "form" && e.target.closest?.('[draggable="true"]')) protect(e);
+    else if (!drag) finish();
   }
   function targetOf(e) {
     const el = e.target.closest("[data-ref],[data-control],[data-field]");
@@ -74,8 +69,11 @@ window.formDrag = (() => {
     return { el, node: active.byId.get(ref) };
   }
   function start(e) {
-    reset();
+    clear();
+    drag = null;
     if (active?.mode !== "form") return;
+    // Перенос мог начаться и без нажатия, которое мы видели: держим перерисовку до его конца.
+    protect(e);
     if (!active.ready) return e.preventDefault();
     const row = e.target.closest("#formData .dataRow[draggable=true]");
     const selected = row?.classList.contains("picked") && formElementsDraft.selectedPaths(active);
@@ -170,10 +168,9 @@ window.formDrag = (() => {
     e.dataTransfer.dropEffect = command || drag.path ? "copy" : "move";
     return { node, after, command, inside, reparent };
   }
-  function drop(e) {
+  function place(e) {
     const where = destination(e);
     const state = drag;
-    reset();
     if (!where) return;
     const { t, node, refs } = state;
     const { node: target, after, command } = where;
@@ -214,11 +211,16 @@ window.formDrag = (() => {
     mark(t);
     paintDocument(t, true);
   }
+  function drop(e) {
+    // Перемещённая строка исчезает, и dragend может не дойти до контейнера.
+    try { place(e); }
+    finally { finish(); }
+  }
   for (const id of ["outline", "preview", "formData"]) {
     const host = $(id);
     host.addEventListener("dragstart", start);
     host.addEventListener("dragend", finish);
-    host.addEventListener("mousedown", pressed, true);
+    host.addEventListener("mousedown", press, true);
     if (id === "formData") continue;
     host.addEventListener("dragover", destination);
     host.addEventListener("dragleave", (e) => {
@@ -229,10 +231,10 @@ window.formDrag = (() => {
   function connectPreview(doc) {
     doc.addEventListener("dragstart", start);
     doc.addEventListener("dragend", finish);
-    doc.addEventListener("mousedown", pressed, true);
+    doc.addEventListener("mousedown", press, true);
     doc.addEventListener("dragover", destination);
     doc.addEventListener("dragleave", clear);
     doc.addEventListener("drop", drop);
   }
-  return { prepare, connectPreview, postpone };
+  return { prepare, connectPreview, holds };
 })();

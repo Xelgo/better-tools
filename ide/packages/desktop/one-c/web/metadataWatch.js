@@ -244,7 +244,11 @@ window.watchMetadata = () => {
     requested = false;
   let token = "", revision = 0;
   const button = $("reload");
-  const editing = (t) => t.dirty || t.saving || t.previewing || t.loading;
+  // Кнопка мыши на строке формы и открытый диалог оставляют форму на потом: перерисовка заменила бы
+  // удерживаемую строку, а новый документ отменил бы диалог.
+  const editing = (t) =>
+    t.dirty || t.saving || t.previewing || t.loading || formDrag.holds(t) ||
+    (t.mode === "form" && !!$("wsDialog")?.open);
   /** The tabs that are not in the tree and are neither forms nor cards. */
   const watched = (t) => t.ready && (t.model || visualFiles.includes(t.mode));
   function targets() {
@@ -278,18 +282,19 @@ window.watchMetadata = () => {
       project.project.owner !== owner;
     if (n.mode === "form") {
       n.pendingMetadata = true;
-      if (editing(n)) return;
-      // Перерисовка заменит удерживаемую строку списка и цель перетаскивания. Новейшее состояние
-      // читается один раз, когда кнопка мыши отпущена или перенос закончен.
-      if (formDrag.postpone(n, () =>
-          update(n, manual, typeOnly, dependencies).catch((error) => status(error.message, true)))) return;
+      if (editing(n)) {
+        // Отложенное чтение помнит, что изменилась зависимость: следующий проход перерисует превью
+        // списка, хотя в нём уже нет списка изменённых путей.
+        if (dependencies && /<MainAttribute>/.test(n.doc.formPreview?.xml)) n.pendingPaint = true;
+        return;
+      }
       const revision = n.revision;
       const sequence = n.formReadSequence = (n.formReadSequence || 0) + 1;
       const doc = await api("document", n.path);
       if (sequence !== n.formReadSequence || stale() || !tabs.includes(n) || editing(n) || n.revision !== revision) return;
       n.pendingMetadata = false;
       const changed = doc.revision !== revision;
-      let repaint = changed;
+      let repaint = changed || !!n.pendingPaint;
       const previous = n.byId;
       let move = null;
       if (changed) {
@@ -319,7 +324,11 @@ window.watchMetadata = () => {
         repaint = true;
       }
       await formBindings.syncModule(n);
+      // Нажатие на строку или диалог пришли во время чтения модуля: документ уже заменён, а строки
+      // ждут перерисовки, которую сделает следующий проход.
+      if (editing(n) && repaint) n.pendingMetadata = n.pendingPaint = true;
       if (active === n && !editing(n) && (repaint || manual)) {
+        n.pendingPaint = false;
         // Перерисовка заменяет строки списков. Возвращаем фокус на прежнюю строку, если он ушёл
         // на страницу: уход в другой элемент (поле фильтра, панель свойств) отменяет возврат.
         const restore = window.rememberRowFocus(n) ||
