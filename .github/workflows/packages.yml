@@ -190,14 +190,19 @@ jobs:
         with:
           name: control-linux-x64
           path: ${{ runner.temp }}/packages
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: packages-linux-x64
+          path: ${{ runner.temp }}/native
       # The runner has many libraries of its own, so the check runs in a container without them.
-      - name: Install and open the Electron reference packages in a clean container
+      - name: Install and open the Rust and Electron packages in a clean container
         run: |
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=${{ matrix.restricted }}
           mkdir "$RUNNER_TEMP/report"
           # Docker itself forbids namespaces. These options leave the decision to the system, as on a real machine.
           docker run --rm --init --shm-size=1g --cap-add=SYS_ADMIN \
             --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
+            --volume "$RUNNER_TEMP/native:/native:ro" --env BT_NATIVE_PACKAGES=/native \
             --volume "$GITHUB_WORKSPACE:/source:ro" --volume "$RUNNER_TEMP/packages:/packages:ro" \
             --volume "$RUNNER_TEMP/report:/report" --volume "$(dirname "$(dirname "$(which node)")"):/opt/node:ro" \
             "ubuntu:${{ matrix.ubuntu }}" bash /source/tests/check_linux.sh /packages /report

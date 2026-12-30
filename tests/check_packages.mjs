@@ -296,6 +296,14 @@ async function main() {
     assert.equal(findPython(env), python);
   }
 
+  // The clean Linux images have no Playwright. Exercise the native packages with
+  // the interpreter installed by the starter, in their own disposable profile.
+  if (process.env.BT_NATIVE_PACKAGES) {
+    run(python, ["-B", join(tests, "check_native_ide.py"), process.env.BT_NATIVE_PACKAGES], {
+      env: { ...env, ONEC_PYTHON: python }, stdio: "inherit", timeout: 210000,
+    });
+  }
+
   // Without an IDE the starter opens its settings by itself. The line about Python comes a little later.
   const before = manage("analyzer");
   assert.equal(before.state, "missing");

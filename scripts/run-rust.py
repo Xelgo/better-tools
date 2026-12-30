@@ -11,7 +11,7 @@ BASE = Path(__file__).resolve().parents[1]
 READER = BASE / "ide/packages/desktop/one-c"
 sys.path[:0] = [str(READER), str(BASE / "packaging")]
 from storage import checked, runtime
-from native import toolchain
+from native import copy_webview_loader, toolchain
 
 
 def main():
@@ -48,6 +48,8 @@ def main():
     exe = target / "debug" / ("bt-ide.exe" if os.name == "nt" else "bt-ide")
     if not exe.is_file():
         parser.error("Build bt-ide first")
+    if os.name == "nt":
+        copy_webview_loader(exe, exe.parent, exe.parent)
     if args.build_only:
         print(exe)
         return

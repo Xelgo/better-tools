@@ -31,6 +31,18 @@ def set_flags(env, target, *flags):
     env["CARGO_ENCODED_RUSTFLAGS"] = "\x1f".join(filter(None, [given, *remap, *flags]))
 
 
+def copy_webview_loader(exe, build, destination):
+    # GNU uses a loader DLL. The MSVC target statically links the same loader.
+    if b"webview2loader.dll" in exe.read_bytes().lower():
+        loaders = list(build.glob(f"build/webview2-com-sys*/**/{ARCH}/WebView2Loader.dll"))
+        if not loaders:
+            raise RuntimeError("WebView2Loader.dll not found")
+        loader = max(loaders, key=lambda p: p.stat().st_mtime)
+        installed = destination / loader.name
+        if not installed.is_file() or installed.read_bytes() != loader.read_bytes():
+            shutil.copy(loader, installed)
+
+
 def build_native(root, version, kind="starter"):
     env = toolchain()
     env["BT_VERSION"] = version
@@ -49,12 +61,7 @@ def build_native(root, version, kind="starter"):
     exe.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy(release / (program + ".exe" if SYSTEM == "win" else program), exe)
     if SYSTEM == "win":
-        # GNU uses a loader DLL. The MSVC target statically links the same loader.
-        if b"webview2loader.dll" in exe.read_bytes().lower():
-            loaders = list(release.glob(f"build/webview2-com-sys*/**/{ARCH}/WebView2Loader.dll"))
-            if not loaders:
-                raise RuntimeError("WebView2Loader.dll not found")
-            shutil.copy(max(loaders, key=lambda p: p.stat().st_mtime), root)
+        copy_webview_loader(exe, release, root)
     elif SYSTEM == "mac":
         bundle_native(exe, version, kind)
     print(f"{kind} executable: {exe.stat().st_size:,} bytes")

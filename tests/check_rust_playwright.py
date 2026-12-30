@@ -43,6 +43,8 @@ def run(exe, base, screenshot=None):
                 if screenshot:
                     context.tracing.start(screenshots=True, snapshots=True, sources=True)
                 page = context.pages[0] if context.pages else context.wait_for_event("page")
+                errors = []
+                page.on("pageerror", lambda error: errors.append(error.stack))
                 page.set_default_timeout(15000)
                 page.wait_for_selector("#tree .row")
                 print(f"Rust + WebView2: tree ready after {monotonic()-start:.2f}s", flush=True)
@@ -67,7 +69,11 @@ def run(exe, base, screenshot=None):
                 if screenshot:
                     page.screenshot(path=screenshot)
                 print("Playwright: module saved, form rendered and page selected", flush=True)
+                with page.expect_event("domcontentloaded"):
+                    page.keyboard.press("Control+r")
+                page.wait_for_selector("#tree .row")
                 check_debug(page, base, module.relative_to(root).as_posix())
+                assert not errors, errors
                 if screenshot:
                     context.tracing.stop(path=Path(screenshot).with_suffix(".zip"))
                 if "--inspect" in sys.argv:

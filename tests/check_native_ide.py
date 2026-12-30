@@ -10,7 +10,7 @@ import sys
 from tempfile import TemporaryDirectory
 from time import monotonic, sleep
 
-from check_forms import project
+from form_fixture import project
 
 BASE = Path(__file__).resolve().parents[1]
 READER = BASE / "ide/packages/desktop/one-c"
