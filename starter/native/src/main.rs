@@ -698,10 +698,12 @@ mod tests {
 
     #[test]
     fn cancel_belongs_to_one_command() {
-        let cancelled = || download::CANCELLED.load(SeqCst);
-        assert!(!cancels(&json!({"action":"pythonInstall"})) && !cancelled());
-        assert!(cancels(&json!({"action":"cancel"})) && cancelled());
-        assert!(!cancels(&json!({"action":"pythonInstall"})) && !cancelled());
+        download::with_isolated_cancellation("tests::cancel_belongs_to_one_command", || {
+            let cancelled = || download::CANCELLED.load(SeqCst);
+            assert!(!cancels(&json!({"action":"pythonInstall"})) && !cancelled());
+            assert!(cancels(&json!({"action":"cancel"})) && cancelled());
+            assert!(!cancels(&json!({"action":"pythonInstall"})) && !cancelled());
+        });
     }
 
     #[test]

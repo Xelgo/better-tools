@@ -16,6 +16,29 @@ use std::{
 /// The window sets it at any moment, while the thread of commands is busy with the download.
 pub static CANCELLED: AtomicBool = AtomicBool::new(false);
 
+#[cfg(test)]
+pub fn with_isolated_cancellation(test: &str, run: impl FnOnce()) {
+    const CHILD: &str = "BT_TEST_DOWNLOAD_CANCELLATION";
+    if std::env::var(CHILD).as_deref() == Ok(test) {
+        run();
+        return;
+    }
+
+    // Cancellation also stops curl. Run tests that change it in their own process so other
+    // tests can keep using the normal download code in parallel.
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", test])
+        .env(CHILD, test)
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && stdout.contains("running 1 test"),
+        "{test}:\n{stdout}\n{}",
+        String::from_utf8_lossy(&output.stderr),
+    );
+}
+
 #[derive(Debug)]
 pub struct Cancelled(pub &'static str);
 impl fmt::Display for Cancelled {
@@ -168,6 +191,13 @@ mod tests {
 
     #[test]
     fn cancel_does_not_wait_for_the_server() {
+        with_isolated_cancellation(
+            "download::tests::cancel_does_not_wait_for_the_server",
+            assert_cancel_does_not_wait_for_the_server,
+        );
+    }
+
+    fn assert_cancel_does_not_wait_for_the_server() {
         struct Silent;
         impl Read for Silent {
             fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
