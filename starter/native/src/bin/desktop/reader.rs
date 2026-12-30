@@ -70,18 +70,31 @@ fn candidates(home: &Path) -> Vec<PathBuf> {
 }
 
 fn interpreter(home: &Path) -> Result<PathBuf> {
+    probe_python(candidates(home), Duration::from_secs(15))
+}
+
+fn probe_python(files: Vec<PathBuf>, limit: Duration) -> Result<PathBuf> {
     // Ask py.exe for the real interpreter so the parent owns the process it must stop.
     let check = "import sys,sysconfig,_ctypes,_sqlite3; \
                  assert sys.version_info >= (3,11) and sys.maxsize > 2**32; \
                  sys.stdout.buffer.write(sys.executable.encode('utf8'))";
-    let end = Instant::now() + Duration::from_secs(15);
-    for file in candidates(home) {
-        let versions: &[&str] = if file.ends_with("py.exe") {
+    let end = Instant::now() + limit;
+    // A stuck launcher must leave time for a direct interpreter on PATH or in the profile.
+    let direct = files.iter().any(|file| !file.ends_with("py.exe"));
+    let mut timed_out = false;
+    'files: for file in files {
+        let launcher = file.ends_with("py.exe");
+        let deadline = if launcher && direct { end - limit / 3 } else { end };
+        let versions: &[&str] = if launcher {
             &["", "-3.14", "-3.13", "-3.12", "-3.11"]
         } else {
             &[""]
         };
         for version in versions {
+            if Instant::now() >= deadline {
+                timed_out = true;
+                continue 'files;
+            }
             let mut cmd = hidden(&file);
             if !version.is_empty() {
                 cmd.arg(version);
@@ -103,16 +116,38 @@ fn interpreter(home: &Path) -> Result<PathBuf> {
                     }
                     break;
                 }
-                if Instant::now() >= end {
+                if Instant::now() >= deadline {
                     let _ = child.kill();
                     let _ = child.wait();
-                    bail!("Python не ответил за 15 секунд.");
+                    timed_out = true;
+                    continue 'files;
                 }
                 thread::sleep(Duration::from_millis(20));
             }
         }
     }
+    if timed_out {
+        bail!("Python не ответил за {} секунд.", limit.as_secs());
+    }
     bail!("Установите Python 3.11 или новее в настройках стартера.");
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn stalled_launcher_leaves_time_for_direct_python() -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let folder = tempfile::tempdir()?;
+    let launcher = folder.path().join("py.exe");
+    let direct = folder.path().join("python");
+    fs::write(&launcher, "#!/bin/sh\nexec sleep 30\n")?;
+    fs::write(&direct, "#!/bin/sh\nprintf %s \"$0\"\n")?;
+    for file in [&launcher, &direct] {
+        fs::set_permissions(file, fs::Permissions::from_mode(0o700))?;
+    }
+    let found = probe_python(vec![launcher.clone(), launcher, direct.clone()], Duration::from_secs(3))?;
+    assert_eq!(found, direct);
+    Ok(())
 }
 
 pub struct Reader {
