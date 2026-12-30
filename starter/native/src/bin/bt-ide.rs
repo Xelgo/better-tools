@@ -443,6 +443,22 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
                     // WebKit shows an extra "Paste" bubble for a clipboard read in the page.
                     #[cfg(target_os = "macos")]
                     "paste" => menu::paste(),
+                    #[cfg(target_os = "linux")]
+                    "linuxEditorClipboard" => {
+                        use webkit2gtk::WebViewExt;
+                        use wry::WebViewExtUnix;
+                        if loaded && win.is_focused() {
+                            let command = match data.as_str() {
+                                Some("c") => Some("Copy"),
+                                Some("x") => Some("Cut"),
+                                Some("v") => Some("Paste"),
+                                _ => None,
+                            };
+                            if let Some(command) = command {
+                                web.webview().execute_editing_command(command);
+                            }
+                        }
+                    }
                     // The keys of a panel do not reach the menu: the page hands them to the shell,
                     // which runs the item of the menu of the application.
                     #[cfg(target_os = "macos")]
