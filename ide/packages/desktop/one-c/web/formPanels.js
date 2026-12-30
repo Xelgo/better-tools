@@ -581,6 +581,14 @@ function* formDataRows(t, groups, focus) {
       e.preventDefault();
       return pick(e, id, true, true);
     }
+    // У реквизита формы нет своего копирования: пустое копирование страницы забирает
+    // буфер обмена, и скопированные элементы пропадают. Выделенный текст копируется как обычно.
+    // Панель может лежать в окне своего документа, поэтому выделение берём у него.
+    if (attr && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.code === "KeyC" &&
+        !host.ownerDocument.getSelection()?.toString()) {
+      e.preventDefault();
+      return;
+    }
     if (!e.altKey && (e.shiftKey || !(e.ctrlKey || e.metaKey)) && ["ArrowUp", "ArrowDown"].includes(e.key)) {
       e.preventDefault();
       const next = visible[visible.indexOf(id) + (e.key === "ArrowUp" ? -1 : 1)];

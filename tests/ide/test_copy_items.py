@@ -1,5 +1,6 @@
 """Copy placed controls, links and local pictures through the editor draft."""
 
+import json
 import sys
 import unittest
 from pathlib import Path
@@ -558,6 +559,143 @@ class CopyItems(unittest.TestCase):
         page.evaluate('() => { navigator.clipboard.read = async () => { throw Error("Ошибка чтения"); }; }')
         page.keyboard.press("ControlOrMeta+v")
         expect(page.locator("#status")).to_contain_text("Ошибка чтения")
+
+    def test_paste_from_the_shell(self):
+        page = self.editor()
+
+        def part(name):
+            return page.locator("#outline .part").get_by_text(name, exact=True)
+
+        def paste_into_group():
+            # An undo redraws the rows and the focus leaves them: the paste needs its place again.
+            part("Состав").click()
+            page.keyboard.press("ControlOrMeta+v")
+
+        # WebKitGTK shows the page only text/plain: the shell hands the target of the copy to it.
+        part("Поле").click()
+        page.keyboard.press("ControlOrMeta+c")
+        expect(page.locator("#status")).to_contain_text("Скопировано элементов — 1")
+        text = page.evaluate("""async () => {
+            const mime = "web application/x-bettertools-form-items";
+            const item = (await navigator.clipboard.read()).find(item => item.types.includes(mime));
+            return item ? item.getType(mime).then(blob => blob.text()) : null;
+        }""")
+        self.assertIn("paste", text)
+        # The page of WebKitGTK sees no such target at all: only the shell can supply it now.
+        page.evaluate("() => navigator.clipboard.writeText('Марка')")
+        page.evaluate("""text => {
+            window.reads = [];
+            window.oneCReadClipboard = async mime => { reads.push(mime); return text; };
+        }""", text)
+        paste_into_group()
+        expect(part("Поле1")).to_be_visible()
+        self.assertEqual(page.evaluate("reads.at(-1)"), "web application/x-bettertools-form-items")
+        page.click("#undoDraft")
+        expect(part("Поле1")).to_have_count(0)
+        # The owner has no such target: the same as an empty clipboard.
+        page.evaluate("() => { window.oneCReadClipboard = async () => null; }")
+        paste_into_group()
+        expect(page.locator("#status")).to_contain_text("Скопируйте элементы формы в IDE.")
+        self.assertFalse(page.evaluate("active.dirty"))
+        # A text of another copy and a text over the limit are refused.
+        page.evaluate("() => { window.oneCReadClipboard = async () => '{}'; }")
+        page.evaluate("status('')")
+        paste_into_group()
+        expect(page.locator("#status")).to_contain_text("Скопируйте элементы формы заново.")
+        page.evaluate("size => { window.oneCReadClipboard = async () => ' '.repeat(size); }",
+                      32 * 1024 * 1024 + 1)
+        page.evaluate("status('')")
+        paste_into_group()
+        expect(page.locator("#status")).to_contain_text("В буфере больше 32 МБ.")
+        # The shell names the reason, the page says it in its own language.
+        for reason, message in [("too-large", "В буфере больше 32 МБ."),
+                                ("not-text", "Не удалось прочитать буфер обмена.")]:
+            page.evaluate("reason => { window.oneCReadClipboard = async () => { throw Error(reason); }; }",
+                          reason)
+            page.evaluate("status('')")
+            paste_into_group()
+            expect(page.locator("#status")).to_contain_text(message)
+        self.assertFalse(page.evaluate("active.dirty"))
+
+    def test_copy_of_a_form_attribute_keeps_the_copied_items(self):
+        page = self.editor()
+
+        def part(name):
+            return page.locator("#outline .part").get_by_text(name, exact=True)
+
+        part("Поле").click()
+        page.keyboard.press("ControlOrMeta+c")
+        expect(page.locator("#status")).to_contain_text("Скопировано элементов — 1")
+        # WebKitGTK claims the clipboard for a copy without a selection and the copied items are
+        # lost: Chromium writes nothing, so the test checks that the copy of the page never starts.
+        page.evaluate("""() => {
+            window.copies = 0;
+            window.keydowns = [];
+            document.addEventListener("copy", () => copies++);
+            document.addEventListener("keydown", e => keydowns.push([e.code, e.defaultPrevented]));
+        }""")
+        page.locator("#formData .mainAttribute [data-field]").click()
+        page.keyboard.press("ControlOrMeta+c")
+        self.assertEqual(page.evaluate("keydowns.at(-1)"), ["KeyC", True])
+        self.assertEqual(page.evaluate("copies"), 0)
+        part("Состав").click()
+        page.keyboard.press("ControlOrMeta+v")
+        expect(part("Поле1")).to_be_visible()
+
+    def test_copy_through_the_shell(self):
+        page = self.editor()
+
+        def part(name):
+            return page.locator("#outline .part").get_by_text(name, exact=True)
+
+        def copy():
+            part("Поле").click()
+            page.keyboard.press("ControlOrMeta+c")
+
+        # The shell of the Rust window writes the copy: the page of WebKit has no clipboard and
+        # forgets the gesture of the user after the answer of the server.
+        part("Поле").click()
+        page.evaluate("""() => {
+            const denied = async () => { throw new DOMException("Access denied", "NotAllowedError"); };
+            Object.defineProperty(navigator, "clipboard", {value: {read: denied, write: denied}});
+            window.writes = [];
+            window.oneCWriteClipboard = async (mime, text, data) => { writes.push([mime, text, data]); };
+            // A slow answer of the server: the shell writes after it, without a gesture of the user.
+            const post = metadataTools.post;
+            metadataTools.post = (...args) => new Promise(done => {
+                window.release = () => { metadataTools.post = post; done(post(...args)); };
+            });
+        }""")
+        page.keyboard.press("ControlOrMeta+c")
+        self.assertEqual(page.evaluate("writes.length"), 0)
+        page.evaluate("release()")
+        expect(page.locator("#status")).to_contain_text("Скопировано элементов — 1")
+        mime, text, data = page.evaluate("writes.at(-1)")
+        self.assertEqual(mime, "web application/x-bettertools-form-items")
+        self.assertIn("Поле", text)
+        self.assertEqual(json.loads(data)["kinds"], ["InputField"])
+        # A refusal of the shell is shown in the language of the page.
+        page.evaluate("() => { window.oneCWriteClipboard = async () => { throw Error('not-written'); }; }")
+        page.evaluate("status('')")
+        copy()
+        expect(page.locator("#status")).to_contain_text("Не удалось записать буфер обмена.")
+        page.evaluate("() => { window.oneCWriteClipboard = async () => { throw Error('too-large'); }; }")
+        page.evaluate("status('')")
+        copy()
+        expect(page.locator("#status")).to_contain_text("Выделенные элементы занимают больше 32 МБ.")
+        # A copy over the limit never reaches the shell at all.
+        part("Поле").click()
+        page.evaluate("""() => {
+            window.writes = 0;
+            window.oneCWriteClipboard = async () => { writes++; };
+            metadataTools.post = async () => ({text:"Поле", kinds:["InputField"],
+                paste:"<InputField name=\\"Поле\\"/>" + " ".repeat(32 * 1024 * 1024)});
+        }""")
+        page.evaluate("status('')")
+        page.keyboard.press("ControlOrMeta+c")
+        expect(page.locator("#status")).to_contain_text("Выделенные элементы занимают больше 32 МБ.")
+        self.assertEqual(page.evaluate("writes"), 0)
+        self.assertFalse(page.evaluate("active.dirty"))
 
     def editor(self):
         url = self.enterContext(reader(self.root))
