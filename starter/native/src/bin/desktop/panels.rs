@@ -313,6 +313,21 @@ mod native {
         pub fn opened(&self) -> u32 {
             self.0.borrow().opened
         }
+
+        /// Whether the key window is the window of the IDE or the window of a panel. The page
+        /// hands a key of the system menu to the shell long after the key itself, so by then the
+        /// user may have gone to another window.
+        #[cfg(target_os = "macos")]
+        pub fn key_window(&self, main: usize) -> bool {
+            use objc2::MainThreadMarker;
+            use objc2_app_kit::{NSApplication, NSWindow};
+            use tao::platform::macos::WindowExtMacOS;
+            let Some(mtm) = MainThreadMarker::new() else { return false };
+            let Some(key) = NSApplication::sharedApplication(mtm).keyWindow() else { return false };
+            let key = (&*key as *const NSWindow) as usize;
+            key == main
+                || self.0.borrow().open.iter().any(|panel| panel.window.ns_window() as usize == key)
+        }
     }
 
     /// Reads the panel id and size that the page put into the fragment of the address.
@@ -388,8 +403,6 @@ mod native {
             .build())
     }
 
-    /// The WebView goes into a view of our own: a key that the page left goes up the responder
-    /// chain, and only a view of ours passes it to the main menu (see `panel_view`).
     #[cfg(target_os = "macos")]
     fn attach(window: &Window, view: &View) {
         use objc2_app_kit::{NSAutoresizingMaskOptions, NSView};
@@ -399,7 +412,7 @@ mod native {
         view.setAutoresizingMask(
             NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable,
         );
-        crate::panel_view::holder(parent).addSubview(view);
+        parent.addSubview(view);
     }
 
     /// Keyboard events go to the panel, not to the window of the IDE. The view is first responder

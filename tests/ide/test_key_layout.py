@@ -1,7 +1,8 @@
 """The keys of the native windows: WebKitGTK reports a key by the character of the active layout,
-and neither WebKitGTK nor the WKWebView of the Rust window undoes the typing of a text field.
+neither WebKitGTK nor the WKWebView of the Rust window undoes the typing of a text field, and the
+window of a detached panel has no menu of the application.
 
-Chromium does both itself, so the tests send events with the key codes that WebKitGTK gives and
+Chromium does all that itself, so the tests send events with the key codes that WebKitGTK gives and
 put the page into the Linux or the Mac window as the shell does.
 """
 
@@ -15,7 +16,8 @@ GTK = """() => {
     Object.defineProperty(navigator, "platform", {get: () => "Linux x86_64"});
 }"""
 MAC = """() => {
-    Object.defineProperty(window, "btDesktop", {value: {}});
+    Object.defineProperty(window, "btDesktop", {value: {calls: [],
+        menuKey(letter) { this.calls.push(letter); }}});
     Object.defineProperty(navigator, "platform", {get: () => "MacIntel"});
 }"""
 # WebKitGTK has no key code for a Cyrillic letter.
@@ -30,14 +32,33 @@ META = """([code, key, init]) => {
     const event = new KeyboardEvent("keydown", {code, key, metaKey: true, bubbles: true, cancelable: true, ...init});
     return document.activeElement.dispatchEvent(event);
 }"""
+# A key of the window, on the body or on an element: returns whether the page prevented it.
+PRESS = """([code, key, init, target]) => {
+    const event = new KeyboardEvent("keydown", {code, key, bubbles: true, cancelable: true, ...init});
+    (target && document.querySelector(target) || document.body).dispatchEvent(event);
+    return event.defaultPrevented;
+}"""
+SELECT = """() => {
+    const range = document.createRange();
+    range.selectNode(document.body);
+    getSelection().removeAllRanges();
+    getSelection().addRange(range);
+}"""
+# The keys of the system menu that the page of a panel hands to the shell.
+KEYS = (("KeyA", "a"), ("KeyC", "c"), ("KeyX", "x"), ("KeyV", "v"),
+        ("KeyH", "h"), ("KeyM", "m"), ("KeyQ", "q"))
 
 
 class KeyLayout(Browser):
+    def native(self, page, script):
+        """The page in the window of the shell: Linux with WebKitGTK or the Mac with the menu."""
+        page.add_init_script(f"({script})()")
+        page.reload()
+        page.wait_for_selector("#tree .row")
+
     def window(self, page, gtk=True):
         if gtk:
-            page.add_init_script(f"({GTK})()")
-            page.reload()
-            page.wait_for_selector("#tree .row")
+            self.native(page, GTK)
         open_module(page, COMMON)
         page.evaluate("""() => {
             editor.getModel().setValue("А = 1;");
@@ -119,13 +140,34 @@ class KeyLayout(Browser):
                         self.assertEqual(page.evaluate("commands"), [command])
 
     def mac(self, page):
-        page.add_init_script(f"({MAC})()")
-        page.reload()
-        page.wait_for_selector("#tree .row")
+        self.native(page, MAC)
+        open_module(page, COMMON)
+
+    def linux(self, page):
+        self.native(page, GTK)
         open_module(page, COMMON)
 
     def meta(self, page, code, key, **init):
         return page.evaluate(META, [code, key, init])
+
+    def press(self, frame, code, key, target=None, **init):
+        """A key of the window: returns whether the page prevented it."""
+        return frame.evaluate(PRESS, [code, key, init, target])
+
+    def calls(self, page):
+        """The letters that the page handed to the shell."""
+        return page.evaluate("window.btDesktop.calls")
+
+    def select_all(self, frame):
+        frame.evaluate(SELECT)
+
+    def panel(self, page):
+        """The navigator in a window of its own, as the shell opens it."""
+        with page.expect_popup() as event:
+            page.click("#navigator .panelDetach")
+        window = event.value
+        expect(window.locator("#navigator")).to_be_visible()
+        return window
 
     def test_mac_fields_undo_typing(self):
         with self.session() as page:
@@ -155,6 +197,79 @@ class KeyLayout(Browser):
             page.evaluate("() => { commands.length = 0; editor.focus(); }")
             self.meta(page, "KeyZ", "z")
             self.assertEqual(page.evaluate("commands"), [])
+
+    def test_panel_menu_keys(self):
+        """The window of a detached panel has no menu of its own: its keys go to the shell."""
+        with self.session() as page:
+            self.mac(page)
+            window = self.panel(page)
+            # A copy of the selected text is not the copy of nothing.
+            self.select_all(window)
+            for code, key in KEYS:
+                with self.subTest(key=key):
+                    self.assertTrue(self.press(window, code, key, metaKey=True))
+            self.assertEqual(self.calls(page), [letter for _, letter in KEYS])
+            # The Russian layout gives another letter for the same key.
+            self.assertTrue(self.press(window, "KeyC", "с", metaKey=True))
+            self.assertEqual(self.calls(page)[-1], "c")
+
+    def test_panel_menu_keys_the_page_took(self):
+        with self.session() as page:
+            self.mac(page)
+            window = self.panel(page)
+            self.select_all(window)
+            # The page prevented the key: the shell must not run the item.
+            window.evaluate("""() => document.addEventListener("keydown",
+                event => event.preventDefault(), {capture: true, once: true})""")
+            self.assertTrue(self.press(window, "KeyC", "c", metaKey=True))
+            # The page stopped the event: it never reaches the last listener of the bubbling phase.
+            window.evaluate("""() => document.addEventListener("keydown",
+                event => event.stopPropagation(), {capture: true, once: true})""")
+            self.assertFalse(self.press(window, "KeyC", "c", metaKey=True))
+            # Shift, Alt and Ctrl are not the keys of the menu.
+            for init in ({"metaKey": True, "shiftKey": True}, {"metaKey": True, "altKey": True},
+                         {"ctrlKey": True}):
+                with self.subTest(init=init):
+                    self.press(window, "KeyC", "c", **init)
+            self.assertEqual(self.calls(page), [])
+
+    def test_main_window_keeps_its_menu(self):
+        """The main window has the menu of the application: the page does not hand keys to it."""
+        with self.session() as page:
+            self.mac(page)
+            self.select_all(page)
+            for code, key in KEYS:
+                with self.subTest(key=key):
+                    self.press(page, code, key, metaKey=True)
+            self.assertEqual(self.calls(page), [])
+
+    def test_empty_copy_keeps_the_clipboard(self):
+        """A copy or a cut of nothing would wipe the clipboard: the page stops it, and only it."""
+        for mac in (True, False):
+            with self.subTest(mac=mac):
+                with self.session() as page:
+                    if mac:
+                        self.mac(page)
+                    else:
+                        self.linux(page)
+                    keys = {"metaKey": True} if mac else {"ctrlKey": True}
+                    self.assertTrue(self.press(page, "KeyC", "c", **keys))
+                    self.assertTrue(self.press(page, "KeyX", "x", **keys))
+                    # A field keeps its own copy of nothing, and so does a selected text.
+                    self.assertFalse(self.press(page, "KeyC", "c", "#filter", **keys))
+                    self.assertFalse(self.press(page, "KeyX", "x", "#filterProps", **keys))
+                    self.select_all(page)
+                    self.assertFalse(self.press(page, "KeyC", "c", **keys))
+                    self.assertFalse(self.press(page, "KeyX", "x", **keys))
+
+    def test_panel_empty_copy(self):
+        """A panel keeps the clipboard as the main window does."""
+        with self.session() as page:
+            self.mac(page)
+            window = self.panel(page)
+            self.assertTrue(self.press(window, "KeyC", "c", metaKey=True))
+            self.assertTrue(self.press(window, "KeyX", "x", metaKey=True))
+            self.assertEqual(self.calls(page), [])
 
     def test_search_does_not_undo_the_document(self):
         with self.session() as page:

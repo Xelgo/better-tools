@@ -8,7 +8,7 @@ mod mac_menu;
 pub use mac_menu::Menu;
 use mac_menu::{Labels, Shortcuts, Spec};
 use objc2::{sel, MainThreadMarker};
-use objc2_app_kit::NSApplication;
+use objc2_app_kit::{NSApplication, NSEventModifierFlags};
 use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
 
 const NAME: &str = "Better Tools IDE";
@@ -79,6 +79,37 @@ pub fn paste() {
     let app = NSApplication::sharedApplication(mtm);
     // SAFETY: paste: is the standard AppKit editing action of the first responder.
     unsafe { app.sendAction_to_from(sel!(paste:), None, None) };
+}
+
+/// The letters of the menu that the page of a detached panel hands to the shell: the keys that
+/// AppKit would give to the menu of the application, which the window of a panel has not.
+pub const PANEL_KEYS: [&str; 7] = ["a", "c", "x", "v", "h", "m", "q"];
+
+/// Runs the item of the main menu that has this letter with Command alone, as the menu itself
+/// does when the user presses the key. The action goes to the first responder of the key window,
+/// and Quit asks the page through its own item. Returns whether the item was found and run.
+pub fn key(letter: &str) -> bool {
+    let Some(mtm) = MainThreadMarker::new() else { return false };
+    if !PANEL_KEYS.contains(&letter) { return false; }
+    let app = NSApplication::sharedApplication(mtm);
+    let Some(bar) = app.mainMenu() else { return false };
+    for index in 0..bar.numberOfItems() {
+        let Some(item) = bar.itemAtIndex(index) else { continue };
+        let Some(menu) = item.submenu() else { continue };
+        // AppKit validates the items of a menu before it looks for a key equivalent.
+        menu.update();
+        for at in 0..menu.numberOfItems() {
+            let Some(command) = menu.itemAtIndex(at) else { continue };
+            if command.keyEquivalent().to_string() != letter { continue; }
+            if command.keyEquivalentModifierMask() != NSEventModifierFlags::Command { continue; }
+            // performActionForItemAtIndex: sends the action without asking whether the item is
+            // enabled, unlike a key equivalent of the menu bar: a disabled item does nothing.
+            if !command.isEnabled() { return false; }
+            menu.performActionForItemAtIndex(at);
+            return true;
+        }
+    }
+    false
 }
 
 /// The page cannot show window.alert in this web view: the standard panel names the program.

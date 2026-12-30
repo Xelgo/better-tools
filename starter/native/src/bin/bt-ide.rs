@@ -7,9 +7,6 @@ mod dialogs;
 mod menu;
 #[path = "desktop/panels.rs"]
 mod panels;
-#[cfg(target_os = "macos")]
-#[path = "desktop/panel_view.rs"]
-mod panel_view;
 #[path = "desktop/reader.rs"]
 mod reader;
 #[path = "desktop/instance.rs"]
@@ -446,6 +443,16 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
                     // WebKit shows an extra "Paste" bubble for a clipboard read in the page.
                     #[cfg(target_os = "macos")]
                     "paste" => menu::paste(),
+                    // The window of a panel has no menu of its own: the page hands the keys of the
+                    // system menu to the shell, which runs the item of the menu of the application.
+                    #[cfg(target_os = "macos")]
+                    "menuKey" => {
+                        use tao::platform::macos::WindowExtMacOS;
+                        // The page answers long after the key: another window may be in front.
+                        if panels.key_window(win.ns_window() as usize) {
+                            menu::key(data.as_str().unwrap_or(""));
+                        }
+                    }
                     // window.alert does nothing in the web view on macOS.
                     #[cfg(target_os = "macos")]
                     "about" => menu::about(),
