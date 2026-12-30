@@ -952,6 +952,260 @@ class BorrowForm(McpArea):
             self.assertIn("Таблица", page.inner_text("#outline"))
             self.assertNotIn("Добавить разметку", page.inner_text("#extensionFormStatus"))
 
+    def interception(self, page, path, call):
+        """The "Тип вызова" window of the command run on a procedure of the source module."""
+        expect(page.locator("#wsTitle")).to_have_text("Тип вызова")
+        page.check(f'input[name="callType"][value="{call}"]')
+        page.click("#wsApply")
+        page.wait_for_selector("#wsDialog", state="hidden")
+        page.wait_for_function("path => active?.path === path && active.ready", arg=f"@{self.target}/{path}")
+        return page.evaluate("editor.getValue()").replace("\r\n", "\n")
+
+    def command_form(self):
+        """The source form with a command whose action is a procedure of the form module."""
+        write(self.src, BODY, listing([]).replace(
+            '<Command name="Проба" id="1">', '<Command name="Проба" id="1"><Action>ОбработкаПробы</Action>'))
+        write(self.src, MODULE, "&НаКлиенте\nПроцедура ОбработкаПробы(Команда)\nКонецПроцедуры\n")
+
+    def designer_menu(self, page):
+        """The context menu of the selected command in the form designer of the source configuration."""
+        page.evaluate("path => window.openReference(path)", FORM + ".xml")
+        page.wait_for_function("active?.mode === 'form' && active.ready")
+        page.locator('#dataTabs [data-pane="Команды"]').click()
+        page.locator("#formData .dataRow").filter(has_text="Проба").first.click(button="right")
+        page.locator("#context").get_by_text("Добавить в расширение", exact=True).click()
+
+    def designer_interception(self, page, call):
+        """The command of the context menu of the selected command in the form designer."""
+        self.designer_menu(page)
+        return self.interception(page, MODULE, call)
+
+    def test_method_adopts_the_form(self):
+        """A procedure of a form module brings its form and its interceptor at once."""
+        write(self.src, MODULE, "&НаСервере\nПроцедура ПриСозданииНаСервере(Отказ, СтандартнаяОбработка)\n"
+                                "\tСтандартнаяОбработка = Ложь;\nКонецПроцедуры\n")
+        with self.page() as page:
+            self.open_module(page, MODULE)
+            page.evaluate("jumpLine(2)")
+            page.keyboard.press("Alt+Shift+F2")
+            text = self.interception(page, MODULE, "controlled")
+            self.assertTrue(page.evaluate("active.dirty"))
+        self.assertIn('&НаСервере\n&ИзменениеИКонтроль("ПриСозданииНаСервере")\n'
+                      "Процедура Расш_ПриСозданииНаСервере(Отказ, СтандартнаяОбработка)\n"
+                      "\tСтандартнаяОбработка = Ложь;\nКонецПроцедуры", text)
+        self.assertIsNotNone(xml(self.ext / BODY).find("BaseForm/ChildItems/Table"))
+        # The module appears in the extension only when the user saves the draft.
+        self.assertFalse((self.ext / MODULE).exists())
+
+    def test_designer_method_adopts_the_form(self):
+        self.command_form()
+        with self.page() as page:
+            text = self.designer_interception(page, "instead")
+        self.assertIn('&НаКлиенте\n&Вместо("ОбработкаПробы")\n'
+                      "Процедура Расш_ОбработкаПробы(Команда)\n"
+                      "\tПродолжитьВызов(Команда);\nКонецПроцедуры", text)
+        self.assertIsNotNone(xml(self.ext / BODY).find("BaseForm/ChildItems/Table"))
+        self.assertFalse((self.ext / MODULE).exists())
+
+    def test_designer_method_in_the_adopted_form(self):
+        self.command_form()
+        self.add(fqn=FQN)
+        before = (self.ext / BODY).read_bytes()
+        with self.page() as page:
+            text = self.designer_interception(page, "before")
+        self.assertIn('&Перед("ОбработкаПробы")', text)
+        self.assertEqual((self.ext / BODY).read_bytes(), before)
+
+    def test_existing_interceptor_is_opened(self):
+        write(self.src, MODULE, "&НаКлиенте\nПроцедура ПриОткрытии(Отказ)\nКонецПроцедуры\n")
+        self.add(fqn=FQN)
+        write(self.ext, MODULE, '&НаКлиенте\n&После("ПриОткрытии")\nПроцедура Расш_ПриОткрытии(Отказ)\n'
+                                "\tСообщить(1);\nКонецПроцедуры\n")
+        before = self.text(self.ext, MODULE)
+        with self.page() as page:
+            self.open_module(page, MODULE)
+            page.evaluate("jumpLine(2)")
+            page.keyboard.press("Alt+Shift+F2")
+            text = self.interception(page, MODULE, "after")
+            self.assertEqual(page.evaluate("editor.getPosition().lineNumber"), 3)
+            self.assertFalse(page.evaluate("active.dirty"))
+        self.assertEqual(text, before)
+
+    def test_failed_adoption_keeps_the_module(self):
+        self.command_form()
+        # A leftover folder of the form stops the adoption before any file is written.
+        write(self.ext, FORM + "/Ext/Form.xml", "<Form/>")
+        with self.page() as page:
+            self.designer_menu(page)
+            expect(page.locator("#wsTitle")).to_have_text("Тип вызова")
+            page.click("#wsApply")
+            expect(page.locator("#wsError")).to_contain_text("Каталог объекта уже содержит файлы")
+            expect(page.locator("#wsDialog")).to_be_visible()
+            self.assertEqual(page.evaluate("active.path"), BODY)
+        self.assertFalse((self.ext / MODULE).exists())
+        self.assertNotIn("Палитра", self.text(self.ext, "Configuration.xml"))
+
+    def designer(self, page):
+        """The form designer of the source configuration."""
+        page.evaluate("path => window.openReference(path)", FORM + ".xml")
+        page.wait_for_function("active?.mode === 'form' && active.ready")
+
+    def select_ref(self, page, ref):
+        """The properties of the form itself or of one of its elements."""
+        page.evaluate("ref => selectItem(active, ref)", ref)
+
+    def event_command(self, page, key):
+        """The "Добавить в расширение" command of the event property row."""
+        return page.locator(f'#palette .eventProperty[data-key="{key}"] .borrowEvent')
+
+    def form_event(self, handler="ПриСозданииНаСервере"):
+        """The source form with the handler of its own event."""
+        write(self.src, BODY, listing([]).replace(
+            'id="-1"/>', f'id="-1"/><Events><Event name="OnCreateAtServer">{handler}</Event></Events>'))
+        write(self.src, MODULE, f"&НаСервере\nПроцедура {handler}(Отказ, СтандартнаяОбработка)\n"
+                                "\tСтандартнаяОбработка = Ложь;\nКонецПроцедуры\n")
+
+    def table_event(self, handler="ПриАктивизацииСтроки"):
+        """The source form with the handler of the event of its table."""
+        write(self.src, BODY, listing([]).replace(
+            "<DataPath>Список</DataPath>",
+            f'<DataPath>Список</DataPath><Events><Event name="OnActivateRow">{handler}</Event></Events>'))
+        write(self.src, MODULE, f"&НаКлиенте\nПроцедура {handler}(Элемент)\nКонецПроцедуры\n")
+
+    def test_designer_form_event_adopts_the_form(self):
+        """The handler of the form event brings the form and its interceptor at once."""
+        self.form_event()
+        with self.page() as page:
+            self.designer(page)
+            self.select_ref(page, "0")
+            self.event_command(page, "OnCreateAtServer").click()
+            text = self.interception(page, MODULE, "controlled")
+            self.assertTrue(page.evaluate("active.dirty"))
+        self.assertIn('&НаСервере\n&ИзменениеИКонтроль("ПриСозданииНаСервере")\n'
+                      "Процедура Расш_ПриСозданииНаСервере(Отказ, СтандартнаяОбработка)\n"
+                      "\tСтандартнаяОбработка = Ложь;\nКонецПроцедуры", text)
+        self.assertIsNotNone(xml(self.ext / BODY).find("BaseForm/ChildItems/Table"))
+        # The module appears in the extension only when the user saves the draft.
+        self.assertFalse((self.ext / MODULE).exists())
+
+    def test_designer_element_event_adopts_the_form(self):
+        """The handler of an element event brings the form and its interceptor at once."""
+        self.table_event()
+        with self.page() as page:
+            self.designer(page)
+            ref = page.locator("#outline [data-ref]").filter(has_text="Таблица").first.get_attribute("data-ref")
+            self.select_ref(page, ref)
+            self.event_command(page, "OnActivateRow").click()
+            text = self.interception(page, MODULE, "before")
+        self.assertIn('&НаКлиенте\n&Перед("ПриАктивизацииСтроки")\n'
+                      "Процедура Расш_ПриАктивизацииСтроки(Элемент)", text)
+        self.assertIsNotNone(xml(self.ext / BODY).find("BaseForm/ChildItems/Table"))
+        self.assertFalse((self.ext / MODULE).exists())
+
+    def test_designer_takes_the_current_handler(self):
+        """A new binding replaces the handler offered by the adoption."""
+        self.form_event()
+        write(self.src, MODULE, self.text(self.src, MODULE) +
+              "&НаСервере\nПроцедура ДругойОбработчик(Отказ, СтандартнаяОбработка)\n"
+              "\tСтандартнаяОбработка = Ложь;\nКонецПроцедуры\n")
+        with self.page() as page:
+            self.designer(page)
+            self.select_ref(page, "0")
+            page.locator('#palette .eventProperty[data-key="OnCreateAtServer"] select').select_option(
+                "use:ДругойОбработчик")
+            expect(page.locator("#bindMethod")).to_have_value("ДругойОбработчик")
+            page.click("#wsApply")
+            expect(page.locator("#wsDialog")).not_to_be_visible()
+            page.wait_for_function(
+                """() => active.ready && active.doc.bindingInfo.events
+                    .some(e => e.event === 'OnCreateAtServer' && e.handler === 'ДругойОбработчик')""")
+            self.select_ref(page, "0")
+            self.event_command(page, "OnCreateAtServer").click()
+            text = self.interception(page, MODULE, "before")
+        self.assertIn('&Перед("ДругойОбработчик")', text)
+        self.assertNotIn("ПриСозданииНаСервере", text)
+        self.assertFalse((self.ext / MODULE).exists())
+
+    def test_designer_forgets_the_removed_handler(self):
+        """A removed binding leaves no handler for the adoption."""
+        self.form_event()
+        with self.page() as page:
+            self.designer(page)
+            self.select_ref(page, "0")
+            page.locator('#palette .eventProperty[data-key="OnCreateAtServer"] .clearEvent').click()
+            expect(page.locator("#wsTitle")).to_have_text("Снять привязку")
+            page.click("#wsApply")
+            expect(page.locator("#wsDialog")).not_to_be_visible()
+            page.wait_for_function(
+                """() => active.ready && !active.doc.bindingInfo.events
+                    .some(e => e.event === 'OnCreateAtServer' && e.handler)""")
+            self.select_ref(page, "0")
+            self.assertEqual(self.event_command(page, "OnCreateAtServer").count(), 0)
+        self.assertFalse((self.ext / FORM).exists())
+
+    def test_designer_element_adopts_only_the_form(self):
+        """Without a chosen event the context menu adopts the form alone."""
+        with self.page() as page:
+            self.designer(page)
+            page.locator("#outline [data-ref]").filter(has_text="Таблица").first.click(button="right")
+            page.locator("#context button").filter(has_text="Добавить в расширение").click()
+            page.wait_for_function("path => active?.path === path && active.mode === 'form' && active.ready",
+                                   arg=f"@{self.target}/{FORM}.xml")
+            expect(page.locator("#wsDialog")).not_to_be_visible()
+        self.assertIsNotNone(xml(self.ext / BODY).find("BaseForm/ChildItems/Table"))
+        self.assertFalse((self.ext / MODULE).exists())
+
+    def test_designer_missing_procedure_stops(self):
+        """A binding to a procedure outside the module stops before any request."""
+        self.form_event("НетТакойПроцедуры")
+        write(self.src, MODULE, "")
+        before = files(self.ext)
+        with self.page() as page:
+            self.designer(page)
+            self.select_ref(page, "0")
+            self.event_command(page, "OnCreateAtServer").click()
+            expect(page.locator("#status")).to_contain_text("не обнаружена в модуле формы")
+            expect(page.locator("#wsDialog")).not_to_be_visible()
+            self.assertEqual(page.evaluate("active.mode"), "form")
+        self.assertEqual(files(self.ext), before)
+
+    def test_designer_old_layout_keeps_the_module(self):
+        """The warning about the old form layout blocks only the interceptor."""
+        self.form_event()
+        self.legacy_form()
+        write(self.src, BODY, self.text(self.src, BODY).replace('version="2.21"', 'version="2.22"', 1))
+        module = (self.ext / MODULE).read_bytes()
+        form = (self.ext / BODY).read_bytes()
+        with self.page() as page:
+            self.designer(page)
+            self.select_ref(page, "0")
+            self.event_command(page, "OnCreateAtServer").click()
+            page.check('input[name="callType"][value="controlled"]')
+            page.click("#wsApply")
+            page.wait_for_selector("#wsDialog", state="hidden")
+            page.wait_for_function("path => active?.path === path && active.ready", arg=f"@{self.target}/{MODULE}")
+            self.assertFalse(page.evaluate("active.dirty"))
+            self.assertIn("Разметка не обновлена", page.evaluate("active.borrowWarning?.formWarning || ''"))
+        self.assertEqual((self.ext / MODULE).read_bytes(), module)
+        self.assertEqual((self.ext / BODY).read_bytes(), form)
+
+    def test_designer_existing_interceptor_is_opened(self):
+        """The interceptor created earlier is opened instead of a second one."""
+        self.form_event()
+        self.add(fqn=FQN)
+        write(self.ext, MODULE, '&НаСервере\n&После("ПриСозданииНаСервере")\n'
+                                "Процедура Расш_ПриСозданииНаСервере(Отказ, СтандартнаяОбработка)\n"
+                                "\tСообщить(1);\nКонецПроцедуры\n")
+        before = self.text(self.ext, MODULE)
+        with self.page() as page:
+            self.designer(page)
+            self.select_ref(page, "0")
+            self.event_command(page, "OnCreateAtServer").click()
+            text = self.interception(page, MODULE, "after")
+            self.assertEqual(page.evaluate("editor.getPosition().lineNumber"), 3)
+            self.assertFalse(page.evaluate("active.dirty"))
+        self.assertEqual(text, before)
+
     def test_legacy_editor(self):
         self.legacy_form()
         with self.page() as page:
