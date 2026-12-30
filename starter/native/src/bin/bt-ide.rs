@@ -218,10 +218,10 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
     let mut target = env::var_os("ZCODE_1C_ROOT").filter(|s| !s.is_empty())
         .or_else(|| env::args_os().skip(1).find(|s| !s.to_string_lossy().starts_with('-')))
         .map(PathBuf::from);
-    // macOS hands a file opened from Finder to the launch sequence. The window
-    // must not appear before the answer, and tao cannot run its loop twice: the
-    // control flow of a first run stays "exit" in a static. The launch is
-    // completed here instead, and the paths come from the delegate itself.
+    // macOS hands a file opened from Finder to the launch sequence, and the answer comes
+    // only while the AppKit queue is pumped. The window must not appear before it, and tao
+    // cannot run its loop twice: the control flow of a first run stays "exit" in a static.
+    // The launch and the wait happen here instead, and the paths come from the delegate.
     let mut spread = Vec::new();
     if target.is_none() && !smoke {
         let mut opened = launch::opened().into_iter();
