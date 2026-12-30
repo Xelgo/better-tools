@@ -6,6 +6,9 @@ mod dialogs;
 mod reader;
 #[path = "desktop/instance.rs"]
 mod instance;
+#[cfg(any(windows, target_os = "linux"))]
+#[path = "../icon.rs"]
+mod icon;
 
 use instance::{incoming, single_instance, window_folder};
 
@@ -175,6 +178,8 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
         .with_inner_size(LogicalSize::new(1260.0, 850.0))
         .with_min_inner_size(LogicalSize::new(680.0, 430.0))
         .build(&events)?;
+    #[cfg(any(windows, target_os = "linux"))]
+    let _ = icon::set_icon(&win);
     if target.is_none() && !smoke {
         target = dialogs::folder(&win, Path::new(""));
         if target.is_none() { return Ok(()); }
