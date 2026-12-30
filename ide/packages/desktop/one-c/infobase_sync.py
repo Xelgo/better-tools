@@ -694,15 +694,18 @@ class Update:
         if not source.is_dir() and previous and self.mode == "auto" and self.generations.get(name):
             partial = review.folder / f"index-{number}"
             execution = current_execution(base)
+            source_files = self.baselines[name].get("files")
             paths = selected_files(partial, previous, current, designer=not execution.ibsrv and not execution.ibcmd,
-                                   stop=activity.control.stopped)
+                                   stop=activity.control.stopped, project=Path(self.projects[name]["path"]),
+                                   baseline=source_files)
             if not paths and execution.ibsrv and (scope := selection(previous, current)):
                 # 部分平台只导出对象描述而省略关联文件，按元数据名补取后重新验证闭包。
                 activity.step(tr("{value} · Выгрузка объектов", {'value': (self.projects[name]["label"])}),
                               execution.session.label + " · config dump-config-to-files --list-file")
                 with count_export(activity, partial):
                     export_objects(folder, base, partial, name, scope.objects, activity.returned)
-                paths = selected_files(partial, previous, current)
+                paths = selected_files(partial, previous, current, project=Path(self.projects[name]["path"]),
+                                       baseline=source_files)
             if paths and not name and RULES not in paths:
                 root = Path(self.projects[name]["path"])
                 raw = read(root, RULES)

@@ -1,12 +1,15 @@
 """Match changed platform index entries to files in the incremental export."""
 
 from codecs import BOM_UTF8
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from hashlib import sha256
+import os
+from xml.etree import ElementTree as ET
 
 from form_resources import local_picture, picture_paths, safe_file
 from object_kinds import plural
 from merge_support import RULES
+from metadata import xml
 from metadata_merge import accepted, descriptor_path, foreign
 from sources import inventory
 from storage import checked
@@ -19,6 +22,18 @@ SINGLE_XML = {
     "Rights", "Schedule", "Style",
 }
 
+# Содержимое макета лежит одним файлом только у этих типов. У остальных, например HTMLDocument,
+# рядом бывают спутники без собственной версии, и их отсутствие в ответе не доказывает удаление.
+CONTENT_FILES = {
+    "BinaryData": "Template.bin",
+    "DataCompositionAppearanceTemplate": "Template.xml",
+    "DataCompositionSchema": "Template.xml",
+    "GeographicalSchema": "Template.xml",
+    "GraphicalSchema": "Template.xml",
+    "SpreadsheetDocument": "Template.xml",
+    "TextDocument": "Template.txt",
+}
+
 EMPTY_MODULES = {sha256(raw).hexdigest() for raw in (b"", BOM_UTF8)}
 
 
@@ -26,11 +41,19 @@ EMPTY_MODULES = {sha256(raw).hexdigest() for raw in (b"", BOM_UTF8)}
 class Selection:
     objects: list[str]
     files: set[str]
+    # Макеты, у которых изменилась только версия содержимого: имя файла называет сама выгрузка.
+    contents: set[str] = field(default_factory=set)
+
+
+def object_folder(parts, current):
+    """Folder of the object whose description is in the base index."""
+    base = f"{plural(parts[0])}/{parts[1]}"
+    return base if base + ".xml" in current.descriptors else None
 
 
 def object_file(parts, current):
-    base = f"{plural(parts[0])}/{parts[1]}"
-    if base + ".xml" not in current.descriptors:
+    base = object_folder(parts, current)
+    if not base:
         return None
     tail = parts[2:]
     if len(tail) == 1 and tail[0] in SINGLE_XML:
@@ -64,6 +87,7 @@ def selection(previous, current):
     root_id, config = current.configuration
     objects = {config}
     files = set()
+    contents = set()
     paths = {uid: path for path, uid in (current.modules | current.descriptors).items()}
     paths[root_id] = "Configuration.xml"
     for uid in previous.differences(current):
@@ -91,18 +115,21 @@ def selection(previous, current):
             form = f"{plural(parts[0])}/{parts[1]}/Forms/{parts[3]}"
             objects.add(".".join(parts[:4]))
             files.add(form + (".xml" if len(parts) == 4 else "/Ext/Form.xml"))
+        elif len(parts) == 5 and parts[2] == "Template" and parts[4] == "Template" and (base := object_folder(parts, current)):
+            # Содержимое макета: версия одна, а имя файла зависит от типа макета и известно только по выгрузке.
+            contents.add(f"{base}/Templates/{parts[3]}")
         elif len(parts) >= 3 and (path := object_file(parts, current)):
             files.add(path)
         else:
             return None
-    if not files:
+    if not files and not contents:
         return None
-    return Selection(sorted(objects), files)
+    return Selection(sorted(objects), files, contents)
 
 
-def selected_files(output, previous, current, *, designer=False, stop=None):
+def selected_files(output, previous, current, *, designer=False, stop=None, project=None, baseline=None):
     if scope := selection(previous, current):
-        if files := matching_files(output, scope, stop):
+        if files := matching_files(output, scope, stop, project=project, baseline=baseline):
             return files
     # 设计器返回的复合资源不一定有独立版本。仅在未删除或重命名对象时使用实际增量文件。
     if (designer and previous.configuration and previous.configuration == current.configuration
@@ -111,7 +138,7 @@ def selected_files(output, previous, current, *, designer=False, stop=None):
         return {rel for rel in inventory(output, stop=stop) if not foreign(rel)} or None
 
 
-def matching_files(output, scope, stop=None):
+def matching_files(output, scope, stop=None, *, project=None, baseline=None):
     files = set()
     for path in scope.files:
         # 表单布局和模块共用版本号，--update 可以只返回其中之一。缺少另一份文件不代表删除。
@@ -125,7 +152,55 @@ def matching_files(output, scope, stop=None):
             folder = checked(output / prefix)
             if folder.is_dir():
                 files.update(rel for rel in inventory(folder, prefix=prefix, stop=stop) if not foreign(rel))
+    known = template_files(baseline) if scope.contents else {}
+    for prefix in scope.contents:
+        received = content_file(output, prefix, project, known.get(prefix, set()))
+        if not received:
+            return None
+        files.add(received)
     return files
+
+
+def template_files(baseline):
+    """Files of each template in the snapshot, by the folder of its description."""
+    known = {}
+    for rel in baseline or ():
+        parts = rel.split("/")
+        if len(parts) > 5 and parts[2] == "Templates" and parts[4] == "Ext":
+            known.setdefault("/".join(parts[:4]), set()).add(rel)
+    return known
+
+
+def template_type(output, prefix, project):
+    """Тип макета из выгрузки, а если описание не менялось - из проекта."""
+    descriptor = prefix + ".xml"
+    for root in (output, project):
+        try:
+            path = checked(root / descriptor) if root else None
+            if not path or not path.is_file():
+                continue
+            return xml(path).findtext("./*/Properties/TemplateType", "")
+        except (ET.ParseError, OSError, ValueError):
+            return ""
+    return ""
+
+
+def content_file(output, prefix, project, known):
+    """The one content file of a template, when the export and the snapshot prove which file it is."""
+    # У макета одна запись версии содержимого, но рядом с ним бывают спутники без собственной версии.
+    # Поэтому годится только ответ ровно с одним файлом известного типа, и только если в снимке
+    # у этого макета не было другого файла: иначе прежний файл или спутник остался бы незамеченным.
+    folder = checked(output / prefix / "Ext")
+    if not folder.is_dir():
+        return None
+    with os.scandir(folder) as entries:
+        found = [(entry.name, entry.is_file(follow_symlinks=False)) for entry in entries]
+    if len(found) != 1 or not found[0][1]:
+        return None
+    if CONTENT_FILES.get(template_type(output, prefix, project)) != found[0][0]:
+        return None
+    received = prefix + "/Ext/" + found[0][0]
+    return received if known == {received} else None
 
 
 def unchanged(output, rel, baseline, stop):
