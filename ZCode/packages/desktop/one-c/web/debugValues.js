@@ -595,7 +595,7 @@ window.createDebugValues = ({ bodies, request, panel, debugContext, current, emp
       const row = rowAt(e);
       if (!row || e.target.closest("button, .dbgWatchEdit")) return;
       if (!row.depth && e.target.closest("[data-dbg-name]"))
-        editWatch(row.value.name, e.target.closest("[data-dbg-name]").querySelector("span"));
+        void editWatch(row.value.name, e.target.closest("[data-dbg-name]").querySelector("span"));
       else if (row.value.type) displayValue(row.value);
     };
     renderValues();
