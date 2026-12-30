@@ -94,6 +94,7 @@ class Update:
         self.review_files = {}
         self.full_review_files = {}
         self.review_generations = {}
+        self.review_full_dumps = set()
         self.review_accepted = False
         self.inputs = {}
         self.load_steps = {}
@@ -522,6 +523,9 @@ class Update:
                 archive = FullPlan(tr("выбрано полное обновление"))
             elif name not in self.indexes:
                 archive = FullPlan(tr("расширение отсутствует в базе"))
+            elif current is None and not previous:
+                # 旧快照没有索引，代次又未能确认，不能再用它计算增量。
+                archive = FullPlan(tr("нет проверенной версии проекта для сравнения"))
             elif current is None:
                 # 兼容旧快照。8.3 的扩展部分导入需要原索引，否则生成新索引时可能报告结构损坏。
                 if not any(changed_files(previous["files"], files)):
@@ -596,7 +600,7 @@ class Update:
         for name, files in self.review_files.items():
             self.baselines[name] = dict(version=self.indexes[name].version, files=files)
         # 只有用户选择继续更新时才读取完整导出。窗口关闭后临时目录即被删除。
-        for name in self.review_generations:
+        for name in self.review_full_dumps:
             if name not in self.review_files:
                 source = review.targets[self.projects[name]["id"]][1]
                 self.check_full_dump(name, source, activity)
@@ -848,9 +852,13 @@ class Update:
             if not review.rows and not alerts:
                 self.match_unchanged(folder, base, scopes, compared, activity)
                 return None
-            if self.mode == "auto":
-                self.review_generations = {name: self.generations[name] for name in scopes if self.generations.get(name)}
             # The decision resumes the whole batch, including its initially unchanged projects.
+            if self.mode == "auto":
+                # 没有传入改动的扩展也可能要装载本地改动，等待期间同事的修改不能被覆盖。
+                self.review_generations = {name: generation for name, generation in self.generations.items() if generation}
+                # 只有比较过的项目才有完整导出目录。
+                self.review_full_dumps = {name for name, paths in scopes.items()
+                                          if not paths and self.generations.get(name)}
             if self.body.get("verifyReview"):
                 self.review_versions = state
                 self.review_hashes = {name: self.file_hashes(name, activity) for name in self.projects}
