@@ -753,7 +753,7 @@ class Update:
             if not same and not (paths and all(files.get(rel) == received.get(rel) for rel in paths)):
                 continue
             if not self.check_generation(folder, base, name, activity, generation):
-                continue
+                raise ValueError(tr("Во время сравнения база изменилась. Повторите синхронизацию."))
             if same:
                 self.matched_files[name] = files
             else:

@@ -1412,7 +1412,6 @@
   "Конструкции запроса": "Query constructs",
   "Контекст · {label}": "Context · {label}",
   "Контекстное меню": "Context menu",
-  "Контрольные суммы выгрузки · {value} · SHA-256 · Потоков: {threads}": "Export checksums · {value} · SHA-256 · Threads: {threads}",
   "Конфигуратор": "Designer",
   "Конфигуратор проверит модули основной конфигурации в базе. Файлы проекта, черновики и внешние обработки в проверку не входят.": "Designer will check modules of the main configuration in the database. Project files, drafts and external data processors are excluded.",
   "Конфигуратор, один поток": "Designer, one thread",
