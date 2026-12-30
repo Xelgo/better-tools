@@ -19,7 +19,7 @@ import project_writes
 from base_status import changed_objects
 from event_log import EventLog
 from incremental import FullPlan, PartialPlan, VersionIndex, command_line_plan, module_plan, zip_steps
-from incoming import selected_files, selection
+from incoming import Incomplete, selected_files, selection, template_files
 from infobase_sync import Update
 from metadata_merge import Comparison
 from merge_support import RULES
@@ -793,7 +793,7 @@ class Incremental(unittest.TestCase):
                          f'<Metadata name="{owner}.{slot}" id="resource" configVersion="b"/>')
                 previous = VersionIndex(self.index.text.replace("</ConfigVersions>", entry + "</ConfigVersions>"))
                 current = VersionIndex(previous.text.replace('configVersion="b"', 'configVersion="c"'))
-                self.assertIsNone(selected_files(self.root, previous, current))
+                self.assertIncomplete(selected_files(self.root, previous, current))
                 (self.root / path).parent.mkdir(parents=True)
                 (self.root / path).write_bytes(b"<Resource/>")
                 self.assertEqual(selected_files(self.root, previous, current), {path})
@@ -849,7 +849,7 @@ class Incremental(unittest.TestCase):
                     rows.append((owner + "." + suffix.rsplit(".", 1)[0], "part", 1))
                 previous = self.index_with(*rows)
                 current = self.index_with(*rows, (owner + "." + suffix, "new", 2))
-                self.assertIsNone(selected_files(self.root, previous, current))
+                self.assertIncomplete(selected_files(self.root, previous, current))
                 self.put(path, "data")
                 self.assertEqual(selected_files(self.root, previous, current), {path})
                 current.descriptors.clear()
@@ -858,9 +858,23 @@ class Incremental(unittest.TestCase):
             current = self.index_with(config, (config[0] + "." + slot, "resource", 2))
             previous = self.index_with(config)
             path = f"Ext/{slot}.xml"
-            self.assertIsNone(selected_files(self.root, previous, current))
+            self.assertIncomplete(selected_files(self.root, previous, current))
             self.put(path, "<Interface/>")
             self.assertEqual(selected_files(self.root, previous, current), {path})
+
+    def assertIncomplete(self, paths):
+        """The answer lacks a promised file, so asking for the object by name may complete it."""
+        self.assertIsInstance(paths, Incomplete)
+        self.assertFalse(paths)
+
+    @staticmethod
+    def template_description(kind):
+        return ('<MetaDataObject><Template uuid="print"><Properties><Name>Печать</Name>'
+                f"<TemplateType>{kind}</TemplateType></Properties></Template></MetaDataObject>")
+
+    def snapshot_of(self, *rels):
+        """Hashes of the project files as they were at the last synchronization."""
+        return {rel: sha256((self.root / rel).read_bytes()).hexdigest() for rel in rels}
 
     def template_delta(self, kind="SpreadsheetDocument", content="Template.xml", body="<document/>", folder="delta"):
         """A data processor with one template whose content version changed in the base."""
@@ -868,8 +882,7 @@ class Incremental(unittest.TestCase):
         self.put(owner + ".xml", '<MetaDataObject><DataProcessor uuid="owner"><Properties><Name>Обработка</Name>'
                                  '</Properties><ChildObjects><Template>Печать</Template></ChildObjects>'
                                  '</DataProcessor></MetaDataObject>')
-        self.put(template + ".xml", '<MetaDataObject><Template uuid="print"><Properties><Name>Печать</Name>'
-                                    f"<TemplateType>{kind}</TemplateType></Properties></Template></MetaDataObject>")
+        self.put(template + ".xml", self.template_description(kind))
         self.put(template + "/Ext/" + content, "old")
         rows = [("Configuration.Демо", "cfg", 1), ("DataProcessor.Обработка", "owner", 1),
                 ("DataProcessor.Обработка.Template.Печать", "print", 1)]
@@ -879,65 +892,106 @@ class Incremental(unittest.TestCase):
         (output / template / "Ext").mkdir(parents=True)
         if body is not None:
             (output / template / "Ext" / content).write_text(body, encoding="utf-8")
-        return previous, current, output, template + "/Ext/" + content
+        return previous, current, output, template + ".xml", template + "/Ext/" + content
 
     def test_template_content_comes_from_the_delta(self):
         for kind, content in (("SpreadsheetDocument", "Template.xml"), ("TextDocument", "Template.txt")):
             with self.subTest(content=content):
-                previous, current, output, rel = self.template_delta(kind, content, folder=kind)
+                previous, current, output, descriptor, rel = self.template_delta(kind, content, folder=kind)
                 self.assertEqual(selection(previous, current).contents,
                                  {"DataProcessors/Обработка/Templates/Печать"})
-                baseline = {rel: sha256(b"old").hexdigest()}
-                self.assertEqual(selected_files(output, previous, current, project=self.root, baseline=baseline),
-                                 {rel})
-                # Без снимка нельзя доказать, что прежнего файла с другим именем не было.
+                self.assertEqual(selected_files(output, previous, current, project=self.root,
+                                                baseline=self.snapshot_of(descriptor, rel)), {rel})
+                # Без снимка нельзя доказать ни тип макета, ни прежний файл.
                 self.assertIsNone(selected_files(output, previous, current, project=self.root))
 
+    def test_stale_template_descriptor_needs_a_full_dump(self):
+        previous, current, output, descriptor, rel = self.template_delta()
+        saved = self.snapshot_of(descriptor, rel)
+        # Описание правили в проекте: его тип больше не описывает базу, а имя файла у многих типов совпадает.
+        self.put(descriptor, self.template_description("DataCompositionSchema"))
+        self.assertIsNone(selected_files(output, previous, current, project=self.root, baseline=saved))
+        # Описание пришло в выгрузке: тип берётся из базы, и правка проекта не мешает.
+        (output / descriptor).write_text(self.template_description("SpreadsheetDocument"), encoding="utf-8")
+        self.assertEqual(selected_files(output, previous, current, project=self.root, baseline=saved), {rel})
+
     def test_template_companions_need_a_full_dump(self):
-        previous, current, output, rel = self.template_delta()
+        previous, current, output, descriptor, rel = self.template_delta()
         (output / rel).parent.joinpath("Template").mkdir()
         (output / rel).parent.joinpath("Template/ru.html").write_text("page", encoding="utf-8")
-        baseline = {rel: sha256(b"old").hexdigest()}
-        self.assertIsNone(selected_files(output, previous, current, project=self.root, baseline=baseline))
+        self.assertIsNone(selected_files(output, previous, current, project=self.root,
+                                         baseline=self.snapshot_of(descriptor, rel)))
         # Тип, у которого спутники бывают, не доказывает их отсутствие даже единственным файлом.
-        previous, current, output, rel = self.template_delta("HTMLDocument", folder="html")
+        previous, current, output, descriptor, rel = self.template_delta("HTMLDocument", folder="html")
         self.assertIsNone(selected_files(output, previous, current, project=self.root,
-                                         baseline={rel: sha256(b"old").hexdigest()}))
+                                         baseline=self.snapshot_of(descriptor, rel)))
 
-    def test_template_content_without_the_file_needs_a_full_dump(self):
-        previous, current, output, rel = self.template_delta(body=None)
-        self.assertIsNone(selected_files(output, previous, current, project=self.root,
-                                         baseline={rel: sha256(b"old").hexdigest()}))
+    def test_template_type_changed_with_the_same_file_name(self):
+        previous, current, output, descriptor, rel = self.template_delta("HTMLDocument", folder="pages")
+        pages = "DataProcessors/Обработка/Templates/Печать/Ext/Template/ru.html"
+        self.put(pages, "page")
+        saved = self.snapshot_of(descriptor, rel, pages)
+        self.assertEqual(template_files(saved)["DataProcessors/Обработка/Templates/Печать"], {rel, pages})
+        # Тип сменился на табличный документ: имя файла то же, а страницы прежнего типа остались бы в проекте.
+        (output / descriptor).write_text(self.template_description("SpreadsheetDocument"), encoding="utf-8")
+        self.assertIsNone(selected_files(output, previous, current, project=self.root, baseline=saved))
+        # В снимке спутников не было: подмены типа не видно, и файл берётся из выгрузки.
+        self.assertEqual(selected_files(output, previous, current, project=self.root,
+                                        baseline=self.snapshot_of(descriptor, rel)), {rel})
 
-    def test_changed_template_type_leaves_no_stale_file(self):
-        previous, current, output, rel = self.template_delta("TextDocument", "Template.txt", folder="type")
-        descriptor = "DataProcessors/Обработка/Templates/Печать.xml"
+    def test_template_type_changed_leaves_no_stale_file(self):
+        previous, current, output, descriptor, rel = self.template_delta("TextDocument", "Template.txt", folder="type")
+        saved = self.snapshot_of(descriptor, rel)
         # В базе тип сменился: содержимое теперь Template.xml, а в проекте и снимке - прежний Template.txt.
         (output / rel).unlink()
         (output / rel).with_name("Template.xml").write_text("<document/>", encoding="utf-8")
-        (output / descriptor).write_text('<MetaDataObject><Template uuid="print"><Properties><Name>Печать</Name>'
-                                         "<TemplateType>SpreadsheetDocument</TemplateType></Properties>"
-                                         "</Template></MetaDataObject>", encoding="utf-8")
-        self.assertIsNone(selected_files(output, previous, current, project=self.root,
-                                         baseline={rel: sha256(b"old").hexdigest()}))
-        # Прежний файл с тем же именем принимается: подмены типа нет.
-        (output / rel).with_name("Template.xml").unlink()
-        (output / descriptor).unlink()
-        (output / rel).write_text("<document/>", encoding="utf-8")
-        self.assertEqual(selected_files(output, previous, current, project=self.root,
-                                        baseline={rel: sha256(b"old").hexdigest()}), {rel})
+        (output / descriptor).write_text(self.template_description("SpreadsheetDocument"), encoding="utf-8")
+        self.assertIsNone(selected_files(output, previous, current, project=self.root, baseline=saved))
 
-    def test_template_content_change_keeps_the_delta(self):
+    def test_template_content_without_the_file_asks_for_the_object(self):
+        previous, current, output, descriptor, rel = self.template_delta(body=None)
+        saved = self.snapshot_of(descriptor, rel)
+        # Ответ неполный: файла нет вовсе, и запрос объекта по имени может его дополнить.
+        self.assertIncomplete(selected_files(output, previous, current, project=self.root, baseline=saved))
+        # Отказ выгрузки запрос не исправит: лишний файл рядом с содержимым.
+        (output / rel).parent.joinpath("Template").mkdir()
+        (output / rel).parent.joinpath("Template/ru.html").write_text("page", encoding="utf-8")
+        self.assertIsNone(selected_files(output, previous, current, project=self.root, baseline=saved))
+
+    def test_incomplete_answer_of_one_template_is_not_a_refusal(self):
+        previous, current, output, descriptor, rel = self.template_delta()
+        rows = [("Configuration.Демо", "cfg", 1), ("DataProcessor.Обработка", "owner", 1),
+                ("DataProcessor.Обработка.Template.Печать", "print", 1),
+                ("DataProcessor.Обработка.Template.Таблица", "table", 1)]
+        previous = self.index_with(*rows, ("DataProcessor.Обработка.Template.Печать.Template", "content", 1),
+                                   ("DataProcessor.Обработка.Template.Таблица.Template", "second", 1))
+        current = self.index_with(*rows, ("DataProcessor.Обработка.Template.Печать.Template", "content", 2),
+                                  ("DataProcessor.Обработка.Template.Таблица.Template", "second", 2))
+        self.assertEqual(len(previous.differences(current)), 2)
+        # Один макет пришёл целиком, второго в ответе нет: ответ неполный, и запрос объекта уместен.
+        self.assertIncomplete(selected_files(output, previous, current, project=self.root,
+                                             baseline=self.snapshot_of(descriptor, rel)))
+
+    def test_designer_keeps_the_export_inventory_for_template_content(self):
+        previous, current, output, descriptor, rel = self.template_delta("HTMLDocument", folder="designer")
+        (output / rel).parent.joinpath("Template").mkdir()
+        (output / rel).parent.joinpath("Template/ru.html").write_text("page", encoding="utf-8")
+        saved = self.snapshot_of(descriptor, rel)
+        # Правило содержимого отказывает: рядом с файлом спутники.
+        self.assertIsNone(selected_files(output, previous, current, project=self.root, baseline=saved))
+        # Конфигуратор и раньше отдавал все файлы ответа: для него ничего не меняется.
+        self.assertEqual(selected_files(output, previous, current, designer=True, project=self.root, baseline=saved),
+                         {rel, rel.replace("Template.xml", "Template/ru.html")})
+
+    def template_sync(self, kind="SpreadsheetDocument"):
+        """A data processor with one template whose content version changed in the base."""
         self.configure_source()
         owner, template = "DataProcessors/Обработка", "DataProcessors/Обработка/Templates/Печать"
-        content = template + "/Ext/Template.xml"
         self.put(owner + ".xml", '<MetaDataObject><DataProcessor uuid="owner"><Properties><Name>Обработка</Name>'
                                  '</Properties><ChildObjects><Template>Печать</Template></ChildObjects>'
                                  '</DataProcessor></MetaDataObject>')
-        self.put(template + ".xml", '<MetaDataObject><Template uuid="print"><Properties><Name>Печать</Name>'
-                                    "<TemplateType>SpreadsheetDocument</TemplateType></Properties>"
-                                    "</Template></MetaDataObject>")
-        self.put(content, "<document/>")
+        self.put(template + ".xml", self.template_description(kind))
+        self.put(template + "/Ext/Template.xml", "<document/>")
         entries = ('<Metadata name="DataProcessor.Обработка" id="owner" configVersion="old"/>'
                    '<Metadata name="DataProcessor.Обработка.Template.Печать" id="print" configVersion="old"/>'
                    '<Metadata name="DataProcessor.Обработка.Template.Печать.Template" id="content" configVersion="old"/>')
@@ -945,27 +999,125 @@ class Incremental(unittest.TestCase):
         update = Update(self.workspace, self.app, self.projects, dict(command="update", engine="ibcmd"))
         update.generations[""] = "a" * 40
         update.record("", previous)
-        # Изменились описание обработки и содержимое макета, описание макета осталось прежним.
-        description = (self.root / (owner + ".xml")).read_text(encoding="utf-8").replace(
-            "<Name>Обработка</Name>", "<Name>Обработка</Name><Comment>New</Comment>")
-        returned = {owner + ".xml": description, content: "<document><rows/></document>"}
         current = (previous.text.replace('id="owner" configVersion="old"', 'id="owner" configVersion="new"')
                    .replace('id="content" configVersion="old"', 'id="content" configVersion="new"'))
+        description = (self.root / (owner + ".xml")).read_text(encoding="utf-8").replace(
+            "<Name>Обработка</Name>", "<Name>Обработка</Name><Comment>New</Comment>")
+        return update, owner + ".xml", description, template + "/Ext/Template.xml", current
 
-        def delta(folder, base, output, name, baseline, callback):
-            for rel, data in returned.items():
-                (output / rel).parent.mkdir(parents=True, exist_ok=True)
-                (output / rel).write_text(data, encoding="utf-8")
+    def ibsrv_session(self, delta):
+        """An ibsrv base: the versions come from the delta, the files from the export."""
+        agent = SimpleNamespace(autonomous=True, label="ibsrv")
+        for target, value in {"platform_execution.active_session": dict(return_value=agent),
+                              "infobase_sync.generation_id": dict(return_value="b" * 40),
+                              "infobase_sync.configuration_changes": dict(
+                                  return_value="Modified: DataProcessor.Обработка"),
+                              "infobase_sync.export_delta": dict(side_effect=delta)}.items():
+            self.enterContext(patch(target, **value))
+
+    def test_ibsrv_completes_the_template_content_by_a_request(self):
+        update, owner, description, content, current = self.template_sync()
+        changed = "<document><rows/></document>"
+
+        def delta(folder, base, output, name, previous, callback):
+            # Ответ без файла содержимого: описание объекта есть, содержимого макета нет.
+            (output / owner).parent.mkdir(parents=True, exist_ok=True)
+            (output / owner).write_text(description, encoding="utf-8")
             (output / "ConfigDumpInfo.xml").write_text(current, encoding="utf-8")
+
+        def supplement(folder, base, output, name, objects, callback):
+            self.assertIn("DataProcessor.Обработка", objects)
+            (output / content).parent.mkdir(parents=True, exist_ok=True)
+            (output / content).write_text(changed, encoding="utf-8")
+
+        self.ibsrv_session(delta)
+        with patch("infobase_sync.export_objects", side_effect=supplement) as selective, \
+                patch("infobase_sync.export", side_effect=AssertionError("unexpected full export")), \
+                closing(update.before(self.folder, update.base, self.activity)) as review:
+            selective.assert_called_once()
+            self.assertEqual({row["file"] for row in review.rows}, {owner, content})
+            review.apply([row["id"] for row in review.rows])
+            update.accept_review(review, self.activity)
+        self.assertEqual((self.root / content).read_text(encoding="utf-8"), changed)
+        self.assertEqual(update.prepare([("", self.root)], self.folder, self.activity, folder=self.folder), [])
+        self.assertEqual(update.saved("")["files"][content], sha256(changed.encode()).hexdigest())
+
+    def test_ibsrv_refusal_of_the_template_content_needs_no_request(self):
+        update, owner, description, content, current = self.template_sync("HTMLDocument")
+        changed = "<document><rows/></document>"
+
+        def delta(folder, base, output, name, previous, callback):
+            (output / owner).parent.mkdir(parents=True, exist_ok=True)
+            (output / owner).write_text(description, encoding="utf-8")
+            # Рядом с содержимым пришла папка спутников: такой ответ запрос не дополнит.
+            (output / content).parent.mkdir(parents=True, exist_ok=True)
+            (output / content).write_text(changed, encoding="utf-8")
+            (output / content[:-4]).mkdir()
+            (output / (content[:-4] + "/ru.html")).write_text("page", encoding="utf-8")
+            (output / "ConfigDumpInfo.xml").write_text(current, encoding="utf-8")
+
+        def full(folder, base, output, **kwargs):
+            copytree(self.root, output)
+            (output / owner).write_text(description, encoding="utf-8")
+            (output / content).write_text(changed, encoding="utf-8")
+            (output / "ConfigDumpInfo.xml").write_text(current, encoding="utf-8")
+
+        self.ibsrv_session(delta)
+        with patch("infobase_sync.export_objects", side_effect=AssertionError("extra export")) as selective, \
+                patch("infobase_sync.export", side_effect=full) as export, \
+                closing(update.before(self.folder, update.base, self.activity)) as review:
+            selective.assert_not_called()
+            export.assert_called_once()
+            self.assertEqual({row["file"] for row in review.rows}, {owner, content})
+            review.apply([row["id"] for row in review.rows])
+            update.accept_review(review, self.activity)
+        self.assertEqual(update.prepare([("", self.root)], self.folder, self.activity, folder=self.folder), [])
+        self.assertEqual(update.saved("")["files"][content], sha256(changed.encode()).hexdigest())
+
+    def test_extension_template_content_comes_from_the_delta(self):
+        folder = self.folder / "Расширение"
+        (folder / "Configuration.xml").parent.mkdir(parents=True)
+        (folder / "Configuration.xml").write_text(
+            '<MetaDataObject><Configuration uuid="ext"><Properties><Name>Расширение</Name></Properties>'
+            "</Configuration></MetaDataObject>", encoding="utf-8")
+        owner, template = "DataProcessors/Обработка", "DataProcessors/Обработка/Templates/Печать"
+        content = template + "/Ext/Template.xml"
+        for rel, data in {owner + ".xml": '<MetaDataObject><DataProcessor uuid="owner"><Properties>'
+                                          '<Name>Обработка</Name></Properties><ChildObjects>'
+                                          "<Template>Печать</Template></ChildObjects></DataProcessor></MetaDataObject>",
+                          template + ".xml": self.template_description("SpreadsheetDocument"),
+                          content: "<document/>"}.items():
+            (folder / rel).parent.mkdir(parents=True, exist_ok=True)
+            (folder / rel).write_text(data, encoding="utf-8")
+        entries = ('<Metadata name="Configuration.Расширение" id="ext" configVersion="1"/>'
+                   '<Metadata name="DataProcessor.Обработка" id="owner" configVersion="1"/>'
+                   '<Metadata name="DataProcessor.Обработка.Template.Печать" id="print" configVersion="1"/>'
+                   '<Metadata name="DataProcessor.Обработка.Template.Печать.Template" id="content" configVersion="1"/>')
+        previous = VersionIndex("<ConfigDumpInfo><ConfigVersions>" + entries + "</ConfigVersions></ConfigDumpInfo>")
+        current = VersionIndex(previous.text.replace('id="content" configVersion="1"', 'id="content" configVersion="2"'))
+        project = dict(id="Расширение", owner="main", label="Расширение", kind="extension", path=str(folder))
+        update = Update(self.workspace, dict(self.app, updates=["Расширение"]), [project],
+                        dict(command="update", engine="ibcmd"))
+        update.generations["Расширение"] = "a" * 40
+        update.record("Расширение", previous)
+        changed = "<document><rows/></document>"
+
+        def delta(folder, base, output, name, previous, callback):
+            (output / content).parent.mkdir(parents=True)
+            (output / content).write_text(changed, encoding="utf-8")
+            (output / "ConfigDumpInfo.xml").write_text(current.text, encoding="utf-8")
 
         for target, value in {"infobase_sync.generation_id": dict(return_value="b" * 40),
                               "infobase_sync.export_delta": dict(side_effect=delta),
                               "infobase_sync.export": dict(side_effect=AssertionError("full export"))}.items():
             self.enterContext(patch(target, **value))
         with closing(update.before(self.folder, update.base, self.activity)) as review:
-            self.assertEqual({row["file"] for row in review.rows}, set(returned))
+            self.assertEqual({row["file"] for row in review.rows}, {content})
             review.apply([row["id"] for row in review.rows])
-        self.assertEqual((self.root / content).read_text(encoding="utf-8"), returned[content])
+            update.accept_review(review, self.activity)
+        self.assertEqual((folder / content).read_text(encoding="utf-8"), changed)
+        self.assertEqual(update.prepare([("Расширение", folder)], self.folder, self.activity, folder=self.folder), [])
+        self.assertEqual(update.saved("Расширение")["files"][content], sha256(changed.encode()).hexdigest())
 
     def full_dump_review(self, supplier=None):
         update = self.sync_fixture()
@@ -1454,7 +1606,7 @@ class Incremental(unittest.TestCase):
             for rel, text in files.items():
                 (output / rel).parent.mkdir(parents=True, exist_ok=True)
                 (output / rel).write_text("// new" if rel == module else text, encoding="utf8")
-            self.assertIsNone(selected_files(output, previous, current))
+            self.assertIncomplete(selected_files(output, previous, current))
             (output / indexes).parent.mkdir(parents=True)
             (output / indexes).write_bytes(b"<AdditionalIndexes/>")
             (output / "ConfigDumpInfo.xml").write_text(current.text, encoding="utf8")

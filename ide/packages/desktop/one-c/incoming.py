@@ -29,12 +29,18 @@ CONTENT_FILES = {
     "DataCompositionAppearanceTemplate": "Template.xml",
     "DataCompositionSchema": "Template.xml",
     "GeographicalSchema": "Template.xml",
-    "GraphicalSchema": "Template.xml",
     "SpreadsheetDocument": "Template.xml",
     "TextDocument": "Template.txt",
 }
 
+# В ответе нет обещанного файла: запрос объекта по имени может его дополнить.
+MISSING = object()
+
 EMPTY_MODULES = {sha256(raw).hexdigest() for raw in (b"", BOM_UTF8)}
+
+
+class Incomplete(set):
+    """The answer has no file that the index promised, so asking for the object by name may complete it."""
 
 
 @dataclass
@@ -128,24 +134,29 @@ def selection(previous, current):
 
 
 def selected_files(output, previous, current, *, designer=False, stop=None, project=None, baseline=None):
+    files = None
     if scope := selection(previous, current):
-        if files := matching_files(output, scope, stop, project=project, baseline=baseline):
+        files = matching_files(output, scope, stop, project=project, baseline=baseline)
+        if files:
             return files
     # 设计器返回的复合资源不一定有独立版本。仅在未删除或重命名对象时使用实际增量文件。
     if (designer and previous.configuration and previous.configuration == current.configuration
             and not previous.removed_from(current)
             and all(current.rows[uid][0] == row[0] for uid, row in previous.rows.items())):
         return {rel for rel in inventory(output, stop=stop) if not foreign(rel)} or None
+    return files
 
 
 def matching_files(output, scope, stop=None, *, project=None, baseline=None):
     files = set()
+    missing = False
     for path in scope.files:
         # 表单布局和模块共用版本号，--update 可以只返回其中之一。缺少另一份文件不代表删除。
         candidates = (path, path[:-4] + "/Module.bsl") if path.endswith("/Ext/Form.xml") else (path,)
         received = {rel for rel in candidates if checked(output / rel).is_file()}
         if not received:
-            return None
+            missing = True
+            continue
         files.update(received)
         if path.endswith("/Ext/Form.xml"):
             prefix = path[:-4] + "/Items/"
@@ -153,12 +164,19 @@ def matching_files(output, scope, stop=None, *, project=None, baseline=None):
             if folder.is_dir():
                 files.update(rel for rel in inventory(folder, prefix=prefix, stop=stop) if not foreign(rel))
     known = template_files(baseline) if scope.contents else {}
+    refused = False
     for prefix in scope.contents:
-        received = content_file(output, prefix, project, known.get(prefix, set()))
-        if not received:
-            return None
-        files.add(received)
-    return files
+        received = content_file(output, prefix, project, known.get(prefix, set()), baseline)
+        if received is MISSING:
+            missing = True
+        elif not received:
+            refused = True
+        else:
+            files.add(received)
+    # Недополученный файл может прийти в ответе на запрос объекта, а отказ запрос не исправит.
+    if refused:
+        return None
+    return Incomplete() if missing else files
 
 
 def template_files(baseline):
@@ -171,33 +189,39 @@ def template_files(baseline):
     return known
 
 
-def template_type(output, prefix, project):
-    """Тип макета из выгрузки, а если описание не менялось - из проекта."""
+def template_type(output, prefix, project, baseline):
+    """Тип макета из выгрузки, а если описание не менялось - из проекта, сверенного со снимком."""
     descriptor = prefix + ".xml"
-    for root in (output, project):
-        try:
-            path = checked(root / descriptor) if root else None
-            if not path or not path.is_file():
-                continue
+    try:
+        path = checked(output / descriptor)
+        if path.is_file():
             return xml(path).findtext("./*/Properties/TemplateType", "")
-        except (ET.ParseError, OSError, ValueError):
+        # Описание вне выгрузки - это описание из снимка. Иначе устаревший файл выдал бы чужой тип.
+        if not project or (baseline or {}).get(descriptor) is None:
             return ""
-    return ""
+        path = checked(project / descriptor)
+        if not path.is_file() or file_digest(path, None) != baseline[descriptor]:
+            return ""
+        return xml(path).findtext("./*/Properties/TemplateType", "")
+    except (ET.ParseError, OSError, ValueError):
+        return ""
 
 
-def content_file(output, prefix, project, known):
+def content_file(output, prefix, project, known, baseline):
     """The one content file of a template, when the export and the snapshot prove which file it is."""
     # У макета одна запись версии содержимого, но рядом с ним бывают спутники без собственной версии.
     # Поэтому годится только ответ ровно с одним файлом известного типа, и только если в снимке
     # у этого макета не было другого файла: иначе прежний файл или спутник остался бы незамеченным.
     folder = checked(output / prefix / "Ext")
-    if not folder.is_dir():
-        return None
-    with os.scandir(folder) as entries:
-        found = [(entry.name, entry.is_file(follow_symlinks=False)) for entry in entries]
+    found = []
+    if folder.is_dir():
+        with os.scandir(folder) as entries:
+            found = [(entry.name, entry.is_file(follow_symlinks=False)) for entry in entries]
+    if not found:
+        return MISSING
     if len(found) != 1 or not found[0][1]:
         return None
-    if CONTENT_FILES.get(template_type(output, prefix, project)) != found[0][0]:
+    if CONTENT_FILES.get(template_type(output, prefix, project, baseline)) != found[0][0]:
         return None
     received = prefix + "/Ext/" + found[0][0]
     return received if known == {received} else None
