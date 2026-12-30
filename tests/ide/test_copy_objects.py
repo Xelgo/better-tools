@@ -1011,3 +1011,19 @@ class Objects(unittest.TestCase):
             const project = pathOf(selected)[0];
             return selected === (project.byPath.get('Configuration.xml') || project);
         }"""))
+        # With the tree linked to the editor the neighbouring tab must not clear a search started during undo.
+        page.evaluate("$('linkWithEditor').click()")
+        self.assertEqual(page.evaluate("$('linkWithEditor').ariaPressed"), "true")
+        select("Товары")
+        page.keyboard.press("ControlOrMeta+c")
+        expect(page.locator("#status")).to_contain_text("Скопировано элементов")
+        page.keyboard.press("ControlOrMeta+v")
+        page.click("#wsApply")
+        tree.get_by_text("Товары1", exact=True).click()
+        page.wait_for_function("() => active?.ready && active.path === 'Catalogs/Товары1.xml'")
+        tree.get_by_text("Товары1", exact=True).click(button="right")
+        page.route("**/api/objects", search_before_reply, times=1)
+        page.locator("#context").get_by_role("menuitem", name="Отменить вставку").click()
+        expect(page.locator("#status")).to_contain_text("Вставка отменена")
+        page.wait_for_function("() => active?.ready && active.path !== 'Catalogs/Товары1.xml'")
+        self.assertEqual(page.input_value("#filter"), "Обмен")

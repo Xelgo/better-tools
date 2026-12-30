@@ -42,10 +42,10 @@ window.objectClipboard = (() => {
     const closed = tabs.filter(t => t.path !== path && paths.includes(t.path) && !t.dirty && !t.saving).map(ownerTab);
     // Closing the tabs of the copy counts as navigation too, so the tracking starts again after it.
     const stayed = unchanged();
-    // The neighbouring tab becomes active as on ordinary closing. It moves the tree by itself, so the owner goes last.
-    const activation = closed.length ? closeOwners(closed, nextTab(closed)) : null;
+    // The neighbouring tab becomes active as on ordinary closing, but the tree is for the owner or the user's search.
+    if (closed.length) closeOwners(closed, nextTab(closed), false, true);
     unchanged = trackNavigation();
-    await Promise.all([activation, window.refreshBorrowedMetadata(project, [path])]);
+    await window.refreshBorrowedMetadata(project, [path]);
     if (stayed && unchanged()) locate(project.byPath.get(path) || project);
     status(tr("Вставка отменена"));
   }

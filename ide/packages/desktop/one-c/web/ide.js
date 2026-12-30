@@ -377,11 +377,9 @@ function drawTabs(){
   usageSearch.drafts();
   moduleSearch.drafts();
 }
-function closeOwners(owners, next, reopening = false){
+function closeOwners(owners, next, reopening = false, keepTree = false){
   const removing = new Set(owners);
   const closed = tabs.filter(t=>removing.has(ownerTab(t)));
-  // The caller may wait for the new tab: its tree move has happened by then.
-  let activation;
   ++treeRequest;
   tabs.splice(0,tabs.length,...tabs.filter(t=>!removing.has(ownerTab(t))));
   for (const t of closed) if (t.mode === "form") formCoreBridge.leave(t);
@@ -395,7 +393,7 @@ function closeOwners(owners, next, reopening = false){
   if (!active || removing.has(ownerTab(active))) {
     active=null;
     editor?.setModel(null);
-    if (next) activation = activate(next.lastView || next, true).catch(e => notice(e.message));
+    if (next) activate(next.lastView || next, true, false, keepTree).catch(e => notice(e.message));
     else {
       $("objectModes").hidden = $("formModes").hidden = $("bslStatus").hidden = true;
       $("objectPage").replaceChildren();
@@ -424,7 +422,6 @@ function closeOwners(owners, next, reopening = false){
   drawTabs();
   refreshActions();
   if (!reopening) tabBar.persist(ownerTab(active) || next);
-  return activation;
 }
 function getDraft(n, mode) {
   if (projects.replacing(n.workspaceId)) {
@@ -618,7 +615,7 @@ function refreshDocumentAccess(t) {
   else if (t.mode === "sheet") sheetEditor.render(t);
   else if (t.doc) paintDocument(t);
 }
-async function activate(t, fromTabs = false, restoring = false) {
+async function activate(t, fromTabs = false, restoring = false, keepTree = false) {
   if (!restoring) panelDock.focusEditor?.(false);
   // Restoring the previous tab must not cancel a selection still waiting for expand().
   if (!restoring) ++treeRequest;
@@ -662,7 +659,7 @@ async function activate(t, fromTabs = false, restoring = false) {
     structured = form || mode === "object",
     visual = structured || visualFiles.includes(mode);
   if (!fromTabs) selected = tabTreeNode(t);
-  else if ($("linkWithEditor").ariaPressed === "true") locate(tabTreeNode(t), false);
+  else if (!keepTree && $("linkWithEditor").ariaPressed === "true") locate(tabTreeNode(t), false);
   if (reselected) return t;
   window.bslDiagnostics?.selectionChanged();
   drawTabs();
