@@ -168,6 +168,8 @@ window.createPanelWindows = (main, tabs, render, restoreTab) => {
     bar.classList.remove("grouped");
     bar.querySelector(".dockTabs").append(tabs.get(id));
     host.append(panel);
+    // The keys of the detached window are corrected before the page reads them.
+    keyLayout.install(child);
     child.addEventListener("keydown", e => documentKey(e, id), true);
     child.addEventListener("keyup", ideSettings.released, true);
     doc.addEventListener("visibilitychange", () => panel.dispatchEvent(new Event("panelvisibility")));
