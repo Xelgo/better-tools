@@ -133,7 +133,7 @@ function viewMove(t, previous) {
     return names.join("/");
   };
   const found = new Map(t.doc.nodes.map(n => [key(t.byId, n.id), n.id]));
-  // A row of another composition keeps its identifier: the caller checks the name of the row itself.
+  // A row of another composition keeps its identifier: the caller compares the path or the name of the row.
   return id => (previous.has(id) ? found.get(key(previous, id)) : id);
 }
 function keepView(t, previous) {

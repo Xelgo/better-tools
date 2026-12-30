@@ -179,13 +179,14 @@ function paintPanelRows(panel) {
 }
 // Перерисовка заменяет строки под клавиатурой. Возвращаем фокус только на ту же строку, если он ушёл
 // на страницу: уход в другой элемент (например, в поле фильтра) отменяет возврат. Реквизиты списка
-// сравниваем по полному пути, поэтому одноимённая колонка другой таблицы — чужая строка. Если той же
-// строки в новом составе нет, фокус остаётся потерянным: запасного поиска по видимому имени нет.
+// сравниваем по полному пути, поэтому одноимённая колонка другой таблицы — чужая строка. У команд и
+// параметров пути нет, а идентификаторы унаследованных строк позиционные: их сверяем по имени строки.
 window.rememberRowFocus = function rememberRowFocus(t) {
   const rowPath = element => {
     const cell = element?.closest("[data-form-path], [data-unavailable]");
     return cell?.dataset.formPath ?? cell?.dataset.unavailable;
   };
+  const rowName = element => element?.querySelector("span")?.textContent;
   for (const [panel, key] of [["formData", "field"], ["outline", "ref"]]) {
     const host = $(panel);
     const doc = host.ownerDocument;
@@ -193,14 +194,20 @@ window.rememberRowFocus = function rememberRowFocus(t) {
     const id = row?.dataset[key];
     if (!id || !host.contains(row)) continue;
     const path = rowPath(row);
+    // Строки дерева элементов сверяем только по идентификатору.
+    const name = key === "field" && !path ? rowName(row) : null;
     return (move = null) => {
       if (row.isConnected || doc.activeElement !== doc.body || active !== t ||
           host.ownerDocument !== doc) return;
       const target = move ? move(id) : id;
       let next = target ? host.querySelector(`button[data-${key}="${CSS.escape(target)}"]`) : null;
-      if (path && rowPath(next) !== path)
-        next = host.querySelector(`[data-form-path="${CSS.escape(path)}"] button[data-${key}], ` +
-          `[data-unavailable="${CSS.escape(path)}"] button[data-${key}]`);
+      if (path) {
+        if (rowPath(next) !== path)
+          next = host.querySelector(`[data-form-path="${CSS.escape(path)}"] button[data-${key}], ` +
+            `[data-unavailable="${CSS.escape(path)}"] button[data-${key}]`);
+      } else if (name && rowName(next) !== name) {
+        next = [...host.querySelectorAll(`button[data-${key}]`)].find(button => rowName(button) === name);
+      }
       next?.focus({ preventScroll: true });
     };
   }
