@@ -1,5 +1,5 @@
 // A server import uses the DBMS login independently of the application's 1C login.
-window.mountServerDatabase = (anchor, { field, select, post, changed, request, windowsSupported }) => {
+window.mountServerDatabase = (anchor, { field, select, post, changed, request, windowsSupported, pause, resume }) => {
   const root = document.createElement("div");
   root.id = "wsDatabaseFields";
   root.hidden = true;
@@ -65,6 +65,8 @@ window.mountServerDatabase = (anchor, { field, select, post, changed, request, w
     pending = requestId;
     button.disabled = true;
     status.textContent = tr("Проверяем подключение…");
+    // The check and the reading of the extension list share one platform command: the reading is stopped.
+    const stopped = await pause?.();
     try {
       const result = await post({ op: "checkDatabase", requestId, base: { ...request(), directRead: true, useStandalone: false } });
       if (pending === requestId && !result.stopped) status.textContent = tr("Подключение установлено. Конфигурация доступна для чтения.");
@@ -75,6 +77,8 @@ window.mountServerDatabase = (anchor, { field, select, post, changed, request, w
         pending = null;
         button.disabled = false;
       }
+      // The interrupted reading is started again: the connection itself did not change.
+      if (stopped) resume?.();
     }
   };
   $("wsDialog").addEventListener("close", forget, { once: true });

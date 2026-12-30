@@ -134,7 +134,7 @@ window.createBasePicker = (bases, onSelect, browse, post) => {
 };
 
 // 导入方式和新应用的连接方式互不影响。平台限制只影响当前显示，不覆盖用户选择。
-window.createImportModes = (importMode, clear, changed, validate, login) => {
+window.createImportModes = (importMode, clear, changed, validate, login, loaded) => {
   const way = $("wsEngine"), work = $("wsWorkEngine"), keep = $("wsKeepConnection");
   const version = $("wsVersion"), hint = $("wsEngineHint");
   const supported = new Set(document.documentElement.dataset.ibcmdVersions?.split(" ").filter(Boolean));
@@ -175,6 +175,8 @@ window.createImportModes = (importMode, clear, changed, validate, login) => {
       if (result.fastExport !== undefined) login.fastPreference = result.fastExport;
       show();
       validate();
+      // The base is read only after its import mode is known: it tells how to read the base.
+      loaded?.();
     }).catch((error) => {
       if (current(selection)) $("wsError").textContent = error.message;
     });

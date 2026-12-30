@@ -23,6 +23,16 @@ def choose_base(page):
     page.locator("#wsConnection:not([open]) summary").click()
 
 
+def reread(page):
+    """The button by hand: wait for the window's own reading, then read again."""
+    read = page.locator("#wsReadExtensions")
+    expect(read).to_have_text("Обновить список")
+    reads = int(read.get_attribute("data-reads") or 0)
+    page.click("#wsReadExtensions")
+    # The button stops a running attempt instead of reading: the count shows which happened.
+    expect(read).to_have_attribute("data-reads", str(reads + 1))
+
+
 def check_extension_list(page):
     import projects
     import reader_processes
@@ -168,7 +178,7 @@ def first_import(area, browser, env):
             page.click("#wsDatabaseImport")
             choose_base(page)
             page.uncheck("#wsImportConfiguration")
-            page.click("#wsReadExtensions")
+            reread(page)
             page.wait_for_selector("#wsAllExtensions", timeout=90000)
             page.check("#wsAllExtensions")
             page.click("#wsApply")
@@ -289,7 +299,7 @@ def exercise(root, pw, platform_version):
         expect(page.locator("#wsWindowsAuth")).to_be_hidden()
         expect(page.locator("#wsPassword")).to_have_attribute("type", "password")
         page.fill("#wsPassword", os.urandom(16).hex())
-        page.click("#wsReadExtensions")
+        reread(page)
         expect(page.locator("#wsError")).to_contain_text("имя пользователя")
         page.fill("#wsBase", "Нет такой базы")
         expect(page.locator("#wsApply")).to_be_disabled()
@@ -303,15 +313,15 @@ def exercise(root, pw, platform_version):
         page.fill("#wsLabel", "Демо")
         page.check("#wsWorkEngine")
         expect(page.locator("#wsHashThreads")).to_have_count(0)
-        page.click("#wsReadExtensions")
+        reread(page)
         page.wait_for_selector("#wsExtensions input[type=checkbox]", timeout=90000)
         page.fill("#wsUser", "Проверка")
         expect(page.locator("#wsExtensions")).to_be_empty()
-        page.click("#wsReadExtensions")
+        reread(page)
         expect(page.locator("#wsError")).to_contain_text("Не удалось войти в базу", timeout=65000)
         expect(page.locator("#wsExtensions tbody label")).to_have_count(0)
         page.fill("#wsUser", "")
-        page.click("#wsReadExtensions")
+        reread(page)
         expect(page.locator("#wsExtensions tbody label")).to_have_text(["Пример"], timeout=65000)
         expect(page.locator("#wsError")).to_be_empty()
         page.check("#wsExtensions tbody input[type=checkbox]")
@@ -397,7 +407,7 @@ def exercise(root, pw, platform_version):
         page.uncheck("#wsImportConfiguration")
         expect(page.locator("#wsLabel")).to_be_hidden()
         expect(page.locator("#wsBind")).to_be_hidden()
-        page.click("#wsReadExtensions")
+        reread(page)
         page.wait_for_selector("#wsExtensions input[type=checkbox]", timeout=90000)
         page.check("#wsAllExtensions")
         expect(page.locator("#wsApply")).to_be_disabled()

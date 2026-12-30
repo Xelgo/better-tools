@@ -227,12 +227,15 @@ class OtherConfiguration(unittest.TestCase):
         page.keyboard.press("Escape")
         expect(dialog).to_be_hidden()
         update()
-        other.get_by_role("button", name="Импортировать конфигурацию в проект…").click()
-        expect(merge).to_be_hidden()
-        expect(dialog).to_contain_text("Импорт конфигурации и расширений")
-        expect(page.locator("#wsBase")).to_have_value(re.compile("Первое"))
-        page.keyboard.press("Escape")
-        expect(dialog).to_be_hidden()
+        # The window reads the extension list by itself, and this test never starts 1C.
+        with patch("projects.list_extensions", return_value=[]):
+            other.get_by_role("button", name="Импортировать конфигурацию в проект…").click()
+            expect(merge).to_be_hidden()
+            expect(dialog).to_contain_text("Импорт конфигурации и расширений")
+            expect(page.locator("#wsBase")).to_have_value(re.compile("Первое"))
+            expect(page.locator("#wsReadExtensions")).to_have_text("Обновить список")
+            page.keyboard.press("Escape")
+            expect(dialog).to_be_hidden()
 
         # The full comparison from the menu of the base says the same.
         page.locator(".wsApp").first.click(button="right")

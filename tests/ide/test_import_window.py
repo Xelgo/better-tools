@@ -86,6 +86,27 @@ class ImportWindowFixture(unittest.TestCase):
         self.page.press("#wsBase", "Enter")
         expect(self.page.locator("#wsLabel")).to_have_value(name)
         expect(self.page.locator("#wsReadExtensions")).to_be_enabled()
+        # The window reads the extension list by itself as soon as the base is chosen.
+        expect(self.page.locator("#wsReadExtensions")).to_have_text("Обновить список")
+
+    def reread(self):
+        """The button by hand: wait for the window's own reading, then read again."""
+        button = self.page.locator("#wsReadExtensions")
+        expect(button).to_have_text("Обновить список")
+        reads = int(button.get_attribute("data-reads") or 0)
+        button.click()
+        # The button stops a running attempt instead of reading: the count shows which happened.
+        expect(button).to_have_attribute("data-reads", str(reads + 1))
+        expect(button).to_have_text("Обновить список")
+
+    def hold_extension_response(self, routes):
+        """Hold the first answer of the extension list until the test releases it."""
+        def route(r):
+            if not routes and "listExtensions" in (r.request.post_data or ""):
+                routes.append(r)
+            else:
+                r.continue_()
+        self.page.route("**/api/workspace", route)
 
     def window(self, name):
         self.page.goto(self.url)
@@ -186,6 +207,7 @@ class ImportWindow(ImportWindowFixture):
     def test_folder_without_base_and_pasted_path(self):
         page = self.page
         self.window("Серверная")
+        expect(page.locator("#wsAllExtensions")).to_be_visible()
         page.click("#wsReadExtensions")
         expect(page.locator("#wsAllExtensions")).to_be_visible()
         with patch("app.choose_path", return_value={"path": ""}) as picker:
@@ -213,7 +235,8 @@ class ImportWindow(ImportWindowFixture):
         expect(page.locator("#wsError")).to_be_empty()
         expect(self.field(WAY)).to_be_checked()
         self.field(WAY).uncheck()
-        page.click("#wsReadExtensions")
+        expect(page.locator("#wsAllExtensions")).to_be_visible()
+        self.reread()
         expect(page.locator("#wsAllExtensions")).to_be_visible()
         self.assertFalse(self.submit()[1])
         self.assertEqual(self.ws.state["apps"][0]["base"]["folder"], base["folder"])
@@ -480,9 +503,10 @@ class ImportWindow(ImportWindowFixture):
                 hold.set_checked(keep)
                 expect(self.page.locator("#wsWorkHint")).to_have_count(0)
                 with patch("projects.list_extensions", return_value=[]) as read:
-                    self.page.click("#wsReadExtensions")
-                    expect(self.page.locator("#wsApply")).to_be_enabled()
+                    expect(self.page.locator("#wsAllExtensions")).to_be_visible()
+                    self.reread()
                     self.assertEqual(read.call_args.args[1].get("useStandalone", False), way)
+                    expect(self.page.locator("#wsApply")).to_be_enabled()
                 self.page.fill("#wsLabel", f"Проект {number}")
                 expect(self.page.locator("#wsApply")).to_be_in_viewport(ratio=1)
                 expect(self.page.locator("#wsCancel")).to_be_in_viewport(ratio=1)
@@ -901,7 +925,7 @@ class ImportWindow(ImportWindowFixture):
         page.click("#wsConnection summary")
         page.fill("#wsUser", "Тест")
         page.fill("#wsPassword", "invalid")
-        page.click("#wsReadExtensions")
+        self.reread()
         page.check("#wsAllExtensions")
         label = page.locator("#wsExtensions tbody input:not([type=checkbox])")
         label.fill("Демо Плюс")
@@ -916,7 +940,7 @@ class ImportWindow(ImportWindowFixture):
         expect(page.locator("#wsPassword")).to_have_value("invalid")
         expect(label).to_have_value("Демо Плюс")
         page.fill("#wsPassword", "corrected")
-        page.click("#wsReadExtensions")
+        self.reread()
         expect(label).to_have_value("Демо Плюс")
         expect(page.locator("#wsAllExtensions")).to_be_checked()
         self.submit()
@@ -951,6 +975,112 @@ class ImportWindow(ImportWindowFixture):
         self.assertEqual(cancel.value.post_data_json["requestId"], read.value.post_data_json["requestId"])
         pending[0].fulfill(json={"extensions": []})
         expect(page.locator("#wsDialog")).to_be_hidden()
+
+    def test_base_choice_reads_extensions_at_once(self):
+        with patch("projects.list_extensions", return_value=[snapshots.ADDON]) as read:
+            self.window("Файловая")
+            expect(self.page.locator("#wsAllExtensions")).to_be_visible()
+            read.assert_called_once()
+            self.assertEqual(read.call_args.args[1]["folder"], self.base("Файловая")["folder"])
+
+    def test_base_change_cancels_and_forgets_the_old_answer(self):
+        page = self.page
+        self.window("Файловая")
+        held = []
+        self.hold_extension_response(held)
+        page.fill("#wsBase", "Вторая")
+        with page.expect_request(lambda r: "listExtensions" in (r.post_data or "")) as first:
+            page.press("#wsBase", "Enter")
+        expect(page.locator("#wsReadExtensions")).to_have_text("Остановить")
+        expect(page.locator("#wsExtensions")).to_contain_text("Получение списка расширений")
+        with page.expect_request(lambda r: "cancelExtensionList" in (r.post_data or "")) as cancel:
+            page.fill("#wsBase", "Файловая")
+        self.assertEqual(cancel.value.post_data_json["requestId"], first.value.post_data_json["requestId"])
+        page.press("#wsBase", "Enter")
+        expect(page.locator("#wsLabel")).to_have_value("Файловая")
+        expect(page.locator("#wsAllExtensions")).to_be_visible()
+        # The interrupted request answers later: the window shows only the answer of the new base.
+        with page.expect_response(lambda r: "listExtensions" in (r.request.post_data or "")) as late:
+            held[0].fulfill(json={"extensions": ["Поздний"]})
+        late.value.finished()
+        self.reread()
+        expect(page.locator("#wsExtensions")).to_contain_text(snapshots.ADDON)
+        expect(page.locator("#wsExtensions")).not_to_contain_text("Поздний")
+
+    def test_close_cancels_the_request(self):
+        page = self.page
+        self.window("Файловая")
+        held = []
+        self.hold_extension_response(held)
+        page.fill("#wsBase", "Вторая")
+        with page.expect_request(lambda r: "listExtensions" in (r.post_data or "")) as read:
+            page.press("#wsBase", "Enter")
+        expect(page.locator("#wsReadExtensions")).to_have_text("Остановить")
+        with page.expect_request(lambda r: "cancelExtensionList" in (r.post_data or "")) as cancel:
+            page.click("#wsCancel")
+        self.assertEqual(cancel.value.post_data_json["requestId"], read.value.post_data_json["requestId"])
+        expect(page.locator("#wsDialog")).to_be_hidden()
+        with page.expect_response(lambda r: "listExtensions" in (r.request.post_data or "")) as late:
+            held[0].fulfill(json={"extensions": [snapshots.ADDON]})
+        late.value.finished()
+        expect(page.locator("#wsAllExtensions")).to_have_count(0)
+        self.assertEqual(self.ws.state["apps"], [])
+
+    def test_import_stops_the_running_request(self):
+        page = self.page
+        self.window("Файловая")
+        page.check("#wsAllExtensions")
+        label = page.locator("#wsExtensions tbody input:not([type=checkbox])")
+        label.fill("Своё имя")
+        held = []
+        self.hold_extension_response(held)
+        with page.expect_request(lambda r: "listExtensions" in (r.post_data or "")) as read:
+            page.click("#wsReadExtensions")
+        expect(page.locator("#wsApply")).to_be_enabled()
+        with page.expect_request(lambda r: "cancelExtensionList" in (r.post_data or "")) as cancel:
+            page.click("#wsApply")
+        self.assertEqual(cancel.value.post_data_json["requestId"], read.value.post_data_json["requestId"])
+        # The import is sent only after the answer of the stopped reading, with what was marked.
+        with page.expect_request(lambda r: "databaseImport" in (r.post_data or "")) as sent:
+            held[0].fulfill(json={"extensions": [snapshots.ADDON]})
+        expect(page.locator("#wsDialog")).to_be_hidden()
+        job = self.finish(self.ws)
+        self.assertEqual(job["state"], "done", job)
+        self.assertEqual(sent.value.post_data_json["extensions"],
+                         [{"name": snapshots.ADDON, "label": "Своё имя"}])
+        self.assertEqual(self.ws.state["projects"][-1]["label"], "Своё имя")
+
+    def test_failed_login_is_not_retried(self):
+        page = self.page
+        self.window("Файловая")
+        with patch("projects.list_extensions", side_effect=ValueError("Не удалось войти в базу")) as read:
+            self.choose("Вторая")
+            expect(page.locator("#wsError")).to_contain_text("Не удалось войти в базу")
+            expect(page.locator("#wsReadExtensions")).to_have_text("Обновить список")
+            # Neither the name nor the binding changes the connection: the login is not repeated.
+            page.fill("#wsLabel", "Копия")
+            self.field(BIND).uncheck()
+            read.assert_called_once()
+            self.reread()
+            expect(page.locator("#wsError")).to_contain_text("Не удалось войти в базу")
+            self.assertEqual(read.call_count, 2)
+
+    def test_typing_a_login_starts_no_request(self):
+        page = self.page
+        self.window("Файловая")
+        page.click("#wsConnection summary")
+        with patch("projects.list_extensions", return_value=[]) as read:
+            page.locator("#wsUser").press_sequentially("Администратор")
+            page.locator("#wsPassword").press_sequentially("secret")
+            read.assert_not_called()
+            # A finished change of the password is a choice: one attempt with the new pair.
+            page.press("#wsPassword", "Tab")
+            expect(page.locator("#wsExtensions")).to_have_text("Расширений нет")
+            self.assertEqual(read.call_count, 1)
+            self.assertEqual(read.call_args.args[1]["user"], "Администратор")
+            page.press("#wsUser", "Tab")
+            page.fill("#wsLabel", "Копия")
+            self.assertEqual(read.call_count, 1)
 
     def test_process_export_details(self):
         page = self.page
@@ -1027,7 +1157,7 @@ class ImportWindow(ImportWindowFixture):
         for label in (BIND, WORK, AGENT):
             expect(self.field(label)).to_be_hidden()
         expect(self.page.locator("#wsLabel")).to_be_hidden()
-        self.page.click("#wsReadExtensions")
+        expect(self.page.locator("#wsAllExtensions")).to_be_visible()
         self.page.check("#wsAllExtensions")
         request, standalone = self.submit()
         self.assertTrue(standalone)
@@ -1092,7 +1222,7 @@ class ImportWindow(ImportWindowFixture):
         summary.press("Enter")
         expect(summary).to_contain_text("8.3.27.2490 · admin")
         summary.press("Enter")
-        page.click("#wsReadExtensions")
+        self.reread()
         expect(page.locator("#wsApply")).to_be_enabled()
         expect(page.locator("#wsError")).to_be_empty()
         extensions = page.locator("#wsExtensions")
@@ -1173,7 +1303,7 @@ class ImportWindow(ImportWindowFixture):
         for key, text in (("User", "Тест"), ("Password", "secret"), ("Label", "Копия")):
             page.fill("#ws" + key, text)
         with patch("projects.list_extensions", side_effect=ValueError("Не удалось войти в базу")):
-            page.click("#wsReadExtensions")
+            self.reread()
             expect(page.locator("#wsError")).to_contain_text("Не удалось войти")
         with patch("projects.ibcmd_auth.set_password", side_effect=ValueError("Ошибка входа в 1С")):
             page.click("#wsApply")
@@ -1239,14 +1369,16 @@ class ImportWindow(ImportWindowFixture):
         self.field(WAY).uncheck()
         self.page.check("#wsWindowsAuth")
         expect(self.page.locator("#wsUser")).to_be_hidden()
-        self.page.click("#wsReadExtensions")
+        self.reread()
         expect(self.page.locator("#wsAllExtensions")).to_be_visible()
-        # Автономный сервер не входит в базу под пользователем Windows.
-        self.field(WORK).check()
+        # The autonomous server does not log into the base as a Windows user.
+        with self.page.expect_request(lambda r: "listExtensions" in (r.post_data or "")) as sent:
+            self.field(WORK).check()
         expect(self.page.locator("#wsWindowsAuth")).to_be_hidden()
         expect(self.page.locator("#wsUser")).to_be_visible()
-        # Расширения прочитаны под другим пользователем.
-        expect(self.page.locator("#wsAllExtensions")).to_have_count(0)
+        # The extensions are read again, already without the Windows login.
+        expect(self.page.locator("#wsAllExtensions")).to_be_visible()
+        self.assertFalse(sent.value.post_data_json["base"].get("windowsAuth"))
         self.field(BIND).uncheck()
         expect(self.page.locator("#wsWindowsAuth")).to_be_checked()
         expect(self.page.locator("#wsUser")).to_be_hidden()

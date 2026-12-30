@@ -16,6 +16,16 @@ from creation import catalog, create
 from metadata import Dump, Support, xml
 
 
+def reread(page):
+    """The button by hand: wait for the window's own reading, then read again."""
+    read = page.locator("#wsReadExtensions")
+    expect(read).to_have_text("Обновить список")
+    reads = int(read.get_attribute("data-reads") or 0)
+    page.click("#wsReadExtensions")
+    # The button stops a running attempt instead of reading: the count shows which happened.
+    expect(read).to_have_attribute("data-reads", str(reads + 1))
+
+
 def check_extension_description(root, local, project, ib, page, open_update):
     incoming = root / "extension-description"
     extension = "--extension=Пример"
@@ -510,7 +520,7 @@ def test(root, version):
             page.fill("#wsTarget", str(initial))
             page.select_option("#wsEngine", "designer")
             if not names.locator("tbody").count() and not page.locator("#wsReadExtensions").is_disabled():
-                page.click("#wsReadExtensions")
+                reread(page)
             expect(names).to_contain_text("Пример", timeout=90000)
             choose("Пример", extra)
             finish_export(initial, extra)
@@ -528,7 +538,7 @@ def test(root, version):
             expect(page.locator("#wsBack")).to_be_hidden()
             page.fill("#wsPath", str(root))
             page.fill("#wsLabel", "Копия")
-            page.click("#wsReadExtensions")
+            reread(page)
             expect(names).to_contain_text("Дополнение", timeout=60000)
             row("Дополнение").get_by_role("checkbox").check()
             page.click("#wsApply")
