@@ -3,6 +3,7 @@
 One file or test: python -m unittest discover -v -s tests/ide -p test_reader.py [-k name]
 """
 
+import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import os
 from pathlib import Path
@@ -15,6 +16,25 @@ from time import monotonic
 TESTS = Path("tests/ide")
 LIMIT = 480  # Seconds for one file. A hanging test must show its output before CI stops the job.
 SUMMARY = re.compile(rb"\n-{70}\nRan (\d+) tests? in \S+\n\n(?:OK|FAILED|NO TESTS RAN)(?: \((.*)\))?\n")
+
+
+def windows_part(name):
+    # The boundary balances Windows run times. Keep earlier tests that exercise
+    # the native starter, reader or file watcher on the runner that builds them.
+    if name >= "test_mcp_extension.py" or name in {
+        "test_base_status.py", "test_fast_ibcmd.py", "test_form_bases.py",
+        "test_language.py", "test_live_refresh.py",
+    }:
+        return 1
+    return 2
+
+
+def ide_files(part=None):
+    files = TESTS.glob("test_*.py")
+    if part is not None:
+        files = (file for file in files if windows_part(file.name) == part)
+    # The largest files first: the longest of them must not start last.
+    return sorted(files, key=lambda file: -file.stat().st_size)
 
 
 def run(file, options):
@@ -47,11 +67,10 @@ def write(text):
     sys.stdout.flush()
 
 
-def main(options=()):
+def main(options=(), *, part=None):
     """`options` go to Python before "-m unittest". Return whether all tests have passed."""
     start, total, counts, failed = monotonic(), 0, {}, []
-    # The largest files first: the longest of them must not start last.
-    files = sorted(TESTS.glob("test_*.py"), key=lambda file: -file.stat().st_size)
+    files = ide_files(part)
     with ThreadPoolExecutor(int(os.environ.get("BT_TEST_JOBS") or os.cpu_count())) as pool:
         tasks = {pool.submit(run, file, options): file for file in files}
         for task in as_completed(tasks):
@@ -63,15 +82,10 @@ def main(options=()):
                     counts[name.strip()] = counts.get(name.strip(), 0) + int(count)
                 text = text.replace(summary[0], b"\n")
             print(f"== {file.name}: {f'FAILED ({code})' if code else 'passed'} in {spent:.1f} s", flush=True)
+            write(text)
             if code:
-                failed.append((file, text))
-            else:
-                write(text)
-    # Failures stand together at the end of the log.
-    for file, text in failed:
-        print(f"== {file.name}", flush=True)
-        write(text)
-    for file, _ in failed:
+                failed.append(file)
+    for file in failed:
         print(f"Failed: python -m unittest discover -v -s {TESTS.as_posix()} -p {file.name}")
     # The same lines as in unittest.
     print(f"{'-' * 70}\nRan {total} tests in {monotonic() - start:.3f}s\n")
@@ -81,4 +95,6 @@ def main(options=()):
 
 
 if __name__ == "__main__":
-    sys.exit(not main())
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--windows-part", type=int, choices=(1, 2))
+    sys.exit(not main(part=parser.parse_args().windows_part))

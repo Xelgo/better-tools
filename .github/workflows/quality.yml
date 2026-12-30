@@ -93,7 +93,8 @@ jobs:
         include:
           # One system runs the oldest Python that users may have.
           - { name: macOS, os: macos-15, python: "3.14" }
-          - { name: Windows, os: windows-2025, python: "3.11" }
+          - { name: Windows (1/2), os: windows-2025, python: "3.11", part: 1 }
+          - { name: Windows (2/2), os: windows-2025, python: "3.11", part: 2 }
     # A branch with a pull request would otherwise wait for two scarce macOS machines.
     if: ${{ github.event_name != 'push' || github.ref == 'refs/heads/main' }}
     runs-on: ${{ matrix.os }}
@@ -121,11 +122,14 @@ jobs:
           python -m pip install -r ci/requirements.txt
           npm ci --prefix ci --ignore-scripts --no-audit --no-fund
           python -m playwright install --only-shell chromium
-          echo "RUST=$(rustc --version | cut -d " " -f 2)" >>"$GITHUB_ENV"
+          if [[ "${{ matrix.part }}" != 2 ]]; then
+            echo "RUST=$(rustc --version | cut -d " " -f 2)" >>"$GITHUB_ENV"
+          fi
       - name: Prepare verified web dependencies
         working-directory: ZCode/packages/desktop/one-c
         run: python vendor.py --download-grammar
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: matrix.part != 2
         with:
           # Cargo itself builds again what has changed. The key saves a new copy for new libraries.
           key: cargo-${{ runner.os }}-${{ env.RUST }}-${{ hashFiles('ide-core/Cargo.lock', 'starter/native/Cargo.lock') }}
@@ -135,16 +139,22 @@ jobs:
             ${{ runner.temp }}/starter-target
             ${{ runner.temp }}/reader-workspace/.metadata/BetterTools/rust-core/target
       - name: Build the reader and compare Rust with Python and JS
+        if: matrix.part != 2
         run: |
           rustup target add wasm32-unknown-unknown
           python -B ide-core/build.py "$RUNNER_TEMP/reader-workspace"
           python -B tests/check_rust_core.py "$RUNNER_TEMP/reader-workspace"
           node tests/check_rust_search.cjs "$RUNNER_TEMP/reader-workspace/.metadata/BetterTools/rust-core/tree_search.wasm"
       - name: Native starter
+        if: matrix.part != 2
         run: bash ci/starter.sh
+      - name: Check Windows test split
+        if: matrix.part == 1
+        run: python tests/check_ide_split.py
       - name: Integration and browser tests
-        run: python tests/run_ide.py
+        run: python tests/run_ide.py ${{ matrix.part && format('--windows-part {0}', matrix.part) || '' }}
       - name: Storage checks
+        if: matrix.part != 2
         run: python tests/check_storage.py
 
   dashboard:
