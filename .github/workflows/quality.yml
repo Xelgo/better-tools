@@ -1,262 +1,50 @@
-name: IDE Quality Gate
+name: One test check
 
 on:
   push:
-    branches-ignore: [codex/quality-metrics]
-  pull_request:
-  workflow_dispatch:
+    branches: [check/windows]
 
 permissions:
   contents: read
 
 concurrency:
-  group: quality-${{ github.event.pull_request.number || github.ref }}
+  group: windows-check
   cancel-in-progress: true
 
 jobs:
-  ide:
-    name: IDE tests and SonarQube
-    runs-on: ubuntu-24.04
-    timeout-minutes: 40
-    env:
-      PYTHONUTF8: "1"
-      ONEC_NO_LSP: "1"
-      BETTERTOOLS_TEST_MCP_STDIO: "1"
-      BT_TEST_MCP_STDIO: "1"
-      BETTER_TOOLS_TEST_MCP_STDIO: "1"
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      # Sonar's JGit needs historical blobs, including files renamed from ZCode.
-      # Filter the working tree only after a complete, unfiltered fetch.
-      - name: Exclude ZCode from the working tree
-        run: |
-          git sparse-checkout set --no-cone '/*' '!/ZCode/'
-          test ! -e ZCode
-          test -f ide/package.json
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.14"
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "24.14.0"
-      - name: Install test tools
-        run: |
-          python -m pip install -r ci/requirements.txt
-          npm ci --prefix ci --ignore-scripts --no-audit --no-fund
-          npm ci --prefix ide --omit=dev --ignore-scripts --no-audit --no-fund
-          python -m playwright install --with-deps --only-shell chromium
-          echo "RUST=$(rustc --version | cut -d " " -f 2)" >>"$GITHUB_ENV"
-      - name: Prepare verified web dependencies
-        working-directory: ide/packages/desktop/one-c
-        run: python vendor.py --download-grammar
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          distribution: temurin
-          java-version: "25"
-      - name: Start SonarQube
-        run: bash ci/sonar.sh start
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          # Cargo itself builds again what has changed. The key saves a new copy for new libraries.
-          key: cargo-${{ runner.os }}-${{ env.RUST }}-${{ hashFiles('ide-core/Cargo.lock', 'starter/native/Cargo.lock') }}
-          restore-keys: cargo-${{ runner.os }}-${{ env.RUST }}-
-          path: |
-            ~/.cargo/registry
-            ${{ runner.temp }}/starter-target
-            ${{ runner.temp }}/reader-workspace/.metadata/BetterTools/rust-core/target
-      - name: Build the reader and compare Rust with Python and JS
-        run: |
-          rustup target add wasm32-unknown-unknown
-          python -B ide-core/build.py "$RUNNER_TEMP/reader-workspace"
-          python -B tests/check_rust_core.py "$RUNNER_TEMP/reader-workspace"
-          node tests/check_rust_search.cjs "$RUNNER_TEMP/reader-workspace/.metadata/BetterTools/rust-core/tree_search.wasm"
-      - name: Native starter
-        run: bash ci/starter.sh
-      - name: Exercise the Rust window in WebKitGTK
-        run: xvfb-run -a python -B tests/check_native_ide.py --source "$RUNNER_TEMP/starter-target/debug/bt-ide"
-      - name: Геометрия предпросмотра на двух страницах в трёх режимах
-        timeout-minutes: 1
-        run: python -B tests/check_preview_geometry.py --sizes 50 --compare tests/preview_geometry.json
-      - name: Static checks, integration, browser and coverage
-        run: python ci/check.py
-      - name: SonarQube Quality Gate
-        run: bash ci/sonar.sh scan
-      - name: Publish reports
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ide-quality-${{ github.run_attempt }}
-          retention-days: 30
-          path: |
-            reports/coverage.xml
-            reports/lcov.info
-            reports/sonar.json
-            reports/sonar.md
-            reports/form-failure.png
-            reports/dashboard/
-
-  systems:
-    name: Reader and IDE tests on ${{ matrix.name }}
+  test:
+    name: ${{ matrix.os }} (${{ matrix.code }})
     strategy:
       fail-fast: false
       matrix:
-        include:
-          # One system runs the oldest Python that users may have.
-          - { name: macOS, os: macos-15, python: "3.14" }
-          - { name: Windows (1/2), os: windows-2025, python: "3.11", part: 1 }
-          - { name: Windows (2/2), os: windows-2025, python: "3.11", part: 2 }
-    # A branch with a pull request would otherwise wait for two scarce macOS machines.
-    if: ${{ github.event_name != 'push' || github.ref == 'refs/heads/main' }}
+        os: [ubuntu-24.04, windows-2025]
+        code: [fixed, main]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
-    permissions:
-      contents: read
+    timeout-minutes: 15
     defaults:
       run:
         shell: bash
     env:
       PYTHONUTF8: "1"
+      ONEC_SYSTEM_LANGUAGE: "ru-RU"
       ONEC_NO_LSP: "1"
-      BETTERTOOLS_TEST_MCP_STDIO: "1"
-      BT_TEST_MCP_STDIO: "1"
-      BETTER_TOOLS_TEST_MCP_STDIO: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
-          sparse-checkout-cone-mode: false
-          sparse-checkout: |
-            /*
-            !/ZCode/
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: ${{ matrix.python }}
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "24.14.0"
+          python-version: "3.14"
       - name: Install test tools
         run: |
           python -m pip install -r ci/requirements.txt
-          npm ci --prefix ci --ignore-scripts --no-audit --no-fund
-          npm ci --prefix ide --omit=dev --ignore-scripts --no-audit --no-fund
-          python -m playwright install --only-shell chromium
-          echo "RUST=$(rustc --version | cut -d " " -f 2)" >>"$GITHUB_ENV"
+          python -m playwright install --with-deps --only-shell chromium
       - name: Prepare verified web dependencies
         working-directory: ide/packages/desktop/one-c
         run: python vendor.py --download-grammar
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: matrix.part != 2
-        with: &cargo-cache
-          # Cargo itself builds again what has changed. The key saves a new copy for new libraries.
-          key: cargo-${{ runner.os }}-${{ env.RUST }}-${{ hashFiles('ide-core/Cargo.lock', 'starter/native/Cargo.lock') }}
-          restore-keys: cargo-${{ runner.os }}-${{ env.RUST }}-
-          path: |
-            ~/.cargo/registry
-            ${{ runner.temp }}/starter-target
-            ${{ runner.temp }}/reader-workspace/.metadata/BetterTools/rust-core/target
-      # Only the first Windows job builds the starter and can save the complete cache.
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: matrix.part == 2
-        with: *cargo-cache
-      - name: Build the reader
-        run: |
-          rustup target add wasm32-unknown-unknown
-          python -B ide-core/build.py "$RUNNER_TEMP/reader-workspace"
-      - name: Check the installed Windows reader, search and file watcher
-        if: runner.os == 'Windows'
-        working-directory: ide/packages/desktop/one-c
-        run: |
-          python -B - <<'PY'
-          from reader_core import core, SEARCH_WASM, SOURCE_WATCH
-
-          if core is None:
-              raise SystemExit("The IDE could not load the Rust reader (bt_reader.pyd)")
-          for path in (SEARCH_WASM, SOURCE_WATCH):
-              if not path.is_file() or not path.stat().st_size:
-                  raise SystemExit(f"Missing or empty IDE component: {path}")
-          print(f"Loaded {core.__file__}, verified {SEARCH_WASM.name} and {SOURCE_WATCH.name}")
-          PY
-      - name: Compare Rust with Python and JS
-        if: matrix.part != 2
-        run: |
-          python -B tests/check_rust_core.py "$RUNNER_TEMP/reader-workspace"
-          node tests/check_rust_search.cjs "$RUNNER_TEMP/reader-workspace/.metadata/BetterTools/rust-core/tree_search.wasm"
-      - name: Native starter
-        if: matrix.part != 2
-        run: bash ci/starter.sh
-      - name: Exercise the Rust window and direct opening
-        if: matrix.part != 2
-        run: python -B tests/check_native_ide.py --source "$RUNNER_TEMP/starter-target/debug/bt-ide${{ runner.os == 'Windows' && '.exe' || '' }}"
-      - name: Drive the Rust window through WebView2 and Playwright
-        if: matrix.part == 1
-        run: python -B tests/check_rust_playwright.py "$RUNNER_TEMP/starter-target/debug/bt-ide.exe" "$RUNNER_TEMP/rust-window.png"
-      - name: Publish the WebView2 screenshot
-        if: always() && matrix.part == 1
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: rust-window
-          path: |
-            ${{ runner.temp }}/rust-window.png
-            ${{ runner.temp }}/rust-window.zip
-          retention-days: 3
-      - name: Check Windows test split
-        if: matrix.part == 1
-        run: python tests/check_ide_split.py
-      # test_proxy.py keeps its password in the default keychain. A keychain of its own keeps the login
-      # keychain of the runner, and its prompt, out of the tests. The machine is thrown away afterwards.
-      - name: A keychain of its own
-        if: runner.os == 'macOS'
-        run: |
-          keychain="$RUNNER_TEMP/proxy-test.keychain-db"
-          password=$(uuidgen)
-          echo "::add-mask::$password"
-          security create-keychain -p "$password" "$keychain"
-          security set-keychain-settings "$keychain"
-          security unlock-keychain -p "$password" "$keychain"
-          security list-keychains -d user -s "$keychain"
-          security default-keychain -d user -s "$keychain"
-      - name: Integration and browser tests
-        run: python tests/run_ide.py ${{ matrix.part && format('--windows-part {0}', matrix.part) || '' }}
-      - name: Storage checks
-        if: matrix.part != 2
-        run: python tests/check_storage.py
-
-  dashboard:
-    name: Publish main metrics
-    needs: ide
-    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-    permissions:
-      contents: write
-    runs-on: ubuntu-24.04
-    timeout-minutes: 3
-    steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: ide-quality-${{ github.run_attempt }}
-          path: reports
-      - name: Update the private dashboard without changing main
-        if: hashFiles('reports/dashboard/metrics.svg') != ''
-        working-directory: reports/dashboard
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          branch=codex/quality-metrics
-          gh auth setup-git
-          git init -b "$branch"
-          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
-          if git ls-remote --exit-code origin "refs/heads/$branch" >/dev/null; then
-            git fetch --depth=1 origin "$branch"
-            git reset --soft FETCH_HEAD
-          fi
-          if [[ "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" != "$GITHUB_SHA" ]]; then
-            echo "A newer main commit is available"
-            exit 0
-          fi
-          git add -- README.md metrics.svg
-          git -c user.name=github-actions[bot] -c user.email=41898282+github-actions[bot]@users.noreply.github.com \
-            commit -m "IDE metrics for $GITHUB_SHA"
-          git push origin "HEAD:refs/heads/$branch"
+      - name: Old code
+        if: matrix.code == 'main'
+        run: git checkout 5f87371c -- ide
+      - name: Test
+        run: for i in 1 2 3; do PYTHONPATH=tests/ide python -B -m unittest -v test_copy_objects.Objects.test_navigator || exit 1; done
