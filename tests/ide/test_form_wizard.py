@@ -115,6 +115,16 @@ class FormWizard(Browser):
                              "Catalog.Товары.Form.Подбор")
             self.same_as_mcp(page, GOODS, "CHOICE", ["Артикул", "Наименование"], "Подбор")
 
+    def drag_main_list(self, page):
+        # drag_to keeps the old element between hover and press. A file notification can replace
+        # that row before mousedown, so press the row now under the pointer as in the native UI.
+        page.locator('#formData .mainAttribute[draggable="true"]').hover()
+        x, y = self.outline_root(page)
+        page.mouse.down()
+        page.mouse.move(x - 2, y)
+        page.mouse.move(x, y)
+        page.mouse.up()
+
     def test_drag_main_list(self):
         for purpose, name in (("CHOICE", "Подбор"), ("LIST", "ФормаВыбора")):
             with self.subTest(purpose=purpose), self.session() as page:
@@ -125,7 +135,11 @@ class FormWizard(Browser):
                 self.assertIsNone(xml(self.form(GOODS, name)).find("ChildItems"))
                 expect(page.frame_locator("#preview iframe").locator("#form-preview")).to_be_visible()
                 page.wait_for_function("active.support && !active.previewing && !active.saving")
-                page.locator('#formData .mainAttribute[draggable="true"]').drag_to(page.locator('#outline [data-ref="0"]'))
+                if purpose == "LIST":
+                    # Reproduce the repaint between pointing at the new row and pressing the button.
+                    page.evaluate("""() => $("formData").addEventListener("mousemove",
+                        () => paintDocument(active), {once: true})""")
+                self.drag_main_list(page)
                 columns = page.locator("#newListColumns")
                 expect(columns.locator('input[value="Список.Description"]')).to_be_checked()
                 nested = columns.locator('input[value="Список.Ref.Description"]')
@@ -408,7 +422,7 @@ class FormWizard(Browser):
                     row.click()
                     page.click("#removeFormElement")
                     expect(row).to_have_count(0)
-                    page.locator("#formData .mainAttribute").drag_to(page.locator('#outline [data-ref="0"]'))
+                    self.drag_main_list(page)
                     expect(page.locator("#newListColumns")).to_be_visible()
                     page.click("#wsApply")
                     expect(row).to_be_visible()
