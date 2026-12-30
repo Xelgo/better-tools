@@ -1,17 +1,17 @@
 {
-  "version": "0.4.10",
+  "version": "0.4.11",
   "assets": {
     "windows-amd64": {
-      "size": 88620544,
-      "sha256": "91e2a53be5298970a02f84424c116a2e09412f6d0aae13a1769118f377611764"
+      "size": 97458176,
+      "sha256": "0023ccee5d0ac03b520bc6195408c6ffbead56e24ab29d605ffc766be3bce04a"
     },
     "linux-amd64": {
-      "size": 86160024,
-      "sha256": "789bfac5b95db88534fc136672270119d04d1dd65cd3af65a61de9a2b7792bc3"
+      "size": 93468504,
+      "sha256": "deaca1ef4a22abd20079e8e95172577f4a996dbc31c7cc1ce1a5742496e13f10"
     },
     "darwin-arm64": {
-      "size": 71285696,
-      "sha256": "493c388b21e33a978f97a0f8528268d88ad81f79c0b00a8a1d6195ed4dda7fdf"
+      "size": 78055952,
+      "sha256": "6b9fec6bd0bc0713a9ae6a6c4c26c5b0e1c4da23925881c40f0c681a1be099ca"
     }
   }
 }

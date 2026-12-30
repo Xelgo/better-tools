@@ -220,6 +220,8 @@
   "QueryParameterSourceWithoutInto": ["Выборка из параметра-источника без ПОМЕСТИТЬ", "Selecting from a parameter source without INTO", true],
   "QueryTotalsInValueTableInto": ["ИТОГИ при помещении таблицы значений во временную таблицу", "TOTALS while putting a value table into a temporary table", true],
   "UnknownFieldInQuery": ["Поле не найдено в таблице запроса", "Unknown field in a query table", true],
+  "UnionFieldCountMismatch": ["Разное количество полей в объединяемых запросах", "Different number of fields in united queries", true],
+  "UnknownPredefinedValueInQuery": ["Неизвестное предопределённое значение в запросе", "Unknown predefined value in the query", true],
   "UnknownQueryFunction": ["Функция не найдена в языке запросов", "Unknown function in a query", true],
   "UnlimitedLengthStringUsageInQuery": ["Поле неограниченной длины в недопустимой позиции запроса", "Unlimited-length string field in a restricted query position", true],
   "RefOveruse": ["Избыточное использование \"Ссылка\" в запросе", "Overuse \"Reference\" in a query", true],

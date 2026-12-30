@@ -309,7 +309,7 @@ AREAS = [dict(path=f"/areas/{n}", name=name, pinned=False, lastUsed=9 - n, ideVe
          for n, name in enumerate(("Первая", "Вторая"))]
 INFO = dict(versions=[], releases=[], resolved={}, paths={}, directory="/ide", source="", packaged=True,
             starterVersion="1.2.3", update=None)
-MISSING = dict(state="missing", message="", version="0.4.10", size=88620544)
+MISSING = dict(state="missing", message="", version=bsl_install.VERSION, size=bsl_install.ASSETS["windows-amd64"].size)
 
 
 class Window(unittest.TestCase):
@@ -358,7 +358,7 @@ class Dialog(Window):
         self.reply(self.request("analyzer", "/areas/0"), analyzer=MISSING)
         row = self.page.locator("#analyzer")
         expect(row).to_contain_text("BSL Analyzer")
-        expect(row).to_contain_text("Не установлен · 0.4.10 · 85 МБ")
+        expect(row).to_contain_text(f"Не установлен · {bsl_install.VERSION} · {round(MISSING['size'] / (1 << 20))} МБ")
         button = row.get_by_role("button", name="Скачать")
         bar = self.page.get_by_role("progressbar", name="BSL Analyzer · ")
         button.focus()
@@ -381,7 +381,7 @@ class Dialog(Window):
             self.page.screenshot(path=Path(folder) / "error.png")
         self.page.keyboard.press("Enter")
         self.reply(self.request("analyzerInstall", "/areas/0"), analyzer=dict(MISSING, state="installed"))
-        expect(row).to_contain_text("Установлен · 0.4.10")
+        expect(row).to_contain_text(f"Установлен · {bsl_install.VERSION}")
         expect(button).to_have_count(0)
         expect(self.page.locator("#done")).to_be_focused()
         expect(self.page.locator("#versions .error")).to_be_empty()
@@ -660,7 +660,7 @@ class Dialog(Window):
         self.open([])
         self.reply(self.request("analyzer"), analyzer=MISSING)
         row = self.page.locator("#analyzer")
-        expect(row).to_contain_text("Не установлен · 0.4.10 · 85 МБ")
+        expect(row).to_contain_text(f"Не установлен · {bsl_install.VERSION} · {round(MISSING['size'] / (1 << 20))} МБ")
         self.assertEqual(self.page.evaluate("sent"), [])
         row.get_by_role("button", name="Скачать").click()
         self.assertEqual(self.page.evaluate("sent[0].data"), {})
@@ -674,7 +674,7 @@ class Dialog(Window):
         expect(row.get_by_role("button", name="Скачать")).to_be_focused()
         row.locator("button").click()
         self.reply(self.request("analyzerInstall"), analyzer=dict(MISSING, state="installed"))
-        expect(row).to_contain_text("Установлен · 0.4.10")
+        expect(row).to_contain_text(f"Установлен · {bsl_install.VERSION}")
         expect(row.locator("button")).to_have_count(0)
         self.assertEqual(self.page.evaluate("sent"), [])
 
@@ -685,7 +685,7 @@ class Dialog(Window):
         expect(row).to_contain_text("Идёт установка")
         row.get_by_role("button", name="Проверить").click()
         self.reply(self.request("analyzer"), analyzer=dict(MISSING, state="installed"))
-        expect(row).to_contain_text("Установлен · 0.4.10")
+        expect(row).to_contain_text(f"Установлен · {bsl_install.VERSION}")
 
     def test_late_status_of_another_workspace(self):
         self.open(AREAS)

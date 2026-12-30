@@ -18,6 +18,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ZCode/packages/desktop/one-c"))
+from bsl_install import VERSION
 from bsl_help import archives, digest, extracted, startup_cache
 from bsl_service import BslActivity, LanguageServer
 
@@ -132,7 +133,7 @@ class AnalyzerStartup(unittest.TestCase):
         with patch("bsl_help.shared_cache", return_value=(self.cache / "shared", ())), \
                 patch(lock, side_effect=OSError(errno.ENOTSUP, "unsupported")), \
                 patch("bsl_help.remove_abandoned") as cleanup:
-            with startup_cache(self.cache, "0.4.10", threading.Event(), self.fail) as selected:
+            with startup_cache(self.cache, VERSION, threading.Event(), self.fail) as selected:
                 self.server.help_dir, self.server.track_publication = selected
                 self.assertEqual(self.server.help_dir, self.cache)
                 auto = self.cache / "auto"
@@ -143,7 +144,7 @@ class AnalyzerStartup(unittest.TestCase):
             cleanup.assert_not_called()
 
     def help_start(self, workspace):
-        return startup_cache(self.cache / workspace, "0.4.10", threading.Event(), self.fail)
+        return startup_cache(self.cache / workspace, VERSION, threading.Event(), self.fail)
 
     def installed_help(self, profile="."):
         home = self.cache / profile

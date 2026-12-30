@@ -1,11 +1,11 @@
 param(
-    [string]$Source = (Join-Path $PSScriptRoot '..\.tools\analyzer-0410'),
+    [string]$Source = (Join-Path $PSScriptRoot '..\.tools\analyzer-0411'),
     [int]$Jobs = 6,
     [string]$Repository = $env:BSL_ANALYZER_REPOSITORY
 )
 $ErrorActionPreference = 'Stop'
-$version = '0.4.10'
-$revision = 'e30d061e0f14480c19970e267e36fe38772d58fb'
+$version = '0.4.11'
+$revision = '4e595548285746e10c2fe4386ada5ac434d80a34'
 if (-not (Test-Path -LiteralPath $Source)) {
     if ([string]::IsNullOrWhiteSpace($Repository)) {
         throw "Provide a local BSL Analyzer $version checkout via -Source or set -Repository."

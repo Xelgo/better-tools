@@ -9,6 +9,7 @@ import tempfile
 sys.path[:0] = [".tools", "ZCode/packages/desktop/one-c"]
 from playwright.sync_api import expect, sync_playwright
 from clean_dump import launch, scenario_source
+from bsl_install import VERSION
 from storage import root_key, write_json
 from metadata import xml
 
@@ -130,7 +131,7 @@ def run(browser, base, reopen, missing=False):
             const state=await bslContext.ensureStarted(path);
             return [state, (await bslContext.rpc({action:'status',path})).version];
         }""")
-        assert second == ["ready", "0.4.10"], second
+        assert second == ["ready", VERSION], second
         assert page.evaluate("""async () => (await api('workspace')).projects.every(p=>!('bslEngine' in p))""")
     finally:
         page.close()

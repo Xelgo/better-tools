@@ -28,3 +28,57 @@ BetterTools разрабатываем как кроссплатформенно
 - Задачи проекта ведём в [GitHub Issues](https://github.com/Xelgo/better-tools/issues). Перед работой найди соответствующую задачу и прочитай её описание и комментарии.
 - После каждого содержательного этапа оставляй в соответствующей задаче комментарий на русском языке. Укажи, что сделано или выяснено, какие проверки выполнены и с каким результатом, что осталось сделать или проверить вручную. При наличии добавь ссылку на коммит или PR.
 - Закрывай задачи в GitHub самостоятельно, если все необходимые проверки прошли успешно, результат соответствует требованиям задачи и дополнительная ручная проверка не требуется. Перед закрытием оставь комментарий на русском языке с результатами проверок. Если работа или проверки ещё не завершены, оставь задачу открытой. В сообщениях коммитов и описаниях PR используй обычные ссылки вида `#123` без команд автоматического закрытия.
+
+## Обновления BSL Analyzer
+
+При изменении интеграции или версии сверять этот реестр с [движком](https://github.com/itrous/bsl-analyzer) и дополнять его в том же PR. Один постоянный ID на сценарий, даже при переименовании правила. Для новой доработки указать задачу BetterTools, место в коде, воспроизведение, тест и задачу или PR движка. Если соответствия нет, записать причину и повторять поиск по симптомам и коду при каждом обновлении.
+
+В конце сообщения каждого связанного коммита добавлять по одной строке Git trailer на сценарий. При squash переносить строки в итоговый коммит.
+
+```text
+BSL-Link: <ID> <add|track|keep|narrow|remove|restore> <версия> <предыдущий-SHA-BetterTools> itrous/bsl-analyzer#<PR> <head|merged>@<SHA-движка>
+```
+
+Использовать полные SHA. Для первого коммита или неизвестной ссылки ставить `-` в соответствующее поле. При наличии только задачи писать `itrous/bsl-analyzer#N -` и указывать тип ссылки в реестре. Текущий SHA даёт Git. После слияния указать в задаче ссылку на фактический коммит в main, при следующем изменении ссылаться на него. Историю и снятые строки сохранять с решением и версией. Так можно найти историю `builtin`.
+
+```sh
+git log --all --fixed-strings --grep="BSL-Link: builtin " --format="%H %s%n%(trailers:key=BSL-Link,valueonly)"
+```
+
+### Проверка перехода
+
+1. Для каждой строки обновить статус через `gh api repos/itrous/bsl-analyzer/pulls/1386 --jq '[.state,.head.sha,.merged_at,.merge_commit_sha]'`, подставив номер PR. Сверить изменившийся HEAD и diff. Только при наличии `merged_at` брать итоговый SHA. Проверить `gh api repos/itrous/bsl-analyzer/compare/SHA...vX.Y.Z --jq .status` для целевого тега. Вхождение подтверждают `ahead` и `identical`. При squash, rebase или переносе сравнить фактическую правку в теге. Закрытие PR, совпадение имён и версия сами по себе ничего не доказывают.
+2. Проверить опубликованные `bsl-analyzer-app-*` по размерам и SHA-256 для всех платформ. Единый манифест стартера и IDE — `ZCode/packages/desktop/one-c/bsl_analyzer.json`. Сверить `rules export --format json` на ru/en, параметры, `bsl_rules.json`, `bsl_parameters.json`, `web/problemRules.js`, `tests/ide/analyzer_rules.txt`, ссылки и установочные тесты. Проверить фактические путь, поставщика и версию движка с учётом .node и переменных окружения.
+3. Для кандидата на снятие повторить один положительный и один отрицательный пример на прежнем и новом бинарниках напрямую, затем в BetterTools с отключённой конкретной доработкой. Сравнить IDE и MCP, позицию, количество сообщений, настройки отключения, работу без LSP. Выполнить `tests/ide/test_module_rules.py` и профильные тесты. При смене кода перенести настройки. При частичном покрытии сузить обход, при сомнениях сохранить. Удалять только подтверждённое дублирование отдельным коммитом, оставить регрессионный тест.
+4. В задаче и PR записать по ID версию и SHA тега, HEAD или итоговый SHA движка, команды, ожидаемый и полученный результат, решение и ссылку на локальный коммит. При регрессии откатывать снятие доработки вместе с зависимыми изменениями версии и каталогов.
+
+### Реестр BetterTools [#510](https://github.com/Xelgo/better-tools/issues/510)
+
+При переходе [0.4.10](https://github.com/itrous/bsl-analyzer/commit/e30d061e0f14480c19970e267e36fe38772d58fb) → [0.4.11](https://github.com/itrous/bsl-analyzer/commit/4e595548285746e10c2fe4386ada5ac434d80a34) все восемь PR открыты, их HEAD в тег не входят. Решение для всех строк — `keep`. [33876c23] — первый доступный снимок. Для диагностик в `module_rules.py` проверять одноимённые классы в `tests/ide/test_module_rules.py` и сценарии MCP в `tests/ide/test_mcp_check.py`.
+
+| ID | Коммиты BetterTools | Задача / PR / HEAD движка | Что проверить перед снятием |
+| --- | --- | --- | --- |
+| `module-vars` | [33876c23] | [1374](https://github.com/itrous/bsl-analyzer/issues/1374) / [1384](https://github.com/itrous/bsl-analyzer/pull/1384) / [3a22ca2f] | `web/bslContext.js` → `prioritizeVariables`, `check_bsl_variables.py`. Присваивание до и после курсора, приоритет и отсутствие дублей. Сохранить локальные подсказки без LSP. |
+| `this-object` | [6b34cf9c] | [1375](https://github.com/itrous/bsl-analyzer/issues/1375) / [1385](https://github.com/itrous/bsl-analyzer/pull/1385) / [8dee6e69] | `module_slots.py` → `filter_diagnostics`, `ThisObject`. Проверить `ЭтотОбъект/ThisObject` в неглобальном клиентском общем модуле, отдельно серверный и глобальный варианты. Чужой `UnresolvedName` должен остаться. |
+| `builtin` | [#398](https://github.com/Xelgo/better-tools/issues/398) [3d684477] [5aa607ca] [cb1ac064] | [1376](https://github.com/itrous/bsl-analyzer/issues/1376) / [1386](https://github.com/itrous/bsl-analyzer/pull/1386) / [e5b494e0] | `builtin_conflicts`, `BuiltinMethodConflict` ↔ `GlobalContextMethodConflict`. Проверить формы, объекты, менеджеры, режим совместимости и `БезКонтекста`. Сохранить самостоятельную проверку объекта. |
+| `await` | [6b34cf9c] | [1377](https://github.com/itrous/bsl-analyzer/issues/1377) / [1387](https://github.com/itrous/bsl-analyzer/pull/1387) / [8efc5516] | `awaits_outside_async`, `AwaitOutsideAsync`. Сравнить `Ждать` в обычном и асинхронном методах, отличать вызов `Ждать(...)`. |
+| `query-param` | [6b34cf9c] | [1378](https://github.com/itrous/bsl-analyzer/issues/1378) / [1390](https://github.com/itrous/bsl-analyzer/pull/1390) / [cf7bd1ca] | `unset_parameters`, `QueryParameterNotSet`. Два запроса, установка параметра до и после выполнения, проверить позицию. |
+| `events` | [33876c23] | [1379](https://github.com/itrous/bsl-analyzer/issues/1379) / [1388](https://github.com/itrous/bsl-analyzer/pull/1388) / [b9dea4e5] | `module_slots.py` → `UnusedLocalMethod`, `check_module_events.py`. Сверить события задач, бизнес-процессов и планов обмена. Проверить неверные сигнатуры и обработчики из XML форм отдельно. |
+| `help` | [#450](https://github.com/Xelgo/better-tools/issues/450) [9e3b1e16] [7c21ab4d] | [1380](https://github.com/itrous/bsl-analyzer/issues/1380) / [1391](https://github.com/itrous/bsl-analyzer/pull/1391) / [a882edf1] | `bsl_service.py` → `_wait_initialize`, `test_mcp_check.py`. Холодный старт со справкой, прогресс, первый полезный ответ после `initialize`, зависание и отмена. Сохранить общий кеш. |
+| `selection` | [33876c23] | [1381](https://github.com/itrous/bsl-analyzer/issues/1381) / [1393](https://github.com/itrous/bsl-analyzer/pull/1393) / [616d256f] | `web/bslContext.js` → `selectionOwner`, `check_bsl_analyzer.py`. Поля и методы после `Выбрать()`, повторное присваивание, Ctrl+Space с LSP и без него. |
+
+[33876c23]: https://github.com/Xelgo/better-tools/commit/33876c230d4f257f7bf457572cdfaa03bed22507
+[6b34cf9c]: https://github.com/Xelgo/better-tools/commit/6b34cf9c568ac2621e3b2e8faf0ad56bc645866e
+[3d684477]: https://github.com/Xelgo/better-tools/commit/3d68447708ee83ab9652f1810fb5821ca32252eb
+[5aa607ca]: https://github.com/Xelgo/better-tools/commit/5aa607cae63e04f8663183ca7ba85b98898c536b
+[cb1ac064]: https://github.com/Xelgo/better-tools/commit/cb1ac0644631605bd801a2e11794e21a95be4ca3
+[9e3b1e16]: https://github.com/Xelgo/better-tools/commit/9e3b1e1662eacf2fef7eb76f34758c8d6db4a9a0
+[7c21ab4d]: https://github.com/Xelgo/better-tools/commit/7c21ab4df337c970bcb1b9d843a3c5f92a7a679b
+[3a22ca2f]: https://github.com/itrous/bsl-analyzer/pull/1384/commits/3a22ca2facd3343495d90f0dcfa382c2908dad5e
+[8dee6e69]: https://github.com/itrous/bsl-analyzer/pull/1385/commits/8dee6e6941dde3e50527ffdeb914bf9305e7a14f
+[e5b494e0]: https://github.com/itrous/bsl-analyzer/pull/1386/commits/e5b494e0a6d24c10a56c2e5d1a05d9d4e18c5fd8
+[8efc5516]: https://github.com/itrous/bsl-analyzer/pull/1387/commits/8efc5516f47f4e2db9a671a17da4f6837c9b452b
+[cf7bd1ca]: https://github.com/itrous/bsl-analyzer/pull/1390/commits/cf7bd1cae927d15c53af860cb37835bdf9b363cb
+[b9dea4e5]: https://github.com/itrous/bsl-analyzer/pull/1388/commits/b9dea4e519b1a9d20de50713469fa1c225db2b9f
+[a882edf1]: https://github.com/itrous/bsl-analyzer/pull/1391/commits/a882edf1be0e58aa92a4e4403e3e4c7a6d80282f
+[616d256f]: https://github.com/itrous/bsl-analyzer/pull/1393/commits/616d256fa0626ba2ead53234aac92d33ebf5eed6
