@@ -224,7 +224,13 @@ function refreshChildren(t, refreshed) {
   t.n.children = link(reconcileTree(t.n.children || [], refreshed), t.n);
   paint();
   // Тип реквизита может ссылаться на другой объект. Источник проверяет сама панель.
-  if (active?.ready && active.mode === "form") $("formData").refreshSource?.(t.n);
+  // Строки под мышью не меняем: панель обновится сразу после переноса.
+  const source = t.n;
+  (function refresh() {
+    if (!active?.ready || active.mode !== "form") return;
+    if (formDrag.holds(active)) formDrag.defer(source, refresh);
+    else $("formData").refreshSource?.(source);
+  })();
 }
 async function expand(n) {
   await bslContext.expandMetadata(n);
@@ -711,7 +717,8 @@ async function activate(t, fromTabs = false, restoring = false) {
     else if (mode === "sheet") sheetEditor.render(t);
     else if (structured) {
       showInspector(!t.panelClosed);
-      paintDocument(t, false, returningToForm);
+      // Строки под мышью не меняем: отложенный проход нарисует форму, когда перенос закончится.
+      if (!formDrag.holds(t)) paintDocument(t, false, returningToForm);
       if (form && !await formOpening.restorePanels(t)) return;
     } else {
       editor.setModel(t.model);

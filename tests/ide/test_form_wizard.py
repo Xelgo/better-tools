@@ -1,8 +1,10 @@
 """The form wizard places the chosen fields of a list and a document in the chosen order."""
 
 import unittest
+from contextlib import contextmanager
 
 from test_module_panel import Browser, descriptor, expect, write
+from test_session_tabs import reads
 from app import Dump
 from managed_forms import wizard_fields
 from metadata import xml
@@ -192,6 +194,205 @@ class FormWizard(Browser):
             page.click("#wsApply")
             expect(page.locator("#outline .part").get_by_text("Список", exact=True)).to_be_visible()
             self.assertTrue(page.evaluate("active.dirty"))
+
+    @contextmanager
+    def notifications(self, page, path):
+        """Give the notification of the path out on request: before that the polls answer without paths."""
+        queue = []
+
+        def changes(route):
+            response = route.fetch()
+            data = response.json()
+            data.update(paths=queue.pop(0) if queue else [], roots=[], reset=False, polling=False)
+            route.fulfill(response=response, json=data)
+
+        def done():
+            # The next poll starts only after the pass has finished.
+            with page.expect_response(lambda r: "/api/source-changes?" in r.url):
+                pass
+
+        def notify(wait=True):
+            # No poll answers while the test runs, so the notification leaves in the next answer. The
+            # deferred form shows that the pass has begun, the next poll that it has finished.
+            queue.append([path])
+            if not wait:
+                return done
+            page.wait_for_function("active.pendingMetadata")
+            done()
+
+        with self.polled(page, "**/api/source-changes?*", changes):
+            # An answer on its way before the interception may still carry the creation of the form:
+            # the second answer shows that its pass has finished.
+            done()
+            done()
+            yield notify
+
+    def hold_answer(self, page, path):
+        """Keep the answer of the form read until the test lets it go."""
+        page.evaluate("""xml => {
+            const read = api;
+            api = async (op, path) => {
+                const answer = await read(op, path);
+                if (op === "document" && path === xml && !window.finish)
+                    await new Promise((resolve, reject) => {
+                        window.finish = ok => ok ? resolve() : reject(Error("Ошибка чтения"));
+                    });
+                return answer;
+            };
+        }""", path)
+
+    def empty_list_form(self, page):
+        """Create the main list form without fields: the data pane holds only the main attribute."""
+        box = self.wizard(page, GOODS, "LIST")
+        box.get_by_role("button", name="Снять все", exact=True).click()
+        page.check("#metadataDefault")
+        self.create(page, "Список")
+        expect(page.frame_locator("#preview iframe").locator("#form-preview")).to_be_visible()
+        page.wait_for_function("active.support && !active.previewing && !active.saving && !active.pendingMetadata")
+        return GOODS[:-4] + "/Forms/Список/Ext/Form.xml"
+
+    def write_owner_field(self):
+        """Add a field to the catalog and keep the properties the wizard has written there."""
+        body = (self.root / GOODS).read_text("utf-8-sig")
+        head, _, tail = body.rpartition("</ChildObjects>")
+        write(self.root, GOODS, head + field("НоваяЦена", "xs:decimal") + "</ChildObjects>" + tail)
+
+    def outline_root(self, page):
+        return page.evaluate("""() => {
+            const rect = document.querySelector('#outline [data-ref="0"]').getBoundingClientRect();
+            return [rect.x + rect.width / 2, rect.y + rect.height / 2];
+        }""")
+
+    def test_refresh_between_press_and_drag(self):
+        """The notification does not take the held row away before the drag and the drop is applied."""
+        with self.session() as page:
+            self.empty_list_form(page)
+            row = page.locator('#formData .mainAttribute[draggable="true"]')
+            row.hover()
+            x, y = self.outline_root(page)
+            with self.notifications(page, GOODS) as notify:
+                page.mouse.down()
+                page.evaluate("() => { window.heldRow = document.querySelector('#formData .mainAttribute'); }")
+                # Справочник записан ещё раз, пока кнопка нажата: перерисовка ждёт конца переноса.
+                self.write_owner_field()
+                notify()
+                # Уведомление обработано, но удерживаемая строка осталась в списке.
+                self.assertTrue(page.evaluate("heldRow.isConnected"))
+                page.mouse.move(x - 2, y)
+                page.mouse.move(x, y)
+                page.mouse.up()
+                columns = page.locator("#newListColumns")
+                expect(columns).to_be_visible()
+                expect(columns.locator('input[value="Список.Description"]')).to_be_checked()
+                page.click("#wsApply")
+                expect(columns).to_be_hidden()
+                page.wait_for_function("active.dirty && !active.previewing")
+                page.evaluate("saveActive()")
+                # Обновление не потеряно: оно пришло после переноса и сохранилось вместе с формой.
+                page.wait_for_function("!active.dirty && !active.saving && !active.pendingMetadata")
+                table = xml(self.form(GOODS, "Список")).find("ChildItems/Table")
+                self.assertEqual(table.findtext("DataPath"), "Список")
+                self.assertEqual([column.findtext("DataPath") for column in table.find("ChildItems")],
+                                 ["Список.Description", "Список.Code", "Список.Артикул"])
+
+    def test_answer_during_press(self):
+        """The answer of a read that began before the press does not replace the document under the drag."""
+        with self.session() as page:
+            form = self.empty_list_form(page)
+            row = page.locator('#formData .mainAttribute[draggable="true"]')
+            row.hover()
+            x, y = self.outline_root(page)
+            with self.notifications(page, GOODS) as notify:
+                self.hold_answer(page, form)
+                self.write_owner_field()
+                done = notify(wait=False)
+                # Чтение формы началось до нажатия и ждёт ответа.
+                page.wait_for_function("!!window.finish")
+                page.mouse.down()
+                page.evaluate("""() => {
+                    window.heldDoc = active.doc;
+                    window.heldRow = document.querySelector('#formData .mainAttribute');
+                }""")
+                page.evaluate("finish(true)")
+                done()
+                # Ответ пришёл при нажатой кнопке: документ и строки остались прежними.
+                self.assertTrue(page.evaluate("heldDoc === active.doc"))
+                self.assertTrue(page.evaluate("heldRow.isConnected"))
+                page.mouse.move(x - 2, y)
+                page.mouse.move(x, y)
+                page.mouse.up()
+                expect(page.locator("#newListColumns")).to_be_visible()
+                page.click("#wsCancel")
+                expect(page.locator("#newListColumns")).to_be_hidden()
+                # Обновление не потеряно: оно пришло после переноса.
+                page.wait_for_function("!active.pendingMetadata")
+                self.assertFalse(page.evaluate("heldRow.isConnected"))
+
+    def test_refresh_after_release_without_drag(self):
+        """A press that ends without a drag lets the postponed refresh come once, after the release."""
+        with self.session() as page:
+            form = self.empty_list_form(page)
+            page.locator('#formData .mainAttribute[draggable="true"]').hover()
+            with self.notifications(page, GOODS) as notify:
+                paths = reads(page)
+                page.mouse.down()
+                self.write_owner_field()
+                notify()
+                # Пока кнопка нажата, форма не перечитана и строки не заменены.
+                self.assertEqual(paths.count(form), 0)
+                page.mouse.up()
+                page.wait_for_function("!active.pendingMetadata")
+                self.assertEqual(paths.count(form), 1)
+
+    def test_owner_refresh_during_press_with_draft(self):
+        """The field of the owner appears after the release, although the draft is not saved yet."""
+        path = ORDER[:-4] + "/Forms/Форма"
+        write(self.root, ORDER, descriptor("Document", "Заказ", "<Form>Форма</Form>"))
+        write(self.root, path + ".xml", descriptor("Form", "Форма"))
+        write(self.root, path + "/Ext/Form.xml", """<Form version="2.20" xmlns:v8="v8">
+            <ChildItems><InputField name="Код" id="1"/></ChildItems>
+            <Attributes><Attribute name="Товар" id="1"><Type><v8:Type>cfg:CatalogObject.Товары</v8:Type>
+            </Type></Attribute></Attributes></Form>""")
+        with self.session() as page:
+            page.evaluate("path => openReference(path)", path + ".xml")
+            page.click('#formData [data-expand="Товар"]')
+            expect(page.locator("#formData")).to_contain_text("Артикул")
+            page.locator("#outline .part").get_by_text("Код", exact=True).click()
+            page.click("#removeFormElement")
+            self.assertTrue(page.evaluate("active.dirty && active.removed.length === 1"))
+            page.wait_for_function("!active.pendingMetadata")
+            page.evaluate('window.beforeRefresh = $("outline").firstElementChild')
+            page.locator('#formData .dataRow[draggable="true"]').first.hover()
+            with self.notifications(page, GOODS) as notify:
+                page.mouse.down()
+                self.write_owner_field()
+                notify()
+                # Пока кнопка нажата, панель прежняя: поля владельца обновятся после отпускания.
+                self.assertNotIn("НоваяЦена", page.locator("#formData").inner_text())
+                page.mouse.up()
+                expect(page.locator("#formData")).to_contain_text("НоваяЦена")
+            # Черновик и состояние дерева сохранены.
+            self.assertTrue(page.evaluate("beforeRefresh.isConnected && active.dirty && active.removed.length === 1"))
+
+    def test_clicks_with_pending_refresh(self):
+        """A plain click and a double click work while the refresh of the form is pending."""
+        with self.session() as page:
+            form = self.empty_list_form(page)
+            row = page.locator('#formData .mainAttribute[draggable="true"]')
+            with self.notifications(page, GOODS) as notify:
+                self.hold_answer(page, form)
+                self.write_owner_field()
+                done = notify(wait=False)
+                page.wait_for_function("!!window.finish")
+                row.click()
+                self.assertNotEqual(page.evaluate("active.ref"), "0")
+                row.dblclick()
+                expect(page.locator("#wsDialog")).to_be_visible()
+                page.evaluate("finish(true)")
+                done()
+                page.click("#wsCancel")
+                expect(page.locator("#wsDialog")).to_be_hidden()
+                page.wait_for_function("!active.pendingMetadata")
 
     def test_replace_table_before_saving(self):
         write(self.root, GOODS, descriptor("Catalog", "Товары", field("Артикул") + field("Файл", "v8:ValueStorage"),
