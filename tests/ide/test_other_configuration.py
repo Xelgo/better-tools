@@ -161,6 +161,8 @@ class OtherConfiguration(unittest.TestCase):
     def test_window(self):
         ws = self.workspace(self.outside)
         self.synchronized(ws)
+        # 测试目录没有 ibcmd，使用不需要快速导出选项的版本，确保能进入读取分支。
+        ws.platform.versions = {"8.3.1": self.folder}
         there, here = self.replace(), self.files(self.root)
         server = app.WorkspaceServer(("127.0.0.1", 0), app.Handler)
         self.addCleanup(server.server_close)
@@ -228,12 +230,14 @@ class OtherConfiguration(unittest.TestCase):
         expect(dialog).to_be_hidden()
         update()
         # The window reads the extension list by itself, and this test never starts 1C.
-        with patch("projects.list_extensions", return_value=[]):
+        with patch("projects.list_extensions", return_value=[]) as read:
             other.get_by_role("button", name="Импортировать конфигурацию в проект…").click()
             expect(merge).to_be_hidden()
             expect(dialog).to_contain_text("Импорт конфигурации и расширений")
             expect(page.locator("#wsBase")).to_have_value(re.compile("Первое"))
-            expect(page.locator("#wsReadExtensions")).to_have_text("Обновить список")
+            expect(page.locator("#wsExtensions")).to_have_text("Расширений нет")
+            read.assert_called_once()
+            self.assertEqual(read.call_args.args[1]["name"], "Первое")
             page.keyboard.press("Escape")
             expect(dialog).to_be_hidden()
 

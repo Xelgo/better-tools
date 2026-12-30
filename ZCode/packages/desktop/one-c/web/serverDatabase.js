@@ -1,5 +1,5 @@
 // A server import uses the DBMS login independently of the application's 1C login.
-window.mountServerDatabase = (anchor, { field, select, post, changed, request, windowsSupported, pause, resume }) => {
+window.mountServerDatabase = (anchor, { field, select, post, changed, request, windowsSupported, suspend, resume }) => {
   const root = document.createElement("div");
   root.id = "wsDatabaseFields";
   root.hidden = true;
@@ -26,7 +26,8 @@ window.mountServerDatabase = (anchor, { field, select, post, changed, request, w
   const windows = $("wsDbWindows"), password = $("wsDbPassword"), keep = $("wsKeepDbPassword");
   const button = $("wsCheckDatabase"), status = $("wsDatabaseStatus");
   let savedId, sourceId, selected, pending;
-  const trust = $("wsDbTrust");
+  // 返回上一步会在同一个对话框中替换表单，关闭时只能清理本次检查的字段。
+  const trust = $("wsDbTrust"), isolated = $("wsDbIsolated");
   const local = () => ["localhost", "127.0.0.1"].includes(server.value.trim().toLowerCase().split(/[,\\/]/)[0]);
   const integrated = () => windowsSupported && dbms.value === "MSSQLServer" && windows.checked;
   function refresh() {
@@ -39,13 +40,14 @@ window.mountServerDatabase = (anchor, { field, select, post, changed, request, w
     server.placeholder = dbms.value === "MSSQLServer" ? tr("Хост или хост,порт") : tr("Хост или хост:порт");
     status.textContent = "";
     if (pending) {
-      post({ op: "cancelExtensionList", requestId: pending }).catch(() => {});
+      if (pending.sent) {
+        pending.cancel = post({ op: "cancelExtensionList", requestId: pending.id }).catch(() => {});
+      }
       pending = null;
     }
-    button.disabled = false;
   }
   function forget() {
-    $("wsDbIsolated").checked = false;
+    isolated.checked = false;
     savedId = undefined;
     keep.checked = false;
     password.value = "";
@@ -61,24 +63,31 @@ window.mountServerDatabase = (anchor, { field, select, post, changed, request, w
   $("wsFastExport").addEventListener("change", refresh);
   $("wsVersion").addEventListener("input", refresh);
   button.onclick = async () => {
-    const requestId = crypto.randomUUID();
-    pending = requestId;
+    const check = { id: crypto.randomUUID() };
+    const current = () => pending === check && root.isConnected && $("wsDialog").open;
+    pending = check;
     button.disabled = true;
     status.textContent = tr("Проверяем подключение…");
-    // The check and the reading of the extension list share one platform command: the reading is stopped.
-    const stopped = await pause?.();
+    let success = false;
     try {
-      const result = await post({ op: "checkDatabase", requestId, base: { ...request(), directRead: true, useStandalone: false } });
-      if (pending === requestId && !result.stopped) status.textContent = tr("Подключение установлено. Конфигурация доступна для чтения.");
-    } catch (error) {
-      if (pending === requestId) status.textContent = error.message;
-    } finally {
-      if (pending === requestId) {
-        pending = null;
-        button.disabled = false;
+      // 等待列表停止时可能换库。失效的检查不能读取新表单，也不能恢复旧请求。
+      await suspend?.();
+      if (!current()) return;
+      const base = { ...request(), directRead: true, useStandalone: false };
+      check.sent = true;
+      const result = await post({ op: "checkDatabase", requestId: check.id, base });
+      if (current() && !result.stopped) {
+        success = true;
+        status.textContent = tr("Подключение установлено. Конфигурация доступна для чтения.");
       }
-      // The interrupted reading is started again: the connection itself did not change.
-      if (stopped) resume?.();
+    } catch (error) {
+      if (current()) status.textContent = error.message;
+    } finally {
+      if (check.cancel) await check.cancel;
+      const checked = success && current();
+      pending = null;
+      button.disabled = false;
+      resume?.(checked);
     }
   };
   $("wsDialog").addEventListener("close", forget, { once: true });
@@ -94,7 +103,7 @@ window.mountServerDatabase = (anchor, { field, select, post, changed, request, w
       user.value = db?.user || "";
       windows.checked = windowsSupported && (db?.dbms === "MSSQLServer" ? !!db.windowsAuth : true);
       trust.checked = db?.trustServerCertificate ?? local();
-      $("wsDbIsolated").checked = !!db?.isolated;
+      isolated.checked = !!db?.isolated;
       keep.checked = !!savedId;
       password.value = "";
       refresh();
@@ -106,11 +115,12 @@ window.mountServerDatabase = (anchor, { field, select, post, changed, request, w
       root.hidden = hidden;
     },
     forget,
+    refresh,
     values(directRead) {
       if (!selected) return {};
       if (root.hidden) return { directRead: false, database: undefined, databaseFrom: sourceId || undefined };
       const db = { dbms: dbms.value, server: server.value.trim(), name: name.value.trim() };
-      if ($("wsDbIsolated").checked) db.isolated = true;
+      if (isolated.checked) db.isolated = true;
       if (db.dbms === "MSSQLServer") db.trustServerCertificate = trust.checked;
       if (integrated()) db.windowsAuth = true;
       else {

@@ -440,7 +440,7 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
       : [...state().bases];
     for (const { base } of state().apps)
       if (!bases.some((b) => same(b, base))) bases.push(base);
-    let entry = app?.base, rows = [], choose, reading;
+    let entry = app?.base, choose, reading;
     const base = () => {
       if (!entry) throw Error(tr("Выберите базу из списка или укажите её папку."));
       return { ...entry, version: val("Version"), useStandalone: entry.kind === "file" && $("wsEngine").checked,
@@ -482,49 +482,54 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
       app ? tr("Выгрузить") : tr("Импорт"),
       async () => {
         if (!validate()) return false;
-        // A file base allows one Designer: the reading is cancelled and awaited, what is marked stays.
-        await reading.stop();
         if (app) {
-          const targets = rows.filter((r) => r.box.checked).map(({ box, input }) => ({
-            name: box.value, path: input.value.trim(),
-          }));
+          const targets = table.items.filter(item => item.checked).map(({ name, label }) => ({ name, path: label.trim() }));
           if (main.checked) targets.unshift({ name: "", path: val("Target") });
           return change({ op: "databaseExport", id: app.id, engine: exportEngine(), targets });
         }
-        const { revision, projects } = state();
-        let owner = "";
-        if (!main.checked) {
-          const configs = projects.filter((p) => p.kind === "configuration");
-          if (configs.length > 1) {
-            owner = await chooseExtensionOwner(configs);
-            if (!owner) return false;
+        // 文件库只允许一个设计器。先禁止新读取，再等待旧进程退出，失败时保留原表。
+        let redirect;
+        try {
+          await reading.suspend();
+          return await submitImport(folder => { redirect = folder; });
+        } finally {
+          reading.resume();
+          if (redirect) {
+            const label = val("Label");
+            modes.redirect(choose, { name: entry.name, kind: "file", folder: redirect });
+            $("wsLabel").value = label;
+            validate();
           }
         }
-        await modes.remember();
-        return change({
-          op: "databaseImport",
-          revision,
-          owner,
-          base: base(),
-          importConfiguration: main.checked,
-          label: main.checked ? val("Label") : "",
-          bind: binds(),
-          application: binds()
-            ? { useStandalone: work.checked, keepConnection: $("wsKeepConnection").checked }
-            : undefined,
-          path: val("Path"),
-          extensions: rows.filter((r) => r.box.checked).map(({ box, input }) => ({
-            name: box.value, label: input.value.trim(),
-          })),
-        }, folder => {
-          const label = val("Label");
-          modes.redirect(choose, { name: entry.name, kind: "file", folder });
-          $("wsLabel").value = label;
-          validate();
-        });
       },
-      app || importApp ? null : () => { void reading.stop(); open(); },
+      app || importApp ? null : () => { db.forget(); reading.close(); open(); },
     );
+    async function submitImport(chooseFolder) {
+      const { revision, projects } = state();
+      let owner = "";
+      if (!main.checked) {
+        const configs = projects.filter((p) => p.kind === "configuration");
+        if (configs.length > 1) {
+          owner = await chooseExtensionOwner(configs);
+          if (!owner) return false;
+        }
+      }
+      await modes.remember();
+      return change({
+        op: "databaseImport",
+        revision,
+        owner,
+        base: base(),
+        importConfiguration: main.checked,
+        label: main.checked ? val("Label") : "",
+        bind: binds(),
+        application: binds()
+          ? { useStandalone: work.checked, keepConnection: $("wsKeepConnection").checked }
+          : undefined,
+        path: val("Path"),
+        extensions: table.items.filter(item => item.checked).map(({ name, label }) => ({ name, label: label.trim() })),
+      }, chooseFolder);
+    }
     const main = $("wsImportConfiguration"), box = $("wsExtensions"), read = $("wsReadExtensions");
     const configuration = { box: main, input: $(app ? "wsTarget" : "wsLabel"), error: $("wsLabelError") };
     configuration.input.setAttribute("aria-describedby", "wsLabelError");
@@ -550,27 +555,31 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
       const text = s.trim().toLowerCase();
       return app ? text.replaceAll("\\", "/").replace(/\/+$/, "") : text;
     };
+    function projectEdited() {
+      if (app) $("wsError").textContent = "";
+      validate();
+    }
+    const table = window.createExtensionTable({
+      app, box, bindBrowse, changed: projectEdited,
+      address: () => app ? app.id : entry && window.extensionBaseKey(base()),
+    });
     function validate() {
-      const items = [configuration, ...rows];
-      const chosen = items.filter((r) => r.box.checked);
+      const { rows } = table;
+      const items = [{ checked: main.checked, label: configuration.input.value }, ...table.items];
+      const fields = [configuration, ...rows];
+      const chosen = items.filter(item => item.checked);
       const names = new Map();
-      for (const { input } of chosen) {
-        const id = key(input.value);
+      for (const { label } of chosen) {
+        const id = key(label);
         names.set(id, (names.get(id) || 0) + 1);
       }
       const taken = app ? null : new Set(state().projects.map((p) => key(p.label)));
       let valid = !!entry && (!!app || !!val("Path")) && chosen.length > 0
-        && !(app && reading?.busy) && !modes?.pending && !modes?.blocked;
-      for (const { box: pick, input, error } of items) {
-        input.disabled = !pick.checked;
-        input.required = pick.checked;
-        if (app) {
-          const browse = input.nextElementSibling;
-          browse.disabled = !pick.checked || !!browse.dataset.picking;
-        }
-        const title = input.value.trim(), id = key(title);
+        && !reading.suspended && !(app && reading.busy) && !modes?.pending && !modes?.blocked;
+      for (const [index, { checked, label }] of items.entries()) {
+        const title = label.trim(), id = key(title);
         let message = "";
-        if (pick.checked && entry) {
+        if (checked && entry) {
           if (app) {
             if (title && names.get(id) > 1) message = tr("Выберите отдельную папку для каждого объекта.");
             if (!title) valid = false;
@@ -580,51 +589,44 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
           else if (names.get(id) > 1) message = tr("Это имя указано для нескольких проектов.");
         }
         if (message) valid = false;
+        if (!fields[index]) continue;
+        const { input, error } = fields[index];
+        input.disabled = !checked;
+        input.required = checked;
+        if (app) {
+          const browse = input.nextElementSibling;
+          browse.disabled = !checked || !!browse.dataset.picking;
+        }
         error.textContent = message;
         input.setAttribute("aria-invalid", String(!!message));
       }
       const count = chosen.length - Number(main.checked);
       const all = $("wsAllExtensions");
-      // The progress of a new attempt hides the table: the count of its marks is not shown meanwhile.
-      $("wsCount").textContent = rows.length && !reading?.busy
+      $("wsCount").textContent = rows.length
         ? tr("Выбрано {count} из {length}", { count: (count) + "", length: (rows.length) + "" }) : "";
-      // The table is absent while a new attempt runs: its marks are waiting in `previous`.
       if (rows.length && all) {
         all.checked = count === rows.length;
         all.indeterminate = count > 0 && count < rows.length;
       }
-      if (!app) showWork();
       $("wsImportCount").textContent = !entry ? tr("Выберите базу из списка или укажите её папку.")
         : !app && !val("Path") ? tr("Укажите папку для проектов.")
         : !chosen.length ? tr("Выберите основную конфигурацию или хотя бы одно расширение.")
-        : app && chosen.some((r) => !r.input.value.trim()) ? tr("Укажите папку XML для каждого выбранного объекта.")
+        : app && chosen.some((r) => !r.label.trim()) ? tr("Укажите папку XML для каждого выбранного объекта.")
         : valid ? app ? tr("Объектов для выгрузки: {count}", { count: chosen.length }) : tr("Новых проектов: {count}", { count: chosen.length }) : "";
-      read.disabled = !entry || !!modes?.pending || !!modes?.blocked;
+      read.disabled = reading.suspended || !entry || !!modes?.pending || !!modes?.blocked;
       $("wsApply").disabled = !valid;
       return valid;
     }
-    const previous = new Map();
-    let kept = [];
-    // The marks wait in `previous` while the table is replaced by the progress of a new attempt.
-    function begin() {
-      kept = rows.map((row) => row.box.value);
-      for (const row of rows)
-        previous.set(row.box.value, { checked: row.box.checked, label: row.input.value });
-      box.replaceChildren();
-      $("wsError").textContent = "";
-    }
-    function clear() {
-      void reading?.stop();
-      begin();
-      rows = [];
+    function update() {
+      showWork();
       validate();
     }
-    const login = app ? null : loginControls(clear, () => $("wsEngine").checked || (binds() && work.checked));
+    const login = app ? null : loginControls(update, () => $("wsEngine").checked || (binds() && work.checked));
     const db = app ? null : window.mountServerDatabase($("wsEngine").closest("label"), {
-      field, select, post, changed: clear, request: base, windowsSupported: state().windowsAuthSupported,
-      pause: () => reading.stop(), resume: () => reading.restart(prepare),
+      field, select, post, changed: () => reading.invalidate(), request: base, windowsSupported: state().windowsAuthSupported,
+      suspend: () => reading.suspend(), resume: checked => reading.resume(checked),
     });
-    function selectBase(value) {
+    function selectBase(value, defaults) {
       const matches = value ? state().apps.filter((a) => same(value, a.base)) : [];
       const saved = value === importApp?.base ? importApp : matches.length === 1 ? matches[0] : null;
       entry = saved?.base || value;
@@ -635,96 +637,77 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
       db.reset(entry, saved?.id);
       const bound = saved && !entry.listedId ? entry : value?.applicationIds?.length === 1
         ? state().apps.find(a => a.id === value.applicationIds[0])?.base : null;
-      modes.select(entry, bound);
       login.reset(entry, saved?.id);
+      modes.select(entry, bound, defaults);
       $("wsLabel").value = entry?.name || "";
-      clear();
-      previous.clear();
-      // The chosen base is read at once, without waiting for the button.
-      reading.forget();
-      reading.auto(prepare);
+      showWork();
+      reading.invalidate();
+      if (entry) reading.auto();
     }
-    const changed = () => {
-      $("wsError").textContent = "";
-      validate();
-    };
-    main.onchange = configuration.input.oninput = box.oninput = changed;
-    // The password is not part of the key: typing starts nothing, a finished change of it starts one attempt.
-    let secrets = 0, secret;
-    // What the window sends for the current connection, and the key that tells one connection from another.
-    function prepare() {
-      if (app) return { key: "export:" + exportEngine(), ready: false, request: { id: app.id, engine: exportEngine() } };
-      if (!entry || !val("Version") || modes?.pending || modes?.blocked) return null;
+    function changed() {
+      if (app) return projectEdited();
+      // 绑定及后续工作方式只有在改变实际 Windows 登录时才影响读取。
+      const windows = $("wsWindowsAuth");
+      const before = windows.checked && !windows.closest("label").hidden;
+      update();
+      if (before !== login.values().windowsAuth) {
+        db.refresh();
+        reading.invalidate();
+        reading.auto();
+      }
+    }
+    main.onchange = changed;
+    configuration.input.oninput = projectEdited;
+    const revisions = new Map();
+    function account(params) {
+      const db = params.directRead && params.database;
+      // 手输密码的修改次数不能覆盖保存密码的拒绝记录。
+      return JSON.stringify([window.extensionBaseKey(params), params.windowsAuth, params.user,
+        !!params.passwordFrom, db?.windowsAuth, db?.user, !!db?.passwordFrom]);
+    }
+    function prepare(manual, checked) {
+      if (app) return { source: { id: app.id, engine: exportEngine() } };
+      if (!entry || modes.blocked || (!manual && !val("Version"))) return;
+      if (modes.pending) return { pending: true };
       const params = base();
-      // The password, the saved connection and the export preference do not change the extension list.
-      const { password, keepConnection, fastExport, database, ...rest } = params;
-      if (password !== secret) {
-        secret = password;
-        ++secrets;
-      }
-      const direct = database && { ...database };
-      // An automatic reading needs a connection that is filled in completely.
-      let ready = !(direct && (!direct.server || !direct.name));
-      if (!params.windowsAuth && params.user && password === "" && !params.passwordFrom) ready = false;
-      if (direct) delete direct.password;
-      return { key: JSON.stringify({ ...rest, database: direct, secrets }), ready, request: { base: params } };
+      if (!manual && !!params.directRead !== checked) return;
+      const user = account(params);
+      return { source: { base: params }, login: JSON.stringify([user, revisions.get(user) || 0]) };
     }
-    function renderExtensions(result) {
-      if (!result.extensions.length) {
-        // The base has no extensions now: nothing to import, the marks of an older list do not count.
-        rows = [];
-        box.textContent = tr("Расширений нет");
-        return;
-      }
-      box.innerHTML =
-        '<table><thead><tr><th scope="col"><label><input type="checkbox" id="wsAllExtensions" ' +
-        `aria-label="${esc(tr("Выбрать все расширения"))}">${esc(tr("Имя расширения"))}</label></th>` +
-        '<th scope="col">' + (app ? tr("Папка XML") : tr("Имя проекта")) + '</th></tr></thead><tbody></tbody></table>';
-      $("wsAllExtensions").oninput = (e) => {
-        for (const row of rows) row.box.checked = e.target.checked;
-      };
-      columnWidths.table(box);
-      const table = box.querySelector("tbody");
-      rows = result.extensions.map((name, i) => {
-        const row = table.insertRow();
-        row.innerHTML = '<td><label><input type="checkbox">' + esc(name) + '</label></td>' +
-          '<td>' + (app ? `<span class="wsInput"><input aria-label="${esc(tr("Папка XML ·"))} ` + esc(name) +
-            `" autocomplete="off"><button type="button" data-browse="folder" title="${esc(tr("Обзор…"))}">` +
-            icon("folder-open") + '</button></span>' : `<input aria-label="${esc(tr("Имя проекта расширения"))}">`) +
-          '<div class="warning" role="alert" id="wsExtError' + i + '"></div></td>';
-        const [pick, input] = row.querySelectorAll("input");
-        pick.value = name;
-        pick.checked = previous.get(name)?.checked ?? false;
-        input.value = previous.get(name)?.label ?? (app ? "" : name);
-        input.setAttribute("aria-describedby", "wsExtError" + i);
-        return { box: pick, input, error: row.querySelector(".warning") };
-      });
-      if (app) bindBrowse(box);
-    }
-    reading = window.createExtensionReading({
-      button: read, box, post, begin, clear, render: renderExtensions, changed: validate,
-    });
-    read.onclick = async () => {
-      if (!reading.busy) return reading.start(prepare);
-      await reading.stop();
-      // A stopped attempt leaves the marks: the list returns without a new request.
-      if (!kept.length) return;
-      renderExtensions({ extensions: kept });
-      validate();
-    };
-    // A finished change of a connection field is a choice; typing in it starts nothing.
-    box.closest(".wsWizard").addEventListener("change", () => reading.auto(prepare));
+    reading = window.createExtensionReading({ button: read, box, post, prepare, table, changed: validate });
     if (!app) {
-      modes = window.createImportModes(importMode, clear, changed, validate, login, () => reading.auto(prepare));
+      modes = window.createImportModes(importMode, changed, update, login, reading.ready);
+      const connectionInput = () => {
+        db.refresh();
+        reading.invalidate();
+      };
+      for (const field of [$("wsConnection"), $("wsEngine")]) {
+        field.addEventListener("input", connectionInput);
+        field.addEventListener("change", e => {
+          // 取消使用保存的密码只是在准备输入，不能先用空密码登录。
+          if (e.target === $("wsUser") || (e.target === $("wsKeepPassword") && !e.target.checked)) return;
+          reading.auto();
+        });
+      }
+      for (const id of ["wsPassword", "wsDbPassword"]) {
+        $(id).addEventListener("input", () => {
+          if (!entry) return;
+          const params = base();
+          if (id === "wsDbPassword" && !params.directRead) return;
+          const user = account(params);
+          revisions.set(user, (revisions.get(user) || 0) + 1);
+        });
+      }
       choose = window.createBasePicker(bases, selectBase, browse, post);
       if (importApp) choose(importApp.base);
       else selectBase(null);
       $("wsBind").onchange = changed;
-      $("wsPath").oninput = changed;
+      $("wsPath").oninput = validate;
     }
     if (app) {
-      // The engine changes how the same base is read: read the list again if it was read at all.
-      if ($("wsEngine")) $("wsEngine").onchange = () => reading.restart(prepare);
+      // XML 只有手动取过列表才随引擎切换重新读取。
+      const engine = $("wsEngine");
+      if (engine) read.addEventListener("click", () => { engine.onchange = reading.manual; }, { once: true });
       read.textContent = tr("Получить список");
       validate();
       configuration.input.focus();
