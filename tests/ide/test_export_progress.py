@@ -26,6 +26,8 @@ class ExportProgress(unittest.TestCase):
         samples = FileCounter(self.root).samples(lambda: False)
         self.assertEqual(next(samples), 0)
         self.assertEqual(next(samples), 1)
+        # Windows may give an older stamp from scandir. The next pass reads the folder once more.
+        self.assertEqual(next(samples), 1)
         with patch("os.scandir", side_effect=AssertionError):
             self.assertEqual(next(samples), 1)
         (group / "second").touch()
