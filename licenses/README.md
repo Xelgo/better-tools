@@ -22,7 +22,7 @@ Better Tools подключает локальный анализатор чер
 
 ## ibcmd-rs
 
-[ibcmd-rs 0.0.15-alpha](https://github.com/Untru/ibcmd-rs/releases/tag/v0.0.15-alpha) читает конфигурацию файловой базы и серверной базы на Microsoft SQL Server или PostgreSQL. В пакет IDE входят программа, [лицензия MIT](https://github.com/Untru/ibcmd-rs/blob/v0.0.15-alpha/LICENSE) и каталог `licenses/ibcmd-rs/third-party` из выпуска. В нём находятся лицензии и уведомления morph1c, zlib и ibcmd-number-format, а также исходники ibcmd-number-format.
+[ibcmd-rs 0.0.15-alpha](https://github.com/Untru/ibcmd-rs/releases/tag/v0.0.15-alpha) читает конфигурацию файловой базы и серверной базы на Microsoft SQL Server или PostgreSQL. По команде пользователя стартер отдельно от IDE устанавливает программу, [лицензию MIT](https://github.com/Untru/ibcmd-rs/blob/v0.0.15-alpha/LICENSE) и каталог `third-party` из выпуска. В нём находятся лицензии и уведомления morph1c, zlib и ibcmd-number-format, а также исходники ibcmd-number-format.
 
 ## Python для IDE
 

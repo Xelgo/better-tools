@@ -3416,6 +3416,7 @@
   "нет разметки новой формы {rel}": "new form {rel} lacks markup",
   "нет файла {name}": "missing file {name}",
   "новый объект": "new object",
+  "обновите стартер и скачайте ibcmd-rs {version} в его настройках": "update the starter and download ibcmd-rs {version} in its settings",
   "обработчик назначен в коде": "handler assigned in code",
   "обработчик ожидания": "idle handler",
   "обработчик оповещения": "notification handler",

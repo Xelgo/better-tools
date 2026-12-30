@@ -12,6 +12,7 @@ mod catalog;
 mod curl;
 mod download;
 mod github;
+mod ibcmd;
 mod package;
 mod proxy;
 mod python;
@@ -245,6 +246,10 @@ fn cli(mut args: Vec<OsString>) -> Result<Value> {
             areas::settings(&home, Path::new(folder), &areas::Options::parse(options)?)
         }
         ["config", folder] => app::App::new(home)?.config(Path::new(folder)),
+        ["ibcmd-rs"] => Ok(ibcmd::status(&home)),
+        ["ibcmd-rs", folder, "--install"] => {
+            ibcmd::install(&home, Some(Path::new(folder)), session, &report)
+        }
         ["analyzer"] => analyzer::status(&home, None),
         ["analyzer", "--install"] => analyzer::install(&home, None, session, &report),
         ["analyzer", folder] => analyzer::status(&home, Some(Path::new(folder))),

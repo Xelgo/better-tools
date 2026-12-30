@@ -189,6 +189,7 @@ class ServerDatabase(unittest.TestCase):
         self.held = self.folder / program("ibsrv")
         for path in (self.exe, self.stock):
             path.touch(mode=0o755)
+        self.exe.write_bytes(b"fixture")
         self.mode("ok")
         (self.root / "child.py").write_text(CHILD, "utf8")
         (self.root / "source.xml").write_text(descriptor("Configuration", "Sample"), "utf8")
@@ -545,6 +546,13 @@ class ServerDatabase(unittest.TestCase):
         project_setup.check_database(self.platform, self.base)
         self.cert.assert_called_once_with("db,1433")
         self.assertIn("--trust-server-certificate", self.calls()[0][1])
+
+    def test_missing_optional_reader(self):
+        self.exe.unlink()
+        with self.assertRaises(ValueError) as error:
+            project_setup.check_database(self.platform, self.base)
+        self.assertIn(f"скачайте ibcmd-rs {fast_ibcmd.VERSION}", str(error.exception))
+        self.assertIn("пользователя 1С", str(error.exception))
 
     def test_memory_boundary(self):
         with patch.object(fast_ibcmd, "available_memory", return_value=(5 << 30) - 1):
