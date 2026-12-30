@@ -1,5 +1,5 @@
 // This runs before the web application. Never expose native actions to an embedded form.
-(origin, key, smoke, form, dev, version, createMenu) => {
+(origin, key, smoke, form, dev, version, nativePanels, createMenu) => {
   if (window !== window.top || location.href !== origin) return;
   const send = window.ipc.postMessage.bind(window.ipc);
   const notify = (action, data, id) => send(JSON.stringify({ key, action, data, id }));
@@ -21,6 +21,18 @@
   const dispatch = {
     debug() {
       debugPending?.();
+    },
+    // The shell owns the window of a detached panel only where it creates it itself.
+    panelWindows: nativePanels,
+    panelClosed(id) {
+      notify("panelClosed", id);
+    },
+    panelTitle(id, title) {
+      notify("panelTitle", { id, title });
+    },
+    // The close button of a panel window: the page returns the panel, then reports it closed.
+    panelWindowClose(id) {
+      window.oneCPanelClose?.(id);
     },
     reply(id, value, message) {
       const entry = pending.get(id);
@@ -69,6 +81,27 @@
         } catch (error) {
           result.ready = false;
           result.error = String(error);
+        }
+        // A detached panel must come back into the IDE without a window of its own left behind.
+        try {
+          document.querySelector("#navigator .panelDetach")?.click();
+          for (let i = 0; i < 100 && !panelDock.findDetached("navigator"); i++)
+            await new Promise(r => setTimeout(r, 50));
+          const panel = panelDock.findDetached("navigator");
+          const child = panel?.ownerDocument.defaultView;
+          result.panelDetached = !!child;
+          result.panelTitle = child?.document.title || "";
+          result.panelSize = [child?.outerWidth || 0, child?.outerHeight || 0];
+          child?.document.querySelector("#navigator .panelDetach")?.click();
+          for (let i = 0; i < 100 && panelDock.findDetached("navigator"); i++)
+            await new Promise(r => setTimeout(r, 50));
+          result.panelReturned = !panelDock.findDetached("navigator");
+          for (let i = 0; i < 60 && child && !child.closed; i++)
+            await new Promise(r => setTimeout(r, 50));
+          result.panelClosed = child?.closed === true;
+          notify("probe", "detached panel returned");
+        } catch (error) {
+          result.panelError = String(error);
         }
         notify("smoke", result);
       };
