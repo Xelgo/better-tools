@@ -177,9 +177,10 @@ $("refreshExtensionForm").onclick = () => {
 function paintPanelRows(panel) {
   for (const { host, rows } of panel) host.innerHTML = rows.join("");
 }
-// Перерисовка заменяет строки под клавиатурой. Запоминаем строку по её идентификатору и возвращаем
-// фокус на неё, если он ушёл на страницу. Уход в другой элемент (например, в поле фильтра) отменяет возврат.
-// Отложенная перерисовка получает прежний идентификатор через move, если состав строк пересчитан.
+// Перерисовка заменяет строки под клавиатурой. Запоминаем строку по идентификатору и имени и
+// возвращаем фокус только на тот же реквизит, если он ушёл на страницу. Уход в другой элемент
+// (например, в поле фильтра) отменяет возврат. Идентификаторы строк могут сдвинуться: тогда
+// строку находим по имени, а если её нет — фокус остаётся потерянным, но соседняя строка его не получит.
 window.rememberRowFocus = function rememberRowFocus(t) {
   for (const [panel, key] of [["formData", "field"], ["outline", "ref"]]) {
     const host = $(panel);
@@ -187,11 +188,15 @@ window.rememberRowFocus = function rememberRowFocus(t) {
     const row = doc.activeElement;
     const id = row?.dataset[key];
     if (!id || !host.contains(row)) continue;
+    const name = row.querySelector("span")?.textContent;
+    const same = element => element && (!name || element.querySelector("span")?.textContent === name);
     return (move = null) => {
-      const target = move ? move(id) : id;
-      if (!target || row.isConnected || doc.activeElement !== doc.body || active !== t ||
+      if (row.isConnected || doc.activeElement !== doc.body || active !== t ||
           host.ownerDocument !== doc) return;
-      host.querySelector(`button[data-${key}="${CSS.escape(target)}"]`)?.focus({ preventScroll: true });
+      const target = move ? move(id) : id;
+      let next = target ? host.querySelector(`button[data-${key}="${CSS.escape(target)}"]`) : null;
+      if (!same(next) && name) next = [...host.querySelectorAll(`button[data-${key}]`)].find(same);
+      next?.focus({ preventScroll: true });
     };
   }
 };
@@ -695,11 +700,7 @@ window.paintFormPanels = (t,groups,lineage,focus,previous) => {
   };
   if (t.firstPanels) {
     delete t.firstPanels;
-    const restore = window.rememberRowFocus(t);
-    t.panelsReady = formOpening.panels(t, elements, data, () => {
-      finish();
-      restore?.();
-    });
+    t.panelsReady = formOpening.panels(t, elements, data, finish);
     return;
   }
   paintPanelRows(elements);

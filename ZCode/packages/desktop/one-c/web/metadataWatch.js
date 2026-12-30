@@ -126,14 +126,18 @@ window.reloadModule = (t, doc, { agent = false, notified = false } = {}) => {
 };
 
 /** The identifiers of elements are their positions, so folded groups and chosen pages are found by names. */
-function keepView(t, previous) {
+function viewMove(t, previous) {
   const key = (nodes, id) => {
     const names = [];
     for (let n = nodes.get(id); n; n = nodes.get(n.parent)) names.push(n.kind, n.name);
     return names.join("/");
   };
   const found = new Map(t.doc.nodes.map(n => [key(t.byId, n.id), n.id]));
-  const move = id => previous.has(id) ? found.get(key(previous, id)) : id;
+  // A row of another composition keeps its identifier: the caller checks the name of the row itself.
+  return id => (previous.has(id) ? found.get(key(previous, id)) : id);
+}
+function keepView(t, previous) {
+  const move = viewMove(t, previous);
   t.collapsed = new Set([...t.collapsed].map(value => {
     const [id, ...group] = value.split(":");
     return [move(id), ...group].join(":");
@@ -142,7 +146,6 @@ function keepView(t, previous) {
   for (const part of ["pages", "openMenus", "sections"])
     if (t.pages[part])
       t.pages[part] = Object.fromEntries(Object.entries(t.pages[part]).map(([ref, value]) => [move(ref), move(value)]));
-  // The rows of the lists are rebuilt with new identifiers. The caller keeps the focus by the old one.
   return move;
 }
 
@@ -296,6 +299,8 @@ window.watchMetadata = () => {
           if (key === "nodes") {
             n.byId = new Map(doc.nodes.map(node => [node.id, node]));
             n.props = new Map(doc.nodes.flatMap(node => node.props.map(p => [p.id, p])));
+            // Узлы заменены без замены документа: идентификаторы строк могли сдвинуться.
+            move = viewMove(n, previous);
           }
           if (["nodes", "baseFormAttributes", "baseFormMembers"].includes(key)) n.formMember = null;
           repaint = true;

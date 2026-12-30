@@ -454,8 +454,9 @@ EndProcedure
         page.click(".question .yes")
         expect(command).to_have_count(0)
 
-    def test_focus_after_owner_change(self):
-        owner = self.root / (self.rel.split("/Forms/")[0] + ".xml")
+    def owner_form(self):
+        """The form and the card of its owner: the branch read after the change reaches the form panes."""
+        rel = self.rel.split("/Forms/")[0] + ".xml"
         url = self.enterContext(reader(self.root))
         browser = self.enterContext(sync_playwright()).chromium.launch()
         self.addCleanup(browser.close)
@@ -463,33 +464,40 @@ EndProcedure
         page.set_default_timeout(8000)
         page.goto(url)
         page.wait_for_selector("#tree .row")
-        # The card of the owner is open: reading its branch after the change reaches the form panes.
-        owner_rel = self.rel.split("/Forms/")[0] + ".xml"
-        page.evaluate("path => window.openReference(path)", owner_rel)
+        page.evaluate("path => window.openReference(path)", rel)
         page.wait_for_function("path => tabs.some(t => t.mode === 'object' && t.path === path && t.ready)",
-                               arg=owner_rel)
+                               arg=rel)
         page.evaluate("path => window.openReference(path)", self.form + ".xml")
         page.wait_for_function("active?.mode === 'form' && active.ready")
+        return page, self.root / rel
 
-        def refresh(row, text):
-            before = row.element_handle()
-            owner.write_bytes(owner.read_bytes().replace(
-                b"<ChildObjects>", b"<ChildObjects>" + text.encode(), 1))
-            page.wait_for_function("""row => !row.isConnected &&
-                !!$('formData').querySelector('[data-field="' + row.dataset.field + '"]')""", arg=before)
+    def change_owner(self, page, owner, row, uid, name):
+        """The owner descriptor gains a field and the panes wait for it to appear."""
+        before = row.element_handle()
+        attribute = (f'<Attribute uuid="{uid}"><Properties><Name>{name}</Name><Comment/>'
+                     '<Type><Type>xs:string</Type></Type></Properties><ChildObjects/></Attribute>')
+        owner.write_bytes(owner.read_bytes().replace(
+            b"<ChildObjects>", b"<ChildObjects>" + attribute.encode(), 1))
+        page.wait_for_function("""([row, name]) => !row.isConnected &&
+            Object.keys(active.doc.formPaths).some(path => path.endsWith('.' + name)) &&
+            !!$('formData').querySelector('[data-field="' + row.dataset.field + '"]')""",
+                               arg=[before, name])
 
-        def attribute(uid, name):
-            return (f'<Attribute uuid="{uid}"><Properties><Name>{name}</Name><Comment/>'
-                    '<Type><Type>xs:string</Type></Type></Properties><ChildObjects/></Attribute>')
-
+    def test_focus_after_owner_change(self):
+        page, owner = self.owner_form()
         item = page.locator("#formData [data-field]").first
         item.click()
         expect(item).to_be_focused()
-        refresh(item, attribute(*OWNER_FIELDS[0]))
+        self.change_owner(page, owner, item, *OWNER_FIELDS[0])
         expect(item).to_be_focused()
+
+    def test_filter_keeps_focus_after_owner_change(self):
+        page, owner = self.owner_form()
+        item = page.locator("#formData [data-field]").first
         search = page.locator("#dataFilter")
         search.focus()
-        refresh(item, attribute(*OWNER_FIELDS[1]))
+        expect(search).to_be_focused()
+        self.change_owner(page, owner, item, *OWNER_FIELDS[1])
         expect(search).to_be_focused()
 
     def test_command_action_and_removal(self):
