@@ -225,10 +225,10 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
     let mut target = env::var_os("ZCODE_1C_ROOT").filter(|s| !s.is_empty())
         .or_else(|| env::args_os().skip(1).find(|s| !s.to_string_lossy().starts_with('-')))
         .map(PathBuf::from);
-    // macOS hands a file opened from Finder to the launch sequence. The window
-    // must not appear before the answer, and tao cannot run its loop twice: the
-    // control flow of a first run stays "exit" in a static. The launch is
-    // completed here instead, and the paths come from the delegate itself.
+    // macOS hands a file opened from Finder to the launch sequence, and the answer may come
+    // only while the AppKit queue is read. The window must not appear before it, and tao
+    // cannot run its loop twice: the control flow of a first run stays "exit" in a static.
+    // The launch and the wait happen here instead, and the paths come from the delegate.
     let mut spread = Vec::new();
     if target.is_none() && !smoke {
         let mut opened = launch::opened().into_iter();
@@ -247,6 +247,10 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
     let _ = icon::set_icon(&win);
     if target.is_none() && !smoke {
         target = dialogs::folder(&win, Path::new(""));
+        // A file that came while the question was open answers it, or opens beside the folder.
+        let mut late = launch::pending().into_iter();
+        if target.is_none() { target = late.next(); }
+        spread.extend(late);
         if target.is_none() { return Ok(()); }
         win.set_visible(false);
     }
@@ -363,6 +367,9 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
     // gets none, so requests of a second launch and the time limits below would stand still.
     #[cfg(target_os = "linux")]
     gtk::glib::timeout_add_local(Duration::from_millis(350), || gtk::glib::ControlFlow::Continue);
+    // A file that came while the window was built reaches nobody else: tao would drop it before
+    // its loop has a callback. It goes the way of the other files of one launch.
+    for rest in launch::late() { launch_file(&rest); }
     events.run_return(|event, event_loop, flow| {
         *flow = ControlFlow::WaitUntil(next);
         match event {

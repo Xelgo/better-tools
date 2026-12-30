@@ -101,6 +101,8 @@ oneCChooseFolder(path) и oneCChooseFile(mode, path) задают начальн
 → открытие существующего узла. Владелец очереди до готовности страницы — главный процесс.
 Фокус получает окно рабочей области, включая случай с откреплённой панелью.
 Для файла другой области из Finder запускается та же IDE с путём к файлу.
+На macOS файл из Finder открывается и при закрытой IDE: до вопроса о папке окно до 3 секунд
+ждёт ответ системы.
 Запрос не меняет реестр проектов, не повторяется при перезагрузке страницы.
 For a picked or pasted infobase folder, POST /api/workspace with op fileBase checks the
 absolute path for 1Cv8.1CD and returns a file connection without changing the launcher
