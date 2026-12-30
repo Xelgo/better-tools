@@ -11,7 +11,7 @@ from language import tr
 from module_rules import CODES
 from storage import checked, copy_exclusive, exclusive_lock, local_dir, prepare_private_dir, workspace_scope, write_json
 
-# Code, Russian and English titles and activation from 0.4.10 rules export --format json.
+# Code, Russian and English titles and activation from 0.4.11 rules export --format json.
 RULES = json.loads(Path(__file__).with_name("bsl_rules.json").read_bytes())
 ANALYZER_CODES = frozenset(RULES)
 # Each field carries the analyzer default, RU/EN labels and optional integer minimum.

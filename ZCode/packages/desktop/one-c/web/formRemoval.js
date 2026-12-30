@@ -104,6 +104,8 @@ window.formRemoval = (() => {
       action(tr("Переместить вниз"), "arrow-down", t.multi || $("moveDown").ariaDisabled === "true", () => moveAdjacent(1));
       if (!t.multi && (id === "0" || t.doc.bindingInfo?.eventTargets?.[id]))
         action(tr("События…"), "zap", false, () => formBindings.launch(t, "event", "", "", id));
+      if (!t.multi && projects.borrowTargets(t.n).length)
+        action(tr("Добавить в расширение"), "file-plus", false, () => projects.borrow(t.n));
       action(tr("Свойства"), "sliders-horizontal", false, () => {
         if (t.panelClosed) $("panelToggle").click();
         $("filterProps").focus();

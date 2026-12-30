@@ -273,7 +273,7 @@ export async function showOneCWindow(root?: OneCWorkspace["root"], refreshMenu?:
         },
       };
     }
-    if (url === "https://github.com/itrous/bsl-analyzer/releases/tag/v0.4.10") {
+    if (url === "https://github.com/itrous/bsl-analyzer/releases/tag/v0.4.11") {
       void shell.openExternal(url).catch(() => dialog.showErrorBox("BSL Analyzer", url));
     }
     return { action: "deny" };
