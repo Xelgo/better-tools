@@ -223,6 +223,16 @@ def shown_descriptor(output, prefix, files, baseline):
         return False
 
 
+def content_root(path):
+    """Корневой элемент содержимого макета: читается только первый тег, макеты бывают большими."""
+    try:
+        with checked(path).open("rb") as stream:
+            for _, element in ET.iterparse(stream, events=("start",)):
+                return element.tag
+    except (ET.ParseError, OSError, ValueError):
+        return None
+
+
 def content_file(output, prefix, project, known, baseline, files):
     """The one content file of a template, when the export and the snapshot prove which file it is."""
     # Отказ проверяем раньше неполного ответа: запрос объекта по имени его не исправит.
@@ -243,6 +253,13 @@ def content_file(output, prefix, project, known, baseline, files):
         return MISSING
     if len(found) != 1 or not found[0][1] or found[0][0] != content:
         return None
+    # 1С может выгрузить Template.xml без описания, и по имени файла типы не различить. Корень элемента
+    # называет тип: другой корень, отсутствующий или не XML файл - отказ от частичной выгрузки.
+    # Template.txt и Template.bin так не проверить: корневого элемента у них нет.
+    if content == "Template.xml" and not checked(output / (prefix + ".xml")).is_file():
+        exported = content_root(output / prefix / "Ext" / content)
+        if not project or exported is None or exported != content_root(project / prefix / "Ext" / content):
+            return None
     return prefix + "/Ext/" + content
 
 

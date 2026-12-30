@@ -883,7 +883,8 @@ class Incremental(unittest.TestCase):
                                  '</Properties><ChildObjects><Template>Печать</Template></ChildObjects>'
                                  '</DataProcessor></MetaDataObject>')
         self.put(template + ".xml", self.template_description(kind))
-        self.put(template + "/Ext/" + content, "old")
+        # Корень содержимого Template.xml называет тип макета, поэтому в проекте лежит настоящий XML.
+        self.put(template + "/Ext/" + content, "<document/>" if content == "Template.xml" else "old")
         rows = [("Configuration.Демо", "cfg", 1), ("DataProcessor.Обработка", "owner", 1),
                 ("DataProcessor.Обработка.Template.Печать", "print", 1)]
         previous = self.index_with(*rows, ("DataProcessor.Обработка.Template.Печать.Template", "content", 1))
@@ -960,6 +961,28 @@ class Incremental(unittest.TestCase):
         (output / rel).unlink()
         (output / rel).with_name("Template.xml").write_text("<document/>", encoding="utf-8")
         (output / descriptor).write_text(self.template_description("SpreadsheetDocument"), encoding="utf-8")
+        self.assertIsNone(selected_files(output, previous, current, project=self.root, baseline=saved))
+
+    def test_template_content_root_tells_the_changed_type(self):
+        previous, current, output, descriptor, rel = self.template_delta(folder="root")
+        saved = self.snapshot_of(descriptor, rel)
+        # В базе тип сменился на другой с тем же именем файла, а описание в выгрузку не попало:
+        # прежнее описание в проекте молчит, и чужой тип выдаёт только корень содержимого.
+        (output / rel).write_text('<DataCompositionSchema xmlns="urn:schema"/>', encoding="utf-8")
+        self.assertIsNone(selected_files(output, previous, current, project=self.root, baseline=saved))
+        # Тот же корень: содержимое и прежний тип сходятся, файл берётся из выгрузки.
+        (output / rel).write_text("<document><rows/></document>", encoding="utf-8")
+        self.assertEqual(selected_files(output, previous, current, project=self.root, baseline=saved), {rel})
+
+    def test_broken_template_content_needs_a_full_dump(self):
+        previous, current, output, descriptor, rel = self.template_delta(folder="broken")
+        saved = self.snapshot_of(descriptor, rel)
+        # Содержимое в выгрузке не разобралось: корня нет, и частичная выгрузка не доказана.
+        (output / rel).write_text("<document", encoding="utf-8")
+        self.assertIsNone(selected_files(output, previous, current, project=self.root, baseline=saved))
+        # То же с файлом в проекте: сравнивать нечего.
+        (output / rel).write_text("<document/>", encoding="utf-8")
+        self.put(rel, "old")
         self.assertIsNone(selected_files(output, previous, current, project=self.root, baseline=saved))
 
     def test_template_content_without_the_file_asks_for_the_object(self):
