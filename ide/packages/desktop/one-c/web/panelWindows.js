@@ -1,6 +1,6 @@
 // A detached panel keeps its nodes and handlers. Only its document changes.
 window.createPanelWindows = (main, tabs, render, restoreTab) => {
-  const floating = new Map(), actions = new Map();
+  const floating = new Map(), actions = new Map(), sizes = new Map();
   let zoom, leaving = false;
   // The Rust shell owns the window of a detached panel and closes it after `panelClosed`.
   const owned = () => window.btDesktop?.panelWindows === true;
@@ -80,6 +80,9 @@ window.createPanelWindows = (main, tabs, render, restoreTab) => {
     if (!entry || leaving) return;
     if (!closing && zoom === main) restoreZoom();
     const { panel, child, doc } = entry;
+    // The user may have resized the window: the next detach opens the panel at that size.
+    if (child.innerWidth > 0 && child.innerHeight > 0)
+      sizes.set(id, [child.innerWidth, child.innerHeight]);
     const restoreScroll = scrollState(panel);
     for (const menu of doc.querySelectorAll("#wsMenu, #context")) {
       menu.hidden = true;
@@ -140,12 +143,15 @@ window.createPanelWindows = (main, tabs, render, restoreTab) => {
   function separate(panel) {
     const id = panel.id;
     if (focus(id)) return;
-    const width = Math.min(1100, Math.max(600, panel.clientWidth));
-    const height = Math.min(850, Math.max(500, panel.clientHeight));
+    // The size the user chose for this panel in this session, else the size of the dock.
+    const [width, height] = sizes.get(id) ||
+      [Math.min(1100, Math.max(600, panel.clientWidth)), Math.min(850, Math.max(500, panel.clientHeight))];
     // The shell reads the panel and its size from the fragment: the features of `window.open`
     // do not reach WebKitGTK, and the native window needs them before the page is there.
-    const child = window.open("about:blank#bt-panel=" + id + "&width=" + Math.round(width) +
-      "&height=" + Math.round(height), "bt-panel-" + id,
+    // Electron and WebView2 take the name and keep the plain address.
+    const address = owned() ? "about:blank#bt-panel=" + id + "&width=" + Math.round(width) +
+      "&height=" + Math.round(height) : "about:blank";
+    const child = window.open(address, "bt-panel-" + id,
       "popup,width=" + width + ",height=" + height);
     if (!child) return status(tr("Не удалось открыть окно панели. Разрешите всплывающие окна."), true);
     const doc = child.document;

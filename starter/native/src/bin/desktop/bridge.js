@@ -83,26 +83,55 @@ function installBridge(origin, key, smoke, form, dev, version, nativePanels, cre
           result.error = String(error);
         }
         // A detached panel must come back into the IDE without a window of its own left behind.
+        // The shell reports the native windows that are really on screen after every step.
         try {
-          document.querySelector("#navigator .panelDetach")?.click();
-          for (let i = 0; i < 100 && !panelDock.findDetached("navigator"); i++)
-            await new Promise(r => setTimeout(r, 50));
-          const panel = panelDock.findDetached("navigator");
-          const child = panel?.ownerDocument.defaultView;
-          result.panelDetached = !!child;
-          result.panelTitle = child?.document.title || "";
-          result.panelSize = [child?.outerWidth || 0, child?.outerHeight || 0];
-          child?.document.querySelector("#navigator .panelDetach")?.click();
-          for (let i = 0; i < 100 && panelDock.findDetached("navigator"); i++)
-            await new Promise(r => setTimeout(r, 50));
-          result.panelReturned = !panelDock.findDetached("navigator");
-          for (let i = 0; i < 60 && child && !child.closed; i++)
-            await new Promise(r => setTimeout(r, 50));
+          const sleep = ms => new Promise(r => setTimeout(r, ms));
+          const detached = id => !!panelDock.findDetached(id);
+          const waitFor = async done => {
+            for (let i = 0; i < 100 && !done(); i++) await sleep(50);
+            return done();
+          };
+          const detach = id => document.querySelector("#" + id + " .panelDetach")?.click();
+          const probe = async step => { notify("panelProbe", step); await sleep(50); };
+          let child;
+          for (let cycle = 1; cycle <= 3; cycle++) {
+            detach("navigator");
+            if (!await waitFor(() => detached("navigator"))) throw Error("панель не открепилась: " + cycle);
+            const panel = panelDock.findDetached("navigator");
+            if (!child) {
+              child = panel.ownerDocument.defaultView;
+              result.panelDetached = !!child;
+              result.panelTitle = child?.document.title || "";
+              result.panelSize = [child?.outerWidth || 0, child?.outerHeight || 0];
+            }
+            await probe("detach " + cycle);
+            panel.querySelector(".panelDetach").click();
+            if (!await waitFor(() => !detached("navigator"))) throw Error("панель не вернулась: " + cycle);
+            await probe("return " + cycle);
+          }
+          // Two panels at once: the navigator and the properties of the open form. The properties
+          // are hidden until they are asked for, as a user does with F4.
+          if (document.getElementById("inspector").hidden)
+            document.getElementById("panelToggle")?.click();
+          detach("navigator");
+          detach("inspector");
+          if (!await waitFor(() => detached("navigator") && detached("inspector")))
+            throw Error("две панели не открепились");
+          await probe("detach two");
+          panelDock.findDetached("navigator").querySelector(".panelDetach").click();
+          panelDock.findDetached("inspector").querySelector(".panelDetach").click();
+          if (!await waitFor(() => !detached("navigator") && !detached("inspector")))
+            throw Error("две панели не вернулись");
+          await probe("return two");
+          result.panelReturned = !detached("navigator") && !detached("inspector");
+          for (let i = 0; i < 60 && child && !child.closed; i++) await sleep(50);
           result.panelClosed = child?.closed === true;
-          notify("probe", "detached panel returned");
+          notify("probe", "detached panels returned");
         } catch (error) {
           result.panelError = String(error);
         }
+        // The shell has no page of its own: the reason of a refusal is only in the page's status.
+        result.panelStatus = document.getElementById("status")?.textContent || "";
         notify("smoke", result);
       };
       setTimeout(check, 100);

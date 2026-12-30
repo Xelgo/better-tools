@@ -97,9 +97,30 @@ def check(exe, base, env):
         if sys.platform != "win32":
             # The detached panel got a window of its own and gave it back: only the IDE window is left.
             assert result.get("panelDetached") and result.get("panelReturned"), result
-            assert result.get("panelOpened", 0) >= 1, result
+            # Three cycles of the navigator, then the navigator and the inspector at once.
+            assert result.get("panelOpened", 0) >= 5, result
             assert result.get("panelWindows") == 0, result
             assert result.get("panelTitle", "").endswith(" · Better Tools"), result
+            # After every step the shell reported the native windows really on screen.
+            steps = result.get("panelSteps") or []
+            assert [step["step"] for step in steps] == [
+                "detach 1", "return 1", "detach 2", "return 2", "detach 3", "return 3",
+                "detach two", "return two"], result
+            sizes = []
+            for step in steps:
+                panels = step["panels"]
+                assert step["windows"] == len(panels), step
+                if step["step"].startswith("detach"):
+                    assert len(panels) == (2 if step["step"] == "detach two" else 1), step
+                    assert all(item["title"].endswith(" · Better Tools") for item in panels), step
+                    assert all(item["width"] >= 320 and item["height"] >= 200 for item in panels), step
+                    if len(panels) == 1:
+                        sizes.append((panels[0]["width"], panels[0]["height"]))
+                else:
+                    assert not panels, step
+            # The size of the window is remembered for the session and reused by the next detach.
+            assert sizes and all(abs(width - sizes[0][0]) <= 8 and abs(height - sizes[0][1]) <= 8
+                                 for width, height in sizes[1:]), sizes
             panel = f", panel {result['panelSize']} {result['panelTitle']!r}"
         print(f"{target.name}: BSL, undo, form preview ({result['preview']} elements){panel}, "
               f"exit in {monotonic()-start:.2f}s")

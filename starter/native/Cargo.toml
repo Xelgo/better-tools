@@ -39,7 +39,7 @@ objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["NSApplication", "NSEvent", "NSMenu", "NSMenuItem", "NSResponder", "NSView", "NSWindow"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["NSArray", "NSDate", "NSGeometry", "NSLocale", "NSObjCRuntime", "NSRunLoop", "NSString", "NSTimer", "NSURL", "objc2-core-foundation"] }
 # Already used by wry. A detached panel is built from the configuration that WebKit passes to the opener.
-objc2-web-kit = { version = "0.3", default-features = false, features = ["WKWebView", "WKWebViewConfiguration"] }
+objc2-web-kit = { version = "0.3", default-features = false, features = ["WKWebView", "WKWebViewConfiguration", "WKUserContentController", "WKPreferences"] }
 
 # AppKit requires the main thread. The default test harness runs tests on worker threads.
 [[test]]

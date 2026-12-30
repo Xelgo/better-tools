@@ -46,6 +46,8 @@ enum Ui {
     Quit,
     /// A panel window waits for the event loop that owns the native windows.
     PanelOpen,
+    /// The window of a panel was not created: the page must return the panel into the IDE.
+    PanelReturn(String),
 }
 
 struct ChangeRequest {
@@ -253,7 +255,7 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
     let secret = format!("{:x}", Sha256::digest(random));
     let proxy = events.create_proxy();
     let titles = events.create_proxy();
-    let panels = panels::Panels::new(events.create_proxy());
+    let panels = panels::Panels::new(events.create_proxy(), smoke);
     let windows = panels.clone();
     let mut ctx = WebContext::new(Some(folder.join("webview")));
     let nav = url.clone();
@@ -302,10 +304,12 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
         use wry::WebViewBuilderExtUnix;
         builder.build_gtk(win.default_vbox().context("Не создано окно GTK")?)?
     };
-    #[cfg(target_os = "linux")]
-    if smoke { panels::allow_script_windows(&web); }
     #[cfg(not(target_os = "linux"))]
     let web = builder.build(&win).context("Проверьте установку системного WebView")?;
+    // WebKit and WebKitGTK refuse a window opened by a script without a click: the smoke test
+    // has no user, so it is allowed there only.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    if smoke { panels::allow_script_windows(&web); }
     // WebKit suspends animation frames and iframe rendering in unmapped windows.
     // Exercise the mapped window on Xvfb and macOS as it would be opened by the user.
     if !smoke || !cfg!(windows) { win.set_visible(true); }
@@ -319,6 +323,7 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
     let mut guard = ChangeGuard::default();
     let mut language = String::from("ru");
     let mut zoom = 10_i32;
+    let mut steps = Vec::new();
     let mut result = Ok(());
     quit::started();
     events.run_return(|event, event_loop, flow| {
@@ -326,6 +331,12 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
         match event {
             Event::UserEvent(Ui::Reload) => guard.start(&web, true),
             Event::UserEvent(Ui::PanelOpen) => panels.finish(event_loop),
+            // The window of the panel was not created: the page brings the panel back itself.
+            Event::UserEvent(Ui::PanelReturn(id)) => {
+                let _ = web.evaluate_script(&format!(
+                    "window.btDesktop?.panelWindowClose?.(\"{id}\")"
+                ));
+            }
             Event::UserEvent(Ui::Title(title)) => win.set_title(&title),
             Event::UserEvent(Ui::Debug(true)) => {
                 let _ = web.evaluate_script("window.btDesktop.debug()");
@@ -354,6 +365,7 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
                         let mut report = data.clone();
                         report["panelWindows"] = json!(panels.windows());
                         report["panelOpened"] = json!(panels.opened());
+                        report["panelSteps"] = Value::Array(steps.clone());
                         println!("{report}");
                         if report["ready"] != true || report["bsl"] != true
                             || report["preview"] == 0
@@ -361,6 +373,19 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
                             result = Err(anyhow::anyhow!("Не прошла проверка IDE."));
                         }
                         *flow = ControlFlow::Exit;
+                    }
+                    // The page names a step of the panel test; the shell reports what is on screen.
+                    "panelProbe" if smoke => {
+                        let shown = panels.shown().into_iter().map(|panel| json!({
+                            "title": panel.title,
+                            "width": panel.width.round() as i64,
+                            "height": panel.height.round() as i64,
+                        })).collect::<Vec<_>>();
+                        steps.push(json!({
+                            "step": data.as_str().unwrap_or(""),
+                            "windows": shown.len(),
+                            "panels": shown,
+                        }));
                     }
                     "requestClose" => guard.start(&web, false),
                     "requestReload" => guard.start(&web, true),
@@ -430,17 +455,17 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
                 }
             }
             Event::WindowEvent { window_id, event: WindowEvent::CloseRequested, .. } => {
-                match panels.close_requested(window_id) {
+                if window_id == win.id() {
+                    // Only the window of the IDE starts the unsaved-work check. A close event of a
+                    // panel that is already gone must not close the IDE.
+                    if !ready { *flow = ControlFlow::Exit; } else { guard.start(&web, false); }
+                } else if let Some(id) = panels.close_requested(window_id) {
                     // The panel keeps its nodes while its window is on screen: the page returns
-                    // them first and only then is the window closed.
-                    Some(panels::Asked::Page(id)) => {
-                        let _ = web.evaluate_script(&format!(
-                            "window.btDesktop?.panelWindowClose?.(\"{id}\")"
-                        ));
-                    }
-                    Some(panels::Asked::Now(id)) => panels.close(&id),
-                    None if !ready => *flow = ControlFlow::Exit,
-                    None => guard.start(&web, false),
+                    // them first and only then is the window closed. The shell never destroys
+                    // the window here.
+                    let _ = web.evaluate_script(&format!(
+                        "window.btDesktop?.panelWindowClose?.(\"{id}\")"
+                    ));
                 }
             }
             Event::Opened { urls } => {

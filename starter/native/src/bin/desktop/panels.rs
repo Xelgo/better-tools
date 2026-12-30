@@ -4,7 +4,8 @@
 //! The features of `window.open` do not reach WebKitGTK, so the page repeats the id and the size
 //! in the fragment of the address. WebKit asks the shell about the new window before the child
 //! document exists: the WebView is created right here, the native window in the next turn of the
-//! event loop, which is the only owner of windows.
+//! event loop, which is the only owner of windows. Electron and WebView2 make the window
+//! themselves and get a plain `about:blank`.
 //!
 //! The window belongs to the shell. The page reports the panel back (`panelClosed`) and only
 //! then is the window destroyed. The close button of the window asks the page first
@@ -19,12 +20,11 @@ use wry::{NewWindowFeatures, NewWindowResponse};
 /// The shell creates and closes the window of a panel itself. WebView2 keeps its own window.
 pub const NATIVE: bool = cfg!(any(target_os = "macos", target_os = "linux"));
 
-/// Why the window of a panel has to be closed.
-pub enum Asked {
-    /// The page must return the panel into the IDE: `window.btDesktop.panelWindowClose(id)`.
-    Page(String),
-    /// The page has not answered the first request: the window is closed without it.
-    Now(String),
+/// A panel window that is really on screen, as the smoke test sees it.
+pub struct Shown {
+    pub title: String,
+    pub width: f64,
+    pub height: f64,
 }
 
 #[cfg(windows)]
@@ -33,14 +33,13 @@ pub struct Panels;
 
 #[cfg(windows)]
 impl Panels {
-    pub fn new(_proxy: EventLoopProxy<Ui>) -> Self {
+    pub fn new(_proxy: EventLoopProxy<Ui>, _smoke: bool) -> Self {
         Panels
     }
 
     /// WebView2 opens the window of `window.open` and closes it on `window.close()` itself.
-    /// The fragment carries the panel and its size for the shell of macOS and Linux only.
     pub fn request(&self, uri: &str, _features: NewWindowFeatures) -> NewWindowResponse {
-        if uri == "about:blank" || uri.starts_with("about:blank#") {
+        if uri == "about:blank" {
             NewWindowResponse::Allow
         } else {
             NewWindowResponse::Deny
@@ -53,13 +52,18 @@ impl Panels {
 
     pub fn close(&self, _id: &str) {}
 
-    pub fn close_requested(&self, _window: WindowId) -> Option<Asked> {
+    pub fn close_requested(&self, _window: WindowId) -> Option<String> {
         None
     }
 
     pub fn close_all(&self) {}
 
-    /// Panel windows that are still on screen.
+    /// Panel windows that are really on screen.
+    pub fn shown(&self) -> Vec<Shown> {
+        Vec::new()
+    }
+
+    /// Panel windows that are really on screen.
     pub fn windows(&self) -> usize {
         0
     }
@@ -73,7 +77,8 @@ impl Panels {
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub use native::Panels;
 
-/// WebKitGTK refuses a window that a script opens without a click. The smoke test has no user.
+/// A script may open a window without a click only in the smoke test: there is no user there.
+/// WebKitGTK and WebKit refuse such a window by default, so both are asked for it explicitly.
 #[cfg(target_os = "linux")]
 pub fn allow_script_windows(web: &wry::WebView) {
     use webkit2gtk::{SettingsExt, WebViewExt};
@@ -83,10 +88,17 @@ pub fn allow_script_windows(web: &wry::WebView) {
     }
 }
 
+#[cfg(target_os = "macos")]
+pub fn allow_script_windows(web: &wry::WebView) {
+    use wry::WebViewExtMacOS;
+    let preferences = web.webview().configuration().preferences();
+    preferences.setJavaScriptCanOpenWindowsAutomatically(true);
+}
+
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod native {
     use super::*;
-    use std::{cell::RefCell, collections::VecDeque, rc::Rc};
+    use std::{cell::RefCell, collections::VecDeque, rc::Rc, time::{Duration, Instant}};
     use tao::{
         dpi::LogicalSize,
         window::{Window, WindowBuilder},
@@ -97,6 +109,8 @@ mod native {
     const MIN_WIDTH: f64 = 320.0;
     const MIN_HEIGHT: f64 = 200.0;
     const MAX_SIZE: f64 = 4000.0;
+    /// A repeated close request within this time waits for the page's answer to the first one.
+    const ASK_INTERVAL: Duration = Duration::from_secs(5);
 
     /// The WebView of the child document. It must live in the process of the opener, or the page
     /// cannot move its nodes into it.
@@ -110,6 +124,7 @@ mod native {
 
     struct State {
         proxy: EventLoopProxy<Ui>,
+        smoke: bool,
         pending: VecDeque<Pending>,
         open: Vec<Panel>,
         opened: u32,
@@ -128,14 +143,15 @@ mod native {
         window: Window,
         /// Keeps the WebView alive while the window is on screen.
         _view: View,
-        /// The page was already asked to return this panel.
-        asked: bool,
+        /// When the page was asked to return this panel, if it was.
+        asked: Option<Instant>,
     }
 
     impl Panels {
-        pub fn new(proxy: EventLoopProxy<Ui>) -> Self {
+        pub fn new(proxy: EventLoopProxy<Ui>, smoke: bool) -> Self {
             Panels(Rc::new(RefCell::new(State {
                 proxy,
+                smoke,
                 pending: VecDeque::new(),
                 open: Vec::new(),
                 opened: 0,
@@ -144,20 +160,36 @@ mod native {
 
         /// Answers `window.open` before the child document exists. Only panels of this shell open.
         pub fn request(&self, uri: &str, features: NewWindowFeatures) -> NewWindowResponse {
-            let Some((id, size)) = parse(uri, &features) else { return NewWindowResponse::Deny };
-            let Some(view) = create(&features, size) else { return NewWindowResponse::Deny };
-            let mut state = self.0.borrow_mut();
-            state.pending.push_back(Pending {
-                id,
-                title: "Better Tools".to_string(),
-                size,
-                view: view.clone(),
-            });
-            if state.proxy.send_event(Ui::PanelOpen).is_err() {
-                state.pending.pop_back();
+            let Some((id, size)) = parse(uri, &features) else {
+                self.refuse(uri, "адрес или размер не подходят для панели");
                 return NewWindowResponse::Deny;
+            };
+            let Some(view) = create(&features, size) else {
+                self.refuse(uri, "не удалось создать WebView панели");
+                return NewWindowResponse::Deny;
+            };
+            {
+                let mut state = self.0.borrow_mut();
+                state.pending.push_back(Pending {
+                    id,
+                    title: "Better Tools".to_string(),
+                    size,
+                    view: view.clone(),
+                });
+                if state.proxy.send_event(Ui::PanelOpen).is_ok() {
+                    return NewWindowResponse::Create { webview: view };
+                }
+                state.pending.pop_back();
             }
-            NewWindowResponse::Create { webview: view }
+            self.refuse(uri, "цикл событий окна недоступен");
+            NewWindowResponse::Deny
+        }
+
+        /// The smoke test has no user, so it must see why a window was refused.
+        fn refuse(&self, uri: &str, reason: &str) {
+            if self.0.borrow().smoke {
+                eprintln!("Better Tools IDE: окно панели отклонено: {reason}: {uri}");
+            }
         }
 
         /// Creates the windows of the requests received since the last call.
@@ -174,14 +206,18 @@ mod native {
                     Ok(window) => window,
                     Err(error) => {
                         eprintln!("Better Tools IDE: окно панели не создано: {error}");
+                        // The page already moved the panel into the child document: it must
+                        // bring the panel back, or the panel stays in a window that is not there.
+                        let _ = self.0.borrow().proxy.send_event(Ui::PanelReturn(item.id.clone()));
                         continue;
                     }
                 };
                 attach(&window, &item.view);
                 window.set_visible(true);
+                focus(&window, &item.view);
                 let mut state = self.0.borrow_mut();
                 state.opened += 1;
-                state.open.push(Panel { id: item.id, window, _view: item.view, asked: false });
+                state.open.push(Panel { id: item.id, window, _view: item.view, asked: None });
             }
         }
 
@@ -199,6 +235,8 @@ mod native {
         pub fn close(&self, id: &str) {
             let panel = {
                 let mut state = self.0.borrow_mut();
+                // The page may return the panel before the event loop created its window.
+                state.pending.retain(|item| item.id != id);
                 let Some(index) = state.open.iter().position(|panel| panel.id == id) else { return };
                 state.open.remove(index)
             };
@@ -207,13 +245,17 @@ mod native {
             drop(panel);
         }
 
-        /// The window of a panel asks to be closed: the first request asks the page, a repeated
-        /// one closes the window without it.
-        pub fn close_requested(&self, window: WindowId) -> Option<Asked> {
+        /// The window of a panel asks to be closed. The page is asked to return the panel, so the
+        /// panel keeps its nodes while the window is still on screen. A repeated request within
+        /// five seconds is ignored: the answer to the first one is still on its way. A later one
+        /// asks the page again. The shell never destroys the window on its own here.
+        pub fn close_requested(&self, window: WindowId) -> Option<String> {
             let mut state = self.0.borrow_mut();
             let panel = state.open.iter_mut().find(|panel| panel.window.id() == window)?;
-            let asked = std::mem::replace(&mut panel.asked, true);
-            Some(if asked { Asked::Now(panel.id.clone()) } else { Asked::Page(panel.id.clone()) })
+            let now = Instant::now();
+            if panel.asked.is_some_and(|asked| now < asked + ASK_INTERVAL) { return None; }
+            panel.asked = Some(now);
+            Some(panel.id.clone())
         }
 
         pub fn close_all(&self) {
@@ -224,9 +266,47 @@ mod native {
             drop(pending);
         }
 
-        /// Panel windows that are still on screen.
+        /// Panel windows that are really on screen, not just the entries of the list.
+        pub fn shown(&self) -> Vec<Shown> {
+            let state = self.0.borrow();
+            let mut shown = Vec::new();
+            #[cfg(target_os = "macos")]
+            let native = objc2::MainThreadMarker::new().map(|mtm| {
+                let mut visible = Vec::new();
+                for window in objc2_app_kit::NSApplication::sharedApplication(mtm).windows() {
+                    if window.isVisible() { visible.push(&*window as *const objc2_app_kit::NSWindow as usize); }
+                }
+                visible
+            });
+            for panel in &state.open {
+                #[cfg(target_os = "macos")]
+                {
+                    use tao::platform::macos::WindowExtMacOS;
+                    let window = panel.window.ns_window() as usize;
+                    if !native.as_ref().is_some_and(|visible| visible.contains(&window)) { continue; }
+                }
+                #[cfg(target_os = "linux")]
+                {
+                    use gtk::prelude::*;
+                    use tao::platform::unix::WindowExtUnix;
+                    // The window of a panel is a toplevel of its own: mapped means it is on screen.
+                    let window = panel.window.gtk_window();
+                    if !window.is_visible() || !window.is_mapped() { continue; }
+                }
+                let scale = panel.window.scale_factor();
+                let size = panel.window.inner_size();
+                shown.push(Shown {
+                    title: panel.window.title(),
+                    width: f64::from(size.width) / scale,
+                    height: f64::from(size.height) / scale,
+                });
+            }
+            shown
+        }
+
+        /// Panel windows that are really on screen.
         pub fn windows(&self) -> usize {
-            self.0.borrow().open.len()
+            self.shown().len()
         }
 
         /// Panel windows ever created by the shell.
@@ -244,8 +324,12 @@ mod native {
             let Some((name, value)) = pair.split_once('=') else { continue };
             match name {
                 "bt-panel" => id = Some(value.to_string()),
-                "width" => width = value.parse::<f64>().ok(),
-                "height" => height = value.parse::<f64>().ok(),
+                "width" | "height" => {
+                    let Ok(number) = value.parse::<f64>() else { continue };
+                    // AppKit and tao must not receive a size that is not a number.
+                    if !number.is_finite() { return None; }
+                    if name == "width" { width = Some(number); } else { height = Some(number); }
+                }
                 _ => {}
             }
         }
@@ -259,33 +343,44 @@ mod native {
             (Some(width), Some(height)) => (width, height),
             _ => features.size.map_or((DEFAULT_WIDTH, DEFAULT_HEIGHT), |size| (size.width, size.height)),
         };
+        if !size.0.is_finite() || !size.1.is_finite() { return None; }
         let size = (size.0.clamp(MIN_WIDTH, MAX_SIZE), size.1.clamp(MIN_HEIGHT, MAX_SIZE));
         Some((id, size))
     }
 
     /// WebKit hands the configuration of the opener to the new window: only with it does the child
     /// share the web process, and only then can the page move its nodes into the child document.
-    /// The scripts of the opener come with the configuration; they leave the child document alone,
-    /// because it is neither the top of the IDE nor its origin.
+    /// The configuration also carries the scripts of the opener and its IPC handler, so the child
+    /// gets an empty user content controller of its own: neither the bridge script nor the message
+    /// handler is there, and a navigation to the address of the IDE cannot install the bridge.
     #[cfg(target_os = "macos")]
     fn create(features: &NewWindowFeatures, size: (f64, f64)) -> Option<View> {
-        use objc2::MainThreadMarker;
+        use objc2::{ClassType, MainThreadMarker};
         use objc2_foundation::{NSPoint, NSRect, NSSize};
+        use objc2_web_kit::{WKUserContentController, WKWebView};
         let mtm = MainThreadMarker::new()?;
+        let controller: objc2::rc::Retained<WKUserContentController> =
+            unsafe { objc2::msg_send![WKUserContentController::class(), new] };
+        features.opener.target_configuration.setUserContentController(&controller);
         let frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(size.0, size.1));
         Some(unsafe {
-            objc2_web_kit::WKWebView::initWithFrame_configuration(
-                mtm.alloc::<objc2_web_kit::WKWebView>(),
+            WKWebView::initWithFrame_configuration(
+                mtm.alloc::<WKWebView>(),
                 frame,
                 &features.opener.target_configuration,
             )
         })
     }
 
-    /// A related view shares the web process of the opener.
+    /// A related view shares the web process of the opener. A user content manager of its own
+    /// keeps the scripts and the IPC handler of the opener out of the child document.
     #[cfg(target_os = "linux")]
     fn create(features: &NewWindowFeatures, _size: (f64, f64)) -> Option<View> {
-        Some(webkit2gtk::WebView::builder().related_view(&features.opener.webview).build())
+        let manager = webkit2gtk::UserContentManager::new();
+        Some(webkit2gtk::WebView::builder()
+            .related_view(&features.opener.webview)
+            .user_content_manager(&manager)
+            .build())
     }
 
     #[cfg(target_os = "macos")]
@@ -298,9 +393,19 @@ mod native {
             NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable,
         );
         parent.addSubview(view);
-        // Keyboard events go to the panel, not to the window of the IDE.
+    }
+
+    /// Keyboard events go to the panel, not to the window of the IDE. The view is first responder
+    /// only after its window is on screen, so this runs after `set_visible`.
+    #[cfg(target_os = "macos")]
+    fn focus(window: &Window, view: &View) {
+        use objc2_app_kit::NSView;
+        use tao::platform::macos::WindowExtMacOS;
+        let parent = unsafe { &*(window.ns_view() as *const NSView) };
         if let Some(ns_window) = parent.window() {
-            ns_window.makeFirstResponder(Some(view));
+            if !ns_window.makeFirstResponder(Some(view)) {
+                eprintln!("Better Tools IDE: панель не получила фокус клавиатуры.");
+            }
         }
     }
 
@@ -310,6 +415,15 @@ mod native {
         use tao::platform::unix::WindowExtUnix;
         let Some(container) = window.default_vbox() else { return };
         container.pack_start(view, true, true, 0);
+        // The event loop shows the window with a request of its own: the view can take the focus
+        // only when it is on screen.
+        view.connect_map(|view| { view.grab_focus(); });
         view.show_all();
     }
+
+    /// The focus is taken by the `map` handler of the view: the window is shown through a request
+    /// of the event loop. A `ready-to-show` of a view built for `window.open` may be emitted before
+    /// the handler could be connected, so the window is shown right away and about:blank is ready.
+    #[cfg(target_os = "linux")]
+    fn focus(_window: &Window, _view: &View) {}
 }
