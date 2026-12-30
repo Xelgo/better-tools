@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 from queue import Queue
 import sys
+from tempfile import TemporaryDirectory
 import threading
 from types import SimpleNamespace
 import unittest
@@ -12,13 +13,18 @@ from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ide/packages/desktop/one-c"))
 import app
+import storage
 from platform_session import DesignerTransport, PlatformSession, WorkspaceConnection
 
 
 class DesignerShutdown(unittest.TestCase):
     def setUp(self):
         self.connection = WorkspaceConnection(Mock())
-        self.workspace = SimpleNamespace(main_connection=self.connection, platform=Mock(debug_session=None))
+        # System temp may use a short alias on Windows or a symlink on macOS.
+        root = Path(self.enterContext(TemporaryDirectory())).resolve()
+        self.workspace = SimpleNamespace(main_connection=self.connection, platform=Mock(debug_session=None),
+                                         runtime=storage.runtime(root))
+        self.enterContext(storage.workspace_scope(self.workspace))
         self.order = []
         self.enterContext(patch("reader_processes.stop_batches", side_effect=lambda: self.order.append("batches")))
 
