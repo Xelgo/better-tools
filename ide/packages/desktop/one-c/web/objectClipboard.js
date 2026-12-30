@@ -34,15 +34,18 @@ window.objectClipboard = (() => {
   }
 
   async function revert(project) {
-    const unchanged = trackNavigation();
+    let unchanged = trackNavigation();
     const {token, path, paths} = undo.get(project);
     saved(paths);
     await post({op:"undo", path, token});
     undo.delete(project);
     const closed = tabs.filter(t => t.path !== path && paths.includes(t.path) && !t.dirty && !t.saving).map(ownerTab);
+    // Closing the tabs of the copy counts as navigation too, so the tracking starts again after it.
+    const stayed = unchanged();
     if (closed.length) closeOwners(closed);
+    unchanged = trackNavigation();
     await window.refreshBorrowedMetadata(project, [path]);
-    if (unchanged()) locate(project.byPath.get(path) || project);
+    if (stayed && unchanged()) locate(project.byPath.get(path) || project);
     status(tr("Вставка отменена"));
   }
 
