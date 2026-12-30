@@ -225,6 +225,17 @@ class SocksProxy(StreamRequestHandler):
             relay(self.connection, target)
 
 
+class CurlErrors(unittest.TestCase):
+    def test_negotiate_without_credentials(self):
+        for reason in ("SEC_E_NO_CREDENTIALS", "0x8009030E"):
+            with self.subTest(reason):
+                error = proxy.failure(7, f"curl: (7) InitializeSecurityContext failed: {reason}")
+                self.assertIsInstance(error, proxy.SignInError)
+        error = proxy.failure(7, "curl: (7) Failed to connect to proxy port 3128")
+        self.assertNotIsInstance(error, proxy.SignInError)
+        self.assertIn("Прокси недоступен", str(error))
+
+
 class Proxies(unittest.TestCase):
     # NativeProxies replaces these with the commands of the starter.
     side = "python"

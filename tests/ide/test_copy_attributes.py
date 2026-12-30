@@ -1,4 +1,5 @@
 """Copying Designer members in the navigator and in the object draft."""
+import json
 import os
 import sys
 import unittest
@@ -452,3 +453,98 @@ class Clipboard(unittest.TestCase):
             self.assertFalse((root / ".build" / "BetterTools").exists())
             self.assertEqual(errors, [])
             page.close()
+
+    def test_paste_of_a_member_from_the_shell(self):
+        # WebKitGTK shows the page only text/plain: the shell reads the target of the copy.
+        with reader(self.dump.root) as url, sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            try:
+                page = browser.new_page(viewport={"width": 1480, "height": 870},
+                                        permissions=["clipboard-read", "clipboard-write"])
+                page.set_default_timeout(15000)
+                page.goto(url)
+                page.wait_for_selector("#tree .row")
+                tree, card = page.locator("#tree"), page.locator("#outline")
+                page.fill("#filter", "Приход")
+                tree.get_by_text("Приход", exact=True).first.click()
+                page.wait_for_function("name => active?.ready && active.n.label === name", arg="Приход")
+                page.click("#locate")
+                page.locator("#objectTabs").get_by_text("Данные", exact=True).click()
+                card.get_by_text("Марка", exact=True).click()
+                page.keyboard.press("ControlOrMeta+c")
+                expect(page.locator("#status")).to_contain_text("Скопировано элементов — 1")
+                text = page.evaluate("""async () => {
+                    const mime = "web application/x-bettertools-members";
+                    const item = (await navigator.clipboard.read()).find(item => item.types.includes(mime));
+                    return item ? item.getType(mime).then(blob => blob.text()) : null;
+                }""")
+                self.assertEqual([item["kind"] for item in json.loads(text)], ["Attribute"])
+                # The page of WebKitGTK sees no such target at all: only the shell can supply it now.
+                page.evaluate("() => navigator.clipboard.writeText('Марка')")
+                page.evaluate("""text => {
+                    window.reads = [];
+                    window.oneCReadClipboard = async mime => { reads.push(mime); return text; };
+                }""", text)
+                card.get_by_text("Масса", exact=True).click()
+                page.keyboard.press("ControlOrMeta+v")
+                page.wait_for_function("active.dirty && !active.previewing")
+                self.assertEqual(page.evaluate("reads.at(-1)"), "web application/x-bettertools-members")
+                self.assertEqual([item["kind"] for item in page.evaluate("active.structure.add")],
+                                 ["Attribute"])
+                # The owner has no such target: the same as an empty clipboard.
+                page.click("#undoDraft")
+                page.wait_for_function("!active.dirty")
+                page.evaluate("() => { window.oneCReadClipboard = async () => null; }")
+                # An undo redraws the rows and the focus leaves them: the paste needs its place again.
+                card.get_by_text("Масса", exact=True).click()
+                page.keyboard.press("ControlOrMeta+v")
+                expect(page.locator("#status")).to_contain_text(
+                    "Скопируйте реквизит, табличную часть или значение в IDE.")
+                self.assertFalse(page.evaluate("active.dirty"))
+            finally:
+                browser.close()
+
+    def test_copy_of_a_member_through_the_shell(self):
+        # The shell of the Rust window on macOS writes the copy: WebKit forgets the gesture of the
+        # user after the answer of the server and refuses a write from the page.
+        with reader(self.dump.root) as url, sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            try:
+                page = browser.new_page(viewport={"width": 1480, "height": 870})
+                page.set_default_timeout(15000)
+                page.goto(url)
+                page.wait_for_selector("#tree .row")
+                tree, card = page.locator("#tree"), page.locator("#outline")
+                page.fill("#filter", "Приход")
+                tree.get_by_text("Приход", exact=True).first.click()
+                page.wait_for_function("name => active?.ready && active.n.label === name", arg="Приход")
+                page.click("#locate")
+                page.locator("#objectTabs").get_by_text("Данные", exact=True).click()
+                page.evaluate("""() => {
+                    const denied = async () => { throw new DOMException("Access denied", "NotAllowedError"); };
+                    Object.defineProperty(navigator, "clipboard", {value: {read: denied, write: denied}});
+                    window.writes = [];
+                    window.oneCWriteClipboard = async (mime, text, data) => { writes.push([mime, text, data]); };
+                }""")
+                card.get_by_text("Марка", exact=True).click()
+                page.keyboard.press("ControlOrMeta+c")
+                expect(page.locator("#status")).to_contain_text("Скопировано элементов — 1")
+                mime, text, data = page.evaluate("writes.at(-1)")
+                self.assertEqual(mime, "web application/x-bettertools-members")
+                self.assertIn("Марка", text)
+                self.assertEqual([item["kind"] for item in json.loads(data)], ["Attribute"])
+                # A refusal of the shell is shown in the language of the page.
+                page.evaluate("() => { window.oneCWriteClipboard = async () => { throw Error('not-written'); }; }")
+                page.evaluate("status('')")
+                card.get_by_text("Масса", exact=True).click()
+                page.keyboard.press("ControlOrMeta+c")
+                expect(page.locator("#status")).to_contain_text("Не удалось записать буфер обмена.")
+                page.evaluate("() => { window.oneCWriteClipboard = async () => { throw Error('too-large'); }; }")
+                page.evaluate("status('')")
+                card.get_by_text("Масса", exact=True).click()
+                page.keyboard.press("ControlOrMeta+c")
+                expect(page.locator("#status")).to_contain_text(
+                    "Выделенные элементы занимают больше 32 МБ.")
+                self.assertFalse(page.evaluate("active.dirty"))
+            finally:
+                browser.close()

@@ -1,13 +1,16 @@
 // This runs before the web application. Never expose native actions to an embedded form.
-function installBridge(origin, key, smoke, form, dev, version, nativePanels, createMenu) {
+function installBridge(origin, key, smoke, form, dev, version, nativePanels, linux, macos, createMenu) {
   if (window !== window.top || location.href !== origin) return;
   const send = window.ipc.postMessage.bind(window.ipc);
   const notify = (action, data, id) => send(JSON.stringify({ key, action, data, id }));
   const pending = new Map();
   let sequence = 0;
+  // A clipboard read or write opens no dialog of its own: it waits for its own answer, because an
+  // empty one would look like an empty clipboard.
+  const quiet = ["reveal", "clipboard", "clipboardWrite"];
   function call(action, data) {
     if (location.href !== origin) return Promise.reject(Error("Invalid IDE document"));
-    if (pending.size && action !== "reveal") {
+    if (pending.size && !quiet.includes(action)) {
       return Promise.resolve(action === "settings" ? { canceled: true } : "");
     }
     return new Promise((resolve, reject) => {
@@ -154,6 +157,19 @@ function installBridge(origin, key, smoke, form, dev, version, nativePanels, cre
   window.oneCChooseFile = (mode, name = "") => call("file", { mode, name });
   window.oneCSaveSettings = (name, text) => call("settings", { name, text });
   window.oneCRevealBuild = id => call("reveal", { id });
+  // WebKit shows the page only text/plain and forgets the gesture of the user after the answer of
+  // the server: the shell reads and writes the targets that the page copies. WebKitGTK writes
+  // them itself, so it only reads.
+  if (linux) window.oneCReadClipboard = mime => call("clipboard", { mime });
+  if (macos) {
+    window.oneCReadClipboard = mime => call("clipboard", { mime });
+    window.oneCWriteClipboard = (mime, text, data) => {
+      // The shell drops a request over 80 MB without an answer, and the page would wait for ever.
+      const copy = { mime, text, data };
+      if (new Blob([JSON.stringify(copy)]).size > 79 * 1024 * 1024) return Promise.reject(Error("too-large"));
+      return call("clipboardWrite", copy);
+    };
+  }
   window.oneCToolbar = { onOpen(handler) { this.open = handler; } };
   window.oneCOpenDocument = handler => {
     if (!document.getElementById("btMenuBar")) createMenu(notify, version);

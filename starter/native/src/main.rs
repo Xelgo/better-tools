@@ -257,10 +257,13 @@ fn cli(mut args: Vec<OsString>) -> Result<Value> {
     }
 }
 
+fn profile_override(value: Option<OsString>) -> Option<PathBuf> {
+    value.filter(|path| !path.is_empty()).map(PathBuf::from)
+}
+
 fn profile() -> Result<PathBuf> {
     language::init(None);
-    let profile = env::var_os("ZCODE_DATA_BASE_DIR")
-        .map(PathBuf::from)
+    let profile = profile_override(env::var_os("ZCODE_DATA_BASE_DIR"))
         .or_else(|| dirs::config_dir().map(|d| d.join("BetterTools")))
         .context(tr!("Нет каталога профиля"))?;
     let home = profile.join("one-c");
@@ -647,6 +650,13 @@ fn run() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn empty_profile_uses_the_default_directory() {
+        assert_eq!(profile_override(None), None);
+        assert_eq!(profile_override(Some(OsString::new())), None);
+        assert_eq!(profile_override(Some("Custom profile".into())), Some("Custom profile".into()));
+    }
 
     #[test]
     fn retry_a_busy_request() {

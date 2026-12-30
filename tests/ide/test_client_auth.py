@@ -1,4 +1,5 @@
 """Protected 1C login and explicit consent for batch Designer."""
+import errno
 import os
 import subprocess
 import sys
@@ -89,6 +90,26 @@ class DesignerPasswordTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "protected"):
                     batch()
                 popen.assert_not_called()
+
+
+class IbcmdInputTest(unittest.TestCase):
+    def process(self):
+        # ibcmd may refuse and exit before it reads the password.
+        process = subprocess.Popen([sys.executable, "-c", "import os; os.write(2, b'reason')"],
+                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.enterContext(process)
+        process.wait(timeout=30)
+        return process
+
+    def test_reason_of_early_exit(self):
+        # The system reports the closed pipe itself: EPIPE, on Windows EINVAL.
+        self.assertEqual(ibcmd_auth.communicate(self.process(), b"synthetic", 30), (b"", b"reason"))
+
+    def test_other_write_error(self):
+        with patch.object(ibcmd_auth, "write_credentials", side_effect=OSError(errno.ENOSPC, "write")):
+            with self.assertRaises(OSError) as error:
+                ibcmd_auth.communicate(self.process(), b"synthetic", 30)
+        self.assertEqual(error.exception.errno, errno.ENOSPC)
 
 
 class EncryptionTest(unittest.TestCase):

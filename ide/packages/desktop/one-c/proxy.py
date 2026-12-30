@@ -345,7 +345,10 @@ def failure(code, errors):
     refused = re.search("(?:response|code) ([0-9]{3})", errors)
     # Some versions of curl also use code 7 when the proxy has answered.
     answered = refused or "SOCKS" in errors
-    if refused and refused[1] == "407" or code in (7, 97) and re.search("rejected|authentication", errors, re.I):
+    # With Negotiate, curl using SSPI can return 7 before reporting HTTP 407.
+    no_credentials = code == 7 and re.search(r"\b(?:SEC_E_NO_CREDENTIALS|0x8009030e)\b", errors, re.I)
+    rejected = code in (7, 97) and re.search("rejected|authentication", errors, re.I)
+    if no_credentials or rejected or (refused and refused[1] == "407"):
         return SignInError(tr("Прокси требует вход. Проверьте логин и пароль в настройках прокси."))
     if code == 5 or code == 7 and not answered:
         return ProxyError(tr("Прокси недоступен. Проверьте адрес и порт."))

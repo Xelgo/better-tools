@@ -136,6 +136,26 @@ process passes it to nativeTheme and repaints the window background. Before the 
 theme from .BetterTools itself. The reader writes the same choice into data-theme of the page.
 The preload exposes oneCSaveSettings(name, text). Electron owns the save dialog and the write.
 It returns canceled, error or an empty object.
+The Rust window on Linux and macOS exposes oneCReadClipboard(mime). WebKitGTK shows the page
+only text/plain, so the shell reads the GTK CLIPBOARD selection itself; macOS reads the general
+NSPasteboard. Both return the text of that target or null when the owner has none. Only the three
+targets of the web copies are accepted: form items, members and objects. Another target is refused
+as unknown-type, a text over 32 MB as too-large, a text that is not UTF-8 as not-text, and nothing
+reaches the page.
+clipboardData.js reads through it where it exists, shows its own translated text for that
+refusal and keeps navigator.clipboard in Electron and the browser. A read never opens a
+dialog: it waits for its own answer while another request is pending.
+The Rust window on macOS also exposes oneCWriteClipboard(mime, text, data). WebKit forgets the
+gesture of the user after the answer of the server, so a write from the page is refused there.
+The shell checks the three targets, both texts and the 32 MB limit before anything is written,
+then clears the general NSPasteboard and writes the plain text as public.utf8-plain-text and the
+data under the type of the copy (com.bettertools.form-items, .members or .objects) as one copy.
+The page hears of it only after the write; a refusal is named unknown-type, too-large, not-text or
+not-written
+and clipboardData.js shows its own translated text for it. The pasteboard is the general one, so
+a copy made in one window of the IDE pastes in another. WebKitGTK writes through
+navigator.clipboard as before. A copy is one request of up to 80 MB: every other request of the
+page stays under 512 KB.
 General settings files are read and checked by the renderer, see exported() and imported().
 The BSL settings dialog exports better-tools-bsl.json through the same file picker. The reader
 validates imports and writes profile and project preferences via /api/bsl-settings. It builds
