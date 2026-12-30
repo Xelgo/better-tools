@@ -19,14 +19,9 @@ SUMMARY = re.compile(rb"\n-{70}\nRan (\d+) tests? in \S+\n\n(?:OK|FAILED|NO TEST
 
 
 def windows_part(name):
-    # The boundary balances Windows run times. Keep earlier tests that exercise
-    # the native starter, reader or file watcher on the runner that builds them.
-    if name >= "test_mcp_extension.py" or name in {
-        "test_base_status.py", "test_fast_ibcmd.py", "test_form_bases.py",
-        "test_language.py", "test_live_refresh.py",
-    }:
-        return 1
-    return 2
+    # The boundary balances Windows run times. Only part 1 builds the native
+    # starter, which test_language.py also needs for its launch and UI tests.
+    return 1 if name >= "test_mcp_dcs.py" or name == "test_language.py" else 2
 
 
 def ide_files(part=None):

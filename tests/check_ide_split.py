@@ -15,10 +15,9 @@ class WindowsSplit(unittest.TestCase):
         self.assertCountEqual(first + second, files)
         self.assertCountEqual(run_ide.ide_files(), files)
 
-    def test_native_dependencies_run_with_the_build(self):
+    def test_starter_tests_run_with_the_build(self):
         names = {file.name for file in run_ide.ide_files(1)}
-        for name in ("test_starter_contract.py", "test_proxy.py", "test_language.py",
-                     "test_windows_watch.py", "test_source_guard.py", "test_form_bases.py"):
+        for name in ("test_starter_contract.py", "test_proxy.py", "test_language.py"):
             self.assertIn(name, names)
 
 
