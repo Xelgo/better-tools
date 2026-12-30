@@ -3,136 +3,6 @@
 #[path = "../src/bin/desktop/menu.rs"]
 mod menu;
 
-#[cfg(target_os = "macos")]
-#[path = "../src/bin/desktop/panel_view.rs"]
-mod panel_view;
-
-/// A key that the page of a detached panel left goes up the responder chain into the menu.
-#[cfg(target_os = "macos")]
-mod panel_keys {
-    use std::cell::Cell;
-
-    use objc2::{
-        define_class, msg_send, rc::Retained, runtime::AnyObject, sel, DefinedClass,
-        MainThreadMarker, MainThreadOnly,
-    };
-    use objc2_app_kit::{
-        NSApplication, NSEvent, NSEventModifierFlags as Keys, NSEventType, NSMenu, NSView, NSWindow,
-    };
-    use objc2_foundation::{NSObject, NSPoint, NSString};
-    use tao::{platform::macos::WindowExtMacOS, window::Window};
-
-    define_class!(
-        // SAFETY: NSObject has no subclassing requirements. AppKit sends actions on the main thread.
-        #[unsafe(super = NSObject)]
-        #[thread_kind = MainThreadOnly]
-        #[ivars = Cell<u32>]
-        struct Recorder;
-
-        impl Recorder {
-            #[unsafe(method(record:))]
-            fn record(&self, _sender: &AnyObject) {
-                self.ivars().set(self.ivars().get() + 1);
-            }
-        }
-    );
-
-    define_class!(
-        // SAFETY: NSView has no subclassing requirements. AppKit sends keys on the main thread.
-        #[unsafe(super = NSView)]
-        #[thread_kind = MainThreadOnly]
-        #[ivars = ()]
-        struct KeyView;
-
-        impl KeyView {
-            /// The first responder of a panel is its WebView, which takes the keys the page used
-            /// and leaves the rest. A plain view stands for it here.
-            #[unsafe(method(acceptsFirstResponder))]
-            fn accepts_first_responder(&self) -> bool {
-                true
-            }
-        }
-    );
-
-    fn key(flags: Keys, chars: &str, code: u16, window: &NSWindow) -> Retained<NSEvent> {
-        NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
-            NSEventType::KeyDown,
-            NSPoint::new(0.0, 0.0),
-            flags,
-            0.0,
-            window.windowNumber(),
-            None,
-            &NSString::from_str(chars),
-            &NSString::from_str(chars),
-            false,
-            code,
-        )
-        .expect("AppKit did not create a key event")
-    }
-
-    /// The view of a panel must pass the keys of its page to the menu of the application, as the
-    /// view of the main window does. A key that the menu does not take goes nowhere else.
-    pub fn check(app: &NSApplication, win: &Window) {
-        let mtm = MainThreadMarker::new().expect("AppKit requires the main thread");
-        let target = Recorder::alloc(mtm).set_ivars(Cell::new(0));
-        // SAFETY: Initialize the NSObject superclass after setting the Rust ivars.
-        let target: Retained<Recorder> = unsafe { msg_send![super(target), init] };
-        let bar = NSMenu::new(mtm);
-        // The item is enabled by hand: the test menu has no validation of its own.
-        bar.setAutoenablesItems(false);
-        // SAFETY: record: takes a single sender and returns void.
-        let item = unsafe {
-            bar.addItemWithTitle_action_keyEquivalent(
-                &NSString::from_str("Key"),
-                Some(sel!(record:)),
-                &NSString::from_str("k"),
-            )
-        };
-        item.setKeyEquivalentModifierMask(Keys::Command);
-        item.setEnabled(true);
-        // SAFETY: The retained target implements record: with the AppKit action signature.
-        unsafe { item.setTarget(Some(&target)) };
-        // The view of the panel asks the menu of the application, so the test menu must be it.
-        let previous = app.mainMenu();
-        app.setMainMenu(Some(&bar));
-
-        let parent = unsafe { &*(win.ns_view() as *const NSView) };
-        let holder = crate::panel_view::holder(parent);
-        let child = KeyView::alloc(mtm).set_ivars(());
-        // SAFETY: NSView's initializer only reads the frame; the ivars are set before it.
-        let child: Retained<KeyView> =
-            unsafe { msg_send![super(child), initWithFrame: parent.bounds()] };
-        holder.addSubview(&child);
-        let window = parent.window().expect("A window without NSWindow");
-        let focused = window.makeFirstResponder(Some(&child));
-        assert!(focused, "The view of the panel took no focus");
-        let first = window.firstResponder().expect("No first responder");
-        // The page of the panel left Cmd+K: the key goes up the responder chain into the menu.
-        first.keyDown(&key(Keys::Command, "k", 40, &window));
-        assert_eq!(target.ivars().get(), 1, "The key must reach the menu once");
-        // A key that the menu does not take goes nowhere, exactly as in the main window.
-        target.ivars().set(0);
-        first.keyDown(&key(Keys::Command, "j", 38, &window));
-        assert_eq!(target.ivars().get(), 0, "An unknown key reached the menu");
-        // A letter without Cmd is not a key equivalent of the menu either.
-        first.keyDown(&key(Keys::empty(), "k", 40, &window));
-        assert_eq!(target.ivars().get(), 0, "A plain letter reached the menu");
-        // A plain view in place of the one of a panel does not pass the key: exactly how the
-        // window of a panel held its WebView before.
-        target.ivars().set(0);
-        let plain = NSView::initWithFrame(NSView::alloc(mtm), parent.bounds());
-        parent.addSubview(&plain);
-        plain.addSubview(&child);
-        first.keyDown(&key(Keys::Command, "k", 40, &window));
-        assert_eq!(target.ivars().get(), 0, "A plain view passed the key");
-
-        plain.removeFromSuperview();
-        holder.removeFromSuperview();
-        window.makeFirstResponder(None);
-        app.setMainMenu(previous.as_deref());
-    }
-}
-
 #[cfg(not(target_os = "macos"))]
 fn main() {}
 
@@ -141,6 +11,8 @@ fn main() {
     use objc2::{sel, MainThreadMarker};
     use objc2_app_kit::{NSApplication, NSEventModifierFlags as Keys};
 
+    use std::cell::Cell;
+    use std::rc::Rc;
     use std::time::{Duration, Instant};
     use tao::{
         event::Event,
@@ -157,7 +29,10 @@ fn main() {
     let mut events = EventLoopBuilder::<Quit>::with_user_event().build();
     let app = NSApplication::sharedApplication(MainThreadMarker::new().unwrap());
     let proxy = events.create_proxy();
+    let quits = Rc::new(Cell::new(0));
+    let counter = Rc::clone(&quits);
     let menu = menu::install(move || {
+        counter.set(counter.get() + 1);
         let _ = proxy.send_event(Quit::Quit);
     });
     for english in [false, true, false] {
@@ -214,10 +89,15 @@ fn main() {
         }
     }
 
+    // The page of a detached panel hands a letter to the shell: the shell runs the item of the
+    // main menu with this letter and Command alone. The page keeps other keys for itself.
+    for letter in ["", "k", "s", "w", "z", "y", "A", "c c"] {
+        assert!(!menu::key(letter), "{letter}");
+    }
+    assert_eq!(quits.get(), 0);
+
     // Exercise AppKit validation and dispatch with a real tao window and its event loop.
     let win = WindowBuilder::new().with_title("IDE").build(&events).unwrap();
-    // The view of a detached panel passes the keys of its page to the same menu.
-    panel_keys::check(&app, &win);
     let application = app.mainMenu().unwrap().itemAtIndex(0).unwrap().submenu().unwrap();
     let quit = || {
         application.update();
@@ -253,4 +133,9 @@ fn main() {
         }
     });
     assert_eq!(step, Step::Done);
+
+    // Quit goes the way of its own item, which asks the page: the shell does not end the process.
+    assert_eq!(quits.get(), 1);
+    assert!(menu::key("q"));
+    assert_eq!(quits.get(), 2);
 }

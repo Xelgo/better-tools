@@ -18,6 +18,7 @@ function installBridge(origin, key, smoke, form, dev, version, nativePanels, cre
   }
   let open;
   let debugPending;
+  const mac = /Mac/.test(navigator.platform);
   const dispatch = {
     debug() {
       debugPending?.();
@@ -33,6 +34,11 @@ function installBridge(origin, key, smoke, form, dev, version, nativePanels, cre
     // The close button of a panel window: the page returns the panel, then reports it closed.
     panelWindowClose(id) {
       window.oneCPanelClose?.(id);
+    },
+    // The window of a panel has no menu of its own, and WebKit may give a key that its page left
+    // to nobody: the page hands the keys of the system menu to the shell, which has the menu.
+    menuKey(letter) {
+      if (nativePanels && mac) notify("menuKey", letter);
     },
     reply(id, value, message) {
       const entry = pending.get(id);
@@ -168,7 +174,6 @@ function installBridge(origin, key, smoke, form, dev, version, nativePanels, cre
     raise: () => notify("focus"),
   };
   // Let the IDE use the browser versions of its debug and panel menus.
-  const mac = /Mac/.test(navigator.platform);
   addEventListener("keydown", event => {
     // Cmd zooms on macOS as Ctrl does elsewhere. ideSettings never binds Meta with the sign keys.
     if ((event.ctrlKey || mac && event.metaKey) && !event.altKey && ["Equal", "Minus", "Digit0"].includes(event.code) && !event.defaultPrevented) {
