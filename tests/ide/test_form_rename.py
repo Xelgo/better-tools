@@ -413,6 +413,44 @@ EndProcedure
         expect(page.locator("#outline .part").get_by_text("КнопкаGo", exact=True)).to_be_visible()
         self.assertEqual(self.module.read_bytes(), source)
 
+    def test_focus_after_module_change(self):
+        self.file.write_bytes(self.file.read_bytes().replace(
+            b'<Commands>', b'<Commands><Command name="Go" id="2"/>'))
+        url = self.enterContext(reader(self.root))
+        browser = self.enterContext(sync_playwright()).chromium.launch()
+        self.addCleanup(browser.close)
+        page = browser.new_page(viewport={"width": 1500, "height": 950})
+        page.set_default_timeout(8000)
+        page.goto(url)
+        page.wait_for_selector("#tree .row")
+        page.evaluate("path => window.openReference(path)", self.form + ".xml")
+
+        def refresh(row):
+            before = row.element_handle()
+            source = self.module.read_bytes() + b"\r\n"
+            self.module.write_bytes(source)
+            page.wait_for_function("""([row, version]) => !row.isConnected &&
+                active.doc.bindingInfo.moduleRevision === version""", arg=[before, revision(source)])
+
+        item = page.locator("#outline [data-ref]").first
+        item.click()
+        item.focus()
+        refresh(item)
+        expect(item).to_be_focused()
+        search = page.locator("#filterOutline")
+        search.focus()
+        refresh(item)
+        expect(search).to_be_focused()
+        page.click('#dataTabs [data-pane="Команды"]')
+        command = page.locator("#formData [data-field]").filter(has_text="Go")
+        command.click()
+        expect(command).to_be_focused()
+        refresh(command)
+        expect(command).to_be_focused()
+        page.keyboard.press("Alt+Shift+Delete")
+        page.click(".question .yes")
+        expect(command).to_have_count(0)
+
     def test_command_action_and_removal(self):
         self.file.write_bytes(self.file.read_bytes().replace(
             b'<Commands>', b'<Commands><Command name="Go" id="2"><Action>Gone</Action></Command>').replace(

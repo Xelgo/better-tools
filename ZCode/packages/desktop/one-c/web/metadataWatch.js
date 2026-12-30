@@ -259,6 +259,21 @@ window.watchMetadata = () => {
     return result;
   }
 
+  function rememberRowFocus(t) {
+    for (const [panel, key] of [["formData", "field"], ["outline", "ref"]]) {
+      const host = $(panel);
+      const doc = host.ownerDocument;
+      const row = doc.activeElement;
+      const id = row?.dataset[key];
+      if (!id || !host.contains(row) || id !== (t.formMember?.id || t.ref)) continue;
+      return () => {
+        if (row.isConnected || doc.activeElement !== doc.body || active !== t ||
+            id !== (t.formMember?.id || t.ref) || host.ownerDocument !== doc) return;
+        host.querySelector(`button[data-${key}="${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
+      };
+    }
+  }
+
   async function update(n, manual, typeOnly = false, dependencies = false) {
     const project = projects.forPath(n.path);
     if (!project) return;
@@ -305,7 +320,8 @@ window.watchMetadata = () => {
       await formBindings.syncModule(n);
       if (active === n && !editing(n) && (repaint || manual)) {
         // 保存后的文件通知会刷新已展开的引用字段。只在表单和节点未替换时恢复当前属性的焦点。
-        const restore = !changed && previous === n.byId ? window.rememberPaletteFocus(n) : null;
+        const restore = !changed && previous === n.byId
+          ? rememberRowFocus(n) || window.rememberPaletteFocus(n) : null;
         paintDocument(n);
         restore?.();
       }
