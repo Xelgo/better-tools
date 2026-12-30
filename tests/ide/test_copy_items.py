@@ -565,6 +565,11 @@ class CopyItems(unittest.TestCase):
         def part(name):
             return page.locator("#outline .part").get_by_text(name, exact=True)
 
+        def paste_into_group():
+            # An undo redraws the rows and the focus leaves them: the paste needs its place again.
+            part("Состав").click()
+            page.keyboard.press("ControlOrMeta+v")
+
         # WebKitGTK shows the page only text/plain: the shell hands the target of the copy to it.
         part("Поле").click()
         page.keyboard.press("ControlOrMeta+c")
@@ -575,27 +580,40 @@ class CopyItems(unittest.TestCase):
             return item ? item.getType(mime).then(blob => blob.text()) : null;
         }""")
         self.assertIn("paste", text)
-        page.evaluate("text => { window.oneCReadClipboard = async () => text; }", text)
-        part("Состав").click()
-        page.keyboard.press("ControlOrMeta+v")
+        # The page of WebKitGTK sees no such target at all: only the shell can supply it now.
+        page.evaluate("() => navigator.clipboard.writeText('Марка')")
+        page.evaluate("""text => {
+            window.reads = [];
+            window.oneCReadClipboard = async mime => { reads.push(mime); return text; };
+        }""", text)
+        paste_into_group()
         expect(part("Поле1")).to_be_visible()
+        self.assertEqual(page.evaluate("reads.at(-1)"), "web application/x-bettertools-form-items")
         page.click("#undoDraft")
         expect(part("Поле1")).to_have_count(0)
         # The owner has no such target: the same as an empty clipboard.
         page.evaluate("() => { window.oneCReadClipboard = async () => null; }")
-        page.keyboard.press("ControlOrMeta+v")
+        paste_into_group()
         expect(page.locator("#status")).to_contain_text("Скопируйте элементы формы в IDE.")
         self.assertFalse(page.evaluate("active.dirty"))
         # A text of another copy and a text over the limit are refused.
         page.evaluate("() => { window.oneCReadClipboard = async () => '{}'; }")
         page.evaluate("status('')")
-        page.keyboard.press("ControlOrMeta+v")
+        paste_into_group()
         expect(page.locator("#status")).to_contain_text("Скопируйте элементы формы заново.")
         page.evaluate("size => { window.oneCReadClipboard = async () => ' '.repeat(size); }",
                       32 * 1024 * 1024 + 1)
         page.evaluate("status('')")
-        page.keyboard.press("ControlOrMeta+v")
+        paste_into_group()
         expect(page.locator("#status")).to_contain_text("В буфере больше 32 МБ.")
+        # The shell names the reason, the page says it in its own language.
+        for reason, message in [("too-large", "В буфере больше 32 МБ."),
+                                ("not-text", "Не удалось прочитать буфер обмена.")]:
+            page.evaluate("reason => { window.oneCReadClipboard = async () => { throw Error(reason); }; }",
+                          reason)
+            page.evaluate("status('')")
+            paste_into_group()
+            expect(page.locator("#status")).to_contain_text(message)
         self.assertFalse(page.evaluate("active.dirty"))
 
     def test_copy_of_a_form_attribute_keeps_the_copied_items(self):

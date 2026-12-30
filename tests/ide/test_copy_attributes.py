@@ -479,16 +479,24 @@ class Clipboard(unittest.TestCase):
                     return item ? item.getType(mime).then(blob => blob.text()) : null;
                 }""")
                 self.assertEqual([item["kind"] for item in json.loads(text)], ["Attribute"])
-                page.evaluate("text => { window.oneCReadClipboard = async () => text; }", text)
+                # The page of WebKitGTK sees no such target at all: only the shell can supply it now.
+                page.evaluate("() => navigator.clipboard.writeText('Марка')")
+                page.evaluate("""text => {
+                    window.reads = [];
+                    window.oneCReadClipboard = async mime => { reads.push(mime); return text; };
+                }""", text)
                 card.get_by_text("Масса", exact=True).click()
                 page.keyboard.press("ControlOrMeta+v")
                 page.wait_for_function("active.dirty && !active.previewing")
+                self.assertEqual(page.evaluate("reads.at(-1)"), "web application/x-bettertools-members")
                 self.assertEqual([item["kind"] for item in page.evaluate("active.structure.add")],
                                  ["Attribute"])
                 # The owner has no such target: the same as an empty clipboard.
                 page.click("#undoDraft")
                 page.wait_for_function("!active.dirty")
                 page.evaluate("() => { window.oneCReadClipboard = async () => null; }")
+                # An undo redraws the rows and the focus leaves them: the paste needs its place again.
+                card.get_by_text("Масса", exact=True).click()
                 page.keyboard.press("ControlOrMeta+v")
                 expect(page.locator("#status")).to_contain_text(
                     "Скопируйте реквизит, табличную часть или значение в IDE.")

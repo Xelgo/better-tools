@@ -215,19 +215,22 @@ const CLIPBOARD_TYPES: [&str; 3] = [
 #[cfg(any(target_os = "linux", test))]
 const CLIPBOARD_LIMIT: usize = 32 * 1024 * 1024;
 
+// The page shows its own text for a refused read, so a reason is a short name and not a text.
+#[cfg(any(target_os = "linux", test))]
+const CLIPBOARD_TOO_LARGE: &str = "too-large";
+
 // Only the targets of the web files are readable: the page cannot name anything else.
 fn clipboard_type(arg: &Value) -> Result<&'static str> {
     let name = arg.as_str().unwrap_or_default();
-    CLIPBOARD_TYPES.iter().copied().find(|target| *target == name)
-        .context("Неизвестный тип буфера обмена.")
+    CLIPBOARD_TYPES.iter().copied().find(|target| *target == name).context("unknown-type")
 }
 
 // The page parses the text as JSON: a broken encoding or a huge text is refused here, before the
 // text goes into the page.
 #[cfg(any(target_os = "linux", test))]
 fn clipboard_text(data: &[u8]) -> Result<Value> {
-    ensure!(data.len() <= CLIPBOARD_LIMIT, "В буфере больше 32 МБ.");
-    let text = std::str::from_utf8(data).context("Буфер обмена содержит не текст.")?;
+    ensure!(data.len() <= CLIPBOARD_LIMIT, CLIPBOARD_TOO_LARGE);
+    let text = std::str::from_utf8(data).context("not-text")?;
     Ok(json!(text))
 }
 
@@ -239,6 +242,8 @@ fn read_clipboard(target: &'static str) -> Result<Value> {
     let Some(data) = clipboard.wait_for_contents(&gtk::gdk::Atom::intern(target)) else {
         return Ok(Value::Null);
     };
+    // The size is known before the whole answer is copied.
+    ensure!(data.length() <= CLIPBOARD_LIMIT as i32, CLIPBOARD_TOO_LARGE);
     let data = data.data();
     // An owner may answer with no bytes: that is the same as having no such target.
     if data.is_empty() { return Ok(Value::Null); }
@@ -247,7 +252,7 @@ fn read_clipboard(target: &'static str) -> Result<Value> {
 
 #[cfg(not(target_os = "linux"))]
 fn read_clipboard(_target: &'static str) -> Result<Value> {
-    anyhow::bail!("Чтение буфера обмена доступно только в Linux.")
+    anyhow::bail!("unsupported")
 }
 
 fn check_settings(name: &str, text: &str) -> Result<()> {
@@ -395,7 +400,9 @@ mod tests {
 
     #[test]
     fn only_the_targets_of_the_web_files_are_readable() {
-        for target in CLIPBOARD_TYPES {
+        for target in ["web application/x-bettertools-form-items",
+                       "web application/x-bettertools-members",
+                       "web application/x-bettertools-objects"] {
             assert_eq!(clipboard_type(&json!(target)).unwrap(), target);
         }
         for name in ["text/plain", "web application/x-bettertools", "web application/x-bettertools-members ",

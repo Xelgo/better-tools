@@ -583,8 +583,9 @@ function* formDataRows(t, groups, focus) {
     }
     // У реквизита формы нет своего копирования: пустое копирование страницы забирает
     // буфер обмена, и скопированные элементы пропадают. Выделенный текст копируется как обычно.
-    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.code === "KeyC" &&
-        !document.getSelection()?.toString()) {
+    // Панель может лежать в окне своего документа, поэтому выделение берём у него.
+    if (attr && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.code === "KeyC" &&
+        !host.ownerDocument.getSelection()?.toString()) {
       e.preventDefault();
       return;
     }

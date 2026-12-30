@@ -1736,6 +1736,7 @@
   "Не удалось проверить модуль": "Could not check module",
   "Не удалось проверить модуль BSL": "Could not check BSL module",
   "Не удалось проверить полностью — {value}": "Check incomplete: {value}",
+  "Не удалось прочитать буфер обмена.": "Could not read the clipboard.",
   "Не удалось прочитать документы: {names}": "Documents that could not be read: {names}",
   "Не удалось прочитать изображение. Проверьте формат файла.": "Could not read image. Check the file format.",
   "Не удалось прочитать или переименовать файл. Закройте программы, которые могут его использовать, и повторите проверку.": "Could not read or rename a file. Close applications that may be using it and check again.",

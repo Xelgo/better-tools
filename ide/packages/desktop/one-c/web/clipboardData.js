@@ -20,13 +20,27 @@ window.ideClipboard = (() => {
 
   async function pageText(mime) {
     const data = (await navigator.clipboard.read()).find(item => item.types.includes(mime));
-    return data ? data.getType(mime).then(blob => blob.text()) : null;
+    if (!data) return null;
+    const blob = await data.getType(mime);
+    // A huge blob is not decoded at all.
+    if (blob.size > limit) throw Error(tr("В буфере больше 32 МБ."));
+    return blob.text();
+  }
+
+  // The shell refuses a read with a short reason of its own: the page says it in the user's language.
+  async function shellText(mime) {
+    try {
+      return await window.oneCReadClipboard(mime);
+    } catch (error) {
+      if (error.message === "too-large") throw Error(tr("В буфере больше 32 МБ."));
+      throw Error(tr("Не удалось прочитать буфер обмена."));
+    }
   }
 
   async function read(mime, message) {
     if (writing) await writing;
     // WebKitGTK shows the page only text/plain: there the shell reads the target of the copy.
-    const text = window.oneCReadClipboard ? await window.oneCReadClipboard(mime) : await pageText(mime);
+    const text = window.oneCReadClipboard ? await shellText(mime) : await pageText(mime);
     if (text === null && message === null) return;
     if (text === null) throw Error(message);
     if (new Blob([text]).size > limit) throw Error(tr("В буфере больше 32 МБ."));
