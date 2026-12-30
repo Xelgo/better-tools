@@ -582,15 +582,20 @@ class GitPanel(Tree):
     def test_perspective_waits_for_layout(self):
         self.commit("Первый коммит")
         with self.session() as page:
-            # The navigator can appear before the perspective buttons have handlers.
+            with page.expect_response(lambda r: r.url.endswith("/api/layout") and r.request.method == "POST"):
+                page.click("#linkWithEditor")
+            # Hold only the layout read. Do not change request interception during grammar downloads.
             held = []
-            page.route("**/api/layout*", lambda route: held.append(route))
-            page.reload()
-            page.wait_for_function("() => projects.nodes.length")
-            git = page.locator("#perspective button[value=git]")
-            expect(git).to_be_disabled()
-            held[0].continue_()
-            page.unroute("**/api/layout*")
+            with self.polled(page, "**/api/layout?*", held.append):
+                page.reload()
+                page.wait_for_function("() => projects.nodes.length")
+                git = page.locator("#perspective button[value=git]")
+                expect(git).to_be_disabled()
+                # The editor starts independently, but Git must still wait for the saved layout.
+                page.wait_for_function("() => editorReady.then(() => true)")
+                expect(git).to_be_disabled()
+                held[0].continue_()
+                expect(page.locator("#linkWithEditor")).to_have_attribute("aria-pressed", "true")
             git.click()
             expect(git).to_have_attribute("aria-pressed", "true")
             expect(self.subjects(page)).to_have_text(["Первый коммит"])
