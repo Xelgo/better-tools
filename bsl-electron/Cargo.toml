@@ -1,6 +1,7 @@
 # Built as a member of the pinned BSL Analyzer workspace by build.ps1.
 [package]
 name = "better-tools-bsl"
+license = "Apache-2.0"
 version.workspace = true
 edition.workspace = true
 publish = false

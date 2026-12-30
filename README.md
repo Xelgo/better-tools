@@ -116,6 +116,8 @@ https://github.com/user-attachments/assets/aa9fd1b1-81f3-491f-93a1-717e4b3bd31e
 
 ## Компоненты и лицензии
 
+Собственный код Better Tools распространяется по лицензии [Apache License 2.0](LICENSE). В архивах стартера и IDE её текст находится в `licenses/BetterTools/LICENSE`. Для сторонних компонентов действуют их собственные лицензии.
+
 Better Tools использует [ZCode](https://github.com/zai-org/ZCode) от Z.AI ([Apache-2.0](ZCode/LICENSE)). Подсказки и диагностику кода предоставляет [BSL Analyzer 0.4.11](https://github.com/itrous/bsl-analyzer/tree/v0.4.11) ([MIT](licenses/BSL-Analyzer/LICENSE-MIT)).
 
 Благодарим [alonehobo](https://github.com/alonehobo), автора [BslEdit](https://github.com/alonehobo/BslEdit), за разрешение использовать отдельные фрагменты кода BslEdit в Better Tools.
