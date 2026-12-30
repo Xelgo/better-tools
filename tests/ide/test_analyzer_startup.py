@@ -141,6 +141,8 @@ class AnalyzerStartup(ImportWindowFixture):
         self.attach(self.sources("Другой", ""))
         self.ready()
         editable = self.page.evaluate("projects.nodes[1].cfg.path")
+        # The page polls a starting analyzer. Its last request must not be taken for the one after the reload.
+        self.assertEqual(self.page.evaluate("bslContext.ensureStarted(projects.nodes[0].cfg.path)"), "ready")
         with self.page.expect_request("**/api/bsl") as startup:
             self.page.reload()
         self.assertEqual(startup.value.post_data_json["path"], editable)
