@@ -229,7 +229,7 @@ def content_root(path):
         with checked(path).open("rb") as stream:
             for _, element in ET.iterparse(stream, events=("start",)):
                 return element.tag
-    except (ET.ParseError, OSError, ValueError):
+    except (ET.ParseError, LookupError, OSError, ValueError):
         return None
 
 

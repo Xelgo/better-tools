@@ -884,7 +884,8 @@ class Incremental(unittest.TestCase):
                                  '</DataProcessor></MetaDataObject>')
         self.put(template + ".xml", self.template_description(kind))
         # Корень содержимого Template.xml называет тип макета, поэтому в проекте лежит настоящий XML.
-        self.put(template + "/Ext/" + content, "<document/>" if content == "Template.xml" else "old")
+        root = "DataCompositionSchema" if kind == "DataCompositionSchema" else "document"
+        self.put(template + "/Ext/" + content, f"<{root}/>" if content == "Template.xml" else "old")
         rows = [("Configuration.Демо", "cfg", 1), ("DataProcessor.Обработка", "owner", 1),
                 ("DataProcessor.Обработка.Template.Печать", "print", 1)]
         previous = self.index_with(*rows, ("DataProcessor.Обработка.Template.Печать.Template", "content", 1))
@@ -970,6 +971,9 @@ class Incremental(unittest.TestCase):
         # прежнее описание в проекте молчит, и чужой тип выдаёт только корень содержимого.
         (output / rel).write_text('<DataCompositionSchema xmlns="urn:schema"/>', encoding="utf-8")
         self.assertIsNone(selected_files(output, previous, current, project=self.root, baseline=saved))
+        # Пространство имён - часть корня: одинаковое короткое имя тип не доказывает.
+        (output / rel).write_text('<document xmlns="urn:other"/>', encoding="utf-8")
+        self.assertIsNone(selected_files(output, previous, current, project=self.root, baseline=saved))
         # Тот же корень: содержимое и прежний тип сходятся, файл берётся из выгрузки.
         (output / rel).write_text("<document><rows/></document>", encoding="utf-8")
         self.assertEqual(selected_files(output, previous, current, project=self.root, baseline=saved), {rel})
@@ -978,8 +982,10 @@ class Incremental(unittest.TestCase):
         previous, current, output, descriptor, rel = self.template_delta(folder="broken")
         saved = self.snapshot_of(descriptor, rel)
         # Содержимое в выгрузке не разобралось: корня нет, и частичная выгрузка не доказана.
-        (output / rel).write_text("<document", encoding="utf-8")
-        self.assertIsNone(selected_files(output, previous, current, project=self.root, baseline=saved))
+        for body in ("<document", '<?xml version="1.0" encoding="unknown-539"?><document/>'):
+            with self.subTest(body=body):
+                (output / rel).write_text(body, encoding="utf-8")
+                self.assertIsNone(selected_files(output, previous, current, project=self.root, baseline=saved))
         # То же с файлом в проекте: сравнивать нечего.
         (output / rel).write_text("<document/>", encoding="utf-8")
         self.put(rel, "old")
