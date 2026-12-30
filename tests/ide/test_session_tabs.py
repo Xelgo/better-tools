@@ -86,6 +86,34 @@ class SessionTabs(Browser):
             page.wait_for_function("path => active?.ready && active.path === path", arg=modules[3])
             expect(page.locator("#tabs .tab")).to_have_count(len(names))
 
+    def test_redraw_during_drag(self):
+        with self.session() as page:
+            open_module(page, COMMON)
+            open_module(page, MANAGER)
+            tabs = page.locator("#tabs .tab")
+            before = tabs.all_text_contents()
+            self.assertEqual(len(before), 2)
+            for event in ("mousedown", "dragstart", "dragover"):
+                with self.subTest(event=event):
+                    page.evaluate("""event => {
+                        document.querySelector("#tabs").addEventListener(event, () => drawTabs(), {once: event !== "dragover"});
+                    }""", event)
+                    tabs.last.drag_to(tabs.first, target_position={"x": 4, "y": 12})
+                    before.reverse()
+                    self.assertEqual(tabs.all_text_contents(), before)
+
+    def test_cancel_drag_flushes_redraw(self):
+        with self.session() as page:
+            open_module(page, COMMON)
+            tab = page.locator("#tabs .tab")
+            tab.evaluate("""el => {
+                el.dispatchEvent(new DragEvent("dragstart", {bubbles: true, dataTransfer: new DataTransfer()}));
+                el.doc.title = "Updated";
+                drawTabs();
+                el.dispatchEvent(new DragEvent("dragend", {bubbles: true}));
+            }""")
+            expect(tab).to_have_text("Updated")
+
     def test_order_pins_form_module_and_rollback(self):
         with self.session() as page:
             open_module(page, COMMON)

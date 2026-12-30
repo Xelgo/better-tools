@@ -87,7 +87,7 @@ window.createTabBar = function createTabBar(closeOwners) {
   });
   const buttonAt = (t) => [...strip.querySelectorAll(".tab")].find((b) => b.doc === t);
   let timer, writing, selection, stamp = 0;
-  let drag = null;
+  let drag = null, pendingDraw = false;
   let lastFocus;
   function persist(target = current() || selection) {
     selection = target;
@@ -208,6 +208,11 @@ window.createTabBar = function createTabBar(closeOwners) {
     p.style.top = Math.max(6, Math.min(y, innerHeight - p.offsetHeight - 6)) + "px";
   }
   function draw() {
+    // Replacing the strip during a drag removes the source and the marked drop edge.
+    if (drag) {
+      pendingDraw = true;
+      return;
+    }
     const focused = document.activeElement.closest(".tab")?.doc;
     const a = fixed.scrollLeft,
       b = normal.scrollLeft;
@@ -568,25 +573,28 @@ window.createTabBar = function createTabBar(closeOwners) {
     const rect = el.getBoundingClientRect();
     el.dataset.edge = e.clientX < rect.left + rect.width / 2 ? "left" : "right";
   };
+  function finishDrag() {
+    drag = null;
+    clearDrop();
+    if (pendingDraw) {
+      pendingDraw = false;
+      draw();
+    }
+  }
   strip.ondrop = (e) => {
     const el = e.target.closest("[data-edge]");
     if (!el || !drag) return;
     e.preventDefault();
-    if (drag !== el.doc) {
-      const idx = documents()
-        .filter((t) => t !== drag)
-        .indexOf(el.doc);
+    const docs = documents();
+    if (drag !== el.doc && docs.includes(drag) && docs.includes(el.doc) && !!drag.pinned === !!el.doc.pinned) {
+      const idx = docs.filter((t) => t !== drag).indexOf(el.doc);
       move(drag, idx + Number(el.dataset.edge === "right"));
       persist();
-      draw();
+      pendingDraw = true;
     }
-    clearDrop();
-    drag = null;
+    finishDrag();
   };
-  strip.ondragend = () => {
-    drag = null;
-    clearDrop();
-  };
+  strip.ondragend = finishDrag;
   document.addEventListener(
     "pointerdown",
     (e) => {
