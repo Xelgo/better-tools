@@ -89,6 +89,7 @@ def check(exe, base, env):
         p = subprocess.run([exe, target], env=env, capture_output=True, timeout=65)
         assert p.returncode == 0, (p.stdout, p.stderr.decode("utf8", "replace"))
         result = json.loads(p.stdout)
+        result["stderr"] = p.stderr.decode("utf8", "replace")[-2000:]
         assert result["ready"] and result["tree"] and result["bsl"] and result["preview"], result
         if target == module:
             assert result["document"].endswith(module.relative_to(root).as_posix()), result
