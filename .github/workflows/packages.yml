@@ -9,34 +9,45 @@ on:
       starter:
         description: Starter version, X.Y.Z
         required: true
+      system:
+        description: System to build
+        required: false
+        default: all
+        type: choice
+        options:
+          - all
+          - windows
+          - linux
+          - macos
 
 permissions:
   contents: read
 
+# The system is part of the group: a run for one system does not cancel a run for another system of the same branch,
+# and the run for all systems has its own group too. A repeated run for the same system and branch cancels the earlier one.
 concurrency:
-  group: packages-${{ github.ref }}
+  group: packages-${{ github.ref }}-${{ inputs.system }}
   cancel-in-progress: true
 
 env:
   PYTHONUTF8: "1"
 
 jobs:
-  build:
-    name: Build for ${{ matrix.target }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          # Programs built on Ubuntu 22.04 need glibc 2.35 and also start on newer systems, not the other way round.
-          - { target: linux-x64, os: ubuntu-22.04 }
-          - { target: mac-arm64, os: macos-15 }
-          - { target: win-x64, os: windows-2025 }
-    runs-on: ${{ matrix.os }}
+  # GitHub waits for the whole matrix before it starts a dependent job, so one job per system keeps the Linux and
+  # Windows archives out of the queue for a scarce macOS machine. The steps are written once and used by every system.
+  build-linux:
+    name: Build for linux-x64
+    if: ${{ inputs.system == 'all' || inputs.system == 'linux' }}
+    # Programs built on Ubuntu 22.04 need glibc 2.35 and also start on newer systems, not the other way round.
+    runs-on: ubuntu-22.04
     timeout-minutes: 30
     defaults:
       run:
         shell: bash
-    steps:
+    # The steps read the target from here: the env context is not available in runs-on, needs, the job name and the job if.
+    env:
+      PACKAGE_TARGET: linux-x64
+    steps: &build-steps
       # Git for Windows changes line ends, the archives of all systems must hold the files of the commit.
       - if: runner.os == 'Windows'
         run: git config --global core.autocrlf false
@@ -121,7 +132,7 @@ jobs:
           "${prefix[@]}" python -B tests/check_native_ide.py "$RUNNER_TEMP/packages"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: packages-${{ matrix.target }}
+          name: packages-${{ env.PACKAGE_TARGET }}
           path: ${{ runner.temp }}/packages/better-tools-*
           if-no-files-found: error
           compression-level: 0
@@ -161,15 +172,39 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always() && runner.os != 'Linux'
         with:
-          name: screenshots-${{ matrix.target }}
+          name: screenshots-${{ env.PACKAGE_TARGET }}
           path: ${{ runner.temp }}/report
           retention-days: 3
 
+  build-macos:
+    name: Build for mac-arm64
+    if: ${{ inputs.system == 'all' || inputs.system == 'macos' }}
+    runs-on: macos-15
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      PACKAGE_TARGET: mac-arm64
+    steps: *build-steps
+
+  build-windows:
+    name: Build for win-x64
+    if: ${{ inputs.system == 'all' || inputs.system == 'windows' }}
+    runs-on: windows-2025
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      PACKAGE_TARGET: win-x64
+    steps: *build-steps
+
   linux:
     name: Check on clean Ubuntu ${{ matrix.ubuntu }}
-    needs: build
-    # A failed macOS build must not hide the Linux result.
-    if: ${{ !cancelled() }}
+    needs: build-linux
+    # A failed Linux build must not hide the check result. A run for another system does not start the containers.
+    if: ${{ !cancelled() && (inputs.system == 'all' || inputs.system == 'linux') }}
     strategy:
       fail-fast: false
       matrix:
@@ -220,22 +255,51 @@ jobs:
           path: ${{ runner.temp }}/report/*.png
           retention-days: 3
 
-  attest:
-    name: Record the origin of the archives
-    # Only archives of main that have passed the checks. This job alone may sign, and it runs no code of the repository.
-    needs: [build, linux]
+  # Each system records its own archives. This job alone may sign, it runs no code of the repository, and the signature
+  # still names packages.yml, which is what docs/starter.md tells users to check.
+  attest-linux:
+    name: Record the origin of the linux-x64 archives
+    needs: [build-linux, linux]
+    # Only archives of main that have passed the checks. A skipped build or check skips this job too.
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       id-token: write
       attestations: write
-    steps:
+    env:
+      PACKAGE_TARGET: linux-x64
+    steps: &attest-steps
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: packages-*
-          merge-multiple: true
+          name: packages-${{ env.PACKAGE_TARGET }}
           path: packages
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: packages/*.zip
+
+  attest-macos:
+    name: Record the origin of the mac-arm64 archives
+    needs: build-macos
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      id-token: write
+      attestations: write
+    env:
+      PACKAGE_TARGET: mac-arm64
+    steps: *attest-steps
+
+  attest-windows:
+    name: Record the origin of the win-x64 archives
+    needs: build-windows
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      id-token: write
+      attestations: write
+    env:
+      PACKAGE_TARGET: win-x64
+    steps: *attest-steps
