@@ -8,6 +8,17 @@ import subprocess
 BRAND = Path(__file__).resolve().parents[1] / "ide/packages/desktop/one-c/web/brand"
 ICON = "better-tools.icns"
 LANGUAGES = ["ru", "en"]
+# The web code needs Map.groupBy and Promise.withResolvers, which came with the WebKit of Safari 17.4.
+# Safari 17.4 runs on macOS 12 Monterey and newer, and WKWebView uses the system WebKit.
+WEBKIT_MINIMUM = "12.0"
+# macOS offers this application for .bsl files only on request, so the user's own editor stays the default.
+# The role Editor is what "Open With" expects from a program that can change the file.
+DOCUMENT_TYPES = [{
+    "CFBundleTypeName": "1C:Enterprise module",
+    "CFBundleTypeRole": "Editor",
+    "LSHandlerRank": "Alternate",
+    "CFBundleTypeExtensions": ["bsl"],
+}]
 # Pixel size of an image: its types in the icns container. A retina type stores the doubled size.
 TYPES = {32: (b"ic11",), 64: (b"ic12",), 128: (b"ic07",), 256: (b"ic08", b"ic13"), 512: (b"ic09", b"ic14")}
 
@@ -42,6 +53,14 @@ def minimum_version(exe):
     if not version:
         raise ValueError("Missing Mach-O deployment target")
     return version[1]
+
+
+def minimum_system_version(exe, web=False):
+    """The binary may run on a system whose WebKit is too old for the web code."""
+    found = minimum_version(exe)
+    if not web:
+        return found
+    return max(found, WEBKIT_MINIMUM, key=lambda text: tuple(int(part) for part in text.split(".")))
 
 
 def edit_plist(app, **values):
