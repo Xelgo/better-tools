@@ -30,6 +30,7 @@ rfd = { version = "0.17", default-features = false, features = ["common-controls
 # Already here with tao. The dialogs of rfd need a desktop portal or zenity, and its own GTK thread would wait for ours.
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.19"
+libc = "0.2"
 # Already used by wry. A detached panel shares the web process of its opener as a related view.
 webkit2gtk = "3.1"
 

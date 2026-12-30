@@ -2,8 +2,11 @@
 
 import io
 import json
+import os
 from pathlib import Path
 from queue import Queue
+import select
+import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import threading
@@ -125,6 +128,68 @@ class DesignerShutdown(unittest.TestCase):
               self.assertRaises(FileNotFoundError)):
             PlatformSession(Path.cwd(), dict(kind="file", folder="demo"))
         transport.disconnect.assert_called_once_with()
+
+
+@unittest.skipUnless(sys.platform.startswith("linux"), "Linux reader signals")
+class LinuxReaderShutdown(unittest.TestCase):
+    def test_signal_and_parent_exit_release_managed_agent(self):
+        import fcntl
+
+        app_path = Path(app.__file__).resolve().parent
+        agent = """
+import fcntl, sys, time
+with open(sys.argv[1], 'r+b') as handle:
+    fcntl.flock(handle, fcntl.LOCK_EX)
+    print("locked", flush=True)
+    time.sleep(8)
+"""
+        reader = r"""
+from pathlib import Path
+import subprocess, sys
+from unittest.mock import patch
+sys.path.insert(0, sys.argv[1])
+import app, reader_processes
+
+def connect(workspace):
+    process = reader_processes.start_service(
+        [sys.executable, "-B", "-c", sys.argv[4], sys.argv[3]], stdout=subprocess.PIPE,
+    )
+    assert process.stdout.readline() == b"locked\n"
+
+native = sys.argv[5].endswith("-native")
+with patch.object(app.Workspace, "start_main_connection", connect):
+    app.run(Path(sys.argv[2]), port=0, stdio_parent=native, native=native)
+"""
+        for mode in ("sigterm-mcp", "sigterm-native", "eof-native"):
+            with self.subTest(mode=mode), TemporaryDirectory() as temp:
+                root = Path(temp).resolve()
+                source = root / "source"
+                source.mkdir()
+                (source / "Configuration.xml").write_text(
+                    "<MetaDataObject><Configuration><Properties><Name>QA</Name></Properties>"
+                    "<ChildObjects/></Configuration></MetaDataObject>", encoding="utf8")
+                lock = root / "agent.lock"
+                lock.touch()
+                env = dict(os.environ, ONEC_NO_LSP="1", ZCODE_DATA_BASE_DIR=str(root / "profile"))
+                args = [sys.executable, "-B", "-c", reader, app_path, source, lock, agent, mode]
+                with subprocess.Popen(args, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as process:
+                    try:
+                        self.assertTrue(select.select([process.stdout], [], [], 15)[0])
+                        ready = process.stdout.readline()
+                        self.assertTrue(ready.startswith(b"http://127.0.0.1:"), ready)
+                        with lock.open("r+b") as handle:
+                            with self.assertRaises(BlockingIOError):
+                                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                            if mode.startswith("sigterm"):
+                                process.terminate()
+                            else:
+                                process.stdin.close()
+                            self.assertEqual(process.wait(timeout=5), 0)
+                            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    finally:
+                        if process.poll() is None:
+                            process.terminate()
+                            process.wait(timeout=5)
 
 
 if __name__ == "__main__":

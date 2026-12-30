@@ -6,7 +6,7 @@ import ctypes as ct
 import os
 import re
 import sys
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from concurrent.futures import ThreadPoolExecutor
 from threading import Lock
 
@@ -92,7 +92,7 @@ PROMPT = re.compile(
 DENIED = re.compile(
     r"идентификация пользователя не выполнена|пользователь ИБ не идентифицирован"
     r"|неправильное имя или пароль|неверно указан пользователь"
-    r"|ошибка аутентификации|user authentication failed|authentication failed|invalid (?:user ?name|password)",
+    r"|ошибка аутентификации|user authentication failed|user identification failed|authentication failed|invalid (?:user ?name|password)",
     re.I,
 )
 
@@ -123,6 +123,25 @@ def decode(raw):
         return raw.decode("utf-8-sig")
     except UnicodeDecodeError:
         return raw.decode("oem" if os.name == "nt" else "cp866", errors="replace")
+
+
+def write_credentials(stream, password, *, user=None, db_password=None):
+    if db_password is not None:
+        stream.write(db_password + b"\n")
+    if user:
+        stream.write(user.encode() + b"\n")
+    if user or password is not None:
+        stream.write((password or b"") + b"\n")
+
+
+@contextmanager
+def seekable_stdin(password, *, user=None, db_password=None):
+    # Stock ibcmd on Linux seeks on stdin when reading a password.
+    with os.fdopen(os.memfd_create("bt-ibcmd-login", os.MFD_CLOEXEC), "w+b") as stream:
+        os.fchmod(stream.fileno(), 0o600)
+        write_credentials(stream, password, user=user, db_password=db_password)
+        stream.seek(0)
+        yield stream
 
 
 def communicate(process, password, timeout, *, user=None, db_password=None):
@@ -163,15 +182,10 @@ def communicate(process, password, timeout, *, user=None, db_password=None):
         out = pool.submit(read, process.stdout)
         err = pool.submit(read, process.stderr)
         try:
-            if user or password is not None or db_password is not None:
+            if process.stdin is not None:
                 try:
                     with process.stdin:
-                        if db_password is not None:
-                            process.stdin.write(db_password + b"\n")
-                        if user:
-                            process.stdin.write(user.encode() + b"\n")
-                        if user or password is not None:
-                            process.stdin.write((password or b"") + b"\n")
+                        write_credentials(process.stdin, password, user=user, db_password=db_password)
                 except BrokenPipeError:
                     pass
             process.wait(timeout=timeout)
