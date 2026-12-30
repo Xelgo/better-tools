@@ -225,11 +225,12 @@ function refreshChildren(t, refreshed) {
   paint();
   // Тип реквизита может ссылаться на другой объект. Источник проверяет сама панель.
   // Строки под мышью не меняем: панель обновится сразу после переноса.
-  if (active?.ready && active.mode === "form") {
-    const source = t.n, refresh = () => $("formData").refreshSource?.(source);
-    if (formDrag.holds(active)) formDrag.defer(refresh);
-    else refresh();
-  }
+  const source = t.n;
+  (function refresh() {
+    if (!active?.ready || active.mode !== "form") return;
+    if (formDrag.holds(active)) formDrag.defer(source, refresh);
+    else $("formData").refreshSource?.(source);
+  })();
 }
 async function expand(n) {
   await bslContext.expandMetadata(n);

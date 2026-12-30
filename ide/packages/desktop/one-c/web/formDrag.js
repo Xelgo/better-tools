@@ -1,5 +1,6 @@
 window.formDrag = (() => {
-  let drag, marker, hold, skipped;
+  let drag, marker, hold;
+  const skipped = new Map();
 
   function prepare(t) {
     for (const el of $("outline").querySelectorAll("[data-ref]"))
@@ -20,8 +21,8 @@ window.formDrag = (() => {
   function holds(t) {
     // Смена вкладки заканчивает ожидание: возврат на прежнюю не оживит старые сторожа.
     if (hold && active !== hold.t) {
-      skipped = null;
-      unhold();
+      skipped.clear();
+      reset();
     }
     return !!hold && hold.t === t;
   }
@@ -31,9 +32,9 @@ window.formDrag = (() => {
     hold = null;
     for (const remove of off) remove();
   }
-  // Работы, которым нельзя мешать перенос: их один раз повторит его конец.
-  function defer(job) {
-    (skipped ||= []).push(job);
+  // Перерисовки, пришедшие во время удержания: последнюю для каждого ключа выполнит его конец.
+  function defer(key, job) {
+    skipped.set(key, job);
   }
   function reset() {
     clear();
@@ -44,9 +45,10 @@ window.formDrag = (() => {
   // фокуса, скрытие окна и нажатие в другом месте.
   function finish() {
     reset();
-    const jobs = skipped || [];
-    skipped = null;
-    for (const job of jobs) job();
+    const jobs = [...skipped.values()];
+    skipped.clear();
+    // За отпусканием кнопки следует щелчок: строки остаются на месте, пока он не обработан.
+    if (jobs.length) setTimeout(() => jobs.forEach((job) => job()));
   }
   function protect(e) {
     if (holds(active)) return;

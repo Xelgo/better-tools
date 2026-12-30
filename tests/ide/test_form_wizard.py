@@ -221,6 +221,10 @@ class FormWizard(Browser):
             done()
 
         with self.polled(page, "**/api/source-changes?*", changes):
+            # An answer on its way before the interception may still carry the creation of the form:
+            # the second answer shows that its pass has finished.
+            done()
+            done()
             yield notify
 
     def hold_answer(self, page, path):
@@ -328,9 +332,9 @@ class FormWizard(Browser):
         """A press that ends without a drag lets the postponed refresh come once, after the release."""
         with self.session() as page:
             form = self.empty_list_form(page)
-            paths = reads(page)
             page.locator('#formData .mainAttribute[draggable="true"]').hover()
             with self.notifications(page, GOODS) as notify:
+                paths = reads(page)
                 page.mouse.down()
                 self.write_owner_field()
                 notify()
@@ -364,7 +368,7 @@ class FormWizard(Browser):
                 self.write_owner_field()
                 notify()
                 # Пока кнопка нажата, панель прежняя: поля владельца обновятся после отпускания.
-                expect(page.locator("#formData")).to_contain_text("Артикул")
+                self.assertNotIn("НоваяЦена", page.locator("#formData").inner_text())
                 page.mouse.up()
                 expect(page.locator("#formData")).to_contain_text("НоваяЦена")
             # Черновик и состояние дерева сохранены.
