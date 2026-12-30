@@ -73,6 +73,16 @@ impl Panels {
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub use native::Panels;
 
+/// WebKitGTK refuses a window that a script opens without a click. The smoke test has no user.
+#[cfg(target_os = "linux")]
+pub fn allow_script_windows(web: &wry::WebView) {
+    use webkit2gtk::{SettingsExt, WebViewExt};
+    use wry::WebViewExtUnix;
+    if let Some(settings) = WebViewExt::settings(&web.webview()) {
+        settings.set_javascript_can_open_windows_automatically(true);
+    }
+}
+
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod native {
     use super::*;

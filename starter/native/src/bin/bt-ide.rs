@@ -302,6 +302,8 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
         use wry::WebViewBuilderExtUnix;
         builder.build_gtk(win.default_vbox().context("Не создано окно GTK")?)?
     };
+    #[cfg(target_os = "linux")]
+    if smoke { panels::allow_script_windows(&web); }
     #[cfg(not(target_os = "linux"))]
     let web = builder.build(&win).context("Проверьте установку системного WebView")?;
     // WebKit suspends animation frames and iframe rendering in unmapped windows.
