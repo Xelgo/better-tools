@@ -333,6 +333,10 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
     let mut steps = Vec::new();
     let mut result = Ok(());
     quit::started();
+    // tao waits for GTK events without a limit on Linux and ignores WaitUntil: a minimized window
+    // gets none, so requests of a second launch and the time limits below would stand still.
+    #[cfg(target_os = "linux")]
+    gtk::glib::timeout_add_local(Duration::from_millis(350), || gtk::glib::ControlFlow::Continue);
     events.run_return(|event, event_loop, flow| {
         *flow = ControlFlow::WaitUntil(next);
         match event {
