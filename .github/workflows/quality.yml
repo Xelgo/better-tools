@@ -10,7 +10,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: quality-${{ github.event.pull_request.number || github.ref }}
+  # A retry of an earlier run must not cancel a newer run for the same branch or pull request.
+  group: ${{ github.run_attempt == 1 && format('quality-{0}', github.event.pull_request.number || github.ref) || format('quality-retry-{0}', github.run_id) }}
   cancel-in-progress: true
 
 jobs:
