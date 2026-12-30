@@ -320,7 +320,10 @@ mod native {
         let mut id = None;
         let mut width = None;
         let mut height = None;
-        for pair in uri.strip_prefix("about:blank#")?.split('&') {
+        // macOS gives the address of an about page with the fragment sign encoded.
+        let options = uri.strip_prefix("about:blank")?;
+        let options = options.strip_prefix('#').or_else(|| options.strip_prefix("%23"))?;
+        for pair in options.split('&') {
             let Some((name, value)) = pair.split_once('=') else { continue };
             match name {
                 "bt-panel" => id = Some(value.to_string()),
