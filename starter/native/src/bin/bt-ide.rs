@@ -142,8 +142,10 @@ fn launch_file(file: &Path) {
 fn bridge(url: &str, secret: &str, smoke: bool) -> String {
     let script = include_str!("desktop/bridge.js");
     let form = smoke.then(|| env::var("BT_IDE_SMOKE_FORM").ok()).flatten();
-    let args = json!([url, secret, smoke, form, cfg!(debug_assertions)]);
-    format!("({script})(...{args});")
+    let menu = include_str!("desktop/menu.js");
+    let version = option_env!("BT_VERSION").unwrap_or("dev");
+    let args = json!([url, secret, smoke, form, cfg!(debug_assertions), version]);
+    format!("({script})(...{args}, {menu});")
 }
 
 fn reply(win: &Window, web: &WebView, url: &str, action: &str, msg: &Value) {
@@ -241,6 +243,7 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
     let mut pending = Some(initial.clone());
     let mut next = Instant::now();
     let mut closing = false;
+    let mut zoom = 10_i32;
     let mut result = Ok(());
     events.run_return(|event, _, flow| {
         *flow = ControlFlow::WaitUntil(next);
@@ -270,9 +273,23 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
                         }
                         *flow = ControlFlow::Exit;
                     }
+                    "requestClose" if !closing => {
+                        closing = web.evaluate_script("window.btDesktop.close()").is_ok();
+                    }
+                    "minimize" => win.set_minimized(true),
+                    "maximize" => win.set_maximized(!win.is_maximized()),
+                    "zoom" => {
+                        let next = match data.as_i64() {
+                            Some(1) => (zoom + 1).min(30),
+                            Some(-1) => (zoom - 1).max(5),
+                            _ => 10,
+                        };
+                        if web.zoom(f64::from(next) / 10.0).is_ok() { zoom = next; }
+                    }
                     "close" if closing || playwright => {
                         closing = false;
                         if data["allowed"] == true || dialogs::confirm(&win, "Закрыть окно и отбросить несохранённые изменения?") {
+                            win.set_visible(false);
                             *flow = ControlFlow::Exit;
                         }
                     }
@@ -314,7 +331,12 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
             _ => {}
         }
     });
+    // Reader shutdown may take several seconds. Never leave an empty native
+    // window on screen after WebView has released its drawing surface.
+    win.set_visible(false);
     drop(web);
+    drop(ctx);
+    drop(win);
     drop(reader);
     result
 }

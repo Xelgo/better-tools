@@ -14,9 +14,15 @@ def prepare_debug(env, base):
         if name == "app.py":
             code += f"""
 import app
+import atexit
 from pathlib import Path
 from threading import Thread
 from time import sleep
+
+@atexit.register
+def slow_exit():
+    Path({str(base / "reader-stopping")!r}).touch()
+    sleep(1.5)
 
 def signal():
     trigger = Path({str(base / "debug-error")!r})

@@ -26,6 +26,67 @@ def endpoint(profile, process):
     raise TimeoutError("WebView2 did not announce a loopback port")
 
 
+def check_menu(page):
+    menu = page.locator("nav#btMenuBar")
+    expect(menu).to_be_visible()
+    expect(page.locator("nav#btMenuBar > button:visible")).to_have_text(
+        ["Файл", "Правка", "Вид", "Отладка", "Окно", "Справка"]
+    )
+    expect(menu.locator("#dbgMenuButton")).to_be_visible()
+    menu.locator("#btMenuFile").click()
+    page.locator("#btSettings").click()
+    settings = page.locator("#wsDialog")
+    expect(settings).to_be_visible()
+    settings.locator("#wsCancel").click()
+    expect(settings).to_be_hidden()
+
+    width = page.evaluate("window.innerWidth")
+    menu.locator("#btMenuView").click()
+    page.locator("#btZoomIn").click()
+    page.wait_for_function("w => window.innerWidth < w", arg=width)
+    menu.locator("#btMenuView").click()
+    page.locator("#btZoomReset").click()
+    page.wait_for_function("w => window.innerWidth === w", arg=width)
+    menu.locator("#btMenuWindow").click()
+    page.locator("#btToolbar").click()
+    expect(page.locator("#toolList")).to_be_visible()
+    page.keyboard.press("Escape")
+    print("Playwright: menu, IDE settings and native zoom verified", flush=True)
+
+
+def check_close(proc, base):
+    """Exercise the Windows title-bar close path while the reader is still shutting down."""
+    import ctypes
+    from ctypes import wintypes as w
+
+    user = ctypes.windll.user32
+    windows = []
+
+    @ctypes.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
+    def collect(hwnd, _):
+        pid = w.DWORD()
+        user.GetWindowThreadProcessId(w.HWND(hwnd), ctypes.byref(pid))
+        if pid.value == proc.pid and user.IsWindowVisible(w.HWND(hwnd)):
+            windows.append(w.HWND(hwnd))
+        return True
+
+    user.EnumWindows(collect, 0)
+    assert windows, "IDE window not found"
+    window = max(windows, key=user.GetWindowTextLengthW)
+    start = monotonic()
+    assert user.PostMessageW(window, 0x0010, 0, 0)  # WM_CLOSE
+    while user.IsWindowVisible(window):
+        assert monotonic() - start < 6, "The IDE remained visible during shutdown"
+        sleep(0.03)
+    elapsed = monotonic() - start
+    while not (base / "reader-stopping").exists():
+        assert proc.poll() is None and monotonic() - start < 14, "Reader did not shut down normally"
+        sleep(0.03)
+    assert proc.poll() is None and not user.IsWindowVisible(window)
+    assert proc.wait(timeout=15) == 0
+    print(f"Playwright: window hidden after {elapsed:.2f}s, reader finished after {monotonic()-start:.2f}s")
+
+
 def run(exe, base, screenshot=None):
     root = base / "Playwright project"
     fixture = project(root)
@@ -49,6 +110,7 @@ def run(exe, base, screenshot=None):
                 page.wait_for_selector("#tree .row")
                 print(f"Rust + WebView2: tree ready after {monotonic()-start:.2f}s", flush=True)
                 assert page.url.startswith("http://127.0.0.1:")
+                check_menu(page)
                 page.evaluate("p=>openReference(p)", module.relative_to(root).as_posix())
                 page.wait_for_selector("#editor .view-line")
                 assert page.evaluate("editor.getModel().getLanguageId()") == "bsl"
@@ -72,14 +134,14 @@ def run(exe, base, screenshot=None):
                 with page.expect_event("domcontentloaded"):
                     page.keyboard.press("Control+r")
                 page.wait_for_selector("#tree .row")
+                expect(page.locator("#btMenuBar")).to_be_visible()
                 check_debug(page, base, module.relative_to(root).as_posix())
                 assert not errors, errors
                 if screenshot:
                     context.tracing.stop(path=Path(screenshot).with_suffix(".zip"))
                 if "--inspect" in sys.argv:
                     page.pause()
-                page.evaluate("void window.btDesktop.close()")
-                assert proc.wait(timeout=20) == 0
+                check_close(proc, base)
             except Exception:
                 if screenshot and "context" in locals() and proc.poll() is None:
                     from contextlib import suppress

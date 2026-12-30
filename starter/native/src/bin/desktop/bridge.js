@@ -1,5 +1,5 @@
 // This runs before the web application. Never expose native actions to an embedded form.
-(origin, key, smoke, form, dev) => {
+(origin, key, smoke, form, dev, version, createMenu) => {
   if (window !== window.top || location.href !== origin) return;
   const send = window.ipc.postMessage.bind(window.ipc);
   const notify = (action, data, id) => send(JSON.stringify({ key, action, data, id }));
@@ -80,7 +80,9 @@
   window.oneCChooseFile = (mode, name = "") => call("file", { mode, name });
   window.oneCSaveSettings = (name, text) => call("settings", { name, text });
   window.oneCRevealBuild = id => call("reveal", { id });
+  window.oneCToolbar = { onOpen(handler) { this.open = handler; } };
   window.oneCOpenDocument = handler => {
+    if (!document.getElementById("btMenuBar")) createMenu(notify, version);
     open = handler;
     notify("ready");
   };
@@ -92,10 +94,13 @@
   };
   // Let the IDE use the browser versions of its debug and panel menus.
   addEventListener("keydown", event => {
-    if (dev && (event.ctrlKey || event.metaKey) && event.code === "KeyR") {
+    if (event.ctrlKey && !event.metaKey && ["Equal", "Minus", "Digit0"].includes(event.code) && !event.altKey && !event.defaultPrevented) {
+      event.preventDefault();
+      notify("zoom", { Equal: 1, Minus: -1, Digit0: 0 }[event.code]);
+    } else if (dev && (event.ctrlKey || event.metaKey) && event.code === "KeyR") {
       event.preventDefault();
       location.reload();
-    } else if (event.key === "F11") {
+    } else if (event.key === "F11" && !event.defaultPrevented && !event.shiftKey) {
       event.preventDefault();
       notify("fullscreen");
     }
