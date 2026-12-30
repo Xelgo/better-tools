@@ -120,7 +120,8 @@ class Archive(Folder):
         self.assertEqual({p.relative_to(app).as_posix() for p in app.rglob("*") if p.is_file()},
                          {"package.json", "starter/main.cjs"})
         self.assertEqual(json.loads((app / "package.json").read_bytes()),
-                         dict(name="better-tools-starter", version="1.2.3", main="starter/main.cjs", type="module"))
+                         dict(name="better-tools-starter", version="1.2.3", main="starter/main.cjs",
+                              type="module", license="Apache-2.0"))
         self.assertEqual((app / "starter/main.cjs").read_bytes(), (BASE / "starter/native/legacy.cjs").read_bytes())
 
     def test_ide_accepts_profile_python(self):
@@ -130,7 +131,9 @@ class Archive(Folder):
             shutil.copytree(IDE / folder, reader / folder)
         with patch.object(build, "READER", reader), patch.object(build, "bundle"):
             build.build_app(app, "ide", "1.2.3")
-        self.assertTrue(json.loads((app / "package.json").read_bytes())["profilePython"])
+        metadata = json.loads((app / "package.json").read_bytes())
+        self.assertTrue(metadata["profilePython"])
+        self.assertEqual(metadata["license"], "Apache-2.0")
         for name in ("locale/en.json", "web/locale/en.json"):
             self.assertEqual((app / "one-c" / name).read_bytes(), (IDE / name).read_bytes())
 
