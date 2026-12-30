@@ -141,18 +141,21 @@ mod platform {
         _this: &AnyObject, _cmd: Sel, app: &NSApplication,
     ) -> NSApplicationTerminateReply {
         use NSApplicationTerminateReply as Reply;
-        if CLOSING.load(Ordering::Acquire) || !STARTED.load(Ordering::Acquire) {
-            // Nothing to ask: the loop has not started or is already leaving.
+        if !STARTED.load(Ordering::Acquire) {
+            // Nothing to ask: the loop has not started.
             return Reply::TerminateNow;
-        }
-        if PENDING.load(Ordering::Acquire) {
-            // The question is open: AppKit keeps waiting for its one answer.
-            return Reply::TerminateLater;
         }
         if app.modalWindow().is_some() {
             // A native dialog runs inside a callback of the event loop, which would not see
             // this request until the dialog is closed. The user answers the dialog first.
             return Reply::TerminateCancel;
+        }
+        if PENDING.load(Ordering::Acquire) {
+            // The question is open or its answer is on the way: AppKit waits for that one.
+            return Reply::TerminateLater;
+        }
+        if CLOSING.load(Ordering::Acquire) {
+            return Reply::TerminateNow;
         }
         PENDING.store(true, Ordering::Release);
         if !WAKE.get().is_some_and(|wake| wake()) {

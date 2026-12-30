@@ -497,9 +497,13 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
                     result = Err(anyhow::anyhow!("Не удалось загрузить интерфейс IDE за 45 секунд."));
                     *flow = ControlFlow::Exit;
                 } else if deferred.is_some_and(|limit| Instant::now() >= limit) {
-                    // The page hangs while it loads: the usual question decides.
+                    // The page hangs while it loads and cannot tell about the drafts: ask the user.
                     deferred = None;
-                    guard.start(&web, false);
+                    if dialogs::confirm_close(&win, &language, true, false) {
+                        finish_close(&win, flow, &mut reader);
+                    } else {
+                        quit::answer(false);
+                    }
                 } else if let Some(request) = guard.expired(Instant::now()) {
                     if dialogs::confirm_close(&win, &language, true, request.reload) {
                         loaded = false;
