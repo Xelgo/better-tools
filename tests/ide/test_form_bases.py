@@ -364,6 +364,32 @@ class CommandLoading(unittest.TestCase):
         }""", paths)
         self.assertEqual(checks, [path[:-4] + "/Ext/Form.xml" for path in paths])
 
+    def test_catalogs_keep_the_most_recently_used(self):
+        first = project(self.root, autofill=True)
+        paths = [first["path"] + ".xml"]
+        for folder in ("Second", "Third", "Fourth"):
+            root = self.root.parent / folder
+            data = project(root, autofill=True)
+            state = self.api("workspace", dict(op="project", kind="configuration", path=str(root), revision=0))
+            paths.append(state["projects"][-1]["prefix"] + data["path"] + ".xml")
+        page = self.editor()
+        checks = page.evaluate("""async ([a, b, c, d]) => {
+            const post = metadataTools.post;
+            const checked = [];
+            metadataTools.post = (name, body, ...rest) => {
+                if (body?.formCommandStamps) checked.push(body.path);
+                return post(name, body, ...rest);
+            };
+            for (const path of [a, b, c, a, d, a, b]) {
+                if (tabs.length) closeOwners(tabs.slice());
+                await openReference(path);
+                if (!active.ready || active.mode !== "form") throw Error(path);
+            }
+            return checked;
+        }""", paths)
+        # The fourth project drops the catalog unused longest: the second one.
+        self.assertEqual(checks, [paths[0][:-4] + "/Ext/Form.xml"] * 2)
+
     def test_incomplete_catalog_and_missing_dump_entry(self):
         data = project(self.root, extra="<CommonCommand>Print</CommonCommand>", autofill=True)
         write(self.root, "ConfigDumpInfo.xml", '<ConfigDumpInfo><Metadata name="CommonCommand.Print"/>'
