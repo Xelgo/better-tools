@@ -3,6 +3,7 @@
 from language import localized, tr
 import json
 import os
+import re
 import server_database
 from storage import temporary_directory
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -41,10 +42,12 @@ def full_export_required(error):
 
 def requires_full_dump(output):
     reason = output.casefold()
-    return any(msg in reason for msg in (
+    if any(msg in reason for msg in (
         "требуется экспортировать конфигурацию полностью", "необходимо выполнить полную выгрузку",
         "full export is required", "full dump is required", "configuration must be exported in full",
-    ))
+    )):
+        return True
+    return re.search(r"(?:^|[.\n])\s*export a full configuration(?:[.\r\n]|$)", reason) is not None
 
 
 def missing_extension(name, message):

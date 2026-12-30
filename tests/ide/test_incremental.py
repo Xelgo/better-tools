@@ -1184,7 +1184,7 @@ class Incremental(unittest.TestCase):
         self.assertEqual(update.prepare([("Расширение", folder)], self.folder, self.activity, folder=self.folder), [])
         self.assertEqual(update.saved("Расширение")["files"][content], sha256(changed.encode()).hexdigest())
 
-    def full_dump_review(self, supplier=None):
+    def full_dump_review(self, supplier=None, *, error_output="Full export is required"):
         update = self.sync_fixture()
         saved = update.state_file("").read_bytes()
         current = self.index.text.replace("v2", "v3")
@@ -1198,12 +1198,29 @@ class Incremental(unittest.TestCase):
             (output / "ConfigDumpInfo.xml").write_text(current, "utf8")
 
         generation = self.enterContext(patch("infobase_sync.generation_id", return_value="b" * 40))
-        self.enterContext(patch("infobase_sync.export_delta", side_effect=PlatformFailure("restore", "Full export is required")))
+        self.enterContext(patch("infobase_sync.export_delta", side_effect=PlatformFailure("restore", error_output)))
         export = self.enterContext(patch("infobase_sync.export", side_effect=full))
         review = self.enterContext(closing(update.before(self.folder, update.base, self.activity)))
         export.assert_called_once()
         self.assertEqual([row["file"] for row in review.rows], [MODULE])
         return update, review, generation, saved
+
+    def test_english_ibcmd_delta_error_opens_full_dump_comparison(self):
+        error = ("Cannot perform the operation: errors occurred while exporting the configuration changes "
+                 "to XML files. Export a full configuration.")
+        update, _, _, saved = self.full_dump_review(error_output=error)
+        self.assertEqual((self.root / MODULE).read_bytes(), b"// first")
+        self.assertEqual(update.state_file("").read_bytes(), saved)
+
+    def test_ibcmd_permission_error_does_not_trigger_full_dump(self):
+        update = self.sync_fixture()
+        error = PlatformFailure("denied", "Access denied: cannot export a full configuration.")
+        with patch("infobase_sync.generation_id", return_value="b" * 40), \
+                patch("infobase_sync.export_delta", side_effect=error), patch("infobase_sync.export") as full:
+            with self.assertRaises(PlatformFailure) as failure:
+                update.before(self.folder, update.base, self.activity)
+        self.assertIs(failure.exception, error)
+        full.assert_not_called()
 
     def test_accept_full_dump_records_matching_files_without_upload(self):
         self.workspace.hash_threads = 2

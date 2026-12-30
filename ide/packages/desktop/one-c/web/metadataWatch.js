@@ -244,7 +244,11 @@ window.watchMetadata = () => {
     requested = false;
   let token = "", revision = 0;
   const button = $("reload");
-  const editing = (t) => t.dirty || t.saving || t.previewing || t.loading;
+  // Кнопка мыши на строке формы и диалог колонок активной формы оставляют форму на потом:
+  // перерисовка заменила бы удерживаемую строку, а новый документ отменил бы диалог.
+  const editing = (t) =>
+    t.dirty || t.saving || t.previewing || t.loading || formDrag.holds(t) ||
+    (t === active && !!$("wsDialog")?.open && !!$("wsDialog").querySelector("#newListColumns"));
   /** The tabs that are not in the tree and are neither forms nor cards. */
   const watched = (t) => t.ready && (t.model || visualFiles.includes(t.mode));
   function targets() {
@@ -278,6 +282,9 @@ window.watchMetadata = () => {
       project.project.owner !== owner;
     if (n.mode === "form") {
       n.pendingMetadata = true;
+      // Изменение зависимости меняет превью списка: перерисовка нужна и тогда, когда нажатие на
+      // строку заставит отбросить ответ этого чтения.
+      if (dependencies && /<MainAttribute>/.test(n.doc.formPreview?.xml)) n.pendingPaint = true;
       if (editing(n)) return;
       const revision = n.revision;
       const sequence = n.formReadSequence = (n.formReadSequence || 0) + 1;
@@ -285,7 +292,7 @@ window.watchMetadata = () => {
       if (sequence !== n.formReadSequence || stale() || !tabs.includes(n) || editing(n) || n.revision !== revision) return;
       n.pendingMetadata = false;
       const changed = doc.revision !== revision;
-      let repaint = changed;
+      let repaint = changed || !!n.pendingPaint;
       const previous = n.byId;
       let move = null;
       if (changed) {
@@ -315,6 +322,9 @@ window.watchMetadata = () => {
         repaint = true;
       }
       await formBindings.syncModule(n);
+      // Нажатие на строку или диалог пришли во время чтения модуля: документ уже заменён, а строки
+      // ждут перерисовки, которую сделает следующий проход.
+      if (editing(n) && repaint) n.pendingMetadata = n.pendingPaint = true;
       if (active === n && !editing(n) && (repaint || manual)) {
         // Перерисовка заменяет строки списков. Возвращаем фокус на прежнюю строку, если он ушёл
         // на страницу: уход в другой элемент (поле фильтра, панель свойств) отменяет возврат.
