@@ -1170,6 +1170,60 @@ class ImportWindow(ImportWindowFixture):
             expect(page.locator("#wsExtensions tbody label")).to_have_text(["Прямое"])
             expect(page.locator("#wsAllExtensions")).not_to_be_checked()
 
+    def test_refused_login_is_not_sent_through_the_cluster(self):
+        from ibcmd_auth import LoginError
+
+        self.window("Серверная")
+        page = self.page
+        self.field(WAY).check()
+        page.select_option("#wsDbms", "PostgreSQL")
+        page.fill("#wsDbUser", "Reader")
+        page.check("#wsDbIsolated")
+        page.click("#wsConnection summary")
+        page.fill("#wsUser", "Developer")
+        page.fill("#wsPassword", "invalid")
+        with patch("projects.list_extensions", side_effect=LoginError(1)) as read:
+            self.reread()
+            expect(page.locator("#wsError")).to_contain_text("Не удалось войти в базу")
+            self.assertTrue(read.call_args.args[1]["directRead"])
+            self.field(WAY).uncheck()
+            expect(page.locator("#wsReadExtensions")).to_have_text("Обновить список")
+            expect(page.locator("#wsExtensions")).to_be_empty()
+            read.assert_called_once()
+        page.fill("#wsPassword", "corrected")
+        page.press("#wsPassword", "Tab")
+        expect(page.locator("#wsAllExtensions")).to_be_visible()
+
+    def test_successful_check_reads_after_an_error(self):
+        self.window("Серверная")
+        page = self.page
+        self.field(WAY).check()
+        page.select_option("#wsDbms", "PostgreSQL")
+        page.fill("#wsDbUser", "Reader")
+        with patch("projects.list_extensions", side_effect=ValueError("База не отключена")):
+            self.reread()
+            expect(page.locator("#wsError")).to_have_text("База не отключена")
+        page.check("#wsDbIsolated")
+        with patch("project_setup.check_database"):
+            page.click("#wsCheckDatabase")
+            expect(page.locator("#wsAllExtensions")).to_be_visible()
+
+    def test_database_fields_keep_the_list_read_through_the_cluster(self):
+        self.window("Серверная")
+        page = self.page
+        expect(page.locator("#wsAllExtensions")).to_be_visible()
+        page.check("#wsAllExtensions")
+        self.field(WORK).check()
+        with patch("projects.list_extensions") as read, patch("project_setup.check_database"):
+            page.select_option("#wsDbms", "PostgreSQL")
+            page.fill("#wsDbName", "other")
+            page.fill("#wsDbUser", "Reader")
+            expect(page.locator("#wsAllExtensions")).to_be_checked()
+            page.click("#wsCheckDatabase")
+            expect(page.locator("#wsDatabaseStatus")).to_contain_text("Подключение установлено")
+            expect(page.locator("#wsAllExtensions")).to_be_checked()
+            read.assert_not_called()
+
     def test_password_refresh_keeps_marks_for_import(self):
         self.window("Файловая")
         page = self.page

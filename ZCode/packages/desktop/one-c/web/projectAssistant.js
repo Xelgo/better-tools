@@ -573,6 +573,7 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
         const id = key(label);
         names.set(id, (names.get(id) || 0) + 1);
       }
+      let hidden = "";
       const taken = app ? null : new Set(state().projects.map((p) => key(p.label)));
       let valid = !!entry && (!!app || !!val("Path")) && chosen.length > 0
         && !reading.suspended && !(app && reading.busy) && !modes?.pending && !modes?.blocked;
@@ -589,7 +590,11 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
           else if (names.get(id) > 1) message = tr("Это имя указано для нескольких проектов.");
         }
         if (message) valid = false;
-        if (!fields[index]) continue;
+        if (!fields[index]) {
+          // 读取失败时表格不可见，仍要说明为什么不能导入。
+          hidden ||= message;
+          continue;
+        }
         const { input, error } = fields[index];
         input.disabled = !checked;
         input.required = checked;
@@ -612,6 +617,7 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
         : !app && !val("Path") ? tr("Укажите папку для проектов.")
         : !chosen.length ? tr("Выберите основную конфигурацию или хотя бы одно расширение.")
         : app && chosen.some((r) => !r.label.trim()) ? tr("Укажите папку XML для каждого выбранного объекта.")
+        : hidden ? hidden
         : valid ? app ? tr("Объектов для выгрузки: {count}", { count: chosen.length }) : tr("Новых проектов: {count}", { count: chosen.length }) : "";
       read.disabled = reading.suspended || !entry || !!modes?.pending || !!modes?.blocked;
       $("wsApply").disabled = !valid;
@@ -623,7 +629,10 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
     }
     const login = app ? null : loginControls(update, () => $("wsEngine").checked || (binds() && work.checked));
     const db = app ? null : window.mountServerDatabase($("wsEngine").closest("label"), {
-      field, select, post, changed: () => reading.invalidate(), request: base, windowsSupported: state().windowsAuthSupported,
+      field, select, post, changed: () => {
+        // 经集群读取的列表与数据库字段无关。
+        if (entry && base().directRead) reading.invalidate();
+      }, request: base, windowsSupported: state().windowsAuthSupported,
       suspend: () => reading.suspend(), resume: checked => reading.resume(checked),
     });
     function selectBase(value, defaults) {
@@ -660,19 +669,22 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
     configuration.input.oninput = projectEdited;
     const revisions = new Map();
     function account(params) {
-      const db = params.directRead && params.database;
+      // 直接读取与经集群读取使用同一个 1C 用户，被拒绝的密码不能换一种方式再次发送。
       // 手输密码的修改次数不能覆盖保存密码的拒绝记录。
-      return JSON.stringify([window.extensionBaseKey(params), params.windowsAuth, params.user,
-        !!params.passwordFrom, db?.windowsAuth, db?.user, !!db?.passwordFrom]);
+      return JSON.stringify([window.extensionBaseKey({ ...params, directRead: false }), !!params.windowsAuth, params.user,
+        !!params.passwordFrom]);
     }
     function prepare(manual, checked) {
       if (app) return { source: { id: app.id, engine: exportEngine() } };
       if (!entry || modes.blocked || (!manual && !val("Version"))) return;
       if (modes.pending) return { pending: true };
       const params = base();
-      if (!manual && !!params.directRead !== checked) return;
+      if (!manual && params.directRead && !checked) return;
+      if (checked && !params.directRead && table.items.length) return;
       const user = account(params);
-      return { source: { base: params }, login: JSON.stringify([user, revisions.get(user) || 0]) };
+      // 连接检查刚用同一组凭据登录成功，之前的失败不再有效。
+      return { source: { base: params }, checked: checked && !!params.directRead,
+        login: JSON.stringify([user, revisions.get(user) || 0]) };
     }
     reading = window.createExtensionReading({ button: read, box, post, prepare, table, changed: validate });
     if (!app) {
@@ -689,15 +701,11 @@ window.createProjectAssistant = ({ state, post, change, modal, field, select, no
           reading.auto();
         });
       }
-      for (const id of ["wsPassword", "wsDbPassword"]) {
-        $(id).addEventListener("input", () => {
-          if (!entry) return;
-          const params = base();
-          if (id === "wsDbPassword" && !params.directRead) return;
-          const user = account(params);
-          revisions.set(user, (revisions.get(user) || 0) + 1);
-        });
-      }
+      $("wsPassword").addEventListener("input", () => {
+        if (!entry) return;
+        const user = account(base());
+        revisions.set(user, (revisions.get(user) || 0) + 1);
+      });
       choose = window.createBasePicker(bases, selectBase, browse, post);
       if (importApp) choose(importApp.base);
       else selectBase(null);

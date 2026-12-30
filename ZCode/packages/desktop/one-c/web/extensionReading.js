@@ -93,7 +93,7 @@ window.createExtensionReading = ({ button, box, post, prepare, table, changed })
     try {
       while (wanted?.source && open()) {
         const job = wanted;
-        if (!job.manual && failed.has(job.login)) break;
+        if (!job.manual && !job.checked && failed.has(job.login)) break;
         job.requestId = crypto.randomUUID();
         job.timer = progress();
         let result, error;
@@ -166,7 +166,7 @@ window.createExtensionReading = ({ button, box, post, prepare, table, changed })
   function start(manual = false, checked = false) {
     if (!open()) return;
     const job = prepare(manual, checked);
-    if (!job || (!manual && failed.has(job.login))) return;
+    if (!job || (!manual && !job.checked && failed.has(job.login))) return;
     if (job.pending) return replace(job);
     if (suspended) return;
     if (press) press.handled = true;
