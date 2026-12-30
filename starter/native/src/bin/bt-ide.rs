@@ -349,7 +349,7 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
     events.run_return(|event, event_loop, flow| {
         *flow = ControlFlow::WaitUntil(next);
         match event {
-            Event::UserEvent(Ui::Reload) => guard.start(&web, true),
+            Event::UserEvent(Ui::Reload) => if !reloading { guard.start(&web, true); },
             Event::UserEvent(Ui::PanelOpen) => panels.finish(event_loop),
             // The window of the panel was not created: the page brings the panel back itself.
             Event::UserEvent(Ui::PanelReturn(id)) => {
@@ -410,7 +410,8 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
                         deferred.get_or_insert(Instant::now() + Duration::from_secs(5));
                     }
                     "requestClose" => guard.start(&web, false),
-                    "requestReload" => guard.start(&web, true),
+                    // One reload at a time: a second check would end the protection of the first.
+                    "requestReload" => if !reloading { guard.start(&web, true); },
                     // The page knows its language: the native menu follows document.documentElement.lang.
                     "language" => {
                         #[cfg(target_os = "macos")]
