@@ -28,6 +28,36 @@ class Selection:
     files: set[str]
 
 
+def object_file(parts, current):
+    base = f"{plural(parts[0])}/{parts[1]}"
+    if base + ".xml" not in current.descriptors:
+        return None
+    tail = parts[2:]
+    if len(tail) == 1 and tail[0] in SINGLE_XML:
+        return f"{base}/Ext/{tail[0]}.xml"
+    if parts[0] == "XDTOPackage" and tail == ["Package"]:
+        return f"{base}/Ext/Package.bin"
+    # Команда описана в XML владельца. Отдельная версия есть у её модуля.
+    if len(tail) == 3 and tail[0] == "Command" and tail[2] == "CommandModule":
+        return f"{base}/Commands/{tail[1]}/Ext/CommandModule.bsl"
+    if len(tail) == 2 and tail[0] == "Template":
+        return f"{base}/Templates/{tail[1]}.xml"
+    if parts[0] == "CalculationRegister" and len(tail) >= 2 and tail[0] == "Recalculation":
+        nested = f"{base}/Recalculations/{tail[1]}"
+        if len(tail) == 2:
+            return nested + ".xml"
+        if tail[2:] == ["RecordSetModule"]:
+            return nested + "/Ext/RecordSetModule.bsl"
+    if parts[0] == "Subsystem" and len(tail) >= 2:
+        pairs = len(tail) // 2 * 2
+        nested = base + "".join("/Subsystems/" + item for item in tail[1:pairs:2])
+        if set(tail[:pairs:2]) == {"Subsystem"} and nested + ".xml" in current.subsystems:
+            if pairs == len(tail):
+                return nested + ".xml"
+            if tail[-1] == "CommandInterface":
+                return nested + "/Ext/CommandInterface.xml"
+
+
 def selection(previous, current):
     if not previous.configuration or previous.configuration != current.configuration:
         return None
@@ -54,15 +84,15 @@ def selection(previous, current):
             objects.add(name)
         elif len(parts) == 3 and parts[0] == "CommonForm" and parts[2] == "Form":
             files.add(f"CommonForms/{parts[1]}/Ext/Form.xml")
-        elif len(parts) == 3 and parts[2] in SINGLE_XML:
-            base = f"{plural(parts[0])}/{parts[1]}"
-            if base + ".xml" not in current.descriptors:
-                return None
-            files.add(f"{base}/Ext/{parts[2]}.xml")
+        elif len(parts) == 3 and owner == config and parts[2] in {
+                "HomePageWorkArea", "MainSectionCommandInterface", "ClientApplicationInterface"}:
+            files.add(f"Ext/{parts[2]}.xml")
         elif len(parts) in (4, 5) and parts[2] == "Form" and (len(parts) == 4 or parts[4] == "Form"):
             form = f"{plural(parts[0])}/{parts[1]}/Forms/{parts[3]}"
             objects.add(".".join(parts[:4]))
             files.add(form + (".xml" if len(parts) == 4 else "/Ext/Form.xml"))
+        elif len(parts) >= 3 and (path := object_file(parts, current)):
+            files.add(path)
         else:
             return None
     if not files:

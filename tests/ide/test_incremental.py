@@ -801,6 +801,123 @@ class Incremental(unittest.TestCase):
                 current.descriptors.clear()
                 self.assertIsNone(selected_files(self.root, previous, current))
 
+    def test_incoming_command_with_owner_uses_delta(self):
+        module, record = self.with_command()
+        self.put(module, "// code")
+        update = self.sync_fixture()
+        entry = f'<Metadata name="{record}" id="cmd" configVersion="old"/>'
+        previous = VersionIndex(self.index.text.replace("</ConfigVersions>", entry + "</ConfigVersions>"))
+        update.record("", previous)
+        changed = previous.text.replace("v1", "v3").replace('"old"', '"new"')
+        description = (self.root / DESCRIPTOR).read_bytes().replace(
+            b"</Properties>", b"<Comment>Updated</Comment></Properties>", 1)
+
+        def delta(folder, base, output, name, baseline, callback):
+            (output / module).parent.mkdir(parents=True)
+            (output / module).write_bytes(b"// code")
+            (output / DESCRIPTOR).write_bytes(description)
+            (output / "ConfigDumpInfo.xml").write_text(changed, "utf8")
+
+        with patch("infobase_sync.generation_id", return_value="b" * 40) as generation, \
+                patch("infobase_sync.export_delta", side_effect=delta), \
+                patch("infobase_sync.export", side_effect=AssertionError("full export")):
+            with closing(update.before(self.folder, update.base, self.activity)) as review:
+                self.assertEqual([row["file"] for row in review.rows], [DESCRIPTOR])
+                review.apply([review.rows[0]["id"]])
+                update.accept_review()
+            self.assertEqual((self.root / DESCRIPTOR).read_bytes(), description)
+            generation.reset_mock()
+            self.assertEqual(update.prepare([("", self.root)], self.folder, self.activity, folder=self.folder), [])
+            generation.assert_called_once()
+            self.assertEqual(update.saved("")["version"], VersionIndex(changed).version)
+
+    def test_incoming_nested_files_require_owner_and_exported_file(self):
+        config = ("Configuration.Демо", "cfg", 1)
+        for owner, suffix, path in [
+            ("DataProcessor.Тест", "Command.Печать.CommandModule", "DataProcessors/Тест/Commands/Печать/Ext/CommandModule.bsl"),
+            ("Document.Тест", "Command.Печать.CommandModule", "Documents/Тест/Commands/Печать/Ext/CommandModule.bsl"),
+            ("CalculationRegister.А", "Recalculation.Б", "CalculationRegisters/А/Recalculations/Б.xml"),
+            ("CalculationRegister.А", "Recalculation.Б.RecordSetModule", "CalculationRegisters/А/Recalculations/Б/Ext/RecordSetModule.bsl"),
+            ("Report.А", "Template.Б", "Reports/А/Templates/Б.xml"),
+            ("Subsystem.А", "Subsystem.Б", "Subsystems/А/Subsystems/Б.xml"),
+            ("Subsystem.А", "Subsystem.Б.CommandInterface", "Subsystems/А/Subsystems/Б/Ext/CommandInterface.xml"),
+            ("XDTOPackage.А", "Package", "XDTOPackages/А/Ext/Package.bin"),
+        ]:
+            with self.subTest(path=path):
+                rows = [config, (owner, "owner", 1)]
+                if suffix.count(".") == 2 and not suffix.startswith("Command."):
+                    rows.append((owner + "." + suffix.rsplit(".", 1)[0], "part", 1))
+                previous = self.index_with(*rows)
+                current = self.index_with(*rows, (owner + "." + suffix, "new", 2))
+                self.assertIsNone(selected_files(self.root, previous, current))
+                self.put(path, "data")
+                self.assertEqual(selected_files(self.root, previous, current), {path})
+                current.descriptors.clear()
+                self.assertIsNone(selection(previous, current))
+        for slot in ("HomePageWorkArea", "MainSectionCommandInterface", "ClientApplicationInterface"):
+            current = self.index_with(config, (config[0] + "." + slot, "resource", 2))
+            self.assertEqual(selection(self.index_with(config), current).files, {f"Ext/{slot}.xml"})
+
+    def full_dump_review(self, supplier=None):
+        update = self.sync_fixture()
+        saved = update.state_file("").read_bytes()
+        current = self.index.text.replace("v2", "v3")
+
+        def full(folder, base, output, **kwargs):
+            copytree(self.root, output)
+            if supplier:
+                (output / supplier).parent.mkdir(parents=True)
+                (output / supplier).write_bytes(b"delivery")
+            (output / MODULE).write_bytes(b"// incoming")
+            (output / "ConfigDumpInfo.xml").write_text(current, "utf8")
+
+        generation = self.enterContext(patch("infobase_sync.generation_id", return_value="b" * 40))
+        self.enterContext(patch("infobase_sync.export_delta", side_effect=PlatformFailure("restore", "Full export is required")))
+        export = self.enterContext(patch("infobase_sync.export", side_effect=full))
+        review = self.enterContext(closing(update.before(self.folder, update.base, self.activity)))
+        export.assert_called_once()
+        self.assertEqual([row["file"] for row in review.rows], [MODULE])
+        return update, review, generation, saved
+
+    def test_accept_full_dump_records_matching_files_without_upload(self):
+        update, review, _, saved = self.full_dump_review()
+        review.apply([review.rows[0]["id"]])
+        update.accept_review()
+        self.assertEqual(update.state_file("").read_bytes(), saved)
+        self.assertEqual(update.prepare([("", self.root)], self.folder, self.activity, folder=self.folder), [])
+        snapshot = update.saved("")
+        self.assertEqual(snapshot["generationId"], "b" * 40)
+        self.assertEqual(snapshot["files"][MODULE], sha256(b"// incoming").hexdigest())
+        self.assertEqual(snapshot["index"].rows["different-id"][1], "v3")
+        repeat = Update(self.workspace, self.app, self.projects, update.body)
+        with patch("infobase_sync.export", side_effect=AssertionError("repeat export")):
+            self.assertIsNone(repeat.before(self.folder, repeat.base, self.activity))
+            self.assertEqual(repeat.prepare([("", self.root)], self.folder, self.activity), [])
+
+    def test_full_dump_keeps_upload_for_unreviewed_supplier_file(self):
+        supplier = "Ext/ParentConfigurations/Пример.cf"
+        update, review, generation, saved = self.full_dump_review(supplier)
+        review.apply([review.rows[0]["id"]])
+        update.accept_review()
+        generation.reset_mock()
+        steps = update.prepare([("", self.root)], self.folder, self.activity, folder=self.folder)
+        generation.assert_called_once()
+        self.assertNotIn("--partial", steps[0][1])
+        with ZipFile(self.folder / "project-0.zip") as archive:
+            self.assertNotIn(supplier, archive.namelist())
+            self.assertEqual(archive.read(MODULE), b"// incoming")
+        self.assertEqual(update.state_file("").read_bytes(), saved)
+
+    def test_accept_full_dump_detects_new_generation(self):
+        update, review, generation, saved = self.full_dump_review()
+        generation.return_value = "c" * 40
+        review.apply([review.rows[0]["id"]])
+        update.accept_review()
+        with self.assertRaisesRegex(ValueError, "база изменилась"):
+            update.prepare([("", self.root)], self.folder, self.activity, folder=self.folder)
+        self.assertEqual(update.state_file("").read_bytes(), saved)
+        self.assertFalse(update.inputs)
+
     def test_incoming_compound_resource_cannot_use_xml_alone(self):
         self.sync_fixture()
         entry = '<Metadata name="Catalog.Тест.Help" id="help" configVersion="a"/>'

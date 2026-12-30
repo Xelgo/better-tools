@@ -19,6 +19,7 @@ from process_log import PlatformFailure
 from export_progress import count_export
 from platform_execution import current_execution
 from project_setup import configuration_changes, export, export_delta, export_objects, generation_id
+from sources import configuration_descriptor, inventory
 from storage import checked, open_shared, write_json
 from sync_hashes import file_digest, imported_hashes, project_hashes
 from workspace_mcp import DEFAULT_HASH_THREADS
@@ -90,6 +91,9 @@ class Update:
         self.generations = {}
         self.matched_files = {}
         self.review_files = {}
+        self.full_review_files = {}
+        self.review_generations = {}
+        self.review_accepted = False
         self.inputs = {}
         self.load_steps = {}
         self.apply_steps = {}
@@ -499,7 +503,14 @@ class Update:
             label = project["label"]
             previous = self.baselines[name]
             current = self.indexes.get(name)
-            files = self.file_hashes(name, activity)
+            expected = self.review_generations.get(name) if self.review_accepted else None
+            files = self.file_hashes(name, activity, refresh=name in self.full_review_files)
+            if expected:
+                # 等待用户确认期间，批处理连接无法锁定数据库。写入或推进快照前重新检查代次。
+                self.check_generation(folder, self.inspection_base(), name, activity, expected)
+                if files == self.full_review_files.get(name):
+                    self.migrate[name] = files
+                    continue
             if name in self.matched_files:
                 if files != self.matched_files[name]:
                     raise ValueError(tr("Проект изменился во время синхронизации. Повторите проверку."))
@@ -580,7 +591,8 @@ class Update:
         return state, sources
 
     def accept_review(self):
-        # 代理在比较与上传之间持有数据库，直接沿用本次索引及已核对的增量文件。
+        # Только дельту можно дополнить прежним снимком. Полную выгрузку сверит prepare после переноса.
+        self.review_accepted = True
         for name, files in self.review_files.items():
             self.baselines[name] = dict(version=self.indexes[name].version, files=files)
 
@@ -664,6 +676,11 @@ class Update:
             raise ValueError(tr("Во время выгрузки база изменилась. Повторите обновление."))
         return source, None
 
+    def check_generation(self, folder, base, name, activity, expected):
+        label = tr("Проверка совпадения · {value}", {"value": self.projects[name]["label"]})
+        if self.generations.get(name) != expected or generation_id(folder, base, name, activity, label) != expected:
+            raise ValueError(tr("Во время сравнения база изменилась. Повторите синхронизацию."))
+
     def match_unchanged(self, folder, base, scopes, compared, activity):
         # 仅在比较没有差异时复用已核对的文件，不能在用户确认前自动写入项目。
         if self.mode != "auto":
@@ -686,9 +703,7 @@ class Update:
             same = files == saved.get("files") or files == received
             if not same and not (paths and all(files.get(rel) == received.get(rel) for rel in paths)):
                 continue
-            label = tr("Проверка совпадения · {value}", {'value': (self.projects[name]["label"])})
-            if generation_id(folder, base, name, activity, label) != generation:
-                raise ValueError(tr("Во время сравнения база изменилась. Повторите синхронизацию."))
+            self.check_generation(folder, base, name, activity, generation)
             if same:
                 self.matched_files[name] = files
             else:
@@ -783,6 +798,22 @@ class Update:
             if not review.rows and not alerts:
                 self.match_unchanged(folder, base, scopes, compared, activity)
                 return None
+            # Сверка в окне исключает архивы поставщиков и допускает различия в оформлении XML.
+            # До закрытия окна сохраняем суммы именно выгрузки, включая все файлы будущего ZIP.
+            for name, paths in scopes.items():
+                if self.mode != "auto" or not self.generations.get(name):
+                    continue
+                self.review_generations[name] = self.generations[name]
+                if paths:
+                    continue
+                config = self.indexes[name].configuration
+                source = review.targets[self.projects[name]["id"]][1]
+                if not config or configuration_descriptor(source)[0].get("uuid") != config[0]:
+                    continue
+                stop = activity.control.stopped
+                self.full_review_files[name] = {
+                    rel: file_digest(source / rel, stop) for rel in inventory(source, full_copy=True, stop=stop)
+                }
             # The decision resumes the whole batch, including its initially unchanged projects.
             if self.body.get("verifyReview"):
                 self.review_versions = state
