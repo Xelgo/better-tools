@@ -154,7 +154,7 @@ checks the three targets, both texts and the 32 MB limit before anything is writ
 clears the general NSPasteboard and writes the plain text as public.utf8-plain-text and the data under
 the type of the copy (com.bettertools.form-items, .members or .objects) as one copy. On Linux the
 shell owns the GTK CLIPBOARD selection and serves the same two kinds: the mime of the copy under
-its own name and the plain text as UTF8_STRING, TEXT and STRING. The page hears of it only after
+its own name and the plain text under the text targets of GTK. The page hears of it only after
 the clipboard is owned; a refusal is named unknown-type, too-large, not-text or not-written
 and clipboardData.js shows its own translated text for it. The macOS pasteboard is the general
 one, so a copy made in one window of the IDE pastes in another; the Linux selection is served by

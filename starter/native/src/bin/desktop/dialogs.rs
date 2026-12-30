@@ -340,20 +340,11 @@ fn write_pasteboard(pasteboard: &objc2_app_kit::NSPasteboard, copy: &ClipboardCo
     Ok(())
 }
 
-// The text targets that gtk::Clipboard::set_text offers, without COMPOUND_TEXT: its text is not
-// UTF-8 and the shell cannot convert the copy to it. The mime of the page goes first, as info 0.
+// The targets of the copy: the mime of the page goes first, as info 0, then the text targets that
+// GTK itself offers for a text.
 #[cfg(any(target_os = "linux", test))]
-const CLIPBOARD_TEXT_TARGETS: [&str; 3] = ["UTF8_STRING", "TEXT", "STRING"];
-
-// The target name and the bytes of one entry of the selection: info 0 is the copy of the page,
-// the others are the plain text of the copy under the usual names.
-#[cfg(any(target_os = "linux", test))]
-fn clipboard_target(copy: &ClipboardCopy, info: u32) -> Option<(&'static str, &[u8])> {
-    if info == 0 {
-        return Some((copy.mime, copy.data.as_bytes()));
-    }
-    CLIPBOARD_TEXT_TARGETS.get(info as usize - 1)
-        .map(|name| (*name, copy.plain.as_bytes()))
+fn clipboard_targets(copy: &ClipboardCopy) -> [&'static str; 7] {
+    [copy.mime, "UTF8_STRING", "COMPOUND_TEXT", "TEXT", "STRING", "text/plain;charset=utf-8", "text/plain"]
 }
 
 // WebKitGTK writes a copy only while the gesture of the user is fresh, and the answer of the
@@ -368,14 +359,15 @@ fn write_clipboard(arg: &Value) -> Result<Value> {
 #[cfg(target_os = "linux")]
 fn write_selection(copy: ClipboardCopy) -> Result<()> {
     use gtk::{gdk::Atom, TargetEntry, TargetFlags};
-    let mut targets = vec![TargetEntry::new(copy.mime, TargetFlags::empty(), 0)];
-    for (index, name) in CLIPBOARD_TEXT_TARGETS.iter().enumerate() {
-        targets.push(TargetEntry::new(name, TargetFlags::empty(), index as u32 + 1));
-    }
+    let targets: Vec<_> = clipboard_targets(&copy).iter().enumerate()
+        .map(|(index, name)| TargetEntry::new(name, TargetFlags::empty(), index as u32)).collect();
     // The owner keeps both texts until another copy takes the selection: the page reads them back.
     let written = selection().set_with_data(&targets, move |_clipboard, content, info| {
-        if let Some((name, text)) = clipboard_target(&copy, info) {
-            content.set(&Atom::intern(name), 8, text);
+        if info == 0 {
+            content.set(&Atom::intern(copy.mime), 8, copy.data.as_bytes());
+        } else {
+            // GTK converts the text to the encoding of the target that was asked for.
+            content.set_text(&copy.plain);
         }
     });
     ensure!(written, "not-written");
@@ -586,21 +578,15 @@ mod tests {
     }
 
     #[test]
-    fn a_copy_on_linux_serves_the_page_target_and_the_text_targets() {
-        let mime = "web application/x-bettertools-form-items";
-        let plain = "Состав\n\tТекущее";
-        let data = r#"{"paste":"<x/>","kinds":["InputField"]}"#;
-        let copy = clipboard_copy(&json!({"mime":mime,"text":plain,"data":data})).unwrap();
-        // The page reads exactly the mime of its copy back.
-        assert_eq!(clipboard_target(&copy, 0), Some((mime, data.as_bytes())));
-        // The text targets of the selection carry the plain text of the same copy.
-        assert_eq!(CLIPBOARD_TEXT_TARGETS, ["UTF8_STRING", "TEXT", "STRING"]);
-        for (index, name) in CLIPBOARD_TEXT_TARGETS.iter().enumerate() {
-            assert_eq!(clipboard_target(&copy, index as u32 + 1), Some((*name, plain.as_bytes())));
+    fn a_copy_on_linux_offers_the_page_target_first_and_the_text_targets_of_gtk() {
+        for (mime, _) in CLIPBOARD_TYPES {
+            let copy = clipboard_copy(&json!({"mime":mime,"text":"Состав","data":"{}"})).unwrap();
+            let targets = clipboard_targets(&copy);
+            assert_eq!(targets[0], mime);
+            for name in ["UTF8_STRING", "STRING", "text/plain;charset=utf-8"] {
+                assert!(targets[1..].contains(&name));
+            }
         }
-        // Nothing else is served: the selection offers exactly these entries.
-        assert_eq!(clipboard_target(&copy, 4), None);
-        assert_eq!(clipboard_target(&copy, u32::MAX), None);
     }
 
     #[cfg(target_os = "macos")]
