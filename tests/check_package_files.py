@@ -66,7 +66,8 @@ def main(packages, folder, again=None):
     for archive in archives:
         kind, version = PACKAGE.fullmatch(archive.name).groups()
         digest = sha256(archive.read_bytes()).hexdigest()
-        assert archive.with_suffix(".zip.sha256").read_text("ascii") == f"{digest}  {archive.name}\n"
+        # The line ends with LF on every system: shasum -c and sha256sum -c read it as it is, a CR hides the file.
+        assert archive.with_suffix(".zip.sha256").read_bytes() == f"{digest}  {archive.name}\n".encode(), archive
         root = folder / kind
         root.mkdir(parents=True)
         with ZipFile(archive) as package:

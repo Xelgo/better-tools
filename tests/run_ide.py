@@ -95,6 +95,7 @@ def main(options=(), *, part=None, skip_proxy=False):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--windows-part", type=int, choices=(1, 2))
-    parser.add_argument("--skip-proxy", action="store_true", help="omit the proxy integration test file")
+    parser.add_argument("--skip-proxy", action="store_true",
+                        help="omit the proxy integration test file: on a Mac of your own it uses the login keychain")
     args = parser.parse_args()
     sys.exit(not main(part=args.windows_part, skip_proxy=args.skip_proxy))

@@ -147,7 +147,8 @@ def build(kind, version, output, *, reference=False):
         archive.replace(target)
     with target.open("rb") as stream:
         digest = hashlib.file_digest(stream, "sha256").hexdigest()
-    target.with_suffix(".zip.sha256").write_text(f"{digest}  {target.name}\n", encoding="ascii")
+    # LF on every system: shasum -c and sha256sum -c read the line as it is.
+    target.with_suffix(".zip.sha256").write_text(f"{digest}  {target.name}\n", encoding="ascii", newline="\n")
     print(target)
 
 

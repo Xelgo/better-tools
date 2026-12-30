@@ -380,6 +380,8 @@ function drawTabs(){
 function closeOwners(owners, next, reopening = false){
   const removing = new Set(owners);
   const closed = tabs.filter(t=>removing.has(ownerTab(t)));
+  // The caller may wait for the new tab: its tree move has happened by then.
+  let activation;
   ++treeRequest;
   tabs.splice(0,tabs.length,...tabs.filter(t=>!removing.has(ownerTab(t))));
   for (const t of closed) if (t.mode === "form") formCoreBridge.leave(t);
@@ -393,7 +395,7 @@ function closeOwners(owners, next, reopening = false){
   if (!active || removing.has(ownerTab(active))) {
     active=null;
     editor?.setModel(null);
-    if (next) activate(next.lastView || next, true).catch(e => notice(e.message));
+    if (next) activation = activate(next.lastView || next, true).catch(e => notice(e.message));
     else {
       $("objectModes").hidden = $("formModes").hidden = $("bslStatus").hidden = true;
       $("objectPage").replaceChildren();
@@ -422,6 +424,7 @@ function closeOwners(owners, next, reopening = false){
   drawTabs();
   refreshActions();
   if (!reopening) tabBar.persist(ownerTab(active) || next);
+  return activation;
 }
 function getDraft(n, mode) {
   if (projects.replacing(n.workspaceId)) {
