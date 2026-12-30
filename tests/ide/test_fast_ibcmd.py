@@ -101,6 +101,7 @@ class FastExport(unittest.TestCase):
         self.enterContext(storage.workspace_scope(SimpleNamespace(runtime=storage.runtime(self.area))))
         self.exe = self.root / program("ibcmd-rs")
         self.exe.touch(mode=0o755)
+        self.exe.write_bytes(b"fixture")
         (self.root / "child.py").write_text(CHILD, "utf8")
         (self.root / "Configuration.xml").write_text(descriptor("Configuration", "Fixture"), "utf8")
         (self.root / "ConfigDumpInfo.xml").write_text("<ConfigDumpInfo><ConfigVersions/></ConfigDumpInfo>", "utf8")
@@ -465,7 +466,16 @@ class FastExport(unittest.TestCase):
         self.exe.unlink()
         self.read()
         self.assertFalse(self.calls())
-        self.assertIn("ibcmd-rs", str(self.events))
+        self.assertTrue(any(level == "warning" and f"обновите стартер и скачайте ibcmd-rs {fast_ibcmd.VERSION}" in text
+                            for level, text, *_ in self.events))
+
+    def test_empty_reader_and_missing_stock(self):
+        self.exe.write_bytes(b"")
+        (self.folder / program("ibcmd")).unlink()
+        with self.assertRaises(ValueError) as error:
+            self.read()
+        self.assertIn(f"скачайте ibcmd-rs {fast_ibcmd.VERSION}", str(error.exception))
+        self.assertIn("нет ibcmd", str(error.exception))
 
     def test_system(self):
         with patch("platform.machine", return_value="other"):

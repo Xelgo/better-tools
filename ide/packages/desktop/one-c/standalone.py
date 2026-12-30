@@ -48,7 +48,11 @@ def run(folder, base, *operation, on_return=None, timeout=None):
         raise ValueError(tr("Автономный сервер требует файловую базу"))
     exe = folder / program("ibcmd")
     if not available(exe):
-        raise ValueError(tr("В выбранной версии платформы нет ibcmd"))
+        message = tr("В выбранной версии платформы нет ibcmd")
+        activity = reader_processes.current_activity()
+        if activity and activity.fast_export_reason and operation[:2] in (("config", "generation-id"), ("config", "export")):
+            message = "ibcmd-rs · " + activity.fast_export_reason + "\n" + message
+        raise ValueError(message)
     with temporary_directory(prefix="bt-ibcmd-") as data:
         args = [exe, *operation, "--db-path=" + base["folder"], "--data=" + data]
         password = None

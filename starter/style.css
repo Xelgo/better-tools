@@ -323,7 +323,7 @@ dialog[aria-busy=true] { cursor: progress; }
 #latest .package { gap: 12px; }
 #summary { white-space: pre-line; font-size: 13px; line-height: 1.6; }
 .versionHeading > :first-child, .package strong { margin-right: auto; }
-#source:empty, #choice:empty, #progress:empty, #pythonStep:empty, .numbers:empty, #analyzerNote:empty, #python:empty, #pythonNote:empty, .ideBadge:empty { display: none; }
+#source:empty, #choice:empty, #progress:empty, #pythonStep:empty, .numbers:empty, #analyzerNote:empty, #ibcmdRs:empty, #python:empty, #pythonNote:empty, .ideBadge:empty { display: none; }
 #source { overflow: auto; max-height: 38px; margin: 0; }
 #updates { height: min(560px, 94vh); }
 #latest { border-bottom: 1px solid var(--line); }
@@ -336,7 +336,7 @@ dialog[aria-busy=true] { cursor: progress; }
 #history, #packages { font-size: 13px; color: var(--muted); }
 #history { margin-top: 8px; }
 .package { min-height: 44px; padding: 6px 0; color: var(--fg); }
-.package + .package, #analyzer, #python { border-top: 1px solid var(--line); }
+.package + .package, #analyzer, #ibcmdRs, #python { border-top: 1px solid var(--line); }
 .package strong { font-weight: 500; }
 .package span { font-size: 13px; color: var(--green); }
 .package button, .versionHeading button { flex-shrink: 0; }
@@ -344,7 +344,7 @@ dialog[aria-busy=true] { cursor: progress; }
 #history span, #latest span { color: var(--muted); }
 .package .uninstall { color: var(--error); border-color: transparent; background: none; }
 .package .uninstall:hover { background: var(--error-bg); }
-#analyzer:not([data-state="installed"]) span, #python[data-state=""] span { color: var(--muted); }
+:is(#analyzer, #ibcmdRs):not([data-state="installed"]) span, #python[data-state=""] span { color: var(--muted); }
 #python[data-state="error"] span { color: var(--error); }
 #pythonNote, #analyzerNote { margin: 0 0 8px; }
 #analyzerNote { white-space: pre-line; }

@@ -14,7 +14,6 @@ import zipfile
 
 BASE = Path(__file__).resolve().parents[1]
 import electron
-import ibcmd_rs
 import macos
 import windows
 from distribution import VERSION, SYSTEM, TARGET, executable, product, resources
@@ -124,7 +123,6 @@ def build(kind, version, output, *, reference=False):
                 subprocess.run([sys.executable, "-B", BASE / "ide-core/build.py", build_workspace,
                                 "--install", (root / resources(kind) / "one-c/native").resolve()],
                                env=dict(os.environ, BT_VERSION=version), check=True)
-            ibcmd_rs.install(root, TARGET)
             if not reference:
                 node_runtime(root)
                 build_native(root, version, kind)

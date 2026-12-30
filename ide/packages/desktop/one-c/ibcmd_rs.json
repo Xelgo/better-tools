@@ -1,0 +1,28 @@
+{
+  "version": "0.0.15-alpha",
+  "assets": {
+    "mac-arm64": {
+      "triple": "aarch64-apple-darwin",
+      "sha256": "4c60bec7940e3dca76b657b958429adb6b6f075721c5e9e3057b363b24827d6c"
+    },
+    "linux-x64": {
+      "triple": "x86_64-unknown-linux-gnu",
+      "sha256": "20d2ffcb96de0d4c6564b24b890d9c86ad0c079e5e83bf71231ad3dd08377b76"
+    },
+    "win-x64": {
+      "triple": "x86_64-pc-windows-msvc",
+      "sha256": "ea21306073c6009628ec59fb80e1ac957bd660af5beb03675d8040b058a59b12"
+    }
+  },
+  "notices": [
+    "LICENSE",
+    "third-party/zlib/LICENSE",
+    "third-party/morph1c/LICENSE-APACHE",
+    "third-party/morph1c/NOTICE.md",
+    "third-party/ibcmd-number-format/LICENSE",
+    "third-party/ibcmd-number-format/NOTICE.md",
+    "third-party/ibcmd-number-format/Cargo.toml",
+    "third-party/ibcmd-number-format/src/lib.rs",
+    "third-party/ibcmd-number-format/src/parse.rs"
+  ]
+}

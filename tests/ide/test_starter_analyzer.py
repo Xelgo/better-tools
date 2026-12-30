@@ -353,6 +353,39 @@ class Window(unittest.TestCase):
 
 
 class Dialog(Window):
+    def test_repair_ibcmd_download(self):
+        self.open(AREAS)
+        tool = dict(state="damaged", version="0.0.15-alpha")
+        self.reply(self.request("analyzer", "/areas/0"), analyzer=MISSING, ibcmdRs=tool)
+        row = self.page.locator("#ibcmdRs")
+        expect(row).to_contain_text("Файл повреждён")
+        row.get_by_role("button", name="Скачать").click()
+        self.reply(self.request("ibcmdInstall", "/areas/0"), ibcmdRs=dict(tool, state="installed"))
+        expect(row).to_contain_text("Установлен")
+        expect(row.locator("button")).to_have_count(0)
+
+    def test_optional_ibcmd_download(self):
+        self.open(AREAS)
+        missing = dict(state="missing", version="0.0.15-alpha")
+        self.reply(self.request("analyzer", "/areas/0"), analyzer=MISSING, ibcmdRs=missing)
+        row = self.page.locator("#ibcmdRs")
+        expect(row).to_contain_text("ibcmd-rs")
+        row.get_by_role("button", name="Скачать").click()
+        number = self.request("ibcmdInstall", "/areas/0")
+        self.reply(0, progress=dict(step="Скачивание с GitHub", percent=25))
+        expect(self.page.locator("#progress")).to_contain_text("ibcmd-rs")
+        self.page.locator("#cancel").click()
+        self.reply(self.request("cancel"))
+        self.reply(number, error="Установка отменена.", cancelled=True)
+        expect(self.page.locator("#versions .error")).to_be_empty()
+        row.get_by_role("button", name="Скачать").click()
+        self.reply(self.request("ibcmdInstall", "/areas/0"), error="Нет сети")
+        row.get_by_role("button", name="Повторить").click()
+        self.reply(self.request("ibcmdInstall", "/areas/0"), ibcmdRs=dict(missing, state="installed"))
+        expect(row).to_contain_text("Установлен · 0.0.15-alpha")
+        expect(row.locator("button")).to_have_count(0)
+        expect(self.page.locator("#analyzer")).to_contain_text("BSL Analyzer")
+
     def test_download_error_and_retry(self):
         self.open(AREAS)
         self.reply(self.request("analyzer", "/areas/0"), analyzer=MISSING)
