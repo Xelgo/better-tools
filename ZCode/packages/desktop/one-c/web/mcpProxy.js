@@ -95,7 +95,7 @@
   field("Open").onclick = () => {
     message.textContent = "";
     dialog.showModal();
-    run("status");
+    return run("status");
   };
   field("Start").onclick = () => run("start");
   field("Stop").onclick = () => run("stop");

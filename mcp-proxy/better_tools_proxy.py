@@ -49,7 +49,10 @@ class Channel:
             self.pending.clear()
 
     def connected(self):
-        return self.seen is not None and time.monotonic() - self.seen < 12
+        now = time.monotonic()
+        return self.seen is not None and (
+            now - self.seen < 12 or any(call.issued and call.deadline > now for call in self.pending.values())
+        )
 
     def status(self):
         with self.lock:
@@ -275,8 +278,12 @@ authorityKeyIdentifier = keyid:always
     with tempfile.NamedTemporaryFile(dir=directory, delete=False) as out:
         pending = Path(out.name)
     try:
-        result = run(["req", "-x509", "-nodes", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
-                      "-days", "365", "-config", "-", "-keyout", pending.name], config.encode())
+        # LibreSSL treats "-config -" as a literal filename. Close before reopening on Windows.
+        with tempfile.TemporaryDirectory(dir=directory) as scratch:
+            settings = Path(scratch) / "openssl.cnf"
+            settings.write_bytes(config.encode("ascii"))
+            result = run(["req", "-x509", "-nodes", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
+                          "-days", "365", "-config", str(settings.relative_to(directory)), "-keyout", pending.name], b"")
         if result.returncode:
             raise CertificateError("Не удалось создать сертификат. Проверьте OpenSSL и доступ к профилю.")
         public = public_certificate(result.stdout)

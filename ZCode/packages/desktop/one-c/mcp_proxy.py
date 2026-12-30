@@ -60,7 +60,7 @@ class Connection:
         self.status = "connecting"
         self.last_poll = None
         self.recent = deque(maxlen=1024)
-        self.responses = queue.Queue()
+        self.adapter_lock = threading.Lock()
         self.peer = server.proxy.peer
         node = os.environ.get("ONEC_NODE") or shutil.which("node")
         if not node:
@@ -69,19 +69,33 @@ class Connection:
         args = client_config(root, server.server_port)["mcpServers"]["better-tools"]["args"]
         if not self.full:
             args.append("--proxy-metadata")
-        self.process = start_service([node, *args], env=dict(os.environ, ELECTRON_RUN_AS_NODE="1"),
-                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-        threading.Thread(target=self.receive, daemon=True).start()
+        self.command = [node, *args]
+        self.start_adapter()
         threading.Thread(target=self.run, daemon=True).start()
 
-    def receive(self):
+    def start_adapter(self):
+        self.process = start_service(self.command, env=dict(os.environ, ELECTRON_RUN_AS_NODE="1"),
+                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        # A late answer or EOF from the previous adapter must never enter the new queue.
+        self.responses = queue.Queue()
+        threading.Thread(target=self.receive, args=(self.process.stdout, self.responses), daemon=True).start()
+
+    @staticmethod
+    def receive(stream, responses):
         try:
-            for line in self.process.stdout:
-                response = json.loads(line)
-                if "id" in response:
-                    self.responses.put(response)
+            with stream:
+                for line in stream:
+                    response = json.loads(line)
+                    if "id" in response:
+                        responses.put(response)
         finally:
-            self.responses.put(None)
+            responses.put(None)
+
+    def restart_adapter(self):
+        with self.adapter_lock:
+            stop_service(self.process)
+            if not self.stop.is_set():
+                self.start_adapter()
 
     def exchange(self, route, data=None):
         conn = http.client.HTTPSConnection(self.host, self.port, timeout=8, context=self.tls)
@@ -149,7 +163,12 @@ class Connection:
                     continue
                 except queue.Empty:
                     self.status = "timeout"
-                    break
+                    try:
+                        self.restart_adapter()
+                    except OSError:
+                        self.status = "adapter"
+                        break
+                    continue
                 except ssl.SSLError:
                     self.status = "certificate"
                 except (OSError, http.client.HTTPException):
@@ -165,7 +184,8 @@ class Connection:
 
     def close(self):
         self.stop.set()
-        stop_service(self.process)
+        with self.adapter_lock:
+            stop_service(self.process)
 
 
 class Proxy:

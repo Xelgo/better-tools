@@ -154,6 +154,14 @@ def exercise(url, other, cert, key, project, tls_dir):
         control(other, "start", **options)
         wait(other, "occupied")
         client(relay, project, False)
+        # An unsolicited JSON-RPC response needs no reply from the adapter.
+        # Force a timeout and reuse the same numeric ID on the replacement process.
+        local = ("Bearer " + channel.local).encode()
+        channel.timeout = 2
+        assert channel.request(local, {"jsonrpc": "2.0", "id": 1, "result": {}})[0] == 504
+        channel.timeout = 120
+        wait(url, "connected")
+        client(relay, project, False)
         relay.remote.shutdown()
         wait(url, "network")
         threading.Thread(target=relay.remote.serve_forever, args=(.1,), daemon=True).start()
@@ -186,6 +194,9 @@ def exercise(url, other, cert, key, project, tls_dir):
         with ThreadPoolExecutor() as pool:
             call = pool.submit(channel.request, local, {"id": 1})
             command = poll()
+            with channel.lock:
+                channel.seen -= 13
+            assert channel.status()["connected"]
             result = dict(id=command["id"], answer={"id": 1})
             assert channel.exchange(remote, peer, "/bt/result", result)[0] == 200
             assert call.result() == (200, {"id": 1})
