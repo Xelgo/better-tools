@@ -206,7 +206,8 @@ jobs:
         if: matrix.part == 1
         run: python tests/check_ide_split.py
       - name: Integration and browser tests
-        run: python tests/run_ide.py ${{ matrix.part && format('--windows-part {0}', matrix.part) || '' }}
+        # The proxy suite can open a login Keychain prompt on macOS, even with a temporary profile.
+        run: python tests/run_ide.py ${{ matrix.part && format('--windows-part {0}', matrix.part) || '' }} ${{ runner.os == 'macOS' && '--skip-proxy' || '' }}
       - name: Storage checks
         if: matrix.part != 2
         run: python tests/check_storage.py
