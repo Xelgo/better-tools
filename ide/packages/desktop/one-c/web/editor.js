@@ -391,10 +391,27 @@ function arrangeParameterHints(instance) {
   watchModel();
 }
 
+// WebView2 may run out of socket buffers during Monaco startup. The response body
+// can also break after fetch resolves. Retry only a local asset, once Monaco is ready.
+async function editorAsset(path, read) {
+  async function load() {
+    const response = await fetch("vendor/" + path);
+    if (!response.ok) throw new Error(path + ": HTTP " + response.status);
+    return read(response);
+  }
+  try {
+    return await load();
+  } catch (error) {
+    if (!(error instanceof TypeError || error instanceof SyntaxError)) throw error;
+    await monacoReady;
+    return load();
+  }
+}
+
 async function createEditor() {
   const tm = window.vscodetextmate;
-  const binary = await fetch("vendor/vscode-oniguruma/release/onig.wasm");
-  await onig.loadWASM(await binary.arrayBuffer());
+  const binary = await editorAsset("vscode-oniguruma/release/onig.wasm", (r) => r.arrayBuffer());
+  await onig.loadWASM(binary);
   const reg = new tm.Registry({
     onigLib: Promise.resolve({
       createOnigScanner: (patterns) => new onig.OnigScanner(patterns),
@@ -402,7 +419,7 @@ async function createEditor() {
     }),
     loadGrammar: async (scope) => {
       const file = scope === "source.bsl" ? "1c" : "1c-query";
-      return (await fetch("vendor/" + file + ".tmLanguage.json")).json();
+      return editorAsset(file + ".tmLanguage.json", (r) => r.json());
     },
   });
   const grammar = await reg.loadGrammar("source.bsl");
