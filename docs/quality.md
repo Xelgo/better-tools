@@ -36,6 +36,8 @@ python ci/check.py
 
 Файлы `tests/ide` идут одновременно, каждый в своём процессе. Без остальных проверок их запускает `python tests/run_ide.py`. Число процессов равно числу ядер, другое задаёт переменная `BT_TEST_JOBS`. Один файл: `python -m unittest discover -v -s tests/ide -p test_reader.py`.
 
+На Windows GitHub Actions делит тесты IDE на два параллельных задания. Чтобы повторить одну часть, запустите `python tests/run_ide.py --windows-part 1` или `python tests/run_ide.py --windows-part 2`. Без параметра скрипт запускает все файлы. Оба задания собирают ядро Rust и проверяют, что IDE его загрузила, а файлы `tree_search.wasm` и `bt_source_watch.exe` установлены. Только первое задание собирает нативный стартер, сравнивает результаты Rust с Python и JavaScript и запускает `tests/check_storage.py`.
+
 Загрузчик проверяет контрольные суммы пакетов и расширения 1C Syntax. Без флага сохранён прежний режим с локальным расширением VS Code. Каталог `reports/` исключён из Git. Точный запуск Sonar выполняется через **Run workflow**. Скрипт `ci/sonar.sh` рассчитан на одноразовый Linux runner, меняет лимиты для Elasticsearch и требует Java 25.
 
 ## Браузерные сценарии на чистом checkout
