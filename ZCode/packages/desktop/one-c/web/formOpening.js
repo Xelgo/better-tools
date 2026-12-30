@@ -33,21 +33,77 @@ window.formOpening = (() => {
       for (const info of Object.values(layout.listSources))
         info.canCreateBasedOn = targets.has(info.kind + "." + info.source);
     }
-    return { links, apply };
+    // Both consumers await the same promise, including any error.
+    return { links, apply, prefetch: () => { snapshot().catch(() => {}); } };
+  }
+
+  // One catalog, never a resolved form. Let FormContext validate every dependency
+  // against this project's stamps, fetched alongside the first document.
+  let catalog;
+  function commands(t) {
+    const saved = catalog;
+    const signal = t.opening.signal;
+    const stamps = async files => (await metadataTools.post("preview", {
+      path: t.path, formCommandStamps: files,
+    }, null, signal)).items;
+    const checked = saved && stamps(saved.files).then(values =>
+      values.length === saved.files.length && values.every((stamp, i) => stamp === saved.stamps[i])
+        ? new Map(saved.files.map((file, i) => [file, values[i]])) : null).catch(() => null);
+
+    function install(io, frame) {
+      const observed = new Map();
+      io.record = (files, { items, stamps }) => {
+        files.forEach((file, i) => {
+          if (!observed.has(file)) observed.set(file, items[i] == null ? null : stamps[i]);
+        });
+      };
+      io.cacheGet = async (root, key) => {
+        if (!key.startsWith("command-catalog:")) return null;
+        // On a cold opening the renderer requests this catalog after the first view.
+        frame.bases?.prefetch();
+        if (saved?.root === root && saved.key === key && await checked) return saved.value;
+        io.commandStamps = true;
+        return null;
+      };
+      io.statMany = async files => {
+        const current = await checked;
+        return files.map(file => current?.get(file));
+      };
+      io.cachePut = (root, key, value) => {
+        if (!key.startsWith("command-catalog:")) return;
+        io.commandStamps = false;
+        if (signal.aborted) return;
+        catalog = null;
+        if (value.length > 16 * 1024 * 1024) return;
+        // Bind dependencies to the stamps taken before reading those exact bytes.
+        const data = JSON.parse(value);
+        if (!data.deps?.length || data.deps.length > 4096) return;
+        const files = data.deps.map(row => row[0]);
+        const versions = files.map(file => observed.get(file));
+        if (!versions.every(Boolean)) return;
+        data.deps = files.map((file, i) => [file, versions[i]]);
+        catalog = { root, key, value: JSON.stringify(data), files, stamps: versions };
+      };
+    }
+    return { install };
   }
 
   async function read(t, controller) {
     const { signal } = controller;
     const url = "document?path=" + encodeURIComponent(t.path);
     async function request(format) {
-      const response = await apiFetch(url, { headers: { "X-Better-Tools-Form": format }, signal });
+      const headers = { "X-Better-Tools-Form": format };
+      if (format === "open-v1" && catalog) headers["X-Better-Tools-Commands"] = "cached";
+      const response = await apiFetch(url, { headers, signal });
       const result = await response.json();
       if (!response.ok) throw Object.assign(Error(result.error), { status: response.status });
       signal.throwIfAborted();
       return result;
     }
+    const firstView = request("open-v1");
     const frame = formCoreBridge.start(t);
-    const view = await request("open-v1");
+    frame.commands = commands(t);
+    const view = await firstView;
     if (!view.firstView) return view;
     const prepared = Promise.withResolvers();
     controller.prioritize = prepared.resolve;
@@ -163,9 +219,9 @@ window.formOpening = (() => {
       }
       task.signal.addEventListener("abort", unlock, { once: true });
       try {
-        for (let i = 0; i < rows.length; i += 64) {
-          host.insertAdjacentHTML("beforeend", rows.slice(i, i + 64).join(""));
-          await new Promise(done => requestAnimationFrame(done));
+        for (let i = 0; i < rows.length; i += 128) {
+          host.insertAdjacentHTML("beforeend", rows.slice(i, i + 128).join(""));
+          await yieldInput();
           if (task.signal.aborted) return false;
         }
         return true;

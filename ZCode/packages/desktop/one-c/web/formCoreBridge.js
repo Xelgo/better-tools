@@ -197,17 +197,23 @@ window.formCoreBridge = (() => {
 
   // Only virtual paths are exposed to the shared resolver. The server checks
   // every file against the project of the open document, including extensions.
-  function resolver(frame, t) {
+  function resolver(frame, t, doc) {
     const batch = async (files, exists, limit, filter) => {
       if (!frame.isConnected) return files.map(() => null);
       const cached = filter === "md-links" && !exists && frame.bases
         ? await frame.bases.links(files, limit) : null;
       if (!frame.isConnected || active !== t) return files.map(() => null);
-      const items = cached ?? (await metadataTools.post("preview", {
-        path: t.path, formContext: { files, exists, limit, filter },
-      }, null, t.opening?.signal)).items;
+      let items = cached;
+      if (!items) {
+        const result = await metadataTools.post("preview", {
+          path: t.path, formContext: { files, exists, limit, filter, commandStamps: io.commandStamps },
+        }, null, t.opening?.signal);
+        items = result.items;
+        if (result.stamps) io.record(files, result);
+      }
       return items.map(item => {
         if (exists || item == null) return item;
+        if (Uint8Array.fromBase64) return Uint8Array.fromBase64(item);
         const bytes = atob(item);
         const result = new Uint8Array(bytes.length);
         for (let i = 0; i < bytes.length; i++) result[i] = bytes.charCodeAt(i);
@@ -220,7 +226,15 @@ window.formCoreBridge = (() => {
       exists: async file => (await batch([file], true))[0],
       readBytes: async (file, limit) => (await batch([file], false, limit))[0],
     };
-    return frame.contentWindow.FormContext.createResolver(io);
+    if (doc.commandCache) frame.commands.install(io, frame);
+    return frame.parser.FormContext.createResolver(io);
+  }
+
+  // Keep the XML parser warm across openings. Each preview still owns its
+  // resolver, model, DOM, event handlers and view state.
+  let parser;
+  function parserView(frame) {
+    return parser?.contentWindow?.PreviewProviders ? parser.contentWindow : frame.contentWindow;
   }
 
   // На медленной машине расчёт занимал до 10,4 с. Оставляем запас для больших форм.
@@ -538,7 +552,8 @@ window.formCoreBridge = (() => {
     if (!current(frame, request)) return;
     const draft = t.removed?.length || Object.keys(t.changes).length || Object.keys(t.orders).length;
     if (draft) request.controller = new AbortController();
-    const [, data] = await Promise.all([frame.ready, draft ? metadataTools.post("preview", {
+    const early = request.doc.firstView && parser?.contentWindow?.PreviewProviders;
+    const [, data] = await Promise.all([early ? null : frame.ready, draft ? metadataTools.post("preview", {
       path: t.path, revision: t.revision, structure: t.structure, changes: t.changes,
       orders: t.orders, removed: t.removed, renderDraft: true, ownerDraft: formElementsDraft.ownerDraft(t),
     }, null, request.controller.signal) : source]);
@@ -546,20 +561,28 @@ window.formCoreBridge = (() => {
     if (frame.drawn?.prepared && !draft) await formOpening.nextFrame();
     if (!current(frame, request)) return;
     const loaded = performance.now();
-    const api = frame.api;
-    const providers = frame.contentWindow.PreviewProviders;
+    frame.parser ||= parserView(frame);
+    const providers = frame.parser.PreviewProviders;
     const xml = source.base && request.doc.extensionForm?.minimal ? withInheritedControls(data.xml, source.base) : data.xml;
-    if (!frame.resolver) frame.resolver = resolver(frame, t);
+    if (!frame.resolver) frame.resolver = resolver(frame, t, request.doc);
     if (frame.xml !== xml) {
       if (request.doc.firstView) {
-        const first = Promise.withResolvers();
-        frame.complete = frame.resolver.resolve(source.file, xml, first.resolve);
-        frame.context = Promise.race([first.promise, frame.complete]);
+        if (request.doc.warm) {
+          if (layout.pendingBases) frame.bases.prefetch();
+          frame.context = frame.complete = frame.resolver.resolve(source.file, xml);
+        } else {
+          const first = Promise.withResolvers();
+          frame.complete = frame.resolver.resolve(source.file, xml, first.resolve);
+          frame.context = Promise.race([first.promise, frame.complete]);
+        }
       } else frame.context = frame.resolver.resolve(source.file, xml);
       frame.xml = xml;
     }
-    const context = await frame.context;
+    const [context] = await Promise.all([frame.context, frame.ready]);
+    const api = frame.api;
     if (!current(frame, request)) return;
+    // The initial context is ready. Overlap the inspector with parsing and layout.
+    request.prepared?.();
     const resolved = performance.now();
     if (!viewStates.has(t)) viewStates.set(t, { pages: Object.create(null), groups: Object.create(null) });
     api.bindViewState(viewStates.get(t));
@@ -584,7 +607,6 @@ window.formCoreBridge = (() => {
     const map = index(t, model, request.doc);
     Object.assign(request.times, { draftMs: loaded - request.start, contextMs: resolved - loaded, parseMs: performance.now() - resolved });
     const output = await measure(frame, request, model);
-    request.prepared?.();
     if (!current(frame, request)) return;
     request.times.background = !!output;
     const start = performance.now();
@@ -650,15 +672,24 @@ window.formCoreBridge = (() => {
     try {
       await render(frame, t, request);
       if (!current(frame, request)) return;
-      frame.commandsReady = waitForCommands(frame.root, doc.layout.leadingButtons);
+      if (frame.complete !== frame.context) frame.commandsReady = waitForCommands(frame.root, doc.layout.leadingButtons);
       notice("");
       // Let the first frame reach the screen before expanding the inspector data.
       await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
       if (!current(frame, request)) return;
+      if (!parser) {
+        parser = document.createElement("iframe");
+        parser.hidden = true;
+        parser.srcdoc = shell;
+        document.body.append(parser);
+      }
       const initial = await frame.context;
       const complete = await frame.complete;
       frame.context = frame.complete;
-      frame.commandsChanged = complete.commonCommands !== initial.commonCommands;
+      frame.commandsChanged = complete.commonCommands !== initial.commonCommands &&
+        JSON.stringify(complete.commonCommands) !== JSON.stringify(initial.commonCommands);
+      frame.firstPictures = initial.commonPictures;
+      frame.finalPictures = complete.commonPictures;
     } catch (error) {
       if (current(frame, request)) {
         console.warn("Form preview", error);
@@ -688,7 +719,12 @@ window.formCoreBridge = (() => {
     drawn.doc = doc;
     // An automatic command can add its own picture. Keep the first page and
     // its selection until the renderer replaces the scene with scroll restored.
-    const picturesChanged = JSON.stringify(before.layout.pictures) !== JSON.stringify(doc.layout.pictures);
+    const left = { ...pictures(before.layout, before.formPreview), ...frame.firstPictures };
+    const right = { ...pictures(doc.layout, doc.formPreview), ...frame.finalPictures };
+    const picturesChanged = Object.keys(left).length !== Object.keys(right).length ||
+      Object.keys(left).some(k => left[k]?.data !== right[k]?.data || left[k]?.mime !== right[k]?.mime);
+    delete frame.firstPictures;
+    delete frame.finalPictures;
     drawn.settings = frame.commandsChanged || picturesChanged ? null : settingsOf(t, drawn.look);
     if (drawn.settings) frame.commandsReady?.();
     delete frame.commandsReady;

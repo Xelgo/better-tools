@@ -1013,7 +1013,8 @@ class Handler(BaseHTTPRequestHandler):
                     (len(raw) >= 16 * 1024 or any(key in raw for key in
                      (b"<BaseForm", b"DocumentObject.", b"DynamicList", b"<MainAttribute>")))):
                 import form_preview
-                return form_preview.first_view(dump, rel, raw, revision(raw), metadata_stamp(dump, rel))
+                return form_preview.first_view(dump, rel, raw, revision(raw), metadata_stamp(dump, rel),
+                                               catalog=self.headers.get("X-Better-Tools-Commands") == "cached")
             if mode == "properties-v1" and rel.endswith("/Ext/Form.xml"):
                 return document(dump, rel, raw, defer_bases=True)
             return document(dump, rel, raw)
@@ -1141,6 +1142,12 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(body,dict):
                 raise ValueError(tr('Неверный формат запроса'))
             workspace=self.server.workspace
+            if self.path == "/api/preview" and "formCommandStamps" in body:
+                import form_preview
+                with self.server.writer:
+                    dump, rel, _ = workspace.resolve(body["path"])
+                self.reply({"items": form_preview.command_stamps(dump, rel, body["formCommandStamps"])})
+                return
             if self.path == "/api/preview" and body.get("formBases") is True:
                 import form_preview
                 with self.server.writer:

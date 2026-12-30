@@ -80,6 +80,40 @@ class FormBases(unittest.TestCase):
         self.assertIn("pendingBases", view["layout"])
         self.assertNotIn("pendingBases", full)
 
+    def test_warm_view_requires_both_indexes(self):
+        self.change("First")
+        raw = self.dump.path(self.rel).read_bytes()
+
+        def warm(catalog=True):
+            view = form_preview.first_view(self.dump, self.rel, raw, "revision", "stamp", catalog=catalog)
+            self.assertTrue(view["firstView"])
+            return view["warm"]
+
+        self.assertFalse(warm())
+        self.assertIsNone(self.dump.form_bases.snapshot(self.dump, lambda: True))
+        self.assertFalse(warm())
+        self.dump.document_bases()
+        self.assertFalse(warm(False))
+        self.assertEqual(warm(), self.dump._preview_config[0] is not None)
+        config = self.root / "Configuration.xml"
+        config.write_bytes(config.read_bytes() + b" ")
+        self.assertFalse(warm())
+
+    def test_command_stamps_match_reads_and_detect_replacement(self):
+        self.change("First")
+        files = ["/project/cf/Catalogs/Target.xml", "/project/cf/../Target.xml", "/project/cf/Missing.xml"]
+        packet = form_preview.batch(self.dump, self.rel, dict(files=files, commandStamps=True))
+        self.assertEqual(packet["stamps"], form_preview.command_stamps(self.dump, self.rel, files))
+        self.assertEqual(packet["stamps"][1:], [None, None])
+        initial = packet["stamps"][0]
+        before = self.path.stat()
+        self.change("Other")
+        os.utime(self.path, ns=(before.st_atime_ns, before.st_mtime_ns))
+        if initial:
+            self.assertNotEqual(initial, form_preview.command_stamps(self.dump, self.rel, files)[0])
+        with patch("sync_hashes.stamp_reader", return_value=None):
+            self.assertEqual(form_preview.command_stamps(self.dump, self.rel, files), [None] * len(files))
+
     def test_stamps_and_replacement(self):
         for core in (reader_core.core, None):
             with self.subTest(native=bool(core)), patch.object(reader_core, "core", core):
@@ -218,3 +252,60 @@ class CommandLoading(unittest.TestCase):
             const full = await api("document", active.path);
             return JSON.stringify(active.doc.layout) === JSON.stringify(full.layout);
         }"""))
+
+    def test_warm_commands_and_external_edits(self):
+        from check_forms import sync_playwright
+        from test_mcp_extension import support
+
+        extra = "<Document>Target</Document><CommonCommand>Print</CommonCommand><Role>Reviewer</Role>"
+        data = project(self.root, extra=extra, autofill=True)
+        path = data["path"] + ".xml"
+
+        def update(title, source, mode):
+            write(self.root, "Documents/Target.xml", descriptor("Document", "Target", properties=
+                  f"<BasedOn><xr:Item>Document.{source}</xr:Item></BasedOn>"))
+            write(self.root, "CommonCommands/Print.xml", descriptor("CommonCommand", "Print", properties=
+                  f"<Synonym><v8:item><v8:lang>ru</v8:lang><v8:content>{title}</v8:content></v8:item></Synonym>"
+                  "<Group>FormCommandBarImportant</Group><CommandParameterType>"
+                  f"<Type>cfg:DocumentRef.{data['doc']}</Type></CommandParameterType>"))
+            support(self.root, path, mode)
+
+        update("Before", data["doc"], 1)
+        self.api("tree")
+        browser = self.enterContext(sync_playwright()).chromium.launch()
+        self.addCleanup(browser.close)
+        page = browser.new_page(viewport={"width": 1760, "height": 1100})
+        page.goto(f"http://127.0.0.1:{self.server.server_port}/")
+        page.wait_for_selector("#tree .row")
+
+        def reopen(title, based, mode):
+            page.evaluate("""async path => {
+                if (tabs.length) closeOwners(tabs.slice());
+                window.traceStart = formCoreBridge.traces().length;
+                await openReference(path);
+            }""", path)
+            page.wait_for_function("""() => active?.ready && !active.loading && !active.panelWork &&
+                $("preview").firstElementChild?.drawn && !$("preview").firstElementChild.request""")
+            state = page.evaluate("""() => {
+                const frame = $("preview").firstElementChild;
+                return [active.support, active.doc.layout.canCreateBasedOn,
+                    !!frame.drawn.model.basedOnSources.length, active.doc.layout.globalCommands[0].title,
+                    frame.root.textContent, formCoreBridge.traces().slice(traceStart).map(r => r.path)];
+            }""")
+            self.assertEqual(state[:4], [mode, based, based, title])
+            self.assertIn(title, state[4])
+            return [action for action in state[5] if action in ("first", "full")]
+
+        self.assertEqual(reopen("Before", True, 1), ["first", "full"])
+        self.assertEqual(reopen("Before", True, 1), ["first"])
+        update("After", "Other", 0)
+        reopen("After", False, 0)
+        self.assertEqual(reopen("After", False, 0), ["first"])
+        support(self.root, path, 1)
+        form = self.root / (data["path"] + "/Ext/Form.xml")
+        visibility = ('<UserVisible><xr:Common>true</xr:Common>'
+                      '<xr:Value name="Role.Reviewer">false</xr:Value></UserVisible>')
+        write(self.root, form, form.read_text("utf-8-sig").replace("<DataPath>", visibility + "<DataPath>", 1))
+        reopen("After", False, 1)
+        self.assertTrue(page.evaluate("""active.doc.nodes.some(node => node.props.some(p =>
+            p.kind === "userVisible" && JSON.parse(p.value).roles.Reviewer === false))"""))

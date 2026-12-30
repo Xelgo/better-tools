@@ -1134,7 +1134,8 @@ class Dump:
         if names:
             present = None
             owners = dict.fromkeys(tuple(parts[:2]) for key in names
-                                   if (parts := key.split('.')) and
+                                   if (key.startswith('CommonCommand.') or '.Command.' in key) and
+                                   (parts := key.split('.')) and
                                    ((len(parts) == 2 and parts[0] == 'CommonCommand') or
                                     (len(parts) == 4 and parts[2] == 'Command')))
         else:
@@ -1246,7 +1247,7 @@ class Dump:
         return {"Version85": "light", "Taxi": "taxi"}.get(selected, default)
 
     def form(self, rel, raw=None, *, source=..., picture_sources=None, copied=None, minimal=False, preview=None,
-             defer_bases=False, first_view=False):
+             defer_bases=False, first_view=False, defer_pictures=False):
         root=xml(self.path(rel) if raw is None else raw)
         if root.tag!='Form': raise ValueError(tr('Нет описания управляемой формы'))
         reader = self
@@ -1388,7 +1389,9 @@ class Dump:
                         pictures[ref] = ("data:image/" + mime + ";base64," + base64.b64encode(data).decode("ascii")
                                          if mime and len(data) <= 256 * 1024 else None)
             elif ref and ref not in pictures and len(pictures) < 128:
-                pictures[ref] = reader.preview_picture(ref)
+                # FormContext resolves common pictures together with automatic commands.
+                # Reserve the slot so the same inline images fit in both documents.
+                pictures[ref] = None if defer_pictures else reader.preview_picture(ref)
             return ref
 
         def control_pictures(x, command, fields):
