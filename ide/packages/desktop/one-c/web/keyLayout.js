@@ -48,13 +48,13 @@ window.keyLayout = (() => {
     if (!window.btDesktop || (!mac && !/Linux/.test(navigator.platform))) return;
     // Before the first letter the language of the IDE is the best guess.
     const state = { latin: !document.documentElement.lang.startsWith("ru") };
-    const fallback = event => undo(event, mac);
     win.addEventListener("keydown", event => {
       if (event.isComposing || event.keyCode === 229 || event.altKey) return;
       if (letter(event.key)) state.latin = latin(event.key);
       // Cmd on a Mac, Ctrl on Linux. The page comes first: it may take the key for the history of
       // the document. A listener added now is the last one of the bubbling phase and is not
-      // called for a stopped event.
+      // called for a stopped event: then it must not take the next key either.
+      const fallback = next => { if (next === event) undo(event, mac); };
       if (mac ? !event.metaKey || event.ctrlKey : !event.ctrlKey || event.metaKey) return;
       // The layout of the window of a Mac is not touched: WebKit gives the key code itself.
       if (!mac) correct(event, state);

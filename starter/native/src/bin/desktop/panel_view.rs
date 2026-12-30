@@ -6,7 +6,7 @@
 //! through it do Cmd+A, Cmd+C, Cmd+V, Cmd+H, Cmd+M and Cmd+Q work. The window of a panel is built
 //! here, so it needs a view of its own as well. A panel has no traffic lights to move and no
 //! first-click setting of its own: only the keys are passed on.
-use objc2::{define_class, msg_send, rc::Retained, DefinedClass, MainThreadMarker, MainThreadOnly};
+use objc2::{define_class, msg_send, rc::Retained, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{NSApplication, NSAutoresizingMaskOptions, NSEvent, NSView};
 
 define_class!(
