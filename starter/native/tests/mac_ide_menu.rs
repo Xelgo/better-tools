@@ -26,13 +26,13 @@ mod panel_keys {
         // SAFETY: NSObject has no subclassing requirements. AppKit sends actions on the main thread.
         #[unsafe(super = NSObject)]
         #[thread_kind = MainThreadOnly]
-        #[ivars = Cell<bool>]
+        #[ivars = Cell<u32>]
         struct Recorder;
 
         impl Recorder {
             #[unsafe(method(record:))]
             fn record(&self, _sender: &AnyObject) {
-                self.ivars().set(true);
+                self.ivars().set(self.ivars().get() + 1);
             }
         }
     );
@@ -74,17 +74,20 @@ mod panel_keys {
     /// view of the main window does. A key that the menu does not take goes nowhere else.
     pub fn check(app: &NSApplication, win: &Window) {
         let mtm = MainThreadMarker::new().expect("AppKit requires the main thread");
-        let target = Recorder::alloc(mtm).set_ivars(Cell::new(false));
+        let target = Recorder::alloc(mtm).set_ivars(Cell::new(0));
         // SAFETY: Initialize the NSObject superclass after setting the Rust ivars.
         let target: Retained<Recorder> = unsafe { msg_send![super(target), init] };
         let bar = NSMenu::new(mtm);
         // The item is enabled by hand: the test menu has no validation of its own.
         bar.setAutoenablesItems(false);
-        let item = bar.addItemWithTitle_action_keyEquivalent(
-            &NSString::from_str("Key"),
-            Some(sel!(record:)),
-            &NSString::from_str("k"),
-        );
+        // SAFETY: record: takes a single sender and returns void.
+        let item = unsafe {
+            bar.addItemWithTitle_action_keyEquivalent(
+                &NSString::from_str("Key"),
+                Some(sel!(record:)),
+                &NSString::from_str("k"),
+            )
+        };
         item.setKeyEquivalentModifierMask(Keys::Command);
         item.setEnabled(true);
         // SAFETY: The retained target implements record: with the AppKit action signature.
@@ -106,22 +109,22 @@ mod panel_keys {
         let first = window.firstResponder().expect("No first responder");
         // The page of the panel left Cmd+K: the key goes up the responder chain into the menu.
         first.keyDown(&key(Keys::Command, "k", 40, &window));
-        assert!(target.ivars().get(), "The key does not reach the menu");
+        assert_eq!(target.ivars().get(), 1, "The key must reach the menu once");
         // A key that the menu does not take goes nowhere, exactly as in the main window.
-        target.ivars().set(false);
+        target.ivars().set(0);
         first.keyDown(&key(Keys::Command, "j", 38, &window));
-        assert!(!target.ivars().get(), "An unknown key reached the menu");
+        assert_eq!(target.ivars().get(), 0, "An unknown key reached the menu");
         // A letter without Cmd is not a key equivalent of the menu either.
         first.keyDown(&key(Keys::empty(), "k", 40, &window));
-        assert!(!target.ivars().get(), "A plain letter reached the menu");
+        assert_eq!(target.ivars().get(), 0, "A plain letter reached the menu");
         // A plain view in place of the one of a panel does not pass the key: exactly how the
         // window of a panel held its WebView before.
-        target.ivars().set(false);
+        target.ivars().set(0);
         let plain = NSView::initWithFrame(NSView::alloc(mtm), parent.bounds());
         parent.addSubview(&plain);
         plain.addSubview(&child);
         first.keyDown(&key(Keys::Command, "k", 40, &window));
-        assert!(!target.ivars().get(), "A plain view passed the key");
+        assert_eq!(target.ivars().get(), 0, "A plain view passed the key");
 
         plain.removeFromSuperview();
         holder.removeFromSuperview();
