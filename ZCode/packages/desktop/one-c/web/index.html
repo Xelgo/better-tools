@@ -955,9 +955,33 @@
       <span id="blameStatus" hidden></span>
       <div class="fill"></div>
       <button id="bslStatus" aria-haspopup="dialog" hidden></button>
+      <button id="proxyOpen" aria-haspopup="dialog" disabled>Прокси MCP</button>
       <button id="mcpStatus" type="button" aria-live="polite" disabled>MCP…</button>
       <span id="position"></span><span id="language"></span><span>UTF-8</span>
     </footer>
+    <dialog id="proxyDialog" aria-labelledby="proxyTitle">
+      <div class="metadataHead">
+        <strong class="fill" id="proxyTitle">MCP через прокси</strong>
+        <button id="proxyClose" aria-label="Закрыть" data-icon="x"></button>
+      </div>
+      <div class="metadataInputs">
+        <div>Подключите эту рабочую область к прокси на компьютере агента. Прямое подключение останется доступным.</div>
+        <label id="proxySecret">Код или ключ<input id="proxyToken" type="password" autocomplete="off" placeholder="Вставьте код из приложения-прокси" /></label>
+        <label>Адрес прокси<input id="proxyAddress" placeholder="https://example.invalid:9443" /></label>
+        <label id="proxyTrust">Сертификат УЦ (PEM)<input id="proxyCA" placeholder="По умолчанию системные сертификаты" spellcheck="false" /></label>
+        <label>Доступ агента<select id="proxyAccess">
+          <option value="metadata">Чтение метаданных</option>
+          <option value="full">Все инструменты MCP</option>
+        </select></label>
+        <div id="proxyWarning" hidden>Агент сможет менять файлы, подключать проекты и выполнять операции с базами. Доверяйте только своему прокси.</div>
+        <div id="proxyState" role="status"></div>
+        <div id="proxyMessage" role="alert"></div>
+      </div>
+      <div class="metadataFoot">
+        <button id="proxyStop" hidden>Отключить</button>
+        <button id="proxyStart" class="yes">Подключить</button>
+      </div>
+    </dialog>
     <dialog id="languageDrafts" aria-labelledby="draftTitle">
       <div class="wsBar"><strong id="draftTitle">Не удалось восстановить правки</strong></div>
       <p>Скопируйте текст каждого черновика до закрытия окна. Черновики можно снова открыть в строке состояния.</p>
@@ -1601,6 +1625,7 @@
     <script src="baseStatus.js"></script>
     <script src="projects.js"></script>
     <script type="module" src="moduleDiff.js"></script>
+    <script src="mcpProxy.js"></script>
     <script src="metadataWatch.js"></script>
     <script src="moduleMerge.js" defer></script>
     <script src="showPanel.js"></script>
