@@ -3,6 +3,7 @@
 from language import tr
 import base64
 import ctypes as ct
+import errno
 import os
 import re
 import sys
@@ -186,8 +187,10 @@ def communicate(process, password, timeout, *, user=None, db_password=None):
                 try:
                     with process.stdin:
                         write_credentials(process.stdin, password, user=user, db_password=db_password)
-                except BrokenPipeError:
-                    pass
+                except OSError as exc:
+                    # ibcmd has already exited: its own output explains why. Windows reports this as EINVAL.
+                    if exc.errno not in (errno.EPIPE, errno.EINVAL):
+                        raise
             process.wait(timeout=timeout)
         except BaseException:
             process.kill()
