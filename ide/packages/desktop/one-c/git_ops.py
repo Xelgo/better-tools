@@ -191,6 +191,10 @@ class Operations:
                 self.git(*config, "-c", "core.hooksPath=" + folder, "worktree", "add", "-q",
                          "--detach", "--no-checkout", path, self.head)
                 config.extend(["-c", "core.hooksPath=" + str(hooks)])
+                # Only suppress the built-in daemon. Older Git treats "false" as a hook name.
+                monitor = run("config", "--default", "false", "--get", "core.fsmonitor").strip().lower()
+                if monitor in ("true", "yes", "on", "1") and "fsmonitor--daemon" in run("version", "--build-options"):
+                    config.extend(["-c", "core.fsmonitor=false"])
                 if not (amend and (hooks / "pre-commit").is_file()):
                     # Only the linked worktree owns this file. Leave the repository config alone.
                     sparse = Path(run("rev-parse", "--absolute-git-dir").strip()) / "info/sparse-checkout"
