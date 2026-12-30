@@ -72,12 +72,27 @@ class LinuxPlatform(unittest.TestCase):
         self.assertEqual(server["ref"], "Test")
         self.assertNotIn("unused", str(server))
 
-    def test_real_pipes(self):
-        self.executable("ibcmd", 'import sys\nassert sys.stdin.buffer.readline()==b"test\\n"\nprint("a"*40)')
-        with patch("ibcmd_auth.password_bytes", return_value=b"test"):
-            self.assertEqual(standalone.run(self.folder, self.base, "config", "generation-id"), "a"*40)
+    def test_seekable_ibcmd_credentials(self):
+        self.executable("ibcmd", r"""
+import os
+import sys
+assert b"qa-1c-cred-9b470a" not in open("/proc/self/cmdline", "rb").read()
+assert b"qa-1c-cred-9b470a" not in open("/proc/self/environ", "rb").read()
+assert "memfd:" in os.readlink("/proc/self/fd/0")
+sys.stdin.buffer.seek(0)
+assert sys.stdin.buffer.read() == b"qa-1c-cred-9b470a\n"
+print("a" * 40)
+""")
+        with patch("ibcmd_auth.password_bytes", return_value=b"qa-1c-cred-9b470a"):
+            self.assertEqual(standalone.run(self.folder, self.base, "config", "generation-id"), "a" * 40)
         with self.assertRaises(ValueError):
-            reader_processes.run_batch(["other"], capture_output=True, password=b"test")
+            reader_processes.run_batch(["other"], capture_output=True, password=b"qa-1c-cred-9b470a")
+
+    def test_ibcmd_english_identification_failure(self):
+        self.executable("ibcmd", 'print("User identification failed")\nraise SystemExit(1)')
+        with patch("ibcmd_auth.password_bytes", return_value=b"invalid"):
+            with self.assertRaises(ibcmd_auth.LoginError):
+                standalone.run(self.folder, self.base, "config", "generation-id")
 
     def test_anonymous_command(self):
         exe = self.executable("1cv8", '''
