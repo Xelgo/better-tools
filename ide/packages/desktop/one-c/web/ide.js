@@ -691,8 +691,9 @@ async function activate(t, fromTabs = false, restoring = false) {
     xml: "XML",
   }[mode];
   $("position").textContent = "";
-  $("filterOutline").value = t.outlineQuery || "";
-  $("filterProps").value = t.propQuery || "";
+  // Запись того же значения сбрасывает историю отмены поля: Ctrl+Z перестаёт возвращать набранное.
+  if ($("filterOutline").value !== (t.outlineQuery || "")) $("filterOutline").value = t.outlineQuery || "";
+  if ($("filterProps").value !== (t.propQuery || "")) $("filterProps").value = t.propQuery || "";
   showInspector(false);
   refreshActions();
   notice(tr("Загрузка…"));
