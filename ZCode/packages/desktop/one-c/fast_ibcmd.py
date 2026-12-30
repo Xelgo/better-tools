@@ -74,8 +74,8 @@ def check_reader(folder, base):
         checked(BINARY)
     except (ValueError, OSError) as exc:
         raise Unavailable(tr("программа недоступна")) from exc
-    if not available(BINARY):
-        raise Unavailable(tr("скачайте ibcmd-rs в настройках стартера"))
+    if not available(BINARY) or not BINARY.stat().st_size:
+        raise Unavailable(tr("обновите стартер и скачайте ibcmd-rs {version} в его настройках", {"version": VERSION}))
     if os.path.lexists(BINARY.with_name("ibcmd-rs.toml")):
         raise Unavailable(tr("рядом с программой есть ibcmd-rs.toml"))
     # Round a measured 3.2 GB peak for a large server export up to 4 GiB. Reserve 1 GiB for the OS.
@@ -161,7 +161,7 @@ def fallback(base, activity, reason):
         if activity.event:
             if server_database.direct(base):
                 reason = str(server_database.failure(reason))
-            activity.event("info", tr("Вместо ibcmd-rs используется ibcmd · {reason}", {"reason": reason}))
+            activity.event("warning", tr("Вместо ibcmd-rs используется ibcmd · {reason}", {"reason": reason}))
     elif server_database.direct(base):
         raise Unavailable(reason)
 

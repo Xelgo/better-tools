@@ -130,7 +130,7 @@
   "Не удалось переместить папку \"{path}\"": "Could not move folder \"{path}\"",
   "Не удалось переместить программу в \"{path}\"": "Could not move the application to \"{path}\"",
   "Не удалось подобрать свободный порт MCP. Укажите порт вручную.": "Could not find a free MCP port. Specify a port manually.",
-  "Не удалось подписать ibcmd-rs.": "Could not sign ibcmd-rs.",
+  "Не удалось проверить подпись ibcmd-rs.": "Could not verify the ibcmd-rs signature.",
   "Не удалось получить выпуск с GitHub (HTTP {status}). Повторите позже.": "Could not get the GitHub release (HTTP {status}). Try again later.",
   "Не удалось проверить": "Check failed",
   "Не удалось проверить сертификат GitHub. Возможно, прокси подменяет его своим.": "Could not verify the GitHub certificate. The proxy may have replaced it.",

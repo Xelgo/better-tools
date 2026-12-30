@@ -54,8 +54,7 @@ impl Tool {
             return Ok(false);
         }
         let exe = checked(&self.folder.join(&self.program))?;
-        ensure!(exe.is_file() && exe.metadata()?.len() > 0, tr!("Файл повреждён"));
-        Ok(true)
+        Ok(exe.try_exists()? && exe.is_file() && exe.metadata()?.len() > 0)
     }
 
     fn publish(&self, mut file: File, report: &dyn Fn(Value)) -> Result<()> {
@@ -85,14 +84,31 @@ impl Tool {
         #[cfg(all(target_os = "macos", not(test)))]
         {
             let path = stage.path().join(&self.program);
-            for args in [["--force", "--sign", "-"], ["--verify", "--strict", "--verbose"]] {
-                ensure!(std::process::Command::new("/usr/bin/codesign").args(args).arg(&path).status()?.success(),
-                        tr!("Не удалось подписать ibcmd-rs."));
-            }
+            ensure!(std::process::Command::new("/usr/bin/codesign")
+                    .args(["--verify", "--strict"]).arg(&path).status()?.success(),
+                    tr!("Не удалось проверить подпись ibcmd-rs."));
         }
         check()?;
         report(last_stage(tr!("Установка для всех рабочих областей")));
-        fs::rename(stage.path(), &self.folder)?;
+        if self.installed()? {
+            return Ok(());
+        }
+        if self.folder.try_exists()? {
+            // Keep the old directory until the verified replacement is ready on this volume.
+            let backup = tempfile::Builder::new().prefix(".damaged-").tempdir_in(parent)?;
+            let previous = backup.path().join("previous");
+            fs::rename(&self.folder, &previous)?;
+            if let Err(error) = fs::rename(stage.path(), &self.folder) {
+                if let Err(restore) = fs::rename(&previous, &self.folder) {
+                    let _ = backup.keep();
+                    return Err(restore.into());
+                }
+                return Err(error.into());
+            }
+            let _ = backup.keep();
+        } else {
+            fs::rename(stage.path(), &self.folder)?;
+        }
         Ok(())
     }
 }
@@ -103,8 +119,8 @@ pub fn status(home: &Path) -> Value {
     };
     let state = match tool.installed() {
         Ok(true) => "installed",
-        Ok(false) => "missing",
-        Err(_) => "damaged",
+        Ok(false) if !tool.folder.exists() => "missing",
+        _ => "damaged",
     };
     json!({"state":state, "version":tool.version})
 }
@@ -183,6 +199,19 @@ mod tests {
         let mut hash = Sha256::new();
         io::copy(&mut zip, &mut hash).unwrap();
         tool.digest = format!("{:x}", hash.finalize());
+        fs::create_dir(&tool.folder).unwrap();
+        let old = tool.folder.join("existing");
+        fs::write(&old, "previous").unwrap();
+        assert_eq!(status(&home)["state"], "damaged");
+        let digest = std::mem::take(&mut tool.digest);
+        assert!(tool.publish(zip.try_clone().unwrap(), &|_| ()).is_err());
+        assert!(old.is_file());
+        tool.digest = digest;
+        tool.publish(zip.try_clone().unwrap(), &|_| ()).unwrap();
+        assert!(!old.exists());
+        assert_eq!(status(&home)["state"], "installed");
+        fs::write(tool.folder.join(&tool.program), b"").unwrap();
+        assert_eq!(status(&home)["state"], "damaged");
         tool.publish(zip, &|_| ()).unwrap();
         assert_eq!(install(&home, None, "", &|_| ()).unwrap()["state"], "installed");
         assert!(!tool.folder.join("ignored").exists());

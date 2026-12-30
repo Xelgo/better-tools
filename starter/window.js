@@ -255,7 +255,7 @@ function displayIbcmd(retry = false) {
   const { state, version } = ibcmdRs;
   row.dataset.state = state;
   const status = [analyzerStates[state], version].filter(Boolean).join(" · ");
-  const action = state === "missing" && "ibcmdInstall";
+  const action = ["missing", "damaged"].includes(state) && "ibcmdInstall";
   const title = retry ? tr("Повторить") : tr("Скачать");
   row.append(...packageRow(tr("ibcmd-rs · быстрая выгрузка"), status, action, title).childNodes);
   if (action) row.querySelector("button").onclick = () => manage(action, { path: selected });

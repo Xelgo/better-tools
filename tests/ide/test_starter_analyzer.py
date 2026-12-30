@@ -353,6 +353,17 @@ class Window(unittest.TestCase):
 
 
 class Dialog(Window):
+    def test_repair_ibcmd_download(self):
+        self.open(AREAS)
+        tool = dict(state="damaged", version="0.0.15-alpha")
+        self.reply(self.request("analyzer", "/areas/0"), analyzer=MISSING, ibcmdRs=tool)
+        row = self.page.locator("#ibcmdRs")
+        expect(row).to_contain_text("Файл повреждён")
+        row.get_by_role("button", name="Скачать").click()
+        self.reply(self.request("ibcmdInstall", "/areas/0"), ibcmdRs=dict(tool, state="installed"))
+        expect(row).to_contain_text("Установлен")
+        expect(row.locator("button")).to_have_count(0)
+
     def test_optional_ibcmd_download(self):
         self.open(AREAS)
         missing = dict(state="missing", version="0.0.15-alpha")
