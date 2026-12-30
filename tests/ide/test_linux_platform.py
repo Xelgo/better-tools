@@ -58,6 +58,7 @@ class LinuxPlatform(unittest.TestCase):
             for command, expected in (("launch", "1cv8"), ("launch", "1cv8c"), ("designer", "1cv8")):
                 platform.start({"base": self.base}, [], {"command": command})
                 args = spawn.call_args.args[0]
+                self.assertTrue(spawn.call_args.kwargs["start_new_session"])
                 self.assertEqual(args[0], self.folder / expected)
                 self.assertEqual(args[2:4], ["/F", str(self.db)])
                 self.executable("1cv8c")
