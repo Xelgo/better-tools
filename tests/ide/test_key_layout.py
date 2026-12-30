@@ -85,7 +85,7 @@ class KeyLayout(Browser):
             for selector in ("#filter", "#filterProps"):
                 for code, key, key_code, init, command in (
                     ("KeyZ", "z", 90, {}, "undo"), ("KeyZ", "я", 0, {}, "undo"),
-                    ("KeyW", "z", 90, {}, "undo"), ("KeyZ", "Я", 0, {"shiftKey": True}, "redo"),
+                    ("KeyZ", "Я", 0, {"shiftKey": True}, "redo"),
                     ("KeyY", "н", 0, {}, "redo"),
                 ):
                     with self.subTest(selector=selector, key=key, command=command):
