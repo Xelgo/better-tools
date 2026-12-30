@@ -1011,7 +1011,8 @@ class Handler(BaseHTTPRequestHandler):
             mode = getattr(self, "headers", {}).get("X-Better-Tools-Form")
             if (rel.endswith("/Ext/Form.xml") and mode == "open-v1" and
                     (len(raw) >= 16 * 1024 or any(key in raw for key in
-                     (b"<BaseForm", b"DocumentObject.", b"DynamicList", b"<MainAttribute>")))):
+                     (b"<BaseForm", b"DocumentObject.", b"DynamicList", b"<MainAttribute>"))) and
+                    not dump.form_indexes_ready()):
                 import form_preview
                 return form_preview.first_view(dump, rel, raw, revision(raw), metadata_stamp(dump, rel))
             if mode == "properties-v1" and rel.endswith("/Ext/Form.xml"):

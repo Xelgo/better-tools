@@ -80,6 +80,26 @@ class FormBases(unittest.TestCase):
         self.assertIn("pendingBases", view["layout"])
         self.assertNotIn("pendingBases", full)
 
+    def test_warm_open_returns_complete_document_and_rechecks_descriptors(self):
+        from types import SimpleNamespace
+        from app import Handler
+
+        def request(format):
+            handler = SimpleNamespace(headers={"X-Better-Tools-Form": format})
+            return Handler.query(handler, self.dump, "/api/document", self.rel)
+
+        self.change(self.form["doc"])
+        self.assertTrue(request("open-v1")["firstView"])
+        request("properties-v1")
+        self.assertTrue(request("open-v1")["firstView"])
+        form_preview.bases(self.dump, self.rel, None)
+        self.assertTrue(request("open-v1")["layout"]["canCreateBasedOn"])
+        self.change("Other")
+        self.assertEqual(request("open-v1"), request("compact-v1"))
+        self.assertFalse(request("open-v1")["layout"]["canCreateBasedOn"])
+        write(self.root, "Configuration.xml", descriptor("Configuration", "Other"))
+        self.assertTrue(request("open-v1")["firstView"])
+
     def test_stamps_and_replacement(self):
         for core in (reader_core.core, None):
             with self.subTest(native=bool(core)), patch.object(reader_core, "core", core):

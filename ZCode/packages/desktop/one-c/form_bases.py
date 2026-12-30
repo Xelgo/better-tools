@@ -46,6 +46,7 @@ class Index:
     def __init__(self):
         self.lock = Lock()
         self.entries = {}
+        self.indexed_configuration = None
 
     def _fallback(self, dump, rel, kind, stamp, limit):
         file = dump.path(rel)
@@ -111,7 +112,8 @@ class Index:
     def snapshot(self, dump, stop=None):
         if dump.external or not dump.path("Configuration.xml").is_file():
             return set(), {}
-        objects = {object_path(kind, name): kind for kind, name in dump.preview_configuration().objects
+        config = dump.preview_configuration()
+        objects = {object_path(kind, name): kind for kind, name in config.objects
                    if (kind in _EDITABLE or kind in _CLASSES) and name.isidentifier()}
         entries = self.read(dump, objects, stop)
         if entries is None:
@@ -120,4 +122,6 @@ class Index:
         for rel, item in entries.items():
             if item and objects[rel] in _EDITABLE:
                 refs.update(item.refs)
+        # Individual packets and cancelled scans do not prime the whole index.
+        self.indexed_configuration = config if self.entries else None
         return refs, entries

@@ -1109,6 +1109,17 @@ class Dump:
     def document_bases(self):
         return self.form_bases.snapshot(self)[0]
 
+    def form_indexes_ready(self):
+        # A scheduling hint only. The full document still checks the stamps
+        # of individual descriptors, including edits outside the IDE.
+        indexed = self.form_bases.indexed_configuration
+        if not indexed or not self._preview_commands or self.external or getattr(self, "base_dump", None):
+            return False
+        try:
+            return indexed is self.preview_configuration()
+        except (OSError, ValueError, ET.ParseError, LookupError):
+            return False
+
     def _command_owners(self):
         def stamp(file):
             try:
