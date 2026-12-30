@@ -719,6 +719,114 @@ class SnapshotOwner(unittest.TestCase):
         # Правку нельзя принять за уже известную базе.
         self.assertEqual(self.database(), LOCAL)
 
+    def two_projects_with_one_incoming_change(self):
+        """Входящая правка только в конфигурации: у обоих проектов есть ещё и локальные."""
+        ws = self.workspace(self.outside)
+        self.change(ws, op="project", kind="extension", path=str(self.addon), owner="main")
+        key = self.bind(ws)
+        self.assertEqual(self.update(ws, key), ("done", []))
+        write(self.db.trees[""], MODULE, REMOTE)
+        write(self.root, OTHER, LOCAL)
+        write(self.addon, OTHER, LOCAL)
+        return ws, key
+
+    def accept(self, ws, key, review):
+        """Решение пользователя "продолжить обновление" с переносом входящей правки в проект."""
+        self.db.loads.clear()
+        self.change(ws, op="merge", token=review.token, confirm=True, application=key,
+                    selected=[row["id"] for row in review.rows], moduleResults=[], resume=True)
+        return self.finish(ws)
+
+    def snapshot_bytes(self, ws, key, *names):
+        job = self.job(ws, key)
+        return {name: job.state_file(name).read_bytes() for name in names}
+
+    def generation_requests(self):
+        """Запросы поколения, сделанные при построении плана обновления, по вызовам Update.prepare."""
+        calls, stages = [], []
+
+        def counted(folder, base, name, *args, **options):
+            calls.append(name)
+            return self.db.generation(folder, base, name, *args, **options)
+
+        prepare = Update.prepare
+
+        def counted_prepare(update, *args, **options):
+            start = len(calls)
+            try:
+                return prepare(update, *args, **options)
+            finally:
+                stages.append(list(calls[start:]))
+
+        self.enterContext(patch("infobase_sync.generation_id", counted))
+        self.enterContext(patch.object(Update, "prepare", counted_prepare))
+        return stages
+
+    def test_extension_changed_in_base_while_the_review_is_open(self):
+        ws, key = self.two_projects_with_one_incoming_change()
+        self.assertEqual(self.update(ws, key), ("review", []))
+        review = ws.platform.review
+        self.assertEqual([row["file"] for row in review.rows], [MODULE])
+        saved = self.snapshot_bytes(ws, key, "", ADDON)
+        # Пока окно открыто, коллега правит тот же модуль расширения в базе.
+        write(self.db.trees[ADDON], MODULE, REMOTE)
+        job = self.accept(ws, key, review)
+        self.assertEqual(job["state"], "error", job)
+        self.assertIn("Во время сравнения база изменилась. Повторите синхронизацию.", job["message"])
+        self.assertFalse(self.db.loads)
+        self.assertEqual(self.snapshot_bytes(ws, key, "", ADDON), saved)
+        self.assertEqual(self.database(MODULE, ADDON), REMOTE)
+
+    def test_two_projects_load_when_the_base_is_unchanged(self):
+        ws, key = self.two_projects_with_one_incoming_change()
+        stages = self.generation_requests()
+        self.assertEqual(self.update(ws, key), ("review", []))
+        review = ws.platform.review
+        self.assertEqual([row["file"] for row in review.rows], [MODULE])
+        job = self.accept(ws, key, review)
+        self.assertEqual(job["state"], "done", job)
+        self.assertEqual(self.db.loads, [("", [OTHER]), (ADDON, [OTHER])])
+        # Один запрос на проект, повторно после подтверждения не спрашиваем.
+        self.assertEqual([sorted(stage) for stage in stages], [["", ADDON]])
+
+    def test_full_dump_of_one_project_does_not_stop_the_other(self):
+        ws, key = self.two_projects_with_one_incoming_change()
+        # Платформа не даёт частичной выгрузки: конфигурация сравнивается целиком.
+        with patch("infobase_sync.selected_files", return_value=None):
+            self.assertEqual(self.update(ws, key), ("review", []))
+            review = ws.platform.review
+            self.assertEqual([row["file"] for row in review.rows], [MODULE])
+            job = self.accept(ws, key, review)
+        self.assertEqual(job["state"], "done", job)
+        # Полная выгрузка конфигурации не мешает загрузке расширения с локальной правкой.
+        self.assertEqual([name for name, _ in self.db.loads], ["", ADDON])
+
+    def test_one_project_asks_for_its_generation_once(self):
+        ws = self.workspace(self.outside)
+        key = self.bind(ws)
+        self.assertEqual(self.update(ws, key), ("done", []))
+        write(self.db.trees[""], MODULE, REMOTE)
+        write(self.root, OTHER, LOCAL)
+        stages = self.generation_requests()
+        self.assertEqual(self.update(ws, key), ("review", []))
+        job = self.accept(ws, key, ws.platform.review)
+        self.assertEqual(job["state"], "done", job)
+        self.assertEqual(self.db.loads, [("", [OTHER])])
+        self.assertEqual(stages, [[""]])
+
+    def test_mcp_acceptance_checks_every_project_once(self):
+        ws, key = self.two_projects_with_one_incoming_change()
+        stages = self.generation_requests()
+        job = self.mcp_update(ws, action="start", confirm=True, applicationId=key)
+        self.assertEqual(job["state"], "review", job)
+        self.assertEqual([row["file"] for row in job["diffs"]], [MODULE])
+        self.db.loads.clear()
+        job = self.mcp_update(ws, action="resolve", operationId=job["operationId"], reviewToken=job["reviewToken"],
+                              decision="update", confirm=True, selected=[job["diffs"][0]["id"]])
+        self.assertEqual(job["state"], "done", job)
+        self.assertEqual([sorted(stage) for stage in stages], [["", ADDON]])
+        self.assertEqual(self.db.loads, [("", [OTHER]), (ADDON, [OTHER])])
+
     def test_first_load_of_an_extension(self):
         ws = self.workspace(self.outside)
         self.change(ws, op="project", kind="extension", path=str(self.addon), owner="main")
