@@ -126,8 +126,7 @@ function installBridge(origin, key, smoke, form, dev, version, nativePanels, cre
             throw Error("две панели не вернулись");
           await probe("return two");
           result.panelReturned = !detached("navigator") && !detached("inspector");
-          for (let i = 0; i < 60 && child && !child.closed; i++) await sleep(50);
-          result.panelClosed = child?.closed === true;
+          result.panelClosed = await waitFor(() => child?.closed === true);
           notify("probe", "detached panels returned");
         } catch (error) {
           result.panelError = String(error);
