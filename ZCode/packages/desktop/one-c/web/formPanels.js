@@ -177,6 +177,24 @@ $("refreshExtensionForm").onclick = () => {
 function paintPanelRows(panel) {
   for (const { host, rows } of panel) host.innerHTML = rows.join("");
 }
+// Перерисовка заменяет строки под клавиатурой. Запоминаем строку по её идентификатору и возвращаем
+// фокус на неё, если он ушёл на страницу. Уход в другой элемент (например, в поле фильтра) отменяет возврат.
+// Отложенная перерисовка получает прежний идентификатор через move, если состав строк пересчитан.
+window.rememberRowFocus = function rememberRowFocus(t) {
+  for (const [panel, key] of [["formData", "field"], ["outline", "ref"]]) {
+    const host = $(panel);
+    const doc = host.ownerDocument;
+    const row = doc.activeElement;
+    const id = row?.dataset[key];
+    if (!id || !host.contains(row)) continue;
+    return (move = null) => {
+      const target = move ? move(id) : id;
+      if (!target || row.isConnected || doc.activeElement !== doc.body || active !== t ||
+          host.ownerDocument !== doc) return;
+      host.querySelector(`button[data-${key}="${CSS.escape(target)}"]`)?.focus({ preventScroll: true });
+    };
+  }
+};
 function* formElements(t, groups, lineage, focus, incremental) {
   const q = normalized(t.outlineQuery);
   const outline = $("outline");
@@ -313,7 +331,12 @@ function attributeActions(t, node, member) {
 }
 
 function* formDataRows(t, groups, focus) {
-  const refresh = () => paintPanelRows(formDataRows(t, groups, false));
+  // Повторная отрисовка одного списка: обновление ветки владельца и раскрытие ссылочных полей.
+  const refresh = () => {
+    const restore = window.rememberRowFocus(t);
+    paintPanelRows(formDataRows(t, groups, false));
+    restore?.();
+  };
   const host = $("formData");
   const top = host.scrollTop;
   const tab = t.dataPane;
@@ -464,8 +487,10 @@ function* formDataRows(t, groups, focus) {
     t.loadingAttributeSources = doc;
     Promise.all([...loading].map(source => bslContext.expandMetadata(source))).then(() => {
       if (active !== t || t.doc !== doc) return;
+      const restore = window.rememberRowFocus(t);
       paintOutline(t);
       paintForm(t);
+      restore?.();
     }).catch(err => {
       if (active === t && t.doc === doc) status(err.message,true);
     }).finally(() => {
@@ -617,8 +642,10 @@ function scheduleFormEdit(t, node, prop) {
   }
   const redraw = () => {
     if (active !== t) return;
+    const restore = t.pendingOutline ? window.rememberRowFocus(t) : null;
     if (t.pendingOutline) paintOutline(t);
     paintForm(t);
+    restore?.();
   };
   if (sizeEdit) t.previewTimer = setTimeout(redraw, 120);
   else if (["text", "multiline"].includes(prop.kind)) t.previewTimer = setTimeout(redraw, 300);
@@ -668,7 +695,11 @@ window.paintFormPanels = (t,groups,lineage,focus,previous) => {
   };
   if (t.firstPanels) {
     delete t.firstPanels;
-    t.panelsReady = formOpening.panels(t, elements, data, finish);
+    const restore = window.rememberRowFocus(t);
+    t.panelsReady = formOpening.panels(t, elements, data, () => {
+      finish();
+      restore?.();
+    });
     return;
   }
   paintPanelRows(elements);

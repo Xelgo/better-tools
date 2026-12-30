@@ -36,6 +36,9 @@ CODE = """Процедура СтрокиПриИзменении(Элемент
     // Элементы.Строки
 КонецПроцедуры
 """
+# The owner descriptor gains a field: the form panes show the new composition of the related attribute.
+OWNER_FIELDS = [('0b4b9f0c-5f4a-4b3b-9a9e-2f6a6f2a1c11', "Новый"),
+                ('7d3e6a52-1c4f-4d9b-8f0a-6b5c2e1d4a73', "Ещё")]
 
 
 class RenameItem(unittest.TestCase):
@@ -450,6 +453,44 @@ EndProcedure
         page.keyboard.press("Alt+Shift+Delete")
         page.click(".question .yes")
         expect(command).to_have_count(0)
+
+    def test_focus_after_owner_change(self):
+        owner = self.root / (self.rel.split("/Forms/")[0] + ".xml")
+        url = self.enterContext(reader(self.root))
+        browser = self.enterContext(sync_playwright()).chromium.launch()
+        self.addCleanup(browser.close)
+        page = browser.new_page(viewport={"width": 1500, "height": 950})
+        page.set_default_timeout(8000)
+        page.goto(url)
+        page.wait_for_selector("#tree .row")
+        # The card of the owner is open: reading its branch after the change reaches the form panes.
+        owner_rel = self.rel.split("/Forms/")[0] + ".xml"
+        page.evaluate("path => window.openReference(path)", owner_rel)
+        page.wait_for_function("path => tabs.some(t => t.mode === 'object' && t.path === path && t.ready)",
+                               arg=owner_rel)
+        page.evaluate("path => window.openReference(path)", self.form + ".xml")
+        page.wait_for_function("active?.mode === 'form' && active.ready")
+
+        def refresh(row, text):
+            before = row.element_handle()
+            owner.write_bytes(owner.read_bytes().replace(
+                b"<ChildObjects>", b"<ChildObjects>" + text.encode(), 1))
+            page.wait_for_function("""row => !row.isConnected &&
+                !!$('formData').querySelector('[data-field="' + row.dataset.field + '"]')""", arg=before)
+
+        def attribute(uid, name):
+            return (f'<Attribute uuid="{uid}"><Properties><Name>{name}</Name><Comment/>'
+                    '<Type><Type>xs:string</Type></Type></Properties><ChildObjects/></Attribute>')
+
+        item = page.locator("#formData [data-field]").first
+        item.click()
+        expect(item).to_be_focused()
+        refresh(item, attribute(*OWNER_FIELDS[0]))
+        expect(item).to_be_focused()
+        search = page.locator("#dataFilter")
+        search.focus()
+        refresh(item, attribute(*OWNER_FIELDS[1]))
+        expect(search).to_be_focused()
 
     def test_command_action_and_removal(self):
         self.file.write_bytes(self.file.read_bytes().replace(
