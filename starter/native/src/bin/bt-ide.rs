@@ -2,6 +2,9 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 #[path = "desktop/dialogs.rs"]
 mod dialogs;
+#[cfg(target_os = "macos")]
+#[path = "desktop/menu.rs"]
+mod menu;
 #[path = "desktop/reader.rs"]
 mod reader;
 #[path = "desktop/instance.rs"]
@@ -34,6 +37,8 @@ enum Ui {
     Title(String),
     Debug(bool),
     Reload,
+    #[cfg(target_os = "macos")]
+    Quit,
 }
 
 struct ChangeRequest {
@@ -167,6 +172,15 @@ fn reply(win: &Window, web: &WebView, url: &str, action: &str, msg: &Value) {
 fn run(smoke: bool, playwright: bool) -> Result<()> {
     let profile = settings(playwright)?;
     let mut events = EventLoopBuilder::<Ui>::with_user_event().build();
+    // The menu must exist before the web view becomes the first responder: AppKit passes
+    // Cmd+C, Cmd+V and Cmd+X to the page only through its items.
+    #[cfg(target_os = "macos")]
+    let menu = {
+        let quit = events.create_proxy();
+        menu::install(move || {
+            let _ = quit.send_event(Ui::Quit);
+        })
+    };
     let mut target = env::var_os("ZCODE_1C_ROOT").filter(|s| !s.is_empty())
         .or_else(|| env::args_os().skip(1).find(|s| !s.to_string_lossy().starts_with('-')))
         .map(PathBuf::from);
@@ -302,6 +316,23 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
                     }
                     "requestClose" => guard.start(&web, false),
                     "requestReload" => guard.start(&web, true),
+                    // The page knows its language: the native menu follows document.documentElement.lang.
+                    "language" => {
+                        #[cfg(target_os = "macos")]
+                        {
+                            menu::language(data.as_str().unwrap_or(""));
+                            menu.translate();
+                        }
+                        // Elsewhere the page draws the menu itself.
+                        #[cfg(not(target_os = "macos"))]
+                        let _ = data;
+                    }
+                    // WebKit shows an extra "Paste" bubble for a clipboard read in the page.
+                    #[cfg(target_os = "macos")]
+                    "paste" => menu::paste(),
+                    // window.alert does nothing in the web view on macOS.
+                    #[cfg(target_os = "macos")]
+                    "about" => menu::about(),
                     "minimize" => win.set_minimized(true),
                     "maximize" => win.set_maximized(!win.is_maximized()),
                     "zoom" => {
@@ -331,6 +362,15 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
                 }
             }
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
+                if !ready {
+                    *flow = ControlFlow::Exit;
+                } else {
+                    guard.start(&web, false);
+                }
+            }
+            // Quit asks the page about unsaved text exactly as the window button does.
+            #[cfg(target_os = "macos")]
+            Event::UserEvent(Ui::Quit) => {
                 if !ready {
                     *flow = ControlFlow::Exit;
                 } else {

@@ -51,7 +51,7 @@ fn main() {
             (&application, "Скрыть Better Tools Starter", "Hide Better Tools Starter", "h", cmd, sel!(hide:)),
             (&application, "Скрыть остальные", "Hide Others", "h", cmd | Keys::Option, sel!(hideOtherApplications:)),
             (&application, "Показать все", "Show All", "", cmd, sel!(unhideAllApplications:)),
-            (&application, "Завершить Better Tools Starter", "Quit Better Tools Starter", "q", cmd, sel!(quitStarter:)),
+            (&application, "Завершить Better Tools Starter", "Quit Better Tools Starter", "q", cmd, sel!(quitApplication:)),
             (&edit, "Отменить", "Undo", "z", cmd, sel!(undo:)),
             (&edit, "Повторить", "Redo", "z", cmd | Keys::Shift, sel!(redo:)),
             (&edit, "Вырезать", "Cut", "x", cmd, sel!(cut:)),
