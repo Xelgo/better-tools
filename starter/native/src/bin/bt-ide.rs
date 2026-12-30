@@ -61,10 +61,13 @@ struct ChangeRequest {
 
 impl ChangeRequest {
     fn accept(self, win: &Window, web: &WebView, permit: &AtomicBool, flow: &mut ControlFlow,
-              reader: &mut Option<Reader>) {
+              reader: &mut Option<Reader>, panels: &panels::Panels) {
         if self.reload {
             permit.store(true, Ordering::Release);
-            if web.reload().is_err() {
+            if web.reload().is_ok() {
+                // The detached panels hold nodes of the document that goes away.
+                panels.close_all();
+            } else {
                 permit.store(false, Ordering::Release);
             }
             quit::answer(false);
@@ -96,7 +99,7 @@ impl ChangeGuard {
         if self.pending.is_some() { return; }
         self.sequence += 1;
         let id = self.sequence;
-        let sent = web.evaluate_script(&format!("window.btDesktop.checkChanges({id})")).is_ok();
+        let sent = web.evaluate_script(&format!("window.btDesktop.checkChanges({id},{reload})")).is_ok();
         let wait = if sent { Duration::from_secs(5) } else { Duration::ZERO };
         self.pending = Some(ChangeRequest { id, reload, deadline: Instant::now() + wait });
     }
@@ -238,7 +241,8 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
     let initial = if file.is_dir() {
         json!({"root":dunce::canonicalize(&file)?})
     } else {
-        reader.locate(&file)?
+        // A file that cannot be opened must not take the others of the same launch with it.
+        reader.locate(&file).inspect_err(|_| for rest in &spread { launch_file(rest); })?
     };
     let root = Path::new(initial["root"].as_str().context("Нет папки проекта")?);
     let folder = window_folder(&profile, root)?;
@@ -360,9 +364,6 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
                         loaded = true;
                         permit.store(false, Ordering::Release);
                         language = data.as_str().unwrap_or("ru").to_owned();
-                        // A reloaded page has lost its detached panels: their windows hold nodes
-                        // of the document that is gone.
-                        panels.close_all();
                         if !ready {
                             ready = true;
                             eprintln!("Better Tools IDE: started");
@@ -432,7 +433,7 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
                         if let Some(request) = guard.finish(data["id"].as_u64()) {
                             if data["allowed"] == true || dialogs::confirm_close(&win, &language, false, request.reload) {
                                 loaded = false;
-                                request.accept(&win, &web, &permit, flow, &mut reader);
+                                request.accept(&win, &web, &permit, flow, &mut reader, &panels);
                             } else {
                                 // A refusal of a quit keeps the window and cancels a logout.
                                 quit::answer(false);
@@ -456,12 +457,10 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
             }
             // The Dock, a quit Apple event, `osascript -e quit` and logout ask AppKit first.
             Event::UserEvent(Ui::Quit) => {
-                if !ready {
-                    // No page yet, so there is no unsaved text to ask about.
-                    finish_close(&win, flow, &mut reader);
-                } else if !loaded {
+                if ready && !loaded {
                     deferred.get_or_insert(Instant::now() + Duration::from_secs(5));
                 } else {
+                    // The first page takes edits before it reports "ready", so it is asked at once.
                     // With a question already open its answer ends this request as well.
                     guard.start(&web, false);
                 }
@@ -470,9 +469,7 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
                 if window_id == win.id() {
                     // Only the window of the IDE starts the unsaved-work check. A close event of a
                     // panel that is already gone must not close the IDE.
-                    if !ready {
-                        *flow = ControlFlow::Exit;
-                    } else if !loaded {
+                    if ready && !loaded {
                         deferred.get_or_insert(Instant::now() + Duration::from_secs(5));
                     } else {
                         guard.start(&web, false);
@@ -511,7 +508,7 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
                 } else if let Some(request) = guard.expired(Instant::now()) {
                     if dialogs::confirm_close(&win, &language, true, request.reload) {
                         loaded = false;
-                        request.accept(&win, &web, &permit, flow, &mut reader);
+                        request.accept(&win, &web, &permit, flow, &mut reader, &panels);
                     } else {
                         quit::answer(false);
                     }

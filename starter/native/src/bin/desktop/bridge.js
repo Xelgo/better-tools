@@ -40,11 +40,13 @@ function installBridge(origin, key, smoke, form, dev, version, nativePanels, cre
       if (message) entry?.reject(Error(message));
       else entry?.resolve(value);
     },
-    async checkChanges(id) {
+    async checkChanges(id, reload) {
       // Ask the IDE's own beforeunload handlers, including pending writes and unsaved tabs.
       try {
         await Promise.race([Promise.resolve(window.flushTabs?.()), new Promise(r => setTimeout(r, 2000))]);
       } finally {
+        // Drafts kept for a reload survive only that reload, not the end of the program.
+        if (!reload) window.ideLanguage?.cancelReload();
         const allowed = window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
         notify("checked", { id, allowed });
       }

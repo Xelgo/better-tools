@@ -61,7 +61,7 @@ mod platform {
     static CLOSING: AtomicBool = AtomicBool::new(false);
     /// AppKit waits for the answer of `applicationShouldTerminate:`.
     static PENDING: AtomicBool = AtomicBool::new(false);
-    /// The answer is on its way: a repeated request waits for the same one.
+    /// The answer is on its way: it is sent once.
     static ANSWERED: AtomicBool = AtomicBool::new(false);
     /// The answer the timer sends.
     static DECISION: AtomicBool = AtomicBool::new(false);
@@ -151,8 +151,9 @@ mod platform {
             return Reply::TerminateCancel;
         }
         if PENDING.load(Ordering::Acquire) {
-            // The question is open or its answer is on the way: AppKit waits for that one.
-            return Reply::TerminateLater;
+            // The question is open or its answer is on the way, and that one answer ends the
+            // first request. A second promise would never be kept.
+            return Reply::TerminateCancel;
         }
         if CLOSING.load(Ordering::Acquire) {
             return Reply::TerminateNow;
