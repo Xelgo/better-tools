@@ -249,14 +249,31 @@ class Bundle(Folder):
         app = self.application(self.root / "Better Tools Starter.app")
         exe = app / "Contents/MacOS" / app.stem
         with patch.object(macos, "sign"), patch.object(subprocess, "check_output") as inspect:
-            for version in ("11.0", "13.2.1"):
+            # The system WebKit must know the calls of the web code, even where the binary would run.
+            for version, minimum in (("11.0", macos.WEBKIT_MINIMUM), ("13.2.1", "13.2.1")):
                 inspect.return_value = f"  cmd LC_BUILD_VERSION\n    minos {version}\n      sdk 15.4\n"
-                native.bundle_native(exe, "1.2.3", "starter")
+                native.bundle_native(exe, "1.2.3", "ide")
                 inspect.assert_called_with(["xcrun", "vtool", "-show-build", exe], text=True)
-                self.assertEqual(self.info(app)["LSMinimumSystemVersion"], version)
+                self.assertEqual(self.info(app)["LSMinimumSystemVersion"], minimum)
+            # The starter has no web code and keeps the deployment target of its binary.
+            inspect.return_value = "  cmd LC_BUILD_VERSION\n    minos 11.0\n      sdk 15.4\n"
+            native.bundle_native(exe, "1.2.3", "starter")
+            self.assertEqual(self.info(app)["LSMinimumSystemVersion"], "11.0")
             inspect.return_value = "sdk 15.4"
             with self.assertRaises(ValueError):
                 native.bundle_native(exe, "1.2.3", "starter")
+
+    def test_bsl_files_open_with_the_application_only_on_request(self):
+        app = self.application(self.root / "Better Tools IDE.app")
+        exe = app / "Contents/MacOS" / app.stem
+        with patch.object(macos, "sign"), patch.object(subprocess, "check_output") as inspect:
+            inspect.return_value = "  cmd LC_BUILD_VERSION\n    minos 12.0\n      sdk 15.4\n"
+            native.bundle_native(exe, "1.2.3", "ide")
+            self.assertEqual(self.info(app)["CFBundleDocumentTypes"], [dict(
+                CFBundleTypeName="1C:Enterprise module", CFBundleTypeRole="Editor",
+                LSHandlerRank="Alternate", CFBundleTypeExtensions=["bsl"])])
+            native.bundle_native(exe, "1.2.3", "starter")
+            self.assertNotIn("CFBundleDocumentTypes", self.info(app))
 
     @unittest.skipUnless(sys.platform == "darwin" and os.getenv("BT_STARTER"), "macOS starter build")
     def test_native_deployment_target(self):

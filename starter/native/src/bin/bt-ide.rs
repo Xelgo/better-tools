@@ -11,6 +11,10 @@ mod panels;
 mod reader;
 #[path = "desktop/instance.rs"]
 mod instance;
+#[path = "desktop/launch.rs"]
+mod launch;
+#[path = "desktop/quit.rs"]
+mod quit;
 
 use instance::{incoming, single_instance, window_folder};
 
@@ -39,7 +43,6 @@ enum Ui {
     Title(String),
     Debug(bool),
     Reload,
-    #[cfg(target_os = "macos")]
     Quit,
     /// A panel window waits for the event loop that owns the native windows.
     PanelOpen,
@@ -52,17 +55,27 @@ struct ChangeRequest {
 }
 
 impl ChangeRequest {
-    fn accept(self, win: &Window, web: &WebView, permit: &AtomicBool, flow: &mut ControlFlow) {
+    fn accept(self, win: &Window, web: &WebView, permit: &AtomicBool, flow: &mut ControlFlow,
+              reader: &mut Option<Reader>) {
         if self.reload {
             permit.store(true, Ordering::Release);
             if web.reload().is_err() {
                 permit.store(false, Ordering::Release);
             }
+            quit::answer(false);
         } else {
-            win.set_visible(false);
-            *flow = ControlFlow::Exit;
+            finish_close(win, flow, reader);
         }
     }
+}
+
+// A confirmed close hides the window and stops the server before the loop ends,
+// then releases a quit request that AppKit may still be waiting for.
+fn finish_close(win: &Window, flow: &mut ControlFlow, reader: &mut Option<Reader>) {
+    win.set_visible(false);
+    drop(reader.take());
+    *flow = ControlFlow::Exit;
+    quit::answer(true);
 }
 
 #[derive(Default)]
@@ -176,6 +189,8 @@ fn reply(win: &Window, web: &WebView, url: &str, action: &str, msg: &Value) {
 fn run(smoke: bool, playwright: bool) -> Result<()> {
     let profile = settings(playwright)?;
     let mut events = EventLoopBuilder::<Ui>::with_user_event().build();
+    let wake = events.create_proxy();
+    quit::install(move || wake.send_event(Ui::Quit).is_ok());
     // The menu must exist before the web view becomes the first responder: AppKit passes
     // Cmd+C, Cmd+V and Cmd+X to the page only through its items.
     #[cfg(target_os = "macos")]
@@ -188,6 +203,19 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
     let mut target = env::var_os("ZCODE_1C_ROOT").filter(|s| !s.is_empty())
         .or_else(|| env::args_os().skip(1).find(|s| !s.to_string_lossy().starts_with('-')))
         .map(PathBuf::from);
+    // macOS hands a file opened from Finder to the launch sequence. The window
+    // must not appear before the answer, and tao cannot run its loop twice: the
+    // control flow of a first run stays "exit" in a static. The launch is
+    // completed here instead, and the paths come from the delegate itself.
+    let mut spread = Vec::new();
+    if target.is_none() && !smoke {
+        let mut opened = launch::opened().into_iter();
+        if let Some(first) = opened.next() {
+            // The first file opens in this window, the others arrive as a second launch.
+            spread.extend(opened);
+            target = Some(first);
+        }
+    }
     let win = WindowBuilder::new().with_title("Better Tools IDE")
         .with_visible(!smoke && target.is_none())
         .with_inner_size(LogicalSize::new(1260.0, 850.0))
@@ -207,7 +235,10 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
     };
     let root = Path::new(initial["root"].as_str().context("Нет папки проекта")?);
     let folder = window_folder(&profile, root)?;
-    let Some(_lock) = single_instance(&folder, &initial)? else {
+    let lock = single_instance(&folder, &initial)?;
+    // The other files of one launch reach this window as a second launch does.
+    for rest in spread { launch_file(&rest); }
+    let Some(_lock) = lock else {
         ensure!(!smoke, "Для проверки требуется отдельная рабочая область.");
         return Ok(());
     };
@@ -281,10 +312,13 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
     let mut loaded = false;
     let mut pending = Some(initial.clone());
     let mut next = Instant::now();
+    // The close of the window and of the program stops the server inside the loop.
+    let mut reader = Some(reader);
     let mut guard = ChangeGuard::default();
     let mut language = String::from("ru");
     let mut zoom = 10_i32;
     let mut result = Ok(());
+    quit::started();
     events.run_return(|event, event_loop, flow| {
         *flow = ControlFlow::WaitUntil(next);
         match event {
@@ -359,7 +393,10 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
                         if let Some(request) = guard.finish(data["id"].as_u64()) {
                             if data["allowed"] == true || dialogs::confirm_close(&win, &language, false, request.reload) {
                                 loaded = false;
-                                request.accept(&win, &web, &permit, flow);
+                                request.accept(&win, &web, &permit, flow, &mut reader);
+                            } else {
+                                // A refusal of a quit keeps the window and cancels a logout.
+                                quit::answer(false);
                             }
                         }
                     }
@@ -378,6 +415,18 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
                     action => reply(&win, &web, &url, action, &message),
                 }
             }
+            // The Dock, a quit Apple event, `osascript -e quit` and logout ask AppKit first.
+            Event::UserEvent(Ui::Quit) => {
+                if !ready {
+                    // No page yet, so there is no unsaved text to ask about.
+                    finish_close(&win, flow, &mut reader);
+                } else if guard.pending.is_some() {
+                    // A question is open: its answer must not be lost.
+                    quit::answer(false);
+                } else {
+                    guard.start(&web, false);
+                }
+            }
             Event::WindowEvent { window_id, event: WindowEvent::CloseRequested, .. } => {
                 match panels.close_requested(window_id) {
                     // The panel keeps its nodes while its window is on screen: the page returns
@@ -392,15 +441,6 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
                     None => guard.start(&web, false),
                 }
             }
-            // Quit asks the page about unsaved text exactly as the window button does.
-            #[cfg(target_os = "macos")]
-            Event::UserEvent(Ui::Quit) => {
-                if !ready {
-                    *flow = ControlFlow::Exit;
-                } else {
-                    guard.start(&web, false);
-                }
-            }
             Event::Opened { urls } => {
                 for url in urls {
                     if let Ok(path) = url.to_file_path() { launch_file(&path); }
@@ -409,7 +449,7 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
             Event::MainEventsCleared if Instant::now() >= next => {
                 next = Instant::now() + Duration::from_millis(350);
                 *flow = ControlFlow::WaitUntil(next);
-                if reader.stopped() {
+                if reader.as_mut().is_some_and(|reader| reader.stopped()) {
                     result = Err(anyhow::anyhow!("Сервер IDE завершился."));
                     *flow = ControlFlow::Exit;
                 } else if smoke && Instant::now() >= deadline {
@@ -418,7 +458,9 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
                 } else if let Some(request) = guard.expired(Instant::now()) {
                     if dialogs::confirm_close(&win, &language, true, request.reload) {
                         loaded = false;
-                        request.accept(&win, &web, &permit, flow);
+                        request.accept(&win, &web, &permit, flow, &mut reader);
+                    } else {
+                        quit::answer(false);
                     }
                 } else if loaded && guard.pending.is_none() {
                     incoming(&folder, root, &win, &web);
@@ -427,6 +469,8 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
             _ => {}
         }
     });
+    // A quit request from now on must not wait for an answer.
+    quit::closing();
     // Reader shutdown may take several seconds. Never leave an empty native
     // window on screen after WebView has released its drawing surface.
     win.set_visible(false);
