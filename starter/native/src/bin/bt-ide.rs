@@ -60,30 +60,32 @@ struct ChangeRequest {
 }
 
 impl ChangeRequest {
+    // True when the page is really being reloaded.
     fn accept(self, win: &Window, web: &WebView, permit: &AtomicBool, flow: &mut ControlFlow,
-              reader: &mut Option<Reader>, panels: &panels::Panels) {
+              reader: &mut Option<Reader>, panels: &panels::Panels) -> bool {
         if self.reload {
             permit.store(true, Ordering::Release);
-            if web.reload().is_ok() {
+            let started = web.reload().is_ok();
+            if started {
                 // The detached panels hold nodes of the document that goes away.
                 panels.close_all();
             } else {
                 permit.store(false, Ordering::Release);
             }
             quit::answer(false);
+            started
         } else {
             finish_close(win, flow, reader);
+            false
         }
     }
 }
 
-// A confirmed close hides the window and stops the server before the loop ends,
-// then releases a quit request that AppKit may still be waiting for.
+// A confirmed close hides the window and stops the server before the loop ends.
 fn finish_close(win: &Window, flow: &mut ControlFlow, reader: &mut Option<Reader>) {
     win.set_visible(false);
     drop(reader.take());
     *flow = ControlFlow::Exit;
-    quit::answer(true);
 }
 
 #[derive(Default)]
@@ -238,17 +240,19 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
     }
     let file = target.context("Укажите рабочую область")?;
     let reader = Reader::new(&profile)?;
+    // The other files of one launch reach this window as a second launch does. A file that cannot
+    // be opened must not take them with it.
+    let others = || for rest in &spread { launch_file(rest); };
     let initial = if file.is_dir() {
         json!({"root":dunce::canonicalize(&file)?})
     } else {
-        // A file that cannot be opened must not take the others of the same launch with it.
-        reader.locate(&file).inspect_err(|_| for rest in &spread { launch_file(rest); })?
+        reader.locate(&file).inspect_err(|_| others())?
     };
     let root = Path::new(initial["root"].as_str().context("Нет папки проекта")?);
-    let folder = window_folder(&profile, root)?;
-    let lock = single_instance(&folder, &initial)?;
-    // The other files of one launch reach this window as a second launch does.
-    for rest in spread { launch_file(&rest); }
+    let folder = window_folder(&profile, root).inspect_err(|_| others())?;
+    let lock = single_instance(&folder, &initial);
+    others();
+    let lock = lock?;
     let Some(_lock) = lock else {
         ensure!(!smoke, "Для проверки требуется отдельная рабочая область.");
         return Ok(());
@@ -328,6 +332,7 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
     let mut pending = Some(initial.clone());
     let mut next = Instant::now();
     // A reloaded page has not restored the drafts yet: its answer about them would be wrong.
+    let mut reloading = false;
     let mut deferred: Option<Instant> = None;
     // The close of the window and of the program stops the server inside the loop.
     let mut reader = Some(reader);
@@ -362,6 +367,7 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
                 match message["action"].as_str().unwrap_or("") {
                     "ready" => {
                         loaded = true;
+                        reloading = false;
                         permit.store(false, Ordering::Release);
                         language = data.as_str().unwrap_or("ru").to_owned();
                         if !ready {
@@ -400,6 +406,9 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
                             "panels": shown,
                         }));
                     }
+                    "requestClose" if reloading => {
+                        deferred.get_or_insert(Instant::now() + Duration::from_secs(5));
+                    }
                     "requestClose" => guard.start(&web, false),
                     "requestReload" => guard.start(&web, true),
                     // The page knows its language: the native menu follows document.documentElement.lang.
@@ -432,8 +441,8 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
                     "checked" => {
                         if let Some(request) = guard.finish(data["id"].as_u64()) {
                             if data["allowed"] == true || dialogs::confirm_close(&win, &language, false, request.reload) {
-                                loaded = false;
-                                request.accept(&win, &web, &permit, flow, &mut reader, &panels);
+                                reloading = request.accept(&win, &web, &permit, flow, &mut reader, &panels);
+                                loaded = loaded && !reloading;
                             } else {
                                 // A refusal of a quit keeps the window and cancels a logout.
                                 quit::answer(false);
@@ -457,7 +466,7 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
             }
             // The Dock, a quit Apple event, `osascript -e quit` and logout ask AppKit first.
             Event::UserEvent(Ui::Quit) => {
-                if ready && !loaded {
+                if reloading {
                     deferred.get_or_insert(Instant::now() + Duration::from_secs(5));
                 } else {
                     // The first page takes edits before it reports "ready", so it is asked at once.
@@ -469,7 +478,7 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
                 if window_id == win.id() {
                     // Only the window of the IDE starts the unsaved-work check. A close event of a
                     // panel that is already gone must not close the IDE.
-                    if ready && !loaded {
+                    if reloading {
                         deferred.get_or_insert(Instant::now() + Duration::from_secs(5));
                     } else {
                         guard.start(&web, false);
@@ -507,8 +516,8 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
                     }
                 } else if let Some(request) = guard.expired(Instant::now()) {
                     if dialogs::confirm_close(&win, &language, true, request.reload) {
-                        loaded = false;
-                        request.accept(&win, &web, &permit, flow, &mut reader, &panels);
+                        reloading = request.accept(&win, &web, &permit, flow, &mut reader, &panels);
+                        loaded = loaded && !reloading;
                     } else {
                         quit::answer(false);
                     }
@@ -518,9 +527,9 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
             }
             _ => {}
         }
+        // AppKit does not leave its own loop, nor lets this one end, without an answer.
+        if matches!(*flow, ControlFlow::ExitWithCode(_)) { quit::closing(); }
     });
-    // A quit request from now on must not wait for an answer.
-    quit::closing();
     // Reader shutdown may take several seconds. Never leave an empty native
     // window on screen after WebView has released its drawing surface.
     win.set_visible(false);
