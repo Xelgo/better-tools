@@ -17,7 +17,7 @@ GTK = """() => {
 }"""
 MAC = """() => {
     Object.defineProperty(window, "btDesktop", {value: {calls: [],
-        menuKey(letter) { this.calls.push(letter); }}});
+        menuKey(id, letter) { this.calls.push(id + ":" + letter); }}});
     Object.defineProperty(navigator, "platform", {get: () => "MacIntel"});
 }"""
 # WebKitGTK has no key code for a Cyrillic letter.
@@ -156,7 +156,9 @@ class KeyLayout(Browser):
 
     def calls(self, page):
         """The letters that the page handed to the shell."""
-        return page.evaluate("window.btDesktop.calls")
+        calls = page.evaluate("window.btDesktop.calls")
+        self.assertTrue(all(call.startswith("navigator:") for call in calls), calls)
+        return [call.partition(":")[2] for call in calls]
 
     def select_all(self, frame):
         frame.evaluate(SELECT)
@@ -209,6 +211,10 @@ class KeyLayout(Browser):
                 with self.subTest(key=key):
                     self.assertTrue(self.press(window, code, key, metaKey=True))
             self.assertEqual(self.calls(page), [letter for _, letter in KEYS])
+            # A key without a letter is not a key of the menu, and a held key hides the window once.
+            self.assertFalse(self.press(window, "End", "End", metaKey=True))
+            self.assertTrue(self.press(window, "KeyH", "h", metaKey=True, repeat=True))
+            self.assertEqual(len(self.calls(page)), len(KEYS))
             # The Russian layout gives another letter for the same key.
             self.assertTrue(self.press(window, "KeyC", "с", metaKey=True))
             self.assertEqual(self.calls(page)[-1], "c")
@@ -261,6 +267,24 @@ class KeyLayout(Browser):
                     self.select_all(page)
                     self.assertFalse(self.press(page, "KeyC", "c", **keys))
                     self.assertFalse(self.press(page, "KeyX", "x", **keys))
+
+    def test_selected_text_of_a_frame_is_copied(self):
+        """The preview of a form passes on the keys of its frame: the selection there counts."""
+        with self.session() as page:
+            self.mac(page)
+            page.evaluate("""() => {
+                const frame = document.createElement("iframe");
+                frame.id = "keyFrame";
+                document.body.append(frame);
+                frame.contentDocument.body.append("text");
+                frame.focus();
+            }""")
+            self.assertTrue(self.press(page, "KeyC", "c", metaKey=True))
+            page.evaluate("""() => {
+                const { contentDocument: doc, contentWindow: win } = document.getElementById("keyFrame");
+                win.getSelection().selectAllChildren(doc.body);
+            }""")
+            self.assertFalse(self.press(page, "KeyC", "c", metaKey=True))
 
     def test_panel_empty_copy(self):
         """A panel keeps the clipboard as the main window does."""

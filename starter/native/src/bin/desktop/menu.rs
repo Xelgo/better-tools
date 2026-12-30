@@ -81,8 +81,8 @@ pub fn paste() {
     unsafe { app.sendAction_to_from(sel!(paste:), None, None) };
 }
 
-/// The letters of the menu that the page of a detached panel hands to the shell: the keys that
-/// AppKit would give to the menu of the application, which the window of a panel has not.
+/// The letters of the menu that the page of a detached panel hands to the shell: WebKit does not
+/// pass them on to the menu there.
 pub const PANEL_KEYS: [&str; 7] = ["a", "c", "x", "v", "h", "m", "q"];
 
 /// Runs the item of the main menu that has this letter with Command alone, as the menu itself

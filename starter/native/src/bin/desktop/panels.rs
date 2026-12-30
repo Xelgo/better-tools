@@ -314,19 +314,17 @@ mod native {
             self.0.borrow().opened
         }
 
-        /// Whether the key window is the window of the IDE or the window of a panel. The page
-        /// hands a key of the system menu to the shell long after the key itself, so by then the
-        /// user may have gone to another window.
+        /// Whether the window of this panel has the keyboard. The page hands a key of the menu to
+        /// the shell after the key itself, so by then the user may have gone to another window.
         #[cfg(target_os = "macos")]
-        pub fn key_window(&self, main: usize) -> bool {
-            use objc2::MainThreadMarker;
-            use objc2_app_kit::{NSApplication, NSWindow};
+        pub fn is_key(&self, id: &str) -> bool {
+            use objc2_app_kit::NSWindow;
             use tao::platform::macos::WindowExtMacOS;
-            let Some(mtm) = MainThreadMarker::new() else { return false };
-            let Some(key) = NSApplication::sharedApplication(mtm).keyWindow() else { return false };
-            let key = (&*key as *const NSWindow) as usize;
-            key == main
-                || self.0.borrow().open.iter().any(|panel| panel.window.ns_window() as usize == key)
+            let state = self.0.borrow();
+            let Some(panel) = state.open.iter().find(|panel| panel.id == id) else { return false };
+            // SAFETY: tao owns the window, and the panel keeps it alive during this call.
+            let window = unsafe { &*(panel.window.ns_window() as *const NSWindow) };
+            window.isKeyWindow()
         }
     }
 

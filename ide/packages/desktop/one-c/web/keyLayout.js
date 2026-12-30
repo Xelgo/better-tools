@@ -7,13 +7,13 @@
 // itself, and only in a field: the editor keeps its own stack.
 //
 // The page also takes the keys that would otherwise reach nobody: a copy or a cut of nothing
-// wipes the clipboard, and the window of a detached panel has no menu of the application. Both
-// go to the shell, which has the menu.
+// wipes the clipboard, and the menu does not get the keys of a detached panel. The first is
+// stopped, the second goes to the shell, which runs the item of the menu.
 window.keyLayout = (() => {
   const signs = { Backquote: 192, Minus: 189, Equal: 187, BracketLeft: 219, BracketRight: 221,
     Backslash: 220, Semicolon: 186, Quote: 222, Comma: 188, Period: 190, Slash: 191 };
   /** The letters of the system menu that the shell runs for the window of a panel. */
-  const menu = "acxvhmq";
+  const menu = /^[acxvhmq]$/;
   /** The letters that are one action: a held key must not repeat them. */
   const single = "hmq";
   const letter = char => [...char].length === 1 && /\p{L}/u.test(char);
@@ -66,7 +66,10 @@ window.keyLayout = (() => {
   function emptyCopy(event) {
     const key = keyLetter(event);
     if (key !== "c" && key !== "x") return false;
-    const target = event.target;
+    // The preview of a form passes on the keys of its frame: the text is selected there.
+    const focused = event.target.ownerDocument.activeElement;
+    const frame = focused?.tagName === "IFRAME" ? focused.contentDocument : null;
+    const target = frame ? frame.activeElement || frame.body : event.target;
     if (target.closest?.("input, textarea, select, [contenteditable], .monaco-editor")) return false;
     const selection = target.ownerDocument.getSelection();
     if (selection && !selection.isCollapsed) return false;
@@ -76,24 +79,23 @@ window.keyLayout = (() => {
 
   /**
    * A key of the system menu in the window of a detached panel. The page gets every key of the
-   * panel, but the menu of the application belongs to another window: the shell runs its item,
+   * panel, but WebKit does not pass the unused ones on to the menu: the shell runs the item,
    * and the native way is stopped, so that nothing runs twice.
    */
-  function menuKey(event) {
+  function menuKey(event, panel) {
     const key = keyLetter(event);
-    if (!menu.includes(key) || event.shiftKey) return false;
+    if (!menu.test(key) || event.shiftKey) return false;
     // The editor of a panel keeps Cmd+A, C, X and V for itself, as it does in the main window.
     if ("acxv".includes(key) && event.target.closest?.(".monaco-editor")) return false;
     event.preventDefault();
-    if (!event.repeat || !single.includes(key)) window.btDesktop.menuKey?.(key);
+    if (!event.repeat || !single.includes(key)) window.btDesktop.menuKey?.(panel, key);
     return true;
   }
 
-  function install(win) {
+  /** `panel` is the id of the detached panel that the window shows. */
+  function install(win, panel) {
     const mac = /Mac/.test(navigator.platform);
     if (!window.btDesktop || (!mac && !/Linux/.test(navigator.platform))) return;
-    // The main window has the menu of the application: only the window of a panel needs help.
-    const panel = mac && win !== window;
     const state = {};
     win.addEventListener("keydown", event => {
       if (event.isComposing || event.keyCode === 229 || event.altKey) return;
@@ -108,7 +110,8 @@ window.keyLayout = (() => {
       const fallback = next => {
         if (next !== event || event.defaultPrevented) return;
         if (emptyCopy(event)) return;
-        if (panel && menuKey(event)) return;
+        // In the main window the keys reach the menu by themselves.
+        if (mac && panel && menuKey(event, panel)) return;
         undo(event, mac);
       };
       win.addEventListener("keydown", fallback, { once: true });
