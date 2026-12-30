@@ -78,7 +78,7 @@ def build_app(app, kind, version):
         bundle(READER / "mcp.mjs", reader / "mcp.mjs",
                "--banner:js=import {createRequire} from 'node:module';const require=createRequire(import.meta.url);")
         bundle(READER / "designerAgent.cjs", reader / "designerAgent.cjs", "--external:cpu-features")
-    package = dict(name=f"better-tools-{kind}", version=version, main=main, type="module")
+    package = dict(name=f"better-tools-{kind}", version=version, main=main, type="module", license="Apache-2.0")
     if kind == "ide":
         package["profilePython"] = True
     (app / "package.json").write_text(json.dumps(package), encoding="utf8")
@@ -105,6 +105,8 @@ def build(kind, version, output):
             electron.install(root, version)
         build_app(root / resources(kind), kind, version)
         shutil.copytree(BASE / "licenses", root / "licenses")
+        (root / "licenses/BetterTools").mkdir()
+        shutil.copyfile(BASE / "LICENSE", root / "licenses/BetterTools/LICENSE")
         if kind == "starter":
             build_native(root, version)
         else:
