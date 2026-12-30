@@ -727,14 +727,15 @@ class SnapshotOwner(unittest.TestCase):
         self.assertEqual(self.update(ws, key), ("done", []))
         write(self.db.trees[""], MODULE, REMOTE)
         write(self.root, OTHER, LOCAL)
-        write(self.addon, OTHER, LOCAL)
+        write(self.addon, MODULE, LOCAL)
         return ws, key
 
-    def accept(self, ws, key, review):
+    def accept(self, ws, key, review, *files):
         """Решение пользователя "продолжить обновление" с переносом входящей правки в проект."""
         self.db.loads.clear()
         self.change(ws, op="merge", token=review.token, confirm=True, application=key,
-                    selected=[row["id"] for row in review.rows], moduleResults=[], resume=True)
+                    selected=[row["id"] for row in review.rows if not files or row["file"] in files],
+                    moduleResults=[], resume=True)
         return self.finish(ws)
 
     def snapshot_bytes(self, ws, key, *names):
@@ -785,7 +786,7 @@ class SnapshotOwner(unittest.TestCase):
         self.assertEqual([row["file"] for row in review.rows], [MODULE])
         job = self.accept(ws, key, review)
         self.assertEqual(job["state"], "done", job)
-        self.assertEqual(self.db.loads, [("", [OTHER]), (ADDON, [OTHER])])
+        self.assertEqual(self.db.loads, [("", [OTHER]), (ADDON, [MODULE])])
         # Один запрос на проект, повторно после подтверждения не спрашиваем.
         self.assertEqual([sorted(stage) for stage in stages], [["", ADDON]])
 
@@ -795,11 +796,34 @@ class SnapshotOwner(unittest.TestCase):
         with patch("infobase_sync.selected_files", return_value=None):
             self.assertEqual(self.update(ws, key), ("review", []))
             review = ws.platform.review
-            self.assertEqual([row["file"] for row in review.rows], [MODULE])
-            job = self.accept(ws, key, review)
+            # Полное сравнение показывает и локальную правку.
+            self.assertEqual({row["file"] for row in review.rows}, {MODULE, OTHER})
+            job = self.accept(ws, key, review, MODULE)
         self.assertEqual(job["state"], "done", job)
         # Полная выгрузка конфигурации не мешает загрузке расширения с локальной правкой.
         self.assertEqual([name for name, _ in self.db.loads], ["", ADDON])
+
+    def test_old_snapshot_without_an_index_is_loaded_in_full(self):
+        """Поколение не удалось узнать повторно, а индекса для частичной загрузки нет."""
+        ws, key = self.two_projects_with_one_incoming_change()
+        file = self.job(ws, key).state_file(ADDON)
+        snapshot = json.loads(file.read_bytes())
+        del snapshot["dump"]
+        file.write_text(json.dumps(snapshot), "utf-8")
+        self.assertEqual(self.update(ws, key), ("review", []))
+        unknown = [ADDON]
+
+        def generation(folder, base, name, *args, **options):
+            if name in unknown:
+                unknown.remove(name)
+                return ""
+            return self.db.generation(folder, base, name, *args, **options)
+
+        with patch("infobase_sync.generation_id", generation):
+            job = self.accept(ws, key, ws.platform.review)
+        self.assertEqual(job["state"], "done", job)
+        self.assertEqual(self.db.loads, [("", [OTHER]), (ADDON, sorted(self.db.rows(ADDON)))])
+        self.assertEqual(self.database(MODULE, ADDON), LOCAL)
 
     def test_one_project_asks_for_its_generation_once(self):
         ws = self.workspace(self.outside)
@@ -825,7 +849,7 @@ class SnapshotOwner(unittest.TestCase):
                               decision="update", confirm=True, selected=[job["diffs"][0]["id"]])
         self.assertEqual(job["state"], "done", job)
         self.assertEqual([sorted(stage) for stage in stages], [["", ADDON]])
-        self.assertEqual(self.db.loads, [("", [OTHER]), (ADDON, [OTHER])])
+        self.assertEqual(self.db.loads, [("", [OTHER]), (ADDON, [MODULE])])
 
     def test_first_load_of_an_extension(self):
         ws = self.workspace(self.outside)

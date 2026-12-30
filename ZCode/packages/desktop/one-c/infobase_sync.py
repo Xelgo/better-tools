@@ -523,6 +523,9 @@ class Update:
                 archive = FullPlan(tr("выбрано полное обновление"))
             elif name not in self.indexes:
                 archive = FullPlan(tr("расширение отсутствует в базе"))
+            elif current is None and not previous:
+                # 旧快照没有索引，代次又未能确认，不能再用它计算增量。
+                archive = FullPlan(tr("нет проверенной версии проекта для сравнения"))
             elif current is None:
                 # 兼容旧快照。8.3 的扩展部分导入需要原索引，否则生成新索引时可能报告结构损坏。
                 if not any(changed_files(previous["files"], files)):
