@@ -61,6 +61,8 @@ mod platform {
     static CLOSING: AtomicBool = AtomicBool::new(false);
     /// AppKit waits for the answer of `applicationShouldTerminate:`.
     static PENDING: AtomicBool = AtomicBool::new(false);
+    /// The answer is on its way: a repeated request waits for the same one.
+    static ANSWERED: AtomicBool = AtomicBool::new(false);
     /// The answer the timer sends.
     static DECISION: AtomicBool = AtomicBool::new(false);
 
@@ -101,7 +103,7 @@ mod platform {
 
     /// Answers the request AppKit is waiting for. Nothing happens without one.
     pub fn answer(now: bool) {
-        if !PENDING.swap(false, Ordering::AcqRel) { return; }
+        if !PENDING.load(Ordering::Acquire) || ANSWERED.swap(true, Ordering::AcqRel) { return; }
         if now {
             CLOSING.store(true, Ordering::Release);
         }
@@ -113,6 +115,8 @@ mod platform {
     }
 
     fn reply(now: bool) {
+        PENDING.store(false, Ordering::Release);
+        ANSWERED.store(false, Ordering::Release);
         let Some(mtm) = MainThreadMarker::new() else { return };
         NSApplication::sharedApplication(mtm).replyToApplicationShouldTerminate(now);
     }
@@ -134,7 +138,7 @@ mod platform {
 
     /// `- (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)sender`
     unsafe extern "C-unwind" fn should_terminate(
-        _this: &AnyObject, _cmd: Sel, _app: &NSApplication,
+        _this: &AnyObject, _cmd: Sel, app: &NSApplication,
     ) -> NSApplicationTerminateReply {
         use NSApplicationTerminateReply as Reply;
         if CLOSING.load(Ordering::Acquire) || !STARTED.load(Ordering::Acquire) {
@@ -144,6 +148,11 @@ mod platform {
         if PENDING.load(Ordering::Acquire) {
             // The question is open: AppKit keeps waiting for its one answer.
             return Reply::TerminateLater;
+        }
+        if app.modalWindow().is_some() {
+            // A native dialog runs inside a callback of the event loop, which would not see
+            // this request until the dialog is closed. The user answers the dialog first.
+            return Reply::TerminateCancel;
         }
         PENDING.store(true, Ordering::Release);
         if !WAKE.get().is_some_and(|wake| wake()) {

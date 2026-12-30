@@ -323,6 +323,8 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
     let mut loaded = false;
     let mut pending = Some(initial.clone());
     let mut next = Instant::now();
+    // A reloaded page has not restored the drafts yet: its answer about them would be wrong.
+    let mut deferred: Option<Instant> = None;
     // The close of the window and of the program stops the server inside the loop.
     let mut reader = Some(reader);
     let mut guard = ChangeGuard::default();
@@ -364,6 +366,7 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
                         if let Some(target) = pending.take() {
                             deliver(&web, &target);
                         }
+                        if deferred.take().is_some() { guard.start(&web, false); }
                     }
                     "probe" if smoke => eprintln!("WebView test: {data}"),
                     "smoke" if smoke => {
@@ -452,10 +455,10 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
                 if !ready {
                     // No page yet, so there is no unsaved text to ask about.
                     finish_close(&win, flow, &mut reader);
-                } else if guard.pending.is_some() {
-                    // A question is open: its answer must not be lost.
-                    quit::answer(false);
+                } else if !loaded {
+                    deferred.get_or_insert(Instant::now() + Duration::from_secs(5));
                 } else {
+                    // With a question already open its answer ends this request as well.
                     guard.start(&web, false);
                 }
             }
@@ -463,7 +466,13 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
                 if window_id == win.id() {
                     // Only the window of the IDE starts the unsaved-work check. A close event of a
                     // panel that is already gone must not close the IDE.
-                    if !ready { *flow = ControlFlow::Exit; } else { guard.start(&web, false); }
+                    if !ready {
+                        *flow = ControlFlow::Exit;
+                    } else if !loaded {
+                        deferred.get_or_insert(Instant::now() + Duration::from_secs(5));
+                    } else {
+                        guard.start(&web, false);
+                    }
                 } else if let Some(id) = panels.close_requested(window_id) {
                     // The panel keeps its nodes while its window is on screen: the page returns
                     // them first and only then is the window closed. The shell never destroys
@@ -487,6 +496,10 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
                 } else if smoke && Instant::now() >= deadline {
                     result = Err(anyhow::anyhow!("Не удалось загрузить интерфейс IDE за 45 секунд."));
                     *flow = ControlFlow::Exit;
+                } else if deferred.is_some_and(|limit| Instant::now() >= limit) {
+                    // The page hangs while it loads: the usual question decides.
+                    deferred = None;
+                    guard.start(&web, false);
                 } else if let Some(request) = guard.expired(Instant::now()) {
                     if dialogs::confirm_close(&win, &language, true, request.reload) {
                         loaded = false;

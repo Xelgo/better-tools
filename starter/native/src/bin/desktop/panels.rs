@@ -91,8 +91,8 @@ pub fn allow_script_windows(web: &wry::WebView) {
 #[cfg(target_os = "macos")]
 pub fn allow_script_windows(web: &wry::WebView) {
     use wry::WebViewExtMacOS;
-    let preferences = web.webview().configuration().preferences();
-    preferences.setJavaScriptCanOpenWindowsAutomatically(true);
+    // SAFETY: the web view and its preferences are used on the main thread that owns them.
+    unsafe { web.webview().configuration().preferences().setJavaScriptCanOpenWindowsAutomatically(true) };
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -361,7 +361,8 @@ mod native {
         let mtm = MainThreadMarker::new()?;
         let controller: objc2::rc::Retained<WKUserContentController> =
             unsafe { objc2::msg_send![WKUserContentController::class(), new] };
-        features.opener.target_configuration.setUserContentController(&controller);
+        // SAFETY: WebKit passes this configuration for the new view only, on the main thread.
+        unsafe { features.opener.target_configuration.setUserContentController(&controller) };
         let frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(size.0, size.1));
         Some(unsafe {
             WKWebView::initWithFrame_configuration(
@@ -372,8 +373,9 @@ mod native {
         })
     }
 
-    /// A related view shares the web process of the opener. A user content manager of its own
-    /// keeps the scripts and the IPC handler of the opener out of the child document.
+    /// A related view shares the web process of the opener. WebKitGTK may still give the child
+    /// the scripts of the opener: the bridge refuses any address but the IDE, and the shell
+    /// accepts a message only from that address and with the key of the window.
     #[cfg(target_os = "linux")]
     fn create(features: &NewWindowFeatures, _size: (f64, f64)) -> Option<View> {
         let manager = webkit2gtk::UserContentManager::new();
