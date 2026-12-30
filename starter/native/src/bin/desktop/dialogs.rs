@@ -205,29 +205,39 @@ pub fn error(text: &str) {
     }
 }
 
-// The page writes its own copies into these targets of the clipboard.
-const CLIPBOARD_TYPES: [&str; 3] = [
-    "web application/x-bettertools-form-items",
-    "web application/x-bettertools-members",
-    "web application/x-bettertools-objects",
+// The page writes its own copies into these targets of the clipboard: the mime names the target
+// of the page, macOS names the same copy by a type of its own.
+const CLIPBOARD_TYPES: [(&str, &str); 3] = [
+    ("web application/x-bettertools-form-items", "com.bettertools.form-items"),
+    ("web application/x-bettertools-members", "com.bettertools.members"),
+    ("web application/x-bettertools-objects", "com.bettertools.objects"),
 ];
 // The same limit as in clipboardData.js.
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
 const CLIPBOARD_LIMIT: usize = 32 * 1024 * 1024;
 
 // The page shows its own text for a refused read, so a reason is a short name and not a text.
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
 const CLIPBOARD_TOO_LARGE: &str = "too-large";
 
 // Only the targets of the web files are readable: the page cannot name anything else.
 fn clipboard_type(arg: &Value) -> Result<&'static str> {
     let name = arg.as_str().unwrap_or_default();
-    CLIPBOARD_TYPES.iter().copied().find(|target| *target == name).context("unknown-type")
+    CLIPBOARD_TYPES.iter().map(|(mime, _)| *mime).find(|mime| *mime == name)
+        .context("unknown-type")
+}
+
+// A pasteboard type of macOS is a UTI: the mime of the page has a space and a slash and is not
+// one, so every copy has a name of reverse-DNS form that macOS accepts everywhere.
+#[cfg(any(target_os = "macos", test))]
+fn clipboard_mac_type(mime: &str) -> Result<&'static str> {
+    CLIPBOARD_TYPES.iter().find(|(name, _)| *name == mime).map(|(_, mac)| *mac)
+        .context("unknown-type")
 }
 
 // The page parses the text as JSON: a broken encoding or a huge text is refused here, before the
 // text goes into the page.
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
 fn clipboard_text(data: &[u8]) -> Result<Value> {
     ensure!(data.len() <= CLIPBOARD_LIMIT, CLIPBOARD_TOO_LARGE);
     let text = std::str::from_utf8(data).context("not-text")?;
@@ -237,9 +247,9 @@ fn clipboard_text(data: &[u8]) -> Result<Value> {
 // WebKitGTK shows the page only text/plain, so the shell reads the selection itself. The wait is
 // a nested main loop, as in the dialogs above; the owner may be this process or another window.
 #[cfg(target_os = "linux")]
-fn read_clipboard(target: &'static str) -> Result<Value> {
+fn read_clipboard(mime: &'static str) -> Result<Value> {
     let clipboard = gtk::Clipboard::get(&gtk::gdk::Atom::intern("CLIPBOARD"));
-    let Some(data) = clipboard.wait_for_contents(&gtk::gdk::Atom::intern(target)) else {
+    let Some(data) = clipboard.wait_for_contents(&gtk::gdk::Atom::intern(mime)) else {
         return Ok(Value::Null);
     };
     // The size is known before the whole answer is copied.
@@ -250,8 +260,79 @@ fn read_clipboard(target: &'static str) -> Result<Value> {
     clipboard_text(&data)
 }
 
-#[cfg(not(target_os = "linux"))]
-fn read_clipboard(_target: &'static str) -> Result<Value> {
+// The page of WebKit shows only text/plain here too: the shell reads the general pasteboard, so a
+// copy made in another window of the IDE is visible as well.
+#[cfg(target_os = "macos")]
+fn read_clipboard(mime: &'static str) -> Result<Value> {
+    let mac = clipboard_mac_type(mime)?;
+    read_pasteboard(&objc2_app_kit::NSPasteboard::generalPasteboard(), mac)
+}
+
+// The text of one target of a pasteboard or null when the owner has none. The test calls this
+// with a pasteboard of its own: the general one belongs to the user.
+#[cfg(target_os = "macos")]
+fn read_pasteboard(pasteboard: &objc2_app_kit::NSPasteboard, mac: &str) -> Result<Value> {
+    use objc2_foundation::NSString;
+    let Some(data) = pasteboard.dataForType(&NSString::from_str(mac)) else {
+        return Ok(Value::Null);
+    };
+    // The size is known before the bytes are copied.
+    ensure!(data.length() <= CLIPBOARD_LIMIT, CLIPBOARD_TOO_LARGE);
+    let data = data.to_vec();
+    // An owner may answer with no bytes: that is the same as having no such target.
+    if data.is_empty() { return Ok(Value::Null); }
+    clipboard_text(&data)
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn read_clipboard(_mime: &'static str) -> Result<Value> {
+    anyhow::bail!("unsupported")
+}
+
+// The copy of the page: the target of the page, its name on macOS and both texts of the copy.
+#[cfg(any(target_os = "macos", test))]
+struct ClipboardCopy<'a> {
+    mac: &'static str,
+    plain: &'a str,
+    data: &'a str,
+}
+
+// Both texts are checked before the pasteboard is touched: a refused copy keeps the previous one.
+#[cfg(any(target_os = "macos", test))]
+fn clipboard_copy(arg: &Value) -> Result<ClipboardCopy<'_>> {
+    let mime = clipboard_type(&arg["mime"])?;
+    let mac = clipboard_mac_type(mime)?;
+    let plain = arg["text"].as_str().context("not-text")?;
+    let data = arg["data"].as_str().context("not-text")?;
+    ensure!(plain.len() <= CLIPBOARD_LIMIT && data.len() <= CLIPBOARD_LIMIT, CLIPBOARD_TOO_LARGE);
+    Ok(ClipboardCopy { mac, plain, data })
+}
+
+// WebKit forgets the gesture of the user after the answer of the server, so a write from the page
+// is refused there. The shell clears the general pasteboard and writes the plain text and the
+// target of the page as one copy, and the page hears of it only after both are written.
+#[cfg(target_os = "macos")]
+fn write_clipboard(arg: &Value) -> Result<Value> {
+    let copy = clipboard_copy(arg)?;
+    write_pasteboard(&objc2_app_kit::NSPasteboard::generalPasteboard(), &copy)?;
+    Ok(json!({}))
+}
+
+#[cfg(target_os = "macos")]
+fn write_pasteboard(pasteboard: &objc2_app_kit::NSPasteboard, copy: &ClipboardCopy<'_>) -> Result<()> {
+    use objc2_app_kit::NSPasteboardTypeString;
+    use objc2_foundation::NSString;
+    pasteboard.clearContents();
+    let plain = NSString::from_str(copy.plain);
+    let data = NSString::from_str(copy.data);
+    let mac = NSString::from_str(copy.mac);
+    ensure!(pasteboard.setString_forType(&plain, NSPasteboardTypeString), "not-written");
+    ensure!(pasteboard.setString_forType(&data, &mac), "not-written");
+    Ok(())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn write_clipboard(_arg: &Value) -> Result<Value> {
     anyhow::bail!("unsupported")
 }
 
@@ -319,6 +400,9 @@ pub fn execute(win: &Window, url: &str, action: &str, arg: &Value) -> Result<Val
     }
     if action == "clipboard" {
         return read_clipboard(clipboard_type(&arg["mime"])?);
+    }
+    if action == "clipboardWrite" {
+        return write_clipboard(arg);
     }
     let name = arg["name"].as_str().context("Нет имени файла")?;
     ensure!(name.len() <= 32767 && !name.contains(['\0', '\r', '\n']), "Неверный путь");
@@ -400,14 +484,14 @@ mod tests {
 
     #[test]
     fn only_the_targets_of_the_web_files_are_readable() {
-        for target in ["web application/x-bettertools-form-items",
-                       "web application/x-bettertools-members",
-                       "web application/x-bettertools-objects"] {
-            assert_eq!(clipboard_type(&json!(target)).unwrap(), target);
+        for (mime, mac) in CLIPBOARD_TYPES {
+            assert_eq!(clipboard_type(&json!(mime)).unwrap(), mime);
+            assert_eq!(clipboard_mac_type(mime).unwrap(), mac);
         }
         for name in ["text/plain", "web application/x-bettertools", "web application/x-bettertools-members ",
                      "Web application/x-bettertools-members", ""] {
             assert!(clipboard_type(&json!(name)).is_err());
+            assert!(clipboard_mac_type(name).is_err());
         }
         for arg in [Value::Null, json!(1), json!(["web application/x-bettertools-members"])] {
             assert!(clipboard_type(&arg).is_err());
@@ -417,6 +501,56 @@ mod tests {
         assert!(clipboard_text(b"\xff\xfe").is_err());
         assert!(clipboard_text(&vec![b' '; CLIPBOARD_LIMIT + 1]).is_err());
         assert!(clipboard_text(&vec![b' '; CLIPBOARD_LIMIT]).is_ok());
+    }
+
+    #[test]
+    fn a_copy_names_one_type_of_macos_and_is_checked_before_the_write() {
+        // A pasteboard type of macOS is a UTI of reverse-DNS form: letters, digits, dots and
+        // hyphens. The mime of the page has a space and a slash and is not a type at all.
+        for (_, mac) in CLIPBOARD_TYPES {
+            assert!(mac.starts_with("com.bettertools."));
+            assert!(mac.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-'));
+        }
+        let mime = "web application/x-bettertools-members";
+        let plain = "Марка — Строка (25)";
+        let data = r#"[{"kind":"Attribute","paste":"<x/>"}]"#;
+        let copy = clipboard_copy(&json!({"mime":mime,"text":plain,"data":data})).unwrap();
+        assert_eq!((copy.mac, copy.plain, copy.data), ("com.bettertools.members", plain, data));
+        // A refusal of the shell is a short name: the page shows its own text for it.
+        for (arg, reason) in [
+            (json!({"mime":"text/plain","text":plain,"data":data}), "unknown-type"),
+            (json!({"mime":mime,"data":data}), "not-text"),
+            (json!({"mime":mime,"text":plain}), "not-text"),
+            (json!({"mime":mime,"text":1,"data":data}), "not-text"),
+            (json!({"mime":mime,"text":" ".repeat(CLIPBOARD_LIMIT + 1),"data":data}), "too-large"),
+            (json!({"mime":mime,"text":plain,"data":" ".repeat(CLIPBOARD_LIMIT + 1)}), "too-large"),
+        ] {
+            assert_eq!(clipboard_copy(&arg).unwrap_err().to_string(), reason);
+        }
+        // The plain text is limited as the data is, and both fit under the limit.
+        let limit = " ".repeat(CLIPBOARD_LIMIT);
+        assert!(clipboard_copy(&json!({"mime":mime,"text":limit,"data":limit})).is_ok());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_copy_round_trips_through_a_pasteboard_of_its_own() {
+        use objc2_app_kit::NSPasteboard;
+        // The general pasteboard belongs to the user: the test writes to a pasteboard of its own.
+        let pasteboard = NSPasteboard::pasteboardWithUniqueName();
+        let plain = "Справочник Склады";
+        let data = r#"{"paste":"<x/>","kinds":["InputField"]}"#;
+        let arg = json!({"mime":"web application/x-bettertools-objects","text":plain,"data":data});
+        write_pasteboard(&pasteboard, &clipboard_copy(&arg).unwrap()).unwrap();
+        assert_eq!(read_pasteboard(&pasteboard, "com.bettertools.objects").unwrap(), json!(data));
+        assert_eq!(read_pasteboard(&pasteboard, "public.utf8-plain-text").unwrap(), json!(plain));
+        // The target of another copy is an empty clipboard, not a refusal.
+        assert_eq!(read_pasteboard(&pasteboard, "com.bettertools.members").unwrap(), Value::Null);
+        // A copy over the limit keeps the previous one: nothing is written before both are checked.
+        let huge = json!({"mime":"web application/x-bettertools-objects","text":plain,
+                          "data":" ".repeat(CLIPBOARD_LIMIT + 1)});
+        assert!(clipboard_copy(&huge).is_err());
+        assert_eq!(read_pasteboard(&pasteboard, "com.bettertools.objects").unwrap(), json!(data));
     }
 
     #[test]

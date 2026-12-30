@@ -1,15 +1,16 @@
 // This runs before the web application. Never expose native actions to an embedded form.
-function installBridge(origin, key, smoke, form, dev, version, nativePanels, linux, createMenu) {
+function installBridge(origin, key, smoke, form, dev, version, nativePanels, linux, macos, createMenu) {
   if (window !== window.top || location.href !== origin) return;
   const send = window.ipc.postMessage.bind(window.ipc);
   const notify = (action, data, id) => send(JSON.stringify({ key, action, data, id }));
   const pending = new Map();
   let sequence = 0;
+  // A clipboard read or write opens no dialog of its own: it waits for its own answer, because an
+  // empty one would look like an empty clipboard.
+  const quiet = ["reveal", "clipboard", "clipboardWrite"];
   function call(action, data) {
     if (location.href !== origin) return Promise.reject(Error("Invalid IDE document"));
-    // A clipboard read opens no dialog of its own: it waits for its own answer, because an
-    // empty one would look like an empty clipboard.
-    if (pending.size && action !== "reveal" && action !== "clipboard") {
+    if (pending.size && !quiet.includes(action)) {
       return Promise.resolve(action === "settings" ? { canceled: true } : "");
     }
     return new Promise((resolve, reject) => {
@@ -145,8 +146,14 @@ function installBridge(origin, key, smoke, form, dev, version, nativePanels, lin
   window.oneCChooseFile = (mode, name = "") => call("file", { mode, name });
   window.oneCSaveSettings = (name, text) => call("settings", { name, text });
   window.oneCRevealBuild = id => call("reveal", { id });
-  // WebKitGTK shows the page only text/plain: the shell reads the targets that the page writes.
+  // WebKit shows the page only text/plain and forgets the gesture of the user after the answer of
+  // the server: the shell reads and writes the targets that the page copies. WebKitGTK writes
+  // them itself, so it only reads.
   if (linux) window.oneCReadClipboard = mime => call("clipboard", { mime });
+  if (macos) {
+    window.oneCReadClipboard = mime => call("clipboard", { mime });
+    window.oneCWriteClipboard = (mime, text, data) => call("clipboardWrite", { mime, text, data });
+  }
   window.oneCToolbar = { onOpen(handler) { this.open = handler; } };
   window.oneCOpenDocument = handler => {
     if (!document.getElementById("btMenuBar")) createMenu(notify, version);

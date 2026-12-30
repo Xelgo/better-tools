@@ -1717,6 +1717,7 @@
   "Не удалось загрузить редактор СКД": "Could not load the DCS editor",
   "Не удалось загрузить точки останова. Изменения в них не сохранятся.": "Could not load breakpoints. Changes to them will not be saved.",
   "Не удалось загрузить: {message}. Повторить": "Could not load: {message}. Retry",
+  "Не удалось записать буфер обмена.": "Could not write the clipboard.",
   "Не удалось записать файл. {error}": "Could not write the file. {error}",
   "Не удалось изменить запрос": "Could not change the query",
   "Не удалось найти заимствованный объект. Обновите навигатор.": "Could not find adopted object. Refresh the navigator.",

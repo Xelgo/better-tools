@@ -177,13 +177,19 @@ fn launch_file(file: &Path) {
     }
 }
 
+// A request of the page is short: a name, a path or a settings file.
+const IPC_LIMIT: usize = 512 * 1024;
+// A clipboard copy carries the copied items themselves: both of its texts are under 32 MB before
+// the escaping of the outer JSON, and dialogs checks their size before the pasteboard is touched.
+const CLIPBOARD_IPC_LIMIT: usize = 80 * 1024 * 1024;
+
 fn bridge(url: &str, secret: &str, smoke: bool) -> String {
     let script = include_str!("desktop/bridge.js");
     let form = smoke.then(|| env::var("BT_IDE_SMOKE_FORM").ok()).flatten();
     let menu = include_str!("desktop/menu.js");
     let version = option_env!("BT_VERSION").unwrap_or("dev");
     let args = json!([url, secret, smoke, form, cfg!(debug_assertions), version, panels::NATIVE,
-        cfg!(target_os = "linux")]);
+        cfg!(target_os = "linux"), cfg!(target_os = "macos")]);
     format!("(() => {{\n{script}\n{menu}\ninstallBridge(...{args}, createApplicationMenu);\n}})();")
 }
 
@@ -298,9 +304,12 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
             let _ = titles.send_event(Ui::Title(title));
         })
         .with_ipc_handler(move |req| {
-            if req.uri().to_string() != origin || req.body().len() > 512 * 1024 { return; }
+            if req.uri().to_string() != origin || req.body().len() > CLIPBOARD_IPC_LIMIT { return; }
             if let Ok(msg) = serde_json::from_str::<Value>(req.body()) {
                 if msg["key"].as_str() == Some(secret.as_str()) {
+                    // A clipboard copy is the one request that carries the copied items themselves:
+                    // dialogs checks the size of its texts and answers the page with a refusal.
+                    if msg["action"] != "clipboardWrite" && req.body().len() > IPC_LIMIT { return; }
                     let _ = proxy.send_event(Ui::Message(msg));
                 }
             }

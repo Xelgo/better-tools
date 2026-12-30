@@ -1,12 +1,21 @@
 window.ideClipboard = (() => {
   const limit = 32 * 1024 * 1024;
   let writing;
+  // The shell of the Rust window owns the clipboard where the web view cannot: WebKit shows the
+  // page only text/plain and forgets the gesture of the user after the answer of the server.
+  // A missing name keeps navigator.clipboard of Electron and the browser.
+  const shell = {
+    read: () => typeof window.oneCReadClipboard === "function",
+    write: () => typeof window.oneCWriteClipboard === "function",
+  };
 
   async function write(mime, snapshot) {
     const {text, data, count} = await snapshot;
-    const blob = new Blob([JSON.stringify(data)], {type:mime.slice(4)});
+    const json = JSON.stringify(data);
+    const blob = new Blob([json], {type:mime.slice(4)});
     if (blob.size > limit) throw Error(tr("Выделенные элементы занимают больше 32 МБ."));
-    await navigator.clipboard.write([new ClipboardItem({
+    if (shell.write()) await shellWrite(mime, text, json);
+    else await navigator.clipboard.write([new ClipboardItem({
       "text/plain": new Blob([text], {type:"text/plain"}), [mime]:blob,
     })]);
     status(tr("Скопировано элементов — {count}", { count: (count) + "" }));
@@ -37,10 +46,20 @@ window.ideClipboard = (() => {
     }
   }
 
+  // The shell writes both texts of the copy itself and answers only after the write.
+  async function shellWrite(mime, text, data) {
+    try {
+      await window.oneCWriteClipboard(mime, text, data);
+    } catch (error) {
+      if (error.message === "too-large") throw Error(tr("Выделенные элементы занимают больше 32 МБ."));
+      throw Error(tr("Не удалось записать буфер обмена."));
+    }
+  }
+
   async function read(mime, message) {
     if (writing) await writing;
-    // WebKitGTK shows the page only text/plain: there the shell reads the target of the copy.
-    const text = window.oneCReadClipboard ? await shellText(mime) : await pageText(mime);
+    // WebKit shows the page only text/plain: there the shell reads the target of the copy.
+    const text = shell.read() ? await shellText(mime) : await pageText(mime);
     if (text === null && message === null) return;
     if (text === null) throw Error(message);
     if (new Blob([text]).size > limit) throw Error(tr("В буфере больше 32 МБ."));
