@@ -19,6 +19,26 @@
   };
   let timer, busy = false;
 
+  function connectionCode() {
+    const value = token.value.trim();
+    if (!value.startsWith("BT1|")) return null;
+    const parts = value.split("|");
+    if (parts.length !== 4 || !/^https:\/\/[A-Za-z0-9.-]+(?::\d{1,5})?$/.test(parts[1])) return null;
+    return { address: parts[1], token: parts[2], certificate: parts[3] };
+  }
+  token.oninput = () => {
+    const code = connectionCode();
+    if (code) {
+      field("Address").value = code.address;
+      field("CA").value = "";
+    }
+    field("Address").readOnly = !!code;
+    field("Trust").hidden = !!code?.certificate;
+  };
+  function clearToken() {
+    token.value = "";
+    token.oninput();
+  }
   access.onchange = () => { field("Warning").hidden = access.value !== "full"; };
   function render(state) {
     const { running, status, lastPoll } = state;
@@ -27,6 +47,7 @@
     field("Start").hidden = running;
     field("Stop").hidden = !running;
     field("Secret").hidden = running;
+    field("Trust").hidden = running || !!connectionCode()?.certificate;
     for (const id of ["Address", "CA", "Access"]) field(id).disabled = running;
     if (running) {
       field("Address").value = state.address;
@@ -45,12 +66,15 @@
     if (op !== "status") message.textContent = "";
     try {
       if (op === "start") {
-        body.address = field("Address").value.trim();
+        const code = connectionCode();
+        if (!code && token.value.trim().startsWith("BT1|")) throw Error(tr("Проверьте код подключения и адрес HTTPS."));
+        body.address = code?.address ?? field("Address").value.trim();
         if (!body.address.startsWith("https://")) throw Error(tr("Для подключения требуется HTTPS."));
         body.ca = field("CA").value.trim();
         body.full = access.value === "full";
-        body.token = token.value.trim();
-        token.value = "";
+        body.token = code?.token ?? token.value.trim();
+        body.certificate = code?.certificate ?? "";
+        clearToken();
       }
       const response = await apiFetch("mcp-proxy", {
         method: "POST", headers: { "X-1C-Editor": "1", "Content-Type": "application/json" },
@@ -76,5 +100,5 @@
   field("Start").onclick = () => run("start");
   field("Stop").onclick = () => run("stop");
   field("Close").onclick = () => dialog.close();
-  dialog.onclose = () => { token.value = ""; };
+  dialog.onclose = clearToken;
 })();

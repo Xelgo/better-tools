@@ -1,6 +1,7 @@
 """Two isolated IDE readers, the standalone relay and the MCP SDK over loopback."""
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+import base64
 import http.client
 import json
 from pathlib import Path
@@ -20,7 +21,7 @@ from check_metadata_scenarios import APP, reader, sync_playwright
 from storage import runtime
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "mcp-proxy"))
-from better_tools_proxy import Relay
+from better_tools_proxy import Relay, automatic_certificate
 
 
 def control(url, op="status", agent=None, **options):
@@ -73,7 +74,7 @@ try {
                    input=json.dumps(dict(url=relay.url, key=relay.channel.local, project=project, full=full)))
 
 
-def ui(url, options):
+def ui(url, options, code):
     with sync_playwright() as pw:
         browser = pw.chromium.launch()
         page = browser.new_page()
@@ -83,9 +84,13 @@ def ui(url, options):
         page.click("#proxyStart")
         page.wait_for_function("document.querySelector('#proxyMessage').textContent.includes('HTTPS')")
         assert not control(url)["running"]
-        page.fill("#proxyAddress", options["address"])
-        page.fill("#proxyCA", options["ca"])
-        page.fill("#proxyToken", options["token"])
+        page.fill("#proxyToken", code.replace("https://", "http://"))
+        page.click("#proxyStart")
+        assert not control(url)["running"]
+        page.fill("#proxyToken", code)
+        assert page.input_value("#proxyAddress") == options["address"]
+        assert not page.locator("#proxyCA").is_visible()
+        assert page.input_value("#proxyAccess") == "metadata"
         page.click("#proxyStart")
         wait(url, "connected")
         assert not page.input_value("#proxyToken")
@@ -94,16 +99,26 @@ def ui(url, options):
         browser.close()
 
 
-def exercise(url, other, cert, key, project):
+def exercise(url, other, cert, key, project, tls_dir):
     with closing(socket.socket()) as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
     host = "127.0.0.1"
     address = f"https://{host}:{port}"
-    relay = Relay(address, host, cert, key, 0)
+    with closing(Relay(address, host, cert, key, 0)) as manual:
+        assert manual.connection_code().endswith("|")
+        with ssl.create_default_context(cafile=str(cert)).wrap_socket(
+                socket.create_connection((host, port)), server_hostname=host):
+            pass
+    relay = Relay(address, host, "", "", 0, tls_dir=tls_dir)
     with closing(relay):
         channel = relay.channel
-        options = dict(address=address, token=channel.remote, ca=str(cert))
+        prefix, server, token, public = relay.connection_code().split("|")
+        assert (prefix, server, token) == ("BT1", address, channel.remote)
+        assert channel.local not in relay.connection_code()
+        der = base64.b64decode(public, validate=True)
+        options = dict(address=address, token=channel.remote, certificate=public)
+        context = ssl.create_default_context(cadata=der)
         with urlopen(url + "/api/mcp") as reply:
             agent = json.load(reply)["mcpServers"]["better-tools"]["args"][2]
         for kwargs, status in [({"agent": agent}, 403), ({"address": "http://localhost"}, 400)]:
@@ -112,11 +127,22 @@ def exercise(url, other, cert, key, project):
                 assert False
             except HTTPError as error:
                 assert error.code == status
-        with closing(http.client.HTTPSConnection(host, port, context=ssl.create_default_context(cafile=str(cert)))) as conn:
+        with closing(http.client.HTTPSConnection(host, port, context=context)) as conn:
+            conn.connect()
+            assert conn.sock.getpeercert(True) == der
             conn.request("GET", "/health")
             assert conn.getresponse().status == 200
         assert not channel.status()["connected"]
-        control(url, "start", **(options | {"ca": ""}))
+        try:
+            with context.wrap_socket(socket.create_connection((host, port)), server_hostname="wrong.invalid"):
+                raise AssertionError("Certificate accepted for wrong host")
+        except ssl.SSLCertVerificationError:
+            pass
+        assert not channel.status()["paired"]
+        control(url, "start", **(options | {"certificate": ""}))
+        wait(url, "certificate")
+        control(url, "stop")
+        control(url, "start", **(options | {"certificate": "", "ca": str(cert)}))
         wait(url, "certificate")
         control(url, "stop")
         control(url, "start", **(options | {"token": channel.local}))
@@ -143,7 +169,7 @@ def exercise(url, other, cert, key, project):
         wait(url, "unauthorized")
         channel.rotate()
         options["token"] = channel.remote
-        ui(url, options)
+        ui(url, options, relay.connection_code())
         channel.rotate()
         local, remote = [("Bearer " + value).encode() for value in (channel.local, channel.remote)]
         peer = secrets.token_hex(32)
@@ -185,6 +211,13 @@ if __name__ == "__main__":
         subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
                         "-keyout", key, "-out", cert, "-subj", "/CN=localhost", "-addext",
                         "subjectAltName=IP:127.0.0.1"], check=True, stderr=subprocess.DEVNULL)
+        tls_dir = scratch / "tls"
+        path, public = automatic_certificate("localhost", tls_dir)
+        original = path.read_bytes()
+        assert automatic_certificate("localhost", tls_dir) == (path, public)
+        assert path.read_bytes() == original
+        assert not list(tls_dir.glob("tmp*"))
+        assert automatic_certificate("127.0.0.1", tls_dir)[1] != public
         with reader(root / "a") as first, reader(root / "b") as second:
-            exercise(first, second, cert, key, "a")
+            exercise(first, second, cert, key, "a", tls_dir)
         print("OK: MCP relay, isolation, timeout, rotation and UI")

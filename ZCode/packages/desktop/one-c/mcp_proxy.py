@@ -1,4 +1,5 @@
 """Outgoing HTTPS transport for the workspace's ordinary stdio MCP adapter."""
+import base64
 from collections import deque
 from datetime import datetime
 import http.client
@@ -42,7 +43,16 @@ class Connection:
         if ca and (not isinstance(ca, str) or not Path(ca).is_absolute() or not Path(ca).is_file()):
             raise ValueError("Укажите полный путь к сертификату УЦ в формате PEM.")
         try:
-            self.tls = ssl.create_default_context(cafile=ca or None)
+            certificate = body.get("certificate")
+            if certificate:
+                if ca or not isinstance(certificate, str) or len(certificate) > 16384:
+                    raise ValueError
+                der = base64.b64decode(certificate, validate=True)
+                if not der:
+                    raise ValueError
+                self.tls = ssl.create_default_context(cadata=der)
+            else:
+                self.tls = ssl.create_default_context(cafile=ca or None)
         except (OSError, ValueError):
             raise ValueError("Проверьте сертификат УЦ в формате PEM.") from None
         self.full = body.get("full") is True

@@ -1,13 +1,18 @@
 """Better Tools MCP relay. Python 3.11+, standard library only."""
+import base64
 from dataclasses import dataclass, field
 from datetime import datetime
+import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import ipaddress
 import json
 import os
+from pathlib import Path
 import re
 import secrets
 import ssl
+import subprocess
+import tempfile
 import threading
 import time
 from urllib.parse import urlsplit
@@ -194,19 +199,115 @@ class Listener(ThreadingHTTPServer):
         pass
 
 
+class CertificateError(Exception):
+    pass
+
+
+def openssl():
+    # GUI launchers often omit Git's tools from PATH. Never search the current directory.
+    paths = [p for p in os.get_exec_path() if os.path.isabs(p)]
+    if os.name == "nt":
+        for var in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"):
+            if folder := os.environ.get(var):
+                root = Path(folder) / ("Programs" if var == "LOCALAPPDATA" else "") / "Git"
+                paths.extend([str(root / "usr/bin"), str(root / "mingw64/bin")])
+    else:
+        paths.extend(("/usr/bin", "/usr/local/bin", "/opt/homebrew/bin"))
+    for folder in paths:
+        program = Path(folder) / ("openssl.exe" if os.name == "nt" else "openssl")
+        if program.is_file() and os.access(program, os.X_OK):
+            return str(program)
+    raise CertificateError("Не найден OpenSSL. Установите OpenSSL или выберите свой сертификат.")
+
+
+def automatic_certificate(host, directory=None):
+    try:
+        san = "IP:" + str(ipaddress.IPv4Address(host))
+    except ValueError:
+        if (len(host) > 253 or re.fullmatch(r"[0-9.]+", host)
+                or not all(re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?", label)
+                           for label in host.split("."))):
+            raise ValueError("Проверьте имя узла или IPv4.")
+        san = "DNS:" + host
+    if directory is None:
+        directory = Path(os.environ.get("LOCALAPPDATA") or Path.home() / ".local/share") / "BetterTools/mcp-proxy"
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    target = directory / (hashlib.sha256(host.encode()).hexdigest() + ".pem")
+    if directory.is_symlink() or target.is_symlink():
+        raise CertificateError("Папка сертификатов и файл ключа не должны быть ссылками.")
+    program = openssl()
+
+    def run(args, data):
+        try:
+            return subprocess.run([program, *args], cwd=directory, input=data, capture_output=True, timeout=15,
+                                  creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        except (subprocess.TimeoutExpired, OSError):
+            raise CertificateError("Не удалось запустить OpenSSL. Проверьте установку.") from None
+
+    def public_certificate(pem):
+        match = re.search(rb"-----BEGIN CERTIFICATE-----\s+([A-Za-z0-9+/=\s]+)-----END CERTIFICATE-----", pem)
+        if not match:
+            raise CertificateError("Не удалось прочитать сертификат прокси.")
+        return b"".join(match[1].split()).decode("ascii")
+
+    if target.exists():
+        pem = target.read_bytes()
+        public = public_certificate(pem)
+        certificate = ssl.DER_cert_to_PEM_cert(base64.b64decode(public, validate=True))
+        if run(["x509", "-noout", "-checkend", "86400"], certificate.encode()).returncode == 0:
+            return target, public
+
+    config = f"""[req]
+prompt = no
+distinguished_name = dn
+x509_extensions = server
+[dn]
+CN = Better Tools MCP Proxy
+[server]
+subjectAltName = {san}
+basicConstraints = critical,CA:FALSE
+keyUsage = critical,digitalSignature
+extendedKeyUsage = serverAuth
+subjectKeyIdentifier = hash
+authorityKeyIdentifier = keyid:always
+"""
+    # Keep one private PEM per host. Publish only a complete, loadable pair.
+    with tempfile.NamedTemporaryFile(dir=directory, delete=False) as out:
+        pending = Path(out.name)
+    try:
+        result = run(["req", "-x509", "-nodes", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
+                      "-days", "365", "-config", "-", "-keyout", pending.name], config.encode())
+        if result.returncode:
+            raise CertificateError("Не удалось создать сертификат. Проверьте OpenSSL и доступ к профилю.")
+        public = public_certificate(result.stdout)
+        pending.write_bytes(result.stdout + pending.read_bytes())
+        ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER).load_cert_chain(pending, password=lambda: b"")
+        os.replace(pending, target)
+        return target, public
+    finally:
+        pending.unlink(missing_ok=True)
+
+
 class Relay:
-    def __init__(self, address, bind, cert, key, local_port, timeout=120):
+    def __init__(self, address, bind, cert, key, local_port, timeout=120, *, tls_dir=None):
         if not re.fullmatch(r"https://[a-zA-Z0-9.-]+(?::[0-9]{1,5})?", address):
             raise ValueError("Требуется HTTPS-адрес без пути, например https://example.invalid:9443")
         port = urlsplit(address).port
         if port == 0 or not 0 <= local_port <= 65535:
             raise ValueError("Проверьте номера портов.")
+        bind = str(ipaddress.IPv4Address(bind))
+        self.certificate = ""
+        if not cert and not key:
+            cert, self.certificate = automatic_certificate(urlsplit(address).hostname, tls_dir)
+            key = None
+        elif not cert or not key:
+            raise CertificateError("Выберите оба файла PEM или вернитесь к автоматическому сертификату.")
         self.address = address
         self.channel = Channel(timeout)
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.minimum_version = ssl.TLSVersion.TLSv1_2
         context.load_cert_chain(cert, key, password=lambda: b"")
-        self.remote = Listener((str(ipaddress.IPv4Address(bind)), port or 443), self.channel, context)
+        self.remote = Listener((bind, port or 443), self.channel, context)
         try:
             self.local = Listener(("127.0.0.1", local_port), self.channel)
         except Exception:
@@ -215,6 +316,11 @@ class Relay:
         self.url = f"http://127.0.0.1:{self.local.server_port}/mcp"
         for server in (self.remote, self.local):
             threading.Thread(target=server.serve_forever, args=(.1,), daemon=True).start()
+
+    def connection_code(self):
+        if not self.channel.remote:
+            raise ValueError("Ключи отозваны.")
+        return f"BT1|{self.address}|{self.channel.remote}|{self.certificate}"
 
     def close(self):
         self.channel.rotate(False)
@@ -235,12 +341,15 @@ def main():
     panel.columnconfigure(1, weight=1)
     relay = None
     fields = []
+    pem_widgets = []
+    browse_buttons = []
     for i, (title, default) in enumerate([
         ("HTTPS для Better Tools", "https://localhost:9443"),
         ("Локальный IPv4 для HTTPS", "127.0.0.1"),
         ("Сертификат PEM", ""), ("Закрытый ключ PEM", ""), ("Порт MCP для Codex", "19444")
     ]):
-        ttk.Label(panel, text=title).grid(row=i, column=0, sticky="w", padx=(0, 10))
+        label = ttk.Label(panel, text=title)
+        label.grid(row=i, column=0, sticky="w", padx=(0, 10))
         entry = ttk.Entry(panel, width=48)
         entry.insert(0, default)
         entry.grid(row=i, column=1, sticky="ew", pady=4)
@@ -250,14 +359,32 @@ def main():
                 if not relay and (path := filedialog.askopenfilename()):
                     e.delete(0, "end")
                     e.insert(0, path)
-            ttk.Button(panel, text="…", width=4, command=choose).grid(row=i, column=2)
+            browse = ttk.Button(panel, text="…", width=4, command=choose)
+            browse.grid(row=i, column=2)
+            pem_widgets.extend([label, entry, browse])
+            browse_buttons.append(browse)
+    manual = tk.BooleanVar(value=False)
+
+    def show_pem():
+        for widget in pem_widgets:
+            if manual.get():
+                widget.grid()
+            else:
+                widget.grid_remove()
+
+    mode = ttk.Checkbutton(panel, text="Использовать свой сертификат и закрытый ключ PEM",
+                           variable=manual, command=show_pem)
+    mode.grid(row=5, columnspan=3, sticky="w", pady=4)
+    show_pem()
+    ttk.Label(panel, text="По умолчанию прокси создаёт сертификат автоматически.").grid(
+        row=6, columnspan=3, sticky="w")
     state, notice = tk.StringVar(), tk.StringVar()
-    ttk.Label(panel, textvariable=state, justify="left").grid(row=5, columnspan=3, sticky="w", pady=12)
+    ttk.Label(panel, textvariable=state, justify="left").grid(row=7, columnspan=3, sticky="w", pady=12)
     actions = ttk.Frame(panel)
-    actions.grid(row=6, columnspan=3, sticky="w")
+    actions.grid(row=8, columnspan=3, sticky="w")
     keys = ttk.Frame(panel)
-    keys.grid(row=7, columnspan=3, sticky="w", pady=8)
-    ttk.Label(panel, textvariable=notice, wraplength=540).grid(row=8, columnspan=3, sticky="w")
+    keys.grid(row=9, columnspan=3, sticky="w", pady=8)
+    ttk.Label(panel, textvariable=notice, wraplength=540).grid(row=10, columnspan=3, sticky="w")
 
     def update():
         if relay:
@@ -280,7 +407,18 @@ def main():
         else:
             address, bind, cert, key, port = [e.get().strip() for e in fields]
             try:
-                relay = Relay(address, bind, cert, key, int(port))
+                if manual.get():
+                    if not cert or not key:
+                        raise CertificateError("Выберите сертификат и закрытый ключ PEM.")
+                else:
+                    cert = key = ""
+                relay = Relay(address.rstrip("/"), bind, cert, key, int(port))
+                if ipaddress.IPv4Address(bind).is_loopback or urlsplit(relay.address).hostname == "localhost":
+                    notice.set("Для теста на этом ПК. Для удалённого подключения укажите доступный адрес и IPv4 интерфейса.")
+                else:
+                    notice.set("Скопируйте код Better Tools и вставьте его в «Прокси MCP» на удалённом ПК.")
+            except CertificateError as error:
+                notice.set(str(error))
             except (ValueError, OverflowError):
                 notice.set("Укажите HTTPS-адрес без пути, IPv4 и корректные порты.")
             except (ssl.SSLError, FileNotFoundError, IsADirectoryError):
@@ -288,6 +426,9 @@ def main():
             except OSError:
                 notice.set("Проверьте доступ к файлам, локальный IP и занятость портов.")
         start.configure(text="Остановить" if relay else "Запустить")
+        mode.configure(state="disabled" if relay else "normal")
+        for button in browse_buttons:
+            button.configure(state="disabled" if relay else "normal")
         for e in fields:
             e.configure(state="readonly" if relay else "normal")
         for button in [*keys.winfo_children(), rotate, revoke]:
@@ -295,21 +436,24 @@ def main():
 
     def replace(issue):
         relay.channel.rotate(issue)
+        for button in keys.winfo_children():
+            button.configure(state="normal" if issue else "disabled")
         notice.set("Оба ключа заменены. Обновите подключения." if issue else "Оба ключа отозваны.")
 
     def copy(local):
-        value = relay.channel.local if local else relay.channel.remote
+        value = relay.channel.local if local else relay.connection_code()
         if value:
             root.clipboard_clear()
             root.clipboard_append(value)
-            notice.set("Ключ скопирован. Очистите буфер обмена после настройки.")
+            notice.set("Ключ Codex скопирован." if local else
+                       "Код подключения скопирован. Передайте его защищённым способом и очистите буфер обмена.")
 
     start = ttk.Button(actions, text="Запустить", command=toggle)
     rotate = ttk.Button(actions, text="Заменить ключи", command=lambda: replace(True), state="disabled")
     revoke = ttk.Button(actions, text="Отозвать", command=lambda: replace(False), state="disabled")
     for button in (start, rotate, revoke):
         button.pack(side="left", padx=(0, 6))
-    for local, title in [(True, "Копировать ключ Codex"), (False, "Копировать ключ Better Tools")]:
+    for local, title in [(False, "Копировать код Better Tools"), (True, "Копировать ключ Codex")]:
         ttk.Button(keys, text=title, command=lambda flag=local: copy(flag), state="disabled").pack(side="left", padx=(0, 6))
     update()
     try:

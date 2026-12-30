@@ -966,9 +966,9 @@
       </div>
       <div class="metadataInputs">
         <div>Подключите эту рабочую область к прокси на компьютере агента. Прямое подключение останется доступным.</div>
+        <label id="proxySecret">Код или ключ<input id="proxyToken" type="password" autocomplete="off" placeholder="Вставьте код из приложения-прокси" /></label>
         <label>Адрес прокси<input id="proxyAddress" placeholder="https://example.invalid:9443" /></label>
-        <label id="proxySecret">Ключ Better Tools<input id="proxyToken" type="password" autocomplete="off" /></label>
-        <label>Сертификат УЦ (PEM)<input id="proxyCA" placeholder="По умолчанию системные сертификаты" spellcheck="false" /></label>
+        <label id="proxyTrust">Сертификат УЦ (PEM)<input id="proxyCA" placeholder="По умолчанию системные сертификаты" spellcheck="false" /></label>
         <label>Доступ агента<select id="proxyAccess">
           <option value="metadata">Чтение метаданных</option>
           <option value="full">Все инструменты MCP</option>
