@@ -167,34 +167,54 @@ def _links(dump, files, cap):
 
 def command_stamps(dump, rel, files):
     """FormContext compares opaque strings. Keep nanosecond stamps out of JS numbers."""
-    from sync_hashes import stamp_reader
+    from sync_hashes import SystemStamp, stamp_reader
 
     if not valid_form(rel) or not isinstance(files, list) or len(files) > 4096 or not dump.path(rel).is_file():
         raise ValueError("FormContext")
     if dump.external or getattr(dump, "base_dump", None):
         return []
     probe = stamp_reader(dump.root)
-    folders = set()
-
-    def stamp(name):
-        if not probe or not isinstance(name, str) or len(name) > 1024:
-            return None
-        match = re.fullmatch(r"/project/cf/((?:\w+/)?\w+\.xml)", name)
+    stamps = [None] * len(files)
+    if not probe:
+        return stamps
+    folders = {}
+    paths = {}
+    for i, name in enumerate(files):
+        if not isinstance(name, str) or len(name) > 1024:
+            continue
+        match = re.fullmatch(r"/project/cf/((?:(\w+)/)?\w+\.xml)", name)
         if not match:
-            return None
-        try:
-            path = dump.root / match[1]
-            if path.parent not in folders:
-                checked(path.parent)
-                folders.add(path.parent)
-            value = probe(str(path))
-            if value:
-                return ":".join(map(str, [value[2], *value[:2], *value[3:]]))
-        except (OSError, ValueError, RuntimeError):
-            pass
+            continue
+        folder = match[2] or ""
+        if folder not in folders:
+            try:
+                folders[folder] = checked(dump.root / folder)
+            except (OSError, ValueError, RuntimeError):
+                folders[folder] = None
+        if folders[folder] is not None:
+            paths[i] = match[1]
+
+    def encode(value):
+        if value:
+            return ":".join(map(str, [value[2], *value[:2], *value[3:]]))
         return None
 
-    return [stamp(name) for name in files]
+    # One native query releases the GIL for the whole catalog. If a file is
+    # missing, the ordinary reader can still confirm the remaining entries.
+    if reader_core.core and isinstance(probe, SystemStamp) and paths:
+        try:
+            rows = reader_core.core.Cache(b"{}").probe(dump.root, list(paths.values()))
+            for i, (value, _) in zip(paths, rows, strict=True):
+                stamps[i] = encode(value)
+            return stamps
+        except (OSError, ValueError, RuntimeError):
+            pass
+    for i, path in paths.items():
+        try:
+            stamps[i] = encode(probe(str(dump.root / path)))
+        except (OSError, ValueError, RuntimeError):
+            pass
+    return stamps
 
 
 def batch(dump, rel, request):

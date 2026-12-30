@@ -106,6 +106,11 @@ class FormBases(unittest.TestCase):
         self.assertEqual(packet["stamps"], form_preview.command_stamps(self.dump, self.rel, files))
         self.assertEqual(packet["stamps"][1:], [None, None])
         initial = packet["stamps"][0]
+        valid = [files[0], "/project/cf/Configuration.xml"]
+        native = form_preview.command_stamps(self.dump, self.rel, valid)
+        self.assertEqual(native[0], initial)
+        with patch.object(reader_core, "core", None):
+            self.assertEqual(native, form_preview.command_stamps(self.dump, self.rel, valid))
         before = self.path.stat()
         self.change("Other")
         os.utime(self.path, ns=(before.st_atime_ns, before.st_mtime_ns))
