@@ -177,6 +177,41 @@ $("refreshExtensionForm").onclick = () => {
 function paintPanelRows(panel) {
   for (const { host, rows } of panel) host.innerHTML = rows.join("");
 }
+// Перерисовка заменяет строки под клавиатурой. Возвращаем фокус только на ту же строку, если он ушёл
+// на страницу: уход в другой элемент (например, в поле фильтра) отменяет возврат. Реквизиты списка
+// сравниваем по полному пути, поэтому одноимённая колонка другой таблицы — чужая строка. У команд и
+// параметров пути нет, а идентификаторы унаследованных строк позиционные: их сверяем по имени строки.
+window.rememberRowFocus = function rememberRowFocus(t) {
+  const rowPath = element => {
+    const cell = element?.closest("[data-form-path], [data-unavailable]");
+    return cell?.dataset.formPath ?? cell?.dataset.unavailable;
+  };
+  const rowName = element => element?.querySelector("span")?.textContent;
+  for (const [panel, key] of [["formData", "field"], ["outline", "ref"]]) {
+    const host = $(panel);
+    const doc = host.ownerDocument;
+    const row = doc.activeElement;
+    const id = row?.dataset[key];
+    if (!id || !host.contains(row)) continue;
+    const path = rowPath(row);
+    // Строки дерева элементов сверяем только по идентификатору.
+    const name = key === "field" && !path ? rowName(row) : null;
+    return (move = null) => {
+      if (row.isConnected || doc.activeElement !== doc.body || active !== t ||
+          host.ownerDocument !== doc) return;
+      const target = move ? move(id) : id;
+      let next = target ? host.querySelector(`button[data-${key}="${CSS.escape(target)}"]`) : null;
+      if (path) {
+        if (rowPath(next) !== path)
+          next = host.querySelector(`[data-form-path="${CSS.escape(path)}"] button[data-${key}], ` +
+            `[data-unavailable="${CSS.escape(path)}"] button[data-${key}]`);
+      } else if (name && rowName(next) !== name) {
+        next = [...host.querySelectorAll(`button[data-${key}]`)].find(button => rowName(button) === name);
+      }
+      next?.focus({ preventScroll: true });
+    };
+  }
+};
 function* formElements(t, groups, lineage, focus, incremental) {
   const q = normalized(t.outlineQuery);
   const outline = $("outline");
@@ -313,7 +348,12 @@ function attributeActions(t, node, member) {
 }
 
 function* formDataRows(t, groups, focus) {
-  const refresh = () => paintPanelRows(formDataRows(t, groups, false));
+  // Повторная отрисовка одного списка: обновление ветки владельца и раскрытие ссылочных полей.
+  const refresh = () => {
+    const restore = window.rememberRowFocus(t);
+    paintPanelRows(formDataRows(t, groups, false));
+    restore?.();
+  };
   const host = $("formData");
   const top = host.scrollTop;
   const tab = t.dataPane;
@@ -464,8 +504,10 @@ function* formDataRows(t, groups, focus) {
     t.loadingAttributeSources = doc;
     Promise.all([...loading].map(source => bslContext.expandMetadata(source))).then(() => {
       if (active !== t || t.doc !== doc) return;
+      const restore = window.rememberRowFocus(t);
       paintOutline(t);
       paintForm(t);
+      restore?.();
     }).catch(err => {
       if (active === t && t.doc === doc) status(err.message,true);
     }).finally(() => {
@@ -617,8 +659,10 @@ function scheduleFormEdit(t, node, prop) {
   }
   const redraw = () => {
     if (active !== t) return;
+    const restore = t.pendingOutline ? window.rememberRowFocus(t) : null;
     if (t.pendingOutline) paintOutline(t);
     paintForm(t);
+    restore?.();
   };
   if (sizeEdit) t.previewTimer = setTimeout(redraw, 120);
   else if (["text", "multiline"].includes(prop.kind)) t.previewTimer = setTimeout(redraw, 300);

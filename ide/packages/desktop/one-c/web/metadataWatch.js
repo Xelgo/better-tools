@@ -129,14 +129,18 @@ window.reloadModule = (t, doc, { agent = false, notified = false } = {}) => {
 };
 
 /** The identifiers of elements are their positions, so folded groups and chosen pages are found by names. */
-function keepView(t, previous) {
+function viewMove(t, previous) {
   const key = (nodes, id) => {
     const names = [];
     for (let n = nodes.get(id); n; n = nodes.get(n.parent)) names.push(n.kind, n.name);
     return names.join("/");
   };
   const found = new Map(t.doc.nodes.map(n => [key(t.byId, n.id), n.id]));
-  const move = id => previous.has(id) ? found.get(key(previous, id)) : id;
+  // A row of another composition keeps its identifier: the caller compares the path or the name of the row.
+  return id => (previous.has(id) ? found.get(key(previous, id)) : id);
+}
+function keepView(t, previous) {
+  const move = viewMove(t, previous);
   t.collapsed = new Set([...t.collapsed].map(value => {
     const [id, ...group] = value.split(":");
     return [move(id), ...group].join(":");
@@ -145,6 +149,7 @@ function keepView(t, previous) {
   for (const part of ["pages", "openMenus", "sections"])
     if (t.pages[part])
       t.pages[part] = Object.fromEntries(Object.entries(t.pages[part]).map(([ref, value]) => [move(ref), move(value)]));
+  return move;
 }
 
 function bindMcpStatus(events) {
@@ -262,21 +267,6 @@ window.watchMetadata = () => {
     return result;
   }
 
-  function rememberRowFocus(t) {
-    for (const [panel, key] of [["formData", "field"], ["outline", "ref"]]) {
-      const host = $(panel);
-      const doc = host.ownerDocument;
-      const row = doc.activeElement;
-      const id = row?.dataset[key];
-      if (!id || !host.contains(row) || id !== (t.formMember?.id || t.ref)) continue;
-      return () => {
-        if (row.isConnected || doc.activeElement !== doc.body || active !== t ||
-            id !== (t.formMember?.id || t.ref) || host.ownerDocument !== doc) return;
-        host.querySelector(`button[data-${key}="${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
-      };
-    }
-  }
-
   async function update(n, manual, typeOnly = false, dependencies = false) {
     const project = projects.forPath(n.path);
     if (!project) return;
@@ -296,9 +286,10 @@ window.watchMetadata = () => {
       const changed = doc.revision !== revision;
       let repaint = changed;
       const previous = n.byId;
+      let move = null;
       if (changed) {
         window.prepareDocument(n, doc, true);
-        keepView(n, previous);
+        move = keepView(n, previous);
       } else {
         // 表单 XML 不变时，所属对象、模块和公共资源也会改变预览。保留选择和撤销栈。
         n.doc.stamp = doc.stamp;
@@ -311,6 +302,8 @@ window.watchMetadata = () => {
           if (key === "nodes") {
             n.byId = new Map(doc.nodes.map(node => [node.id, node]));
             n.props = new Map(doc.nodes.flatMap(node => node.props.map(p => [p.id, p])));
+            // Узлы заменены без замены документа: идентификаторы строк могли сдвинуться.
+            move = viewMove(n, previous);
           }
           if (["nodes", "baseFormAttributes", "baseFormMembers"].includes(key)) n.formMember = null;
           repaint = true;
@@ -322,11 +315,12 @@ window.watchMetadata = () => {
       }
       await formBindings.syncModule(n);
       if (active === n && !editing(n) && (repaint || manual)) {
-        // 保存后的文件通知会刷新已展开的引用字段。只在表单和节点未替换时恢复当前属性的焦点。
-        const restore = !changed && previous === n.byId
-          ? rememberRowFocus(n) || window.rememberPaletteFocus(n) : null;
+        // Перерисовка заменяет строки списков. Возвращаем фокус на прежнюю строку, если он ушёл
+        // на страницу: уход в другой элемент (поле фильтра, панель свойств) отменяет возврат.
+        const restore = window.rememberRowFocus(n) ||
+          (!changed && previous === n.byId ? window.rememberPaletteFocus(n) : null);
         paintDocument(n);
-        restore?.();
+        restore?.(move);
       }
       const source = tabs.find((t) => t.mode === "xml" && t.path === n.path && t.ready);
       if (source) {

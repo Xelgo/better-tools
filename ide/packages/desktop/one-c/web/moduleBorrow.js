@@ -64,6 +64,13 @@ window.moduleBorrow = (() => {
     };
   }
 
+  // 与编辑器光标相同的过程描述，用于表单事件或命令动作里取到的名称。
+  function named(model, name) {
+    const wanted = String(name || "").toLowerCase();
+    const method = bslOutline(model).methods.find(m => m.kind !== "Область" && m.name.toLowerCase() === wanted);
+    return method ? methodAt(model, method.line) : undefined;
+  }
+
   function existing(method, model, call, name) {
     const aliases = calls[call].map(s => s.toLowerCase());
     return annotations(model, method.line).some(text => {
@@ -126,5 +133,5 @@ window.moduleBorrow = (() => {
     });
   }
 
-  return {install, insert};
+  return {install, insert, named};
 })();

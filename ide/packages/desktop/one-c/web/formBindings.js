@@ -444,6 +444,10 @@ window.formBindings = (() => {
       [tr("Изменить"), "pencil", locked, () => properties(true), "F2"],
       [tr("Удалить"), "trash-2", locked, () => remove(t, node).catch(error), "Alt+Shift+Del"],
       [tr("Перейти"), "arrow-up-right", !handler, () => openHandler(t, handler, true), "F12"],
+      // 命令的动作随表单一起进入扩展；没有动作时只采用表单。
+      ...(projects.borrowTargets(t.n).length
+        ? [[tr("Добавить в расширение"), "file-plus", false, () => projects.borrowHandler(t, handler).catch(error)]]
+        : []),
       [tr("Свойства"), "sliders-horizontal", !node, () => properties(false), "Alt+Enter"],
     ];
   }

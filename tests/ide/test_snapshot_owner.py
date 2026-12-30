@@ -568,26 +568,62 @@ class SnapshotOwner(unittest.TestCase):
             self.change(ws, op="cancelMerge", token=ws.platform.review.token)
         self.assertEqual((self.database(), self.database(OTHER)), (LOCAL, REMOTE))
 
+    def mcp_update(self, ws, **body):
+        project = ws.state["projects"][0]
+        ws.change(dict(op="databaseUpdate", projectName=project["label"], projectId=project["id"], **body))
+        self.finish(ws)
+        return ws.change(dict(op="databaseUpdate", action="status", projectName=project["label"],
+                              operationId=ws.platform.update_ticket["operationId"]))
+
     def test_applications_updated_through_mcp(self):
         ws, _, second = self.two_applications()
-        project = ws.state["projects"][0]
-
-        def call(**body):
-            ws.change(dict(op="databaseUpdate", projectName=project["label"], projectId=project["id"], **body))
-            self.finish(ws)
-            return ws.change(dict(op="databaseUpdate", action="status", projectName=project["label"],
-                                  operationId=ws.platform.update_ticket["operationId"]))
-
         self.db.loads.clear()
-        job = call(action="start", confirm=True, applicationId=second)
+        job = self.mcp_update(ws, action="start", confirm=True, applicationId=second)
         self.assertEqual((job["state"], job["applicationId"], self.db.loads), ("review", second, []))
         self.assertEqual([row["file"] for row in job["diffs"]], [OTHER])
         # Агент передаёт решение пользователя: принять изменение базы и закончить обновление.
-        job = call(action="resolve", operationId=job["operationId"], reviewToken=job["reviewToken"],
-                   decision="update", confirm=True, selected=[job["diffs"][0]["id"]])
+        job = self.mcp_update(ws, action="resolve", operationId=job["operationId"], reviewToken=job["reviewToken"],
+                              decision="update", confirm=True, selected=[job["diffs"][0]["id"]])
         self.assertEqual(job["state"], "done", job)
         self.assertEqual((self.root / OTHER).read_text("utf-8-sig"), REMOTE)
         self.assertEqual((self.database(), self.database(OTHER)), (LOCAL, REMOTE))
+
+    def test_first_mcp_update_keeps_full_load_for_unaccepted_file(self):
+        ws = self.workspace(self.outside)
+        key = self.bind(ws)
+        self.assertFalse(self.job(ws, key).saved(""))
+        write(self.db.trees[""], MODULE, REMOTE)
+        write(self.db.trees[""], OTHER, "// 2")
+        job = self.mcp_update(ws, action="start", confirm=True, applicationId=key)
+        self.assertEqual(job["state"], "review", job)
+        rows = {row["file"]: row["id"] for row in job["diffs"]}
+        self.assertEqual(set(rows), {MODULE, OTHER})
+        job = self.mcp_update(ws, action="resolve", operationId=job["operationId"], reviewToken=job["reviewToken"],
+                              decision="update", confirm=True, selected=[rows[MODULE]])
+        self.assertEqual(job["state"], "done", job)
+        self.assertEqual(self.db.loads, [("", sorted(self.db.rows("")))])
+        self.assertEqual((self.root / MODULE).read_text("utf-8-sig"), REMOTE)
+        self.assertEqual((self.database(), self.database(OTHER)), (REMOTE, "// 1"))
+        self.assertEqual(self.update(ws, key), ("done", []))
+
+    def test_first_mcp_update_records_extension_generation_without_load(self):
+        ws = self.workspace()
+        self.change(ws, op="project", kind="extension", path=str(self.addon), owner="main")
+        key = self.bind(ws)
+        write(self.db.trees[ADDON], MODULE, REMOTE)
+        job = self.mcp_update(ws, action="start", confirm=True, applicationId=key)
+        self.assertEqual(job["state"], "review", job)
+        self.assertEqual([row["file"] for row in job["diffs"]], [MODULE])
+        job = self.mcp_update(ws, action="resolve", operationId=job["operationId"], reviewToken=job["reviewToken"],
+                              decision="update", confirm=True, selected=[job["diffs"][0]["id"]])
+        self.assertEqual(job["state"], "done", job)
+        self.assertFalse(self.db.loads)
+        self.assertEqual((self.addon / MODULE).read_text("utf-8-sig"), REMOTE)
+        for name in ("", ADDON):
+            self.assertEqual(self.job(ws, key).saved(name)["generationId"], self.db.generation(None, None, name))
+        reads = self.db.reads
+        self.assertEqual(self.update(ws, key), ("done", []))
+        self.assertEqual(self.db.reads, reads)
 
     def test_changed_address_of_the_base(self):
         ws = self.workspace(self.outside)

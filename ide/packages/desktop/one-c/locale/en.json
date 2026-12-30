@@ -1160,6 +1160,7 @@
   "Константы": "Constants",
   "Контакты": "Contacts",
   "Контроль уникальности": "Check for uniqueness",
+  "Контрольные суммы выгрузки · {value} · SHA-256 · Потоков: {threads}": "Export checksums · {value} · SHA-256 · Threads: {threads}",
   "Контрольные суммы файлов · {value} · SHA-256 · Потоков: {hash_threads}": "File checksums · {value} · SHA-256 · Threads: {hash_threads}",
   "Контрольные суммы файлов · {value} · SHA-256 · Потоков: {threads}": "File checksums · {value} · SHA-256 · Threads: {threads}",
   "Конфигурации запуска…": "Run configurations…",

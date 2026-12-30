@@ -481,7 +481,11 @@ class McpModules(McpArea):
             self.open_module(page, COMMON)
             badge = page.locator("#bslStatus")
             expect(badge).to_contain_text("Готовится справка платформы", timeout=15000)
-            page.evaluate("projects.showProcesses()")
+            # Снимок до запуска BSL пришёл после первого статуса. Других операций для опроса нет.
+            page.evaluate("""() => {
+                projects.progress({state: "idle", message: "", chains: [], bslProcesses: []});
+                projects.showProcesses();
+            }""")
             stop = page.locator('[data-chain="bsl-start-main"] .chainStop')
             expect(stop).to_be_enabled()
             stop.click()

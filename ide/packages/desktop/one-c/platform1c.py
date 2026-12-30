@@ -564,7 +564,7 @@ class Platform:
                     activity.merged_projects = sorted({key for key, _ in groups})
                     activity.step(tr("Перенесено файлов в проект · {count}", {'count': format(count)}))
                 if resume:
-                    update.accept_review()
+                    update.accept_review(view, activity)
                     return batch(update.app, list(update.projects.values()), update.body, base.get("useStandalone"))
             finally:
                 view.close()
