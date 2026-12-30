@@ -367,10 +367,13 @@ class CommandLoading(unittest.TestCase):
     def test_catalogs_keep_the_most_recently_used(self):
         first = project(self.root, autofill=True)
         paths = [first["path"] + ".xml"]
+        revision = 0
         for folder in ("Second", "Third", "Fourth"):
             root = self.root.parent / folder
             data = project(root, autofill=True)
-            state = self.api("workspace", dict(op="project", kind="configuration", path=str(root), revision=0))
+            state = self.api("workspace", dict(op="project", kind="configuration", path=str(root),
+                                               revision=revision))
+            revision = state["revision"]
             paths.append(state["projects"][-1]["prefix"] + data["path"] + ".xml")
         page = self.editor()
         checks = page.evaluate("""async ([a, b, c, d]) => {

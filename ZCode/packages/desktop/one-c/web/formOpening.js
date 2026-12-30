@@ -48,7 +48,7 @@ window.formOpening = (() => {
     return saved;
   }
   function retain(project, entry) {
-    catalogs.delete(project);
+    // The caller already dropped the previous entry of this project.
     if (catalogs.size >= 3) catalogs.delete(catalogs.keys().next().value);
     catalogs.set(project, entry);
   }
