@@ -166,7 +166,7 @@ def matching_files(output, scope, stop=None, *, project=None, baseline=None):
     known = template_files(baseline) if scope.contents else {}
     refused = False
     for prefix in scope.contents:
-        received = content_file(output, prefix, project, known.get(prefix, set()), baseline)
+        received = content_file(output, prefix, project, known.get(prefix, set()), baseline, files)
         if received is MISSING:
             missing = True
         elif not received:
@@ -207,11 +207,33 @@ def template_type(output, prefix, project, baseline):
         return ""
 
 
-def content_file(output, prefix, project, known, baseline):
+def shown_descriptor(output, prefix, files, baseline):
+    """The template description is either shown in the comparison or the one recorded in the snapshot."""
+    # ibcmd и ibsrv умеют сменить тип макета, не меняя версию описания. Тогда новая редакция описания
+    # лежит в выгрузке, и без неё в проекте осталось бы прежнее описание с чужим типом.
+    descriptor = prefix + ".xml"
+    if descriptor in files:
+        return True
+    if (baseline or {}).get(descriptor) is None:
+        return False
+    try:
+        path = checked(output / descriptor)
+        return not path.is_file() or file_digest(path, None) == baseline[descriptor]
+    except (OSError, ValueError):
+        return False
+
+
+def content_file(output, prefix, project, known, baseline, files):
     """The one content file of a template, when the export and the snapshot prove which file it is."""
+    # Отказ проверяем раньше неполного ответа: запрос объекта по имени его не исправит.
+    if not shown_descriptor(output, prefix, files, baseline):
+        return None
     # У макета одна запись версии содержимого, но рядом с ним бывают спутники без собственной версии.
-    # Поэтому годится только ответ ровно с одним файлом известного типа, и только если в снимке
-    # у этого макета не было другого файла: иначе прежний файл или спутник остался бы незамеченным.
+    # Поэтому годится только тип с одним файлом содержимого, и только если в снимке у этого макета
+    # не было другого файла: иначе прежний файл или спутник остался бы незамеченным.
+    content = CONTENT_FILES.get(template_type(output, prefix, project, baseline))
+    if not content or known != {prefix + "/Ext/" + content}:
+        return None
     folder = checked(output / prefix / "Ext")
     found = []
     if folder.is_dir():
@@ -219,12 +241,9 @@ def content_file(output, prefix, project, known, baseline):
             found = [(entry.name, entry.is_file(follow_symlinks=False)) for entry in entries]
     if not found:
         return MISSING
-    if len(found) != 1 or not found[0][1]:
+    if len(found) != 1 or not found[0][1] or found[0][0] != content:
         return None
-    if CONTENT_FILES.get(template_type(output, prefix, project, baseline)) != found[0][0]:
-        return None
-    received = prefix + "/Ext/" + found[0][0]
-    return received if known == {received} else None
+    return prefix + "/Ext/" + content
 
 
 def unchanged(output, rel, baseline, stop):

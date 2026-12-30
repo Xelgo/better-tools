@@ -935,9 +935,23 @@ class Incremental(unittest.TestCase):
         # Тип сменился на табличный документ: имя файла то же, а страницы прежнего типа остались бы в проекте.
         (output / descriptor).write_text(self.template_description("SpreadsheetDocument"), encoding="utf-8")
         self.assertIsNone(selected_files(output, previous, current, project=self.root, baseline=saved))
-        # В снимке спутников не было: подмены типа не видно, и файл берётся из выгрузки.
-        self.assertEqual(selected_files(output, previous, current, project=self.root,
-                                        baseline=self.snapshot_of(descriptor, rel)), {rel})
+        # Спутников в снимке не было, но описание из выгрузки другое, а в сравнение оно не попало:
+        # подмену типа доказать нечем, и имя файла у многих типов совпадает.
+        self.assertIsNone(selected_files(output, previous, current, project=self.root,
+                                         baseline=self.snapshot_of(descriptor, rel)))
+
+    def test_changed_template_descriptor_goes_to_the_comparison(self):
+        previous, current, output, descriptor, rel = self.template_delta("DataCompositionSchema", folder="compared")
+        rows = [("Configuration.Демо", "cfg", 1), ("DataProcessor.Обработка", "owner", 1),
+                ("DataProcessor.Обработка.Template.Печать", "print", 2)]
+        current = self.index_with(*rows, ("DataProcessor.Обработка.Template.Печать.Template", "content", 2))
+        self.assertEqual(len(previous.differences(current)), 2)
+        # В базе сменился и тип макета, и содержимое: имя файла прежнее, описание придёт в сравнение.
+        (output / descriptor).write_text(self.template_description("SpreadsheetDocument"), encoding="utf-8")
+        saved = self.snapshot_of(descriptor, rel)
+        self.assertEqual(selection(previous, current).files, {descriptor})
+        self.assertEqual(selected_files(output, previous, current, project=self.root, baseline=saved),
+                         {descriptor, rel})
 
     def test_template_type_changed_leaves_no_stale_file(self):
         previous, current, output, descriptor, rel = self.template_delta("TextDocument", "Template.txt", folder="type")
@@ -957,9 +971,19 @@ class Incremental(unittest.TestCase):
         (output / rel).parent.joinpath("Template").mkdir()
         (output / rel).parent.joinpath("Template/ru.html").write_text("page", encoding="utf-8")
         self.assertIsNone(selected_files(output, previous, current, project=self.root, baseline=saved))
+        # Пустая выгрузка не отменяет отказа: в снимке у макета были спутники, и их удаление не доказано.
+        previous, current, output, descriptor, rel = self.template_delta(body=None, folder="pages")
+        page = rel[:-4] + "/ru.html"
+        self.put(page, "page")
+        self.assertIsNone(selected_files(output, previous, current, project=self.root,
+                                         baseline=self.snapshot_of(descriptor, rel, page)))
 
     def test_incomplete_answer_of_one_template_is_not_a_refusal(self):
         previous, current, output, descriptor, rel = self.template_delta()
+        second = "DataProcessors/Обработка/Templates/Таблица"
+        second_rel = second + "/Ext/Template.xml"
+        self.put(second + ".xml", self.template_description("SpreadsheetDocument"))
+        self.put(second_rel, "<document/>")
         rows = [("Configuration.Демо", "cfg", 1), ("DataProcessor.Обработка", "owner", 1),
                 ("DataProcessor.Обработка.Template.Печать", "print", 1),
                 ("DataProcessor.Обработка.Template.Таблица", "table", 1)]
@@ -968,9 +992,14 @@ class Incremental(unittest.TestCase):
         current = self.index_with(*rows, ("DataProcessor.Обработка.Template.Печать.Template", "content", 2),
                                   ("DataProcessor.Обработка.Template.Таблица.Template", "second", 2))
         self.assertEqual(len(previous.differences(current)), 2)
+        saved = self.snapshot_of(descriptor, rel, second + ".xml", second_rel)
         # Один макет пришёл целиком, второго в ответе нет: ответ неполный, и запрос объекта уместен.
-        self.assertIncomplete(selected_files(output, previous, current, project=self.root,
-                                             baseline=self.snapshot_of(descriptor, rel)))
+        self.assertIncomplete(selected_files(output, previous, current, project=self.root, baseline=saved))
+        # Ответ на запрос объекта дополнил выгрузку: оба макета доказаны, полная выгрузка не нужна.
+        (output / second_rel).parent.mkdir(parents=True)
+        (output / second_rel).write_text("<document><rows/></document>", encoding="utf-8")
+        self.assertEqual(selected_files(output, previous, current, project=self.root, baseline=saved),
+                         {rel, second_rel})
 
     def test_designer_keeps_the_export_inventory_for_template_content(self):
         previous, current, output, descriptor, rel = self.template_delta("HTMLDocument", folder="designer")
@@ -1045,6 +1074,7 @@ class Incremental(unittest.TestCase):
     def test_ibsrv_refusal_of_the_template_content_needs_no_request(self):
         update, owner, description, content, current = self.template_sync("HTMLDocument")
         changed = "<document><rows/></document>"
+        page = content[:-4] + "/ru.html"
 
         def delta(folder, base, output, name, previous, callback):
             (output / owner).parent.mkdir(parents=True, exist_ok=True)
@@ -1053,13 +1083,16 @@ class Incremental(unittest.TestCase):
             (output / content).parent.mkdir(parents=True, exist_ok=True)
             (output / content).write_text(changed, encoding="utf-8")
             (output / content[:-4]).mkdir()
-            (output / (content[:-4] + "/ru.html")).write_text("page", encoding="utf-8")
+            (output / page).write_text("page", encoding="utf-8")
             (output / "ConfigDumpInfo.xml").write_text(current, encoding="utf-8")
 
         def full(folder, base, output, **kwargs):
             copytree(self.root, output)
             (output / owner).write_text(description, encoding="utf-8")
             (output / content).write_text(changed, encoding="utf-8")
+            # Страница из первого ответа есть и в полной выгрузке: её нельзя потерять.
+            (output / content[:-4]).mkdir(parents=True, exist_ok=True)
+            (output / page).write_text("page", encoding="utf-8")
             (output / "ConfigDumpInfo.xml").write_text(current, encoding="utf-8")
 
         self.ibsrv_session(delta)
@@ -1068,17 +1101,20 @@ class Incremental(unittest.TestCase):
                 closing(update.before(self.folder, update.base, self.activity)) as review:
             selective.assert_not_called()
             export.assert_called_once()
-            self.assertEqual({row["file"] for row in review.rows}, {owner, content})
+            self.assertEqual({row["file"] for row in review.rows}, {owner, content, page})
             review.apply([row["id"] for row in review.rows])
             update.accept_review(review, self.activity)
+        self.assertEqual((self.root / page).read_text(encoding="utf-8"), "page")
         self.assertEqual(update.prepare([("", self.root)], self.folder, self.activity, folder=self.folder), [])
         self.assertEqual(update.saved("")["files"][content], sha256(changed.encode()).hexdigest())
+        self.assertEqual(update.saved("")["files"][page], sha256(b"page").hexdigest())
 
     def test_extension_template_content_comes_from_the_delta(self):
         folder = self.folder / "Расширение"
         (folder / "Configuration.xml").parent.mkdir(parents=True)
         (folder / "Configuration.xml").write_text(
-            '<MetaDataObject><Configuration uuid="ext"><Properties><Name>Расширение</Name></Properties>'
+            '<MetaDataObject><Configuration uuid="ext"><Properties><Name>Расширение</Name>'
+            "<ConfigurationExtensionPurpose>Customization</ConfigurationExtensionPurpose></Properties>"
             "</Configuration></MetaDataObject>", encoding="utf-8")
         owner, template = "DataProcessors/Обработка", "DataProcessors/Обработка/Templates/Печать"
         content = template + "/Ext/Template.xml"
