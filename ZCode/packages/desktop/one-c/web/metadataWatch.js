@@ -155,6 +155,7 @@ function bindMcpStatus(events) {
     badge.dataset.state = state;
     badge.textContent = label;
     badge.disabled = !url;
+    $("proxyOpen").disabled = !url;
     badge.title = url ? tr("Скопировать URL сервера MCP · {url}", { url }) : label;
     badge.onclick = url ? async function copy() {
       let message;
