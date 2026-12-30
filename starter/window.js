@@ -30,7 +30,7 @@ const updates = $("#updates");
 const foot = $("#versions .foot");
 const errorText = foot.querySelector(".error");
 const filter = $("#filter");
-let analyzer;
+let analyzer, ibcmdRs;
 const analyzerStates = {
   installed: tr("Установлен"), missing: tr("Не установлен"), damaged: tr("Файл повреждён"),
   disabled: tr("Отключён"), override: tr("Задан отдельный файл"), unsupported: tr("Нет готовой сборки"),
@@ -248,6 +248,19 @@ function displayPython({ state = "", status = tr("Проверяем…"), note 
   $("#pythonNote").textContent = note;
 }
 
+function displayIbcmd(retry = false) {
+  const row = $("#ibcmdRs");
+  row.replaceChildren();
+  if (!ibcmdRs) return;
+  const { state, version } = ibcmdRs;
+  row.dataset.state = state;
+  const status = [analyzerStates[state], version].filter(Boolean).join(" · ");
+  const action = ["missing", "damaged"].includes(state) && "ibcmdInstall";
+  const title = retry ? tr("Повторить") : tr("Скачать");
+  row.append(...packageRow(tr("ibcmd-rs · быстрая выгрузка"), status, action, title).childNodes);
+  if (action) row.querySelector("button").onclick = () => manage(action, { path: selected });
+}
+
 function displayAnalyzer(retry = false) {
   const row = $("#analyzer");
   const note = $("#analyzerNote");
@@ -282,8 +295,9 @@ function showManager(result) {
   if (!result.entries) render();
   displaySummary();
   displayPython();
-  analyzer = undefined;
+  analyzer = ibcmdRs = undefined;
   displayAnalyzer();
+  displayIbcmd();
   $("#progress").textContent = "";
   errorText.textContent = "";
   $("#languageField").hidden = edit.open;
@@ -297,16 +311,19 @@ async function manage(action, data) {
   errorText.textContent = "";
   const progress = $("#progress");
   analyzerRuns = action === "analyzerInstall";
+  ibcmdRuns = action === "ibcmdInstall";
   const dialog = updates.open ? updates : manager;
-  $("#cancel").textContent = analyzerRuns ? tr("Остановить") : tr("Отменить");
-  if (analyzerRuns) {
-    $("#analyzer").dataset.state = "running";
-    $("#analyzer span").textContent = analyzerStates.running;
+  $("#cancel").textContent = analyzerRuns || ibcmdRuns ? tr("Остановить") : tr("Отменить");
+  if (analyzerRuns || ibcmdRuns) {
+    const row = $(ibcmdRuns ? "#ibcmdRs" : "#analyzer");
+    row.dataset.state = "running";
+    row.querySelector("span").textContent = analyzerStates.running;
   }
   let outcome = "";
   progress.textContent = ({
     online: tr("Проверяем выпуски на GitHub…"), uninstall: tr("Удаляем IDE…"),
     install: info.source ? tr("Проверяем и устанавливаем пакет…") : tr("Скачиваем и проверяем пакет…"),
+    ibcmdInstall: tr("Скачиваем ibcmd-rs…"),
     analyzer: tr("Проверяем BSL Analyzer…"), analyzerInstall: tr("Скачиваем BSL Analyzer…"),
   })[action] || "";
   const focused = document.activeElement;
@@ -321,6 +338,10 @@ async function manage(action, data) {
     if (result.error) throw Error(result.error);
     // The user has closed the choice of the folder.
     if (action === "local" && !result.info) return false;
+    if (result.ibcmdRs) {
+      ibcmdRs = result.ibcmdRs;
+      displayIbcmd();
+    }
     if (result.analyzer) {
       analyzer = { path: data.path, ...result.analyzer };
       displayAnalyzer();
@@ -338,6 +359,7 @@ async function manage(action, data) {
   } catch (error) {
     errorText.textContent = error.message;
     if (analyzerRuns) displayAnalyzer(true);
+    if (ibcmdRuns) displayIbcmd(true);
     if (action === "analyzer") {
       analyzer = { path: data.path, state: "error" };
       displayAnalyzer();
@@ -346,12 +368,13 @@ async function manage(action, data) {
     pending = false;
     dialog.ariaBusy = "false";
     if (analyzerRuns && $("#analyzer").dataset.state === "running") displayAnalyzer();
+    if (ibcmdRuns && $("#ibcmdRs").dataset.state === "running") displayIbcmd();
     meter.hide();
     $("#cancel").hidden = true;
     progress.textContent = outcome;
     for (const b of dialog.querySelectorAll("button, input, #language")) b.disabled = false;
     const main = ["online", "local"].includes(action) && ($("#latest button") || $("#done"));
-    const retry = (analyzerRuns || action === "analyzer" && analyzer?.state === "error") && $("#analyzer button");
+    const retry = ibcmdRuns ? $("#ibcmdRs button") : (analyzerRuns || action === "analyzer" && analyzer?.state === "error") && $("#analyzer button");
     (main || retry || (focused.isConnected && dialog.contains(focused) ? focused : $("#done"))).focus();
     readAnalyzer();
   }
@@ -425,11 +448,11 @@ function createMeter(note, bar, cancel) {
 const pythonSetup = $("#pythonSetup");
 const meter = createMeter($("#progress"), $("#percent"), $("#cancel"));
 const pythonMeter = createMeter($("#pythonStep"), $("#pythonPercent"), $("#pythonCancel"));
-let analyzerRuns = false;
+let analyzerRuns = false, ibcmdRuns = false;
 $("#cancel").onclick = meter.cancel;
 window.starter.onProgress(event => {
   if (pythonSetup.open) pythonMeter.show(event);
-  else meter.show(event, analyzerRuns ? "BSL Analyzer · " : "");
+  else meter.show(event, ibcmdRuns ? "ibcmd-rs · " : analyzerRuns ? "BSL Analyzer · " : "");
 });
 let pythonArea;
 

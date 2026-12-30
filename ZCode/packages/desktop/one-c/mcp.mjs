@@ -42,8 +42,14 @@ import {
 
 const server = new McpServer({ name: "better-tools-1c", version: "1.0.0" });
 const guides = new Map();
+const metadataOnly = process.argv[4] === "--proxy-metadata";
+const metadataTools = new Set([
+  "get_current_workspace", "list_projects", "get_metadata_catalog", "get_metadata_objects",
+  "get_metadata_details", "get_configuration_properties", "get_tool_guide",
+]);
 // findScope checks projectName: mainProject, metadataProject or changedProject. With false the tool does it itself.
 function tool(name, description, schema, fn, findScope = mainProject) {
+  if (metadataOnly && !metadataTools.has(name)) return;
   const createsProject = ["create_external_folder", "create_external_member", "create_extension_project", "import_infobase"].includes(name);
   const inputSchema = z.strictObject({
     ...(createsProject ? {

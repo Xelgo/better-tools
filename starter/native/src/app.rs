@@ -3,7 +3,7 @@ use crate::{
     apps::{self, Source},
     areas,
     catalog::{self, directory, Catalog},
-    download, proxy, python, theme,
+    download, ibcmd, proxy, python, theme,
 };
 use anyhow::{bail, ensure, Context, Error, Result};
 use serde_json::{json, Value};
@@ -462,6 +462,11 @@ impl App {
                 self.cat.save(next, || Ok(()))?;
                 return Ok(self.list(Some(path)));
             }
+            "ibcmdInstall" => {
+                let root = self.cat.index(path).map(|_| path).filter(|p| p.is_dir());
+                let status = ibcmd::install(&self.cat.home, root, &self.password, report)?;
+                return Ok(json!({"ibcmdRs":status}));
+            }
             "analyzer" | "analyzerInstall" => {
                 // The disk of a workspace can be absent, and the analyzer does not need it.
                 let root = self.cat.index(path).map(|_| path).filter(|p| p.is_dir());
@@ -470,7 +475,7 @@ impl App {
                 } else {
                     analyzer::install(&self.cat.home, root, &self.password, report)?
                 };
-                return Ok(json!({"analyzer":status}));
+                return Ok(json!({"analyzer":status, "ibcmdRs":ibcmd::status(&self.cat.home)}));
             }
             "uninstall" => self.apps = apps::remove(&self.cat.home, text(&d["version"]))?,
             "restart" => {
