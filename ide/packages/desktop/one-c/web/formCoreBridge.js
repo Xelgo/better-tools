@@ -272,8 +272,6 @@ window.formCoreBridge = (() => {
     frame.root = doc.getElementById("form-preview");
     view.addEventListener("pagehide", () => release(frame), { once: true });
     view.standardPictureUrl = standardPictures.url;
-    // Клавиши полей формы исправляются до того, как их прочитает страница и движок.
-    keyLayout.install(view);
     frame.api = view.FormPreview;
     const observer = new MutationObserver(() => mark(frame));
     observer.observe(frame.root, { childList: true, subtree: true });
