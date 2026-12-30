@@ -465,7 +465,7 @@ class FastExport(unittest.TestCase):
         self.exe.unlink()
         self.read()
         self.assertFalse(self.calls())
-        self.assertIn("ibcmd-rs", str(self.events))
+        self.assertIn("скачайте ibcmd-rs в настройках стартера", str(self.events))
 
     def test_system(self):
         with patch("platform.machine", return_value="other"):

@@ -1,6 +1,7 @@
 """Optional read-only infobase export. The platform owns all other commands."""
 
 import ctypes
+import json
 import os
 from pathlib import Path
 import platform
@@ -13,11 +14,14 @@ from language import tr
 from platform_paths import available, build_number, program
 import reader_processes
 import server_database
-from storage import checked, move_verified, temporary_directory
+from storage import checked, move_verified, profile, temporary_directory
 
-BINARY = Path(__file__).resolve().parent / "native" / program("ibcmd-rs")
+VERSION = json.loads(Path(__file__).with_name("ibcmd_rs.json").read_bytes())["version"]
+TARGETS = {("linux", "x86_64"): "linux-x64", ("darwin", "arm64"): "mac-arm64", ("win32", "amd64"): "win-x64"}
+TARGET = TARGETS.get((sys.platform, platform.machine().lower()), "unsupported")
+BINARY = profile() / "tools" / "ibcmd-rs" / ("v" + VERSION) / TARGET / program("ibcmd-rs")
 PROVEN_FAMILIES = ("8.3.27",)
-SYSTEMS = {("linux", "x86_64"), ("darwin", "arm64"), ("win32", "amd64")}
+SYSTEMS = set(TARGETS)
 
 
 class Unavailable(Exception):
@@ -66,8 +70,12 @@ def check_reader(folder, base):
         libc = platform.libc_ver()
         if libc[0] != "glibc" or tuple(map(int, libc[1].split(".")[:2])) < (2, 34):
             raise Unavailable(tr("требуется glibc 2.34 или новее"))
-    if not available(BINARY) or BINARY.is_symlink():
-        raise Unavailable(tr("программа недоступна"))
+    try:
+        checked(BINARY)
+    except (ValueError, OSError) as exc:
+        raise Unavailable(tr("программа недоступна")) from exc
+    if not available(BINARY):
+        raise Unavailable(tr("скачайте ibcmd-rs в настройках стартера"))
     if os.path.lexists(BINARY.with_name("ibcmd-rs.toml")):
         raise Unavailable(tr("рядом с программой есть ibcmd-rs.toml"))
     # Round a measured 3.2 GB peak for a large server export up to 4 GiB. Reserve 1 GiB for the OS.

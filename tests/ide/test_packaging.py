@@ -19,8 +19,6 @@ BASE = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(BASE / "packaging"))
 import build
 import electron
-import ibcmd_rs
-import hashlib
 import macos
 import native
 import distribution as packages
@@ -160,36 +158,6 @@ class Archive(Folder):
         packaged = app / "one-c"
         self.assertEqual({p.relative_to(packaged).as_posix() for p in packaged.rglob("*") if p.is_file()}, keep)
         self.assertIn((reader / "mcp.mjs", packaged / "mcp.mjs"), [c.args[:2] for c in bundle.call_args_list])
-
-
-class FileReader(Folder):
-    def test_contents_and_mode(self):
-        for target, (triple, _) in ibcmd_rs.RELEASES.items():
-            root = self.root / target
-            name = f"ibcmd-rs-{ibcmd_rs.VERSION}-{triple}"
-            exe = "ibcmd-rs.exe" if target == "win-x64" else "ibcmd-rs"
-            data = BytesIO()
-            with ZipFile(data, "w") as archive:
-                for entry in (exe, *ibcmd_rs.NOTICES, "README.md", "unused.bin"):
-                    archive.writestr(f"{name}/{entry}", entry)
-            checksum = hashlib.sha256(data.getvalue()).hexdigest()
-            with patch.dict(ibcmd_rs.RELEASES, {target: (triple, checksum)}), \
-                    patch("ibcmd_rs.urlopen", return_value=BytesIO(data.getvalue())) as get, \
-                    patch("ibcmd_rs.subprocess.run") as sign:
-                ibcmd_rs.install(root, target)
-            self.assertTrue(get.call_args.args[0].endswith(f"/{name}.zip"))
-            binary = root / packages.resources("ide") / "one-c/native" / exe
-            self.assertEqual(binary.read_bytes(), exe.encode())
-            self.assertEqual({p for p in root.rglob("*") if p.is_file()},
-                             {binary, *(root / "licenses/ibcmd-rs" / n for n in ibcmd_rs.NOTICES)})
-            if os.name != "nt" and target != "win-x64":
-                self.assertTrue(os.access(binary, os.X_OK))
-            self.assertEqual(sign.call_count, 2 if target == "mac-arm64" else 0)
-
-    def test_bad_download(self):
-        with patch("ibcmd_rs.urlopen", return_value=BytesIO(b"bad")), self.assertRaisesRegex(ValueError, "ibcmd-rs"):
-            ibcmd_rs.install(self.root, "win-x64")
-        self.assertFalse(list(self.root.iterdir()))
 
 
 class Runtime(Folder):
