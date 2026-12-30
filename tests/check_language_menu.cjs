@@ -41,24 +41,28 @@ async function check() {
         return globalThis.saveResult ?? { canceled: true };
       };
     });
+    const readMenu = () => desktop.evaluate(({ Menu }) => Menu.getApplicationMenu().items.map(item => ({
+      title: item.label, items: item.submenu.items.map(i => i.label),
+    })));
     for (const lang of system === "en" ? ["ru", "en"] : ["en", "ru"]) {
       await page.click("#ideSettings");
       await page.click('[data-section="interface"]');
       await page.selectOption("#wsLanguage", lang);
       await page.click("#wsApply");
       await page.waitForSelector(".question");
-      const menu = await desktop.evaluate(({ Menu }) => Menu.getApplicationMenu().items.map(item => ({
-        title: item.label, items: item.submenu.items.map(i => i.label),
-      })));
+      // The menu speaks the language of the page: "Later" would leave both as they are.
+      const file = title => title === "Файл" || title === "File";
+      assert.equal((await readMenu()).find(item => file(item.title)).title, lang === "ru" ? "File" : "Файл");
+      await Promise.all([page.waitForEvent("domcontentloaded"), page.click(".question .yes")]);
+      await page.waitForFunction("window.oneCLanguage && window.openReference");
+      assert.equal(await page.locator("html").getAttribute("lang"), lang);
+      const menu = await readMenu();
       assert.ok(menu.some(item => item.title === (lang === "ru" ? "Файл" : "File")));
       const edit = menu.find(item => item.title === (lang === "ru" ? "Правка" : "Edit"));
       assert.ok(edit.items.includes(lang === "ru" ? "Повторить" : "Redo"));
       const debug = lang === "ru" ? "Отладка" : "Debug";
       assert.ok(menu.find(item => item.title === debug).items.includes(lang === "ru" ? "Шаг через" : "Step over"));
       assert.ok(menu.find(item => item.title === debug).items.includes(lang === "ru" ? "Отключить" : "Detach"));
-      await Promise.all([page.waitForEvent("domcontentloaded"), page.click(".question .yes")]);
-      await page.waitForFunction("window.oneCLanguage && window.openReference");
-      assert.equal(await page.locator("html").getAttribute("lang"), lang);
       await page.evaluate(() => oneCChooseFolder());
       await page.evaluate(() => oneCSaveSettings("better-tools-settings.json",
         JSON.stringify({ format: "better-tools-ide-settings", version: 1 })));
