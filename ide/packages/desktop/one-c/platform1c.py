@@ -774,7 +774,7 @@ class Platform:
         archives = None
         scope = ExitStack()
         summary = {}
-        tracking = update and getattr(update, "body", {}).get("mcpUpdate")
+        tracking = update is not None and getattr(update, "body", {}).get("mcpUpdate") is True
         if tracking:
             summary = activity.database_update
             summary.update(stage="comparison", mainConfiguration="notStarted", databaseConfiguration="notStarted",
