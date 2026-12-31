@@ -1773,6 +1773,7 @@
   "Невозможно создать новый проект «{title}». Проект с таким именем уже есть в рабочей области.": "Cannot create project \"{title}\". A project with this name already exists in the workspace.",
   "Недавно закрытые": "Recently closed",
   "Недельное": "Weekly",
+  "Недопустимое содержимое ячейки": "Invalid cell contents",
   "Недопустимый порт HTTPS.": "Invalid HTTPS port.",
   "Недостаточно места для черновиков. Сохраните правки, закройте и снова откройте окно.": "Not enough space for drafts. Save your changes, then close and reopen the window.",
   "Недоступен": "Unavailable",

@@ -337,6 +337,11 @@ class SheetCommands(Browser):
             transfer("copy")
             select(page, 'cell="0:1"')
             transfer("paste")
+            select(page, 'cell="0:3"')
+            before = page.evaluate("active.changes")
+            transfer("paste", "Строка\tНеверный\x01текст")
+            expect(page.locator("#status")).to_contain_text("Недопустимое содержимое")
+            self.assertEqual(page.evaluate("active.changes"), before)
             save(page)
             rows = project((self.root / PATH).read_bytes())["rows"]
             for col in (2, 5):

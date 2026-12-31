@@ -555,7 +555,8 @@ window.sheetEditor = (() => {
   });
   function decodeRange(data,height,width) {
     const text=data.getData("text/plain").replace(/\r\n?/g,"\n");
-    if (!data.getData(sheetTsv) && !text.includes("\t")) return [[text]];
+    const internal=data.getData(sheetTsv);
+    if (!internal && !text.includes("\t")) return [[text]];
     const rows=[[]], token=/"((?:[^"]|"")*)"(?=\t|\n|$)|[^\t\n]*/y;
     let start=0;
     while (start<=text.length) {
@@ -565,7 +566,7 @@ window.sheetEditor = (() => {
       rows.at(-1).push(match[1]===undefined ? match[0] : match[1].replaceAll('""','"'));
       start=token.lastIndex+1;
       if (text[token.lastIndex]==="\n") {
-        if (start===text.length && !data.getData(sheetTsv)) break;
+        if (start===text.length && !internal) break;
         rows.push([]);
       }
     }
@@ -591,6 +592,9 @@ window.sheetEditor = (() => {
         if (cell.special) return status(tr("В выделении есть ячейка только для чтения"),true);
         const content=cell.type==="Parameter" ? value.replace(/^<([^<>]+)>$/u,"$1") : value;
         if (cell.value===content) continue;
+        if ((content.length>131070 || content.length>65535 && [...content].length>65535) ||
+            /[^\t\n\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/u.test(content))
+          return status(tr("Недопустимое содержимое ячейки"),true);
         if (cell.type==="Parameter" && !/^[\p{L}_][\p{L}\p{N}_]*$/u.test(content))
           return status(tr("Укажите имя параметра без пробелов и угловых скобок"),true);
         updates[id]={value:content};
