@@ -147,9 +147,9 @@ impl ClosePrompt {
     }
 
     #[cfg(target_os = "macos")]
-    fn show(&self, _win: &Window) -> bool {
+    fn show(&self, win: &Window) -> bool {
         let Some(mtm) = objc2::MainThreadMarker::new() else { return false };
-        close_alert::new(mtm, self.warning, self.cancel, self.discard).run()
+        close_alert::new(mtm, self.warning, self.cancel, self.discard).run(win)
     }
 
     #[cfg(target_os = "linux")]

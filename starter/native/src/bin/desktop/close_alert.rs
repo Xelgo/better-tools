@@ -1,11 +1,13 @@
 //! AppKit assigns Escape and a special layout to a button named "Cancel".
-use block2::RcBlock;
+use block2::{RcBlock, StackBlock};
 use objc2::{MainThreadMarker, rc::Retained};
 use objc2_app_kit::{
-    NSAlert, NSButton, NSEvent, NSEventMask, NSEventModifierFlags, NSModalResponse,
+    NSAlert, NSApplication, NSButton, NSEvent, NSEventMask, NSEventModifierFlags, NSModalResponse,
+    NSWindow,
 };
 use objc2_foundation::NSString;
 use std::ptr::{NonNull, null_mut};
+use tao::{platform::macos::WindowExtMacOS, window::Window};
 
 #[derive(Clone)]
 pub struct CloseAlert {
@@ -46,7 +48,13 @@ impl CloseAlert {
         (key == "\x1b" && window == self.alert.window().windowNumber()).then_some(&self.cancel)
     }
 
-    pub fn run(&self) -> bool {
+    pub fn run(&self, win: &Window) -> bool {
+        // The caller keeps tao's window alive throughout the modal loop.
+        let Some(parent) = (unsafe { win.ns_window().cast::<NSWindow>().as_ref() }) else {
+            return false;
+        };
+        let mtm = MainThreadMarker::from(&*self.alert);
+        let focus = NSApplication::sharedApplication(mtm).keyWindow();
         // A button has only one key equivalent. Keep Return on the default
         // button and send Escape to that same button only in this alert.
         let prompt = self.clone();
@@ -66,9 +74,18 @@ impl CloseAlert {
         let monitor = unsafe {
             NSEvent::addLocalMonitorForEventsMatchingMask_handler(NSEventMask::KeyDown, &handler)
         };
+        // As in rfd, attach the sheet before entering the synchronous modal loop.
+        let completion = StackBlock::new(move |response| {
+            NSApplication::sharedApplication(mtm).stopModalWithCode(response);
+        });
+        self.alert
+            .beginSheetModalForWindow_completionHandler(parent, Some(&completion));
         let response = self.alert.runModal();
         if let Some(monitor) = monitor {
             unsafe { NSEvent::removeMonitor(&monitor) };
+        }
+        if let Some(window) = focus {
+            window.makeKeyAndOrderFront(None);
         }
         self.discards(response)
     }
