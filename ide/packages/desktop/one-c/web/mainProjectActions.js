@@ -38,7 +38,6 @@ window.mainProjectActions = ({ modal, post, note, select, val }) => {
     );
   }
   return (n, installed, busy) => [
-    [tr("Найти в модулях…"), "search", () => moduleSearch.open(n), !!n.error],
     [
       tr("Проверить загрузку…"),
       "database",
