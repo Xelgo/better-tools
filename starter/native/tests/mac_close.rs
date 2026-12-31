@@ -51,7 +51,6 @@ fn main() {
 
 #[cfg(target_os = "macos")]
 fn check(mtm: MainThreadMarker, parent: &Window) {
-    let position = |button: &NSButton| button.convertRect_toView(button.bounds(), None).origin;
     for (cancel, discard) in [
         ("Отмена", "Закрыть без сохранения"),
         ("Cancel", "Close without saving"),
@@ -71,9 +70,6 @@ fn check(mtm: MainThreadMarker, parent: &Window) {
             assert!(!stay.hasDestructiveAction());
             assert!(lose.hasDestructiveAction());
         }
-        // Window coordinates grow upwards. The default is above or to the right.
-        let (a, b) = (position(stay), position(lose));
-        assert!(a.y > b.y || (a.y == b.y && a.x > b.x));
         let window = prompt.alert.window().windowNumber();
         assert_eq!(prompt.escape(window, "\x1b"), Some(&**stay));
         assert!(prompt.escape(window + 1, "\x1b").is_none());
@@ -130,20 +126,26 @@ fn exercise(
     let app = NSApplication::sharedApplication(mtm);
     let focus = app.keyWindow().unwrap();
     let owner = parent.ns_window().cast::<objc2_app_kit::NSWindow>();
-    let attached = Rc::new(Cell::new(false));
-    let seen = attached.clone();
+    let positions = Rc::new(Cell::new(None));
+    let seen = positions.clone();
     let sheet = prompt.clone();
     let drive = timer(0.0, move || {
         let app = NSApplication::sharedApplication(mtm);
         let Some(window) = app.modalWindow() else {
             return;
         };
-        seen.set(
-            window == sheet.alert.window()
-                && window
-                    .sheetParent()
-                    .is_some_and(|w| std::ptr::eq(Retained::as_ptr(&w), owner)),
-        );
+        if window != sheet.alert.window()
+            || !window
+                .sheetParent()
+                .is_some_and(|w| std::ptr::eq(Retained::as_ptr(&w), owner))
+        {
+            app.stopModalWithCode(0);
+            return;
+        }
+        // Measure the buttons in the attached sheet, after Auto Layout has placed them.
+        window.contentView().unwrap().layoutSubtreeIfNeeded();
+        let position = |button: &NSButton| button.convertRect_toView(button.bounds(), None).origin;
+        seen.set(Some((position(&sheet.cancel), position(&sheet.discard))));
         match answer {
             Answer::Key(key, code) => {
                 let key = NSString::from_str(key);
@@ -165,7 +167,14 @@ fn exercise(
     drive.invalidate();
     assert!(deadline.isValid(), "No response to {answer:?}");
     deadline.invalidate();
-    assert!(attached.get(), "Wrong sheet parent for {answer:?}");
+    let (a, b) = positions.get().expect("Expected a sheet on the IDE window");
+    // Window coordinates grow upwards. The default is above or to the right.
+    assert!(
+        a.y > b.y || (a.y == b.y && a.x > b.x),
+        "{} at {a:?}, {} at {b:?}",
+        prompt.cancel.title(),
+        prompt.discard.title(),
+    );
     assert_eq!(discarded, matches!(answer, Answer::Discard), "{answer:?}");
     assert_eq!(app.keyWindow(), Some(focus));
 }
