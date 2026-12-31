@@ -147,6 +147,35 @@ mod native {
         asked: Option<Instant>,
     }
 
+    // WebKit may queue the next detach before the event loop handles panelClosed.
+    // Each return consumes only the oldest matching window or request.
+    fn take_returned<W, P>(
+        open: &mut Vec<W>, pending: &mut VecDeque<P>,
+        matches_window: impl Fn(&W) -> bool, matches_request: impl Fn(&P) -> bool,
+    ) -> Option<W> {
+        if let Some(index) = open.iter().position(matches_window) {
+            return Some(open.remove(index));
+        }
+        if let Some(index) = pending.iter().position(matches_request) {
+            pending.remove(index);
+        }
+        None
+    }
+
+    #[test]
+    fn returning_a_panel_keeps_its_next_detach() {
+        let mut open = vec![("inspector", 1), ("navigator", 2)];
+        let mut pending = VecDeque::from([("navigator", 3), ("inspector", 4), ("navigator", 5)]);
+        let navigator = |item: &(&str, u32)| item.0 == "navigator";
+        assert_eq!(take_returned(&mut open, &mut pending, navigator, navigator), Some(("navigator", 2)));
+        assert_eq!(open, [("inspector", 1)]);
+        assert_eq!(pending, [("navigator", 3), ("inspector", 4), ("navigator", 5)]);
+
+        // A return before the window was created cancels just that request.
+        assert_eq!(take_returned(&mut open, &mut pending, navigator, navigator), None);
+        assert_eq!(pending, [("inspector", 4), ("navigator", 5)]);
+    }
+
     impl Panels {
         pub fn new(proxy: EventLoopProxy<Ui>, smoke: bool) -> Self {
             Panels(Rc::new(RefCell::new(State {
@@ -235,11 +264,10 @@ mod native {
         pub fn close(&self, id: &str) {
             let panel = {
                 let mut state = self.0.borrow_mut();
-                // The page may return the panel before the event loop created its window.
-                state.pending.retain(|item| item.id != id);
-                let Some(index) = state.open.iter().position(|panel| panel.id == id) else { return };
-                state.open.remove(index)
+                let State { open, pending, .. } = &mut *state;
+                take_returned(open, pending, |panel| panel.id == id, |item| item.id == id)
             };
+            let Some(panel) = panel else { return };
             panel.window.set_visible(false);
             // Dropping the window closes it on both platforms.
             drop(panel);
