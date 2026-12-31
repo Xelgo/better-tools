@@ -38,7 +38,7 @@ export async function formProject(api, { projectName, formPath }, change) {
 async function metadataScope(api, project, allowExternal) {
   if (!allowExternal && ["external", "externalFolder"].includes(project.kind))
     throw Error("В projectName укажите конфигурацию или расширение из list_projects.");
-  if (project.kind === "external") return { ...scope(api, project), external: true };
+  if (project.kind === "external") return externalScope(api, project);
   if (project.kind === "externalFolder") return { ...scope(api, project), externalFolder: true };
   if (project.kind !== "extension") return scope(api, project);
   const { projects, revision } = await api("workspace");
@@ -69,6 +69,34 @@ const scope = (api, { prefix, id, label, path }) => ({
   api: (route, path = "Configuration.xml", body) => api(route, prefix + path, body),
   local: (path) => path.slice(prefix.length),
 });
+
+// Both metadata and form attributes go through this scope. Only the reader can reject a missing type.
+function externalScope(api, project) {
+  async function request(...args) {
+    try {
+      return await api(...args);
+    } catch (error) {
+      if (project.owner && error.missingTypeReference) {
+        const hint = await extensionTypeHint(api, project.owner, error.missingTypeReference).catch(() => undefined);
+        if (hint) error.message = hint;
+      }
+      throw error;
+    }
+  }
+  return { ...scope(request, project), external: true };
+}
+
+async function extensionTypeHint(api, owner, fqn) {
+  const { projects } = await api("workspace");
+  const [kind, name] = fqn.split(".");
+  const matches = (node) => node.kind === "group" ? node.children.some(matches) : node.kind === kind && node.label === name;
+  for (const project of projects) {
+    if (project.kind !== "extension" || project.owner !== owner) continue;
+    const tree = await scope(api, project).api("tree").catch(() => undefined);
+    if (tree?.children.some(matches))
+      return `Есть только в расширении: ${name}. 1С не принимает такие типы во внешних отчётах и обработках.`;
+  }
+}
 
 async function borrowObject(source, resolve, fqn, mainAttribute) {
   const { path, kind, node, revision } = await resolve(await source.api("metadata"), fqn, source);

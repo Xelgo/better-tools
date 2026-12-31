@@ -103,7 +103,7 @@ const ADD = {
   groupFields: ["field"],
   selection: ["field"],
   selectionFolder: ["title", "placement"],
-  filter: ["field", "comparisonType", "value"],
+  filter: ["field", "comparisonType", "value", "use"],
   filterGroup: ["groupType"],
   order: ["field", "orderType"],
   appearance: ["fields", "conditions", "appearance", "presentation"],
@@ -158,7 +158,7 @@ function add(schema, entry, what, given = {}) {
   if (values.kind !== undefined && !KINDS[what].includes(values.kind)) throw Error("kind: " + KINDS[what].join(", ") + ".");
   // These are written by the edits of a property: the core takes only simple types and values.
   const later =
-    { param: ["type"], filter: ["value"], appearance: ["fields", "conditions", "appearance", "presentation"] }[what] ?? [];
+    { param: ["type"], filter: ["value", "use"], appearance: ["fields", "conditions", "appearance", "presentation"] }[what] ?? [];
   const now = Object.fromEntries(Object.entries(values).filter(([key]) => !later.includes(key)));
   let request = { op: "add", what, target, values: now };
   if (what === "appearance" || what === "userField") {
@@ -191,7 +191,7 @@ function add(schema, entry, what, given = {}) {
       throw Error(`Элемент не сохранит ${key}: ${JSON.stringify(value)}.`);
   }
   for (const key of later)
-    if (values[key] !== undefined) after = set(after, added.id, what === "filter" ? "right" : key, values[key]).schema;
+    if (values[key] !== undefined) after = set(after, added.id, key === "value" ? "right" : key, values[key]).schema;
   return { schema: after, id: added.id, also: [...also] };
 }
 
