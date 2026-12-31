@@ -120,8 +120,6 @@ async function saveTab(t, quiet = false) {
   const saving = Promise.withResolvers();
   t.saving = saving.promise;
   t.quiet = quiet;
-  // The rows of the members are rebuilt with the answer: the focus of the clicked member is kept.
-  const focusedMember = memberClipboard.rememberMemberFocus(t);
   if (t.dcsFrame) t.dcsFrame.inert = true;
   refreshActions();
   if (t === active && dataEditors[t.mode]) $(t.mode).inert = true;
@@ -151,6 +149,8 @@ async function saveTab(t, quiet = false) {
       debugTools.saved(t, body.text, version);
     } else {
       const moved = Object.keys(t.orders).length > 0;
+      // The rows of the members are rebuilt with the answer: the row under the keyboard is kept.
+      const focusedMember = t.mode === "object" && t === active ? memberClipboard.memberFocus(t) : null;
       if (dataEditors[t.mode]) {
         dataEditors[t.mode].prepare(t,data);
         if (t.mode === "xdto") await xdtoEditor.saved(t);
@@ -178,6 +178,7 @@ async function saveTab(t, quiet = false) {
       if (t === active) {
         refreshDocumentAccess(t);
         if (moved) reveal();
+        memberClipboard.focusMember(t, focusedMember);
       }
       mark(t);
       if (renamed && t.moduleTab?.ready) await formBindings.syncModule(t);
@@ -213,7 +214,6 @@ async function saveTab(t, quiet = false) {
     if (t === active && t.mode === "predefined") predefinedEditor.sync(t);
     if (t === active && t.model) updateEditorAccess(t);
     refreshActions();
-    memberClipboard.restoreMemberFocus(t, focusedMember);
   }
 }
 $("save").onclick = saveActive;

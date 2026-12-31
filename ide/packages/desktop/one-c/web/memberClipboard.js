@@ -32,16 +32,26 @@ window.memberClipboard = (() => {
   }
 
   // The ids of the document nodes are their positions in the XML: a save that adds or removes a
-  // member shifts them. A member is therefore found again by its kind, name and parent.
-  function parentKey(doc, node) {
-    const parent = doc.nodes.find(n => n.id === node.parent);
-    return parent ? parent.kind + "." + parent.name : "";
+  // member shifts them. A member is therefore found again by its kind, name and owner chain. The
+  // navigator keeps the members of the object and of a tabular section inside synthetic groups.
+  function ownerKey(item, root) {
+    const chain = [];
+    for (let node = item?.parent; node && node !== root; node = node.parent)
+      if (node.kind !== "group") chain.unshift(node.kind + "." + node.label);
+    return chain.join("/");
+  }
+  function docOwnerKey(doc, node) {
+    const chain = [];
+    for (let owner = doc.nodes.find(n => n.id === node.parent); owner && owner.id !== doc.nodes[0].id;
+         owner = doc.nodes.find(n => n.id === owner.parent))
+      chain.unshift(owner.kind + "." + owner.name);
+    return chain.join("/");
   }
   function findMember(doc, item) {
     const node = doc.nodes.find(n => n.id === item.ref);
-    if (node && node.kind === item.kind && node.name === item.name && parentKey(doc, node) === item.parent)
+    if (node && node.kind === item.kind && node.name === item.name && docOwnerKey(doc, node) === item.owner)
       return node;
-    const found = doc.nodes.filter(n => n.kind === item.kind && n.name === item.name && parentKey(doc, n) === item.parent);
+    const found = doc.nodes.filter(n => n.kind === item.kind && n.name === item.name && docOwnerKey(doc, n) === item.owner);
     if (found.length !== 1) throw Error(tr("Состав объекта изменился. Повторите копирование."));
     return found[0];
   }
@@ -51,8 +61,7 @@ window.memberClipboard = (() => {
     const list = [];
     walkTree(owner.children || [], item => {
       if (all ? multi.has(item) : item === n)
-        list.push({ref:item.ref, kind:item.kind, name:item.label,
-          parent:item.parent ? item.parent.kind + "." + item.parent.label : ""});
+        list.push({ref:item.ref, kind:item.kind, name:item.label, owner:ownerKey(item, owner)});
     });
     if (list.length !== (all ? multi.size : 1)) throw Error(tr("Выберите элементы заново."));
     const path = owner.path;
@@ -79,6 +88,10 @@ window.memberClipboard = (() => {
 
   async function paste(n, owner, tab) {
     const request = treeRequest;
+    // The clipboard waits for a pending copy: a paste that starts during a save would be held
+    // back and applied after it. The busy card is therefore refused before reading.
+    const card = tab || tabs.find(t => t.mode === "object" && t.path === owner.path);
+    if (card?.saving || card?.previewing) throw Error(tr("Сейчас объект нельзя изменить."));
     const items = await read();
     if (request !== treeRequest || (tab && active !== tab)) return;
     const t = tab || await treeOperations.card(n, owner);
@@ -137,26 +150,16 @@ window.memberClipboard = (() => {
   // A save rebuilds the rows of the members and the browser drops the focus: Ctrl+C would do
   // nothing until the member is clicked again. The row is remembered before the save and focused
   // again after it, unless the user has moved the focus elsewhere meanwhile.
-  function rememberMemberFocus(t) {
-    const row = t.mode === "object" ? document.activeElement?.closest?.("[data-ref]") : null;
-    const host = row?.closest("#outline, #standardTree");
-    const node = host && t.doc?.nodes.find(n => n.id === row.dataset.ref);
-    if (!node) return null;
-    const state = {kind:node.kind, name:node.name, parent:parentKey(t.doc, node), host};
-    state.watch = e => {
-      if (e.target !== document.body && e.target !== document.documentElement && !row.contains(e.target))
-        state.moved = true;
-    };
-    document.addEventListener("focusin", state.watch, true);
-    return state;
+  function memberFocus(t) {
+    const row = t.mode === "object" ? document.activeElement?.closest?.("#outline [data-ref]") : null;
+    const node = row && t.doc?.nodes.find(n => n.id === row.dataset.ref);
+    return node ? {kind:node.kind, name:node.name, owner:docOwnerKey(t.doc, node)} : null;
   }
-  function restoreMemberFocus(t, state) {
-    if (!state) return;
-    document.removeEventListener("focusin", state.watch, true);
-    if (state.moved || active !== t || document.activeElement !== document.body) return;
+  function focusMember(t, state) {
+    if (!state || active !== t || document.activeElement !== document.body) return;
     const doc = t.doc;
-    const node = doc?.nodes.find(n => n.kind === state.kind && n.name === state.name && parentKey(doc, n) === state.parent);
-    if (node) focusRow(t, state.host, node.id);
+    const node = doc?.nodes.find(n => n.kind === state.kind && n.name === state.name && docOwnerKey(doc, n) === state.owner);
+    if (node) focusRow(t, undefined, node.id);
   }
-  return {pick, picked, actions, key, focusRow, rememberMemberFocus, restoreMemberFocus};
+  return {pick, picked, actions, key, focusRow, memberFocus, focusMember};
 })();

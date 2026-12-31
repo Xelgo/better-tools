@@ -66,13 +66,16 @@ window.formElementsDraft = (() => {
       (t.formMember?.id || null) === (before.formMember?.id || null) && t.fieldSelection === before.fieldSelection;
   }
   function keptSelection(t, doc) {
-    const key = n => n.kind + "." + n.name;
-    const find = n => n && doc.nodes.find(c => key(c) === key(n));
+    // An insertion shifts the ids of the nodes: the item is found again by its kind, name and table,
+    // since two tables may hold columns with the same name.
+    const now = new Map(doc.nodes.map(n => [n.id, n]));
+    const table = (byId, node) => byId.get(node?.parent)?.name || "";
+    const find = node => node && doc.nodes.find(c => c.kind === node.kind && c.name === node.name &&
+      table(now, c) === table(t.byId, node));
     const ref = find(t.byId.get(t.ref));
     if (!ref) return null;
-    const ids = t.multi ? [...t.multi].map(id => find(t.byId.get(id))) : [];
-    const multi = ids.length && ids.every(Boolean) ? new Set(ids.map(n => n.id)) : null;
-    return {ref: ref.id, multi: multi?.size > 1 ? multi : null};
+    const ids = t.multi ? [...t.multi].map(id => find(t.byId.get(id))).filter(Boolean).map(n => n.id) : [];
+    return {ref: ref.id, multi: ids.length > 1 ? new Set(ids) : null, anchor: find(t.byId.get(t.anchor))?.id || ref.id};
   }
 
   async function preview(t, operation) {
@@ -153,7 +156,9 @@ window.formElementsDraft = (() => {
     if (kept) {
       after.ref = kept.ref;
       after.multi = kept.multi;
-      after.anchor = kept.ref;
+      after.anchor = kept.anchor;
+      after.openFields = new Set(t.openFields);
+      after.collapsed = new Set(t.collapsed);
     }
     // The first ChildItems section shifts the XML positions of all attributes.
     if (node.kind === "Column") {
@@ -176,9 +181,11 @@ window.formElementsDraft = (() => {
       t.dataPane = "Реквизиты";
       t.dataQuery = "";
     }
-    t.leftPane = "elements";
-    t.outlineQuery = $("filterOutline").value = "";
-    t.propQuery = $("filterProps").value = "";
+    if (!kept) {
+      t.leftPane = "elements";
+      t.outlineQuery = $("filterOutline").value = "";
+      t.propQuery = $("filterProps").value = "";
+    }
     mark(t);
     paintDocument(t, true);
     if (rename) status(tr("Новое имя \"{name}\" · Замен в модуле при сохранении — {length} · {value}", { name: (node.name) + "", length: (rename.selected.length) + "", value: (ideSettings.saveHint()) + "" }));

@@ -643,7 +643,7 @@ class Clipboard(unittest.TestCase):
 
                 def row(name):
                     ref = page.evaluate("name => active.doc.nodes.find(n => n.kind === 'Attribute' "
-                                        "&& n.parent === '0' && n.name === name).id", name)
+                                        "&& n.parent === active.doc.nodes[0].id && n.name === name).id", name)
                     return card.locator(f'[data-ref="{ref}"]')
 
                 # A previous copy stays in the clipboard until the new one is written.
@@ -703,7 +703,7 @@ class Clipboard(unittest.TestCase):
                         await held.promise;
                         const data = await post(name, body, ...rest);
                         // The object has changed while the answer was on its way.
-                        data.nodes.find(n => n.kind === "Attribute" && n.parent === "0" &&
+                        data.nodes.find(n => n.kind === "Attribute" && n.parent === data.nodes[0].id &&
                             n.name === "Масса").name = "Другая";
                         return data;
                     };
@@ -722,6 +722,55 @@ class Clipboard(unittest.TestCase):
             finally:
                 browser.close()
 
+    def test_paste_during_a_save_is_refused(self):
+        with reader(self.dump.root) as url, sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            try:
+                page = browser.new_page(viewport={"width": 1480, "height": 870},
+                                        permissions=["clipboard-read", "clipboard-write"])
+                page.set_default_timeout(15000)
+                page.goto(url)
+                page.wait_for_selector("#tree .row")
+                tree, card = open_members(page)
+
+                def row(name):
+                    ref = page.evaluate("name => active.doc.nodes.find(n => n.kind === 'Attribute' "
+                                        "&& n.parent === active.doc.nodes[0].id && n.name === name).id", name)
+                    return card.locator(f'[data-ref="{ref}"]')
+
+                members = ("() => active.doc.nodes.filter(n => n.kind === 'Attribute' "
+                           "&& n.name === 'Марка' && active.byId.get(n.parent)?.name === 'Строки').length")
+                row("Марка").click()
+                page.keyboard.press("ControlOrMeta+c")
+                expect(page.locator("#status")).to_contain_text("Скопировано элементов — 1")
+                card.get_by_text("Строки", exact=True).click()
+                page.keyboard.press("ControlOrMeta+v")
+                page.wait_for_function("active.dirty && !active.previewing")
+                count = page.evaluate(members)
+                page.evaluate("""() => {
+                    const post = metadataTools.post;
+                    window.held = Promise.withResolvers();
+                    window.release = () => { metadataTools.post = post; held.resolve(); };
+                    metadataTools.post = async (name, body, ...rest) => {
+                        if (name === "save") await held.promise;
+                        return post(name, body, ...rest);
+                    };
+                }""")
+                row("Масса").click()
+                page.keyboard.press("ControlOrMeta+s")
+                page.wait_for_function("!!active.saving")
+                # A copy waits for the end of the save, a paste is refused at once: it must not be
+                # held back and applied after the save.
+                page.keyboard.press("ControlOrMeta+c")
+                page.keyboard.press("ControlOrMeta+v")
+                expect(page.locator("#status")).to_contain_text("Сейчас объект нельзя изменить.")
+                page.evaluate("release()")
+                page.wait_for_function("!active.saving && !active.dirty")
+                expect(page.locator("#status")).to_contain_text("Скопировано элементов — 1")
+                self.assertEqual(page.evaluate(members), count)
+            finally:
+                browser.close()
+
     def test_focus_of_the_member_row_after_a_save(self):
         with reader(self.dump.root) as url, sync_playwright() as pw:
             browser = pw.chromium.launch()
@@ -735,7 +784,7 @@ class Clipboard(unittest.TestCase):
 
                 def row(name):
                     ref = page.evaluate("name => active.doc.nodes.find(n => n.kind === 'Attribute' "
-                                        "&& n.parent === '0' && n.name === name).id", name)
+                                        "&& n.parent === active.doc.nodes[0].id && n.name === name).id", name)
                     return card.locator(f'[data-ref="{ref}"]')
 
                 row("Марка").click()
