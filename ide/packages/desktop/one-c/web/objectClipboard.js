@@ -130,15 +130,87 @@ window.objectClipboard = (() => {
     return preview(n, data);
   }
 
+  function transfer(project, n, incoming) {
+    const title = incoming ? tr("Скопировать в конфигурацию…") : tr("Скопировать в проект внешних отчётов и обработок…");
+    const targets = incoming ?
+      projects.nodes.filter(p => p.project.kind === "configuration" && p.cfg && !p.data.delivery.locked) :
+      projects.roots.filter(p => p.project.kind === "externalFolder" && (!p.project.owner || p.project.owner === project.workspaceId));
+    const choices = targets.map(p => [p.workspaceId, p.label + " · " + p.project.path]);
+    if (!incoming) choices.push(["", tr("Новый внешний проект в отдельной папке")]);
+    const request = {path:n.path, target:incoming ? project.project.owner : targets[0]?.workspaceId};
+    const source = "<p>" + esc(project.label) + " · " + esc(n.label) + "</p>";
+    const section = (label, rows, warning = false) => rows.length ?
+      '<p class="' + (warning ? "warning" : "") + '">' + esc(label) + '</p><ul class="wsUnsaved">' +
+      rows.map(row => "<li>" + esc(row) + "</li>").join("") + "</ul>" : "";
+    function choose() {
+      if (!choices.length) {
+        projects.modal(title, "<p>" + esc(tr("Подключите доступную для изменения конфигурацию.")) + "</p>", "", () => false);
+        return;
+      }
+      projects.modal(title, source +
+        projects.select(tr("Целевой проект"), "CopyTarget", choices, request.target) +
+        (incoming ? "" : projects.field(tr("Родительская папка"), "CopyFolder", request.folder, "folder")) +
+        projects.field(tr("Имя копии"), "CopyName", request.name, "", n.label) +
+        "<p>" + esc(tr("Если оставить имя пустым, IDE предложит свободное имя.")) + "</p>",
+      tr("Далее"), async () => {
+        request.target = $("wsCopyTarget").value;
+        request.name = $("wsCopyName").value.trim() || undefined;
+        request.folder = incoming || request.target ? undefined : $("wsCopyFolder").value.trim();
+        const target = targets.find(p => p.workspaceId === request.target);
+        const paths = [n.path, incoming ? target.cfg.path : project.cfg.path];
+        saved(paths);
+        const field = $("wsCopyName");
+        const plan = await projects.post({...request, op:"previewObjectCopy"});
+        if (!field.isConnected || !$("wsDialog").open) return false;
+        const blocked = plan.blocked.length > 0;
+        const warning = plan.omitted.length || plan.calls.length || plan.missing.length;
+        const label = target ? target.label + " · " : "";
+        projects.modal(title, source + '<b style="overflow-wrap:anywhere">' +
+          esc(label + plan.names[0]) + "</b><p>" + esc(plan.destination) + "</p>" +
+          section(tr("Не удалось перенести. Копирование недоступно."), plan.blocked, true) +
+          section(tr("Эти свойства не войдут в копию"), plan.omitted, true) +
+          section(tr("В проекте нет этих объектов. При вставке IDE уберёт ссылки на них."), plan.missing, true) +
+          section(tr("Возможные вызовы отсутствующих общих модулей. Проверьте код вручную."), plan.calls, true) +
+          section(tr("Состав копии"), plan.items) +
+          "<p>" + esc(tr("Модули копируются без изменений. Проверьте обращения к объектам по имени.")) + "</p>",
+        blocked ? "" : warning ? tr("Скопировать с предупреждениями") : tr("Скопировать"), async () => {
+          if (blocked) return false;
+          saved(paths);
+          const unchanged = trackNavigation();
+          const result = await projects.post({...request, op:"copyObject", digest:plan.digest});
+          $("wsDialog").close();
+          if (incoming) {
+            undo.set(target, result);
+            await window.refreshBorrowedMetadata(target, [result.path]);
+            const node = target.byPath.get(result.destination);
+            if (node && unchanged()) { locate(node); reveal(); }
+          } else await projects.syncWorkspace({...result, refresh:true});
+          status(tr("Создана копия «{name}»", {name:plan.names[0]}));
+        }, choose);
+        return false;
+      });
+      if (!incoming) {
+        const target = $("wsCopyTarget"), row = $("wsCopyFolder").closest("label");
+        target.onchange = () => { row.hidden = !!target.value; };
+        target.onchange();
+      }
+    }
+    return [title, "files", choose];
+  }
+
   function actions(n, selection, fallback) {
     const project = pathOf(n)[0];
-    if (!project?.cfg || project.project?.kind === "external") return [];
+    if (!project?.cfg) return [];
+    if (project.project?.kind === "external")
+      return n === project || n === project.cfg ? [transfer(project, project.cfg, true)] : [];
     const group = n.kind === "group" && (n.project || project.schema.kinds[n.type] || ["Form","Template","Command","General","Queue"].includes(n.type));
     if (!group && !container(n) && n.kind !== "Configuration" && !["Table","Cube","DimensionTable"].includes(n.kind)) return [];
     const items = [];
     if (container(n))
       items.push([tr("Копировать"),"copy",() => ideClipboard.copy(mime,snapshot(n,selection)),false,ideSettings.commandKey("Ctrl+C")]);
     items.push([tr("Вставить"),"clipboard-paste",() => paste(n,fallback),false,ideSettings.commandKey("Ctrl+V")]);
+    if (top(n) && project.project?.kind === "configuration" && ["Report", "DataProcessor"].includes(n.kind) && !(selection?.size > 1))
+      items.push(transfer(project, n, false));
     if (undo.has(project)) items.push([tr("Отменить вставку"),"undo-2",() => revert(project)]);
     return items;
   }
