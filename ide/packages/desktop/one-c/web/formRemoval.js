@@ -97,6 +97,7 @@ window.formRemoval = (() => {
     e.preventDefault();
     if (!t.multi?.has(id)) selectItem(t, id, false, false);
     showMenu(t, e, action => {
+      if (!t.multi) formBindings.buttonActions(t, t.byId.get(id), action);
       action(tr("Добавить элемент…"), "plus", $("addFormElement").disabled, () => formElementsDraft.open(t));
       formClipboard.actions(t, e.currentTarget, action);
       action(tr("Удалить с формы"), "trash-2", !allowed(t), () => remove(t));
