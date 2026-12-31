@@ -398,7 +398,7 @@ class McpDcs(unittest.TestCase):
         result = self.edit(examples["total"], examples["group"])
         self.assertEqual(result["ids"], ["total:1", root + ".0"])
         total, group = self.ask(*(dict(id=key) for key in result["ids"]))
-        self.assertEqual(total["props"]["dataPath"], "Количество")
+        self.assertEqual(total["item"]["dataPath"], "Количество")
         self.assertEqual(total["props"]["expression"], "Сумма(Количество)")
         self.assertEqual(group["items"][0]["path"], "Товар")
 
