@@ -17,6 +17,25 @@ class LiteralClipboard(Browser):
             };
         }""")
 
+    def test_edt_shortcuts(self):
+        with self.session() as page:
+            self.open(page)
+            page.evaluate("""() => {
+                editor.setValue('""');
+                editor.focus();
+                selectLiteral(1);
+                window.clip = 'abc';
+            }""")
+            page.keyboard.press("ControlOrMeta+Shift+v")
+            self.assertEqual(page.evaluate("editor.getValue()"), '"abc"')
+            page.evaluate("() => { selectLiteral(0, 5); window.clip = '' }")
+            page.keyboard.press("ControlOrMeta+Shift+c")
+            self.assertEqual(page.evaluate("window.clip"), 'abc')
+            page.keyboard.press("ControlOrMeta+Shift+x")
+            self.assertEqual(page.evaluate("editor.getValue()"), '')
+            page.keyboard.press("ControlOrMeta+z")
+            self.assertEqual(page.evaluate("editor.getValue()"), '"abc"')
+
     def test_round_trip(self):
         with self.session() as page:
             self.open(page)

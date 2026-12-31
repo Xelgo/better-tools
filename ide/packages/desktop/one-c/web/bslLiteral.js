@@ -122,12 +122,13 @@ window.bslLiteral = (() => {
 
   function install(instance) {
     const commands = [
-      ["copy", tr("Копировать значение строки (литерал BSL)")],
-      ["cut", tr("Вырезать значение строки (литерал BSL)")],
-      ["paste", tr("Вставить как строку BSL (литерал)")],
+      ["copy", tr("Копировать значение строки (литерал BSL)"), monaco.KeyCode.KeyC],
+      ["cut", tr("Вырезать значение строки (литерал BSL)"), monaco.KeyCode.KeyX],
+      ["paste", tr("Вставить как строку BSL (литерал)"), monaco.KeyCode.KeyV],
     ];
-    commands.forEach(([operation, label], index) => instance.addAction({
+    commands.forEach(([operation, label, key], index) => instance.addAction({
       id: "one-c.literal." + operation, label,
+      keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | key],
       contextMenuGroupId: "9_cutcopypaste", contextMenuOrder: 10 + index,
       precondition: "editorLangId == bsl" + (operation === "copy" ? "" : " && !editorReadonly"),
       run: () => transfer(instance, operation),
