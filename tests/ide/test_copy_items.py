@@ -19,6 +19,7 @@ from metadata import Dump, xml
 from storage import runtime, workspace_scope
 from test_copy_attributes import edit, install_menu
 from test_form_elements import OUTSIDE, TABLE
+from test_key_layout import FIRE
 from test_mcp_extension import support
 
 
@@ -599,8 +600,10 @@ class CopyItems(unittest.TestCase):
             await navigator.clipboard.writeText("Марка");
             window.copies = 0;
             document.addEventListener("copy", () => copies++);
+            document.addEventListener("cut", () => copies++);
         }""")
         edit(page, "Copy")
+        edit(page, "Cut")
         # Chromium keeps the text even on an empty copy, WebKitGTK does not.
         self.assertEqual(page.evaluate("copies"), 0)
         self.assertEqual(page.evaluate("navigator.clipboard.readText()"), "Марка")
@@ -608,6 +611,7 @@ class CopyItems(unittest.TestCase):
         field = page.locator("#filterOutline")
         field.fill("Поле")
         edit(page, "Copy")
+        edit(page, "Cut")
         self.assertEqual(page.evaluate("copies"), 0)
         field.select_text()
         edit(page, "Copy")
@@ -615,6 +619,12 @@ class CopyItems(unittest.TestCase):
         field.fill("")
         edit(page, "Paste")
         expect(field).to_have_value("Поле")
+        field.fill("   ")
+        field.select_text()
+        edit(page, "Copy")
+        self.assertEqual(page.evaluate("navigator.clipboard.readText()"), "   ")
+        edit(page, "Cut")
+        expect(field).to_have_value("")
         self.assertFalse(page.evaluate("active.dirty"))
         page.click("#formModule")
         page.wait_for_function("active?.ready && active.mode === 'bsl'")
@@ -624,6 +634,31 @@ class CopyItems(unittest.TestCase):
         page.evaluate("editor.setPosition({lineNumber:1, column:1})")
         edit(page, "Paste")
         page.wait_for_function("editor.getModel().getLineContent(1) === '&НаКлиенте&НаКлиенте'")
+
+    def test_menu_number_field_uses_native_commands(self):
+        page = self.editor()
+        install_menu(page)
+        page.evaluate("""() => {
+            const input = document.createElement("input");
+            input.type = "number";
+            input.value = "42";
+            document.body.append(input);
+            input.focus();
+            window.commands = [];
+            document.execCommand = op => commands.push([op, document.activeElement === input]);
+        }""")
+        edit(page, "Copy")
+        edit(page, "Cut")
+        self.assertEqual(page.evaluate("commands"), [["copy", True], ["cut", True]])
+
+    def test_menu_keeps_russian_layout(self):
+        page = self.editor()
+        install_menu(page)
+        page.locator('#outline [data-ref="0"]').click()
+        page.evaluate("() => { window.btDesktop = {}; keyLayout.install(window); }")
+        page.evaluate(FIRE, ["KeyQ", "й", 0, {"ctrlKey": False}])
+        edit(page, "Copy")
+        self.assertEqual(page.evaluate(FIRE, ["Slash", ".", 190, {}])[:2], [191, 191])
 
     def test_preview_text_wins_over_selected_item(self):
         page = self.editor()
@@ -635,14 +670,42 @@ class CopyItems(unittest.TestCase):
         selected = title.evaluate("el => el.ownerDocument.getSelection().toString()")
         self.assertTrue(selected.strip())
         expect(page.locator("#outline .picked")).to_have_text("Состав")
+        shortcut = """(el, modifier) => el.dispatchEvent(new KeyboardEvent("keydown",
+            {key:"с", code:"KeyC", [modifier]:true, bubbles:true, cancelable:true}))"""
         for modifier in ("ctrlKey", "metaKey"):
-            self.assertTrue(title.evaluate("""(el, modifier) => el.dispatchEvent(new KeyboardEvent("keydown",
-                {key:"c", code:"KeyC", [modifier]:true, bubbles:true, cancelable:true}))""", modifier))
+            page.evaluate("navigator.clipboard.writeText('Марка')")
+            self.assertFalse(title.evaluate(shortcut, modifier))
+            self.assertEqual(page.evaluate("navigator.clipboard.readText()"), selected)
+        page.evaluate("navigator.clipboard.writeText('Марка')")
         page.keyboard.press("ControlOrMeta+c")
         self.assertEqual(page.evaluate("navigator.clipboard.readText()"), selected)
         page.evaluate("navigator.clipboard.writeText('Марка')")
         edit(page, "Copy")
         self.assertEqual(page.evaluate("navigator.clipboard.readText()"), selected)
+        title.evaluate("el => { el.ownerDocument.execCommand = () => false; }")
+        self.assertTrue(title.evaluate(shortcut, "ctrlKey"))
+
+    def test_preview_spaces_allow_item_copy(self):
+        page = self.editor()
+        install_menu(page)
+        page.locator("#outline .part").get_by_text("Поле", exact=True).click()
+        title = page.frame_locator("#preview iframe").locator(".fp-form-title")
+        self.assertEqual(title.evaluate("""el => {
+            window.cuts = 0;
+            document.addEventListener("cut", () => cuts++);
+            el.style.whiteSpace = "pre";
+            el.textContent = "A   B";
+            el.ownerDocument.defaultView.focus();
+            const selection = el.ownerDocument.getSelection();
+            selection.setBaseAndExtent(el.firstChild, 1, el.firstChild, 4);
+            return selection.toString();
+        }"""), "   ")
+        edit(page, "Cut")
+        self.assertEqual(title.evaluate("() => cuts"), 0)
+        self.assertEqual(title.evaluate("() => getSelection().toString()"), "   ")
+        edit(page, "Copy")
+        expect(page.locator("#status")).to_contain_text("Скопировано элементов — 1")
+        self.assertEqual(page.evaluate("navigator.clipboard.readText()"), "Поле")
 
     def test_preview_item_click_clears_old_text(self):
         page = self.editor()
