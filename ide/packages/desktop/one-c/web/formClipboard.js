@@ -43,12 +43,20 @@ window.formClipboard = (() => {
       action(tr("Вставить"), "clipboard-paste", locked, () => run(t, host, false), ideSettings.commandKey("Ctrl+V"));
   }
 
+  function previewText(host) {
+    const frame = document.activeElement;
+    if (frame.matches("#preview iframe")) return frame.contentDocument.getSelection()?.toString();
+    const selection = document.getSelection();
+    return selection && host.contains(selection.anchorNode) && host.contains(selection.focusNode) && selection.toString();
+  }
+
   for (const host of [$("outline"), $("preview")]) {
     host.addEventListener("keydown", e => {
       if (active?.mode !== "form" || !active.ready || (active.saving && e.code !== "KeyC") || e.defaultPrevented ||
           !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.isComposing ||
           !["KeyC", "KeyV"].includes(e.code) || document.querySelector("dialog[open]") ||
           e.target.closest("input,textarea,select,[contenteditable],.monaco-editor")) return;
+      if (host === $("preview") && e.code === "KeyC" && previewText(host)) return;
       actions(active, host, (label, glyph, disabled, execute, shortcut) => {
         if (!shortcut.endsWith(e.code.slice(-1))) return;
         e.preventDefault();

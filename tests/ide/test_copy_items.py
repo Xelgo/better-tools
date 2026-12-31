@@ -607,6 +607,8 @@ class CopyItems(unittest.TestCase):
         page.locator("#outline .part").get_by_text("Поле", exact=True).click()
         field = page.locator("#filterOutline")
         field.fill("Поле")
+        edit(page, "Copy")
+        self.assertEqual(page.evaluate("copies"), 0)
         field.select_text()
         edit(page, "Copy")
         self.assertEqual(page.evaluate("navigator.clipboard.readText()"), "Поле")
@@ -625,6 +627,7 @@ class CopyItems(unittest.TestCase):
 
     def test_preview_text_wins_over_selected_item(self):
         page = self.editor()
+        install_menu(page)
         page.locator("#outline .part").get_by_text("Состав", exact=True).click()
         frame = page.frame_locator("#preview iframe")
         title = frame.locator(".fp-form-title")
@@ -637,6 +640,17 @@ class CopyItems(unittest.TestCase):
                 {key:"c", code:"KeyC", [modifier]:true, bubbles:true, cancelable:true}))""", modifier))
         page.keyboard.press("ControlOrMeta+c")
         self.assertEqual(page.evaluate("navigator.clipboard.readText()"), selected)
+        page.evaluate("navigator.clipboard.writeText('Марка')")
+        edit(page, "Copy")
+        self.assertEqual(page.evaluate("navigator.clipboard.readText()"), selected)
+
+    def test_preview_item_click_clears_old_text(self):
+        page = self.editor()
+        page.locator("#outline .part").get_by_text("Состав", exact=True).click()
+        frame = page.frame_locator("#preview iframe")
+        title = frame.locator(".fp-form-title")
+        title.dblclick(position={"x": 14, "y": 10})
+        self.assertTrue(title.evaluate("el => el.ownerDocument.getSelection().toString()").strip())
         # A draggable control can keep the old selection until the click.
         item = frame.locator('[data-name="Поле"][data-control]').first
         item.evaluate('el => el.addEventListener("mousedown", e => e.preventDefault(), {once:true})')

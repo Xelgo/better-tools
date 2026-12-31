@@ -557,6 +557,10 @@ class Clipboard(unittest.TestCase):
         self.assertIn("Марка", page.evaluate("navigator.clipboard.readText()"))
         edit(page, "Paste")
         expect(card.locator(".picked")).to_have_text("Марка1")
+        member_row(page, card, "Масса").click()
+        edit(page, "Copy")
+        edit(page, "Paste")
+        expect(card.locator(".picked")).to_have_text("Масса1")
 
     def test_paste_of_a_member_from_the_shell(self):
         # WebKitGTK shows the page only text/plain: the shell reads the target of the copy.
