@@ -34,18 +34,20 @@ window.objectClipboard = (() => {
   }
 
   async function revert(project) {
-    let unchanged = trackNavigation();
+    const unchanged = trackNavigation(), activation = activationRequest;
     const {token, path, paths} = undo.get(project);
     saved(paths);
     await post({op:"undo", path, token});
     undo.delete(project);
     const closed = tabs.filter(t => t.path !== path && paths.includes(t.path) && !t.dirty && !t.saving).map(ownerTab);
-    // Closing the tabs of the copy counts as navigation too, so the tracking starts again after it.
-    const stayed = unchanged();
-    if (closed.length) closeOwners(closed);
-    unchanged = trackNavigation();
+    if (closed.length) {
+      // A deferred tab selected during undo may still be loading while the copy is active.
+      const next = activation === activationRequest && closed.includes(ownerTab(active)) && $("gitDiff").hidden
+        ? tabBar.nextAfterClose(closed) : undefined;
+      closeOwners(closed, next, { preserveNavigation: true });
+    }
     await window.refreshBorrowedMetadata(project, [path]);
-    if (stayed && unchanged()) locate(project.byPath.get(path) || project);
+    if (unchanged()) locate(project.byPath.get(path) || project);
     status(tr("Вставка отменена"));
   }
 
