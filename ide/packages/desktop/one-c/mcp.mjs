@@ -453,7 +453,7 @@ tool(
 );
 tool(
   "edit_dcs",
-  'Изменить СКД по revision из read_dcs. Операции идут по порядку, при ошибке не пишется ничего. Изменённая СКД внешнего объекта запускает автосборку, состояние в build и get_external_build_status. set: value как в props. Строка, число и булево пишутся со своим типом, несколько значений — массивом, дата — {"type":"xs:dateTime","value":"2026-12-31T00:00:00"}, ссылка — {"type":"dcscor:DesignTimeValue","value":"Перечисление.Виды.Опт"}. add: field добавляет поле набора, selection к variant:0/s|selection с value {"field":"Номенклатура"} выбирает колонку. filter к variant:0/s|filter — {"field":"Вид","comparisonType":"InList","value":["а",1],"use":false}, param — {"name":"Дата","type":"ДатаВремя"}. move: up или down. autofill: поля из запроса.',
+  'Изменить СКД по revision из read_dcs. Операции идут по порядку, при ошибке не пишется ничего. Изменённая СКД внешнего объекта запускает автосборку, состояние в build и get_external_build_status. set: value как в props. Строка, число и булево пишутся со своим типом, несколько значений — массивом, дата — {"type":"xs:dateTime","value":"2026-12-31T00:00:00"}, ссылка — {"type":"dcscor:DesignTimeValue","value":"Перечисление.Виды.Опт"}. add: field добавляет поле набора, selection к variant:0/s|selection с value {"field":"Номенклатура"} выбирает колонку. filter к variant:0/s|filter — {"field":"Вид","comparisonType":"InList","value":["а",1]}, "use":false сразу отключит отбор, param — {"name":"Дата","type":"ДатаВремя"}. move: up или down. autofill: поля из запроса.',
   {
     ...schemaAddress,
     revision: z.string().min(1),
