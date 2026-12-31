@@ -364,7 +364,8 @@ class Reader(unittest.TestCase):
         class Probe(app.Handler):
             def handle_one_request(self):
                 if not self.close_connection:
-                    nodelay = self.connection.getsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY)
+                    # macOS returns the flag itself, not 1.
+                    nodelay = bool(self.connection.getsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY))
                     idle.put((threading.current_thread(), nodelay))
                 super().handle_one_request()
 
