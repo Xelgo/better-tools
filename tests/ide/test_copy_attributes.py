@@ -16,6 +16,31 @@ from designer_xml import namespaces
 from metadata import Dump, object_path, xml
 from properties import inspect_xml
 
+BRIDGE = Path(__file__).resolve().parents[2] / "starter/native/src/bin/desktop/bridge.js"
+
+
+def install_shell(page):
+    """The real bridge of the Rust window on Linux, with the shell of the test instead of Rust.
+
+    The shell of the test keeps the copy it is asked to write and answers a read with it, as the
+    GTK selection of the window does.
+    """
+    page.add_script_tag(path=str(BRIDGE))
+    page.evaluate("""origin => {
+        const denied = async () => { throw new DOMException("Access denied", "NotAllowedError"); };
+        Object.defineProperty(navigator, "clipboard", {value: {read: denied, write: denied}});
+        window.messages = [];
+        window.ipc = {postMessage: text => {
+            const message = JSON.parse(text);
+            messages.push(message);
+            if (message.action !== "clipboard") return;
+            const copy = window.written;
+            btDesktop.reply(message.id, copy && copy.mime === message.data.mime ? copy.data : null);
+        }};
+        installBridge(origin, "key", false, null, false, "test", false, true, false, () => {});
+    }""", page.url)
+
+
 DOC = "Documents/Приход.xml"
 CAT = "Catalogs/Склады.xml"
 INFO = "InformationRegisters/Цены.xml"
@@ -501,6 +526,51 @@ class Clipboard(unittest.TestCase):
                 expect(page.locator("#status")).to_contain_text(
                     "Скопируйте реквизит, табличную часть или значение в IDE.")
                 self.assertFalse(page.evaluate("active.dirty"))
+            finally:
+                browser.close()
+
+    def test_copy_and_paste_of_a_member_through_the_shell_on_linux(self):
+        # The bridge of the Rust window on Linux hands the copy of the page to the shell, and a
+        # paste that comes before the write waits for the copy in progress.
+        with reader(self.dump.root) as url, sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            try:
+                page = browser.new_page(viewport={"width": 1480, "height": 870})
+                page.set_default_timeout(15000)
+                page.goto(url)
+                page.wait_for_selector("#tree .row")
+                tree, card = page.locator("#tree"), page.locator("#outline")
+                page.fill("#filter", "Приход")
+                tree.get_by_text("Приход", exact=True).first.click()
+                page.wait_for_function("name => active?.ready && active.n.label === name", arg="Приход")
+                page.click("#locate")
+                page.locator("#objectTabs").get_by_text("Данные", exact=True).click()
+                install_shell(page)
+                card.get_by_text("Марка", exact=True).click()
+                page.keyboard.press("ControlOrMeta+c")
+                page.wait_for_function("messages.some(m => m.action === 'clipboardWrite')", timeout=10000)
+                write = page.evaluate("messages.filter(m => m.action === 'clipboardWrite').at(-1)")
+                self.assertEqual(write["data"]["mime"], "web application/x-bettertools-members")
+                self.assertIn("Марка", write["data"]["text"])
+                self.assertEqual([item["kind"] for item in json.loads(write["data"]["data"])],
+                                 ["Attribute"])
+                self.assertFalse(page.evaluate("messages.some(m => m.action === 'clipboard')"))
+                # The shell has not written the copy yet: the paste waits for it and reads nothing.
+                card.get_by_text("Масса", exact=True).click()
+                page.keyboard.press("ControlOrMeta+v")
+                self.assertFalse(page.evaluate("messages.some(m => m.action === 'clipboard')"))
+                self.assertFalse(page.evaluate("active.dirty"))
+                page.evaluate("""() => {
+                    const copy = messages.filter(m => m.action === "clipboardWrite").at(-1);
+                    window.written = copy.data;
+                    btDesktop.reply(copy.id, {});
+                }""")
+                page.wait_for_function("active.dirty && !active.previewing")
+                self.assertEqual([item["kind"] for item in page.evaluate("active.structure.add")],
+                                 ["Attribute"])
+                self.assertEqual(page.evaluate(
+                    "messages.filter(m => m.action === 'clipboard').at(-1).data.mime"),
+                    "web application/x-bettertools-members")
             finally:
                 browser.close()
 

@@ -1,6 +1,6 @@
 window.ideClipboard = (() => {
   const limit = 32 * 1024 * 1024;
-  let writing;
+  let writing, copies = 0;
   // The shell of the Rust window owns the clipboard where the web view cannot: WebKit shows the
   // page only text/plain and forgets the gesture of the user after the answer of the server.
   // A missing name keeps navigator.clipboard of Electron and the browser.
@@ -10,7 +10,10 @@ window.ideClipboard = (() => {
   };
 
   async function write(mime, snapshot) {
+    const serial = ++copies;
     const {text, data, count} = await snapshot;
+    // A slow answer to an earlier copy must not replace a later one.
+    if (serial !== copies) return;
     const json = JSON.stringify(data);
     const blob = new Blob([json], {type:mime.slice(4)});
     if (blob.size > limit) throw Error(tr("Выделенные элементы занимают больше 32 МБ."));
@@ -57,6 +60,8 @@ window.ideClipboard = (() => {
   }
 
   async function read(mime, message) {
+    // A paste that comes while a copy is in progress waits for it: the shell writes the copy only
+    // after the answer of the server, and the previous clipboard must not be pasted instead.
     if (writing) await writing;
     // WebKit shows the page only text/plain: there the shell reads the target of the copy.
     const text = shell.read() ? await shellText(mime) : await pageText(mime);

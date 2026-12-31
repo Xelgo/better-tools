@@ -3142,6 +3142,7 @@
   "Скопируйте текст каждого черновика до закрытия окна. Черновики можно снова открыть в строке состояния.": "Copy the text of each draft before closing the window. You can reopen drafts from the status bar.",
   "Скопируйте элементы заново.": "Copy the items again.",
   "Скопируйте элементы формы в IDE.": "Copy form items in the IDE.",
+  "Форма ещё сохраняется. Повторите копирование.": "The form is still being saved. Copy again.",
   "Скопируйте элементы формы заново.": "Copy the form items again.",
   "Скрывать": "Hide",
   "Скрыто по умолчанию": "Hidden by default",

@@ -185,8 +185,11 @@ fn launch_file(file: &Path) {
 // A request of the page is short: a name, a path or a settings file.
 const IPC_LIMIT: usize = 512 * 1024;
 // A clipboard copy carries the copied items themselves: both of its texts are under 32 MB before
-// the escaping of the outer JSON, and dialogs checks their size before the pasteboard is touched.
+// the escaping of the outer JSON, and dialogs checks their size before the clipboard is touched.
 const CLIPBOARD_IPC_LIMIT: usize = 80 * 1024 * 1024;
+// The shell writes the copy where the web view cannot: WebKit forgets the gesture of the user
+// after the answer of the server, WebKitGTK refuses a write that comes after it as well.
+const SHELL_CLIPBOARD: bool = cfg!(any(target_os = "linux", target_os = "macos"));
 
 fn bridge(url: &str, secret: &str, smoke: bool) -> String {
     let script = include_str!("desktop/bridge.js");
@@ -317,7 +320,7 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
             if req.uri().to_string() != origin { return; }
             // Only a clipboard copy of our own page may be long, and only where the shell writes it.
             // This is checked before the body is parsed; bridge.js keeps this order of the fields.
-            let copy = cfg!(target_os = "macos") && req.body().starts_with(&copy_head);
+            let copy = SHELL_CLIPBOARD && req.body().starts_with(&copy_head);
             if req.body().len() > if copy { CLIPBOARD_IPC_LIMIT } else { IPC_LIMIT } { return; }
             if let Ok(msg) = serde_json::from_str::<Value>(req.body()) {
                 if msg["key"].as_str() == Some(secret.as_str()) {

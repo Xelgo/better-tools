@@ -21,6 +21,31 @@ from test_form_elements import OUTSIDE, TABLE
 from test_mcp_extension import support
 
 
+BRIDGE = Path(__file__).resolve().parents[2] / "starter/native/src/bin/desktop/bridge.js"
+
+
+def install_shell(page):
+    """The real bridge of the Rust window on Linux, with the shell of the test instead of Rust.
+
+    The shell of the test keeps the copy it is asked to write and answers a read with it, as the
+    GTK selection of the window does.
+    """
+    page.add_script_tag(path=str(BRIDGE))
+    page.evaluate("""origin => {
+        const denied = async () => { throw new DOMException("Access denied", "NotAllowedError"); };
+        Object.defineProperty(navigator, "clipboard", {value: {read: denied, write: denied}});
+        window.messages = [];
+        window.ipc = {postMessage: text => {
+            const message = JSON.parse(text);
+            messages.push(message);
+            if (message.action !== "clipboard") return;
+            const copy = window.written;
+            btDesktop.reply(message.id, copy && copy.mime === message.data.mime ? copy.data : null);
+        }};
+        installBridge(origin, "key", false, null, false, "test", false, true, false, () => {});
+    }""", page.url)
+
+
 GROUP = """<UsualGroup name="Состав" id="10"><ChildItems>
 <InputField name="Текущее" id="11"><DataPath>Items.Строки.CurrentData.Цена</DataPath>
 <ChoiceParameterLinks><xr:Link><xr:Name>Отбор</xr:Name><xr:DataPath>Элементы.Строки.ТекущиеДанные.Цена</xr:DataPath></xr:Link></ChoiceParameterLinks>
@@ -696,6 +721,56 @@ class CopyItems(unittest.TestCase):
         expect(page.locator("#status")).to_contain_text("Выделенные элементы занимают больше 32 МБ.")
         self.assertEqual(page.evaluate("writes"), 0)
         self.assertFalse(page.evaluate("active.dirty"))
+
+    def test_copy_and_paste_through_the_shell_on_linux(self):
+        page = self.editor()
+
+        def part(name):
+            return page.locator("#outline .part").get_by_text(name, exact=True)
+
+        # The page of WebKitGTK has no clipboard of its own: the bridge of the window hands the
+        # copy of the page to the shell, which writes it after the answer of the server.
+        install_shell(page)
+        part("Поле").click()
+        page.keyboard.press("ControlOrMeta+c")
+        page.wait_for_function("messages.some(m => m.action === 'clipboardWrite')", timeout=10000)
+        write = page.evaluate("messages.filter(m => m.action === 'clipboardWrite').at(-1)")
+        self.assertEqual(write["data"]["mime"], "web application/x-bettertools-form-items")
+        self.assertIn("Поле", write["data"]["text"])
+        self.assertEqual(json.loads(write["data"]["data"])["kinds"], ["InputField"])
+        # The shell has not written the copy yet: the page hears of it only after the write.
+        self.assertFalse(page.evaluate("messages.some(m => m.action === 'clipboard')"))
+        self.assertNotIn("Скопировано", page.locator("#status").text_content())
+        # A paste that comes before the write waits for the copy in progress: the previous
+        # clipboard is not pasted, and no read reaches the shell before the write.
+        part("Состав").click()
+        page.keyboard.press("ControlOrMeta+v")
+        self.assertFalse(page.evaluate("messages.some(m => m.action === 'clipboard')"))
+        self.assertFalse(page.evaluate("active.dirty"))
+        # The shell writes the copy and answers: the waiting paste reads the new copy and pastes it.
+        page.evaluate("""() => {
+            const copy = messages.filter(m => m.action === "clipboardWrite").at(-1);
+            window.written = copy.data;
+            btDesktop.reply(copy.id, {});
+        }""")
+        expect(part("Поле1")).to_be_visible()
+        self.assertEqual(page.evaluate(
+            "messages.filter(m => m.action === 'clipboard').at(-1).data.mime"),
+            "web application/x-bettertools-form-items")
+        self.assertTrue(page.evaluate("active.dirty"))
+        # A copy pressed while the form is being saved is not lost: it waits for the end of the save.
+        count = "messages.filter(m => m.action === 'clipboardWrite').length"
+        written = page.evaluate(count)
+        part("Текущее").click()
+        page.evaluate("""() => {
+            window.save = Promise.withResolvers();
+            active.saving = save.promise;
+        }""")
+        page.keyboard.press("ControlOrMeta+c")
+        self.assertEqual(page.evaluate(count), written)
+        page.evaluate("() => { active.saving = false; save.resolve(); }")
+        page.wait_for_function(f"{count} > {written}")
+        self.assertIn("Текущее", page.evaluate("messages.filter(m => m.action === 'clipboardWrite').at(-1).data.text"))
 
     def editor(self):
         url = self.enterContext(reader(self.root))
