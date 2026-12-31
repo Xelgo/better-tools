@@ -132,7 +132,7 @@ def empty(version):
 
 
 class Rights:
-    def __init__(self, dump, rel):
+    def __init__(self, dump, rel, *, configuration=None):
         self.dump = dump
         self.owner = dump.path(owner_path(rel))
         path = dump.path(rel)
@@ -144,7 +144,7 @@ class Rights:
             raise ValueError(tr("Проверьте описание роли"))
         self.support = dump.support
         self.mode, self.uid = dump.permission(rel, support=self.support)
-        cfg = xml(dump.path("Configuration.xml"))
+        cfg = configuration if configuration is not None else xml(dump.path("Configuration.xml"))
         self.registered = any(
             (role.text or "").strip() == self.owner.stem for role in cfg[0].findall("ChildObjects/Role")
         )

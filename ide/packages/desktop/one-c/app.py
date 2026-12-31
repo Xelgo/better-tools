@@ -559,6 +559,9 @@ def save(dump, body, preview=False):
     if preview and "formContext" in body:
         import form_preview
         return form_preview.batch(dump, rel, body["formContext"])
+    if "roleMatrix" in body:
+        import role_matrix
+        return role_matrix.process(dump, body, preview)
     sheet_owner = None
     if 'sheetChanges' in body:
         if preview or set(body) != {'path', 'revision', 'sheetChanges'}:
