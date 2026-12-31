@@ -56,6 +56,10 @@ class ExternalMetadata(ExternalObjects):
         reference = "CatalogRef.Инструменты"
         self.assertEqual(create(reference)["error"], generic)
         folder = next(p for p in self.ws.state["projects"] if p["kind"] == "externalFolder")
+        other = self.folder / name()
+        configuration(other, other.name)
+        self.attach("externalFolder", self.shared, id=folder["id"], owner=self.attach("configuration", other))
+        self.assertEqual(create(reference)["error"], generic)
         self.attach("externalFolder", self.shared, id=folder["id"], owner=owner)
         self.assertEqual(create("CatalogRef.НетТакого")["error"], generic)
         self.assertEqual(create("DocumentRef.Инструменты")["error"], generic)
@@ -66,6 +70,8 @@ class ExternalMetadata(ExternalObjects):
             reply = self.ask("add_form_element", self.shared.name, formPath=self.paths[self.report],
                              revision=self.snapshot(self.report)["revision"], kind="Attribute", name=name(), type=reference)
             self.assertEqual(reply["error"], reason)
+        self.ok("create_metadata", base.name, fqn="Catalog.Товары")
+        self.assertIn("revision", create("CatalogRef.Товары"))
 
     def test_platform_help_without_main_configuration(self):
         extension = self.folder / name()

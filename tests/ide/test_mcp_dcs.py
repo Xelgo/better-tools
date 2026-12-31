@@ -391,6 +391,7 @@ class McpDcs(unittest.TestCase):
         self.assertNotRegex(text, r"[^\r]\n")
 
     def test_total_and_group_examples(self):
+        self.put(SUM, SUM + SUM.replace("Сумма", "Количество"))
         self.serve()
         root = "variant:1/s"
         examples = {op["what"]: op for op in self.read(id=root, examples=True)["addExamples"]}
