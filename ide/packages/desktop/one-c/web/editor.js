@@ -525,6 +525,7 @@ async function createEditor() {
   bslIndents.install(editor);
   codeFolding.install(editor);
   gitBlame.install(editor);
+  bslExtract.install(editor);
   if (window.objectCheck) editor.addAction({
     id: "one-c.checkObject",
     label: objectCheck.title,
