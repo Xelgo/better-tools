@@ -319,3 +319,11 @@ section:has(#objectModes:not([hidden])) #crumbs {font-weight: 600}
 @container (max-width: 375px) {
   .objectGroup .property:not(:has(input[type=checkbox])) {grid-template-columns: minmax(0, 1fr); padding: 3px 5px}
 }
+
+.documentWizardLauncher { display:flex; flex-wrap:wrap; gap:var(--ui-gap); margin:var(--ui-gap) 0 }
+.documentWizardLauncher select { min-width:0; max-width:100%; color:var(--fg); background:var(--bg); border:1px solid var(--line) }
+.documentWizardLauncher button { padding:var(--ui-pad) var(--ui-inset); border:1px solid var(--line); background:var(--sidebg) }
+#wsDialog:has(#documentWizard) { width:min(94vw, 780px) }
+#documentWizard .wsField { grid-template-columns:minmax(0, 2fr) minmax(0, 3fr); overflow-wrap:anywhere }
+#documentWizard pre { background:var(--sidebg); padding:var(--ui-inset); user-select:text; tab-size:4 }
+#documentWizard summary { cursor:pointer }
