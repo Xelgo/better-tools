@@ -99,7 +99,7 @@ window.bslLiteral = (() => {
     const range = instance.getSelection();
     const paste = operation === "paste";
     const target = instance.getSelections().length === 1 && targetFor(model, range, paste);
-    if (!target) return status(tr("Выделите один строковый литерал BSL целиком, вместе с кавычками."), true);
+    if (!target) return status(tr("Литерал BSL нужно выделить целиком, вместе с кавычками."), true);
     let text = "";
     try {
       if (paste) {
@@ -124,7 +124,7 @@ window.bslLiteral = (() => {
     const commands = [
       ["copy", tr("Копировать значение строки (литерал BSL)"), monaco.KeyCode.KeyC],
       ["cut", tr("Вырезать значение строки (литерал BSL)"), monaco.KeyCode.KeyX],
-      ["paste", tr("Вставить как строку BSL (литерал)"), monaco.KeyCode.KeyV],
+      ["paste", tr("Специальная вставка строки BSL"), monaco.KeyCode.KeyV],
     ];
     commands.forEach(([operation, label, key], index) => instance.addAction({
       id: "one-c.literal." + operation, label,
