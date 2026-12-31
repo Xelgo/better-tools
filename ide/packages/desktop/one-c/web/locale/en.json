@@ -3808,6 +3808,7 @@
   "Форма выбора группы": "Default folder choice form",
   "Форма группы": "Folder form",
   "Форма доступна только для чтения": "Form is read-only",
+  "Форма ещё сохраняется. Повторите копирование.": "The form is still being saved. Copy again.",
   "Форма загрузки": "Load form",
   "Форма заимствована из основной конфигурации": "Form adopted from the main configuration",
   "Форма занята или недоступна для изменения": "Form busy or unavailable for editing",

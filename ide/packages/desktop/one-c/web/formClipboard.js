@@ -3,6 +3,9 @@ window.formClipboard = (() => {
 
   async function snapshot(t) {
     const copyItems = [...(t.multi || [t.ref])].map(id => t.byId.get(id).name);
+    // The keys may come while the form is being saved or checked: a lost copy would paste the previous one.
+    await Promise.allSettled([t.saving, t.previewing]);
+    if (t.saving || t.previewing) throw Error(tr("Форма ещё сохраняется. Повторите копирование."));
     const {text, paste, kinds} = await metadataTools.post("preview", {
       path:t.path, revision:t.revision, structure:t.structure, changes:t.changes, orders:t.orders,
       removed:t.removed, copyItems, ownerDraft:formElementsDraft.ownerDraft(t),
@@ -34,7 +37,7 @@ window.formClipboard = (() => {
     const node = t.byId.get(t.ref);
     if (!node || !t.doc.formElementKinds || (host === $("outline") && t.leftPane === "interface")) return;
     if (node.orderGroup)
-      action(tr("Копировать"), "copy", !!t.previewing, () => run(t, host, true), ideSettings.commandKey("Ctrl+C"));
+      action(tr("Копировать"), "copy", false, () => run(t, host, true), ideSettings.commandKey("Ctrl+C"));
     const locked = !t.support || !!t.previewing || (!node.orderGroup && !node.support);
     if (node.orderGroup || t.doc.formElementKinds[node.kind])
       action(tr("Вставить"), "clipboard-paste", locked, () => run(t, host, false), ideSettings.commandKey("Ctrl+V"));
@@ -42,7 +45,7 @@ window.formClipboard = (() => {
 
   for (const host of [$("outline"), $("preview")]) {
     host.addEventListener("keydown", e => {
-      if (active?.mode !== "form" || !active.ready || active.saving || e.defaultPrevented ||
+      if (active?.mode !== "form" || !active.ready || (active.saving && e.code !== "KeyC") || e.defaultPrevented ||
           !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.isComposing ||
           !["KeyC", "KeyV"].includes(e.code) || document.querySelector("dialog[open]") ||
           e.target.closest("input,textarea,select,[contenteditable],.monaco-editor")) return;

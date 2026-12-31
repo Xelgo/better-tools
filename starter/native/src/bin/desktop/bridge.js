@@ -161,10 +161,9 @@ function installBridge(origin, key, smoke, form, dev, version, nativePanels, lin
   window.oneCSaveSettings = (name, text) => call("settings", { name, text });
   window.oneCRevealBuild = id => call("reveal", { id });
   // WebKit shows the page only text/plain and forgets the gesture of the user after the answer of
-  // the server: the shell reads and writes the targets that the page copies. WebKitGTK writes
-  // them itself, so it only reads.
-  if (linux) window.oneCReadClipboard = mime => call("clipboard", { mime });
-  if (macos) {
+  // the server: the shell reads and writes the targets that the page copies. WebKitGTK writes a
+  // copy of its own only, so both systems hand the copy of the page to the shell.
+  if (linux || macos) {
     window.oneCReadClipboard = mime => call("clipboard", { mime });
     window.oneCWriteClipboard = (mime, text, data) => {
       // The shell drops a request over 80 MB without an answer, and the page would wait for ever.
