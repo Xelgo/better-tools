@@ -390,6 +390,17 @@ class McpDcs(unittest.TestCase):
         self.assertIn("<dcsset:novelty>да</dcsset:novelty>", text)
         self.assertNotRegex(text, r"[^\r]\n")
 
+    def test_total_and_group_examples(self):
+        self.serve()
+        root = "variant:1/s"
+        examples = {op["what"]: op for op in self.read(id=root, examples=True)["addExamples"]}
+        result = self.edit(examples["total"], examples["group"])
+        self.assertEqual(result["ids"], ["total:1", root + ".0"])
+        total, group = self.ask(*(dict(id=key) for key in result["ids"]))
+        self.assertEqual(total["props"]["dataPath"], "Количество")
+        self.assertEqual(total["props"]["expression"], "Сумма(Количество)")
+        self.assertEqual(group["items"][0]["path"], "Товар")
+
     def test_selection_example_for_wrong_parent_and_retry(self):
         self.serve()
         root = "variant:1/s"
@@ -532,6 +543,22 @@ class McpDcs(unittest.TestCase):
         answer = self.edit(operation)
         self.assertEqual(self.file.read_bytes().decode("utf-8-sig"), packed(text.replace(old, new)).decode("utf-8-sig"))
         return answer
+
+    def test_add_filter_use(self):
+        self.serve()
+        node = "variant:0/s|filter"
+
+        def add(**options):
+            return dict(op="add", what="filter", id=node, value=dict(field="Сумма", value=100, **options))
+
+        for wrong in ("false", 0, None, [], {}):
+            with self.subTest(use=wrong):
+                self.refused("use: нужно true или false", add(use=wrong))
+        self.edit(add(use=False), add(use=True), add())
+        rows = self.ask(*(dict(id=f"{node}:{i}") for i in range(3)))
+        self.assertEqual([row["props"]["use"] for row in rows], [False, True, True])
+        self.assertEqual(rows[0]["props"]["right"], 100)
+        self.assertEqual(self.file.read_bytes().count(b"<dcsset:use>false</dcsset:use>"), 1)
 
     def test_filter_values(self):
         """Every value keeps its type, and a list keeps all its values."""
