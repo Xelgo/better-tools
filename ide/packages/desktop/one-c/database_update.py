@@ -1,6 +1,10 @@
 """Bound database updates for MCP. Called under Workspace.guard, never wait for the worker here."""
 
+from hashlib import sha256
+from xml.etree import ElementTree as ET
+
 from process_log import timings
+from storage import checked
 from uuid import uuid4
 
 
@@ -81,15 +85,71 @@ def page(view, body):
     }
 
 
+def precheck(root, paths):
+    """Only new or changed descriptors in the main configuration, never borrowed extension stubs."""
+    problems = []
+    for rel in sorted(paths):
+        folder, _, filename = rel.partition("/")
+        if (folder not in ("BusinessProcesses", "AccountingRegisters") or "/" in filename
+                or not filename.endswith(".xml")):
+            continue
+        element = ET.fromstring(checked(root / rel).read_bytes())
+        if folder == "BusinessProcesses":
+            obj = element.find("{*}BusinessProcess")
+            if obj is not None and not obj.findtext("{*}Properties/{*}Task", "").strip():
+                problems.append(dict(path=rel, property="Task", reason="Не назначена задача бизнес-процесса."))
+        else:
+            obj = element.find("{*}AccountingRegister")
+            if obj is not None and obj.find("{*}ChildObjects/{*}Resource") is None:
+                problems.append(dict(path=rel, property="Resource", reason="У регистра бухгалтерии нет ресурсов."))
+    return problems
+
+
 def status(platform, body):
     job = platform.progress
     process = job.get("process", {})
-    result = dict(platform.update_ticket, state=job["state"], message=job["message"], **timings(process))
+    result = dict(platform.update_ticket, state=job["state"], message=job["message"],
+                  summary=process.get("databaseUpdate", {"stage": "preparing", "moduleCheck": "notRun"}),
+                  **timings(process))
+    if job["state"] == "error":
+        result["failure"] = dict(stage=result["summary"]["stage"], message=job["message"])
+        if job.get("platformDetails"):
+            result["failure"]["details"] = job["platformDetails"]
     if job["state"] == "review":
         result.update(page(platform.review, body))
     if job["state"] == "question":
         result.update(reviewToken=job["sessions"]["token"], reason="activeSessions")
     return result
+
+
+def replacement_preview(view, ticket, body):
+    """A fresh nonce belongs to this exact review, choice and set of module edits."""
+    selected = body["selected"]
+    previous = getattr(view, "replacement_confirmation", None)
+    view.replacement_confirmation = None
+    groups, results = view.selection(selected, body.get("moduleResults", []))
+    # On first sync there is no baseline. Treat every existing local file as potentially edited.
+    local = {i for i, row in enumerate(view.rows)
+             if row.get("origin") != "База" and view.changes[i].left is not None}
+    choice = (ticket["operationId"], view.token, body["decision"], frozenset(selected),
+              {key: sha256(text.encode()).digest() for key, text in results.items()})
+    supplied = body.get("replacementToken")
+    if supplied:
+        if previous != (choice, supplied):
+            raise ValueError("Подтверждение замены устарело. Повторите просмотр с текущим выбором.")
+        return None
+    if not local or not local.issubset(selected) or view.outgoing:
+        return None
+    token = uuid4().hex
+    view.replacement_confirmation = (choice, token)
+    files = [dict(projectId=project, path=rel, source="merged" if (project, rel) in results else "database")
+             for project, rel in sorted(groups)]
+    return dict(ticket, state="review", reviewToken=view.token, replacementToken=token,
+                nothingStarted=True, selectedCount=len(set(selected)), files=files, fileCount=len(files),
+                direction="databaseToProject", updateDatabase=body["decision"] == "update",
+                remainingRows=len(view.rows) - len(set(selected)),
+                message="Выбор заменяет все возможные локальные правки. Проверьте файлы и направление. "
+                        "Согласуйте замену с пользователем и повторите решение с replacementToken.")
 
 
 def database_update(ws, body):
@@ -104,6 +164,7 @@ def database_update(ws, body):
                 "revision": ws.state["revision"],
                 "command": "update",
                 "verifyReview": True,
+                "mcpUpdate": True,
                 "id": app["id"],
                 "confirm": app["id"],
             }
@@ -170,6 +231,9 @@ def database_update(ws, body):
         raise ValueError(
             "Подтвердите решение пользователя и перечислите выбранные изменения."
         )
+    preview = replacement_preview(platform.review, ticket, body)
+    if preview:
+        return preview
     ws.review(
         {
             "op": "merge",

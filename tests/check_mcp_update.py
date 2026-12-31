@@ -11,12 +11,15 @@ from uuid import uuid4
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ide/packages/desktop/one-c"))
 from metadata import Dump
 from projects import Workspace
+from storage import runtime
 
 from check_metadata_scenarios import APP, MCP, reader, standalone
 
 
 def exercise(root, version):
     src = root / "main"
+    root = runtime(root)
+    root.mkdir(parents=True)
     folder = Path("C:/Program Files/1cv8") / version / "bin"
     base = {
         "name": "Test",
@@ -27,7 +30,7 @@ def exercise(root, version):
     }
     standalone.run(folder, base, "infobase", "create")
     standalone.export(folder, base, src)
-    os.environ["ZCODE_DATA_BASE_DIR"] = str(root / "profile")
+    os.environ["ZCODE_DATA_BASE_DIR"] = str(src.parent / "profile")
     ws = Workspace(Dump(src))
     try:
 
@@ -72,11 +75,17 @@ def exercise(root, version):
             call("update_database", error=True, applicationId="unknown", confirm=True)
             call("update_database", error=True, **start, folder=base["folder"])
 
+            def update_result(name, **args):
+                answer = client.request("tools/call", dict(name=name, arguments=dict(projectName=client.project, **args)))
+                result = answer["structuredContent"]
+                assert bool(answer.get("isError")) == (result["state"] == "error"), answer
+                return result
+
             def finish(result, state="done"):
                 deadline = time.monotonic() + 180
                 while result["state"] == "running":
                     assert time.monotonic() < deadline
-                    result = call(
+                    result = update_result(
                         "get_database_update", operationId=result["operationId"]
                     )
                 print(result["state"], result["message"][:160], flush=True)
@@ -93,6 +102,9 @@ def exercise(root, version):
             first = call("update_database", **start, waitSeconds=0)
             assert first["state"] == "running"
             done = finish(first)
+            assert done["summary"]["databaseConfiguration"] == "applied"
+            assert done["summary"]["syncState"] == "verified"
+            assert done["summary"]["moduleCheck"] == "notRun"
             assert any("apply" in s.get("command", "") for s in done["steps"])
             repeat = finish(call("update_database", **start))
             assert "Нет изменений" in repeat["message"]
@@ -154,7 +166,7 @@ def exercise(root, version):
                 else:
                     if action == "stale":
                         incoming("// incoming changed")
-                    result = call(
+                    result = update_result(
                         "resolve_database_update",
                         **ref,
                         decision="update",
@@ -189,16 +201,12 @@ def exercise(root, version):
                 and "from database" in row["right"]
             )
             merged = "// from database + from project"
-            result = finish(
-                call(
-                    "resolve_database_update",
-                    **ref,
-                    decision="update",
-                    confirm=True,
-                    selected=[row["id"]],
-                    moduleResults=[{"index": row["id"], "text": merged}],
-                )
-            )
+            choice = dict(ref, decision="update", confirm=True, selected=[row["id"]],
+                          moduleResults=[{"index": row["id"], "text": merged}])
+            preview = call("resolve_database_update", **choice)
+            assert preview["nothingStarted"] and preview["files"][0]["path"] == rel
+            assert "from project" in (src / rel).read_text("utf-8-sig")
+            result = finish(call("resolve_database_update", **choice, replacementToken=preview["replacementToken"]))
             assert any("apply" in s.get("command", "") for s in result["steps"])
             standalone.export(folder, base, root / "check")
             assert merged in (root / "check" / rel).read_text("utf-8-sig")

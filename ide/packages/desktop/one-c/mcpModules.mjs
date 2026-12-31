@@ -1,5 +1,5 @@
 // Projects and modules for MCP. It stays free of the SDK, so tests run it with Node.js alone.
-import { findProject, findProjectByName } from "./mcpCheck.mjs";
+import { findProject, findProjectByName, moduleTabs } from "./mcpCheck.mjs";
 
 export function mainConfiguration(projects) {
   const main = projects.find((p) => p.id === "main" && p.kind === "configuration");
@@ -221,24 +221,43 @@ export async function listModules(api, { projectName, nameFilter, limit, offset 
   return { project: kind, total: list.length, objects: list.slice(offset, offset + limit) };
 }
 
-async function moduleDocument(api, projectName, modulePath) {
+async function moduleDocument(api, projectName, modulePath, route = "module") {
   const { prefix, kind } = findProjectByName(await api("module-projects"), projectName);
   const path = prefix + modulePath;
-  return { kind, path, doc: await api("module", path) };
+  return { kind, path, doc: await api(route, path) };
+}
+
+function moduleState({ missing, textSha256, tabs }) {
+  return { fileExists: !missing, sourceOrigin: missing ? "missing" : "disk", textSha256, tabs: moduleTabs(tabs) };
 }
 
 export async function readModule(api, { projectName, modulePath, startLine, endLine }) {
-  const { kind, doc: { text, revision, support } } = await moduleDocument(api, projectName, modulePath);
+  const { kind, doc } = await moduleDocument(api, projectName, modulePath, "module?tabs=1");
+  const { text, revision, support } = doc;
   const source = text
     .split(/\r?\n/)
     .slice(startLine - 1, endLine)
     .join("\n");
-  return { modulePath, project: kind, revision, source, ...(!support && { readOnly: true }) };
+  return { modulePath, project: kind, revision, source, ...moduleState(doc), ...(!support && { readOnly: true }) };
 }
 
 async function save(api, { projectName, modulePath, revision }, change) {
   const { kind, path } = await moduleDocument(api, projectName, modulePath);
-  const saved = await api("save", path, { revision, ...change });
+  let saved;
+  try {
+    saved = await api("save", path, { revision, ...change });
+  } catch (error) {
+    if (error.status !== 409) throw error;
+    // Read again after rejection: the file may have changed between the initial read and publication.
+    const current = await api("module?tabs=1", path).catch(() => null);
+    if (!current || current.revision === revision) throw error;
+    const message = "Модуль не записан. Передана неверная revision или файл изменён на диске. " +
+      "Текст запроса не перенесён во вкладку. Вызовите read_module_source, сверьте правки и используйте revision из ответа.";
+    throw Object.assign(Error(message), { moduleConflict: {
+      error: message, modulePath, project: kind, suppliedRevision: revision, currentRevision: current.revision,
+      ...moduleState(current),
+    } });
+  }
   return { modulePath, project: kind, revision: saved.revision, ...saved.method,
     ...(saved.externalBuild && { build: saved.externalBuild }) };
 }

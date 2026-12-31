@@ -461,6 +461,19 @@ _FORM_GROUPS = {
 }
 _CORE = "http://v8.1c.ru/8.1/data/core"
 
+
+def _choice_labels(field):
+    return {key: title or _DISPLAY[key] for key, title in field.choices.items()}
+
+
+def metadata_choices(kind, owner, version):
+    """The same fixed values and captions as the property editor, even before an object exists."""
+    return {
+        key.lower(): dict(name=key, label=_LABELS.get(key, key), choices=_choice_labels(field))
+        for key, field in initial_fields(kind, "", owner, version).items() if field.kind == "choice"
+    }
+
+
 def _target(value):
     """Resolve only unambiguous, top-level metadata names or form references."""
     parts = value.removeprefix("cfg:").split(".")
@@ -798,9 +811,7 @@ def _project(raw, changes=(), *, explicit=False, title_languages=()):
                 elif key in _DISPLAY_KEYS and value in _DISPLAY:
                     field["display"] = _DISPLAY[value]
             if kind == "choice":
-                field["choices"] = mapping.choices if form else {
-                    v: title or _DISPLAY[v] for v, title in mapping.choices.items()
-                }
+                field["choices"] = mapping.choices if form else _choice_labels(mapping)
             if kind == "number" and mapping and mapping.limit:
                 field["max"] = mapping.limit
                 if key in ("CodeLength", "NumberLength") and draft(key.removesuffix("Length") + "Type") == "Number":

@@ -36,7 +36,7 @@ def workspaces(current):
 
 
 class ModuleWindows:
-    """One event stream per IDE window. Only check_module asks the windows about their tabs."""
+    """One event stream per IDE window. MCP compares tabs with saved modules without receiving draft text."""
 
     timeout = 0.5
 

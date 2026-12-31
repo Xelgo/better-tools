@@ -19,6 +19,8 @@ const TAB_STATES = {
   unknown: "Окно не ответило.",
 };
 
+export const moduleTabs = (states = []) => states.map((state) => ({ state, message: TAB_STATES[state] }));
+
 const KINDS = {
   configuration: "конфигурация",
   extension: "расширение",
@@ -60,7 +62,7 @@ export async function checkModule(api, { projectName, modulePath, includeAll, of
     status = await api("bsl", path, { action: "status" });
   }
   const reply = await api("bsl", path, { action: "checkFile", saved: true });
-  const tabs = (reply.tabs ?? []).map((state) => ({ state, message: TAB_STATES[state] }));
+  const tabs = moduleTabs(reply.tabs);
   const file = { modulePath, project: owner.kind, tabs };
   // Without a result there is no total: an agent must not read it as a module without errors.
   if (!reply.items || reply.skipped) {

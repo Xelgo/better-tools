@@ -3,6 +3,7 @@
 from xml.sax.saxutils import escape
 
 from language import tr
+from xml_profiles import active
 
 PURPOSES = ("CHOICE", "FOLDER_CHOICE")
 EXCLUDE_CREATE = "<CommandSet><ExcludedCommand>Create</ExcludedCommand></CommandSet>"
@@ -104,6 +105,14 @@ def options(owner, folder, *, wizard=False, choice_mode=True):
                 hierarchical=owner.findtext("Properties/Hierarchical") == "true")
 
 
+def opening_mode(version):
+    """Apply the same spelling changes as Designer XML conversion."""
+    value = "LockOwnerWindow"
+    for profile in active(version):
+        value = profile.spellings.get(("Form", "WindowOpeningMode"), {}).get(value, value)
+    return value
+
+
 def mark_main(form, owner, reference, name, available):
     """A saved form descriptor says only 'Managed'. Compare the complete default references."""
     target = f"{reference}.Form.{name}".casefold()
@@ -123,7 +132,7 @@ def mark_main(form, owner, reference, name, available):
         # An unassigned wizard form retains its opening mode and list settings.
         settings = attr.find("Settings/ListSettings")
         if not (list_form or choice or folder):
-            if (form.findtext("WindowOpeningMode") != "LockOwner" or settings is None
+            if (form.findtext("WindowOpeningMode") != opening_mode(form.get("version")) or settings is None
                     or settings.findtext("itemsUserSettingID") != ITEMS_ID):
                 continue
             folder = settings.findtext("filter/item/left") == "IsFolder"

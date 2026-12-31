@@ -163,7 +163,7 @@ def build(spec, owner, version, ancestors=(), *, dump=None):
             list_options = choice_forms.list_settings(purpose == "FOLDER_CHOICE")
             if purpose in choice_forms.PURPOSES:
                 folder = purpose == "FOLDER_CHOICE"
-                settings = "<WindowOpeningMode>LockOwner</WindowOpeningMode>"
+                settings = f"<WindowOpeningMode>{choice_forms.opening_mode(version)}</WindowOpeningMode>"
                 if folder:
                     settings += choice_forms.EXCLUDE_CREATE
                 if "formFields" in spec:

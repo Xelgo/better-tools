@@ -74,6 +74,43 @@ class McpRegisterRecorders(McpArea):
                 files[file.relative_to(self.ws.runtime)] = info.st_size, info.st_mtime_ns
         return files
 
+    def test_details_sections_and_pages(self):
+        docs = [f"Продажа{i}" for i in range(20)]
+        register = "AccumulationRegister.Продажи"
+        root = self.project("Учёт", {doc: [register] for doc in docs}, [register])
+        self.attach("configuration", root)
+        addresses = ["Document." + doc for doc in docs] + [register]
+        created = self.ask("apply_metadata_changes", root.name, operations=[
+            dict(action="create", fqn=addresses[0] + suffix, properties=props)
+            for suffix, props in [
+                (".Attribute.Склад", [dict(name="Type", value="String(20)")]),
+                (".TabularSection.Товары", []),
+                (".TabularSection.Товары.Attribute.Цена", [dict(name="Type", value="Number(15,2)")]),
+            ]
+        ])
+        self.assertNotIn("error", created)
+        args = dict(objectFqns=addresses, sections=["attributes", "tabularSections", "recorders"], limit=5)
+        rows = []
+        while True:
+            result = self.ask("get_metadata_details", root.name, **args)
+            self.assertEqual(result["total"], 21)
+            self.assertEqual(result["returned"], len(result["objects"]))
+            rows.extend(result["objects"])
+            if result["nextOffset"] is None:
+                break
+            self.assertEqual(result["nextOffset"], len(rows))
+            args["offset"] = result["nextOffset"]
+        whole = self.details(root.name, *addresses, full=True)
+        self.assertEqual([(r["fqn"], r["revision"]) for r in rows], [(r["fqn"], r["revision"]) for r in whole])
+        self.assertEqual(rows[-1]["recorders"], whole[-1]["recorders"])
+        self.assertEqual(set(rows[0]), {"fqn", "revision", "attributes", "tabularSections"})
+        section, = rows[0]["tabularSections"]
+        self.assertEqual(section["name"], "Товары")
+        for field, suffix in [(rows[0]["attributes"][0], ""), (section["columns"][0], ".TabularSection.Товары")]:
+            detail, = self.details(root.name, addresses[0] + suffix + ".Attribute." + field["name"])
+            self.assertTrue(field["type"])
+            self.assertEqual(field["type"], detail["properties"]["Type"])
+
     def test_release_and_restore_in_rental_extension(self):
         doc = "ТД_ОперацияПроката"
         fqn = f"Document.{doc}"

@@ -1,5 +1,7 @@
+import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { api } from "./mcpReader.mjs";
+import { metadataOrderRevision } from "./mcpMetadataOrder.mjs";
 import { borrowReferenceHint, canBorrow } from "./mcpModules.mjs";
 
 // Only an extension has own and borrowed objects. The answers about a configuration stay without the field.
@@ -51,6 +53,69 @@ async function resolve(schema, address, project = { api }) {
     kind = key;
   }
   return { path, doc, node, kind, revision: doc.revision };
+}
+
+export function briefProperties(props) {
+  const values = Object.create(null);
+  // The reader puts the Russian translation first.
+  for (const p of props) {
+    if (!Object.hasOwn(values, p.key)) values[p.key] = p.items ? p.items.map((item) => item.name) : p.value;
+  }
+  return values;
+}
+const registerKinds = new Set(["AccumulationRegister", "InformationRegister", "AccountingRegister", "CalculationRegister"]);
+
+export async function metadataDetails({ objectFqns, full, sections, offset, limit }, project) {
+  const include = new Set(sections ?? ["properties", "children", "recorders"]);
+  const { api } = project;
+  const schema = await api("metadata"),
+    objects = [];
+  const registers = new Set();
+  for (const address of objectFqns.slice(offset, offset + limit)) {
+    const { node, revision, doc, path } = await resolve(schema, address, project);
+    const members = new Map();
+    if (include.has("attributes") || include.has("tabularSections")) {
+      for (const child of doc.nodes) {
+        if (!members.has(child.parent)) members.set(child.parent, []);
+        members.get(child.parent).push(child);
+      }
+    }
+    const attributes = (parent) => (members.get(parent.id) ?? [])
+      .filter((n) => n.kind === "Attribute")
+      .map((n) => ({ name: n.name, type: briefProperties(n.props).Type ?? null, ...origin(project, n) }));
+    const children = !include.has("children") ? [] : node.parent
+      ? doc.nodes.filter((n) => n.parent === node.id)
+      : (await api("children", path)).flatMap((n) => (n.kind === "group" ? n.children : [n]));
+    objects.push({
+      fqn: address,
+      revision,
+      ...(["Enum", "TabularSection"].includes(node.kind) && {
+        orderRevision: metadataOrderRevision(project, path, revision, node),
+      }),
+      ...origin(project, node),
+      ...(include.has("properties") && { properties: full ? node.props : briefProperties(node.props) }),
+      ...(include.has("attributes") && { attributes: attributes(node) }),
+      ...(include.has("tabularSections") && {
+        tabularSections: (members.get(node.id) ?? []).filter((n) => n.kind === "TabularSection")
+          .map((n) => ({ name: n.name, columns: attributes(n), ...origin(project, n) })),
+      }),
+      ...(include.has("children") && { children: children.map((n) => ({
+        kind: n.kind,
+        name: n.name || n.label,
+        // Modules and other files of the object have kinds in lower case. Standard attributes belong to the platform.
+        ...(project.extension && /^[A-Z]/.test(n.kind) && n.kind !== "StandardAttribute" && (n.props ? origin(project, n) : { origin: n.extensionOrigin ?? "own" })),
+      })) }),
+    });
+    if (include.has("recorders") && !node.parent && registerKinds.has(node.kind)) registers.add(address);
+  }
+  if (registers.size) {
+    const recorders = await api("register-recorders", "Configuration.xml", { objectFqns: [...registers] });
+    for (const object of objects) {
+      if (registers.has(object.fqn)) object.recorders = recorders[object.fqn];
+    }
+  }
+  const end = offset + objects.length;
+  return { objects, total: objectFqns.length, returned: objects.length, nextOffset: end < objectFqns.length ? end : null };
 }
 
 const numberSigns = new Map([
@@ -125,6 +190,114 @@ async function fullNames(operations, project) {
   }
   return result;
 }
+
+function selectedChoices(op, index, schema) {
+  const kind = op.fqn.split(".").at(-2);
+  const fields = schema[kind];
+  const selected = new Map();
+  for (const { name, value } of op.properties ?? []) {
+    const field = fields?.[name.toLowerCase()];
+    if (!field?.choices) continue;
+    const { choices } = field;
+    if (typeof value !== "string" || !Object.hasOwn(choices, value)) {
+      const options = Object.entries(choices).map(([key, text]) => `${key} — ${text}`).join(", ");
+      const missing = field.name === "RegisterType" && !Object.hasOwn(choices, "Turnovers")
+        ? " В этой версии «Обороты» не поддерживаются." : "";
+      throw Error(
+        `Операция ${index + 1}, ${op.fqn}. Для свойства ${field.name} («${field.label}») передано ${JSON.stringify(value)}. ` +
+        `Допустимые значения: ${options}.${missing} Выполнено: 0. Ничего не записано.`,
+      );
+    }
+    selected.set(field.name, { name: field.name, value, display: choices[value] });
+  }
+  return [...selected.values()];
+}
+
+async function prepareBatch(operations, project) {
+  const named = await fullNames(operations, project);
+  const schema = !project.external && named.some((op) => op.properties?.length)
+    ? await project.api("metadata-choices") : {};
+  return named.map((op, index) => ({ op, properties: selectedChoices(op, index, schema) }));
+}
+
+// Continuations never outlive the MCP connection. A repeated request returns its original answer,
+// including the original continuation, without replaying a successful write.
+const batches = new Map();
+function retain(key, entry) {
+  batches.set(key, entry);
+  if (batches.size > 16) batches.delete(batches.keys().next().value);
+}
+
+async function verifyBatch(project, batch) {
+  for (const [path, { revision, step }] of batch.files) {
+    const current = await project.api("document", path).catch((error) => {
+      throw Error(`Не удалось сверить шаг ${step} (${path}): ${error.message}`);
+    });
+    if (!revision || current.revision !== revision)
+      throw Error(`Изменился результат шага ${step} (${path}). Ожидалась revision ${revision}, сейчас ${current.revision}. Продолжение с шага ${batch.completed.length + 1} остановлено.`);
+  }
+}
+
+async function executeBatch(batch, project) {
+  const { steps, completed, files } = batch;
+  while (completed.length < steps.length) {
+    const index = completed.length;
+    const { op, properties } = steps[index];
+    try {
+      const result = await change(op, op.action === "create", project,
+        (path, revision) => files.set(path, { revision, step: index + 1 }));
+      if (properties.length) result.properties = properties;
+      completed.push(result);
+    } catch (error) {
+      const message = "Выполнено: " + index + ". " + op.fqn + " · " + error.message;
+      if (!index) throw Error(message);
+      const resumeToken = randomUUID();
+      retain(resumeToken, { scope: batch.scope, batch });
+      return {
+        state: "error", failure: { step: index + 1, fqn: op.fqn, message }, completed: [...completed], resumeToken,
+        notStarted: index + 1 < steps.length ? { first: index + 2, last: steps.length } : null,
+      };
+    }
+  }
+  return { completed };
+}
+
+export async function applyBatch({ operations, resumeToken, requestId }, project) {
+  const scope = JSON.stringify([project.id, project.projectPath, project.name]);
+  const key = resumeToken ?? (requestId && "initial:" + requestId);
+  const prior = batches.get(key);
+  const signature = JSON.stringify(operations);
+  if (prior && prior.scope !== scope) throw Error("Пакет относится к другому проекту.");
+  if (prior?.answer) {
+    if (prior.signature !== signature) throw Error("С этим идентификатором уже передан другой запрос.");
+    return prior.answer;
+  }
+  if (resumeToken && (!prior?.batch || operations.length !== 1 || requestId))
+    throw Error("Для продолжения нужны действующий resumeToken и одна операция без requestId.");
+  const run = async () => {
+    const steps = await prepareBatch(operations, project);
+    if (!prior) return executeBatch({ scope, steps, completed: [], files: new Map() }, project);
+    const batch = prior.batch;
+    const failed = batch.steps[batch.completed.length].op;
+    if (failed.action !== steps[0].op.action || failed.fqn !== steps[0].op.fqn)
+      throw Error(`Передайте исправленный шаг ${batch.completed.length + 1} (${failed.action} ${failed.fqn}).`);
+    await verifyBatch(project, batch);
+    batch.steps[batch.completed.length] = steps[0];
+    return executeBatch(batch, project);
+  };
+  const answer = run();
+  if (key) retain(key, { scope, signature, answer });
+  try {
+    return await answer;
+  } catch (error) {
+    if (key && batches.get(key)?.answer === answer) {
+      if (prior) retain(key, prior);
+      else batches.delete(key);
+    }
+    throw error;
+  }
+}
+
 async function writeMetadata(project, route, path, body) {
   try {
     return await project.api(route, path, body);
@@ -139,6 +312,7 @@ async function change(
   { fqn: address, revision, properties: fields = [], formType, formFields, setAsDefault },
   create,
   project,
+  remember,
 ) {
   const { api, extension } = project;
   const schema = await api("metadata");
@@ -252,6 +426,8 @@ async function change(
     if (Object.keys(values).length) spec.properties = values;
     if (owner.kind === "Configuration" || schema.descriptors[owner.kind]?.includes(kind)) {
       const res = await writeMetadata(project, "create", owner.path, { ...spec, revision: body.revision });
+      remember?.(owner.path, res.revision);
+      remember?.(project.local(res.item.path), res.createdRevision);
       return {
         fqn: address,
         path: project.local(res.item.path),
@@ -265,6 +441,7 @@ async function change(
     body.structure = { add: [{ ...spec, parent: owner.node.id }] };
   }
   const res = await writeMetadata(project, "save", owner.path, body);
+  remember?.(owner.path, res.revision);
   return { fqn: address, path: owner.path, revision: res.revision, ...origin(project, create ? undefined : owner.node) };
 }
 

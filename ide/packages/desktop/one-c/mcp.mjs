@@ -4,7 +4,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { z } from "zod";
 import { api, workspaceId } from "./mcpReader.mjs";
 import { isAbsolute } from "node:path";
-import { change, dataType, fullNames, origin, resolve } from "./mcpMetadata.mjs";
+import { applyBatch, briefProperties, change, dataType, metadataDetails, origin, resolve } from "./mcpMetadata.mjs";
 import { randomUUID } from "node:crypto";
 import { checkModule, checkObject, findProject } from "./mcpCheck.mjs";
 import { createExternalReportDcs, editDcs, readDcs } from "./mcpDcs.mjs";
@@ -16,7 +16,7 @@ import { registerExternalFolderTools } from "./mcpExternalFolder.mjs";
 import { registerExtensionProjectTools } from "./mcpExtensionProject.mjs";
 import { registerFormTools } from "./mcpForms.mjs";
 import { registerSubsystemMembershipTools } from "./mcpSubsystemMemberships.mjs";
-import { metadataOrderRevision, registerMetadataOrderTools } from "./mcpMetadataOrder.mjs";
+import { registerMetadataOrderTools } from "./mcpMetadataOrder.mjs";
 import { registerRoleRightsTools } from "./mcpRoleRights.mjs";
 import { registerPictureWriteTool } from "./mcpPictureWrite.mjs";
 import { registerSheetTemplateTools } from "./mcpSheetTemplate.mjs";
@@ -71,8 +71,12 @@ function tool(name, description, schema, fn, findScope = mainProject) {
       return {
         content: [{ type: "text", text: JSON.stringify(data) }, ...imageContent],
         structuredContent: data,
+        ...(data.state === "error" && data.failure && { isError: true }),
       };
     } catch (error) {
+      if (error.moduleConflict)
+        return { isError: true, content: [{ type: "text", text: JSON.stringify(error.moduleConflict) }],
+          structuredContent: error.moduleConflict };
       return { isError: true, content: [{ type: "text", text: error.message }] };
     }
   });
@@ -259,57 +263,17 @@ tool(
   },
   objectProject,
 );
-function briefProperties(props) {
-  const values = Object.create(null);
-  // The reader puts the Russian translation first.
-  for (const p of props) {
-    if (!Object.hasOwn(values, p.key)) values[p.key] = p.items ? p.items.map((item) => item.name) : p.value;
-  }
-  return values;
-}
-const registerKinds = new Set(["AccumulationRegister", "InformationRegister", "AccountingRegister", "CalculationRegister"]);
 tool(
   "get_metadata_details",
-  "Свойства, состав и редакция каждого объекта. Для внешних объектов используйте ExternalReport.Имя или ExternalDataProcessor.Имя и имя проекта из list_projects. Для регистра поле recorders содержит FQN документов с движениями по этому регистру в выбранном проекте (также при full: true, [] при отсутствии связей).",
+  'Пример: {"objectFqns":["Document.Продажа"],"sections":["attributes","tabularSections","recorders"],"limit":5}. Передайте nextOffset как offset с тем же запросом до null. Для большого объекта читайте разделы по одному. Без sections — properties, children и recorders. full меняет только properties. Свойства, состав и редакция каждого объекта. Для внешних объектов используйте ExternalReport.Имя или ExternalDataProcessor.Имя и имя проекта из list_projects. Для регистра поле recorders содержит FQN документов с движениями по этому регистру в выбранном проекте (также при full: true, [] при отсутствии связей).',
   {
     objectFqns: z.array(fqn).min(1).max(100),
     full: z.boolean().default(false),
+    sections: z.array(z.enum(["properties", "children", "attributes", "tabularSections", "recorders"])).min(1).max(5).optional(),
+    offset: page.offset,
+    limit: z.int().min(1).max(100).default(100),
   },
-  async ({ objectFqns, full }, project) => {
-    const { api } = project;
-    const schema = await api("metadata"),
-      objects = [];
-    const registers = new Set();
-    for (const address of objectFqns) {
-      const { node, revision, doc, path } = await resolve(schema, address, project);
-      const children = node.parent
-        ? doc.nodes.filter((n) => n.parent === node.id)
-        : (await api("children", path)).flatMap((n) => (n.kind === "group" ? n.children : [n]));
-      objects.push({
-        fqn: address,
-        revision,
-        ...(["Enum", "TabularSection"].includes(node.kind) && {
-          orderRevision: metadataOrderRevision(project, path, revision, node),
-        }),
-        ...origin(project, node),
-        properties: full ? node.props : briefProperties(node.props),
-        children: children.map((n) => ({
-          kind: n.kind,
-          name: n.name || n.label,
-          // Modules and other files of the object have kinds in lower case. Standard attributes belong to the platform.
-          ...(project.extension && /^[A-Z]/.test(n.kind) && n.kind !== "StandardAttribute" && (n.props ? origin(project, n) : { origin: n.extensionOrigin ?? "own" })),
-        })),
-      });
-      if (!node.parent && registerKinds.has(node.kind)) registers.add(address);
-    }
-    if (registers.size) {
-      const recorders = await api("register-recorders", "Configuration.xml", { objectFqns: [...registers] });
-      for (const object of objects) {
-        if (registers.has(object.fqn)) object.recorders = recorders[object.fqn];
-      }
-    }
-    return { objects };
-  },
+  metadataDetails,
   objectProject,
 );
 const fieldNames = z.array(z.string().min(1).max(80)).min(1).max(128);
@@ -376,24 +340,13 @@ tool(
 );
 tool(
   "apply_metadata_changes",
-  "Выполнить create/modify последовательно до первой ошибки. Уже выполненные шаги сохраняются. Для внешнего отчёта или обработки укажите имя объекта в projectName. Действуют правила create_metadata и modify_metadata.",
+  "До записи проверить значения перечислимых свойств по схеме проекта. Для регистра накопления RegisterType=Turnovers означает обороты, Balance — остатки. Выполнить create/modify по порядку до первой ошибки записи. Уже выполненные шаги сохраняются. В completed для переданных перечислимых свойств возвращаются properties с name, value и display. Для внешнего отчёта или обработки укажите имя объекта в projectName. Действуют правила create_metadata и modify_metadata. При частичном отказе в том же сеансе повторите с resumeToken и одной исправленной операцией в operations. Хранятся последние 16 запросов. Для повтора исходного запроса при потере ответа заранее задайте уникальный requestId.",
   {
-    operations: z
-      .array(z.strictObject({ action: z.enum(["create", "modify"]), ...edit, ...formOptions }))
-      .min(1)
-      .max(500),
+    operations: z.array(z.strictObject({ action: z.enum(["create", "modify"]), ...edit, ...formOptions })).min(1).max(500),
+    resumeToken: z.uuid().optional(),
+    requestId: z.string().min(1).max(128).optional(),
   },
-  async ({ operations }, project) => {
-    const completed = [];
-    for (const op of await fullNames(operations, project)) {
-      try {
-        completed.push(await change(op, op.action === "create", project));
-      } catch (e) {
-        throw Error("Выполнено: " + completed.length + ". " + op.fqn + " · " + e.message);
-      }
-    }
-    return { completed };
-  },
+  applyBatch,
   changedObjectProject,
 );
 const review = (project, node, report) => ({
@@ -484,9 +437,12 @@ tool(
 );
 tool(
   "read_dcs",
-  "Схема компоновки данных (СКД): Report.Имя.Template.Макет, CommonTemplate.Имя, ExternalReport.Имя.Template.Макет или ExternalDataProcessor.Имя.Template.Макет. Для первого макета внешнего отчёта используйте create_external_report_dcs. Без id — состав, с id — props и вложенные элементы, с prop — значение целиком: текст длиннее 300 знаков в props заменён на length. Страницы — до nextOffset=null. incomplete: значение показано не полностью, изменить его нельзя.",
+  "Схема компоновки данных (СКД): Report.Имя.Template.Макет, CommonTemplate.Имя, ExternalReport.Имя.Template.Макет или ExternalDataProcessor.Имя.Template.Макет. Для первого макета внешнего отчёта используйте create_external_report_dcs. С id и examples=true получите примеры добавления для узла. Без id — состав, с id — props и вложенные элементы, с prop — значение целиком: текст длиннее 300 знаков в props заменён на length. Страницы — до nextOffset=null. incomplete: значение показано не полностью, изменить его нельзя.",
   {
     ...schemaAddress,
+    examples: z.boolean().optional(),
+    previewAutofill: z.boolean().optional().describe("С id набора — флаг автозаполнения, разбор, источники, колонки и недостающие поля без записи. model проверяет только прямые колонки одной таблицы остатков."),
+    query: z.string().optional().describe("Текст для previewAutofill вместо сохранённого запроса."),
     id: z.string().optional(),
     prop: z.string().optional(),
     offset: page.offset,
@@ -497,7 +453,7 @@ tool(
 );
 tool(
   "edit_dcs",
-  'Изменить СКД по revision из read_dcs. Операции идут по порядку, при ошибке не пишется ничего. Изменённая СКД внешнего объекта запускает автосборку, состояние в build и get_external_build_status. set: value как в props. Строка, число и булево пишутся со своим типом, несколько значений — массивом, дата — {"type":"xs:dateTime","value":"2026-12-31T00:00:00"}, ссылка — {"type":"dcscor:DesignTimeValue","value":"Перечисление.Виды.Опт"}. add: what, id родителя, value: filter к variant:0/s|filter — {"field":"Вид","comparisonType":"InList","value":["а",1]}, param — {"name":"Дата","type":"ДатаВремя"}. move: up или down. autofill: поля из запроса.',
+  'Изменить СКД по revision из read_dcs. Операции идут по порядку, при ошибке не пишется ничего. Изменённая СКД внешнего объекта запускает автосборку, состояние в build и get_external_build_status. set: value как в props. Строка, число и булево пишутся со своим типом, несколько значений — массивом, дата — {"type":"xs:dateTime","value":"2026-12-31T00:00:00"}, ссылка — {"type":"dcscor:DesignTimeValue","value":"Перечисление.Виды.Опт"}. add: field добавляет поле набора, selection к variant:0/s|selection с value {"field":"Номенклатура"} выбирает колонку. filter к variant:0/s|filter — {"field":"Вид","comparisonType":"InList","value":["а",1]}, param — {"name":"Дата","type":"ДатаВремя"}. move: up или down. autofill: поля из запроса.',
   {
     ...schemaAddress,
     revision: z.string().min(1),
@@ -570,7 +526,7 @@ tool(
 );
 tool(
   "read_module_source",
-  "Текст модуля и версия файла, строки с единицы. При readOnly=true правила поддержки запрещают запись.",
+  "Сохранённый текст модуля и revision для записи, строки с единицы. sourceOrigin=disk означает файл на диске, missing — файл ещё не создан (fileExists=false). textSha256 вычислен для всего текста в UTF-8 без BOM с LF. В tabs состояния вкладок как в check_module, edited означает отличный от сохранённого черновик. При readOnly=true правила поддержки запрещают запись.",
   {
     ...moduleAddress,
     startLine: z.int().positive().default(1),
@@ -581,7 +537,7 @@ tool(
 );
 tool(
   "write_module_source",
-  "Записать текст модуля, включая пустой. Получите revision через read_module_source. Запись обновит открытые вкладки и может заменить черновик. Пользователь может вернуть его через Ctrl+Z. Изменение модуля внешнего объекта запускает автосборку, состояние доступно в build и get_external_build_status. После записи вызовите check_module.",
+  "Записать текст модуля, включая пустой. Используйте revision из read_module_source, не составляйте её из UUID. При конфликте сравните suppliedRevision и currentRevision, перечитайте модуль и проверьте tabs перед повтором. Запись обновит открытые вкладки и может заменить черновик. Пользователь может вернуть его через Ctrl+Z. Изменение модуля внешнего объекта запускает автосборку, состояние доступно в build и get_external_build_status. После записи вызовите check_module.",
   {
     ...moduleAddress,
     source: z.string(),
