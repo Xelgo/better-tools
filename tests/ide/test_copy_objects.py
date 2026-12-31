@@ -951,8 +951,11 @@ class Objects(unittest.TestCase):
         tree.get_by_text("Товары", exact=True).first.click(button="right")
         page.locator("#context").get_by_role("menuitem", name="Вставить", exact=True).click()
         page.click("#wsApply")
-        expect(tree.get_by_text("Товары1", exact=True)).to_be_visible()
-        tree.get_by_text("Товары1", exact=True).click(button="right")
+        copy_row = tree.get_by_text("Товары1", exact=True)
+        copy_row.click()
+        page.wait_for_function("() => active?.ready && active.path === 'Catalogs/Товары1.xml'")
+        page.click("#linkWithEditor")
+        copy_row.click(button="right")
 
         # Start the next search while undo is still waiting for the server.
         def search_before_reply(route):
@@ -964,6 +967,7 @@ class Objects(unittest.TestCase):
         page.locator("#context").get_by_role("menuitem", name="Отменить вставку").click()
         expect(page.locator("#status")).to_contain_text("Вставка отменена")
         self.assertEqual(page.input_value("#filter"), "Обмен")
+        self.assertEqual(page.evaluate("active?.path"), CAT)
         self.assertFalse((self.src / "Catalogs/Товары1.xml").exists())
         expect(tree.get_by_text("Товары1", exact=True)).to_have_count(0)
         open_result("Обмен")
@@ -1004,6 +1008,7 @@ class Objects(unittest.TestCase):
         expect(page.locator("#status")).to_contain_text("Вставка отменена")
         expect(tree.get_by_text("Заказы1", exact=True)).to_have_count(0)
         self.assertFalse(page.evaluate("tabs.some(t => t.path === 'Catalogs/Заказы1.xml')"))
+        self.assertEqual(page.evaluate("active?.path"), MOD)
         self.assertTrue(page.evaluate("""() => {
             const project = pathOf(selected)[0];
             return selected === (project.byPath.get('Configuration.xml') || project);

@@ -152,7 +152,7 @@ window.createTabBar = function createTabBar(closeOwners) {
     draw();
     if (!active) {
       selection = target;
-      await activate(target.lastView || target, true, true);
+      await activate(target.lastView || target, true, { restoring: true });
     }
     return true;
   }
@@ -283,6 +283,11 @@ window.createTabBar = function createTabBar(closeOwners) {
     persist();
     buttonAt(t)?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
+  function nextAfterClose(group, docs = documents()) {
+    const index = docs.indexOf(current());
+    const keep = (t) => !group.includes(t);
+    return docs.slice(index + 1).find(keep) || docs.slice(0, index).reverse().find(keep);
+  }
   async function close(group, preferred) {
     if (!group.length || group.some((t) => !tabs.includes(t))) return;
     if (group.some(saving)) {
@@ -306,11 +311,8 @@ window.createTabBar = function createTabBar(closeOwners) {
         return;
       }
     }
-    const docs = documents(),
-      index = docs.indexOf(current());
-    const keep = (t) => !group.includes(t);
-    const next =
-      preferred || docs.slice(index + 1).find(keep) || docs.slice(0, index).reverse().find(keep);
+    const docs = documents();
+    const next = preferred || nextAfterClose(group, docs);
     // History stores the file locator and view only. Discarded text is never recovered.
     for (const t of group) {
       const view = t.lastView || t;
@@ -667,7 +669,7 @@ window.createTabBar = function createTabBar(closeOwners) {
       (reopening || !(dirty(t) || replaced(t) || saving(t))));
     if (group.length) {
       // 原地重读期间保留固定标签，不要把暂时关闭的状态写回工作区。
-      closeOwners(group, reopening ? null : documents().find(t => !group.includes(t)), reopening);
+      closeOwners(group, reopening ? null : documents().find(t => !group.includes(t)), { reopening });
     } else draw();
   }
   // Восстановление сеанса может сменить активную вкладку. Принимаем файлы после него.
@@ -680,5 +682,5 @@ window.createTabBar = function createTabBar(closeOwners) {
       await showInTree(node, true);
     }).catch(error => status(error.message, true));
   }
-  return { openDocument, draw, refreshSigns, dismiss, persist, restoreSession, resolve, discard, forgetProject };
+  return { openDocument, draw, refreshSigns, dismiss, persist, restoreSession, resolve, discard, forgetProject, nextAfterClose };
 };

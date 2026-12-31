@@ -377,10 +377,10 @@ function drawTabs(){
   usageSearch.drafts();
   moduleSearch.drafts();
 }
-function closeOwners(owners, next, reopening = false){
+function closeOwners(owners, next, { reopening = false, preserveNavigation = false } = {}){
   const removing = new Set(owners);
   const closed = tabs.filter(t=>removing.has(ownerTab(t)));
-  ++treeRequest;
+  if (!preserveNavigation) ++treeRequest;
   tabs.splice(0,tabs.length,...tabs.filter(t=>!removing.has(ownerTab(t))));
   for (const t of closed) if (t.mode === "form") formCoreBridge.leave(t);
   for (const t of closed) if (t.dirty) window.objectCheck?.draftChanged(t.path);
@@ -393,7 +393,7 @@ function closeOwners(owners, next, reopening = false){
   if (!active || removing.has(ownerTab(active))) {
     active=null;
     editor?.setModel(null);
-    if (next) activate(next.lastView || next, true).catch(e => notice(e.message));
+    if (next) activate(next.lastView || next, true, { preserveNavigation }).catch(e => notice(e.message));
     else {
       $("objectModes").hidden = $("formModes").hidden = $("bslStatus").hidden = true;
       $("objectPage").replaceChildren();
@@ -615,10 +615,12 @@ function refreshDocumentAccess(t) {
   else if (t.mode === "sheet") sheetEditor.render(t);
   else if (t.doc) paintDocument(t);
 }
-async function activate(t, fromTabs = false, restoring = false) {
-  if (!restoring) panelDock.focusEditor?.(false);
-  // Restoring the previous tab must not cancel a selection still waiting for expand().
-  if (!restoring) ++treeRequest;
+async function activate(t, fromTabs = false, { restoring = false, preserveNavigation = false } = {}) {
+  // Automatic activation must leave pending navigator selections intact.
+  if (!restoring && !preserveNavigation) {
+    panelDock.focusEditor?.(false);
+    ++treeRequest;
+  }
   const request = ++activationRequest;
   // 重选当前页签也要覆盖未完成的切换并同步导航树，但不重建表单或隐藏属性面板。
   const reselected = fromTabs && active === t && t.ready && $("gitDiff").hidden;
@@ -659,7 +661,7 @@ async function activate(t, fromTabs = false, restoring = false) {
     structured = form || mode === "object",
     visual = structured || visualFiles.includes(mode);
   if (!fromTabs) selected = tabTreeNode(t);
-  else if ($("linkWithEditor").ariaPressed === "true") locate(tabTreeNode(t), false);
+  else if (!preserveNavigation && $("linkWithEditor").ariaPressed === "true") locate(tabTreeNode(t), false);
   if (reselected) return t;
   window.bslDiagnostics?.selectionChanged();
   drawTabs();
