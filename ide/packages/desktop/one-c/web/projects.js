@@ -295,15 +295,6 @@ window.projects = (() => {
   function alertError(e) {
     status(e.message, true);
   }
-  function openConfigurationModule(n) {
-    const modules = n.data.rootModules.map(({path, label}) => [path, label]);
-    modal(tr("Открыть модуль…"), select(tr("Модуль"), "ConfigurationModule", modules, modules[0][0]),
-      tr("Открыть"), async () => {
-        const module = await resolveFileNode(val("ConfigurationModule"));
-        if (!module) throw Error(tr("Файл не найден."));
-        await show(module, "bsl");
-      });
-  }
   function menu(n, e) {
     ++treeRequest;
     const p = n.project;
@@ -324,7 +315,7 @@ window.projects = (() => {
     menuAt(e, [
       [tr("Открыть свойства"), "settings-2", () => show(n.cfg, "object"), !!n.error],
       ...(n.data?.rootModules?.length
-        ? [[tr("Открыть модуль…"), "file-code", () => openConfigurationModule(n), !!n.error]]
+        ? [[tr("Открыть модуль…"), "file-code", () => window.openConfigurationModule(n, { modal, select, val }), !!n.error]]
         : []),
       ...(p.kind === "external" ? [[tr("Собрать и запустить с отладкой"), "bug", () => {
         focus(n);
