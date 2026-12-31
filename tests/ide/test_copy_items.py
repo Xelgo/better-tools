@@ -758,6 +758,19 @@ class CopyItems(unittest.TestCase):
             "messages.filter(m => m.action === 'clipboard').at(-1).data.mime"),
             "web application/x-bettertools-form-items")
         self.assertTrue(page.evaluate("active.dirty"))
+        # A copy pressed while the form is being saved is not lost: it waits for the end of the save.
+        count = "messages.filter(m => m.action === 'clipboardWrite').length"
+        written = page.evaluate(count)
+        part("Текущее").click()
+        page.evaluate("""() => {
+            window.save = Promise.withResolvers();
+            active.saving = save.promise;
+        }""")
+        page.keyboard.press("ControlOrMeta+c")
+        self.assertEqual(page.evaluate(count), written)
+        page.evaluate("() => { active.saving = false; save.resolve(); }")
+        page.wait_for_function(f"{count} > {written}")
+        self.assertIn("Текущее", page.evaluate("messages.filter(m => m.action === 'clipboardWrite').at(-1).data.text"))
 
     def editor(self):
         url = self.enterContext(reader(self.root))
