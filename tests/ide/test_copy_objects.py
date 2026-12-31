@@ -996,8 +996,7 @@ class Objects(unittest.TestCase):
         page.click("#wsApply")
         expect(tree.get_by_text("Заказы1", exact=True)).to_be_visible()
         expect(tree.get_by_text("Товары1", exact=True)).to_be_visible()
-        # Undo with an open copy closes its tab, makes the neighbouring one active and still returns to the owner.
-        self.assertTrue(page.evaluate("tabs.some(t => t.path === 'CommonModules/Обмен/Ext/Module.bsl')"))
+        # Undo with an open copy closes its tab and still returns to the owner.
         tree.get_by_text("Заказы1", exact=True).click()
         page.wait_for_function("() => active?.ready && active.path === 'Catalogs/Заказы1.xml'")
         tree.get_by_text("Заказы1", exact=True).click(button="right")
@@ -1005,25 +1004,7 @@ class Objects(unittest.TestCase):
         expect(page.locator("#status")).to_contain_text("Вставка отменена")
         expect(tree.get_by_text("Заказы1", exact=True)).to_have_count(0)
         self.assertFalse(page.evaluate("tabs.some(t => t.path === 'Catalogs/Заказы1.xml')"))
-        # The tab to the left becomes active, as on ordinary closing of a tab.
-        page.wait_for_function("path => active?.ready && active.path === path", arg=MOD)
         self.assertTrue(page.evaluate("""() => {
             const project = pathOf(selected)[0];
             return selected === (project.byPath.get('Configuration.xml') || project);
         }"""))
-        # With the tree linked to the editor the neighbouring tab must not clear a search started during undo.
-        page.evaluate("$('linkWithEditor').click()")
-        self.assertEqual(page.evaluate("$('linkWithEditor').ariaPressed"), "true")
-        select("Товары")
-        page.keyboard.press("ControlOrMeta+c")
-        expect(page.locator("#status")).to_contain_text("Скопировано элементов")
-        page.keyboard.press("ControlOrMeta+v")
-        page.click("#wsApply")
-        tree.get_by_text("Товары1", exact=True).click()
-        page.wait_for_function("() => active?.ready && active.path === 'Catalogs/Товары1.xml'")
-        tree.get_by_text("Товары1", exact=True).click(button="right")
-        page.route("**/api/objects", search_before_reply, times=1)
-        page.locator("#context").get_by_role("menuitem", name="Отменить вставку").click()
-        expect(page.locator("#status")).to_contain_text("Вставка отменена")
-        page.wait_for_function("() => active?.ready && active.path !== 'Catalogs/Товары1.xml'")
-        self.assertEqual(page.input_value("#filter"), "Обмен")

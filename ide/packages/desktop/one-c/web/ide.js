@@ -377,7 +377,7 @@ function drawTabs(){
   usageSearch.drafts();
   moduleSearch.drafts();
 }
-function closeOwners(owners, next, reopening = false, keepTree = false){
+function closeOwners(owners, next, reopening = false){
   const removing = new Set(owners);
   const closed = tabs.filter(t=>removing.has(ownerTab(t)));
   ++treeRequest;
@@ -393,7 +393,7 @@ function closeOwners(owners, next, reopening = false, keepTree = false){
   if (!active || removing.has(ownerTab(active))) {
     active=null;
     editor?.setModel(null);
-    if (next) activate(next.lastView || next, true, false, keepTree).catch(e => notice(e.message));
+    if (next) activate(next.lastView || next, true).catch(e => notice(e.message));
     else {
       $("objectModes").hidden = $("formModes").hidden = $("bslStatus").hidden = true;
       $("objectPage").replaceChildren();
@@ -615,7 +615,7 @@ function refreshDocumentAccess(t) {
   else if (t.mode === "sheet") sheetEditor.render(t);
   else if (t.doc) paintDocument(t);
 }
-async function activate(t, fromTabs = false, restoring = false, keepTree = false) {
+async function activate(t, fromTabs = false, restoring = false) {
   if (!restoring) panelDock.focusEditor?.(false);
   // Restoring the previous tab must not cancel a selection still waiting for expand().
   if (!restoring) ++treeRequest;
@@ -659,7 +659,7 @@ async function activate(t, fromTabs = false, restoring = false, keepTree = false
     structured = form || mode === "object",
     visual = structured || visualFiles.includes(mode);
   if (!fromTabs) selected = tabTreeNode(t);
-  else if (!keepTree && $("linkWithEditor").ariaPressed === "true") locate(tabTreeNode(t), false);
+  else if ($("linkWithEditor").ariaPressed === "true") locate(tabTreeNode(t), false);
   if (reselected) return t;
   window.bslDiagnostics?.selectionChanged();
   drawTabs();

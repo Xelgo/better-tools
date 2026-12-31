@@ -2,14 +2,6 @@ function ownerTab(t) {
   return t?.formTab || t?.objectTab || t;
 }
 
-// The tab that becomes active when these close: the next one to the right, else the nearest on the left.
-function nextTab(group, preferred) {
-  const docs = tabs.filter((t) => ownerTab(t) === t),
-    index = docs.indexOf(ownerTab(active));
-  const keep = (t) => !group.includes(t);
-  return preferred || docs.slice(index + 1).find(keep) || docs.slice(0, index).reverse().find(keep);
-}
-
 // Keep the original title for the session, history and search.
 function tabCaption(t) {
   const { n, title } = t;
@@ -314,8 +306,11 @@ window.createTabBar = function createTabBar(closeOwners) {
         return;
       }
     }
-    const docs = documents();
-    const next = nextTab(group, preferred);
+    const docs = documents(),
+      index = docs.indexOf(current());
+    const keep = (t) => !group.includes(t);
+    const next =
+      preferred || docs.slice(index + 1).find(keep) || docs.slice(0, index).reverse().find(keep);
     // History stores the file locator and view only. Discarded text is never recovered.
     for (const t of group) {
       const view = t.lastView || t;
