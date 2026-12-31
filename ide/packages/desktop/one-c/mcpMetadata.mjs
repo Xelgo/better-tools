@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { api } from "./mcpReader.mjs";
+import { metadataOrderRevision } from "./mcpMetadataOrder.mjs";
 import { borrowReferenceHint, canBorrow } from "./mcpModules.mjs";
 
 // Only an extension has own and borrowed objects. The answers about a configuration stay without the field.
@@ -52,6 +53,69 @@ async function resolve(schema, address, project = { api }) {
     kind = key;
   }
   return { path, doc, node, kind, revision: doc.revision };
+}
+
+export function briefProperties(props) {
+  const values = Object.create(null);
+  // The reader puts the Russian translation first.
+  for (const p of props) {
+    if (!Object.hasOwn(values, p.key)) values[p.key] = p.items ? p.items.map((item) => item.name) : p.value;
+  }
+  return values;
+}
+const registerKinds = new Set(["AccumulationRegister", "InformationRegister", "AccountingRegister", "CalculationRegister"]);
+
+export async function metadataDetails({ objectFqns, full, sections, offset, limit }, project) {
+  const include = new Set(sections ?? ["properties", "children", "recorders"]);
+  const { api } = project;
+  const schema = await api("metadata"),
+    objects = [];
+  const registers = new Set();
+  for (const address of objectFqns.slice(offset, offset + limit)) {
+    const { node, revision, doc, path } = await resolve(schema, address, project);
+    const members = new Map();
+    if (include.has("attributes") || include.has("tabularSections")) {
+      for (const child of doc.nodes) {
+        if (!members.has(child.parent)) members.set(child.parent, []);
+        members.get(child.parent).push(child);
+      }
+    }
+    const attributes = (parent) => (members.get(parent.id) ?? [])
+      .filter((n) => n.kind === "Attribute")
+      .map((n) => ({ name: n.name, type: briefProperties(n.props).Type ?? null, ...origin(project, n) }));
+    const children = !include.has("children") ? [] : node.parent
+      ? doc.nodes.filter((n) => n.parent === node.id)
+      : (await api("children", path)).flatMap((n) => (n.kind === "group" ? n.children : [n]));
+    objects.push({
+      fqn: address,
+      revision,
+      ...(["Enum", "TabularSection"].includes(node.kind) && {
+        orderRevision: metadataOrderRevision(project, path, revision, node),
+      }),
+      ...origin(project, node),
+      ...(include.has("properties") && { properties: full ? node.props : briefProperties(node.props) }),
+      ...(include.has("attributes") && { attributes: attributes(node) }),
+      ...(include.has("tabularSections") && {
+        tabularSections: (members.get(node.id) ?? []).filter((n) => n.kind === "TabularSection")
+          .map((n) => ({ name: n.name, columns: attributes(n), ...origin(project, n) })),
+      }),
+      ...(include.has("children") && { children: children.map((n) => ({
+        kind: n.kind,
+        name: n.name || n.label,
+        // Modules and other files of the object have kinds in lower case. Standard attributes belong to the platform.
+        ...(project.extension && /^[A-Z]/.test(n.kind) && n.kind !== "StandardAttribute" && (n.props ? origin(project, n) : { origin: n.extensionOrigin ?? "own" })),
+      })) }),
+    });
+    if (include.has("recorders") && !node.parent && registerKinds.has(node.kind)) registers.add(address);
+  }
+  if (registers.size) {
+    const recorders = await api("register-recorders", "Configuration.xml", { objectFqns: [...registers] });
+    for (const object of objects) {
+      if (registers.has(object.fqn)) object.recorders = recorders[object.fqn];
+    }
+  }
+  const end = offset + objects.length;
+  return { objects, total: objectFqns.length, returned: objects.length, nextOffset: end < objectFqns.length ? end : null };
 }
 
 const numberSigns = new Map([

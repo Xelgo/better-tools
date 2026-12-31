@@ -4,7 +4,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { z } from "zod";
 import { api, workspaceId } from "./mcpReader.mjs";
 import { isAbsolute } from "node:path";
-import { applyBatch, change, dataType, origin, resolve } from "./mcpMetadata.mjs";
+import { applyBatch, briefProperties, change, dataType, metadataDetails, origin, resolve } from "./mcpMetadata.mjs";
 import { randomUUID } from "node:crypto";
 import { checkModule, checkObject, findProject } from "./mcpCheck.mjs";
 import { createExternalReportDcs, editDcs, readDcs } from "./mcpDcs.mjs";
@@ -16,7 +16,7 @@ import { registerExternalFolderTools } from "./mcpExternalFolder.mjs";
 import { registerExtensionProjectTools } from "./mcpExtensionProject.mjs";
 import { registerFormTools } from "./mcpForms.mjs";
 import { registerSubsystemMembershipTools } from "./mcpSubsystemMemberships.mjs";
-import { metadataOrderRevision, registerMetadataOrderTools } from "./mcpMetadataOrder.mjs";
+import { registerMetadataOrderTools } from "./mcpMetadataOrder.mjs";
 import { registerRoleRightsTools } from "./mcpRoleRights.mjs";
 import { registerPictureWriteTool } from "./mcpPictureWrite.mjs";
 import { registerSheetTemplateTools } from "./mcpSheetTemplate.mjs";
@@ -263,15 +263,6 @@ tool(
   },
   objectProject,
 );
-function briefProperties(props) {
-  const values = Object.create(null);
-  // The reader puts the Russian translation first.
-  for (const p of props) {
-    if (!Object.hasOwn(values, p.key)) values[p.key] = p.items ? p.items.map((item) => item.name) : p.value;
-  }
-  return values;
-}
-const registerKinds = new Set(["AccumulationRegister", "InformationRegister", "AccountingRegister", "CalculationRegister"]);
 tool(
   "get_metadata_details",
   'Пример: {"objectFqns":["Document.Продажа"],"sections":["attributes","tabularSections","recorders"],"limit":5}. Передайте nextOffset как offset с тем же запросом до null. Для большого объекта читайте разделы по одному. Без sections — properties, children и recorders. full меняет только properties. Свойства, состав и редакция каждого объекта. Для внешних объектов используйте ExternalReport.Имя или ExternalDataProcessor.Имя и имя проекта из list_projects. Для регистра поле recorders содержит FQN документов с движениями по этому регистру в выбранном проекте (также при full: true, [] при отсутствии связей).',
@@ -282,58 +273,7 @@ tool(
     offset: page.offset,
     limit: z.int().min(1).max(100).default(100),
   },
-  async ({ objectFqns, full, sections, offset, limit }, project) => {
-    const include = new Set(sections ?? ["properties", "children", "recorders"]);
-    const { api } = project;
-    const schema = await api("metadata"),
-      objects = [];
-    const registers = new Set();
-    for (const address of objectFqns.slice(offset, offset + limit)) {
-      const { node, revision, doc, path } = await resolve(schema, address, project);
-      const members = new Map();
-      if (include.has("attributes") || include.has("tabularSections")) {
-        for (const child of doc.nodes) {
-          if (!members.has(child.parent)) members.set(child.parent, []);
-          members.get(child.parent).push(child);
-        }
-      }
-      const attributes = (parent) => (members.get(parent.id) ?? [])
-        .filter((n) => n.kind === "Attribute")
-        .map((n) => ({ name: n.name, type: briefProperties(n.props).Type ?? null, ...origin(project, n) }));
-      const children = !include.has("children") ? [] : node.parent
-        ? doc.nodes.filter((n) => n.parent === node.id)
-        : (await api("children", path)).flatMap((n) => (n.kind === "group" ? n.children : [n]));
-      objects.push({
-        fqn: address,
-        revision,
-        ...(["Enum", "TabularSection"].includes(node.kind) && {
-          orderRevision: metadataOrderRevision(project, path, revision, node),
-        }),
-        ...origin(project, node),
-        ...(include.has("properties") && { properties: full ? node.props : briefProperties(node.props) }),
-        ...(include.has("attributes") && { attributes: attributes(node) }),
-        ...(include.has("tabularSections") && {
-          tabularSections: (members.get(node.id) ?? []).filter((n) => n.kind === "TabularSection")
-            .map((n) => ({ name: n.name, columns: attributes(n), ...origin(project, n) })),
-        }),
-        ...(include.has("children") && { children: children.map((n) => ({
-          kind: n.kind,
-          name: n.name || n.label,
-          // Modules and other files of the object have kinds in lower case. Standard attributes belong to the platform.
-          ...(project.extension && /^[A-Z]/.test(n.kind) && n.kind !== "StandardAttribute" && (n.props ? origin(project, n) : { origin: n.extensionOrigin ?? "own" })),
-        })) }),
-      });
-      if (include.has("recorders") && !node.parent && registerKinds.has(node.kind)) registers.add(address);
-    }
-    if (registers.size) {
-      const recorders = await api("register-recorders", "Configuration.xml", { objectFqns: [...registers] });
-      for (const object of objects) {
-        if (registers.has(object.fqn)) object.recorders = recorders[object.fqn];
-      }
-    }
-    const end = offset + objects.length;
-    return { objects, total: objectFqns.length, returned: objects.length, nextOffset: end < objectFqns.length ? end : null };
-  },
+  metadataDetails,
   objectProject,
 );
 const fieldNames = z.array(z.string().min(1).max(80)).min(1).max(128);
