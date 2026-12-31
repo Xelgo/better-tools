@@ -65,6 +65,8 @@ class PasteSelection(unittest.TestCase):
         page.click("#undoDraft")
         expect(part("Поле1")).to_have_count(0)
         # Without a click the pasted item is selected as before.
+        part("Поле").click()
+        page.keyboard.press("ControlOrMeta+c")
         part("Добавить").click()
         page.keyboard.press("ControlOrMeta+v")
         page.wait_for_function("active.dirty && !active.previewing")

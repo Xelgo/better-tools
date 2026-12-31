@@ -121,9 +121,10 @@ window.objectClipboard = (() => {
 
   async function paste(n, fallback) {
     const request = treeRequest;
+    const busy = fallback?.busy();
     const data = await ideClipboard.read(mime, fallback ? null : tr("Скопируйте объект в IDE."));
     if (request !== treeRequest) return;
-    if (data === undefined && fallback) return fallback();
+    if (data === undefined && fallback) return fallback.paste(busy);
     return preview(n, data);
   }
 

@@ -700,12 +700,8 @@ class Clipboard(unittest.TestCase):
                 page.wait_for_function("!active.saving && !active.dirty")
                 expect(page.locator("#status")).to_contain_text("Скопировано элементов — 1")
                 self.assertEqual(page.evaluate("clipboardWrites"), 1)
-                self.assertEqual(page.evaluate("""async () => {
-                    const mime = "web application/x-bettertools-members";
-                    const item = (await navigator.clipboard.read()).find(item => item.types.includes(mime));
-                    return JSON.parse(await (await item.getType(mime)).text()).map(item => item.name);
-                }"""), ["Масса"])
-                self.assertNotIn("Марка", page.evaluate("navigator.clipboard.readText()"))
+                # The text of a copy has a line for each member: its name and its type.
+                self.assertRegex(page.evaluate("navigator.clipboard.readText()"), r"\AМасса — [^\n]+\Z")
                 # A member that changes while the save is running is refused, the clipboard is kept.
                 card.get_by_text("Строки", exact=True).click()
                 page.keyboard.press("ControlOrMeta+v")
@@ -746,7 +742,7 @@ class Clipboard(unittest.TestCase):
                 page = card_page(browser, url)
                 tree, card = open_members(page)
                 members = ("() => active.doc.nodes.filter(n => n.kind === 'Attribute' "
-                           "&& n.name === 'Марка' && active.byId.get(n.parent)?.name === 'Строки').length")
+                           "&& n.name.startsWith('Масса')).length")
                 member_row(page, card, "Марка").click()
                 page.keyboard.press("ControlOrMeta+c")
                 expect(page.locator("#status")).to_contain_text("Скопировано элементов — 1")
@@ -766,6 +762,23 @@ class Clipboard(unittest.TestCase):
                 page.evaluate("release()")
                 page.wait_for_function("!active.saving && !active.dirty")
                 expect(page.locator("#status")).to_contain_text("Скопировано элементов — 1")
+                self.assertEqual(page.evaluate(members), count)
+                # The object itself in the navigator: the clipboard is read first, since it may hold
+                # an object, and the members are refused after it.
+                card.get_by_text("Строки", exact=True).click()
+                page.keyboard.press("ControlOrMeta+v")
+                page.wait_for_function("active.dirty && !active.previewing")
+                count = page.evaluate(members)
+                hold_save(page)
+                member_row(page, card, "Масса").click()
+                page.keyboard.press("ControlOrMeta+s")
+                page.wait_for_function("!!active.saving")
+                page.keyboard.press("ControlOrMeta+c")
+                tree.get_by_text("Приход", exact=True).first.click()
+                page.keyboard.press("ControlOrMeta+v")
+                page.evaluate("release()")
+                page.wait_for_function("!active.saving && !active.dirty")
+                expect(page.locator("#status")).to_contain_text("Сейчас объект нельзя изменить.")
                 self.assertEqual(page.evaluate(members), count)
             finally:
                 browser.close()
@@ -834,7 +847,7 @@ class Clipboard(unittest.TestCase):
                 page = card_page(browser, url)
                 # The member is found by the navigator search and copied from it: the object has no
                 # open tab, so the copy reads the document of the project.
-                page.fill("#filter", "Документ.Приход.Масса")
+                page.fill("#filter", "Документ.Приход.Реквизиты.Масса")
                 page.locator("#tree").get_by_text("Масса", exact=True).first.click(button="right")
                 page.locator("#context").get_by_text("Копировать", exact=True).click()
                 expect(page.locator("#status")).to_contain_text("Скопировано элементов — 1")

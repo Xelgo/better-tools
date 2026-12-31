@@ -87,12 +87,16 @@ window.memberClipboard = (() => {
     return items;
   }
 
-  async function paste(n, owner, tab) {
-    const request = treeRequest;
-    // The clipboard waits for a pending copy: a paste that starts during a save would be held
-    // back and applied after it. The busy card is therefore refused before reading.
+  // The clipboard waits for a pending copy: a paste that starts during a save would be held
+  // back and applied after it. Whether the card is busy is therefore found out before reading.
+  function busy(owner, tab) {
     const card = tab || tabs.find(t => t.mode === "object" && t.path === owner.path);
-    if (card?.saving || card?.previewing) throw Error(tr("Сейчас объект нельзя изменить."));
+    return !!(card?.saving || card?.previewing);
+  }
+
+  async function paste(n, owner, tab, refused = busy(owner, tab)) {
+    const request = treeRequest;
+    if (refused) throw Error(tr("Сейчас объект нельзя изменить."));
     const items = await read();
     if (request !== treeRequest || (tab && active !== tab)) return;
     const t = tab || await treeOperations.card(n, owner);
@@ -121,7 +125,8 @@ window.memberClipboard = (() => {
     const owner = ownerOf(n);
     if (!tab) {
       const fallback = owner === n && owner && metadataTools.members(n.kind).some(k => kinds.includes(k));
-      const objects = objectClipboard.actions(n, picked(n) ? multi : null, fallback ? () => paste(n,owner) : null);
+      const objects = objectClipboard.actions(n, picked(n) ? multi : null, fallback ?
+        {busy:() => busy(owner), paste:refused => paste(n,owner,null,refused)} : null);
       if (objects.length) return objects;
     }
     if (!owner || !metadataTools.members(owner.kind).some(k => kinds.includes(k)) ||
