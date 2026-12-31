@@ -5,12 +5,12 @@
     const register = linked.nodes[0];
     const kind = prop(register, "RegisterType")?.value;
     if (!["Balance", "Turnovers"].includes(kind))
-      throw Error(tr("Не удалось определить вид регистра накопления."));
+      throw Error(tr("Вид регистра накопления не определён."));
     const tables = fields(doc, doc.nodes[0], ["TabularSection"]);
     if (!tables.length) throw Error(tr("Для формирования движений нужна табличная часть документа."));
     const source = picker(form, tr("Табличная часть"), tables.map(n => n.name));
     const direction = kind === "Balance" &&
-      picker(form, tr("Вид движения"), [tr("Выберите вид движения"), tr("Приход"), tr("Расход")]);
+      picker(form, tr("Вид движения"), [tr("Укажите вид движения"), tr("Приход"), tr("Расход")]);
     const destinations = fields(linked, register, ["Dimension", "Resource", "Attribute"]);
     const header = fields(doc);
     const row = local("СтрокаТовара"), entry = local("Движение");
@@ -30,7 +30,7 @@
     populate();
     const records = "Движения." + register.name;
     function generate() {
-      if (direction && !direction.selectedIndex) throw Error(tr("Выберите вид движения"));
+      if (direction && !direction.selectedIndex) throw Error(tr("Укажите вид движения"));
       const type = direction?.selectedIndex === 1 ? "Приход" : "Расход";
       const assignments = read().map(({ name, source: field }) =>
         "\t" + entry + "." + name + " = " + field.owner + "." + field.node.name + ";");
