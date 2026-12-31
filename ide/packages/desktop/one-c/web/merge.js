@@ -302,6 +302,39 @@ window.createMerge = ({ post, modal, field, select, note, val, progress, refresh
     }
   }
 
+  const identity = item => item.name + " · UUID " + item.uuid;
+  const pairLabel = match => identity(match.target) + " ← " + identity(match.source);
+
+  async function matchObjects(row) {
+    if (pending) return;
+    const review = current, clear = selected.size || moduleDrafts.size;
+    const choices = row && review.sources.get(row.candidate.type).filter(r => r.candidate.uuid !== row.candidate.uuid);
+    const description = row
+      ? tr("В проекте останется {object}. Сравнение покажет только выбранную пару.", { object: identity(row.candidate) })
+      : tr("Отменить соответствие между объектами?") + "\n" + pairLabel(review.matched);
+    const answer = await ask(description + (clear ? "\n" + tr("Текущие отметки и черновики объединения будут сброшены.") : ""), {
+      title: row ? tr("Задание соответствия") : tr("Отмена соответствия"),
+      yes: row ? tr("Задать соответствие") : tr("Отменить соответствие"),
+      choice: row && { label: tr("Объект источника"), options: choices.map(r => identity(r.candidate)) },
+      danger: !!clear,
+    });
+    if (!answer || pending || current !== review || !dialog.open) return;
+    pending = true;
+    dialog.inert = true;
+    hidePreview();
+    try {
+      const operation = row ? { op: "matchObjects", target: row.id, source: choices[answer].id } : { op: "unmatchObjects" };
+      const value = await post({ ...operation, token: review.token });
+      if (current === review && dialog.open) show(value);
+    } catch (e) {
+      message(e.message);
+    } finally {
+      pending = false;
+      dialog.inert = false;
+      search.focus();
+    }
+  }
+
   function paint(reset = true) {
     if (reset) {
       page = 0;
@@ -334,6 +367,10 @@ window.createMerge = ({ post, modal, field, select, note, val, progress, refresh
         if (!row.locked) parent.ids.push(row.id);
       }
       parent.items.push(row);
+      if (row.candidate && row.kind === "remove") {
+        const sources = current.sources.get(row.candidate.type);
+        if (sources?.some(r => r.candidate.uuid !== row.candidate.uuid)) parent.match = row;
+      }
     }
     const visible = [];
     function visit(node, depth) {
@@ -414,6 +451,13 @@ window.createMerge = ({ post, modal, field, select, note, val, progress, refresh
         paint(false);
       };
       const button = el.querySelector("button");
+      if (group?.match) {
+        const map = document.createElement("button");
+        map.textContent = tr("Задать соответствие");
+        map.title = identity(group.match.candidate);
+        map.onclick = () => matchObjects(group.match);
+        el.children[3].append(map);
+      }
       button.title = group ? name : row.path.join(" › ") + "\n" + row.file;
       button.onclick = () => {
         if (row) return preview(row, el);
@@ -442,7 +486,7 @@ window.createMerge = ({ post, modal, field, select, note, val, progress, refresh
           reason.textContent = row.reason;
           el.append(reason);
         }
-        if (!row.outgoing && /\.bsl$/i.test(row.file)) {
+        if (!row.outgoing && !(current.matched && row.locked) && /\.bsl$/i.test(row.file)) {
           const gear = document.createElement("button");
           gear.className = "moduleGear";
           gear.title = tr("Настроить объединение модуля · {value}", { value: (row.path.join(" › ")) + "" });
@@ -493,7 +537,13 @@ window.createMerge = ({ post, modal, field, select, note, val, progress, refresh
       for (const parent of group.requires) groups[parent].dependents.push(key);
     });
     const localFiles = new Set();
+    current.sources = new Map();
     for (const row of current.rows) {
+      if (row.candidate && row.kind === "add") {
+        const type = row.candidate.type;
+        if (!current.sources.has(type)) current.sources.set(type, []);
+        current.sources.get(type).push(row);
+      }
       // 平台有时会附带未变更的模块。保留可用的差异预览，按来源统一标记发送方向。
       row.fromProject = value.database && row.origin === "Проект";
       if (row.fromProject) localFiles.add(JSON.stringify([row.path[0], row.file]));
@@ -526,6 +576,14 @@ window.createMerge = ({ post, modal, field, select, note, val, progress, refresh
       ...(localFiles.size ? [tr("Изменено только в проекте · файлов {size}", { size: `${localFiles.size}` })] : []),
       tr("Загрузка остановлена. Отметьте изменения, которые хотите перенести из базы в проект. При обновлении базы остальные различия будут заменены версией проекта."),
     ].join(" · ");
+    if (value.matched) {
+      const notice = $("mergeWarning"), undo = document.createElement("button");
+      notice.hidden = false;
+      undo.textContent = tr("Отменить соответствие");
+      undo.onclick = () => matchObjects();
+      notice.replaceChildren(pairLabel(value.matched), document.createElement("br"),
+        tr("Переносятся только отмеченные модули. Имена, UUID и XML проекта сохраняются."), " ", undo);
+    }
     $("mergeResume").hidden = !value.database;
     message(
       value.rows.length
@@ -533,7 +591,7 @@ window.createMerge = ({ post, modal, field, select, note, val, progress, refresh
         : "",
     );
     paint();
-    dialog.showModal();
+    if (!dialog.open) dialog.showModal();
     search.focus();
   }
 
@@ -575,6 +633,7 @@ window.createMerge = ({ post, modal, field, select, note, val, progress, refresh
           : "");
       const review = current;
       const accepted = await ask(
+        (current.matched ? pairLabel(current.matched) + "\n" : "") +
         (selected.size ? summary + "\n" : "") +
           (resume
             ? tr("Обновить «{title}» из проекта? {value}",

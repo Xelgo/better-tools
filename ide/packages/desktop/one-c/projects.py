@@ -1317,6 +1317,10 @@ class Workspace:
         view = worker.review
         if b["op"] == "review":
             return view.view()
+        if b["op"] == "matchObjects":
+            return view.match_objects(b.get("target"), b.get("source"))
+        if b["op"] == "unmatchObjects":
+            return view.unmatch_objects()
         if b["op"] == "difference":
             return view.detail(b["index"])
         if b["op"] == "cancelMerge":
@@ -1449,7 +1453,7 @@ class Workspace:
                         worker.answer_sessions(b["token"], b.get("decision"))
                         return self.progress(worker)
                 raise ValueError(tr("Запрос устарел. Проверьте состояние обновления."))
-            if b["op"] in ("merge", "difference", "review", "cancelMerge"):
+            if b["op"] in ("merge", "difference", "review", "cancelMerge", "matchObjects", "unmatchObjects"):
                 return self.review(b)
             sync = b["op"] == "run" and b["command"] in ("update", "extension")
             if not sync and self.busy():
