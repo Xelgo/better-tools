@@ -128,7 +128,7 @@ window.documentWizard = (() => {
     };
     const form = document.createElement("div");
     const { generate, duplicate } = command.build({ doc, linked, target, form, local });
-    const warning = tr("В процедуре уже есть код для этого объекта. Сравните фрагменты вручную, повторная вставка отключена.");
+    const warning = tr("Код для этого объекта уже есть в процедуре. Сравните фрагменты вручную, повторная вставка отключена.");
     const preview = document.createElement("pre");
     function refresh() {
       try {
@@ -147,7 +147,7 @@ window.documentWizard = (() => {
       }
     }
     projects.modal(command.title + " · " + linked.nodes[0].name, '<div id="documentWizard"></div>',
-      tr("Вставить в модуль"), async () => {
+      tr("Добавить код в модуль"), async () => {
         if (duplicate || !preview.textContent) return false;
         const latest = await api("document", link.target);
         if (active !== t || !form.isConnected || !$("wsDialog").open || changed() || latest.revision !== linked.revision)
