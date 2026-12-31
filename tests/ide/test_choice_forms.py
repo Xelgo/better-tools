@@ -50,7 +50,7 @@ class ChoiceForms(unittest.TestCase):
             with self.subTest(kind=kind):
                 obj = owner(kind)
                 form = choice(obj, wizard_fields(obj, None)["CHOICE"])
-                self.assertEqual(form.findtext("WindowOpeningMode"), "LockOwner")
+                self.assertEqual(form.findtext("WindowOpeningMode"), "LockOwnerWindow")
                 table, = form.findall("ChildItems/Table")
                 self.assertEqual(table.findtext("UserSettingsGroup"), form.find("ChildItems/UsualGroup").get("name"))
                 self.assertEqual(table.findtext("ChoiceMode"), "true")
@@ -123,7 +123,7 @@ class ReplaceTable(unittest.TestCase):
         write(self.root, "Configuration.xml", descriptor("Configuration", "Склад"))
         self.dump = Dump(self.root)
 
-    def replace(self, kind, slots="", purpose="CHOICE", props="", children="", multiple=False):
+    def replace(self, kind, slots="", purpose="CHOICE", props="", children="", multiple=False, version="2.20"):
         base = "ExternalDataSources/Источник/Tables/Проба" if kind == "Table" else object_path(kind, "Проба")[:-4]
         ref = "ExternalDataSource.Источник.Table.Проба" if kind == "Table" else kind + ".Проба"
         rel = base + "/Forms/Подбор/Ext/Form.xml"
@@ -131,7 +131,7 @@ class ReplaceTable(unittest.TestCase):
         write(self.root, base + ".xml", descriptor(kind, "Проба", children, props))
         obj = owner(kind, props, children)
         raw = build(dict(kind="Form", formType=purpose, formFields=wizard_fields(obj, None)[purpose]),
-                    obj, "2.20", ("Источник", "Проба"))
+                    obj, version, ("Источник", "Проба"))
         ref = next(n["id"] for n in inspect_xml(raw)["nodes"] if n["kind"] == "Table")
         steps = [dict(removed=[ref], element=dict(dataPath="Список"))]
         if multiple:
@@ -140,6 +140,17 @@ class ReplaceTable(unittest.TestCase):
                      dict(element=dict(dataPath="Список"))]
         result, _, _ = project(self.dump, rel, raw, dict(formSteps=steps), None, self.dump.support, 1)
         return xml(result)
+
+    def test_unassigned_choice_by_xml_version(self):
+        for version, mode in (("2.20", "LockOwnerWindow"), ("2.21", "LockOwner")):
+            for purpose, items in (("CHOICE", "Items"), ("FOLDER_CHOICE", "Folders")):
+                with self.subTest(version=version, purpose=purpose):
+                    form = self.replace("Catalog", purpose=purpose, version=version,
+                                        props="<Hierarchical>true</Hierarchical>")
+                    self.assertEqual(form.findtext("WindowOpeningMode"), mode)
+                    table, = form.findall("ChildItems/Table")
+                    self.assertEqual(table.findtext("ChoiceMode"), "true")
+                    self.assertEqual(table.findtext("ChoiceFoldersAndItems"), items)
 
     def test_designer_drop_with_choice_enabled(self):
         for kind, keys in {

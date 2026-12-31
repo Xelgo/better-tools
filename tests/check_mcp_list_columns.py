@@ -53,6 +53,20 @@ def verify_xml(root, catalog, form, column_keys):
     ]
 
 
+def verify_choice(root, catalog, attribute):
+    version = xml(root / "Configuration.xml").get("version")
+    mode = {"2.20": "LockOwnerWindow", "2.21": "LockOwner"}[version]
+    for name in ("Выбор", "Подбор"):
+        layout = form_xml(root, catalog, name)
+        assert layout.get("version") == version
+        assert layout.findtext("WindowOpeningMode") == mode
+    table = form_xml(root, catalog, "Подбор").find("ChildItems/Table")
+    assert table.findtext("ChoiceMode") == "true"
+    assert [col.findtext("DataPath") for col in table.find("ChildItems")] == [
+        "Список.Description", "Список.Code", "Список." + attribute,
+    ]
+
+
 def replace_choice(client, root, catalog, attribute):
     address = f"Catalog.{catalog}.Form.Подбор"
     layout = client.call("get_form_layout_snapshot", formPath=address)
@@ -60,11 +74,7 @@ def replace_choice(client, root, catalog, attribute):
     removed = client.call("remove_form_elements", formPath=address, refs=[table["ref"]], revision=layout["revision"])
     added = client.call("add_form_element", formPath=address, dataPath="Список", revision=removed["revision"])
     assert client.call("get_form_layout_snapshot", formPath=address)["revision"] == added["revision"]
-    table = form_xml(root, catalog, "Подбор").find("ChildItems/Table")
-    assert table.findtext("ChoiceMode") == "true"
-    assert [col.findtext("DataPath") for col in table.find("ChildItems")] == [
-        "Список.Description", "Список.Code", "Список." + attribute,
-    ]
+    verify_choice(root, catalog, attribute)
 
 
 def exercise(client, root, catalog, attribute, form):
@@ -222,7 +232,8 @@ def check(base, designer, catalog, attribute, form):
                     exported = Path(scratch) / "roundtrip"
                     platform.export(exported)
                     verify_xml(exported, catalog, form, ["Code", "Description", attribute])
-                    print("Designer LOAD / UpdateDBCfg / DUMP preserved the default list and bindings", flush=True)
+                    verify_choice(exported, catalog, attribute)
+                    print("Designer LOAD / UpdateDBCfg / DUMP preserved list and choice forms", flush=True)
         finally:
             workspace.close()
 
