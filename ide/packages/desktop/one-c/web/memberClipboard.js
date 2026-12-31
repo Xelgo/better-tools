@@ -70,6 +70,7 @@ window.memberClipboard = (() => {
     // the previous clipboard. The members are remembered before the wait and looked up after it.
     await Promise.allSettled([t?.saving, t?.previewing]);
     if (t?.saving || t?.previewing) throw Error(tr("Объект ещё сохраняется. Повторите копирование."));
+    if (t && !tabs.includes(t)) throw Error(tr("Состав объекта изменился. Повторите копирование."));
     const doc = t?.doc || await api("document", path);
     const refs = list.map(item => findMember(doc, item).id);
     const {text, items} = await metadataTools.post("preview", {
@@ -147,9 +148,10 @@ window.memberClipboard = (() => {
     host.querySelector('[data-ref="'+CSS.escape(ref)+'"]')?.focus({preventScroll:true});
   }
 
-  // A save rebuilds the rows of the members and the browser drops the focus: Ctrl+C would do
-  // nothing until the member is clicked again. The row is remembered before the save and focused
-  // again after it, unless the user has moved the focus elsewhere meanwhile.
+  // The rows of the members are rebuilt with the answer and the browser drops the focus: Ctrl+C
+  // would do nothing until the member is clicked again. The row under the keyboard is remembered
+  // just before the repaint and focused again after it, unless the user has moved the focus
+  // elsewhere meanwhile.
   function memberFocus(t) {
     const row = t.mode === "object" ? document.activeElement?.closest?.("#outline [data-ref]") : null;
     const node = row && t.doc?.nodes.find(n => n.id === row.dataset.ref);

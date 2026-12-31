@@ -120,6 +120,36 @@ def open_members(page, name="Приход"):
     return tree, card
 
 
+def card_page(browser, url):
+    """The page of the IDE with the navigator of the project and the clipboard of the test."""
+    page = browser.new_page(viewport={"width": 1480, "height": 870},
+                            permissions=["clipboard-read", "clipboard-write"])
+    page.set_default_timeout(15000)
+    page.goto(url)
+    page.wait_for_selector("#tree .row")
+    return page
+
+
+def member_row(page, card, name):
+    """The row of the own attribute of the object in the tree of the members."""
+    ref = page.evaluate("name => active.doc.nodes.find(n => n.kind === 'Attribute' "
+                        "&& n.parent === active.doc.nodes[0].id && n.name === name).id", name)
+    return card.locator(f'[data-ref="{ref}"]')
+
+
+def hold_save(page):
+    """A save whose answer the test lets go with release()."""
+    page.evaluate("""() => {
+        const post = metadataTools.post;
+        window.held = Promise.withResolvers();
+        window.release = () => { metadataTools.post = post; held.resolve(); };
+        metadataTools.post = async (name, body, ...rest) => {
+            if (name === "save") await held.promise;
+            return post(name, body, ...rest);
+        };
+    }""")
+
+
 class Clipboard(unittest.TestCase):
     def setUp(self):
         self.folder = Path(self.enterContext(TemporaryDirectory(ignore_cleanup_errors=True))).resolve()
@@ -634,20 +664,10 @@ class Clipboard(unittest.TestCase):
         with reader(self.dump.root) as url, sync_playwright() as pw:
             browser = pw.chromium.launch()
             try:
-                page = browser.new_page(viewport={"width": 1480, "height": 870},
-                                        permissions=["clipboard-read", "clipboard-write"])
-                page.set_default_timeout(15000)
-                page.goto(url)
-                page.wait_for_selector("#tree .row")
+                page = card_page(browser, url)
                 tree, card = open_members(page)
-
-                def row(name):
-                    ref = page.evaluate("name => active.doc.nodes.find(n => n.kind === 'Attribute' "
-                                        "&& n.parent === active.doc.nodes[0].id && n.name === name).id", name)
-                    return card.locator(f'[data-ref="{ref}"]')
-
                 # A previous copy stays in the clipboard until the new one is written.
-                row("Марка").click()
+                member_row(page, card, "Марка").click()
                 page.keyboard.press("ControlOrMeta+c")
                 expect(page.locator("#status")).to_contain_text("Скопировано элементов — 1")
                 self.assertIn("Марка", page.evaluate("navigator.clipboard.readText()"))
@@ -664,31 +684,28 @@ class Clipboard(unittest.TestCase):
                 card.get_by_text("Строки", exact=True).click()
                 page.keyboard.press("ControlOrMeta+v")
                 page.wait_for_function("active.dirty && !active.previewing")
-                page.evaluate("""() => {
-                    const post = metadataTools.post;
-                    window.held = Promise.withResolvers();
-                    window.release = () => { metadataTools.post = post; held.resolve(); };
-                    metadataTools.post = async (name, body, ...rest) => {
-                        if (name === "save") await held.promise;
-                        return post(name, body, ...rest);
-                    };
-                }""")
-                row("Марка").click()
+                hold_save(page)
+                member_row(page, card, "Марка").click()
                 page.keyboard.press("ControlOrMeta+s")
                 page.wait_for_function("!!active.saving")
                 # The copy pressed during the save takes the member of the key press and not the
                 # previous one: it waits for the end of the save and for the rebuilt navigator nodes.
-                row("Масса").click()
+                member_row(page, card, "Масса").click()
                 page.keyboard.press("ControlOrMeta+c")
+                # A click on another member during the wait does not change the copy.
+                member_row(page, card, "Договор").click()
                 self.assertEqual(page.evaluate("clipboardWrites"), 0)
                 expect(page.locator("#status")).to_contain_text("Сохранение…")
                 page.evaluate("release()")
                 page.wait_for_function("!active.saving && !active.dirty")
                 expect(page.locator("#status")).to_contain_text("Скопировано элементов — 1")
                 self.assertEqual(page.evaluate("clipboardWrites"), 1)
-                text = page.evaluate("navigator.clipboard.readText()")
-                self.assertIn("Масса", text)
-                self.assertNotIn("Марка", text)
+                self.assertEqual(page.evaluate("""async () => {
+                    const mime = "web application/x-bettertools-members";
+                    const item = (await navigator.clipboard.read()).find(item => item.types.includes(mime));
+                    return JSON.parse(await (await item.getType(mime)).text()).map(item => item.name);
+                }"""), ["Масса"])
+                self.assertNotIn("Марка", page.evaluate("navigator.clipboard.readText()"))
                 # A member that changes while the save is running is refused, the clipboard is kept.
                 card.get_by_text("Строки", exact=True).click()
                 page.keyboard.press("ControlOrMeta+v")
@@ -708,7 +725,7 @@ class Clipboard(unittest.TestCase):
                         return data;
                     };
                 }""")
-                row("Масса").click()
+                member_row(page, card, "Масса").click()
                 page.keyboard.press("ControlOrMeta+s")
                 page.wait_for_function("!!active.saving")
                 page.keyboard.press("ControlOrMeta+c")
@@ -726,37 +743,19 @@ class Clipboard(unittest.TestCase):
         with reader(self.dump.root) as url, sync_playwright() as pw:
             browser = pw.chromium.launch()
             try:
-                page = browser.new_page(viewport={"width": 1480, "height": 870},
-                                        permissions=["clipboard-read", "clipboard-write"])
-                page.set_default_timeout(15000)
-                page.goto(url)
-                page.wait_for_selector("#tree .row")
+                page = card_page(browser, url)
                 tree, card = open_members(page)
-
-                def row(name):
-                    ref = page.evaluate("name => active.doc.nodes.find(n => n.kind === 'Attribute' "
-                                        "&& n.parent === active.doc.nodes[0].id && n.name === name).id", name)
-                    return card.locator(f'[data-ref="{ref}"]')
-
                 members = ("() => active.doc.nodes.filter(n => n.kind === 'Attribute' "
                            "&& n.name === 'Марка' && active.byId.get(n.parent)?.name === 'Строки').length")
-                row("Марка").click()
+                member_row(page, card, "Марка").click()
                 page.keyboard.press("ControlOrMeta+c")
                 expect(page.locator("#status")).to_contain_text("Скопировано элементов — 1")
                 card.get_by_text("Строки", exact=True).click()
                 page.keyboard.press("ControlOrMeta+v")
                 page.wait_for_function("active.dirty && !active.previewing")
                 count = page.evaluate(members)
-                page.evaluate("""() => {
-                    const post = metadataTools.post;
-                    window.held = Promise.withResolvers();
-                    window.release = () => { metadataTools.post = post; held.resolve(); };
-                    metadataTools.post = async (name, body, ...rest) => {
-                        if (name === "save") await held.promise;
-                        return post(name, body, ...rest);
-                    };
-                }""")
-                row("Масса").click()
+                hold_save(page)
+                member_row(page, card, "Масса").click()
                 page.keyboard.press("ControlOrMeta+s")
                 page.wait_for_function("!!active.saving")
                 # A copy waits for the end of the save, a paste is refused at once: it must not be
@@ -775,19 +774,9 @@ class Clipboard(unittest.TestCase):
         with reader(self.dump.root) as url, sync_playwright() as pw:
             browser = pw.chromium.launch()
             try:
-                page = browser.new_page(viewport={"width": 1480, "height": 870},
-                                        permissions=["clipboard-read", "clipboard-write"])
-                page.set_default_timeout(15000)
-                page.goto(url)
-                page.wait_for_selector("#tree .row")
+                page = card_page(browser, url)
                 tree, card = open_members(page)
-
-                def row(name):
-                    ref = page.evaluate("name => active.doc.nodes.find(n => n.kind === 'Attribute' "
-                                        "&& n.parent === active.doc.nodes[0].id && n.name === name).id", name)
-                    return card.locator(f'[data-ref="{ref}"]')
-
-                row("Марка").click()
+                member_row(page, card, "Марка").click()
                 page.keyboard.press("ControlOrMeta+c")
                 expect(page.locator("#status")).to_contain_text("Скопировано элементов — 1")
                 card.get_by_text("Строки", exact=True).click()
@@ -795,7 +784,7 @@ class Clipboard(unittest.TestCase):
                 page.wait_for_function("active.dirty && !active.previewing")
                 # Ctrl+S with the focus on the row of the member keeps the focus on the same row:
                 # the next Ctrl+C belongs to this member without another click.
-                row("Марка").click()
+                member_row(page, card, "Марка").click()
                 self.assertEqual(page.evaluate("document.activeElement.dataset.ref"),
                                  page.evaluate("active.ref"))
                 page.keyboard.press("ControlOrMeta+s")
@@ -810,21 +799,46 @@ class Clipboard(unittest.TestCase):
                 card.get_by_text("Строки", exact=True).click()
                 page.keyboard.press("ControlOrMeta+v")
                 page.wait_for_function("active.dirty && !active.previewing")
-                page.evaluate("""() => {
-                    const post = metadataTools.post;
-                    window.held = Promise.withResolvers();
-                    window.release = () => { metadataTools.post = post; held.resolve(); };
-                    metadataTools.post = async (name, body, ...rest) => {
-                        if (name === "save") await held.promise;
-                        return post(name, body, ...rest);
-                    };
-                }""")
-                row("Масса").click()
+                hold_save(page)
+                member_row(page, card, "Масса").click()
                 page.keyboard.press("ControlOrMeta+s")
                 page.wait_for_function("!!active.saving")
                 page.click("#filterOutline")
                 page.evaluate("release()")
                 page.wait_for_function("!active.saving && !active.dirty")
                 self.assertEqual(page.evaluate("document.activeElement.id"), "filterOutline")
+                # A click on another member during the save wins: the focus comes back to it.
+                card.get_by_text("Строки", exact=True).click()
+                page.keyboard.press("ControlOrMeta+v")
+                page.wait_for_function("active.dirty && !active.previewing")
+                hold_save(page)
+                member_row(page, card, "Марка").click()
+                page.keyboard.press("ControlOrMeta+s")
+                page.wait_for_function("!!active.saving")
+                member_row(page, card, "Масса").click()
+                page.evaluate("release()")
+                page.wait_for_function("!active.saving && !active.dirty")
+                self.assertTrue(page.evaluate("!!document.activeElement.closest('#outline')"))
+                self.assertEqual(page.evaluate("document.activeElement.dataset.ref"),
+                                 page.evaluate("active.ref"))
+                page.keyboard.press("ControlOrMeta+c")
+                expect(page.locator("#status")).to_contain_text("Скопировано элементов — 1")
+                self.assertIn("Масса", page.evaluate("navigator.clipboard.readText()"))
+            finally:
+                browser.close()
+
+    def test_copy_of_a_member_from_the_navigator_without_a_tab(self):
+        with reader(self.dump.root) as url, sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            try:
+                page = card_page(browser, url)
+                # The member is found by the navigator search and copied from it: the object has no
+                # open tab, so the copy reads the document of the project.
+                page.fill("#filter", "Документ.Приход.Масса")
+                page.locator("#tree").get_by_text("Масса", exact=True).first.click(button="right")
+                page.locator("#context").get_by_text("Копировать", exact=True).click()
+                expect(page.locator("#status")).to_contain_text("Скопировано элементов — 1")
+                self.assertFalse(page.evaluate("tabs.some(t => t.mode === 'object')"))
+                self.assertIn("Масса", page.evaluate("navigator.clipboard.readText()"))
             finally:
                 browser.close()

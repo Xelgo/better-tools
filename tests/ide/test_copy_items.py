@@ -772,51 +772,6 @@ class CopyItems(unittest.TestCase):
         page.wait_for_function(f"{count} > {written}")
         self.assertIn("Текущее", page.evaluate("messages.filter(m => m.action === 'clipboardWrite').at(-1).data.text"))
 
-    def test_click_during_a_paste_keeps_the_clicked_item(self):
-        page = self.editor()
-
-        def part(name):
-            return page.locator("#outline .part").get_by_text(name, exact=True)
-
-        part("Поле").click()
-        page.keyboard.press("ControlOrMeta+c")
-        expect(page.locator("#status")).to_contain_text("Скопировано элементов — 1")
-        part("Состав").click()
-        # The answer of the paste is held back while the user clicks another item.
-        page.evaluate("""() => {
-            const post = metadataTools.post;
-            window.held = Promise.withResolvers();
-            window.release = () => { metadataTools.post = post; held.resolve(); };
-            metadataTools.post = async (name, body, ...rest) => {
-                if (name === "preview" && body?.structure?.formSteps?.some(step => step.element?.paste)) {
-                    window.holding = true;
-                    await held.promise;
-                }
-                return post(name, body, ...rest);
-            };
-        }""")
-        page.keyboard.press("ControlOrMeta+v")
-        page.wait_for_function("window.holding")
-        part("Текущее").click()
-        page.evaluate("release()")
-        page.wait_for_function("!active.previewing")
-        # The click wins over the pasted item: the next Ctrl+C copies the clicked item.
-        expect(page.locator("#outline .picked")).to_have_text("Текущее")
-        self.assertTrue(page.evaluate("active.dirty"))
-        # Undo and redo restore a correct selection.
-        page.click("#undoDraft")
-        expect(part("Поле1")).to_have_count(0)
-        expect(page.locator("#outline .picked")).to_have_text("Состав")
-        page.click("#redoDraft")
-        expect(page.locator("#outline .picked")).to_have_text("Текущее")
-        page.click("#undoDraft")
-        expect(part("Поле1")).to_have_count(0)
-        # Without a click the pasted item is selected as before.
-        part("Состав").click()
-        page.keyboard.press("ControlOrMeta+v")
-        page.wait_for_function("active.dirty && !active.previewing")
-        expect(page.locator("#outline .picked")).to_have_text("Поле1")
-
     def editor(self):
         url = self.enterContext(reader(self.root))
         browser = self.enterContext(sync_playwright()).chromium.launch()

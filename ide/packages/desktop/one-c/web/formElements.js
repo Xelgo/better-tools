@@ -58,8 +58,7 @@ window.formElementsDraft = (() => {
     t.collapsed = new Set(state.collapsed);
   }
 
-  // A click on another item while the answer is awaited wins over the pasted items. An insertion
-  // shifts the ids of the nodes, so the item is looked up by its name and kind.
+  // A click on another item while the answer is awaited wins over the pasted items.
   function sameSelection(t, before) {
     const same = (a, b) => !a || !b ? !a && !b : a.size === b.size && [...a].every(id => b.has(id));
     return t.ref === before.ref && same(t.multi, before.multi) &&
