@@ -120,6 +120,8 @@ async function saveTab(t, quiet = false) {
   const saving = Promise.withResolvers();
   t.saving = saving.promise;
   t.quiet = quiet;
+  // The rows of the members are rebuilt with the answer: the focus of the clicked member is kept.
+  const focusedMember = memberClipboard.rememberMemberFocus(t);
   if (t.dcsFrame) t.dcsFrame.inert = true;
   refreshActions();
   if (t === active && dataEditors[t.mode]) $(t.mode).inert = true;
@@ -211,6 +213,7 @@ async function saveTab(t, quiet = false) {
     if (t === active && t.mode === "predefined") predefinedEditor.sync(t);
     if (t === active && t.model) updateEditorAccess(t);
     refreshActions();
+    memberClipboard.restoreMemberFocus(t, focusedMember);
   }
 }
 $("save").onclick = saveActive;

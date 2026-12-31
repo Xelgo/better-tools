@@ -58,6 +58,23 @@ window.formElementsDraft = (() => {
     t.collapsed = new Set(state.collapsed);
   }
 
+  // A click on another item while the answer is awaited wins over the pasted items. An insertion
+  // shifts the ids of the nodes, so the item is looked up by its name and kind.
+  function sameSelection(t, before) {
+    const same = (a, b) => !a || !b ? !a && !b : a.size === b.size && [...a].every(id => b.has(id));
+    return t.ref === before.ref && same(t.multi, before.multi) &&
+      (t.formMember?.id || null) === (before.formMember?.id || null) && t.fieldSelection === before.fieldSelection;
+  }
+  function keptSelection(t, doc) {
+    const key = n => n.kind + "." + n.name;
+    const find = n => n && doc.nodes.find(c => key(c) === key(n));
+    const ref = find(t.byId.get(t.ref));
+    if (!ref) return null;
+    const ids = t.multi ? [...t.multi].map(id => find(t.byId.get(id))) : [];
+    const multi = ids.length && ids.every(Boolean) ? new Set(ids.map(n => n.id)) : null;
+    return {ref: ref.id, multi: multi?.size > 1 ? multi : null};
+  }
+
   async function preview(t, operation) {
     if (active !== t || !t.ready || t.saving || !t.support || t.previewing)
       throw Error(tr("Форма занята или недоступна для изменения"));
@@ -88,6 +105,8 @@ window.formElementsDraft = (() => {
       ownerDraft !== card?.structure
     )
       throw Error(tr("Форма изменилась. Повторите действие."));
+    // A paste of the items does not replace the item the user has clicked during the wait.
+    const kept = operation.element?.paste && !sameSelection(t, before) ? keptSelection(t, doc) : null;
     if (operation.appearance && doc.previewRevision === (before.doc.previewRevision || t.revision)) return;
     step.previewRevision = doc.previewRevision;
     if (doc.clearedHandlers) step.element.clearedHandlers = doc.clearedHandlers;
@@ -131,6 +150,11 @@ window.formElementsDraft = (() => {
       openFields: new Set(before.openFields),
       collapsed: before.collapsed,
     };
+    if (kept) {
+      after.ref = kept.ref;
+      after.multi = kept.multi;
+      after.anchor = kept.ref;
+    }
     // The first ChildItems section shifts the XML positions of all attributes.
     if (node.kind === "Column") {
       const table = doc.nodes.find(n => n.id === node.parent).name;
