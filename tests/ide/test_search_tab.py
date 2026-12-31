@@ -434,22 +434,27 @@ class ModuleSearch(Browser):
 
     def test_qualified_paths_and_scopes(self):
         addon, external = self.root / "addon", self.folder / "external"
+        report = self.folder / "report"
         write(addon, "Configuration.xml", descriptor("Configuration", "Дополнение",
               "<CommonModule>ОбщегоНазначения</CommonModule>",
               "<ConfigurationExtensionPurpose>Customization</ConfigurationExtensionPurpose>"))
         write(addon, "CommonModules/ОбщегоНазначения.xml", descriptor("CommonModule", "ОбщегоНазначения"))
         write(external, "Обмен.xml", descriptor("ExternalDataProcessor", "Обмен"))
+        write(report, "Обороты.xml", descriptor("ExternalReport", "Обороты"))
         outer = "Обмен/Ext/ObjectModule.bsl"
+        report_module = "Обороты/Ext/ObjectModule.bsl"
         for root, path, tag in ((self.root, COMMON, "Основной"), (addon, COMMON, "Расширение"),
-                                (external, outer, "Обработка"), (self.root, MANAGER, "Справочник"),
+                                (external, outer, "Обработка"), (report, report_module, "Отчёт"),
+                                (self.root, MANAGER, "Справочник"),
                                 (self.root, ".BetterTools/Копия.bsl", "Копия")):
             write(root, path, "// Маркер " + tag)
         with self.session() as page:
             extension = connect(page, addon, "extension", "Дополнение")
             processing = connect(page, external, "external", "Обмен")
+            connect(page, report, "external", "Обороты")
             hits = self.search(page, "Маркер")
-            expect(hits).to_have_count(4)
-            expect(page.locator("#wsHits > details")).to_have_count(3)
+            expect(hits).to_have_count(5)
+            expect(page.locator("#wsHits > details")).to_have_count(4)
             for tag, path in (("Расширение", extension + COMMON), ("Обработка", processing + outer)):
                 hits.filter(has_text=tag).click()
                 page.wait_for_function("p => active?.ready && active.path === p && editor.hasTextFocus()", arg=path)
@@ -462,6 +467,18 @@ class ModuleSearch(Browser):
             expect(page.locator("#wsQuery")).to_be_focused()
             page.click("#searchStart")
             expect(hits).to_have_count(2)
+            for label, tag in (("Дополнение", "Расширение"), ("Обмен", "Обработка"), ("Обороты", "Отчёт")):
+                with self.subTest(project=label):
+                    row = page.locator(".projectRow").get_by_text(label, exact=True)
+                    row.click(button="right")
+                    command = page.locator("#wsMenu").get_by_text("Найти в модулях…", exact=True)
+                    expect(command).to_be_visible(timeout=3000)
+                    command.click()
+                    expect(page.locator("#wsQuery")).to_be_focused()
+                    expect(page.locator("#searchScope")).to_have_value("project")
+                    page.click("#searchStart")
+                    expect(hits).to_have_count(1)
+                    expect(hits).to_contain_text("Маркер " + tag)
             self.search(page, "Обработка")
             page.evaluate("""async prefix => {
                 await projects.post({op: "detach", id: projects.forPath(prefix).workspaceId});

@@ -328,6 +328,7 @@ window.projects = (() => {
           [tr("Сравнить с типовой…"), "package-check", () => merge.choose(n, true), !!n.error || busy()],
         ] : []),
       ]),
+      [tr("Найти в модулях…"), "search", () => moduleSearch.open(n), !!n.error],
       ...(p.id === "main" && p.kind === "configuration" ? mainActions(n, data.versions, busy()) : []),
       null,
       ...(p.kind === "configuration" ? [] : [
