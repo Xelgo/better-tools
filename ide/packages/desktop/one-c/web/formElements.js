@@ -58,6 +58,25 @@ window.formElementsDraft = (() => {
     t.collapsed = new Set(state.collapsed);
   }
 
+  // A click on another item while the answer is awaited wins over the pasted items.
+  function sameSelection(t, before) {
+    const same = (a, b) => !a || !b ? !a && !b : a.size === b.size && [...a].every(id => b.has(id));
+    return t.ref === before.ref && same(t.multi, before.multi) &&
+      (t.formMember?.id || null) === (before.formMember?.id || null) && t.fieldSelection === before.fieldSelection;
+  }
+  function keptSelection(t, doc) {
+    // An insertion shifts the ids of the nodes: the item is found again by its kind, name and table,
+    // since two tables may hold columns with the same name.
+    const now = new Map(doc.nodes.map(n => [n.id, n]));
+    const table = (byId, node) => byId.get(node?.parent)?.name || "";
+    const find = node => node && doc.nodes.find(c => c.kind === node.kind && c.name === node.name &&
+      table(now, c) === table(t.byId, node));
+    const ref = find(t.byId.get(t.ref));
+    if (!ref) return null;
+    const ids = t.multi ? [...t.multi].map(id => find(t.byId.get(id))).filter(Boolean).map(n => n.id) : [];
+    return {ref: ref.id, multi: ids.length > 1 ? new Set(ids) : null, anchor: find(t.byId.get(t.anchor))?.id || ref.id};
+  }
+
   async function preview(t, operation) {
     if (active !== t || !t.ready || t.saving || !t.support || t.previewing)
       throw Error(tr("Форма занята или недоступна для изменения"));
@@ -88,6 +107,8 @@ window.formElementsDraft = (() => {
       ownerDraft !== card?.structure
     )
       throw Error(tr("Форма изменилась. Повторите действие."));
+    // A paste of the items does not replace the item the user has clicked during the wait.
+    const kept = operation.element?.paste && !sameSelection(t, before) ? keptSelection(t, doc) : null;
     if (operation.appearance && doc.previewRevision === (before.doc.previewRevision || t.revision)) return;
     step.previewRevision = doc.previewRevision;
     if (doc.clearedHandlers) step.element.clearedHandlers = doc.clearedHandlers;
@@ -131,6 +152,13 @@ window.formElementsDraft = (() => {
       openFields: new Set(before.openFields),
       collapsed: before.collapsed,
     };
+    if (kept) {
+      after.ref = kept.ref;
+      after.multi = kept.multi;
+      after.anchor = kept.anchor;
+      after.openFields = new Set(t.openFields);
+      after.collapsed = new Set(t.collapsed);
+    }
     // The first ChildItems section shifts the XML positions of all attributes.
     if (node.kind === "Column") {
       const table = doc.nodes.find(n => n.id === node.parent).name;
@@ -152,9 +180,11 @@ window.formElementsDraft = (() => {
       t.dataPane = "Реквизиты";
       t.dataQuery = "";
     }
-    t.leftPane = "elements";
-    t.outlineQuery = $("filterOutline").value = "";
-    t.propQuery = $("filterProps").value = "";
+    if (!kept) {
+      t.leftPane = "elements";
+      t.outlineQuery = $("filterOutline").value = "";
+      t.propQuery = $("filterProps").value = "";
+    }
     mark(t);
     paintDocument(t, true);
     if (rename) status(tr("Новое имя \"{name}\" · Замен в модуле при сохранении — {length} · {value}", { name: (node.name) + "", length: (rename.selected.length) + "", value: (ideSettings.saveHint()) + "" }));

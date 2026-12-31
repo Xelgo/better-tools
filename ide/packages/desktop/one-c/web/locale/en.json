@@ -1973,6 +1973,7 @@
   "Объединяет элементы. В свойствах группы можно задать заголовок и направление размещения.": "Groups items. Set the title and layout direction in group properties.",
   "Объект": "Object",
   "Объект будет записан в выгрузку и открыт для настройки.": "The object will be saved to the dump and opened for configuration.",
+  "Объект ещё сохраняется. Повторите копирование.": "The object is still being saved. Copy again.",
   "Объект заменён. Доступны только файлы и формы.": "Object replaced. Only files and forms are available.",
   "Объект и его формы проверены, ошибок нет": "Object and forms checked. No errors",
   "Объект не добавлен в роль": "Object not added to role",

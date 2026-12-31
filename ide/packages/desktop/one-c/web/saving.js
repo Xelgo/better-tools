@@ -149,6 +149,8 @@ async function saveTab(t, quiet = false) {
       debugTools.saved(t, body.text, version);
     } else {
       const moved = Object.keys(t.orders).length > 0;
+      // The rows of the members are rebuilt with the answer: the row under the keyboard is kept.
+      const focusedMember = t.mode === "object" && t === active ? memberClipboard.memberFocus(t) : null;
       if (dataEditors[t.mode]) {
         dataEditors[t.mode].prepare(t,data);
         if (t.mode === "xdto") await xdtoEditor.saved(t);
@@ -176,6 +178,7 @@ async function saveTab(t, quiet = false) {
       if (t === active) {
         refreshDocumentAccess(t);
         if (moved) reveal();
+        memberClipboard.focusMember(t, focusedMember);
       }
       mark(t);
       if (renamed && t.moduleTab?.ready) await formBindings.syncModule(t);
