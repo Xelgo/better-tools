@@ -168,13 +168,13 @@ window.formList = (() => {
     return rows.map(([key, label, value, removeAlways]) =>
       ({ key, label, value, removeAlways, group: tr.mark("Динамический список"), kind: "formDetail", list: true }));
   }
-  function sectionsEditor(t, node, locked) {
-    const { sections: initial, userSettings } = t.doc.layout.listSources[node.name];
+  function sectionsEditor(t, node, locked, creating) {
+    const source = creating ? null : t.doc.layout.listSources[node.name];
+    const userSettings = source?.userSettings ?? { filter: true, order: true, appearance: true, groups: true };
     const flags = { ...userSettings };
     const include = $("listInclude");
     include.disabled = locked;
     include.onchange = () => { flags[tab] = include.checked; };
-    const draft = structuredClone(initial);
     const names = { source: tr("Запрос"), fields: tr("Поля"), calculated: tr("Вычисляемые поля"),
       parameters: tr("Параметры"), dataParameters: tr("Значения параметров"), filter: tr("Отбор"), order: tr("Порядок"),
       functionalOptions: tr("Функциональные опции"), groups: tr("Группировка"), appearance: tr("Условное оформление") };
@@ -194,6 +194,8 @@ window.formList = (() => {
       order: { field: "", direction: "Asc" }, groups: { field: "" },
       appearance: { field: "", parameter: "ЦветФона", value: "#FFFFCC", filter: [] },
     };
+    const initial = source?.sections ?? Object.fromEntries(Object.keys(templates).map(key => [key, []]));
+    const draft = structuredClone(initial);
     const labels = { field: tr("Поле"), path: tr("Путь к данным"), name: tr("Имя"), type: tr("Тип"),
       value: tr("Значение"), expression: tr("Выражение"), comparison: tr("Вид сравнения"),
       direction: tr("Направление"), group: tr("Группа условий"), parameter: tr("Оформление"), filter: tr("Условие") };
@@ -327,7 +329,7 @@ window.formList = (() => {
       include.checked = flags[tab] === true;
       const list = draft[tab];
       $("listAddRow").hidden = locked || !list;
-      copy.hidden = locked || tab !== "fields" || !list;
+      copy.hidden = creating || locked || tab !== "fields" || !list;
       addFilterGroup.hidden = locked || tab !== "filter" || !list;
       if (!list) rows.textContent = tr("Раздел содержит сложные настройки. Остальные разделы можно изменить отдельно.");
       else if (!list.length) rows.textContent = tr("Нет записей");
@@ -350,12 +352,24 @@ window.formList = (() => {
     };
   }
 
-  function open(t, node, focus) {
-    const doc = t.doc, s = settings(t, node);
+  function create(t) {
+    if (!t.support || !t.doc.formPaths) return;
+    const used = new Set([...t.doc.nodes, ...(t.doc.baseFormAttributes || [])].map(n => n.name.toLowerCase()));
+    let name = "Список";
+    for (let i = 1; used.has(name.toLowerCase()); i++) name = "Список" + i;
+    open(t, { name, support: true }, null, true);
+  }
+
+  function open(t, node, focus, creating = false) {
+    const doc = t.doc;
+    const s = creating ? { table: "", manual: false, read: true, query: "", keyType: "", keys: [],
+      autoFill: true, autoSave: true, getInvisible: true } : settings(t, node);
     if (!s || t.saving || t.previewing || active !== t || $("wsDialog").open) return;
     const locked = !t.support || !node.support || node.extensionOrigin === "source";
-    projects.modal(tr("Динамический список · {name}", { name: (node.name) + "" }),
-      '<div id="listSettings"><div id="listTabs"></div><div id="listSource">' +
+    projects.modal(creating ? tr("Добавить динамический список") : tr("Динамический список · {name}", { name: (node.name) + "" }),
+      '<div id="listSettings">' +
+      (creating ? `<label class="wsField">${esc(tr("Имя"))}<input id="listName" required maxlength="80" spellcheck="false"></label>` : "") +
+      '<div id="listTabs"></div><div id="listSource">' +
       `<label class="wsField">${esc(tr("Основная таблица"))}<select id="listTable"></select></label>` +
       `<label class="wsCheck"><input type="checkbox" id="listRead">${esc(tr("Динамическое считывание данных"))}</label>` +
       `<label class="wsCheck"><input type="checkbox" id="listManual">${esc(tr("Произвольный запрос"))}</label>` +
@@ -381,6 +395,7 @@ window.formList = (() => {
         const next = { manual: manual.checked, table: table.value,
           autoSave: $("listAutoSave").checked, getInvisible: $("listGetInvisible").checked };
         if (table.value) next.read = $("listRead").checked;
+        else if (creating) next.read = false;
         if (manual.checked) {
           if (query.value !== initialQuery) next.query = query.value;
           next.autoFill = $("listAutoFill").checked;
@@ -389,13 +404,13 @@ window.formList = (() => {
             if (!keys.disabled && keys.value !== initialKeys) next.keys = keys.value.split(/[,\s]+/).filter(Boolean);
           }
         }
-        const patch = { name: node.name };
+        const patch = { name: creating ? $("listName").value.trim() : node.name };
         const changed = Object.entries(next).filter(([k, value]) => JSON.stringify(value) !== JSON.stringify(s[k]));
         if (changed.length) patch.settings = Object.fromEntries(changed);
         changes(patch);
-        if (patch.settings || patch.sections || patch.userSettings) await formElementsDraft.changeList(t, patch);
+        if (patch.settings || patch.sections || patch.userSettings) await formElementsDraft.changeList(t, patch, creating);
       });
-    const changes = sectionsEditor(t, node, locked);
+    const changes = sectionsEditor(t, node, locked, creating);
     const table = $("listTable"), query = $("listQuery"), manual = $("listManual");
     const key = $("listKeyType"), keys = $("listKeys");
     const choices = new Set();
@@ -423,7 +438,9 @@ window.formList = (() => {
       keys.disabled = locked || !["FieldValue", "RowKey"].includes(key.value);
       $("listRead").disabled = locked || !table.value;
       table.required = !manual.checked;
+      query.required = creating && manual.checked;
     }
+    table.oninvalid = query.oninvalid = () => $("listTabs").firstElementChild.click();
     manual.onchange = () => {
       if (manual.checked && !query.value && table.value) {
         const initial = table.value === s.table && !s.manual ? fields(t, node) : [];
@@ -453,7 +470,11 @@ window.formList = (() => {
     $("listBuilder").onclick = () => edit(false);
     $("listText").onclick = () => edit(true);
     const control = { ManualQuery: manual, DynamicDataRead: $("listRead"), KeyField: keys, QueryText: query };
-    (control[focus] || table).focus();
+    if (creating) {
+      $("listName").value = node.name;
+      $("listName").focus();
+      $("listName").select();
+    } else (control[focus] || table).focus();
   }
-  return { settings, fields, expand, properties, open, warning, columnPicker, chosenColumns };
+  return { settings, fields, expand, properties, create, open, warning, columnPicker, chosenColumns };
 })();

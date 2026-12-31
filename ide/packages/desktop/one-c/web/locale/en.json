@@ -882,6 +882,8 @@
   "Добавить группу": "Add group",
   "Добавить группу (Ctrl+Insert)": "Add folder (Ctrl+Insert)",
   "Добавить группу условий": "Add condition group",
+  "Добавить динамический список": "Add dynamic list",
+  "Добавить динамический список…": "Add dynamic list…",
   "Добавить изменения всего проекта в индекс? Для нового репозитория будут добавлены и правила Git.": "Stage changes for the entire project? For a new repository, Git rules will also be added.",
   "Добавить интервал": "Add interval",
   "Добавить итог": "Add total",
