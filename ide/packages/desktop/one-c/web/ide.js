@@ -248,7 +248,10 @@ async function resolveFileNode(path, unfold = true) {
     else await bslContext.expandMetadata(parent);
     node = walkTree(parent.children, (c) => c.path === path);
   }
-  return node;
+  if (node) return node;
+  const module = project.data?.rootModules?.find(m => m.path === path);
+  if (module) return {...module, parent: project, workspaceId: project.workspaceId,
+    support: project.cfg.support, supportId: project.cfg.supportId, rootModule: true};
 }
 let treeRequest = 0, activationRequest = 0, openingBranch;
 async function choose(n, arrow = false, raw = false) {

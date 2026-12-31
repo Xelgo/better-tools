@@ -552,21 +552,14 @@ class Dump:
         return p
 
     def modules(self, base, kind=None):
-        from module_slots import ROOT_MODULES, SLOTS
+        from module_slots import SLOTS
         ext=self.path(base+'/Ext/X.xml').parent
         result=[]
         paths = {f for f in ext.glob('*.bsl') if f.is_file()}
-        missing = set()
-        if base == "." and not self.external:
-            missing = {self.root / path for path in ROOT_MODULES} - paths
-        elif not self.external and kind not in ("Form","CommonForm"):
+        if not self.external and kind not in ("Form","CommonForm"):
             paths.update(ext/(stem+".bsl") for stem in SLOTS.get(kind, ()))
-        for f in sorted(paths | missing,key=lambda f:(f.stem!='ObjectModule', f.name)):
-            entry = node(tr(MODULES[f.stem]) if f.stem in MODULES and f.stem != 'Module' else MODULES.get(f.stem,f.stem),
-                         'bsl', path=f.relative_to(self.root).as_posix())
-            if entry["path"] in ROOT_MODULES:
-                entry["exists"] = f not in missing
-            result.append(entry)
+        for f in sorted(paths,key=lambda f:(f.stem!='ObjectModule', f.name)):
+            result.append(node(tr(MODULES[f.stem]) if f.stem in MODULES and f.stem != 'Module' else MODULES.get(f.stem,f.stem),'bsl',path=f.relative_to(self.root).as_posix()))
         return result
 
     def mark_adoption(self, entry):
@@ -618,7 +611,14 @@ class Dump:
         document_groups=[group(t,groups.pop(t)) for t in ('DocumentNumerator','Sequence') if t in groups]
         if document_groups:
             groups['Document']=document_groups+groups['Document']
+        from module_slots import ROOT_MODULES
+
         common=self.modules('.')
+        existing = {entry["path"] for entry in common}
+        root_modules = [
+            node(tr(MODULES[slot]), "bsl", path=path, exists=path in existing)
+            for path, slot in ROOT_MODULES.items()
+        ]
         sections=[]
         for t in sorted(groups, key=tree_order):
             (common if t in GENERAL else sections).append(group(t,groups[t]))
@@ -629,7 +629,7 @@ class Dump:
         self.mark_tree(children,data,(mode,uid))
         return dict(name=props.findtext('Name'),title=localized(props,'Synonym') or props.findtext('Name'),
                     version=props.findtext('Version'),vendor=props.findtext('Vendor'),count=count,
-                    children=children,support=mode,supportId=uid,delivery=data.summary())
+                    children=children,rootModules=root_modules,support=mode,supportId=uid,delivery=data.summary())
 
     def subsystem_synonyms(self, writer, kinds=SUBSYSTEM_KINDS):
         """Read just the descriptor headers, yielding the workspace lock between files."""

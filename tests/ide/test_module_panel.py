@@ -354,11 +354,12 @@ class ConfigurationModuleTree(Tree):
                         target = root / relative
                         path = scope + relative
                         self.assertFalse(target.exists())
-                        page.fill("#filter", label)
-                        index = page.wait_for_function(
-                            "path => {const i = rows.findIndex(r => r.n.path === path); return i < 0 ? false : String(i);}",
-                            arg=path, timeout=3000).json_value()
-                        page.locator(f'#tree .row[data-i="{index}"]').click()
+                        project = root.name if not scope else "Дополнение"
+                        page.locator(".projectRow").get_by_text(project, exact=True).click(button="right")
+                        page.locator("#wsMenu").get_by_role("menuitem", name="Открыть модуль…").click()
+                        page.locator("#wsConfigurationModule").select_option(label=label)
+                        page.click("#wsApply")
+                        expect(page.locator("#wsDialog")).to_be_hidden()
                         page.wait_for_function("path => active?.ready && active.path === path", arg=path)
                         self.assertEqual(page.evaluate("editor.getValue()"), "")
                         self.assertFalse(page.evaluate("active.n.exists"))
@@ -369,7 +370,9 @@ class ConfigurationModuleTree(Tree):
                         page.keyboard.press("ControlOrMeta+s")
                         page.wait_for_function("active.ready && !active.dirty && !active.saving")
                         self.assertEqual(target.read_text("utf-8-sig"), text)
-                        self.assertTrue(page.evaluate("active.n.exists"))
+                        self.assertFalse(page.evaluate("active.n.exists === false"))
+                        self.assertTrue(page.evaluate(
+                            "path => active.n === projects.forPath(path).byPath.get(path)", path))
 
 
 class CommonModuleTree(Tree):
