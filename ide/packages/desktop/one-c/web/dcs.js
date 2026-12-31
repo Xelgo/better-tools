@@ -92,6 +92,11 @@ window.dcsEditor = (() => {
       host.textContent = result?.error || tr("Не удалось загрузить редактор СКД");
       return;
     }
+    dcsVariants.install(t, source, edit => {
+      const result = commit(t, edit);
+      if (result?.error) throw Error(result.error);
+      if (result) draw(t);
+    });
     function apply(compute) {
       const { model } = core.parse(source(t));
       return model ? commit(t, compute(model)) : null;
