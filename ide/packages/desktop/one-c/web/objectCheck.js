@@ -201,6 +201,11 @@ window.createObjectCheck = function createObjectCheck(showProblems, refresh) {
       if (owner) await showInTree(owner);
       return status(row.message, true, false);
     }
+    if (row.dcs && node?.kind === "dcs") {
+      const t = await show(node, "dcs");
+      if (t?.ready && t === active) dcsEditor.reveal(t, row.dcs);
+      return;
+    }
     const form = node?.kind === "xml" && isForm(node.parent);
     if (row.module || row.code === "xml" || row.code === "structure" || !node ||
         (!form && !available(node) && node.kind !== "Template")) {

@@ -13,6 +13,7 @@ from unicodedata import normalize
 from xml.etree import ElementTree as ET
 from xml.parsers import expat
 
+import dcs_expressions
 import dynamic_list
 from creation import GENERATED
 from data_types import ALL_GROUPS, FORM_VALUES, NAMESPACES, PRIMITIVES, attribute_source
@@ -184,17 +185,19 @@ class Check:
         # An extension may name what it has not borrowed. Only the platform knows if that is allowed there.
         self.missing = "warning" if self.extension else "error"
 
-    def add(self, severity, code, rel, node, element, message, line=None, module=None, start=0):
+    def add(self, severity, code, rel, node, element, message, line=None, module=None, start=0, dcs=None):
         # Only incomplete reads are actionable warnings in the IDE. MCP also reports uncertain references,
         # repeated form item names and ids, and other constructs accepted by the platform.
-        if self.ide and severity == "warning" and code not in ("unread", "module", "language"):
+        if self.ide and severity == "warning" and code not in ("unread", "module", "language", "dcs-partial"):
             return
         tree = self.trees.get(rel)
         if tree and node is not None:
             line = tree.lines.get(node)
         row = dict(severity=severity, code=code, path=rel, line=line, element=short(element), message=message)
         if self.ide:
-            if module:
+            if dcs:
+                row["dcs"] = dcs
+            elif module:
                 row["module"] = module
                 row["moduleLine"] = line_number(self.texts.get(module, ""), start)
             elif tree and node is not None:
@@ -303,6 +306,8 @@ class Check:
         self.members(rel, obj, label, rel[:-4])
         if kind in ("Form", "CommonForm"):
             self.form(rel, obj, label)
+        if kind in ("Template", "CommonTemplate") and obj.findtext("Properties/TemplateType") == "DataCompositionSchema":
+            self.calculated_fields(rel[:-4] + "/Ext/Template.xml", label)
         if kind == "Role":
             self.rights(rel[:-4] + "/Ext/Rights.xml", label)
         if kind == "ExchangePlan" and self.exists(content := rel[:-4] + "/Ext/Content.xml"):
@@ -315,6 +320,28 @@ class Check:
         # IDE 模块检查使用实时缓冲区，避免再用磁盘版本重复报告。
         if not self.ide:
             self.builtin_names(rel, kind, label)
+
+    def calculated_fields(self, rel, label):
+        tree = self.load(rel, label)
+        if tree is None:
+            return
+        if tree.root.tag != "DataCompositionSchema":
+            self.add("error", "structure", rel, tree.root, label, tr("Ожидалась схема компоновки данных"))
+            return
+        fields = tree.root.findall("calculatedField")
+        if not fields:
+            return
+        names = dcs_expressions.available(tree.root)
+        for index, field in enumerate(fields):
+            expression = field.findtext("expression", "")
+            finding = dcs_expressions.check(expression, names)
+            if not finding:
+                continue
+            path = field.findtext("dataPath", "")
+            place = f"{label} → {tr('Вычисляемые поля')} → {path or index + 1}"
+            severity = "warning" if finding["code"] == "dcs-partial" else "error"
+            self.add(severity, finding["code"], rel, field, place, finding["message"],
+                     dcs=dict(index=index, field=path, start=finding["start"], length=finding["length"]))
 
     def builtin_names(self, descriptor, kind, label):
         slots = ("ObjectModule",) if kind in EXTERNAL_FORMATS else SLOTS.get(kind, ())

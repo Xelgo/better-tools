@@ -1304,6 +1304,10 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply(attribute_rename.run(workspace, body))
                 return
             if self.path == '/api/check-object':
+                if body.get("action") == "dcs-expression":
+                    import dcs_expressions
+                    self.reply(dcs_expressions.draft(body))
+                    return
                 dump, _, _ = workspace.resolve(body.get('path', 'Configuration.xml'))
                 if body.get("ide") is True and "targets" in body:
                     self.check_objects(dump, body["targets"])
