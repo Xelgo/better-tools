@@ -298,6 +298,29 @@ class Reader(unittest.TestCase):
         finally:
             client.close()
 
+    def test_static_scripts_share_connection(self):
+        tree = self.api("tree")
+        client = HTTPConnection("127.0.0.1", self.server.server_port, timeout=10)
+        self.addCleanup(client.close)
+        for last, mode, body in (("ide.js", "close", None), ("ide.js", "keep-alive", b"x"),
+                                 ("api/tree", "keep-alive", None)):
+            client.connect()
+            connection = client.sock
+            for script in ("treeOperations.js", "formatEditor.js"):
+                client.request("GET", "/" + script, headers={"Connection": "keep-alive"})
+                response = client.getresponse()
+                self.assertEqual(response.status, 200)
+                self.assertEqual(response.read(), (app.WEB / script).read_bytes())
+                self.assertIs(client.sock, connection)
+            client.request("GET", "/" + last, body, {"Connection": mode})
+            response = client.getresponse()
+            self.assertEqual(response.status, 200)
+            if last == "api/tree":
+                self.assertEqual(json.loads(response.read()), tree)
+            else:
+                self.assertEqual(response.read(), (app.WEB / last).read_bytes())
+            self.assertIsNone(client.sock)
+
     def test_saved_attribute_precedes_sections_and_forms_after_draft_edits(self):
         key = name()
         rel = self.api("create", dict(revision=self.api("metadata")["revision"], name=key,
