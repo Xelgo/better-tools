@@ -390,6 +390,56 @@ class McpDcs(unittest.TestCase):
         self.assertIn("<dcsset:novelty>да</dcsset:novelty>", text)
         self.assertNotRegex(text, r"[^\r]\n")
 
+    def test_selection_example_for_wrong_parent_and_retry(self):
+        self.serve()
+        root = "variant:1/s"
+        self.edit(dict(op="add", what="filter", id=root + "|filter", value=dict(field="Сумма", value=1)))
+        previous = self.read(id=root + "|filter")
+        for value in ("Сумма", dict(dataPath="Сумма", field="Сумма")):
+            self.refused(r'variant:1/s\|selection.*"field"', dict(op="add", what="field", id=root, value=value))
+        example = next(op for op in self.read(id=root, examples=True)["addExamples"] if op["what"] == "selection")
+        self.assertEqual(example["id"], root + "|selection")
+        example["value"]["field"] = "Сумма"
+        added = self.edit(example)
+        retry = self.edit(example)
+        self.assertFalse(retry["changed"])
+        self.assertEqual(retry["ids"], added["ids"])
+        self.assertEqual([row["path"] for row in self.read(id=example["id"])["items"]], ["Сумма"])
+        self.assertEqual(self.read(id=root + "|filter")["items"], previous["items"])
+
+    def test_preview_autofill_without_writing(self):
+        register = "ОстаткиПартий"
+        members = "".join(f"<{kind}><Properties><Name>{name}</Name></Properties></{kind}>"
+                          for kind, name in [("Dimension", "Товар"), ("Resource", "Количество")])
+        write(self.root, "AccumulationRegisters/" + register + ".xml",
+              descriptor("AccumulationRegister", register, members, "<RegisterType>Balance</RegisterType>"))
+        self.serve()
+        args = dict(id="set:Продажи", previewAutofill=True)
+        query = ("ВЫБРАТЬ Ост.Товар КАК Товар, Ост.КоличествоОстаток КАК Количество "
+                 "ИЗ РегистрНакопления.ОстаткиПартий.Остатки(&Дата, ) КАК Ост")
+        before = self.file.read_bytes()
+        preview = self.read(**args, query=query)
+        self.assertTrue(preview["autoFillFields"])
+        self.assertEqual(preview["stage"], "columnsRead")
+        self.assertEqual(preview["columns"], ["Товар", "Количество"])
+        self.assertEqual(preview["missing"], ["Количество"])
+        self.assertEqual(preview["sources"][0]["alias"], "Ост")
+        self.assertEqual(preview["model"]["state"], "directColumnsChecked")
+        unknown = self.read(**args, query=query.replace("КоличествоОстаток", "НетПоля"))
+        self.assertEqual(unknown["model"]["unknown"], ["Ост.НетПоля"])
+        absent = self.read(**args, query=query.replace(register, "Другой"))
+        self.assertEqual(absent["model"]["state"], "unavailable")
+        self.assertEqual(self.read(**args, query="ВЫБРАТЬ (")["stage"], "parse")
+        self.assertEqual(before, self.file.read_bytes())
+        empty = TEXT[:TEXT.index("<field ")] + TEXT[TEXT.index("<dataSource>ИсточникДанных1"):]
+        self.file.write_bytes(packed(empty))
+        self.assertEqual(self.read(**args, query=query)["missing"], ["Товар", "Количество"])
+        self.assertEqual(self.file.read_bytes(), packed(empty))
+        self.file.write_bytes(packed(TEXT.replace("<query>", "<autoFillFields>false</autoFillFields><query>", 1)))
+        self.assertEqual(self.read(**args)["stage"], "disabled")
+        self.refused("отключено autoFillFields", dict(op="set", id=args["id"], prop="query", value=query),
+                     dict(op="autofill", id=args["id"]))
+
     def test_autofill(self):
         self.serve()
         query = "ВЫБРАТЬ П.Товар, П.Сумма, П.Цена КАК Цена ИЗ РегистрНакопления.Продажи КАК П ГДЕ П.Склад = &Склад"

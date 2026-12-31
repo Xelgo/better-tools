@@ -311,7 +311,7 @@ async function load(api, projectName, fqn) {
     throw error.status === 404 ? Error("Макет не найден: " + fqn) : error;
   });
   if (typeof doc.schema !== "string") throw Error("Макет не является схемой компоновки данных: " + fqn);
-  return { path, doc };
+  return { path, doc, prefix };
 }
 function page(list, offset, limit) {
   const end = offset + limit;
@@ -325,7 +325,28 @@ function textPage(text, offset, limit) {
   return { text: text.slice(offset, end), offset, length: text.length, nextOffset: end < text.length ? end : null };
 }
 
-export async function readDcs(api, { projectName, fqn, id, prop, offset = 0, limit }) {
+// Use the actual list owners, including empty lists with no XML element yet.
+const listExamples = {
+  selection: { field: "Номенклатура" },
+  order: { field: "Номенклатура", orderType: "Asc" },
+  filter: { field: "Номенклатура", comparisonType: "Equal", value: "Значение" },
+  groupFields: { field: "Номенклатура" },
+};
+export function addExamples(entry) {
+  const owner = ownerOf(entry);
+  if (owner?.kind === "set")
+    return [{ op: "add", what: "field", id: entry.id, value: { dataPath: "Номенклатура", field: "Номенклатура" } }];
+  const examples = [];
+  for (const [what, value] of Object.entries(listExamples)) {
+    const id = entry.list ? entry.id : entry.id + "|" + what;
+    const target = entry.model.source.owners[id];
+    if (target?.kind === "slist" && target.tag === what)
+      examples.push({ op: "add", what, id, value });
+  }
+  return examples;
+}
+
+export async function readDcs(api, { projectName, fqn, id, prop, offset = 0, limit, examples = false }) {
   const { doc } = await load(api, projectName, fqn);
   forget();
   const schema = open(doc.schema);
@@ -336,6 +357,7 @@ export async function readDcs(api, { projectName, fqn, id, prop, offset = 0, lim
     return { ...head, sources: schema.root.sources, ...page(list.filter((e) => e.top).map(brief), offset, limit ?? ROWS) };
   }
   const entry = find(schema, id);
+  if (examples) head.addExamples = addExamples(entry);
   if (prop) {
     const value = readable(entry, prop);
     if (typeof value === "string" && !["value", "right"].includes(prop))

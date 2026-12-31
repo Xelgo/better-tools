@@ -28,7 +28,7 @@ from uuid import NAMESPACE_OID, uuid4, uuid5
 from xml.sax.saxutils import escape
 
 from metadata import EXTERNAL_FORMATS, GENERAL, LABELS, MODULES, SUBSYSTEM_KINDS, node, object_path, plural, xml
-from properties import _apply_order, _spans, inspect_xml, patch_xml
+from properties import _apply_order, _spans, inspect_xml, metadata_choices, patch_xml
 from xml_schema import REGISTERS, SECTIONS, initial_xml
 
 DOCUMENT_LINKS = {"registers": ("RegisterRecords", REGISTERS), "basedOn": ("BasedOn", SECTIONS - {"Report", "DataProcessor"})}
@@ -314,6 +314,17 @@ def property_changes(node, properties):
 
 def available(raw):
     return creatable_kinds(xml(raw).get("version"))
+
+
+def choice_catalog(dump):
+    """A separate read for the whole batch, not part of each operation's metadata response."""
+    version = xml(dump.path(dump.external or "Configuration.xml")).get("version")
+    result = {kind: metadata_choices(kind, None, version) for kind in creatable_kinds(version)}
+    for kinds in (EMBEDDED, SEPARATE):
+        for owner, children in kinds.items():
+            for kind in children:
+                result.setdefault(kind, {}).update(metadata_choices(kind, owner, version))
+    return result
 
 
 def catalog(dump):
@@ -674,6 +685,7 @@ def create(dump, body, conflict, release=None, *, external_main_dcs=False):
             raise
     result = dict(
         revision=hashlib.sha256(updated).hexdigest(),
+        createdRevision=hashlib.sha256(descriptor_bytes).hexdigest(),
         item=node(name, kind, path=rel, top=top, support=data.mode(uid), supportId=uid),
         general=kind in GENERAL,
         group=LABELS[kind],

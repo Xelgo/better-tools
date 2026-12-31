@@ -1,11 +1,82 @@
 // Data composition schemas for MCP. The core of the schema editor makes the edits: each one replaces a range
 // of the source text, so the rest keeps its bytes. It stays free of the SDK, so tests run it with Node.js alone.
-import { core, open, rootOf, find, ownerOf, valueOf, load } from "./mcpDcsRead.mjs";
+import { addExamples, core, open, rootOf, find, ownerOf, valueOf, load } from "./mcpDcsRead.mjs";
 import { replace, together, confirm, besides, step, idOf, counterpart, failed, set } from "./mcpDcsSet.mjs";
 import { lines, forget, print, missing, compare, child, childrenOf, kindOf, only } from "./mcpDcsXml.mjs";
 import { findProject } from "./mcpCheck.mjs";
 
-export { readDcs } from "./mcpDcsRead.mjs";
+import { readDcs as readSchema } from "./mcpDcsRead.mjs";
+
+export async function readDcs(api, args) {
+  if (!args.previewAutofill) {
+    if (args.query !== undefined) throw Error("Для проверки query включите previewAutofill.");
+    return readSchema(api, args);
+  }
+  const { projectName, fqn, id, query } = args;
+  const { doc, prefix } = await load(api, projectName, fqn);
+  forget();
+  const schema = open(doc.schema);
+  const entry = find(schema, id);
+  if (entry.item.kind !== "DataSetQuery") throw Error("Для previewAutofill нужен id набора с запросом.");
+  const text = query ?? entry.item.query?.text ?? "";
+  const result = queryPreview(entry, text);
+  if (result.syntax === "ok") {
+    const parsed = core().parseSdbl(text);
+    const select = parsed.queries?.filter((q) => q?.type === "Select" && !q.into).at(-1);
+    const sources = select?.from ?? [];
+    result.sources = sources.flatMap((item) => [item, ...(item.joins ?? [])])
+      .map(({ source, alias }) => ({ table: source?.name, alias }));
+    result.model = sources.length === 1 && !sources[0].joins?.length && sources[0].source?.type === "Table"
+      ? await balanceFields(api, prefix, sources[0], select.fields ?? []) : { state: "notChecked" };
+  }
+  return { fqn, revision: doc.revision, id, ...result };
+}
+
+// Only check direct columns of a known balances table. Never mistake a missing model for a bad query.
+async function balanceFields(api, prefix, { source, alias }, fields) {
+  const match = /^РегистрНакопления\.([\p{L}_][\p{L}\p{N}_]*)\.Остатки$/iu.exec(source.name);
+  if (!match) return { state: "notChecked" };
+  const name = match[1];
+  let nodes;
+  try {
+    ({ nodes } = await api("document", prefix + "AccumulationRegisters/" + name + ".xml"));
+  } catch {
+    return { state: "unavailable", message: "Не удалось прочитать описание регистра в этом проекте." };
+  }
+  if (nodes[0]?.kind !== "AccumulationRegister") return { state: "unavailable" };
+  if (nodes[0].props.some((p) => p.key === "RegisterType" && p.value === "Turnovers"))
+    return { state: "unsupported", message: "У оборотного регистра нет таблицы остатков." };
+  const names = new Set();
+  for (const node of nodes) {
+    if (node.kind === "Dimension") names.add(node.name.toLowerCase());
+    if (node.kind === "Resource") names.add(node.name.toLowerCase() + "остаток");
+  }
+  const unknown = [];
+  let checked = 0;
+  for (const { expression } of fields) {
+    const parts = expression?.parts;
+    if (expression?.type !== "CompoundIdentifier" || parts.length !== 2 ||
+        parts[0].toLowerCase() !== (alias ?? "Остатки").toLowerCase()) continue;
+    checked++;
+    if (!names.has(parts[1].toLowerCase())) unknown.push(parts.join("."));
+  }
+  if (!checked) return { state: "notChecked" };
+  return unknown.length ? { state: "unknownField", unknown } : { state: "directColumnsChecked", checked };
+}
+
+function queryPreview(entry, text) {
+  const autoFillFields = !!entry.item.autoFill;
+  const check = checkQuery({ id: entry.id, text });
+  const output = check.syntax === "ok" ? core().queryResult(text) : null;
+  const columns = output?.columns.map((column) => column.name) ?? [];
+  const known = new Set(entry.item.fields.map((field) => field.field?.toLowerCase()));
+  const result = { ...check, autoFillFields, columns, missing: columns.filter((c) => !known.has(c.toLowerCase())) };
+  if (!autoFillFields) return { ...result, stage: "disabled", message: "В наборе отключено autoFillFields." };
+  if (check.syntax === "empty") return { ...result, stage: "query", message: "У набора нет текста запроса." };
+  if (check.syntax !== "ok") return { ...result, stage: "parse" };
+  if (!output) return { ...result, stage: "columns", message: "Разбор завершён, но ядро не поддерживает извлечение колонок этой конструкции." };
+  return { ...result, stage: "columnsRead" };
+}
 
 export async function createExternalReportDcs(api, { projectName, fqn, ownerRevision }) {
   const [kind, report, member, name, ...rest] = fqn.split(".");
@@ -65,7 +136,25 @@ function add(schema, entry, what, given = {}) {
     model = entry.item.schema;
     target = undefined;
   }
+  const owner = entry && ownerOf(entry);
+  const list = { selectionFolder: "selection", filterGroup: "filter" }[what] ?? what;
+  const settings = ["selection", "filter", "order", "groupFields"].includes(list);
+  const parentMatches = (owner?.kind === "slist" && owner.tag === list) ||
+    (owner?.kind === "sitem" && owner.list === list && entry.item.folder);
+  if ((what === "field" && owner?.kind !== "set") || (settings && !parentMatches)) {
+    const example = entry && addExamples(entry).find((op) => op.what === (what === "field" ? "selection" : list));
+    const hint = example ? JSON.stringify(example) : "Укажите id набора для field или id списка настроек для " + list;
+    throw Error(`Операция add ${what} неприменима к ${entry?.id ?? "схеме"}. ${hint}`);
+  }
   const values = { ...only(given, ADD[what], "value") };
+  if (what === "selection" && typeof values.field === "string" && owner.el) {
+    const field = values.field.trim().toLowerCase();
+    const existing = [...schema.entries.values()].find((row) => {
+      const item = ownerOf(row);
+      return item?.list === "selection" && item.el?.parent === owner.el && row.item.path?.toLowerCase() === field;
+    });
+    if (existing) return { schema, id: existing.id };
+  }
   if (values.kind !== undefined && !KINDS[what].includes(values.kind)) throw Error("kind: " + KINDS[what].join(", ") + ".");
   // These are written by the edits of a property: the core takes only simple types and values.
   const later =
@@ -175,7 +264,10 @@ function autofill(schema, entry, value) {
   if (entry.item.kind !== "DataSetQuery")
     throw Error("autofill работает только для набора данных с запросом, например set:НаборДанных1.");
   const edit = core().autoFillEdit(entry.model, entry.id, { removeMissing: value === true });
-  if (!edit) throw Error("Включите у набора autoFillFields и проверьте запрос: ядро не смогло получить его поля.");
+  if (!edit) {
+    const preview = queryPreview(entry, entry.item.query?.text ?? "");
+    throw Error(`autofill ${entry.id} (${preview.stage}). ${preview.message ?? "Не удалось сформировать изменения."} Проверьте read_dcs с previewAutofill=true.`);
+  }
   const { added, removed, absent, parameters: created = [] } = failed(edit);
   const answer = { id: entry.id, autofill: { id: entry.id, added, removed, absent, parameters: created } };
   if (edit.none) return { schema, ...answer };

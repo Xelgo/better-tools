@@ -954,6 +954,8 @@ class Handler(BaseHTTPRequestHandler):
     def query(self,dump,path,rel):
         if path=='/api/metadata':
             return creation.catalog(dump)
+        if path=='/api/metadata-choices':
+            return creation.choice_catalog(dump)
         if path=='/api/modules':
             return sorted(project_files(dump, include_form_slots=True, include_locked=True,
                                         skip=self.server.workspace.nested(dump)))
@@ -1611,6 +1613,11 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     with self.server.writer:
                         payload = self.api(path,rel)
+                if path == "/api/module" and parse_qs(url.query).get("tabs") == ["1"]:
+                    # Compare the complete text with Monaco's LF model. Never wait for windows under the writer lock.
+                    text = payload["text"].replace("\r\n", "\n").replace("\r", "\n")
+                    payload["textSha256"] = revision(text.encode())
+                    payload["tabs"] = self.server.modules.states(rel, payload["textSha256"])
                 self.reply(payload)
             else:
                 file=(WEB/(path[1:] or 'index.html')).resolve()
