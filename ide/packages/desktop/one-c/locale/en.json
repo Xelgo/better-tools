@@ -827,7 +827,6 @@
   "Другое окно сохраняет настройки BSL.": "Another window is saving BSL settings.",
   "Другой проект готовит справку платформы": "Another project is preparing platform help",
   "Есть изменения вне индекса": "Unstaged changes",
-  "Есть только в расширении: {names}. 1С не принимает такие типы во внешних отчётах и обработках.": "Only in an extension: {names}. 1C does not accept such types in external reports and data processors.",
   "Журнал SMS": "SMS log",
   "Журнал вызовов": "Call log",
   "Журнал документов": "Document journal",

@@ -86,7 +86,7 @@ function externalScope(api, project) {
   return { ...scope(request, project), external: true };
 }
 
-async function extensionTypeHint(api, owner, fqn, tr = (text) => text) {
+async function extensionTypeHint(api, owner, fqn) {
   const { projects } = await api("workspace");
   const [kind, name] = fqn.split(".");
   const matches = (node) => node.kind === "group" ? node.children.some(matches) : node.kind === kind && node.label === name;
@@ -94,8 +94,7 @@ async function extensionTypeHint(api, owner, fqn, tr = (text) => text) {
     if (project.kind !== "extension" || project.owner !== owner) continue;
     const tree = await scope(api, project).api("tree").catch(() => undefined);
     if (tree?.children.some(matches))
-      return tr("Есть только в расширении: {names}. 1С не принимает такие типы во внешних отчётах и обработках.")
-        .replace("{names}", name);
+      return `Есть только в расширении: ${name}. 1С не принимает такие типы во внешних отчётах и обработках.`;
   }
 }
 
