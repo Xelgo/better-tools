@@ -19,6 +19,19 @@ from properties import inspect_xml
 BRIDGE = Path(__file__).resolve().parents[2] / "starter/native/src/bin/desktop/bridge.js"
 
 
+def install_menu(page):
+    page.add_script_tag(path=str(BRIDGE.with_name("menu.js")))
+    page.evaluate("""() => {
+        Object.defineProperty(navigator, "platform", {value: "Linux"});
+        createApplicationMenu(() => {}, "test");
+    }""")
+
+
+def edit(page, command):
+    page.click("#btMenuEdit")
+    page.click("#bt" + command)
+
+
 def install_shell(page):
     """The real bridge of the Rust window on Linux, with the shell of the test instead of Rust.
 
@@ -519,6 +532,31 @@ class Clipboard(unittest.TestCase):
             self.assertFalse((root / ".build" / "BetterTools").exists())
             self.assertEqual(errors, [])
             page.close()
+
+    def test_window_menu_in_navigator(self):
+        url = self.enterContext(reader(self.dump.root))
+        browser = self.enterContext(sync_playwright()).chromium.launch()
+        self.addCleanup(browser.close)
+        page = card_page(browser, url)
+        install_menu(page)
+        tree, card = open_members(page, "Склады")
+        tree.focus()
+        edit(page, "Copy")
+        expect(page.locator("#status")).to_contain_text("Скопировано элементов — 1")
+        edit(page, "Paste")
+        expect(page.locator("#wsFields")).to_contain_text("Склады1")
+        page.click("#wsCancel")
+
+        open_members(page)
+        member_row(page, card, "Марка").click()
+        tree.get_by_text("Марка", exact=True).click()
+        tree.focus()
+        page.evaluate("status('')")
+        edit(page, "Copy")
+        expect(page.locator("#status")).to_contain_text("Скопировано элементов — 1")
+        self.assertIn("Марка", page.evaluate("navigator.clipboard.readText()"))
+        edit(page, "Paste")
+        expect(card.locator(".picked")).to_have_text("Марка1")
 
     def test_paste_of_a_member_from_the_shell(self):
         # WebKitGTK shows the page only text/plain: the shell reads the target of the copy.

@@ -17,6 +17,7 @@ from incremental import VersionIndex
 from managed_forms import list_settings
 from metadata import Dump, xml
 from storage import runtime, workspace_scope
+from test_copy_attributes import edit, install_menu
 from test_form_elements import OUTSIDE, TABLE
 from test_mcp_extension import support
 
@@ -567,6 +568,84 @@ class CopyItems(unittest.TestCase):
         current = previous | {path: revision(dump.path(path).read_bytes())} | result["pictureStamps"]
         self.assertEqual(index.plan(dump.root, previous, current).dependencies, set(result["pictureStamps"]))
         self.assertFalse((dump.root / ".metadata").exists())
+
+    def test_window_menu_uses_form_clipboard(self):
+        page = self.editor()
+        install_menu(page)
+        install_shell(page)
+        part = page.locator("#outline .part")
+        part.get_by_text("Поле", exact=True).click()
+        edit(page, "Copy")
+        page.wait_for_function("messages.some(m => m.action === 'clipboardWrite')")
+        copy = page.evaluate("""() => {
+            const copy = messages.find(m => m.action === "clipboardWrite");
+            window.written = copy.data;
+            btDesktop.reply(copy.id, {});
+            return written;
+        }""")
+        self.assertEqual(copy["mime"], "web application/x-bettertools-form-items")
+        self.assertEqual(copy["text"], "Поле")
+        page.frame_locator("#preview iframe").locator('[data-name="Поле"][data-control]').first.click()
+        edit(page, "Paste")
+        expect(part.get_by_text("Поле1", exact=True)).to_be_visible()
+        self.assertEqual(page.evaluate("messages.filter(m => m.action === 'clipboard').map(m => m.data.mime)"),
+                         [copy["mime"]])
+
+    def test_window_menu_preserves_clipboard_and_edits_text(self):
+        page = self.editor()
+        install_menu(page)
+        page.locator('#outline [data-ref="0"]').click()
+        page.evaluate("""async () => {
+            await navigator.clipboard.writeText("Марка");
+            window.copies = 0;
+            document.addEventListener("copy", () => copies++);
+        }""")
+        edit(page, "Copy")
+        # Chromium keeps the text even on an empty copy, WebKitGTK does not.
+        self.assertEqual(page.evaluate("copies"), 0)
+        self.assertEqual(page.evaluate("navigator.clipboard.readText()"), "Марка")
+        page.locator("#outline .part").get_by_text("Поле", exact=True).click()
+        field = page.locator("#filterOutline")
+        field.fill("Поле")
+        field.select_text()
+        edit(page, "Copy")
+        self.assertEqual(page.evaluate("navigator.clipboard.readText()"), "Поле")
+        field.fill("")
+        edit(page, "Paste")
+        expect(field).to_have_value("Поле")
+        self.assertFalse(page.evaluate("active.dirty"))
+        page.click("#formModule")
+        page.wait_for_function("active?.ready && active.mode === 'bsl'")
+        page.evaluate("() => { editor.focus(); editor.setSelection(new monaco.Range(1, 1, 1, 11)); }")
+        edit(page, "Copy")
+        self.assertEqual(page.evaluate("navigator.clipboard.readText()"), "&НаКлиенте")
+        page.evaluate("editor.setPosition({lineNumber:1, column:1})")
+        edit(page, "Paste")
+        page.wait_for_function("editor.getModel().getLineContent(1) === '&НаКлиенте&НаКлиенте'")
+
+    def test_preview_text_wins_over_selected_item(self):
+        page = self.editor()
+        page.locator("#outline .part").get_by_text("Состав", exact=True).click()
+        frame = page.frame_locator("#preview iframe")
+        title = frame.locator(".fp-form-title")
+        title.dblclick(position={"x": 14, "y": 10})
+        selected = title.evaluate("el => el.ownerDocument.getSelection().toString()")
+        self.assertTrue(selected.strip())
+        expect(page.locator("#outline .picked")).to_have_text("Состав")
+        for modifier in ("ctrlKey", "metaKey"):
+            self.assertTrue(title.evaluate("""(el, modifier) => el.dispatchEvent(new KeyboardEvent("keydown",
+                {key:"c", code:"KeyC", [modifier]:true, bubbles:true, cancelable:true}))""", modifier))
+        page.keyboard.press("ControlOrMeta+c")
+        self.assertEqual(page.evaluate("navigator.clipboard.readText()"), selected)
+        # A draggable control can keep the old selection until the click.
+        item = frame.locator('[data-name="Поле"][data-control]').first
+        item.evaluate('el => el.addEventListener("mousedown", e => e.preventDefault(), {once:true})')
+        item.click()
+        expect(page.locator("#outline .picked")).to_have_text("Поле")
+        self.assertEqual(title.evaluate("el => el.ownerDocument.getSelection().toString()"), "")
+        page.keyboard.press("ControlOrMeta+c")
+        expect(page.locator("#status")).to_contain_text("Скопировано элементов — 1")
+        self.assertEqual(page.evaluate("navigator.clipboard.readText()"), "Поле")
 
     def test_clipboard_denied(self):
         page = self.editor()
