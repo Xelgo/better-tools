@@ -46,3 +46,14 @@ window.mainProjectActions = ({ modal, post, note, select, val }) => {
     ],
   ];
 };
+
+/** The root modules of a configuration or an extension, also those that have no file yet. */
+window.openConfigurationModule = (n, { modal, select, val }) => {
+  const modules = n.data.rootModules.map(({ path, label }) => [path, label]);
+  modal(tr("Открыть модуль…"), select(tr("Модуль"), "ConfigurationModule", modules, modules[0][0]),
+    tr("Открыть"), async () => {
+      const module = await resolveFileNode(val("ConfigurationModule"));
+      if (!module) throw Error(tr("Файл не найден."));
+      await show(module, "bsl");
+    });
+};
