@@ -1232,6 +1232,7 @@
   "Местоположение в фоне": "Background location",
   "Месяц": "Month",
   "Метаданные": "Metadata",
+  "Метод «{name}» недоступен для данных формы. Получите прикладной объект на сервере через РеквизитФормыВЗначение().": "Method “{name}” is unavailable on form data. Use FormAttributeToValue() on the server to obtain the application object.",
   "Метод должен стоять после объявлений переменных и до кода тела модуля. Укажите другое место.": "The method must follow variable declarations and precede the module initialization code. Choose another location.",
   "Методы": "Methods",
   "Микрофон": "Microphone",

@@ -4,8 +4,9 @@ import re
 from bisect import bisect_left, bisect_right
 from module_methods import ENDINGS, ENDS, EOL, TOKEN, Module
 from module_slots import FORM_METHODS, builtin_methods
+from form_method_calls import calls as form_calls
 
-CODES = ("QueryParameterNotSet", "AwaitOutsideAsync", "BuiltinMethodConflict")
+CODES = ("QueryParameterNotSet", "AwaitOutsideAsync", "BuiltinMethodConflict", "FormDataObjectMethod")
 # Between two words. Each comment goes up to its line end, so there is only one way to read it.
 GAP = r"(?:\s|//[^\r\n]*[\r\n])+"
 # What a method must contain to be worth reading.
@@ -183,7 +184,7 @@ def builtin_conflicts(text, names):
                 yield name.start(), name.end(), name[0]
 
 
-def check(text, rel="", dump=None, *, disabled=()):
+def check(text, rel="", dump=None, *, disabled=(), existing=()):
     """Return LSP diagnostics. A broken body does not invalidate a known declaration."""
     unset, awaits = [], []
     queries = "QueryParameterNotSet" not in disabled
@@ -202,12 +203,13 @@ def check(text, rel="", dump=None, *, disabled=()):
     conflicts = []
     if rel and "BuiltinMethodConflict" not in disabled:
         conflicts = list(builtin_conflicts(text, builtin_methods(rel, dump)))
-    if not unset and not awaits and not conflicts:
+    calls = [] if "FormDataObjectMethod" in disabled else form_calls(text, rel, dump)
+    if not unset and not awaits and not conflicts and not calls:
         return []
     lines = [0, *(match.end() for match in EOL.finditer(text))]
     places, last, character = {}, 0, 0
     # Each column is counted from the previous place, a query may stand in one huge line.
-    for pos in sorted({pos for start, end, *_ in unset + awaits + conflicts for pos in (start, end)}):
+    for pos in sorted({pos for start, end, *_ in unset + awaits + conflicts + calls for pos in (start, end)}):
         line = bisect_right(lines, pos) - 1
         if last < lines[line]:
             last, character = lines[line], 0
@@ -223,6 +225,14 @@ def check(text, rel="", dump=None, *, disabled=()):
     # 1C does not compile such a module.
     items.extend(item(start, end, 1, "BuiltinMethodConflict", conflict_message(name))
                  for start, end, name in conflicts)
+    reported = {(d["range"]["start"]["line"], d["range"]["start"]["character"]) for d in existing
+                if d.get("code") in ("UnresolvedMethodCall", "FormDataObjectMethod")} if calls else set()
+    for start, end, name in calls:
+        if (places[start]["line"], places[start]["character"]) in reported:
+            continue
+        items.append(item(start, end, 1, "FormDataObjectMethod", tr(
+            'Метод «{name}» недоступен для данных формы. Получите прикладной объект на сервере через РеквизитФормыВЗначение().',
+            {"name": name})))
     return items + [item(start, end, 1, "AwaitOutsideAsync",
                          tr('Оператор "Ждать" допустим только в процедуре или функции с "Асинх".'))
                     for start, end in awaits]

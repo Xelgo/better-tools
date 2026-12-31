@@ -104,7 +104,7 @@ window.problemRules = (() => {
     UnresolvedBareCall UnresolvedName UseLessForEach WrongHttpServiceHandler WrongWebServiceHandler`,
   );
   // Our own rules, see module_rules.py.
-  add("CRITICAL", "warning", "AwaitOutsideAsync QueryParameterNotSet BuiltinMethodConflict");
+  add("CRITICAL", "warning", "AwaitOutsideAsync QueryParameterNotSet BuiltinMethodConflict FormDataObjectMethod");
   add(
     "INFO",
     "coding",
