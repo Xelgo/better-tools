@@ -36,7 +36,7 @@ class FillingWizard(Browser):
         if first:
             page.evaluate("() => openReference('Documents/Расход.xml')")
         page.locator("#objectTabs").get_by_text("Ввод на основании", exact=True).click()
-        page.get_by_role("button", name="Конструктор ввода на основании…").click()
+        page.get_by_role("button", name="Документы · Конструктор ввода на основании…").click()
         box = page.locator("#documentWizard")
         expect(box).to_be_visible()
         return box
