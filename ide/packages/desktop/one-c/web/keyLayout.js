@@ -52,6 +52,22 @@ window.keyLayout = (() => {
     return !mac && key === "y" ? "redo" : "";
   }
 
+  /** Cmd+Home and Cmd+End reach the ends of the whole text. Shift keeps the selection anchor. */
+  function fieldBoundary(event) {
+    if (event.key !== "Home" && event.key !== "End") return false;
+    const field = event.target.closest?.("input, textarea");
+    if (!field || field.closest(".monaco-editor") || field.selectionStart == null) return false;
+    const end = event.key === "End" ? field.value.length : 0;
+    const anchor = field.selectionDirection === "backward" ? field.selectionEnd : field.selectionStart;
+    if (event.shiftKey) {
+      field.setSelectionRange(Math.min(anchor, end), Math.max(anchor, end), end < anchor ? "backward" : "forward");
+    } else {
+      field.setSelectionRange(end, end);
+    }
+    event.preventDefault();
+    return true;
+  }
+
   function undo(event, mac) {
     const field = event.target.closest?.("input, textarea");
     if (!field || field.readOnly || field.closest(".monaco-editor")) return;
@@ -119,6 +135,7 @@ window.keyLayout = (() => {
       // then it must not take the next key either.
       const fallback = next => {
         if (next !== event || event.defaultPrevented) return;
+        if (mac && fieldBoundary(event)) return;
         if (emptyCopy(event)) return;
         if (!mac && !panel && linuxEditorClipboard(event)) return;
         // In the main window the keys reach the menu by themselves.

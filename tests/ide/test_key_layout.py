@@ -212,6 +212,49 @@ class KeyLayout(Browser):
             self.meta(page, "KeyZ", "z")
             self.assertEqual(page.evaluate("commands"), [])
 
+    def test_mac_home_and_end_in_fields(self):
+        with self.session() as page:
+            self.mac(page)
+            page.evaluate("""() => {
+                const area = document.createElement("textarea");
+                area.id = "lines";
+                document.body.append(area);
+            }""")
+            selection = "field => [field.selectionStart, field.selectionEnd, field.selectionDirection]"
+            for frame, selector, value in (
+                (page, "#wsQuery", "abcdef"), (page, "#lines", "ab\ncd\nef"),
+                (self.panel(page), "#filter", "abcdef"),
+            ):
+                with self.subTest(selector=selector):
+                    field = frame.locator(selector)
+                    field.evaluate("(field, text) => { field.value = text; field.setSelectionRange(4, 4); }", value)
+                    for key, shift, expected in (
+                        ("Home", True, [0, 4, "backward"]),
+                        ("End", True, [4, len(value), "forward"]),
+                        ("Home", True, [0, 4, "backward"]),
+                        ("End", False, [len(value), len(value)]),
+                        ("Home", False, [0, 0]),
+                    ):
+                        self.assertTrue(self.press(frame, key, key, selector, metaKey=True, shiftKey=shift))
+                        self.assertEqual(field.evaluate(selection)[:len(expected)], expected)
+                    self.assertEqual(field.input_value(), value)
+            self.assertEqual(self.calls(page), [])
+
+    def test_mac_home_and_end_leave_other_keys_and_monaco_alone(self):
+        with self.session() as page:
+            self.mac(page)
+            page.evaluate("""() => {
+                const box = document.createElement("div");
+                box.className = "monaco-editor";
+                box.innerHTML = '<textarea id="editorInput"></textarea>';
+                document.body.append(box);
+            }""")
+            for key in ("Home", "End"):
+                self.assertFalse(self.press(page, key, key, "#editorInput", metaKey=True))
+                self.assertFalse(self.press(page, key, key, "#searchWord", metaKey=True))
+                for extra in ({"metaKey": False}, {"ctrlKey": True}, {"altKey": True}, {"isComposing": True}):
+                    self.assertFalse(self.press(page, key, key, "#filter", **({"metaKey": True} | extra)))
+
     def test_panel_menu_keys(self):
         """The window of a detached panel has no menu of its own: its keys go to the shell."""
         with self.session() as page:
