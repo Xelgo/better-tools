@@ -83,12 +83,18 @@ window.sheetEditor = (() => {
     }
     return map;
   }
-  function geometry(t) {
+  function geometry(t,measureDraft=false) {
     const s=t.sheet, tops=[heading], sizes=new Map(), merged=merges(t), covered=new Map();
-    const overrides=new Map();
+    const overrides=new Map(), added=new Map();
     for (const [id,v] of Object.entries(t.changes)) if (id.startsWith("col:")) {
       const [,r,c]=id.split(":");
       overrides.set(row(t,r).grid+":"+c,v.width);
+    } else if (measureDraft && /^\d+:\d+$/.test(id)) {
+      const [r,c]=id.split(":").map(Number);
+      if (!row(t,r).cells[c]) {
+        if (!added.has(r)) added.set(r,[]);
+        added.get(r).push(c);
+      }
     }
     let maxWidth=0;
     for (let r=0;r<s.viewHeight;r++) {
@@ -117,7 +123,9 @@ window.sheetEditor = (() => {
       const height=Number(t.changes[rowKey(r)]?.height ?? s.formats[rec.f]?.height ?? 0);
       let h=height>0 ? Math.round(height/3) : height<0 ? Math.round(-height/5.6) : 17;
       if (height<=0) {
-        for (const c of Object.keys(rec.cells).map(Number)) {
+        const cells=Object.keys(rec.cells).map(Number);
+        if (added.has(r)) cells.push(...added.get(r));
+        for (const c of cells) {
           const id=key(r,c), m=merged.get(id);
           if (covered.has(id) || m?.h) continue;
           const cell=model(t,r,c);
@@ -315,10 +323,10 @@ window.sheetEditor = (() => {
     return rect;
   }
   // Include edited spare cells on the other axis, even before the first save.
-  function extent(t) {
+  function extent(t,includeDraft=t.band) {
     const widths=new Map(Object.entries(t.sheet.grids).map(([k,g])=>[k,g.declaredSize ?? g.size]));
     let height=t.sheet.height;
-    if (t.band) for (const [id,v] of Object.entries(t.changes)) {
+    if (includeDraft) for (const [id,v] of Object.entries(t.changes)) {
       const m=/^(?:(row|col|merge):)?(\d+)(?::(\d+))?$/.exec(id);
       if (!m) continue;
       const gid=row(t,m[2]).grid;
@@ -668,6 +676,14 @@ window.sheetEditor = (() => {
     dialog.showModal();
   }
   $("sheetProps").onclick=()=>properties("cell");
+  $("sheetPrint").onclick=()=>{
+    const t=active;
+    if (!valid(t)) return;
+    if (Object.keys(t.sheet.grids).length!==1 || t.sheet.drawings)
+      return status(tr("Просмотр печати доступен для одной сетки колонок без рисунков."),true);
+    const used=extent(t,true);
+    sheetPrint.open({...t,geometry:geometry(t,true)},selection(t),used,paintCell);
+  };
   $("sheetAssign").onclick=()=>properties("assign");
   $("sheetRename").onclick=()=>properties("rename");
   $("sheetRemove").onclick=()=>properties("remove");
