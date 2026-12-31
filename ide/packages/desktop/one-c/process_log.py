@@ -88,10 +88,13 @@ class ProcessLog:
         self.merged_projects = previous.get("mergedProjects", [])
         self.current = None
         self.last_report = 0
+        self.database_update = {}
 
     def snapshot(self):
         steps = self.steps + ([self.current.copy()] if self.current else [])
         result = {"title": self.title, "started": self.started, "total": self.total, "done": self.done, "steps": steps}
+        if self.database_update:
+            result["databaseUpdate"] = self.database_update.copy()
         if not self.control.committed:
             result["stopToken"] = self.control.token
         if self.merged_projects:

@@ -572,6 +572,16 @@ class Update:
             elif self.events:
                 # 在准备文件前记录原因，取消操作时进度标题不会保留在事件日志中。
                 self.events.add("info", tr("1С"), tr("{label} · Полная загрузка", {'label': label}), archive.reason)
+            if not name and self.body.get("mcpUpdate"):
+                from database_update import precheck
+
+                activity.database_update["stage"] = "precheck"
+                changes = (rel for rel in changed_files(previous.get("files", {}), files) if rel in files)
+                problems = precheck(path, changes)
+                if problems:
+                    activity.database_update["precheck"] = problems
+                    raise ValueError("\n".join(f"{p['path']} · {p['property']} · {p['reason']}" for p in problems))
+                activity.database_update["stage"] = "prepare"
             self.inputs[name] = files
             steps, result_dir = execution.upload(path, name, label, archive, files,
                                                  directory / f"project-{number}.zip", activity, current)

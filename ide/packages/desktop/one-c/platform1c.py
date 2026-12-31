@@ -563,6 +563,8 @@ class Platform:
                 count = view.apply_selection(selection, activity, writer, update_identities)
                 if count:
                     activity.merged_projects = sorted({key for key, _ in groups})
+                    if activity.database_update:
+                        activity.database_update.update(projectFilesWritten=count, backupToken=view.token)
                     activity.step(tr("Перенесено файлов в проект · {count}", {'count': format(count)}))
                 if resume:
                     update.accept_review(view, activity)
@@ -771,6 +773,12 @@ class Platform:
         flags = []
         archives = None
         scope = ExitStack()
+        summary = {}
+        tracking = update and getattr(update, "body", {}).get("mcpUpdate")
+        if tracking:
+            summary = activity.database_update
+            summary.update(stage="comparison", mainConfiguration="notStarted", databaseConfiguration="notStarted",
+                           syncState="notStarted", moduleCheck="notRun", needsApply=None)
         try:
             if update and update.connection:
                 from platform_session import session_scope
@@ -790,8 +798,10 @@ class Platform:
                                        message=base["name"] + " · " + (reason or tr("База актуальна"))))
                 return
             if merge:
+                summary.update(stage="merge")
                 plan = merge()
                 if plan is None:
+                    summary.update(stage="done", mainConfiguration="unchanged", databaseConfiguration="unchanged")
                     activity.control.commit()
                     self.drain_builds(dict(state="done", process=activity.finish("done"),
                                            message=tr("{value} · Файлы проекта записаны. База не изменена.", {'value': base["name"]})))
@@ -819,7 +829,12 @@ class Platform:
                                            message=tr("{value} · Требуется сравнение. База не изменена.", {'value': base["name"]})))
                     return
                 archives = temporary_directory(prefix="bt-update-", ignore_cleanup_errors=True)
+                summary.update(stage="prepare")
                 plan = update.prepare(plan, Path(archives.name), activity, folder=folder)
+                if tracking and "" in update.projects and "" not in update.apply_steps.values():
+                    summary.update(mainConfiguration="unchanged", databaseConfiguration="unchanged", needsApply=False)
+                if not plan:
+                    summary.update(stage="done", syncState="upToDate")
                 activity.total = activity.completed = len(plan) + 2 if plan else 1
                 activity.done += 1
                 if not plan:
@@ -831,6 +846,16 @@ class Platform:
                     if update and server_database.autonomous(base) and number in update.load_steps:
                         update.loading(update.load_steps[number])
                     target = update.apply_steps.get(number) if update else None
+                    if tracking:
+                        # Each series of imports ends with an apply step for the same target.
+                        name = next(name for index, name in update.apply_steps.items() if index >= number)
+                        summary.update(stage="apply" if target is not None else "import", target=name or "Configuration")
+                        if not name:
+                            if target is None:
+                                summary.update(mainConfiguration="running")
+                            else:
+                                summary.update(mainConfiguration="imported" if name in update.inputs else "alreadyImported",
+                                               databaseConfiguration="running", needsApply=True)
                     if target is not None:
                         update.loaded(target)
                     report = self._plan_step(folder, base, common, title, flags, update, activity, target)
@@ -841,11 +866,16 @@ class Platform:
                         })
                         return
                     if target is not None:
+                        if target == "":
+                            summary.update(databaseConfiguration="applied", needsApply=False)
                         update.applied(target)
                     completed.extend(report)
                     activity.done += 1
             if update and plan:
+                summary.pop("target", None)
+                summary.update(stage="sync", syncState="running")
                 update.after(folder, base, activity)
+                summary.update(stage="done", syncState="verified")
             result = dict(state="done", message=tr("{value} · Готово\n{join}", {'value': base["name"], 'join': ("\n".join(completed))}))
             if update:
                 result.update(synchronized=True, updated=[p["id"] for p in update.projects.values()])
@@ -855,6 +885,10 @@ class Platform:
             else:
                 activity.control.commit()
         except Exception as exc:
+            if summary:
+                for field in ("mainConfiguration", "databaseConfiguration", "syncState"):
+                    if summary.get(field) == "running":
+                        summary[field] = "error"
             if activity.control.stopped.is_set():
                 if self.review:
                     self.review.close()

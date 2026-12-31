@@ -20,6 +20,7 @@ from infobase_sync import Update, database_address
 from metadata_merge import Comparison
 from platform_execution import DesignerBatch
 from process_log import PlatformFailure
+from storage import project_data
 
 COMPARE_ONLY = Update.compare_only
 MODULE = "Catalogs/Товары/Ext/ObjectModule.bsl"
@@ -575,6 +576,78 @@ class SnapshotOwner(unittest.TestCase):
         return ws.change(dict(op="databaseUpdate", action="status", projectName=project["label"],
                               operationId=ws.platform.update_ticket["operationId"]))
 
+    def test_mcp_precheck_collects_changed_descriptors_before_import(self):
+        ws = self.workspace(self.outside)
+        key, = self.synchronized(ws)
+        process = "BusinessProcesses/Согласование.xml"
+        register = "AccountingRegisters/Проводки.xml"
+        write(self.root, process, metadata("BusinessProcess", "Согласование", properties="<Task/>"))
+        write(self.root, register, metadata("AccountingRegister", "Проводки",
+                                           properties="<ChartOfAccounts>ChartOfAccounts.План</ChartOfAccounts>"))
+        for expected in ({"Task", "Resource"}, {"Resource"}):
+            job = self.mcp_update(ws, action="start", confirm=True, applicationId=key)
+            self.assertEqual(job["state"], "error", job)
+            self.assertEqual(job["failure"]["stage"], "precheck", job)
+            self.assertEqual({p["property"] for p in job["summary"]["precheck"]}, expected)
+            self.assertEqual(self.db.loads, [])
+            write(self.root, process, metadata("BusinessProcess", "Согласование", properties="<Task>Task.Задача</Task>"))
+
+    def test_mcp_poll_during_final_sync(self):
+        from threading import Event
+        ws = self.workspace(self.outside)
+        key, = self.synchronized(ws)
+        write(self.root, MODULE, LOCAL)
+        entered, release = Event(), Event()
+        original = Update.after
+
+        def wait(update, folder, base, activity):
+            activity.step("Сверка")
+            entered.set()
+            if not release.wait(15):
+                raise ValueError("Истекло время ожидания теста")
+            original(update, folder, base, activity)
+
+        args = dict(op="databaseUpdate", projectName=ws.state["projects"][0]["label"])
+        with patch.object(Update, "after", wait):
+            job = ws.change(dict(args, action="start", confirm=True, applicationId=key))
+            progress = dict(args, action="status", operationId=job["operationId"])
+            try:
+                self.assertTrue(entered.wait(10))
+                running = ws.change(progress)
+                self.assertEqual(running["state"], "running")
+                self.assertEqual(running["summary"]["databaseConfiguration"], "applied")
+                self.assertEqual(running["summary"]["syncState"], "running")
+            finally:
+                release.set()
+            self.finish(ws)
+        done = ws.change(progress)
+        self.assertEqual(done["summary"]["syncState"], "verified")
+        self.assertEqual(len(self.db.loads), 1)
+
+    def test_mcp_apply_failure_and_retry_do_not_repeat_import(self):
+        ws = self.workspace(self.outside)
+        key, = self.synchronized(ws)
+        write(self.root, MODULE, LOCAL)
+
+        def fail(flags, activity):
+            raise ValueError("Не применено")
+
+        self.db.on_apply = fail
+        job = self.mcp_update(ws, action="start", confirm=True, applicationId=key)
+        self.assertEqual(job["state"], "error", job)
+        self.assertEqual(job["failure"]["stage"], "apply")
+        self.assertEqual(job["summary"]["mainConfiguration"], "imported")
+        self.assertTrue(job["summary"]["needsApply"])
+        self.assertEqual(job["summary"]["databaseConfiguration"], "error")
+        self.db.on_apply = None
+        job = self.mcp_update(ws, action="start", confirm=True, applicationId=key)
+        self.assertEqual(job["state"], "done", job)
+        self.assertEqual(job["summary"]["databaseConfiguration"], "applied")
+        self.assertEqual(job["summary"]["syncState"], "verified")
+        self.assertEqual(job["summary"]["moduleCheck"], "notRun")
+        self.assertFalse(job["summary"]["needsApply"])
+        self.assertEqual(len(self.db.loads), 1)
+
     def test_applications_updated_through_mcp(self):
         ws, _, second = self.two_applications()
         self.db.loads.clear()
@@ -614,9 +687,23 @@ class SnapshotOwner(unittest.TestCase):
         job = self.mcp_update(ws, action="start", confirm=True, applicationId=key)
         self.assertEqual(job["state"], "review", job)
         self.assertEqual([row["file"] for row in job["diffs"]], [MODULE])
-        job = self.mcp_update(ws, action="resolve", operationId=job["operationId"], reviewToken=job["reviewToken"],
-                              decision="update", confirm=True, selected=[job["diffs"][0]["id"]])
+        original = (self.addon / MODULE).read_bytes()
+        args = dict(action="resolve", operationId=job["operationId"], reviewToken=job["reviewToken"],
+                    decision="update", confirm=True, selected=[job["diffs"][0]["id"]])
+        request = dict(op="databaseUpdate", projectName=job["projectName"], **args)
+        preview = ws.change(request)
+        self.assertTrue(preview["nothingStarted"])
+        self.assertEqual([row["path"] for row in preview["files"]], [MODULE])
+        self.assertEqual((self.addon / MODULE).read_text("utf-8-sig"), "// 1")
+        with self.assertRaisesRegex(ValueError, "устарело"):
+            ws.change(dict(request, selected=[], replacementToken=preview["replacementToken"]))
+        preview = ws.change(request)
+        job = self.mcp_update(ws, **args, replacementToken=preview["replacementToken"])
         self.assertEqual(job["state"], "done", job)
+        self.assertEqual(job["summary"]["projectFilesWritten"], 1)
+        self.assertEqual(job["summary"]["backupToken"], args["reviewToken"])
+        backup = project_data(self.addon, ws) / "merge" / args["reviewToken"]
+        self.assertEqual((backup / "0.copy").read_bytes(), original)
         self.assertFalse(self.db.loads)
         self.assertEqual((self.addon / MODULE).read_text("utf-8-sig"), REMOTE)
         for name in ("", ADDON):
