@@ -89,6 +89,49 @@ def insertions():
 
 
 class ModuleEdits(Browser):
+    def test_explicit_ancestor(self):
+        base = 'Процедура Обменять() Экспорт\n    Сообщить("Исходный");\nКонецПроцедуры\n'
+        left = base.replace('Исходный', 'Проект') + '\nПроцедура ТолькоСлева()\nКонецПроцедуры\n'
+        extra = '\n&НаСервере\nФункция ТолькоСправа()\n    Возврат 1;\nКонецФункции\n'
+        right = base.replace('Исходный', 'Источник') + extra
+        with self.session() as page:
+            page.evaluate("""pair => openModuleMerge({ pair, row: { path: ["Модуль"] }, source: "Копия",
+                mode: "skip", accept: result => {window.accepted = result.text} })""", dict(left=left, right=right))
+            panel = page.locator("#moduleThreeWay")
+            for attempt in range(2):
+                page.set_input_files("#moduleAncestor", dict(name=f"base{attempt}.bsl", mimeType="text/plain",
+                                                            buffer=base.replace("\n", "\r\n").encode("utf-8-sig")))
+                expect(panel.locator("[role=status]")).to_contain_text("Не решено: 2")
+                expect(panel.locator("[data-apply]")).to_be_disabled()
+                expect(panel.locator("pre").nth(1)).to_contain_text("Исходный")
+                panel.locator('[data-choice="2"]').click()
+                panel.locator('[data-go="conflict"]').click()
+                panel.locator('[data-choice="3"]').click()
+                panel.locator('[data-go="-1"]').click()
+                expect(panel.locator('[data-choice="2"]')).to_have_attribute("aria-pressed", "true")
+                for col in ("0", "2", "1"):
+                    panel.locator("select").select_option(col)
+                if attempt:
+                    panel.locator("[data-apply]").click()
+                else:
+                    panel.locator("[data-close]").click()
+                    expect(page.locator("#moduleMode")).to_have_value("skip")
+                expect(panel).to_have_count(0)
+            page.click("#moduleOK")
+            self.assertEqual(page.evaluate("window.accepted"), left.replace("Проект", "Источник") + extra)
+
+    def test_disjoint_changes(self):
+        with self.session() as page:
+            page.evaluate("""pair => openModuleMerge({ pair, row: { path: ["Модуль"] }, source: "Копия",
+                mode: "skip", accept: result => {window.accepted = result.text} })""",
+                          dict(left="a\nmiddle\nC", right="A\nmiddle\nc"))
+            page.set_input_files("#moduleAncestor", dict(name="base.bsl", mimeType="text/plain", buffer=b"A\nmiddle\nC"))
+            panel = page.locator("#moduleThreeWay")
+            expect(panel.locator("[role=status]")).to_contain_text("Не решено: 0")
+            panel.locator("[data-apply]").click()
+            page.click("#moduleOK")
+            self.assertEqual(page.evaluate("window.accepted"), "a\nmiddle\nc")
+
     def test_command_handler(self):
         write(self.root, "Configuration.xml", descriptor("Configuration", "Проект",
               "<CommonCommand>Просмотр</CommonCommand><Catalog>Товары</Catalog>"))

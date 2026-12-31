@@ -138,8 +138,111 @@
     '<aside id="moduleLeftArrows"></aside><div id="moduleResult"></div><aside id="moduleRightArrows"></aside></div>' +
     '<div><b id="moduleSource"></b><div id="moduleRight"></div></div></div>' +
     '<div class="mergeBar"><span id="moduleHint"></span><div class="fill"></div>' +
+    '<input type="file" id="moduleAncestor" accept=".bsl,.txt" hidden>' +
+    '<button id="moduleChooseBase">' + esc(tr("Выбрать общего предка…")) + '</button>' +
     `<button id="moduleCancel">${esc(tr("Отмена"))}</button><button id="moduleOK">${esc(tr("ОК"))}</button></div>`;
   document.body.append(dialog);
+
+  function compareAncestor(file, versions, apply) {
+    const panel = document.createElement("dialog");
+    panel.id = "moduleThreeWay";
+    const labels = [tr("Рабочий каталог"), tr("Общий предок"), tr("Второй источник")];
+    panel.innerHTML = '<div class="mergeBar"><strong></strong><span role="status"></span>' +
+      '<button data-go="-1">' + esc(tr("Предыдущее различие")) + '</button>' +
+      '<button data-go="1">' + esc(tr("Следующее различие")) + '</button>' +
+      '<button data-go="conflict">' + esc(tr("Следующий нерешённый конфликт")) + '</button></div>' +
+      '<div class="ancestorParts">' + labels.map((label, i) =>
+        '<section><button data-choice="' + i + '">' + esc(label) + '</button><pre></pre></section>').join("") + '</div>' +
+      '<div class="mergeBar"><button data-choice="3">' + esc(tr("Обе вставки")) + '</button>' +
+      '<label>' + esc(tr("Сравнить результат с")) + ' <select>' + labels.map((label, i) =>
+        '<option value="' + i + '">' + esc(label) + '</option>').join("") + '</select></label>' +
+      '<span class="fill"></span><button data-close>' + esc(tr("Отмена")) + '</button>' +
+      '<button data-apply disabled>' + esc(tr("Перенести результат в черновик")) + '</button></div>' +
+      '<div class="ancestorDiff"></div>';
+    document.body.append(panel);
+    panel.showModal();
+    const worker = new Worker("moduleDiff.js");
+    const find = selector => panel.querySelector(selector);
+    find("strong").textContent = file.name;
+    const status = find('[role="status"]');
+    status.textContent = tr("Сравнение…");
+    const select = find("select");
+    select.value = "1";
+    const diff = createReadOnlyDiff(find(".ancestorDiff"), {revealFirst: false});
+    const originals = versions.map(lines => monaco.editor.createModel(lines.join("\n"), "bsl"));
+    const result = monaco.editor.createModel("", "bsl");
+    const blocksOf = (b, i) => versions[i].slice(b.starts[i], b.starts[i] + b.counts[i]);
+    let active = 0, blocks, unresolved;
+    function compose() {
+      let end = 0;
+      const output = [];
+      unresolved = 0;
+      for (const b of blocks) {
+        for (; end < b.starts[1]; end++) output.push(versions[1][end]);
+        b.resultLine = output.length + 1;
+        if (b.choice === null) unresolved++;
+        for (const col of b.choice === 3 ? [0, 2] : [b.choice ?? 0])
+          for (const line of blocksOf(b, col)) output.push(line);
+        end += b.counts[1];
+      }
+      for (; end < versions[1].length; end++) output.push(versions[1][end]);
+      result.setValue(output.join("\n"));
+      find("[data-apply]").disabled = !!unresolved || !blocks.length;
+      find('[data-go="conflict"]').disabled = !unresolved;
+    }
+    function update() {
+      if (!blocks) return;
+      const b = blocks[active];
+      diff.setModel({original: originals[+select.value], modified: result});
+      if (b) diff.getModifiedEditor().revealLineInCenter(Math.min(b.resultLine, result.getLineCount()));
+      const kind = !b ? tr("Нет различий") : b.conflict ? tr("Конфликт") :
+        b.changed[0] && b.changed[2] ? tr("Одинаковые изменения") : labels[b.changed[0] ? 0 : 2];
+      status.textContent = kind + (b ? " · " + (active + 1) + "/" + blocks.length + " · " +
+        tr("Не решено: {count}", {count: String(unresolved)}) : "");
+      for (const button of panel.querySelectorAll("[data-choice]")) {
+        const col = Number(button.dataset.choice);
+        button.disabled = !b;
+        button.setAttribute("aria-pressed", String(b?.choice === col));
+        if (col === 3) button.hidden = !b?.conflict || b.counts[1] !== 0;
+        else button.nextElementSibling.textContent = b ? blocksOf(b, col).join("\n") : "";
+      }
+    }
+    select.onchange = update;
+    panel.onclick = e => {
+      const d = e.target.closest("button")?.dataset;
+      if (!d) return;
+      if (d.close != null) return panel.close();
+      if (!blocks?.length) return;
+      if (d.apply != null && !unresolved) {
+        apply(result.getValue(monaco.editor.EndOfLinePreference.LF));
+        panel.close();
+        return;
+      }
+      if (d.go === "conflict" && unresolved) {
+        do { active = (active + 1) % blocks.length; } while (blocks[active].choice !== null);
+      } else if (d.go && d.go !== "conflict") active = (active + +d.go + blocks.length) % blocks.length;
+      else if (d.choice != null) {
+        blocks[active].choice = Number(d.choice);
+        compose();
+      } else return;
+      update();
+    };
+    worker.onmessage = ({data}) => {
+      if (!panel.open) return;
+      blocks = data.blocks;
+      active = Math.max(0, blocks.findIndex(b => b.conflict));
+      compose();
+      update();
+    };
+    worker.onerror = () => { status.textContent = tr("Ошибка сравнения"); };
+    worker.postMessage({left: versions[0], base: versions[1], right: versions[2]});
+    panel.onclose = () => {
+      worker.terminate();
+      diff.dispose();
+      for (const model of [...originals, result]) model.dispose();
+      panel.remove();
+    };
+  }
 
   window.openModuleMerge = ({ pair, row, source, mode, draft, accept }) => {
     const select = $("moduleMode"),
@@ -428,6 +531,25 @@
         switching = false;
       }
     };
+    const picker = $("moduleAncestor");
+    $("moduleChooseBase").hidden = !writable || row.kind === "add";
+    $("moduleChooseBase").onclick = () => { picker.value = ""; picker.click(); };
+    picker.onchange = async () => {
+      const file = picker.files[0];
+      if (!file || !writable) return;
+      const version = center.getVersionId();
+      try {
+        if (file.size > 4 * 1024 * 1024) throw Error(tr("Файл общего предка превышает 4 МБ."));
+        const base = new TextDecoder("utf-8", {fatal:true}).decode(await file.arrayBuffer());
+        if (center.isDisposed() || center.getVersionId() !== version) return;
+        if (base.includes("\0")) throw Error();
+        compareAncestor(file, [left, base, right].map(s => s.split(/\r\n?|\n/)), text => {
+          if (!center.isDisposed() && center.getVersionId() === version) replace(text);
+        });
+      } catch (e) {
+        if (!center.isDisposed()) hint.textContent = e.message || tr("Ошибка сравнения");
+      }
+    };
     $("moduleNext").onclick = () => navigate(active + 1);
     $("modulePrev").onclick = () => navigate(active - 1);
     $("moduleTakeLeft").onclick = () => transfer(0);
@@ -457,6 +579,7 @@
       for (const model of models) model.dispose();
       for (const button of dialog.querySelectorAll("button")) button.onclick = null;
       select.onchange = dialog.onkeydown = dialog.oncancel = null;
+      picker.onchange = null;
       dialog.close();
     }
     dialog.oncancel = (event) => {
