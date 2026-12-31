@@ -7,7 +7,7 @@ function treeSelection(n = selected) {
 
 function tabTreeNode(t) {
   const nested = t.mode === "object" && t.ref && walkTree(t.n.children || [], c => c.ref === t.ref);
-  return nested || t.n;
+  return nested || (t.n.rootModule && !t.n.exists ? t.n.parent : t.n);
 }
 
 function locateActive() {

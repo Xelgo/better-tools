@@ -140,8 +140,18 @@ async function saveTab(t, quiet = false) {
       // An automatic save does not lock the editor: the text may have changed since it was sent.
       t.saved = version;
       if (t.mode === "bsl") {
+        const createdRoot = t.n.rootModule && t.n.exists === false;
+        if (t.n.exists === false) t.n.exists = true;
         t.savedText = body.text;
         window.bslDiagnostics?.saved(t.path);
+        if (createdRoot) {
+          const project = projects.forPath(t.path);
+          if (project?.cfg) {
+            await window.refreshBorrowedMetadata(project, [project.cfg.path])
+              .catch(error => console.warn("Could not refresh the project after creating a module", error));
+            t.n = project.byPath.get(t.path) || t.n;
+          }
+        }
       }
       delete t.mcpNotice;
       delete t.replacedDraft;

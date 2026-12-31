@@ -611,7 +611,14 @@ class Dump:
         document_groups=[group(t,groups.pop(t)) for t in ('DocumentNumerator','Sequence') if t in groups]
         if document_groups:
             groups['Document']=document_groups+groups['Document']
+        from module_slots import ROOT_MODULES
+
         common=self.modules('.')
+        existing = {entry["path"] for entry in common}
+        root_modules = [
+            node(tr(MODULES[slot]), "bsl", path=path, exists=path in existing)
+            for path, slot in ROOT_MODULES.items()
+        ]
         sections=[]
         for t in sorted(groups, key=tree_order):
             (common if t in GENERAL else sections).append(group(t,groups[t]))
@@ -622,7 +629,7 @@ class Dump:
         self.mark_tree(children,data,(mode,uid))
         return dict(name=props.findtext('Name'),title=localized(props,'Synonym') or props.findtext('Name'),
                     version=props.findtext('Version'),vendor=props.findtext('Vendor'),count=count,
-                    children=children,support=mode,supportId=uid,delivery=data.summary())
+                    children=children,rootModules=root_modules,support=mode,supportId=uid,delivery=data.summary())
 
     def subsystem_synonyms(self, writer, kinds=SUBSYSTEM_KINDS):
         """Read just the descriptor headers, yielding the workspace lock between files."""
