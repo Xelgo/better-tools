@@ -140,6 +140,7 @@ async function saveTab(t, quiet = false) {
       // An automatic save does not lock the editor: the text may have changed since it was sent.
       t.saved = version;
       if (t.mode === "bsl") {
+        if (t.n.exists === false) t.n.exists = true;
         t.savedText = body.text;
         window.bslDiagnostics?.saved(t.path);
       }

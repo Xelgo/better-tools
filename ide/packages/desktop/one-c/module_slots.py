@@ -28,6 +28,15 @@ def module_owner(dump, rel):
     from creation import owner_chain
     from metadata import existing_name, xml, plural
 
+    if rel in ROOT_MODULES and not dump.external:
+        base = "Configuration.xml"
+        descriptor = dump.path(base)
+        if descriptor == dump.root / base and dump.path(rel) == dump.root / rel:
+            config = xml(descriptor).find("Configuration")
+            if config is not None:
+                return base, config, None
+        raise ValueError(tr("Неверный владелец модуля"))
+
     parts = Path(rel).parts
     if len(parts) < 4 or rel != Path(rel).as_posix() or not rel.endswith(".bsl"):
         raise ValueError(tr("Недопустимый путь модуля"))

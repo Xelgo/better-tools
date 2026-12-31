@@ -573,6 +573,7 @@ async function loadTab(t) {
       t.revision = data.revision;
       t.saved = t.model.getAlternativeVersionId();
       if (t.mode === "bsl") {
+        if (typeof t.n.exists === "boolean") t.n.exists = !data.missing;
         t.savedText = data.text;
         bslContext.attach(t);
         debugTools.attach(t, data.missing);

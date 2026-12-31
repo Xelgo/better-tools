@@ -329,6 +329,49 @@ class Tree(Browser):
         return page.locator("#context")
 
 
+class ConfigurationModuleTree(Tree):
+    def test_create_missing_modules_in_configuration_and_extension(self):
+        addon = self.folder / "addon"
+        write(addon, "Configuration.xml", descriptor("Configuration", "Дополнение", properties=
+              "<ConfigurationExtensionPurpose>Customization</ConfigurationExtensionPurpose>"))
+        slots = (
+            ("ExternalConnectionModule", "Модуль внешнего соединения"),
+            ("ManagedApplicationModule", "Модуль управляемого приложения"),
+            ("OrdinaryApplicationModule", "Модуль обычного приложения"),
+            ("SessionModule", "Модуль сеанса"),
+        )
+        with self.session() as page:
+            page.evaluate("""async path => {
+                await projects.post({op:"project", path, kind:"extension", label:"Дополнение", owner:"main"});
+                $("wsRefresh").click();
+            }""", str(addon))
+            prefix = page.wait_for_function(
+                "() => projects.nodes.find(n => n.label === 'Дополнение' && n.cfg)?.project.prefix").json_value()
+            for root, scope in ((self.root, ""), (addon, prefix)):
+                for slot, label in slots:
+                    with self.subTest(root=root.name, module=slot):
+                        relative = f"Ext/{slot}.bsl"
+                        target = root / relative
+                        path = scope + relative
+                        self.assertFalse(target.exists())
+                        page.fill("#filter", label)
+                        index = page.wait_for_function(
+                            "path => {const i = rows.findIndex(r => r.n.path === path); return i < 0 ? false : String(i);}",
+                            arg=path, timeout=3000).json_value()
+                        page.locator(f'#tree .row[data-i="{index}"]').click()
+                        page.wait_for_function("path => active?.ready && active.path === path", arg=path)
+                        self.assertEqual(page.evaluate("editor.getValue()"), "")
+                        self.assertFalse(page.evaluate("active.n.exists"))
+                        self.assertFalse(target.exists())
+                        text = f"// {label} · {root.name}"
+                        page.evaluate("text => {editor.focus(); editor.executeEdits('test', "
+                                      "[{range: editor.getModel().getFullModelRange(), text}]);}", text)
+                        page.keyboard.press("ControlOrMeta+s")
+                        page.wait_for_function("active.ready && !active.dirty && !active.saving")
+                        self.assertEqual(target.read_text("utf-8-sig"), text)
+                        self.assertTrue(page.evaluate("active.n.exists"))
+
+
 class CommonModuleTree(Tree):
     def setUp(self):
         super().setUp()

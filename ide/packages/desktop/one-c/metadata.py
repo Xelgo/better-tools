@@ -552,14 +552,21 @@ class Dump:
         return p
 
     def modules(self, base, kind=None):
-        from module_slots import SLOTS
+        from module_slots import ROOT_MODULES, SLOTS
         ext=self.path(base+'/Ext/X.xml').parent
         result=[]
         paths = {f for f in ext.glob('*.bsl') if f.is_file()}
-        if not self.external and kind not in ("Form","CommonForm"):
+        missing = set()
+        if base == "." and not self.external:
+            missing = {self.root / path for path in ROOT_MODULES} - paths
+        elif not self.external and kind not in ("Form","CommonForm"):
             paths.update(ext/(stem+".bsl") for stem in SLOTS.get(kind, ()))
-        for f in sorted(paths,key=lambda f:(f.stem!='ObjectModule', f.name)):
-            result.append(node(tr(MODULES[f.stem]) if f.stem in MODULES and f.stem != 'Module' else MODULES.get(f.stem,f.stem),'bsl',path=f.relative_to(self.root).as_posix()))
+        for f in sorted(paths | missing,key=lambda f:(f.stem!='ObjectModule', f.name)):
+            entry = node(tr(MODULES[f.stem]) if f.stem in MODULES and f.stem != 'Module' else MODULES.get(f.stem,f.stem),
+                         'bsl', path=f.relative_to(self.root).as_posix())
+            if entry["path"] in ROOT_MODULES:
+                entry["exists"] = f not in missing
+            result.append(entry)
         return result
 
     def mark_adoption(self, entry):
