@@ -129,8 +129,9 @@ def replacement_preview(view, ticket, body):
     view.replacement_confirmation = None
     groups, results = view.selection(selected, body.get("moduleResults", []))
     # On first sync there is no baseline. Treat every existing local file as potentially edited.
+    # A locked row cannot be selected: counting it would hide the replacement of all the others.
     local = {i for i, row in enumerate(view.rows)
-             if row.get("origin") != "База" and view.changes[i].left is not None}
+             if row.get("origin") != "База" and view.changes[i].left is not None and not view.changes[i].locked}
     choice = (ticket["operationId"], view.token, body["decision"], frozenset(selected),
               {key: sha256(text.encode()).digest() for key, text in results.items()})
     supplied = body.get("replacementToken")

@@ -354,7 +354,8 @@ class ExternalWindow(McpArea):
         own = dict(fqn="ExternalDataProcessor.Обмен.Attribute.Исполнитель")
         refused = self.ask("create_metadata", "Обмен", **own,
                            properties=[dict(name="type", value="CatalogRef.ТД_Инструменты")])
-        self.assertIn("Выберите существующий объект", str(refused))
+        self.assertEqual(refused["error"], "Есть только в расширении: ТД_Инструменты. "
+                                          "1С не принимает такие типы во внешних отчётах и обработках.")
         reply = self.ask("create_metadata", "Обмен", **own,
                          properties=[dict(name="type", value="CatalogRef.Сотрудники")])
         self.assertNotIn("error", reply)

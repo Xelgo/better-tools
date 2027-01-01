@@ -40,6 +40,39 @@ class ExternalObjects(McpArea):
 
 
 class ExternalMetadata(ExternalObjects):
+    def test_extension_only_reference(self):
+        base, extension = self.folder / name(), self.folder / name()
+        configuration(base, base.name)
+        owner = self.attach("configuration", base)
+        configuration(extension, extension.name, PURPOSE)
+        self.attach("extension", extension, owner=owner)
+        self.ok("create_metadata", extension.name, fqn="Catalog.Инструменты")
+        field = self.paths[self.processor].partition(".Form.")[0] + ".Attribute." + name()
+
+        def create(reference):
+            return self.ask("create_metadata", self.processor, fqn=field, properties=[dict(name="type", value=reference)])
+
+        generic = "Выберите существующий объект для ссылки"
+        reference = "CatalogRef.Инструменты"
+        self.assertEqual(create(reference)["error"], generic)
+        folder = next(p for p in self.ws.state["projects"] if p["kind"] == "externalFolder")
+        other = self.folder / name()
+        configuration(other, other.name)
+        self.attach("externalFolder", self.shared, id=folder["id"], owner=self.attach("configuration", other))
+        self.assertEqual(create(reference)["error"], generic)
+        self.attach("externalFolder", self.shared, id=folder["id"], owner=owner)
+        self.assertEqual(create("CatalogRef.НетТакого")["error"], generic)
+        self.assertEqual(create("DocumentRef.Инструменты")["error"], generic)
+        reason = "Есть только в расширении: Инструменты. 1С не принимает такие типы во внешних отчётах и обработках."
+        with self.subTest("metadata"):
+            self.assertEqual(create(reference)["error"], reason)
+        with self.subTest("form"):
+            reply = self.ask("add_form_element", self.shared.name, formPath=self.paths[self.report],
+                             revision=self.snapshot(self.report)["revision"], kind="Attribute", name=name(), type=reference)
+            self.assertEqual(reply["error"], reason)
+        self.ok("create_metadata", base.name, fqn="Catalog.Товары")
+        self.assertIn("revision", create("CatalogRef.Товары"))
+
     def test_platform_help_without_main_configuration(self):
         extension = self.folder / name()
         configuration(extension, extension.name, PURPOSE)
