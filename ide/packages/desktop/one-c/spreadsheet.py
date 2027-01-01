@@ -753,5 +753,8 @@ class SheetWriter:
 def patch(raw, changes, dump=None, *, expand=False):
     if b'<!DOCTYPE' in raw or b'\0' in raw:
         raise ValueError(tr('Ожидался XML в UTF-8 без DTD'))
+    if not expand and isinstance(changes, dict) and 'shifts' in changes:
+        import sheet_structure
+        return sheet_structure.apply(raw, changes, dump)
     with minidom.parseString(raw) as doc:
         return SheetWriter(raw,doc).edit(changes, dump, expand=expand)
