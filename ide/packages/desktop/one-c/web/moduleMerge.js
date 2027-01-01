@@ -143,7 +143,13 @@
     `<button id="moduleCancel">${esc(tr("Отмена"))}</button><button id="moduleOK">${esc(tr("ОК"))}</button></div>`;
   document.body.append(dialog);
 
+  // Monaco 0.52's global hover factory keeps the last diff editor's services.
+  // Reuse the view as in merge.js. Only the comparison belongs to the dialog.
+  const ancestorHost = document.createElement("div");
+  ancestorHost.className = "ancestorDiff";
+  let ancestorDiff;
   function compareAncestor(file, versions, apply) {
+    if (ancestorHost.isConnected) return;
     const panel = document.createElement("dialog");
     panel.id = "moduleThreeWay";
     const labels = [tr("Рабочий каталог"), tr("Общий предок"), tr("Второй источник")];
@@ -157,8 +163,8 @@
       '<label>' + esc(tr("Сравнить результат с")) + ' <select>' + labels.map((label, i) =>
         '<option value="' + i + '">' + esc(label) + '</option>').join("") + '</select></label>' +
       '<span class="fill"></span><button data-close>' + esc(tr("Отмена")) + '</button>' +
-      '<button data-apply disabled>' + esc(tr("Перенести результат в черновик")) + '</button></div>' +
-      '<div class="ancestorDiff"></div>';
+      '<button data-apply disabled>' + esc(tr("Перенести результат в черновик")) + '</button></div>';
+    panel.append(ancestorHost);
     document.body.append(panel);
     panel.showModal();
     const worker = new Worker("moduleDiff.js");
@@ -168,8 +174,8 @@
     status.textContent = tr("Сравнение…");
     const select = find("select");
     select.value = "1";
-    const diff = createReadOnlyDiff(find(".ancestorDiff"), {revealFirst: false});
-    const originals = versions.map(lines => monaco.editor.createModel(lines.join("\n"), "bsl"));
+    const diff = ancestorDiff ??= createReadOnlyDiff(ancestorHost, {revealFirst: false});
+    let comparison;
     const result = monaco.editor.createModel("", "bsl");
     const blocksOf = (b, i) => versions[i].slice(b.starts[i], b.starts[i] + b.counts[i]);
     let active = 0, blocks, unresolved;
@@ -193,7 +199,6 @@
     function update() {
       if (!blocks) return;
       const b = blocks[active];
-      diff.setModel({original: originals[+select.value], modified: result});
       if (b) diff.getModifiedEditor().revealLineInCenter(Math.min(b.resultLine, result.getLineCount()));
       const kind = !b ? tr("Нет различий") : b.conflict ? tr("Конфликт") :
         b.changed[0] && b.changed[2] ? tr("Одинаковые изменения") : labels[b.changed[0] ? 0 : 2];
@@ -207,7 +212,12 @@
         else button.nextElementSibling.textContent = b ? blocksOf(b, col).join("\n") : "";
       }
     }
-    select.onchange = update;
+    const selectedText = () => versions[+select.value].join("\n");
+    select.onchange = () => {
+      if (!comparison) return;
+      comparison.model.original.setValue(selectedText());
+      update();
+    };
     panel.onclick = e => {
       const d = e.target.closest("button")?.dataset;
       if (!d) return;
@@ -232,14 +242,21 @@
       blocks = data.blocks;
       active = Math.max(0, blocks.findIndex(b => b.conflict));
       compose();
+      comparison = diff.createViewModel({
+        original: monaco.editor.createModel(selectedText(), "bsl"), modified: result,
+      });
+      diff.setModel(comparison);
       update();
     };
     worker.onerror = () => { status.textContent = tr("Ошибка сравнения"); };
     worker.postMessage({left: versions[0], base: versions[1], right: versions[2]});
     panel.onclose = () => {
       worker.terminate();
-      diff.dispose();
-      for (const model of [...originals, result]) model.dispose();
+      if (comparison) {
+        diff.setModel(null);
+        void gitFileDiff.release(comparison);
+      } else result.dispose();
+      ancestorHost.remove();
       panel.remove();
     };
   }

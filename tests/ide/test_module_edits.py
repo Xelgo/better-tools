@@ -102,6 +102,15 @@ class ModuleEdits(Browser):
                 page.set_input_files("#moduleAncestor", dict(name=f"base{attempt}.bsl", mimeType="text/plain",
                                                             buffer=base.replace("\n", "\r\n").encode("utf-8-sig")))
                 expect(panel.locator("[role=status]")).to_contain_text("Не решено: 2")
+                # Disposing the last diff editor breaks Monaco's shared hover service.
+                # Keep the same view, but never retain the previous file's models.
+                self.assertTrue(page.evaluate("""() => {
+                    const view = monaco.editor.getDiffEditors().find(v =>
+                        v.getContainerDomNode().closest("#moduleThreeWay"));
+                    window.ancestorView ??= view;
+                    window.ancestorPair = view.getModel();
+                    return view === ancestorView;
+                }"""))
                 expect(panel.locator("[data-apply]")).to_be_disabled()
                 expect(panel.locator("pre").nth(1)).to_contain_text("Исходный")
                 panel.locator('[data-choice="2"]').click()
@@ -111,12 +120,15 @@ class ModuleEdits(Browser):
                 expect(panel.locator('[data-choice="2"]')).to_have_attribute("aria-pressed", "true")
                 for col in ("0", "2", "1"):
                     panel.locator("select").select_option(col)
+                    self.assertEqual(page.evaluate("ancestorPair.original.getValue()"), (left, base, right)[int(col)])
                 if attempt:
                     panel.locator("[data-apply]").click()
                 else:
                     panel.locator("[data-close]").click()
                     expect(page.locator("#moduleMode")).to_have_value("skip")
                 expect(panel).to_have_count(0)
+                self.assertTrue(page.evaluate("ancestorView.getModel() === null"))
+                page.wait_for_function("ancestorPair.original.isDisposed() && ancestorPair.modified.isDisposed()")
             page.click("#moduleOK")
             self.assertEqual(page.evaluate("window.accepted"), left.replace("Проект", "Источник") + extra)
 
