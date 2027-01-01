@@ -65,7 +65,7 @@ pub fn late() -> Vec<PathBuf> {
 }
 
 #[cfg(target_os = "macos")]
-pub use platform::{callback, forward, remaining};
+pub use platform::callback;
 
 #[cfg(target_os = "macos")]
 mod platform {
@@ -84,7 +84,6 @@ mod platform {
         NSObject, NSString, NSURL,
     };
     use std::{
-        ffi::OsString,
         mem,
         path::PathBuf,
         sync::{
@@ -98,24 +97,6 @@ mod platform {
     const LIMIT: Duration = Duration::from_secs(3);
     /// The longest wait for one event of the queue.
     const SLICE: f64 = 0.05;
-
-    // Only our own child launchers pass a queue after the first path.
-    const NEXT: &str = "--bt-next";
-
-    pub fn forward(paths: Vec<PathBuf>, launch: impl FnOnce(Vec<OsString>)) {
-        if paths.is_empty() { return; }
-        let mut args: Vec<_> = paths.into_iter().map(PathBuf::into_os_string).collect();
-        if args.len() > 1 { args.insert(1, NEXT.into()); }
-        launch(args);
-    }
-
-    pub fn remaining(mut args: impl Iterator<Item = OsString>) -> Vec<PathBuf> {
-        if args.next().is_some_and(|arg| arg == NEXT) {
-            args.map(PathBuf::from).collect()
-        } else {
-            Vec::new()
-        }
-    }
 
     /// The delegate methods tao installed before we wrapped them.
     static ORIGINAL: OnceLock<OpenUrls> = OnceLock::new();

@@ -89,22 +89,9 @@ fn main() {
                     NSRunLoop::mainRunLoop().addTimer_forMode(&timer, NSModalPanelRunLoopMode);
                 }
                 assert_eq!(prompt.run(&window), discard);
-                let paths = launch::pending();
                 let expected = [PathBuf::from("/a b.bsl"), PathBuf::from("/second.bsl")];
-                assert_eq!(paths, expected);
-                // One child per handoff. Its first argument is the usual launch target.
-                let mut targets = Vec::new();
-                launch::forward(paths, |args| {
-                    let mut args = args.into_iter();
-                    targets.push(PathBuf::from(args.next().unwrap()));
-                    launch::forward(launch::remaining(args), |args| {
-                        assert_eq!(args.len(), 1);
-                        targets.push(PathBuf::from(&args[0]));
-                    });
-                });
-                assert_eq!(targets, expected);
+                assert_eq!(launch::pending(), expected);
                 assert!(launch::pending().is_empty());
-                launch::forward(launch::pending(), |_| panic!("duplicate launch"));
             }
             done = true;
             // After returning to AppKit, ordinary deliveries must reach tao exactly once.

@@ -171,13 +171,9 @@ fn deliver(web: &WebView, target: &Value) {
 }
 
 fn launch_file(file: &Path) {
-    launch_args([file]);
-}
-
-fn launch_args(args: impl IntoIterator<Item = impl AsRef<std::ffi::OsStr>>) {
     if let Ok(exe) = env::current_exe() {
         let child = Command::new(exe).env_remove("ZCODE_1C_ROOT")
-            .env_remove("ZCODE_DESKTOP_USER_DATA_DIR").args(args).spawn();
+            .env_remove("ZCODE_DESKTOP_USER_DATA_DIR").arg(file).spawn();
         // An ended child stays a zombie until someone waits for it, and the event loop must not
         // wait: a thread of its own does it.
         if let Ok(mut child) = child {
@@ -265,13 +261,7 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
     let reader = Reader::new(&profile)?;
     // The other files of one launch reach this window as a second launch does. A file that cannot
     // be opened must not take them with it.
-    let others = || {
-        for rest in &spread { launch_file(rest); }
-        // Independent launchers may race. Start the next file only after this one
-        // has been accepted, acquired its window lock or failed to open.
-        #[cfg(target_os = "macos")]
-        launch::forward(launch::remaining(env::args_os().skip(2)), launch_args);
-    };
+    let others = || for rest in &spread { launch_file(rest); };
     let initial = if file.is_dir() {
         json!({"root":dunce::canonicalize(&file)?})
     } else {
@@ -586,7 +576,8 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
                     } else {
                         quit::answer(false);
                     }
-                } else if loaded && guard.pending.is_none() {
+                } else if loaded && reader.is_some() && guard.pending.is_none() {
+                    // A closing window must leave the files to the next one.
                     incoming(&folder, root, &win, &web);
                 }
             }
@@ -594,7 +585,7 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
         }
         // Hand off even on discard, before AppKit can terminate this process.
         #[cfg(target_os = "macos")]
-        launch::forward(launch::pending(), launch_args);
+        for file in launch::pending() { launch_file(&file); }
         // AppKit does not leave its own loop, nor lets this one end, without an answer.
         if matches!(*flow, ControlFlow::ExitWithCode(_)) { quit::closing(); }
     });
