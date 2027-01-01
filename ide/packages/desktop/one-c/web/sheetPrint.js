@@ -51,9 +51,10 @@ window.sheetPrint=(()=>{
       let first=r;
       if (repeat.value.trim()) {
         const match=/^(\d+)(?:[:–-](\d+))?$/.exec(repeat.value.trim());
-        if (!match || +match[1]!==r+1 || +(match[2]||match[1])>end || +(match[2]||match[1])<=r)
+        const last=Number(match?.[2] ?? match?.[1]);
+        if (!match || Number(match[1])!==r+1 || last>end || last<=r)
           throw Error(tr("Повтор должен начинаться с первой строки области. Укажите строки, например 1:2."));
-        first=+(match[2]||match[1]);
+        first=last;
       }
       const margin=$("printMargin"),scale=$("printScale");
       if (!margin.checkValidity() || !scale.checkValidity())
