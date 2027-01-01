@@ -181,6 +181,11 @@ class KeyLayout(Browser):
             self.assertEqual(state(), before)
             page.keyboard.type("abc")
             self.assertEqual(state()[:2], ["msg", "tabct"])
+            page.evaluate("fields[1].setSelectionRange(0, 0)")
+            page.keyboard.insert_text("1")
+            self.assertEqual(state()[:2], ["msg", "1tabct"])
+            self.assertFalse(self.fire(page, "KeyZ", "z")[2])
+            self.assertEqual(state()[:3], ["msg", "tabct", True])
             self.assertFalse(self.fire(page, "KeyZ", "z")[2])
             self.assertEqual(state()[:3], ["msg", "text", True])
             before = state()
@@ -202,6 +207,39 @@ class KeyLayout(Browser):
             page.evaluate("fields[1].focus()")
             self.assertFalse(self.fire(page, "KeyY", "y")[2])
             self.assertEqual(state()[:3], ["msg", "tabct", True])
+            self.assertFalse(self.fire(page, "KeyY", "y")[2])
+            self.assertEqual(state()[:3], ["msg", "1tabct", True])
+
+    def test_menu_fallback_respects_field_history(self):
+        with self.session() as page:
+            # WebView2 handles real keys itself. A synthetic menu key has no default action.
+            self.native(page, GTK.replace("Linux x86_64", "Win32"))
+            open_module(page, COMMON)
+            page.add_script_tag(path=str(BRIDGE.with_name("menu.js")))
+            page.evaluate('createApplicationMenu(() => {}, "test")')
+            search, other = page.locator("#filter"), page.locator("#filterProps")
+            search.focus()
+            page.keyboard.insert_text("abc")
+            other.focus()
+            edit(page, "Undo")
+            self.assertEqual(search.input_value(), "abc")
+            expect(other).to_be_focused()
+            # Monaco's find box uses native text history even though the editor does not.
+            page.evaluate('editor.trigger("test", "actions.find", null)')
+            find = page.locator("#editor .find-widget.visible :is(input, textarea):focus")
+            expect(find).to_be_visible()
+            edit(page, "Undo")
+            self.assertEqual(search.input_value(), "abc")
+            expect(find).to_be_visible()
+            search.focus()
+            edit(page, "Undo")
+            self.assertEqual(search.input_value(), "")
+            other.focus()
+            edit(page, "Redo")
+            self.assertEqual(search.input_value(), "")
+            search.focus()
+            edit(page, "Redo")
+            self.assertEqual(search.input_value(), "abc")
 
     def test_panel_history_after_redraw(self):
         with self.session() as page:

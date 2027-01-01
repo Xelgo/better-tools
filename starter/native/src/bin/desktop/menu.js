@@ -26,7 +26,7 @@ function createApplicationMenu(notify, version) {
   `;
   document.head.append(css);
   document.querySelector("body > header").before(bar);
-  let previous, openMenu;
+  let previous, frameField, openMenu;
   // Clicks and Escape in the form preview do not reach the popover's document.
   window.oneCCloseMenu = () => openMenu?.hidePopover();
   const menus = new Map();
@@ -42,7 +42,11 @@ function createApplicationMenu(notify, version) {
     menu.addEventListener("beforetoggle", event => {
       const opening = event.newState === "open";
       if (opening) {
-        if (!openMenu && !bar.contains(document.activeElement)) previous = document.activeElement;
+        if (!openMenu && !bar.contains(document.activeElement)) {
+          previous = document.activeElement;
+          const inner = previous?.contentDocument?.activeElement;
+          frameField = inner?.matches("input, textarea") && !inner.readOnly ? inner : null;
+        }
         openMenu = menu;
       } else if (openMenu === menu) openMenu = null;
       button.setAttribute("aria-expanded", String(opening));
@@ -77,7 +81,12 @@ function createApplicationMenu(notify, version) {
       });
       cmd.onclick = () => {
         menu.hidePopover();
-        previous?.focus({ preventScroll: true });
+        // Focusing the iframe itself can send the history key to its body instead of the query.
+        if (frameField && (id === "Undo" || id === "Redo")) {
+          if (!frameField.isConnected || frameField.ownerDocument !== previous.contentDocument) return;
+          frameField.focus({ preventScroll: true });
+          if (document.activeElement !== previous || previous.contentDocument?.activeElement !== frameField) return;
+        } else previous?.focus({ preventScroll: true });
         action();
       };
       menu.append(cmd);
@@ -133,7 +142,7 @@ function createApplicationMenu(notify, version) {
   function historyCommand(target, op) {
     if (target.closest(".monaco-editor")) {
       if (editor?.hasTextFocus()) editor.trigger("menu", op, null);
-      else document.execCommand(op);
+      else window.keyLayout.fieldHistory(target, op);
       return;
     }
     // DCS handles keys in its frame. The form preview forwards them to the page.
@@ -142,7 +151,8 @@ function createApplicationMenu(notify, version) {
       code: op === "redo" && !mac ? "KeyY" : "KeyZ", shiftKey: mac && op === "redo",
       ctrlKey: !mac, metaKey: mac, bubbles: true, cancelable: true,
     });
-    if ((doc.activeElement || target).dispatchEvent(event)) doc.execCommand(op);
+    const focus = doc.activeElement || target;
+    if (focus.dispatchEvent(event)) window.keyLayout.fieldHistory(focus, op);
   }
   const edit = op => async () => {
     const target = document.activeElement;
