@@ -138,7 +138,7 @@ class QueryFields(Browser):
             self.open(page)
             page.fill("#querySearch", "Продажи")
             page.locator("#queryCatalog [aria-expanded]").click()
-            sources = page.locator("#queryCatalog .qnested")
+            sources = page.locator("#queryCatalog .qnested").first
             expect(sources).not_to_contain_text("Остатки")
             sources.get_by_text("РегистрНакопления.Продажи.Обороты", exact=True).dblclick()
             fields = page.locator("#queryFields")
