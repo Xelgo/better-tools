@@ -639,6 +639,15 @@ class CopyItems(unittest.TestCase):
         expect(page.locator("#btMenuEditItems")).to_be_hidden()
         expect(page.locator("#outline .picked")).to_have_text("Поле")
 
+    def test_preview_right_click_closes_menu(self):
+        page = self.editor()
+        install_menu(page)
+        page.click("#btMenuEdit")
+        expect(page.locator("#btMenuEditItems")).to_be_visible()
+        box = page.frame_locator("#preview iframe").locator('[data-name="Поле"][data-control] input.fp-input')
+        box.click(button="right")
+        expect(page.locator("#btMenuEditItems")).to_be_hidden()
+
     def test_preview_escape_closes_menu(self):
         page = self.editor()
         install_menu(page)

@@ -3,6 +3,8 @@
 import re
 import unittest
 
+from test_copy_attributes import install_menu
+from test_key_layout import FIRE, GTK, MAC
 from test_module_panel import ROOT, Browser, descriptor, expect, write
 
 SCHEMA = "http://v8.1c.ru/8.1/data-composition-system/"
@@ -199,6 +201,60 @@ class DcsDefaults(Browser):
         page.evaluate("saveActive()")
         self.assertEqual(page.evaluate("[active.dirty, !!active.saving]"), [False, False])
         return self.file.read_bytes().decode("utf-8-sig").replace("\r\n", "\n")
+
+    def test_query_history_keys(self):
+        for platform in (GTK, MAC):
+            mac = platform == MAC
+            with self.subTest(mac=mac), self.session() as page:
+                page.evaluate(platform)
+                frame = self.open(page, schema(), "sets")
+                field = frame.locator(".dcs-host-query")
+                original = field.input_value()
+                field.evaluate("""el => {
+                    el.focus();
+                    el.setSelectionRange(el.value.length, el.value.length);
+                    window.calls = [];
+                    const run = document.execCommand.bind(document);
+                    document.execCommand = name => { calls.push(name); return run(name); };
+                }""")
+                page.keyboard.insert_text("1")
+                expect(field).to_have_value(original + "1")
+                # Synthetic keys have no Chromium default action. Only the frame can undo the typing.
+                fire = f"(el, args) => ({FIRE})(args)"
+                keys = {"metaKey": mac, "ctrlKey": not mac}
+                redo = ["KeyZ", "Я", 0, dict(keys, shiftKey=True)] if mac else ["KeyY", "н", 0, keys]
+                undo = ["KeyZ", "я", 0, keys]
+                self.assertFalse(field.evaluate(fire, undo)[2])
+                expect(field).to_have_value(original)
+                self.assertFalse(field.evaluate(fire, redo)[2])
+                expect(field).to_have_value(original + "1")
+                expect(field).to_be_focused()
+                self.assertEqual(field.evaluate("() => calls"), ["undo", "redo"])
+                self.assertEqual(page.evaluate("[active.history.length, active.redo.length]"), [0, 0])
+                field.blur()
+                body = frame.locator("body")
+                self.assertFalse(body.evaluate(fire, undo)[2])
+                expect(field).to_have_value(original)
+                self.assertFalse(body.evaluate(fire, redo)[2])
+                expect(field).to_have_value(original + "1")
+                self.assertEqual(body.evaluate("() => calls"), ["undo", "redo"])
+
+    def test_query_closes_window_menu(self):
+        for action in ("left", "right", "Escape"):
+            with self.subTest(action=action), self.session() as page:
+                frame = self.open(page, schema(), "sets")
+                install_menu(page)
+                field = frame.locator(".dcs-host-query")
+                menu = page.locator("#btMenuEditItems")
+                field.focus()
+                page.click("#btMenuEdit")
+                expect(menu).to_be_visible()
+                if action == "Escape":
+                    expect(field).to_be_focused()
+                    page.keyboard.press(action)
+                else:
+                    field.click(button=action)
+                expect(menu).to_be_hidden()
 
     def test_link_required(self):
         with self.session() as page:

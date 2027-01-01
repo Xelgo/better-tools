@@ -16,6 +16,7 @@ from properties import inspect_xml
 from metadata import Dump, Support, xml
 from projects import Workspace
 from storage import workspace_scope
+from test_key_layout import FIRE, GTK
 
 
 def parts(field="Поле", text="Х"):
@@ -413,6 +414,18 @@ class Appearance(unittest.TestCase):
         self.assertEqual(params["РазмерКартинки"].text, "Stretch")
         self.assertEqual(params["РежимПодсветки"].text, "Auto")
         self.assertFalse(describe(self.file.read_bytes())[0]["locked"])
+
+    def test_undo_in_rule_field(self):
+        self.file.write_bytes(form(section(item(parts()))))
+        page = self.page()
+        page.evaluate(GTK)
+        page.locator(".apList tbody tr").dblclick()
+        field = page.frame_locator("#appearance iframe").locator(".apRight")
+        field.focus()
+        page.keyboard.insert_text("1")
+        self.assertIn("1", field.input_value())
+        self.assertFalse(field.evaluate(f"(el, args) => ({FIRE})(args)", ["KeyZ", "z", 90, {}])[2])
+        expect(field).to_have_value("Х")
 
     def test_edit_value_and_auto_font(self):
         self.file.write_bytes(form(section(item(parts()))))
