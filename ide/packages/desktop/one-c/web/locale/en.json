@@ -323,6 +323,7 @@
   "В базе работают пользователи. Попросите их выйти и повторите обновление.": "Users are working in this infobase. Ask them to sign out and retry the update.",
   "В базу": "To infobase",
   "В буфере больше 32 МБ.": "Clipboard exceeds 32 MB.",
+  "В буфере обмена нет текста.": "The clipboard contains no text.",
   "В выбранной версии платформы нет ibcmd": "Selected platform version lacks ibcmd",
   "В выбранной версии платформы нет ibcmd. Включите быструю выгрузку или выберите Конфигуратор.": "The selected platform version lacks ibcmd. Enable fast export or choose Designer.",
   "В выбранной версии платформы нет ibcmd. Для дальнейшей работы выберите Конфигуратор.": "The selected platform version lacks ibcmd. Use Designer for subsequent work.",

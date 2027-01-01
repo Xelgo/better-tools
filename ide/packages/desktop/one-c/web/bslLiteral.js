@@ -103,7 +103,9 @@ window.bslLiteral = (() => {
     let text = "";
     try {
       if (paste) {
-        text = quote(target, await navigator.clipboard.readText());
+        const value = await navigator.clipboard.readText();
+        if (value === "") return status(tr("В буфере обмена нет текста."), true);
+        text = quote(target, value);
         if (target.inside) text = text.slice(1, -1);
       } else {
         await navigator.clipboard.writeText(target.source.replaceAll("\n", model.getEOL()));

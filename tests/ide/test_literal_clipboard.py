@@ -66,6 +66,23 @@ class LiteralClipboard(Browser):
                 page.evaluate("editor.getModel().undo()")
                 self.assertEqual(page.evaluate("editor.getValue()"), before)
 
+    def test_paste_empty_clipboard(self):
+        with self.session() as page:
+            self.open(page)
+            for start, end in ((4, 9), (0, 0)):
+                with self.subTest(start=start, end=end):
+                    result = page.evaluate("""async ([start, end]) => {
+                        editor.setValue('X = "abc";');
+                        selectLiteral(start, end);
+                        status("");
+                        const model = editor.getModel();
+                        const version = model.getVersionId();
+                        await literal("paste");
+                        return [model.getValue(), model.getVersionId() === version,
+                                document.querySelector("#status.error")?.textContent];
+                    }""", [start, end])
+                    self.assertEqual(result, ['X = "abc";', True, "В буфере обмена нет текста."])
+
     def test_invalid_selection_denied_and_delayed_access(self):
         with self.session() as page:
             self.open(page)
