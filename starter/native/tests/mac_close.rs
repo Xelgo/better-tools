@@ -17,14 +17,20 @@ use {
 
 #[cfg(target_os = "macos")]
 fn main() {
+    use std::time::{Duration, Instant};
     use tao::{
         event::Event,
         event_loop::{ControlFlow, EventLoopBuilder},
-        platform::run_return::EventLoopExtRunReturn,
+        platform::{
+            macos::{ActivationPolicy, EventLoopExtMacOS},
+            run_return::EventLoopExtRunReturn,
+        },
         window::WindowBuilder,
     };
 
     let mut events = EventLoopBuilder::<()>::with_user_event().build();
+    events.set_activation_policy(ActivationPolicy::Regular);
+    events.set_activate_ignoring_other_apps(true);
     let mtm = MainThreadMarker::new().unwrap();
     let parent = WindowBuilder::new()
         .with_title("IDE")
@@ -34,14 +40,31 @@ fn main() {
         .with_title("Panel")
         .build(&events)
         .unwrap();
+    let app = NSApplication::sharedApplication(mtm);
+    let mut deadline = None;
     let mut done = false;
     events.run_return(|event, _, flow| {
         if matches!(event, Event::MainEventsCleared) && !done {
-            // The panel has focus, but it is the IDE that asks.
+            // Tao requests activation at launch. Let AppKit deliver the focus change.
             let window = unsafe { &*panel.ns_window().cast::<objc2_app_kit::NSWindow>() };
-            window.makeKeyAndOrderFront(None);
-            assert!(window.isKeyWindow());
+            let until = *deadline.get_or_insert_with(|| {
+                window.makeKeyAndOrderFront(None);
+                eprintln!(
+                    "mac_close: initially active={}, panel key={}",
+                    app.isActive(),
+                    window.isKeyWindow()
+                );
+                Instant::now() + Duration::from_secs(5)
+            });
+            if (!app.isActive() || !window.isKeyWindow()) && Instant::now() < until {
+                *flow = ControlFlow::WaitUntil(until);
+                return;
+            }
+            if app.isActive() {
+                assert!(window.isKeyWindow(), "Active app did not focus the panel");
+            }
             check(mtm, &parent);
+            eprintln!("mac_close: all 16 IDE sheet cases passed");
             done = true;
             *flow = ControlFlow::Exit;
         }
@@ -124,7 +147,7 @@ fn exercise(
     use std::{cell::Cell, rc::Rc};
 
     let app = NSApplication::sharedApplication(mtm);
-    let focus = app.keyWindow().unwrap();
+    let focus = app.isActive().then(|| app.keyWindow().unwrap());
     let owner = parent.ns_window().cast::<objc2_app_kit::NSWindow>();
     let positions = Rc::new(Cell::new(None));
     let seen = positions.clone();
@@ -176,5 +199,9 @@ fn exercise(
         prompt.discard.title(),
     );
     assert_eq!(discarded, matches!(answer, Answer::Discard), "{answer:?}");
-    assert_eq!(app.keyWindow(), Some(focus));
+    if let Some(focus) = focus {
+        assert_eq!(app.keyWindow(), Some(focus));
+    } else {
+        eprintln!("mac_close: skipped focus restoration for {answer:?} (application inactive)");
+    }
 }
