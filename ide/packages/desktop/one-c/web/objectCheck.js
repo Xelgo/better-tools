@@ -30,15 +30,19 @@ window.createObjectCheck = function createObjectCheck(showProblems, refresh) {
     return {...row, severity, message, ...problemRules.classify(row.code, severity),
       search: (message + " " + row.code + " " + row.path).toLowerCase(), metadata: true};
   }
-  function replace(n, project, rows) {
+  function replace(n, project, rows, schemaRevisions) {
     const object = ownerPath(n.path);
     const previous = results.get(object);
     const owner = n.top || n === project.cfg ? n : pathOf(n).find(p => p.top);
     const objectName = (tr(project.schema.kinds[owner.kind]) || owner.kind) + "." + owner.label;
     const report = {project, object, kind: owner.kind, objectName, path: object,
       moduleName: tr("Проверка объекта"), metadata: true, items: []};
-    if (!n.top && n !== project.cfg && previous)
+    if (!n.top && n !== project.cfg && previous) {
       report.items = previous.items.filter(r => formPath(r.path) !== n.path);
+      report.schemas = previous.schemas;
+    } else if (schemaRevisions) {
+      report.schemas = new Map(Object.entries(schemaRevisions).map(([rel, rev]) => [project.project.prefix + rel, rev]));
+    }
     for (const row of rows) report.items.push(item({...row, path: project.project.prefix + row.path}, owner));
     results.set(object, report);
     return report;
@@ -71,7 +75,11 @@ window.createObjectCheck = function createObjectCheck(showProblems, refresh) {
     drafts(report);
     refresh();
   }
-  function changed(paths, reset = () => false) {
+  // A file watcher may notify us of our own save after a new check has already read that version.
+  function outdated(report, path, revision) {
+    return !revision || report.schemas?.get(path) !== revision;
+  }
+  function changed(paths, reset = () => false, schemaRevisions) {
     let redraw = false;
     // 一批文件变化只重绘一次。配置树重建后，已删除对象的旧结果不能再用于跳转。
     for (const project of projects.nodes) {
@@ -94,9 +102,16 @@ window.createObjectCheck = function createObjectCheck(showProblems, refresh) {
     for (const path of paths) {
       const object = ownerPath(path);
       if (!object) continue;
-      if (job && projects.forPath(path) === job.project) job.changed.add(object);
+      const revision = schemaRevisions?.get(path);
+      if (job && projects.forPath(path) === job.project) {
+        if (!revision) job.changed.add(object);
+        else {
+          if (!job.schemas.has(object)) job.schemas.set(object, new Map());
+          job.schemas.get(object).set(path, revision);
+        }
+      }
       const report = results.get(object);
-      if (report && markStale(report, scopeOf(path))) redraw = true;
+      if (report && outdated(report, path, revision) && markStale(report, scopeOf(path))) redraw = true;
     }
     if (redraw) refresh();
   }
@@ -138,7 +153,7 @@ window.createObjectCheck = function createObjectCheck(showProblems, refresh) {
     const total = list.length;
     if (project.project.kind === "extension") list.unshift(project.cfg);
     const controller = new AbortController();
-    job = {project, controller, changed: new Set()};
+    job = {project, controller, changed: new Set(), schemas: new Map()};
     const {signal} = controller;
     let count = 0, done = 0, checked = 0, failed = 0, failure, skipped = false, timer;
     progress.parentNode.hidden = false;
@@ -157,11 +172,13 @@ window.createObjectCheck = function createObjectCheck(showProblems, refresh) {
           failed++;
           failure ??= target.label + " · " + (result.error || tr("Объект удалён"));
         } else {
-          const report = replace(target, project, result.findings);
+          const report = replace(target, project, result.findings, result.schemaRevisions);
           if (target !== project.cfg) checked++;
           count += result.findings.length;
           if (drafts(report)) skipped = true;
-          if (job.reset || job.changed.has(object)) markStale(report, object);
+          const events = job.schemas.get(object);
+          if (job.reset || job.changed.has(object) || events && [...events].some(([path, rev]) => outdated(report, path, rev)))
+            markStale(report, object);
         }
         done++;
         if (!timer) timer = setTimeout(() => {
@@ -200,6 +217,11 @@ window.createObjectCheck = function createObjectCheck(showProblems, refresh) {
       const owner = await resolveFileNode(ownerPath(path));
       if (owner) await showInTree(owner);
       return status(row.message, true, false);
+    }
+    if (row.dcs && node?.kind === "dcs") {
+      const t = await show(node, "dcs");
+      if (t?.ready && t === active) dcsEditor.reveal(t, row.dcs);
+      return;
     }
     const form = node?.kind === "xml" && isForm(node.parent);
     if (row.module || row.code === "xml" || row.code === "structure" || !node ||
