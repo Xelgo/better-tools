@@ -96,6 +96,20 @@ class StarterAreas(contract.Native):
                 self.assertEqual(self.both("settings", root), [saved, saved])
                 self.assertEqual(self.call("python", "settings", alias), saved)
 
+    @unittest.skipUnless(sys.platform == "darwin", "macOS workspace marker with a decomposed path")
+    def test_existing_workspace_key(self):
+        root = self.root / "Мой учёт"
+        local = root / ".BetterTools"
+        local.mkdir(parents=True)
+        saved = unicodedata.normalize("NFD", str(root))
+        marker = dict(workspacePath=saved, storageId="ab" * 16)
+        (local / "workspace-id.json").write_text(json.dumps(marker), "utf8")
+        key = sha256(os.fsencode(saved)).hexdigest()
+        first, second = self.both("settings", root)
+        self.assertEqual(first, second)
+        self.assertEqual(first["workspacePath"], saved)
+        self.assertEqual(self.rows(), {key: first["port"]})
+
     def test_key_of_paths(self):
         link(self.root / "link", self.parent)
         long = self.root.joinpath(*["д" * 60] * 5)

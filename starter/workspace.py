@@ -15,7 +15,7 @@ BASE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BASE / "ide/packages/desktop/one-c"))
 import proxy
 from platform_paths import executable
-from storage import prepare_private_dir, profile, root_key, runtime, workspace_scope
+from storage import prepare_private_dir, profile, root_key, runtime, workspace_path, workspace_scope
 from workspace_mcp import client_config, reader_lock, settings
 
 
@@ -153,7 +153,7 @@ def main():
         if action == "settings":
             command.add_argument("--forget", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
-    root = args.root.resolve()
+    root = workspace_path(args.root.resolve())
     if getattr(args, "forget", False):
         settings(root, forget=True)
         return {}

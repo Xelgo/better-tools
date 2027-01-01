@@ -3,6 +3,8 @@
 mod words;
 mod language;
 #[cfg(target_os = "macos")]
+mod mac_path;
+#[cfg(target_os = "macos")]
 mod menu;
 mod analyzer;
 mod app;
