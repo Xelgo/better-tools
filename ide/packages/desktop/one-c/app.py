@@ -343,7 +343,7 @@ def document(dump, rel, raw, *, renames=(), copied=None, form_paths=None, defer_
     elif spreadsheet.is_template(Path(rel)):
         schema = dcs.read(raw)
         if schema is None:
-            doc['sheet'] = spreadsheet.project(raw)
+            doc['sheet'] = spreadsheet.project(raw, min_rows=spreadsheet.EDITOR_ROWS)
             doc['sheet']['styleColors'] = dump.preview_colors(
                 fmt[key] for fmt in doc['sheet']['formats']
                 for key in ('textColor', 'backColor', 'borderColor') if key in fmt)

@@ -15,19 +15,18 @@
 .sheetBar button[aria-pressed=true] {background:var(--active);color:var(--accent)}
 .sheetBar .sep {margin:0 3px}
 #sheetArea {width:clamp(130px,12vw,215px)}
-#sheetSize {width:55px}
 #sheetAddress {min-width:76px;font-variant-numeric:tabular-nums; text-align:center; color:var(--accent)}
 #sheetSearch {width:135px}
 #sheetValue {flex:1;min-width:80px;resize:vertical;max-height:25vh;line-height:19px;white-space:pre}
 #sheetValue:disabled, #sheetType:disabled {opacity:1;color:var(--fg);background:var(--sidebg)}
 #sheetLock {color:var(--muted);padding:0 5px;white-space:nowrap}
-#sheetViewport {flex:1;min-height:0;overflow:auto;position:relative;background:#edf0f3;outline:none}
-#sheetViewport[data-scale="fit"] {scrollbar-gutter:stable; background:white}
+#sheetViewport {flex:1;min-height:0;overflow:auto;position:relative;background:var(--sidebg);outline:none}
+#sheetViewport[data-scale="fit"] {scrollbar-gutter:stable}
 #sheetViewport[data-scale="whole"] {overflow:hidden}
 #sheetViewport:is([data-scale="fit"],[data-scale="whole"]) #sheetGrid {overflow:clip}
 #sheetViewport[data-scale="whole"] #sheetGrid {margin-inline:auto}
 #sheetGrid {
-  --rail:116px; --gutter:158px; position:relative; background:white; color:#111;
+  --rail:0px; --gutter:42px; position:relative; background:white; color:#111;
   font:10pt Arial,sans-serif; isolation:isolate; user-select:none;
 }
 .mxCell,.mxNum,.mxCol,.mxArea,.mxEdge,.mxCorner,.mxTitle {position:absolute;box-sizing:border-box}
@@ -40,26 +39,25 @@
 .mxCell.filled:not(.wrap):not(.cut) {overflow:visible;z-index:1}
 .mxCell.filled:not(.wrap):not(.cut)>span {pointer-events:none}
 .mxCell.picked {outline:2px solid #1376d1;outline-offset:-2px;z-index:3}
-.mxCell.inRange {background-color:#d7eaff!important}
 .mxCell.changed::before {content:"";position:absolute;right:0;top:0;border:4px solid transparent;border-right-color:#b3357c;border-top-color:#b3357c}
 .mxNums,.mxHeading {position:sticky;pointer-events:none;z-index:5}
 .mxNums {left:0;width:var(--gutter);height:100%;background:#f5f8fc}
-.mxHeading {top:0;height:21px;background:#f5f8fc;z-index:7}
+.mxHeading {top:0;height:var(--heading);background:#f5f8fc;z-index:7}
 .mxCorner,.mxNum,.mxCol,.mxArea,.mxTitle {
   font:11px 'Segoe UI',sans-serif;display:flex;align-items:center;justify-content:center;
-  background:linear-gradient(#f8fbff,#e8eff9);color:#364b6a;border-right:1px solid #b1c2dc;
-  border-bottom:1px solid #becce1;overflow:hidden;white-space:nowrap;pointer-events:auto
+  background:#f1f4f8;color:#475670;border-right:1px solid #cdd5df;
+  border-bottom:1px solid #cdd5df;overflow:hidden;white-space:nowrap;pointer-events:auto
 }
 .mxCorner {position:sticky;left:0;width:var(--gutter);height:100%;z-index:1;font-weight:600}
 .mxCol {height:100%;top:0}
 .mxNum {width:42px;left:var(--rail)}
 .mxNum.sel,.mxCol.sel {background:#b6d7ff;color:#112e54;font-weight:bold}
-.mxArea,.mxTitle {background:#f4f8ff;justify-content:flex-start;align-items:flex-start;cursor:pointer;padding:1px 4px;border-radius:0}
+.mxArea,.mxTitle {background:#edf4fc;justify-content:flex-start;align-items:center;cursor:pointer;padding:1px 4px;border-radius:0}
 .mxArea:hover,.mxTitle:hover {background:#dcecff}
 .mxArea {border-top:1px solid #96afcd}
 .mxTitle {height:20px}
-.mxEdge {border-top:1px solid #ed4646;z-index:2;pointer-events:none}
-.mxEdge.vert {border:0;border-left:1px solid #ed4646}
+.mxEdge {border-top:1px solid #d94b4b;z-index:2;pointer-events:none}
+.mxEdge.vert {border:0;border-left:1px solid #d94b4b}
 #sheetDialog,#sheetBorderDialog {border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--fg);padding:18px}
 #sheetDialog::backdrop,#sheetBorderDialog::backdrop {background:#17233755}
 #sheetBorderDialog[open] {display:grid;gap:12px}
@@ -94,3 +92,50 @@
 #printPosition {font-variant-numeric:tabular-nums}
 #printError {margin:20px auto;text-align:center}
 .printNote {font-size:var(--control);color:var(--muted);padding:8px 12px;margin:0}
+
+#sheet {container-type:inline-size}
+#sheet .sheetBar {gap:3px 4px;padding:4px 8px}
+#sheet .sheetBar button {min-width:26px;height:26px;justify-content:center;gap:5px}
+#sheet .sheetBar .sep {height:17px;width:1px;background:var(--line)}
+.sheetBar [data-icon]:is(span) {display:inline-flex}
+.sheetBar svg {width:16px;height:16px}
+#sheetFace {width:clamp(100px,14cqw,170px)}
+#sheetSize {width:54px}
+#sheetZoom {width:110px}
+#sheetAddress {font-weight:600}
+#sheetSelection {font-variant-numeric:tabular-nums;color:var(--muted);white-space:nowrap}
+.mxColor {display:grid;place-items:center;position:relative;width:26px;height:26px;border-radius:4px;padding-bottom:4px}
+.mxColor:hover {background:var(--hover)}
+.mxColor::after {content:"";position:absolute;inset:auto 4px 1px;height:4px;background:var(--sample);box-shadow:0 0 0 1px #8885}
+.sheetBar .mxColor input {position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
+.mxColor:focus-within {outline:1px solid var(--accent)}
+.mxColor:has(:disabled) {opacity:.45}
+@container (max-width: 860px) {
+  #sheet :is(#sheetBorders,#sheetPrint,#sheetProps) {font-size:0;gap:0}
+  #sheet .sheetBar {gap:2px}
+  #sheetArea {width:120px}
+  #sheetSearch {width:102px}
+}
+#sheetGrid {box-shadow:0 1px 5px #14253f20}
+#sheetGrid.noGrid .mxCell {box-shadow:none}
+.mxCell.inRange::after {content:"";position:absolute;inset:0;background:#1978df22;pointer-events:none}
+.mxCell .mxSpill {overflow:hidden;pointer-events:none}
+.mxCol:hover,.mxNum:hover,.mxCorner:hover {background:#e2ebf6}
+.mxCorner {cursor:pointer}
+.mxArea {color:#254d79;font-weight:500}
+.mxArea.sel {background:#c9e2ff}
+.mxCol,.mxNum {touch-action:none}
+.mxGrip {position:absolute;z-index:1}
+.mxCol .mxGrip {inset:0 0 0 auto;width:min(5px,30%);cursor:col-resize}
+.mxNum .mxGrip {inset:auto 0 0;height:min(4px,30%);cursor:row-resize}
+.mxGrip:hover {background:#247cd8}
+.mxGuide {position:absolute;pointer-events:none;z-index:9;background:#1376d1;color:#fff}
+.mxGuide span {background:inherit;position:absolute;padding:3px 6px;border-radius:3px;white-space:nowrap;font:12px Arial,sans-serif}
+.mxDrawing {position:absolute;pointer-events:none;z-index:2;white-space:pre-wrap;overflow:hidden}
+.mxDrawing img {display:block;width:100%;height:100%}
+#sheetGrid .mxInput {
+  position:absolute;z-index:4;box-sizing:border-box;padding:1px 3px;resize:none;
+  margin:0;border:0;border-radius:0;outline:2px solid #1376d1;outline-offset:-1px;
+  min-height:20px;line-height:1.2;background:white;color:#111;box-shadow:0 2px 6px #14253f30;
+  user-select:text;max-height:50vh;
+}
