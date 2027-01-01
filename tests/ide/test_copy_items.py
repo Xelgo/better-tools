@@ -592,6 +592,64 @@ class CopyItems(unittest.TestCase):
         self.assertEqual(page.evaluate("messages.filter(m => m.action === 'clipboard').map(m => m.data.mime)"),
                          [copy["mime"]])
 
+    def test_menu_form_history(self):
+        original = self.file.read_bytes()
+        page = self.editor()
+        install_menu(page)
+        part = page.locator("#outline .part")
+        part.get_by_text("Поле", exact=True).click()
+        edit(page, "Copy")
+        expect(page.locator("#status")).to_contain_text("Скопировано элементов — 1")
+        edit(page, "Paste")
+        copy = part.get_by_text("Поле1", exact=True)
+        expect(copy).to_be_visible()
+        copy.click()
+        edit(page, "Undo")
+        expect(copy).to_have_count(0)
+        edit(page, "Redo")
+        expect(copy).to_be_visible()
+        page.frame_locator("#preview iframe").locator('[data-name="Поле1"][data-control] input.fp-input').click()
+        edit(page, "Undo")
+        expect(copy).to_have_count(0)
+        self.assertFalse(page.evaluate("active.dirty"))
+        page.evaluate("saveActive()")
+        page.wait_for_function("!active.dirty && !active.saving")
+        self.assertEqual(self.file.read_bytes(), original)
+
+    def test_menu_text_history(self):
+        page = self.editor()
+        install_menu(page)
+        page.locator("#outline .part").get_by_text("Поле", exact=True).click()
+        field = page.locator("#filterOutline")
+        field.click()
+        page.keyboard.insert_text("Поле")
+        expect(field).to_have_value("Поле")
+        edit(page, "Undo")
+        expect(field).to_have_value("")
+        edit(page, "Redo")
+        expect(field).to_have_value("Поле")
+
+    def test_preview_click_closes_menu_and_selects_item(self):
+        page = self.editor()
+        install_menu(page)
+        page.locator("#outline .part").get_by_text("Состав", exact=True).click()
+        page.click("#btMenuEdit")
+        expect(page.locator("#btMenuEditItems")).to_be_visible()
+        page.frame_locator("#preview iframe").locator('[data-name="Поле"][data-control] input.fp-input').click()
+        expect(page.locator("#btMenuEditItems")).to_be_hidden()
+        expect(page.locator("#outline .picked")).to_have_text("Поле")
+
+    def test_preview_escape_closes_menu(self):
+        page = self.editor()
+        install_menu(page)
+        box = page.frame_locator("#preview iframe").locator('[data-name="Поле"][data-control] input.fp-input')
+        box.click()
+        page.click("#btMenuEdit")
+        expect(page.locator("#btMenuEditItems")).to_be_visible()
+        expect(box).to_be_focused()
+        page.keyboard.press("Escape")
+        expect(page.locator("#btMenuEditItems")).to_be_hidden()
+
     def test_menu_on_preview_fields(self):
         field = '<InputField name="Поле" id="55"/>'
         multiline = ('<InputField name="Заметка" id="95"><DataPath>Образец</DataPath>'
@@ -662,6 +720,10 @@ class CopyItems(unittest.TestCase):
         page.evaluate("editor.setPosition({lineNumber:1, column:1})")
         edit(page, "Paste")
         page.wait_for_function("editor.getModel().getLineContent(1) === '&НаКлиенте&НаКлиенте'")
+        edit(page, "Undo")
+        self.assertEqual(page.evaluate("editor.getModel().getLineContent(1)"), "&НаКлиенте")
+        edit(page, "Redo")
+        self.assertEqual(page.evaluate("editor.getModel().getLineContent(1)"), "&НаКлиенте&НаКлиенте")
 
     def test_menu_preserves_clipboard_on_property_checkbox(self):
         page = self.editor()
