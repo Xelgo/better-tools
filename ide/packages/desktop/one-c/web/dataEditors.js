@@ -46,9 +46,9 @@ window.visualShortcut = function visualShortcut(t, event) {
   const input = $(search[t?.mode] || "subsystemSearch");
   if (event.code === "KeyF" && input) return () => { input.focus(); input.select(); };
   if (!["KeyZ","KeyY"].includes(event.code)) return;
-  // Поиск и поля вне редактора хранят свою историю. Панели свойств и структуры можно отсоединить.
+  // Ввод в ячейке, поиск и поля вне редактора хранят свою историю. Панели свойств и структуры можно отсоединить.
   const field = event.target.closest?.("input:not([type=checkbox], [type=radio]), textarea, [contenteditable]");
-  if (field && (field.matches("input[type=search], #filter") || !field.closest("#work, #inspector, #structure"))) return;
+  if (field && (field.matches("input[type=search], #filter, .mxInput") || !field.closest("#work, #inspector, #structure"))) return;
   const undoable = t?.mode === "rights" ? !event.target.matches("textarea") :
     t?.doc || t?.mode === "dcs" || (search[t?.mode] && event.target !== input);
   if (undoable)
