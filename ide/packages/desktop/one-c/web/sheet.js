@@ -553,13 +553,10 @@ window.sheetEditor = (() => {
     if (dest) {
       e.preventDefault();
       select(t,...dest,e.shiftKey,"cell");
-    } else if (e.ctrlKey && e.code==="KeyC") {
-      e.preventDefault();
-      navigator.clipboard.writeText(display(model(t,r,c))).catch(()=>status(tr("Не удалось скопировать ячейку"),true));
     } else if (!field.disabled && (e.key==="Delete" || e.key==="Backspace")) {
       e.preventDefault();
       cellChange({value:"",type:"Text"});
-    } else if (!field.disabled && (e.key==="F2" || e.key==="Enter" || e.key.length===1 && !e.ctrlKey && !e.altKey)) {
+    } else if (!field.disabled && (e.key==="F2" || e.key==="Enter" || e.key.length===1 && !e.ctrlKey && !e.metaKey && !e.altKey)) {
       e.preventDefault();
       field.focus();
       field.select();
@@ -570,11 +567,8 @@ window.sheetEditor = (() => {
     }
   };
   let editSession;
-  viewport.onpaste=e=>{
-    if (!valid(active) || field.disabled || e.target!==viewport) return;
-    e.preventDefault();
-    cellChange({value:e.clipboardData.getData("text/plain").replace(/\r\n?/g,"\n")});
-  };
+  window.bindSheetClipboard({viewport,valid,readOnly,range,selection,extent,checkSelection,
+    row,columns,key,model,display,change});
   field.onfocus=()=>{editSession={};};
   field.oninput=()=>cellChange({value:field.value},editSession);
   field.onkeydown=e=>{

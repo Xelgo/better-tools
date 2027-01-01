@@ -308,6 +308,63 @@ class SheetCommands(Browser):
             cells = project((self.root / PATH).read_bytes())["rows"][0]["cells"]
             self.assertEqual([cells[c]["value"] for c in range(3)], ["А\nБ\n"] * 3)
 
+    def test_clipboard_range(self):
+        (self.root / PATH).write_bytes(SAMPLES["Новый"])
+        with self.session() as page:
+            open_sheet(page)
+
+            def transfer(action, text=None):
+                return page.locator("#sheetViewport").evaluate("""(el, [action, text]) => {
+                    if (text !== null || action === "copy") window.clip = new DataTransfer();
+                    if (text !== null) window.clip.setData("text/plain", text);
+                    el.dispatchEvent(new ClipboardEvent(action, {clipboardData: window.clip, bubbles: true,
+                                                                 cancelable: true}));
+                    return window.clip.getData("text/plain");
+                }""", [action, text])
+
+            select(page, 'cell="4:2"')
+            transfer("paste", "11\t12\r\n21\t22\r\n")
+            select(page, 'cell="5:3"', 'cell="4:2"')
+            self.assertEqual(transfer("copy"), "11\t12\n21\t22")
+            select(page, 'cell="4:5"')
+            transfer("paste")
+            page.click("#undoDraft")
+            self.assertEqual(len(page.evaluate("Object.keys(active.changes)")), 4)
+            page.click("#redoDraft")
+            select(page, 'cell="4:7"')
+            transfer("paste", 'A\t\t"С\tкавычкой ""\nвнутри"\n1\t2\t3')
+            select(page, 'cell="4:9"', 'cell="5:9"')
+            transfer("copy")
+            select(page, 'cell="0:1"')
+            transfer("paste")
+            select(page, 'cell="0:3"')
+            before = page.evaluate("active.changes")
+            transfer("paste", "Строка\tНеверный\x01текст")
+            expect(page.locator("#status")).to_contain_text("Недопустимое содержимое")
+            self.assertEqual(page.evaluate("active.changes"), before)
+            save(page)
+            rows = project((self.root / PATH).read_bytes())["rows"]
+            for col in (2, 5):
+                self.assertEqual([rows[r]["cells"][c]["value"] for r in (4, 5) for c in (col, col + 1)],
+                                 ["11", "12", "21", "22"])
+            self.assertNotIn(8, rows[4]["cells"])
+            self.assertEqual(rows[0]["cells"][1]["value"], 'С\tкавычкой "\nвнутри')
+            self.assertEqual(rows[1]["cells"][1]["value"], "3")
+
+    def test_reject_partial_paste(self):
+        with self.session() as page:
+            open_sheet(page)
+            for target, reason in (("0:0", "объединения"), ("3:4", "только для чтения"), ("6:7", "границы")):
+                select(page, f'cell="{target}"')
+                page.locator("#sheetViewport").evaluate(r"""el => {
+                    const data = new DataTransfer();
+                    data.setData("text/plain", "1\t2\n3\t4");
+                    el.dispatchEvent(new ClipboardEvent("paste", {clipboardData: data, bubbles: true}));
+                }""")
+                expect(page.locator("#status")).to_contain_text(reason)
+                self.assertFalse(page.evaluate("active.dirty"))
+                self.assertEqual(page.evaluate("active.changes"), {})
+
     def test_xml_lock_reason(self):
         raw = SHEET.replace(b"<row>", b"<row><columnsID>missing</columnsID>", 1)
         (self.root / PATH).write_bytes(raw)
