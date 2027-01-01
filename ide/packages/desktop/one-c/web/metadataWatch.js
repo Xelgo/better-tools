@@ -424,7 +424,7 @@ window.watchMetadata = () => {
   }
 
   /** Schemas, spreadsheets, rights and other documents with their own editors. */
-  async function updateVisual(t) {
+  async function updateVisual(t, schemaRevisions) {
     t.pendingMetadata = true;
     // A window over the document would write its answer into the new version.
     const busy = () => editing(t) || (active === t && document.querySelector("dialog[open]"));
@@ -434,6 +434,7 @@ window.watchMetadata = () => {
     const doc = await api("document", t.path);
     if (!tabs.includes(t) || busy() || t.revision !== revision || projects.forPath(t.path) !== project) return;
     t.pendingMetadata = false;
+    if (t.mode === "dcs") schemaRevisions?.set(t.path, doc.revision);
     if (doc.revision === revision) return;
     if (t.mode === "dcs") {
       dcsEditor.prepare(t, doc);
@@ -581,6 +582,7 @@ window.watchMetadata = () => {
         }
       }
     }
+    const schemaRevisions = new Map();
     for (const t of tabs.filter(watched)) {
       if (!tabs.includes(t)) continue;
       const project = projects.forPath(t.path);
@@ -590,7 +592,7 @@ window.watchMetadata = () => {
       const other = loaded.get(t.path);
       if (t.mode === "xml" && other && other !== t && !editing(other)) continue;
       try {
-        await (t.model ? updateText(t, reset(project) || changes.paths.includes(t.path)) : updateVisual(t));
+        await (t.model ? updateText(t, reset(project) || changes.paths.includes(t.path)) : updateVisual(t, schemaRevisions));
       } catch (error) {
         failed(t);
         if (active === t) status(error.message, true);
@@ -617,7 +619,7 @@ window.watchMetadata = () => {
       }
     }
     void window.bslDiagnostics?.filesChanged(changed, reset);
-    window.objectCheck?.changed(changed, reset);
+    window.objectCheck?.changed(changed, reset, schemaRevisions);
     void serverCalls.refresh(changes, changed, manual);
     // A window opened meanwhile has kept some cards as they were. Read the same changes after it is closed.
     if ($("metadataDialog").open) return;

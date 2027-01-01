@@ -7,6 +7,7 @@ form-validate 1.19). Both are under MIT: licenses/BSLEdit/LICENSE, licenses/cc-1
 from language import current as ui_language, tr
 from collections import defaultdict
 from difflib import get_close_matches
+from hashlib import sha256
 import re
 from stat import S_ISREG
 from unicodedata import normalize
@@ -161,6 +162,7 @@ class Check:
         self.dump = dump
         self.cache = {} if cache is None else cache
         self.findings, self.seen = [], set()
+        self.schema_revisions = {}
         self.trees, self.broken, self.files, self.uuids, self.texts = {}, {}, set(), {}, {}
         self.shared = set()
         self.objects, self.extension, self.base = None, False, None
@@ -212,7 +214,11 @@ class Check:
         if rel not in self.trees:
             self.trees[rel] = None
             try:
-                self.trees[rel] = Tree(self.dump.path(rel).read_bytes())
+                raw = self.dump.path(rel).read_bytes()
+                self.trees[rel] = Tree(raw)
+                if self.ide and self.trees[rel].root.tag == "DataCompositionSchema":
+                    # Match the document revision using the exact bytes that the checker saw.
+                    self.schema_revisions[rel] = sha256(raw).hexdigest()
             except expat.ExpatError as error:
                 reason = expat.errors.messages.get(error.code, error)
                 self.broken[rel] = "error", "xml", tr("Файл не читается как XML: {reason}.", {'reason': format(reason)}), error.lineno
@@ -668,8 +674,11 @@ class Check:
         rows = sorted(self.findings, key=lambda r: (r["severity"] != "error", r["path"], r["line"] or 0))
         errors = sum(r["severity"] == "error" for r in rows)
         end = offset + limit
-        return dict(project=project, fqn=fqn, state="checked", files=len(self.files), total=len(rows), errors=errors,
-                    warnings=len(rows) - errors, findings=rows[offset:end], nextOffset=end if end < len(rows) else None)
+        result = dict(project=project, fqn=fqn, state="checked", files=len(self.files), total=len(rows), errors=errors,
+                      warnings=len(rows) - errors, findings=rows[offset:end], nextOffset=end if end < len(rows) else None)
+        if self.schema_revisions:
+            result["schemaRevisions"] = self.schema_revisions
+        return result
 
 
 class FormCheck:

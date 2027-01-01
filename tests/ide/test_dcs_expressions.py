@@ -3,7 +3,7 @@ import unittest
 
 from test_module_panel import Browser, descriptor, expect, write
 from test_dcs_defaults import FILE, schema
-from test_object_problems import menu
+from test_object_problems import STALE, menu
 from dcs_expressions import check, draft
 
 
@@ -88,3 +88,25 @@ class ReportProblems(Browser):
             expect(entries).to_have_count(0)
             self.assertEqual((self.root / FILE).read_text("utf-8-sig"),
                              original.replace("Выручка + )", "Выручка + 1").replace("НетТакогоПоля", "Себестоимость"))
+
+            # Deliver the save notification after the check even on a fast reader.
+            page.evaluate("""path => {
+                const changed = objectCheck.changed;
+                objectCheck.changed = (paths, ...args) => {
+                    changed(paths, ...args);
+                    if (paths.has(path)) window.schemaObserved = true;
+                };
+            }""", FILE)
+
+            def delayed_event(route):
+                response = route.fetch()
+                data = response.json()
+                data.update(paths=[FILE], roots=[], reset=False)
+                route.fulfill(response=response, json=data)
+
+            with self.polled(page, "**/api/source-changes?*", delayed_event):
+                page.wait_for_function("() => window.schemaObserved")
+                expect(entries).to_have_count(0)
+                write(self.root, FILE, original)
+                expect(entries).to_have_count(1)
+                expect(entries).to_contain_text(STALE)
