@@ -592,6 +592,33 @@ class CopyItems(unittest.TestCase):
         self.assertEqual(page.evaluate("messages.filter(m => m.action === 'clipboard').map(m => m.data.mime)"),
                          [copy["mime"]])
 
+    def test_menu_on_preview_fields(self):
+        field = '<InputField name="Поле" id="55"/>'
+        multiline = ('<InputField name="Заметка" id="95"><DataPath>Образец</DataPath>'
+                     '<MultiLine>true</MultiLine><Height>3</Height></InputField>')
+        self.file.write_bytes(self.file.read_bytes().replace(field.encode(), (field + multiline).encode()))
+        page = self.editor()
+        install_menu(page)
+        frame = page.frame_locator("#preview iframe")
+        for name, tag in (("Поле", "input.fp-input"), ("Заметка", "textarea")):
+            with self.subTest(name=name):
+                box = frame.locator(f'[data-name="{name}"][data-control] {tag}')
+                box.click()
+                expect(box).to_be_focused()
+                expect(page.locator("#outline .picked")).to_have_text(name)
+                box.evaluate('el => { el.value = "Текст"; el.setSelectionRange(1, 4); }')
+                edit(page, "Copy")
+                self.assertEqual(page.evaluate("navigator.clipboard.readText()"), "екс")
+                box.click()
+                expect(box).to_be_focused()
+                edit(page, "Copy")
+                expect(page.locator("#status")).to_contain_text("Скопировано элементов — 1")
+                self.assertEqual(page.evaluate("navigator.clipboard.readText()"), name)
+                box.click()
+                expect(box).to_be_focused()
+                edit(page, "Paste")
+                expect(page.locator("#outline .part").get_by_text(name + "1", exact=True)).to_be_visible()
+
     def test_window_menu_preserves_clipboard_and_edits_text(self):
         page = self.editor()
         install_menu(page)
@@ -634,6 +661,27 @@ class CopyItems(unittest.TestCase):
         page.evaluate("editor.setPosition({lineNumber:1, column:1})")
         edit(page, "Paste")
         page.wait_for_function("editor.getModel().getLineContent(1) === '&НаКлиенте&НаКлиенте'")
+
+    def test_menu_preserves_clipboard_on_property_checkbox(self):
+        page = self.editor()
+        install_menu(page)
+        page.locator("#outline .part").get_by_text("Поле", exact=True).click()
+        if not page.locator("#palette").is_visible():
+            page.keyboard.press("F4")
+        toggle = page.locator('#palette input[type="checkbox"]:enabled:visible').first
+        toggle.focus()
+        expect(toggle).to_be_focused()
+        page.evaluate("""async () => {
+            await navigator.clipboard.writeText("Марка");
+            window.commands = [];
+            document.execCommand = op => commands.push(op);
+        }""")
+        page.keyboard.press("ControlOrMeta+c")
+        self.assertEqual(page.evaluate("navigator.clipboard.readText()"), "Марка")
+        edit(page, "Copy")
+        edit(page, "Cut")
+        self.assertEqual(page.evaluate("commands"), [])
+        self.assertEqual(page.evaluate("navigator.clipboard.readText()"), "Марка")
 
     def test_menu_number_field_uses_native_commands(self):
         page = self.editor()
