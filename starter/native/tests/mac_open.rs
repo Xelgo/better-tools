@@ -11,61 +11,11 @@ mod close_alert;
 #[allow(dead_code)]
 mod launch;
 
-// Compare AppKit's handling of the same reopen Apple event with and without a sheet.
-#[cfg(target_os = "macos")]
-fn probe_reopen(app: &objc2_app_kit::NSApplication) {
-    use objc2::{
-        ClassType, msg_send,
-        rc::Retained,
-        runtime::{AnyObject, Bool, Imp, Sel},
-        sel,
-    };
-    use objc2_app_kit::NSApplication;
-    use objc2_foundation::{NSAppleEventDescriptor as Descriptor, NSAppleEventSendOptions};
-    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
-
-    static CALLED: AtomicBool = AtomicBool::new(false);
-    unsafe extern "C-unwind" fn observe(
-        _: &AnyObject,
-        _: Sel,
-        _: &NSApplication,
-        visible: Bool,
-    ) -> Bool {
-        CALLED.store(true, Relaxed);
-        visible
-    }
-    let delegate = app.delegate().unwrap();
-    let class = AsRef::<AnyObject>::as_ref(&*delegate).class();
-    let method = class
-        .instance_method(sel!(applicationShouldHandleReopen:hasVisibleWindows:))
-        .unwrap();
-    let target = Descriptor::currentProcessDescriptor();
-    // kCoreEventClass, kAEReopenApplication, kAutoGenerateReturnID, kAnyTransactionID.
-    let event: Retained<Descriptor> = unsafe {
-        msg_send![Descriptor::class(), appleEventWithEventClass: u32::from_be_bytes(*b"aevt"),
-            eventID: u32::from_be_bytes(*b"rapp"), targetDescriptor: &*target,
-            returnID: -1i16, transactionID: 0i32]
-    };
-    CALLED.store(false, Relaxed);
-    let hook: unsafe extern "C-unwind" fn(&AnyObject, Sel, &NSApplication, Bool) -> Bool = observe;
-    // Observe only this synchronous send to ourselves, preserving tao's return value.
-    let original = unsafe { method.set_implementation(std::mem::transmute::<_, Imp>(hook)) };
-    let reply =
-        event.sendEventWithOptions_timeout_error(NSAppleEventSendOptions::WaitForReply, 2.0);
-    unsafe { method.set_implementation(original) };
-    eprintln!(
-        "mac_open: rapp modal={} reply={} delegate={}",
-        app.modalWindow().is_some(),
-        reply.is_ok(),
-        CALLED.load(Relaxed)
-    );
-}
-
 #[cfg(target_os = "macos")]
 fn main() {
     use objc2::MainThreadMarker;
     use objc2_app_kit::{NSApplication, NSApplicationDelegate, NSModalPanelRunLoopMode};
-    use objc2_foundation::{NSArray, NSRunLoop, NSString, NSTimer, NSURL};
+    use objc2_foundation::{NSArray, NSDefaultRunLoopMode, NSRunLoop, NSString, NSTimer, NSURL};
     use std::{path::PathBuf, ptr::NonNull, sync::mpsc, time::Duration};
     use tao::{
         event::Event,
@@ -87,9 +37,23 @@ fn main() {
     // A window with a command-line target skips launch::opened().
     assert!(launch::late().is_empty());
     let mut done = false;
+    let mut opened = Vec::new();
     events.run_return(|event, _, flow| {
+        let _callback = launch::callback();
+        if let Event::Opened { urls } = event {
+            opened.extend(urls.iter().map(|url| url.to_file_path().unwrap()));
+            *flow = ControlFlow::Exit;
+            return;
+        }
         if matches!(event, Event::MainEventsCleared) && !done {
-            probe_reopen(&NSApplication::sharedApplication(mtm));
+            // Some sheets and panels have no modalWindow. The mutex is still held.
+            let app = NSApplication::sharedApplication(mtm);
+            assert!(app.modalWindow().is_none());
+            let file = NSURL::fileURLWithPath_isDirectory(&NSString::from_str("/panel.bsl"), false);
+            app.delegate()
+                .unwrap()
+                .application_openURLs(&app, &NSArray::from_slice(&[&*file]));
+            assert_eq!(launch::pending(), [PathBuf::from("/panel.bsl")]);
             for discard in [false, true] {
                 let prompt =
                     close_alert::new(mtm, "Unsaved changes", "Cancel", "Close without saving");
@@ -97,7 +61,6 @@ fn main() {
                 let drive = block2::RcBlock::new(move |_: NonNull<NSTimer>| {
                     let app = NSApplication::sharedApplication(mtm);
                     assert_eq!(app.modalWindow().as_deref(), Some(&*sheet.alert.window()));
-                    probe_reopen(&app);
                     let delegate = app.delegate().unwrap();
                     let file =
                         |path| NSURL::fileURLWithPath_isDirectory(&NSString::from_str(path), false);
@@ -126,17 +89,41 @@ fn main() {
                     NSRunLoop::mainRunLoop().addTimer_forMode(&timer, NSModalPanelRunLoopMode);
                 }
                 assert_eq!(prompt.run(&window), discard);
-                assert_eq!(
-                    launch::pending(),
-                    [PathBuf::from("/a b.bsl"), PathBuf::from("/second.bsl")]
-                );
+                let paths = launch::pending();
+                let expected = [PathBuf::from("/a b.bsl"), PathBuf::from("/second.bsl")];
+                assert_eq!(paths, expected);
+                // One child per handoff. Its first argument is the usual launch target.
+                let mut targets = Vec::new();
+                launch::forward(paths, |args| {
+                    let mut args = args.into_iter();
+                    targets.push(PathBuf::from(args.next().unwrap()));
+                    launch::forward(launch::remaining(args), |args| {
+                        assert_eq!(args.len(), 1);
+                        targets.push(PathBuf::from(&args[0]));
+                    });
+                });
+                assert_eq!(targets, expected);
                 assert!(launch::pending().is_empty());
+                launch::forward(launch::pending(), |_| panic!("duplicate launch"));
             }
             done = true;
-            *flow = ControlFlow::Exit;
+            // After returning to AppKit, ordinary deliveries must reach tao exactly once.
+            let ordinary = block2::RcBlock::new(move |_: NonNull<NSTimer>| {
+                let app = NSApplication::sharedApplication(mtm);
+                app.delegate()
+                    .unwrap()
+                    .application_openURLs(&app, &NSArray::from_slice(&[&*file]));
+            });
+            unsafe {
+                let timer = NSTimer::timerWithTimeInterval_repeats_block(0.0, false, &ordinary);
+                NSRunLoop::mainRunLoop().addTimer_forMode(&timer, NSDefaultRunLoopMode);
+            }
+            *flow = ControlFlow::Wait;
         }
     });
     assert!(done);
+    assert_eq!(opened, [PathBuf::from("/panel.bsl")]);
+    assert!(launch::pending().is_empty());
     finished.send(()).unwrap();
     watchdog.join().unwrap();
     eprintln!("mac_open: openURLs and reopen passed for cancel and discard");

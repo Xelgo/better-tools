@@ -67,7 +67,7 @@ harness = false
 # Post key events and drive the sheet from the modal run loop.
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 objc2-app-kit = { version = "0.3", default-features = false, features = ["NSGraphicsContext"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["block2", "NSAppleEventDescriptor", "NSError"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["block2"] }
 
 [target.'cfg(windows)'.dependencies]
 # Already used by tao and wry. The ordered language list is a WinRT API.
