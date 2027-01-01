@@ -276,6 +276,7 @@ window.formCoreBridge = (() => {
     const observer = new MutationObserver(() => mark(frame));
     observer.observe(frame.root, { childList: true, subtree: true });
     formDrag.connectPreview(doc);
+    keyLayout.frame(view);
     // Оставляем место под значок, но точку 1×1 рисуем в исходном размере.
     doc.addEventListener("load", ({ target }) => {
       if (target.matches?.('[data-tag="Button"] img.fp-btn-icon'))
@@ -290,13 +291,12 @@ window.formCoreBridge = (() => {
       });
     });
     doc.addEventListener("click", event => {
-      window.oneCCloseMenu?.();
       if (event.target.closest("a")) event.preventDefault();
       frame.click = event;
       setTimeout(() => { if (frame.click === event) frame.click = null; }, 0);
     }, true);
     doc.addEventListener("keydown", event => {
-      if (event.key === "Escape") return window.oneCCloseMenu?.();
+      if (event.key === "Escape") return;
       if (!frame.t.ready) {
         if (event.key === "F4" && !event.altKey && !event.ctrlKey && !event.metaKey) {
           event.preventDefault();

@@ -140,16 +140,39 @@ window.keyLayout = (() => {
     return true;
   }
 
+  const webKit = () => window.btDesktop && /Mac|Linux/.test(navigator.platform);
+  const ignored = event => event.isComposing || event.keyCode === 229 || event.altKey;
+  const shortcut = (event, mac) => mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+
+  /** Frame events never bubble to the window that owns the menu. */
+  function frame(win, { textHistory = false } = {}) {
+    const controller = new AbortController();
+    const capture = { capture: true, signal: controller.signal };
+    win.addEventListener("pagehide", () => controller.abort(), { once: true });
+    const close = () => window.oneCCloseMenu?.();
+    win.addEventListener("click", close, capture);
+    win.addEventListener("contextmenu", close, capture);
+    win.addEventListener("keydown", event => {
+      if (event.key === "Escape") close();
+    }, capture);
+    // The form preview forwards keys to the page. DCS handles document history in the frame.
+    if (!textHistory || !webKit()) return;
+    const mac = /Mac/.test(navigator.platform);
+    win.addEventListener("keydown", event => {
+      if (!event.defaultPrevented && !ignored(event) && shortcut(event, mac)) undo(event, mac);
+    }, { signal: controller.signal });
+  }
+
   /** `panel` is the id of the detached panel that the window shows. */
   function install(win, panel) {
+    if (!webKit()) return;
     const mac = /Mac/.test(navigator.platform);
-    if (!window.btDesktop || (!mac && !/Linux/.test(navigator.platform))) return;
     const state = {};
     win.addEventListener("keydown", event => {
-      if (event.isComposing || event.keyCode === 229 || event.altKey) return;
+      if (ignored(event)) return;
       if (letter(event.key)) state.latin = latin(event.key);
       // Cmd on a Mac, Ctrl on Linux.
-      if (!(mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey)) return;
+      if (!shortcut(event, mac)) return;
       // The layout of the window of a Mac is not touched: WebKit gives the key code itself.
       if (!mac) correct(event, state);
       // The page comes first: it may take the key for the history of the document. A listener
@@ -170,5 +193,5 @@ window.keyLayout = (() => {
   }
 
   install(window);
-  return { install };
+  return { install, frame };
 })();

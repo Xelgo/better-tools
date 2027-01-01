@@ -220,6 +220,7 @@ window.formAppearance = (() => {
 
   function editor(t, frame, current, snapshot) {
     const win = frame.contentWindow, core = win.DcsPreview, doc = frame.contentDocument;
+    keyLayout.frame(win, { textHistory: true });
     const host = doc.getElementById("form-preview");
     const link = doc.createElement("link");
     link.rel = "stylesheet";
