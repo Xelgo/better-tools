@@ -268,7 +268,7 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
     let initial = if file.is_dir() {
         let root = dunce::canonicalize(&file)?;
         #[cfg(target_os = "macos")]
-        let root = mac_path::workspace(root);
+        let root = mac_path::workspace(&profile.join("one-c"), root);
         json!({"root":root})
     } else {
         reader.locate(&file).inspect_err(|_| others())?

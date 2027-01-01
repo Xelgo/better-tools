@@ -236,20 +236,22 @@ async function expand(n) {
   await bslContext.expandMetadata(n);
   n.open = true;
 }
-async function resolveFileNode(path, unfold = true) {
+async function resolveFileNode(path, unfold = true, spelling = p => p) {
   const project=projects.forPath(path);
   if (!project) return;
-  let node = path === project.cfg?.path ? project.cfg : walkTree(project.children, (c) => c.path === path);
+  const key = spelling(path);
+  const matches = c => spelling(c?.path) === key;
+  let node = matches(project.cfg) ? project.cfg : walkTree(project.children, matches);
   while (!node) {
     const parent = walkTree(project.children, (c) =>
-      !c.children && c.path?.endsWith(".xml") && path.startsWith(c.path.slice(0, -4) + "/"));
+      !c.children && c.path?.endsWith(".xml") && key.startsWith(spelling(c.path).slice(0, -4) + "/"));
     if (!parent) break;
     if (unfold) await expand(parent);
     else await bslContext.expandMetadata(parent);
-    node = walkTree(parent.children, (c) => c.path === path);
+    node = walkTree(parent.children, matches);
   }
   if (node) return node;
-  const module = project.data?.rootModules?.find(m => m.path === path);
+  const module = project.data?.rootModules?.find(matches);
   if (module) return {...module, parent: project, workspaceId: project.workspaceId,
     support: project.cfg.support, supportId: project.cfg.supportId, rootModule: true};
 }

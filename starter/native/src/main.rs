@@ -228,7 +228,7 @@ fn cli(mut args: Vec<OsString>) -> Result<Value> {
             areas::create(&home, Path::new(folder), &areas::Options::parse(options)?)
         }
         ["settings", folder, "--forget"] => {
-            areas::forget(&home, &areas::key(&areas::resolve(Path::new(folder))?)?)
+            areas::forget(&home, &areas::key(&home, &areas::resolve(Path::new(folder))?)?)
         }
         ["settings", folder, ref options @ ..] => {
             areas::settings(&home, Path::new(folder), &areas::Options::parse(options)?)

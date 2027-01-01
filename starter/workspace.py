@@ -153,9 +153,9 @@ def main():
         if action == "settings":
             command.add_argument("--forget", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
-    root = workspace_path(args.root.resolve())
+    root = args.root.resolve()
     if getattr(args, "forget", False):
-        settings(root, forget=True)
+        settings(workspace_path(root), forget=True)
         return {}
     create = args.action == "create" or getattr(args, "create", False) and not root.exists()
     if create:
@@ -165,6 +165,7 @@ def main():
             raise ValueError("Такая папка уже есть. Используйте «Добавить» или измените название.") from None
     elif not root.is_dir():
         raise ValueError(f"Нет папки рабочей области: {root}")
+    root = workspace_path(root)
     if args.action == "analyzer":
         return analyzer(root, args.install)
     in_args = getattr(args, "designer_password_in_args", None)

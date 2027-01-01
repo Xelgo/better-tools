@@ -12,7 +12,7 @@ import threading
 import time
 from uuid import uuid4
 
-from storage import checked, exclusive_lock, known_workspaces, load_registry, profile, root_key
+from storage import checked, exclusive_lock, known_workspaces, load_registry, profile, root_key, workspace_path
 
 DEFAULT_HASH_THREADS = 16
 
@@ -23,7 +23,7 @@ def workspace_info(root, name=None):
 
 
 def current_workspace(current):
-    name = next((name for root, name in known_workspaces() if root == current), None)
+    name = next((name for root, name in known_workspaces() if workspace_path(root) == current), None)
     return workspace_info(current, name)
 
 
@@ -31,6 +31,7 @@ def workspaces(current):
     areas = {root_key(current): workspace_info(current)}
     for root, name in known_workspaces():
         if root.is_dir():
+            root = workspace_path(root)
             areas[root_key(root)] = workspace_info(root, name)
     return dict(current=areas[root_key(current)], workspaces=list(areas.values()))
 
@@ -109,7 +110,7 @@ def lock_busy(error):
 
 def window_open(root):
     # После закрытия IDE файл остаётся. Проверяем блокировку, не создавая новый файл.
-    file = checked(window_file(root))
+    file = checked(window_file(workspace_path(Path(root))))
     if not file.is_file():
         return False
     try:

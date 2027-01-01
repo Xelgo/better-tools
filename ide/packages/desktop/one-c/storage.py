@@ -28,52 +28,46 @@ def same_name(left, right):
     return normalize("NFD", str(left)) == normalize("NFD", str(right)) and left.samefile(right)
 
 
-def _disk_child(parent, name):
-    child = parent / name
-    if not name.isascii():
-        wanted = normalize("NFD", name)
-        try:
-            with os.scandir(parent) as entries:
-                for entry in entries:
-                    if entry.name == name:
-                        break
-                    if normalize("NFD", entry.name) == wanted and child.samefile(entry.path):
-                        return Path(entry.path)
-        except OSError:
-            pass  # A parent can allow traversal without listing its contents.
-    return child
-
-
 def disk_path(path):
     """Finder can decompose a name that APFS stored composed, or vice versa."""
     if sys.platform != "darwin" or str(path).isascii():
         return path
-    current = Path(path.anchor)
-    for name in path.parts[1:]:
-        current = _disk_child(current, name)
-    return current
+    import fcntl
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+        try:
+            raw = fcntl.fcntl(fd, fcntl.F_GETPATH, bytes(1024))  # Darwin PATH_MAX
+            return Path(os.fsdecode(raw.split(b"\0", 1)[0]))
+        finally:
+            os.close(fd)
+    except OSError:
+        return path
 
 
 def workspace_path(root):
     if sys.platform != "darwin" or str(root).isascii():
         return root
+    disk = disk_path(root)
     # Existing workspaces use the exact path in the marker for the registry and locks.
     try:
         marker = checked(root / ".BetterTools/workspace-id.json")
-        if not marker.is_file():
-            return disk_path(root)
-        saved = Path(json.loads(marker.read_bytes())["workspacePath"])
-        if saved == root or same_name(saved, root):
-            return saved
+        if marker.is_file():
+            saved = Path(json.loads(marker.read_bytes())["workspacePath"])
+            if saved == root or same_name(saved, disk):
+                return saved
+        else:
+            # The profile snapshot can outlive the entire .BetterTools folder.
+            indices = profile() / "workspaces"
+            variants = (root, Path(normalize("NFC", str(disk))), Path(normalize("NFD", str(disk))))
+            for path in dict.fromkeys(variants):
+                if (indices / (root_key(path) + ".json")).is_file() and (path == root or root.samefile(path)):
+                    return path
     except (OSError, ValueError, TypeError, KeyError):
         pass  # open_registry validates damaged or unrelated markers.
-    return disk_path(root)
+    return disk
 
 
 def root_key(root):
-    # The same hash also serves non-path identifiers and individual files.
-    if sys.platform == "darwin" and not str(root).isascii() and os.path.isabs(root) and Path(root).is_dir():
-        root = workspace_path(Path(root))
     return sha256(os.fsencode(os.path.normcase(str(root)))).hexdigest()
 
 

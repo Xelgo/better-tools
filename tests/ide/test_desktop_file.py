@@ -18,7 +18,7 @@ sys.path.insert(0, str(browser.ROOT / "ide/packages/desktop/one-c"))
 from app import Dump, Workspace
 from desktop_file import locate
 from storage import EXTERNAL_FOLDER_MARKER, exclusive_lock, profile, root_key, workspace_path
-from workspace_mcp import reader_lock, settings, window_file, window_open
+from workspace_mcp import current_workspace, reader_lock, settings, window_file, window_open, workspaces
 
 
 class DesktopFile(unittest.TestCase):
@@ -77,9 +77,19 @@ class DesktopFile(unittest.TestCase):
         self.addCleanup(ws.close)
         old_source = normalize("NFD", str(self.source))
         ws.change(dict(op="project", revision=0, kind="configuration", path=old_source))
-        self.assertEqual(root_key(area), key)
+        self.assertEqual(root_key(area), sha256(os.fsencode(area)).hexdigest())
+        self.assertEqual(workspace_path(area), saved)
+        (profile() / "launcher.json").write_text(json.dumps([dict(path=str(area), name="Учёт")]), "utf8")
+        expected = dict(id=key, path=str(saved), name="Учёт")
+        self.assertEqual(current_workspace(saved), expected)
+        self.assertEqual(workspaces(saved), dict(current=expected, workspaces=[expected]))
         self.assertEqual(locate(self.source / "Configuration.xml"),
                          dict(root=str(saved), project=old_source, path="Configuration.xml"))
+
+    def test_root_key_does_not_inspect_folders(self):
+        expected = sha256(os.fsencode(os.path.normcase(str(self.source)))).hexdigest()
+        with patch("storage.sys.platform", "darwin"), patch.object(Path, "is_dir", side_effect=AssertionError):
+            self.assertEqual(root_key(self.source), expected)
 
     @unittest.skipIf(os.name == "nt", "POSIX workspace paths")
     def test_missing_workspace_marker(self):
@@ -208,11 +218,16 @@ class DesktopTabs(browser.Browser):
         with self.session() as page, patch.dict(os.environ, ZCODE_DATA_BASE_DIR=str(self.folder / "profile")):
             target = locate(self.root / (rel if sys.platform == "darwin" else disk))
             self.assertEqual(target["path"], disk)
+
+            def open_document():
+                page.evaluate("t => tabBar.openDocument(t.project, t.path)", target)
+                page.wait_for_function("() => active?.ready || $('status').classList.contains('error')")
+                return page.evaluate("active?.path")
+
             if sys.platform != "darwin":
                 self.assertIsNone(page.evaluate("async p => (await resolveFileNode(p))?.path", disk))
-                page.evaluate("Object.defineProperty(navigator, 'platform', {value: 'MacIntel'})")
-            page.evaluate("t => tabBar.openDocument(t.project, t.path)", target)
-            page.wait_for_function("() => active?.ready || $('status').classList.contains('error')")
-            self.assertEqual(page.evaluate("active?.path"), rel)
+                self.assertIsNone(open_document())
+                page.evaluate("() => { status(''); Object.defineProperty(navigator, 'platform', {value: 'MacIntel'}); }")
+            self.assertEqual(open_document(), rel)
             browser.open_module(page, rel)
             browser.expect(page.locator("#tabs .tab")).to_have_count(1)
