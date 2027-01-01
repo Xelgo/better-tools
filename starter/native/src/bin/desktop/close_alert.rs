@@ -20,15 +20,16 @@ pub fn new(mtm: MainThreadMarker, warning: &str, cancel: &str, discard: &str) ->
     let alert = NSAlert::new(mtm);
     alert.setMessageText(&NSString::from_str("Better Tools IDE"));
     alert.setInformativeText(&NSString::from_str(warning));
-    // Add the default button before giving it its localized title.
+    // AppKit moves "Cancel" to the bottom during layout, even with Return assigned.
     let stay = alert.addButtonWithTitle(&NSString::from_str(""));
-    stay.setTitle(&NSString::from_str(cancel));
-    stay.setKeyEquivalent(&NSString::from_str("\r"));
-    stay.setKeyEquivalentModifierMask(NSEventModifierFlags::empty());
     let discard = alert.addButtonWithTitle(&NSString::from_str(discard));
     if objc2::available!(macos = 11.0) {
         discard.setHasDestructiveAction(true);
     }
+    alert.layout();
+    stay.setTitle(&NSString::from_str(cancel));
+    stay.setKeyEquivalent(&NSString::from_str("\r"));
+    stay.setKeyEquivalentModifierMask(NSEventModifierFlags::empty());
     // NSAlert returns the button's tag, even if AppKit rearranges the buttons.
     stay.setTag(10);
     discard.setTag(11);
