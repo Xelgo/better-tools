@@ -1,5 +1,5 @@
 // Clipboard events belong to the grid. The in-cell editor keeps native text editing.
-window.bindSheetClipboard = function({viewport,valid,readOnly,range,selection,extent,checkSelection,
+window.bindSheetClipboard = function({viewport,valid,readOnly,selection,extent,checkSelection,
     row,columns,key,model,display,change}) {
   const sheetTsv="application/x-bettertools-sheet-tsv";
   const marker='id="bettertools-sheet-tsv"';
@@ -129,9 +129,8 @@ window.bindSheetClipboard = function({viewport,valid,readOnly,range,selection,ex
   function paste(t,text,internal,token,html) {
     const rich=saved && text.replace(/\r\n?/g,"\n")===saved.text &&
       (token===saved.token || html.includes('data-copy="'+saved.token+'"'));
-    const origin=range(t);
-    const r=t.band?.axis==="row"?Math.min(t.band.start,t.band.end):origin.r;
-    const c=t.band?.axis==="col"?Math.min(t.band.start,t.band.end):origin.c;
+    const origin=selection(t);
+    const r=Math.max(0,origin.r), c=Math.max(0,origin.c);
     const gid=row(t,r).grid, updates={};
     const rows=decodeRange(text,internal,t.sheet.viewHeight-r,columns(t,r).viewSize-c);
     if (!rows) return status(tr("Диапазон выходит за границы листа"),true);

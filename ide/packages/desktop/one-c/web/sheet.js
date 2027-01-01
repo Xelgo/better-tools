@@ -446,7 +446,7 @@ window.sheetEditor = (() => {
   }
   window.bindSheetInteraction({viewport,grid,field,valid,readOnly,columns,key,select,extent,moveArea,
     cellChange,history,render,remember,resize,clear,shift,widthPx,heightPx});
-  const pasteFromClipboard=window.bindSheetClipboard({viewport,valid,readOnly,range,selection,extent,checkSelection,
+  const pasteFromClipboard=window.bindSheetClipboard({viewport,valid,readOnly,selection,extent,checkSelection,
     row,columns,key,model,display,change});
   $("sheetGridLines").onclick=()=>{
     active.hideGrid=!active.hideGrid;
