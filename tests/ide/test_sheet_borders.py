@@ -4,6 +4,7 @@ from unittest.mock import patch as mock_patch
 from xml.dom import minidom
 
 from test_module_panel import Browser, descriptor, expect, write
+from test_copy_attributes import edit, install_menu
 from test_mcp_extension import support
 from metadata import xml
 from spreadsheet import EDGES, patch, project
@@ -242,6 +243,13 @@ class SheetXML(unittest.TestCase):
                 patch(raw, changes)
 
 
+def write_sheet(root, source):
+    write(root, "Configuration.xml", descriptor("Configuration", "Пример", "<CommonTemplate>Печать</CommonTemplate>"))
+    write(root, TEMPLATE + ".xml", descriptor("CommonTemplate", "Печать", properties=
+          "<TemplateType>SpreadsheetDocument</TemplateType>"))
+    write(root, PATH, source.decode("utf-8-sig"))
+
+
 def open_sheet(page):
     page.evaluate("async path => { await show(await resolveFileNode(path), 'sheet'); }", PATH)
     page.wait_for_selector("#sheetGrid .mxCell")
@@ -274,11 +282,55 @@ def save(page):
 class SheetCommands(Browser):
     def setUp(self):
         super().setUp()
-        write(self.root, "Configuration.xml", descriptor("Configuration", "Пример",
-              "<CommonTemplate>Печать</CommonTemplate>"))
-        write(self.root, TEMPLATE + ".xml", descriptor("CommonTemplate", "Печать", properties=
-              "<TemplateType>SpreadsheetDocument</TemplateType>"))
-        write(self.root, PATH, SHEET.decode("utf-8-sig"))
+        write_sheet(self.root, SHEET)
+
+    def test_window_menu_sheet_clipboard(self):
+        values = {"4:2": "11", "4:3": "12", "5:2": "21", "5:3": "22"}
+        (self.root / PATH).write_bytes(patch(SAMPLES["Новый"], {k: dict(value=v) for k, v in values.items()}))
+        with self.session() as page:
+            page.context.grant_permissions(["clipboard-read", "clipboard-write"])
+            install_menu(page)
+            open_sheet(page)
+            for end, text, result in (
+                ('cell="5:3"', "11\t12\n21\t22", {"4:5": "11", "4:6": "12", "5:5": "21", "5:6": "22"}),
+                (None, "11", {"4:5": "11"}),
+                ('cell="5:2"', "11\n21", {"4:5": "11", "5:5": "21"}),
+            ):
+                with self.subTest(end=end):
+                    page.evaluate("navigator.clipboard.writeText('Марка')")
+                    select(page, 'cell="4:2"', end)
+                    edit(page, "Copy")
+                    self.assertEqual(page.evaluate("navigator.clipboard.readText()").replace("\r\n", "\n"), text)
+                    select(page, 'cell="4:5"')
+                    edit(page, "Paste")
+                    expect(page.locator('[data-cell="4:5"]')).to_have_text("11")
+                    self.assertEqual(page.evaluate("active.changes"), {k: dict(value=v) for k, v in result.items()})
+                    edit(page, "Undo")
+                    self.assertEqual(page.evaluate("active.changes"), {})
+
+            # An external copy of exactly the same text as the last column is one multiline cell.
+            page.evaluate(r"navigator.clipboard.writeText('11\n21')")
+            select(page, 'cell="4:5"')
+            edit(page, "Paste")
+            expect(page.locator('[data-cell="4:5"]')).to_have_text("11\n21")
+            self.assertEqual(page.evaluate("active.changes"), {"4:5": dict(value="11\n21")})
+
+    def test_window_menu_sheet_empty_copy_and_cut(self):
+        (self.root / PATH).write_bytes(SAMPLES["Плотный"])
+        with self.session() as page:
+            page.context.grant_permissions(["clipboard-read", "clipboard-write"])
+            install_menu(page)
+            open_sheet(page)
+            page.evaluate("navigator.clipboard.writeText('Марка')")
+            select(page, 'cell="0:1"')
+            edit(page, "Copy")
+            select(page, 'cell="0:0"')
+            edit(page, "Cut")
+            self.assertEqual(page.evaluate("navigator.clipboard.readText()"), "Марка")
+            self.assertEqual(page.evaluate("active.changes"), {})
+            page.locator("#sheetValue").evaluate("f => { f.focus(); f.setSelectionRange(0, 3); }")
+            edit(page, "Copy")
+            self.assertEqual(page.evaluate("navigator.clipboard.readText()"), "Стр")
 
     def test_parameter_in_spare_column(self):
         (self.root / PATH).write_bytes(PARAMETER_ROW)

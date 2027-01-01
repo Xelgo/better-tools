@@ -10,6 +10,7 @@ import sys
 import unittest
 
 from test_module_panel import Browser, COMMON, DOCUMENT, expect, open_module
+from test_sheet_borders import SAMPLES, open_sheet, select, write_sheet
 
 GTK = """() => {
     Object.defineProperty(window, "btDesktop", {value: {clipboardKeys: [],
@@ -344,6 +345,47 @@ class KeyLayout(Browser):
                 with self.subTest(key=key):
                     self.press(page, code, key, metaKey=True)
             self.assertEqual(self.calls(page), [])
+
+    def test_sheet_clipboard_keys(self):
+        write_sheet(self.root, SAMPLES["Плотный"])
+        for shell, keys in ((GTK, {"ctrlKey": True}), (MAC, {"metaKey": True})):
+            with self.subTest(keys=keys), self.session() as page:
+                self.native(page, shell)
+                open_sheet(page)
+                select(page, 'cell="0:0"', 'cell="1:0"')
+                expect(page.locator("#sheetViewport")).to_be_focused()
+                self.assertTrue(page.evaluate("getSelection().isCollapsed"))
+
+                # WebKit asks whether the command is enabled before sending the clipboard event.
+                def enabled(command):
+                    return page.evaluate("""command => !document.activeElement.dispatchEvent(
+                        new Event("before" + command, {bubbles: true, cancelable: true}))""", command)
+
+                def transfer(command):
+                    return page.evaluate("""command => {
+                        if (command === "copy") window.clip = new DataTransfer();
+                        return !document.activeElement.dispatchEvent(new ClipboardEvent(command,
+                            {clipboardData: window.clip, bubbles: true, cancelable: true}));
+                    }""", command)
+
+                self.assertFalse(self.press(page, "KeyC", "c", "#sheetViewport", **keys))
+                self.assertTrue(enabled("copy"))
+                self.assertTrue(transfer("copy"))
+                self.assertEqual(page.evaluate("clip.getData('text/plain')"), "Строка 1\nСтрока 2")
+                self.assertTrue(page.evaluate("clip.getData('application/x-bettertools-sheet-tsv')"))
+                select(page, 'cell="0:4"')
+                self.assertFalse(self.press(page, "KeyV", "v", "#sheetViewport", **keys))
+                self.assertTrue(enabled("paste"))
+                self.assertTrue(transfer("paste"))
+                self.assertEqual(page.evaluate("active.changes"),
+                                 {"0:4": dict(value="Строка 1"), "1:4": dict(value="Строка 2")})
+                self.assertTrue(self.press(page, "KeyX", "x", "#sheetViewport", **keys))
+                self.assertFalse(enabled("cut"))
+                self.assertTrue(self.press(page, "KeyZ", "z", "#sheetViewport", **keys))
+                self.assertEqual(page.evaluate("active.changes"), {})
+                page.locator("#sheetValue").focus()
+                self.assertFalse(enabled("copy"))
+                self.assertFalse(enabled("paste"))
 
     def test_empty_copy_keeps_the_clipboard(self):
         """A copy or a cut of nothing would wipe the clipboard: the page stops it, and only it."""
