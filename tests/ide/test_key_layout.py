@@ -10,6 +10,7 @@ import sys
 import unittest
 
 from test_module_panel import Browser, COMMON, DOCUMENT, expect, open_module
+from test_copy_attributes import BRIDGE, edit
 from test_sheet_borders import SAMPLES, open_sheet, select, write_sheet
 
 GTK = """() => {
@@ -383,6 +384,21 @@ class KeyLayout(Browser):
                 self.assertFalse(enabled("cut"))
                 self.assertTrue(self.press(page, "KeyZ", "z", "#sheetViewport", **keys))
                 self.assertEqual(page.evaluate("active.changes"), {})
+                # Both web views can deliver a native Paste, including custom clipboard types.
+                page.add_script_tag(path=str(BRIDGE.with_name("menu.js")))
+                page.evaluate("""() => {
+                    window.commands = [];
+                    createApplicationMenu(command => commands.push(command), "test");
+                }""")
+                select(page, 'cell="0:4"')
+                edit(page, "Paste")
+                if shell == GTK:
+                    # GTK needs the native editing command for a non-Latin layout as well.
+                    for code, key in (("KeyC", "с"), ("KeyV", "м"), ("KeyX", "ч")):
+                        self.assertFalse(self.fire(page, code, key)[2])
+                    self.assertEqual(page.evaluate("btDesktop.clipboardKeys"), ["v", "c", "v"])
+                else:
+                    self.assertEqual(page.evaluate("commands"), ["paste"])
                 page.locator("#sheetValue").focus()
                 self.assertFalse(enabled("copy"))
                 self.assertFalse(enabled("paste"))
