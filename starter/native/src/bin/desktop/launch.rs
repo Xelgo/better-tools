@@ -1,4 +1,4 @@
-//! The files and folders macOS asks to open at launch.
+//! The files and folders macOS asks to open at launch or during a native dialog.
 //!
 //! LaunchServices sends the open-documents Apple event, and AppKit answers it only while
 //! the queue of the application is read: on a current macOS the event may come after
@@ -29,8 +29,7 @@ pub fn pending() -> Vec<PathBuf> {
     platform::drain()
 }
 
-/// The rest of these paths. Recording stops here: the event loop
-/// of tao takes over. Empty on other systems.
+/// The rest of the launch paths. Empty on other systems.
 #[cfg(not(target_os = "macos"))]
 pub fn late() -> Vec<PathBuf> {
     Vec::new()
@@ -57,15 +56,23 @@ pub fn opened() -> Vec<PathBuf> {
 
 #[cfg(target_os = "macos")]
 pub fn late() -> Vec<PathBuf> {
+    // A command-line target skips opened(), but its window runs the same dialogs.
+    if let Some(mtm) = objc2::MainThreadMarker::new() {
+        let app = objc2_app_kit::NSApplication::sharedApplication(mtm);
+        unsafe { platform::wrap(&app) };
+    }
     platform::take()
 }
+
+#[cfg(target_os = "macos")]
+pub use platform::callback;
 
 #[cfg(target_os = "macos")]
 mod platform {
     use objc2::{
         define_class, msg_send,
         rc::Retained,
-        runtime::{AnyClass, AnyObject, Imp, Sel},
+        runtime::{AnyClass, AnyObject, Bool, Imp, Sel},
         sel, MainThreadMarker, MainThreadOnly,
     };
     use objc2_app_kit::{
@@ -80,8 +87,8 @@ mod platform {
         mem,
         path::PathBuf,
         sync::{
-            atomic::{AtomicBool, AtomicUsize, Ordering},
-            Mutex,
+            atomic::{AtomicBool, Ordering},
+            Mutex, OnceLock,
         },
         time::{Duration, Instant},
     };
@@ -91,15 +98,30 @@ mod platform {
     /// The longest wait for one event of the queue.
     const SLICE: f64 = 0.05;
 
-    /// The delegate method tao installed before we wrapped it.
-    static ORIGINAL: AtomicUsize = AtomicUsize::new(0);
-    /// AppKit keeps sending open documents here. Only the launch and the gap before the loop are recorded.
+    /// The delegate methods tao installed before we wrapped them.
+    static ORIGINAL: OnceLock<OpenUrls> = OnceLock::new();
+    static REOPEN: OnceLock<Reopen> = OnceLock::new();
+    /// At launch there is no tao callback yet. Later, it cannot be entered recursively.
     static RECORD: AtomicBool = AtomicBool::new(true);
+    static IN_CALLBACK: AtomicBool = AtomicBool::new(false);
     static OPENED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
     /// AppKit said that this launch opens no document.
     static ORDINARY: AtomicBool = AtomicBool::new(false);
 
     type OpenUrls = unsafe extern "C-unwind" fn(&AnyObject, Sel, &NSApplication, &NSArray<NSURL>);
+    type Reopen = unsafe extern "C-unwind" fn(&AnyObject, Sel, &NSApplication, Bool) -> Bool;
+
+    /// tao holds its callback mutex even when a sheet or panel has no modalWindow.
+    pub fn callback() -> impl Drop {
+        struct Callback;
+        impl Drop for Callback {
+            fn drop(&mut self) {
+                IN_CALLBACK.store(false, Ordering::Release);
+            }
+        }
+        IN_CALLBACK.store(true, Ordering::Release);
+        Callback
+    }
 
     define_class!(
         // SAFETY: NSObject has no subclassing requirements. AppKit posts the notification on the main thread.
@@ -167,9 +189,9 @@ mod platform {
         Watching { center, observer }
     }
 
-    /// Replaces `application:openURLs:` of the delegate class and keeps the old method.
+    /// Wrap the two delegate methods that call tao synchronously.
     pub(super) unsafe fn wrap(app: &NSApplication) {
-        if ORIGINAL.load(Ordering::Acquire) != 0 { return; }
+        if ORIGINAL.get().is_some() { return; }
         let Some(delegate) = app.delegate() else { return };
         let class: &AnyClass = AsRef::<AnyObject>::as_ref(&*delegate).class();
         let selector = sel!(application:openURLs:);
@@ -177,7 +199,20 @@ mod platform {
         let Some(method) = class.instance_method(selector) else { return };
         let current: OpenUrls = open_urls;
         let previous = method.set_implementation(mem::transmute::<_, Imp>(current));
-        ORIGINAL.store(previous as usize, Ordering::Release);
+        let _ = ORIGINAL.set(mem::transmute::<Imp, OpenUrls>(previous));
+        if let Some(method) = class.instance_method(sel!(applicationShouldHandleReopen:hasVisibleWindows:)) {
+            let current: Reopen = reopen;
+            let previous = method.set_implementation(mem::transmute::<_, Imp>(current));
+            let _ = REOPEN.set(mem::transmute::<Imp, Reopen>(previous));
+        }
+    }
+
+    unsafe extern "C-unwind" fn reopen(
+        this: &AnyObject, cmd: Sel, app: &NSApplication, visible: Bool,
+    ) -> Bool {
+        // The IDE ignores Event::Reopen. Preserve tao's answer to AppKit.
+        if IN_CALLBACK.load(Ordering::Acquire) { return visible; }
+        REOPEN.get().map_or(visible, |original| original(this, cmd, app, visible))
     }
 
     /// Pumps the queue of the application until the launch knows what it opens.
@@ -222,21 +257,24 @@ mod platform {
     unsafe extern "C-unwind" fn open_urls(
         this: &AnyObject, cmd: Sel, app: &NSApplication, urls: &NSArray<NSURL>,
     ) {
-        if RECORD.load(Ordering::Acquire) {
+        let deferred = IN_CALLBACK.load(Ordering::Acquire);
+        if deferred || RECORD.load(Ordering::Acquire) {
             if let Ok(mut paths) = OPENED.lock() {
                 for index in 0..urls.count() {
                     let url = urls.objectAtIndex(index);
                     if url.isFileURL() {
                         if let Some(path) = url.path() {
-                            paths.push(PathBuf::from(path.to_string()));
+                            let path = PathBuf::from(path.to_string());
+                            if !deferred || !paths.contains(&path) {
+                                paths.push(path);
+                            }
                         }
                     }
                 }
             }
         }
-        let original = ORIGINAL.load(Ordering::Acquire);
-        if original != 0 {
-            let original: OpenUrls = mem::transmute::<usize, OpenUrls>(original);
+        if deferred { return; }
+        if let Some(original) = ORIGINAL.get() {
             original(this, cmd, app, urls);
         }
     }

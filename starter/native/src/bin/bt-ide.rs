@@ -374,6 +374,8 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
     // its loop has a callback. It goes the way of the other files of one launch.
     for rest in launch::late() { launch_file(&rest); }
     events.run_return(|event, event_loop, flow| {
+        #[cfg(target_os = "macos")]
+        let _callback = launch::callback();
         *flow = ControlFlow::WaitUntil(next);
         match event {
             Event::UserEvent(Ui::Reload) => if !reloading { guard.start(&web, true); },
@@ -574,12 +576,16 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
                     } else {
                         quit::answer(false);
                     }
-                } else if loaded && guard.pending.is_none() {
+                } else if loaded && reader.is_some() && guard.pending.is_none() {
+                    // A closing window must leave the files to the next one.
                     incoming(&folder, root, &win, &web);
                 }
             }
             _ => {}
         }
+        // Hand off even on discard, before AppKit can terminate this process.
+        #[cfg(target_os = "macos")]
+        for file in launch::pending() { launch_file(&file); }
         // AppKit does not leave its own loop, nor lets this one end, without an answer.
         if matches!(*flow, ControlFlow::ExitWithCode(_)) { quit::closing(); }
     });
