@@ -282,7 +282,9 @@ class Rights:
                 raise ValueError(tr("Неизвестный объект или право — {addr}", {'addr': addr}))
             if value is None and el is not None:
                 entry = next(x for x in self.blocks[key].findall("right") if x.find("value") is el)
-                if entry.attrib or [x.tag for x in entry] != ["name", "value"]:
+                if (entry.attrib or [x.tag for x in entry] != ["name", "value"]
+                        or (entry.text or "").strip()
+                        or any(x.attrib or len(x) or (x.tail or "").strip() for x in entry)):
                     raise ValueError(tr("Нельзя убрать запись с ограничениями. Укажите явное значение."))
                 remove.add(self.paths[entry])
                 continue

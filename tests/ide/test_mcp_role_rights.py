@@ -17,7 +17,7 @@ sys.path.insert(0, str(IDE))
 from app import Conflict, save
 from metadata import Dump, object_path
 from projects import Workspace
-from rights import Rights, empty
+from rights import DEPS, Rights, empty
 from storage import process_env, runtime, workspace_scope
 
 
@@ -40,6 +40,10 @@ def flag(object_fqn, right, value=True):
     return dict(objectFqn=object_fqn, right=right, value=value)
 
 
+def unset(object_fqn, right):
+    return dict(objectFqn=object_fqn, right=right, op="unset")
+
+
 def object_rights(key, entries):
     return f'<object><name>{key}</name>{entries}</object>'
 
@@ -54,6 +58,7 @@ class RoleRightsTest(unittest.TestCase):
         self.enterContext(patch.dict(os.environ, ZCODE_DATA_BASE_DIR=str(self.folder / "profile"), ONEC_NO_LSP="1"))
         self.role = "Роль" + uuid4().hex[:8]
         self.catalog, self.document, self.accumulation, self.information = self.names(prefix="Т_")
+        self.field = self.catalog + ".Attribute.Идентификатор"
         self.external = self.folder / "Дополнение"
         self.main = self.folder / "Основа"
         self.main_objects = self.names()
@@ -74,14 +79,22 @@ class RoleRightsTest(unittest.TestCase):
         for fqn in [*objects, "Role." + self.role]:
             kind, name = fqn.split(".")
             registrations.append(f"<{kind}>{name}</{kind}>")
-            write(root, object_path(kind, name), descriptor(kind, name))
+            children = ""
+            if kind == "Catalog":
+                children = (
+                    "<Attribute><Properties><Name>Идентификатор</Name></Properties></Attribute>"
+                    "<TabularSection><Properties><Name>Цены</Name></Properties><ChildObjects>"
+                    "<Attribute><Properties><Name>Сумма</Name></Properties></Attribute>"
+                    "</ChildObjects></TabularSection><Command>Открыть</Command>"
+                )
+            write(root, object_path(kind, name), descriptor(kind, name, children))
         write(root, "Configuration.xml", descriptor("Configuration", root.name, "".join(registrations), config_props))
         return root / self.rel
 
     def existing(self):
         rls = "<restrictionByCondition><condition>ГДЕ &amp;Параметр</condition></restrictionByCondition>"
         template = "<restrictionTemplate><name>Шаблон</name><condition>&lt;Шаблон&gt;</condition></restrictionTemplate>"
-        field = object_rights(self.catalog + ".Attribute.Идентификатор", entry("Edit", "false"))
+        field = object_rights(self.field, entry("View", "true") + entry("Edit", "false"))
         foreign = object_rights(self.main_objects[0], entry("Read", "true"))
         catalog = object_rights(self.catalog, entry("Read", "true", rls) + entry("FutureRight", "false"))
         extra = f'{catalog}{field}{foreign}{template}<!-- сохранить --><future k="1"><nested/></future>'
@@ -137,6 +150,9 @@ class RoleRightsTest(unittest.TestCase):
         before = self.role_document()
         self.assertFalse(before["exists"])
         self.assertFalse(self.source.exists())
+        missing = self.edit(unset(self.document, "Read"), unset(self.field, "Edit"))
+        self.assertEqual(missing, before)
+        self.assertFalse(self.source.exists())
         first = self.edit(flag(self.document, "Update"), flag(self.document, "Read"))
         self.assertTrue(first["exists"])
         self.assertNotEqual(first["revision"], before["revision"])
@@ -165,17 +181,161 @@ class RoleRightsTest(unittest.TestCase):
             self.edit(flag(self.catalog, "Read"))
         self.assertFalse(self.source.exists())
 
+    def test_child_prerequisite_can_be_unspecified(self):
+        # Current child rights have no dependencies. Exercise the distinction if one is added.
+        with patch.dict(DEPS, Edit=["View"]):
+            saved = self.edit(flag(self.field, "Edit"))
+            self.assertEqual(saved["rights"]["assigned"], {self.field: {"Edit": True}})
+            raw = self.source.read_bytes()
+            with self.assertRaisesRegex(ValueError, "требует View"):
+                self.edit(flag(self.field, "View", False))
+            self.assertEqual(self.source.read_bytes(), raw)
+
     def stdio(self, root):
+        node = shutil.which("node")
+        probe = ["node", "--input-type=module", "-e", "import '@modelcontextprotocol/server'; import 'zod';"]
+        if not node or subprocess.run(probe, cwd=IDE, capture_output=True, timeout=20).returncode:
+            self.skipTest("Install the desktop package's MCP SDK to run stdio")
         env = dict(os.environ, ONEC_PYTHON=sys.executable)
         with workspace_scope(SimpleNamespace(runtime=runtime(root))):
             env = process_env(env)
         return McpClient(self, root, env)
 
+    def test_stdio_child_round_trip(self):
+        raw = self.existing()
+        args = dict(projectName=self.external.name, roleFqn="Role." + self.role)
+        with self.stdio(self.external) as client:
+            def read():
+                return client.call("get_role_rights", **args, objectFqn=self.catalog)
+
+            before = read()
+            original = entry("Edit", "false").encode()
+            for value, changed in [(True, True), (False, True), (None, True), (None, False)]:
+                change = unset(self.field, "Edit") if value is None else flag(self.field, "Edit", value)
+                saved = client.call("edit_role_rights", **args, revision=before["revision"], changes=[change])
+                self.assertEqual(saved["changes"], [flag(self.field, "Edit", value)])
+                after = read()
+                self.assertEqual(after["revision"], saved["revision"])
+                self.assertEqual(after["revision"] != before["revision"], changed)
+                expected = {"View": True} if value is None else {"View": True, "Edit": value}
+                self.assertEqual(after["assigned"][self.field], expected)
+                replacement = b"" if value is None else entry("Edit", str(value).lower()).encode()
+                self.assertEqual(self.source.read_bytes(), raw.replace(original, replacement))
+                before = after
+
+    def test_stdio_children_and_missing_file(self):
+        args = dict(projectName=self.main.name, roleFqn="Role." + self.role)
+        catalog = self.main_objects[0]
+        section = catalog + ".TabularSection.Цены"
+        standard = catalog + ".StandardAttribute.Code"
+        with self.stdio(self.main) as client:
+            before = client.call("get_role_rights", **args)
+            missing = client.call("edit_role_rights", **args, revision=before["revision"],
+                                  changes=[unset(standard, "Edit"), unset(catalog, "Read")])
+            self.assertEqual(missing["changes"], [flag(standard, "Edit", None), flag(catalog, "Read", None)])
+            self.assertEqual(missing["revision"], before["revision"])
+            self.assertFalse((self.main / self.rel).exists())
+            changes = [flag(standard, "View", False), flag(section, "View"),
+                       flag(section + ".Attribute.Сумма", "Edit"), flag(catalog + ".Command.Открыть", "View")]
+            saved = client.call("edit_role_rights", **args, revision=before["revision"], changes=changes)
+            self.assertEqual(saved["changes"], changes)
+            after = client.call("get_role_rights", **args, objectFqn=catalog)
+            self.assertEqual(after["revision"], saved["revision"])
+            self.assertEqual(after["assigned"], {c["objectFqn"]: {c["right"]: c["value"]} for c in changes})
+
+    def test_stdio_refused_child_batches(self):
+        raw = self.existing()
+        args = dict(projectName=self.external.name, roleFqn="Role." + self.role)
+        with self.stdio(self.external) as client:
+            before = client.call("get_role_rights", **args)
+            revision = before["revision"]
+            client.call("get_role_rights", **args, objectFqn=self.field, error=True)
+            client.call("get_role_rights", **(args | {"roleFqn": args["roleFqn"] + ".Attribute.X"}), error=True)
+            item = dict(objectFqn=self.field, right="Edit")
+            for invalid in [item, item | {"value": None}, item | {"op": "remove"},
+                            item | {"op": "unset", "value": False}]:
+                with self.subTest(invalid=invalid):
+                    batch = [flag(self.document, "Read"), invalid]
+                    error = client.call("edit_role_rights", **args, revision=revision, changes=batch, error=True)
+                    self.assertRegex(error, r"changes(?:\.1|\[1\])")
+                    self.assertEqual(self.source.read_bytes(), raw)
+                    with self.assertRaisesRegex(ValueError, r"changes\[1\]"):
+                        self.edit(*batch)
+                    self.assertEqual(self.source.read_bytes(), raw)
+
+            for invalid, message in [
+                ([unset(self.catalog + ".Attribute.Нет", "Edit")], "Attribute.Нет"),
+                ([flag(self.field, "Read")], "Неизвестное право"),
+                ([flag(self.catalog + ".Command.Открыть", "Edit")], "Неизвестное право"),
+                ([flag(self.field, "Edit"), unset(self.field, "Edit")], "Повторное"),
+                ([unset(self.main_objects[0] + ".Attribute.Идентификатор", "Edit")], "Объект не зарегистрирован"),
+                ([unset(self.catalog, "Read")], "ограничениями"),
+            ]:
+                with self.subTest(invalid=invalid):
+                    error = client.call("edit_role_rights", **args, revision=revision, error=True,
+                                        changes=[flag(self.document, "Read"), *invalid])
+                    self.assertIn(message, error)
+                    self.assertEqual(self.source.read_bytes(), raw)
+
+            change = unset(self.field, "Edit")
+            self.source.write_bytes(raw + b"\n")
+            error = client.call("edit_role_rights", **args, revision=revision, changes=[change], error=True)
+            self.assertIn("изменён на диске", error)
+            self.assertEqual(self.source.read_bytes(), raw + b"\n")
+
+    def test_stdio_assignment_does_not_prove_child_exists(self):
+        raw = self.existing()
+        kind, name = self.catalog.split(".")
+        path = self.external / object_path(kind, name)
+        args = dict(projectName=self.external.name, roleFqn="Role." + self.role)
+        with self.stdio(self.external) as client:
+            revision = client.call("get_role_rights", **args)["revision"]
+            for desc, message in [
+                (descriptor(kind, name), self.field),
+                (descriptor(kind, name + "X"), "Неверное описание"),
+                (descriptor("Document", name), "Неверное описание"),
+                (None, "нет описания"),
+            ]:
+                with self.subTest(desc=desc):
+                    if desc is None:
+                        path.rename(path.with_suffix(".bak"))
+                    else:
+                        path.write_bytes(desc.encode("utf-8-sig"))
+                    error = client.call("edit_role_rights", **args, revision=revision, error=True,
+                                        changes=[flag(self.document, "Read"), unset(self.field, "Edit")])
+                    self.assertIn(message, error)
+                    self.assertEqual(self.source.read_bytes(), raw)
+
+    def test_stdio_unset_dependencies_and_extra_data(self):
+        args = dict(projectName=self.external.name, roleFqn="Role." + self.role)
+        with self.stdio(self.external) as client:
+            def edit(*changes, error=False):
+                revision = client.call("get_role_rights", **args)["revision"]
+                return client.call("edit_role_rights", **args, revision=revision, changes=list(changes), error=error)
+
+            edit(flag(self.document, "Read"), flag(self.document, "Update"))
+            raw = self.source.read_bytes()
+            self.assertIn("требует Read", edit(unset(self.document, "Read"), error=True))
+            self.assertEqual(self.source.read_bytes(), raw)
+            saved = edit(unset(self.document, "Read"), unset(self.document, "Update"))
+            self.assertEqual(saved["changes"], [flag(self.document, "Read", None), flag(self.document, "Update", None)])
+            self.assertFalse(client.call("get_role_rights", **args)["assigned"].get(self.document))
+            raw = self.existing()
+            original = entry("Edit", "false")
+            for protected_entry, message in [
+                (entry("Edit", "false", "<!-- сохранить -->"), "комментариями"),
+                (entry("Edit", "false", "<future/>"), "ограничениями"),
+                (original.replace("<value>", '<value extra="1">'), "ограничениями"),
+                (original.replace("</name>", "<future/></name>"), "ограничениями"),
+                (entry("Edit", "false", "дополнение"), "ограничениями"),
+            ]:
+                with self.subTest(protected_entry=protected_entry):
+                    protected = raw.replace(original.encode(), protected_entry.encode())
+                    self.source.write_bytes(protected)
+                    self.assertIn(message, edit(flag(self.document, "Read"), unset(self.field, "Edit"), error=True))
+                    self.assertEqual(self.source.read_bytes(), protected)
+
     def test_stdio_project_selection_and_direct_open(self):
-        node = shutil.which("node")
-        probe = ["node", "--input-type=module", "-e", "import '@modelcontextprotocol/server'; import 'zod';"]
-        if not node or subprocess.run(probe, cwd=IDE, capture_output=True, timeout=20).returncode:
-            self.skipTest("Install the desktop package's MCP SDK to run stdio")
 
         area = self.folder / "Область"
         area.mkdir()
@@ -202,7 +362,7 @@ class RoleRightsTest(unittest.TestCase):
                 return client.call("edit_role_rights", revision=revision, changes=changes, **(args | kwargs))
 
             before = get(objectFqn=self.catalog)
-            self.assertEqual(before["assigned"][self.catalog + ".Attribute.Идентификатор"], {"Edit": False})
+            self.assertEqual(before["assigned"][self.field], {"View": True, "Edit": False})
             self.assertEqual(len(before["conditions"]), 2)
             self.assertNotIn(self.main_objects[0], before["assigned"])
             self.assertEqual(self.source.read_bytes(), raw)
