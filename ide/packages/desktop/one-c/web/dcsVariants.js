@@ -59,15 +59,23 @@ window.dcsVariants = (() => {
     for (const field of root.getElementsByTagNameNS(settings, "dataPath"))
       if (field.parentElement.localName === "item") known.add(key(field.textContent));
     const missing = new Set();
+    let longest = 0;
+    for (const field of known) longest = Math.max(longest, field.length);
     for (const el of root.getElementsByTagName("*")) {
       if (el.children.length) continue;
       const type = el.getAttributeNS(xsi, "type")?.split(":").at(-1);
       const path = el.textContent.trim();
-      if (path && (el.localName === "field" && el.namespaceURI === settings || type === "Field") &&
-          !known.has(key(path))) missing.add(path);
+      if (!path || !(el.localName === "field" && el.namespaceURI === settings || type === "Field")) continue;
+      const name = key(path);
+      if (known.has(name) || /^(параметрыданных|dataparameters|системныеполя|systemfields)\./u.test(name)) continue;
+      let dot = name.lastIndexOf(".", longest);
+      while (dot > 0 && !known.has(name.slice(0, dot))) dot = name.lastIndexOf(".", dot - 1);
+      if (dot <= 0) missing.add(path);
+      if (missing.size === 20) break;
     }
-    if (missing.size)
-      throw Error(tr("В схеме не найдены поля варианта: {fields}", { fields: [...missing].slice(0, 20).join(", ") }));
+    return !missing.size || ask(tr("В схеме не найдены поля варианта: {fields}. Загрузить вариант?", {
+      fields: [...missing].join(", "),
+    }), {title: tr("Загрузка варианта"), yes: tr("Загрузить")});
   }
 
   function change(model, root, existing) {
@@ -85,7 +93,7 @@ window.dcsVariants = (() => {
     if (file.size > 16 * 1024 * 1024) throw Error(tr("Размер варианта превышает 16 МБ."));
     const { root, name } = read(new TextDecoder("utf-8", {fatal: true}).decode(await file.arrayBuffer()));
     const model = core.parse(before).model;
-    checkFields(core, model, root);
+    if (!await checkFields(core, model, root)) return;
     const original = name.textContent;
     const matches = model.variants.filter(item => key(item.name) === key(original));
     if (matches.length > 1) throw Error(tr("В схеме несколько вариантов с этим именем. Уточните имена перед загрузкой."));

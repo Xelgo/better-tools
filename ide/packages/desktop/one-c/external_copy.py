@@ -2,7 +2,9 @@
 from collections import deque
 from copy import deepcopy
 import json
+import os
 from pathlib import Path
+from unicodedata import normalize
 from uuid import uuid4
 
 import creation
@@ -25,6 +27,7 @@ from object_kinds import object_path
 from project_writes import digest
 from properties import _spans
 from storage import checked, local_dir, prepare_private_dir, temporary_directory
+from xml_profiles import PROFILES
 
 KINDS = {"Report": "report", "DataProcessor": "processor"}
 
@@ -88,7 +91,10 @@ def inventory(obj, files, file, view):
         ext = path[:-4] + "/Ext/"
         if child.tag == "Form":
             if ext + "Form.xml" not in files:
-                blocked.append(ext + "Form.xml")
+                if ext + "Form.bin" in files:
+                    blocked.append(tr('Обычные формы не переносятся. Форма "{name}".', {"name": name}))
+                else:
+                    blocked.append(ext + "Form.xml")
                 continue
             form = checked_xml(files[ext + "Form.xml"])
             for cmd in form.findall("Commands/Command"):
@@ -188,8 +194,10 @@ def internalize(workspace, source, file, target, request, view, preview):
     with project_writes.locked({source.root, dest.root}):
         if any(Path(p).is_relative_to(source.root / file[:-4]) for p in workspace.nested(source)):
             raise ValueError(tr("В объекте есть другой проект рабочей области."))
-        files = git_restore.present_files(source.root, file, file[:-4] + "/", limit=project_writes.PASTE_LIMIT)
-        if file not in files:
+        present = git_restore.present_files(source.root, file, file[:-4] + "/", limit=project_writes.PASTE_LIMIT)
+        file = normalize("NFC", file)
+        files = {normalize("NFC", path): raw for path, raw in present.items()}
+        if len(files) != len(present) or file not in files:
             raise ValueError(tr(object_clipboard.CHANGED))
         root = checked_xml(files[file])
         if root.tag != "MetaDataObject" or len(root) != 1 or root[0].tag not in EXTERNAL_OWNERS:
@@ -201,7 +209,7 @@ def internalize(workspace, source, file, target, request, view, preview):
         used = {(node.text or "").casefold() for node in cfg.findall("ChildObjects/" + kind)}
         folder = checked((dest.root / object_path(kind, old)).parent)
         if folder.is_dir():
-            used.update(p.name.casefold().removesuffix(".xml") for p in folder.iterdir())
+            used.update(normalize("NFC", p.name).casefold().removesuffix(".xml") for p in folder.iterdir())
         new = copy_name(old, request.get("name"), used)
         inventory(obj, files, file, view)
         view["calls"] = list(module_calls(files, cfg))
@@ -222,14 +230,21 @@ def externalize(workspace, source, file, project, group, request, view, preview)
         if group["kind"] != sources.EXTERNAL_FOLDER or group.get("owner") not in ("", None, project["id"]):
             raise ValueError(tr("Выберите общую папку внешних объектов"))
         parent = checked(Path(group["path"]))
-        sources.external_folder(parent)
+        settings = sources.external_folder(parent)
+        platform = tuple(map(int, group.get("version", settings["version"]).split(".")))
     else:
         parent = sources.directory(request.get("folder", ""))
         if (sources.external_bin(parent) or any(p.casefold() == ".git" for p in parent.parts)
-                or any(parent.is_relative_to(Path(p["path"])) for p in workspace.state["projects"]
-                       if p["kind"] != "external")
                 or (parent / sources.EXTERNAL_FOLDER_MARKER).exists()):
             raise ValueError(tr("Выберите отдельную папку вне проекта."))
+    for entry in workspace.state["projects"]:
+        if entry["kind"] == "external" or entry == group:
+            continue
+        root = Path(entry["path"])
+        if parent.is_relative_to(root) or root.exists() and any(
+                path.exists() and os.path.samefile(path, root) for path in (parent, *parent.parents)):
+            raise ValueError(tr("Выберите отдельную папку вне проекта."))
+    file = normalize("NFC", file)
     old = existing_name(Path(file).stem)
     kind = next((k for k in KINDS if object_path(k, old) == file), None)
     if not kind:
@@ -237,9 +252,21 @@ def externalize(workspace, source, file, project, group, request, view, preview)
     with project_writes.locked({source.root, parent} if group else {source.root}):
         data = object_clipboard.collect(source, CONFIG, [dict(kind=kind, name=old)], workspace.nested(source), local=True)
         item = data["items"][0]
+        version = data["settings"]["version"]
+        if group:
+            formats = {tuple(map(int, p.version.split("."))): object_clipboard.mode_version(p.compatibility)
+                       for p in PROFILES}
+            supported = max((v for v in formats if formats[v] <= platform), default=())
+            required = tuple(map(int, version.split("."))) if version else ()
+            if not required or required >= min(formats) and required > supported:
+                raise ValueError(tr("Версии формата XML не совпадают. Приведите выгрузки к одной версии."))
+        present = item["files"]
+        item["files"] = {normalize("NFC", path): raw for path, raw in present.items()}
+        if len(item["files"]) != len(present):
+            raise ValueError(tr(object_clipboard.CHANGED))
         ids = {}
-        files = object_clipboard.validate_files(item, file, data["settings"]["version"], uuid4(), ids)
-        used = {p.name.casefold() for p in parent.iterdir()} | {"bin", "configuration"}
+        files = object_clipboard.validate_files(item, file, version, uuid4(), ids)
+        used = {normalize("NFC", p.name).casefold() for p in parent.iterdir()} | {"bin", "configuration"}
         new = copy_name(old, request.get("name"), used)
         target = project_setup.external_destination(parent, new)
         if group:

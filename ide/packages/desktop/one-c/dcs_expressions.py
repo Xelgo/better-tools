@@ -58,6 +58,8 @@ def field_problem(match, names, function_argument):
 
 def check(expression, names):
     """One finding per field, preferring syntax to name errors. Offsets count Unicode characters."""
+    if not expression.strip():
+        return None
     if len(expression) > 65536:
         return skip(0, 0)
     tokens = [m for m in TOKEN.finditer(expression) if m.lastgroup != "space"]

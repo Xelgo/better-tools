@@ -19,6 +19,11 @@ def calculations():
 
 
 class ExpressionCheck(unittest.TestCase):
+    def test_empty_expression_and_comment(self):
+        self.assertIsNone(check("", None))
+        self.assertIsNone(check("  \t\n", set()))
+        self.assertEqual(check("// комментарий", None)["code"], "dcs-partial")
+
     def test_supported_subset(self):
         names = {"выручка", "себестоимость"}
         for expression in ("Выручка - СЕБЕСТОИМОСТЬ", "Окр((Выручка - Себестоимость) * 2, 1)",

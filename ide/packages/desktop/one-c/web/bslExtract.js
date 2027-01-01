@@ -66,10 +66,10 @@ window.bslExtract = (() => {
     return { elements, start, end };
   }
 
-  function parameters(elements, scope, start, after) {
+  function parameters(elements, scope, start, outside) {
     const inputs = new Map(), assigned = new Set();
     const output = elements.at(-1).name.toLowerCase();
-    const later = new Set(after.toLowerCase().match(words));
+    const used = new Set(outside.toLowerCase().match(words));
     for (const element of elements) {
       for (const name of element.inputs) {
         const key = name.toLowerCase();
@@ -80,7 +80,7 @@ window.bslExtract = (() => {
         inputs.set(key, variable.name);
       }
       const key = element.name.toLowerCase();
-      if (key !== output && (scope.variables.get(key)?.line < start || later.has(key)))
+      if (key !== output && (scope.variables.get(key)?.line < start || used.has(key)))
         throw Error(tr("Нужно вернуть несколько значений. Сократите выделение до одного результата."));
       assigned.add(key);
     }
@@ -107,10 +107,12 @@ window.bslExtract = (() => {
       throw Error(tr("Выделите фрагмент внутри одной завершённой процедуры или функции."));
     const {elements, start, end} = statements(model, selection, routine, method);
     const lines = model.getLinesContent();
-    const after = lines.slice(end, routine.end).join("\n");
+    // A later iteration can read an intermediate value above the selection.
+    const outside = lines.slice(routine.line - 1, start - 1).concat(lines.slice(end, routine.end))
+      .map(bslCodeLine).join("\n");
     if (method && elements.slice(0, -1).some(item => outline.moduleScope.variables.has(item.name.toLowerCase())))
       throw Error(tr("Нужно вернуть несколько значений. Сократите выделение до одного результата."));
-    const args = parameters(elements, routine, start, after);
+    const args = parameters(elements, routine, start, outside);
     const occupied = new Set(model.getValue().toLowerCase().match(words));
     const context = method ? annotation(model, routine) : "";
     const eol = model.getEOL();

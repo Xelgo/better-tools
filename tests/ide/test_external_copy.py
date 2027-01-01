@@ -1,5 +1,6 @@
 """Both directions use a checked preview over temporary XML projects, without 1C."""
 
+from unicodedata import normalize
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -96,6 +97,52 @@ class ExternalCopy(McpArea):
         with self.assertRaises(ValueError):
             self.transfer(request, plan)
         self.assertFalse((other / "DataProcessors").exists())
+
+    def test_ordinary_form_names_the_blocked_form(self):
+        (self.outer / "Проба" / FORM).rename(self.outer / "Проба/Forms/Форма/Ext/Form.bin")
+        plan = self.transfer(self.request)
+        self.assertIn('Обычные формы не переносятся. Форма "Форма".', plan["blocked"])
+        with self.assertRaisesRegex(ValueError, "Обычные формы"):
+            self.transfer(self.request, plan)
+        self.assertFalse((self.main / "DataProcessors").exists())
+
+    def test_same_project_under_another_spelling(self):
+        self.transfer(self.request, self.transfer(self.request))
+        alias = self.folder / "учёт"
+        parent = alias / "Внутри"
+        parent.mkdir(parents=True)
+        request = dict(path="DataProcessors/Проба.xml", folder=str(parent))
+        with patch("external_copy.os.path.samefile", side_effect=lambda a, b: a == alias and b == self.main):
+            with self.assertRaisesRegex(ValueError, "вне проекта"):
+                self.transfer(request)
+
+    def test_decomposed_form_and_existing_destination(self):
+        name = normalize("NFD", "Май")
+        write(self.outer, "Проба.xml", self.text(self.outer, "Проба.xml").replace(
+            "<Form>Форма</Form>", "<Form>Форма</Form><Form>Май</Form>"))
+        write(self.outer, f"Проба/Forms/{name}.xml", descriptor("Form", "Май"))
+        write(self.outer, f"Проба/Forms/{name}/Ext/Form.xml", '<Form version="2.20"/>')
+        self.transfer(self.request, self.transfer(self.request))
+        forms = self.main / "DataProcessors/Проба/Forms"
+        self.assertTrue((forms / "Май/Ext/Form.xml").is_file())
+        if not (forms / name).exists():
+            (forms / "Май").rename(forms / name)
+            (forms / "Май.xml").rename(forms / (name + ".xml"))
+        request = dict(path="DataProcessors/Проба.xml", folder=str(self.outer), name="Май")
+        self.assertEqual(self.transfer(request)["blocked"], [])
+        (self.outer / name).mkdir()
+        with self.assertRaisesRegex(ValueError, "уже существует"):
+            self.transfer(request)
+
+    def test_older_external_folder_platform(self):
+        self.transfer(self.request, self.transfer(self.request))
+        folder = self.folder / "Группа"
+        with workspace_scope(self.ws):
+            create_external_folder(folder, "8.3.10.1000")
+        target = self.attach("externalFolder", folder, owner="main")
+        with self.assertRaisesRegex(ValueError, "формата XML"):
+            self.transfer(dict(path="DataProcessors/Проба.xml", target=target))
+        self.assertFalse((folder / "Проба").exists())
 
     def test_report_folder_and_variants(self):
         write(self.main, "Configuration.xml", descriptor("Configuration", "Учёт", "<Report>Продажи</Report>"))

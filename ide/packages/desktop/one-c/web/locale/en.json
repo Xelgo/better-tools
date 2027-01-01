@@ -372,7 +372,7 @@
   "В составе пока нет реквизитов": "No attributes yet",
   "В сохранённой форме отдельные настройки не заданы.": "No separate settings in the saved form.",
   "В списке": "In list",
-  "В схеме не найдены поля варианта: {fields}": "Variant fields missing from the schema: {fields}",
+  "В схеме не найдены поля варианта: {fields}. Загрузить вариант?": "Variant fields missing from the schema: {fields}. Load the variant?",
   "В схеме несколько вариантов с этим именем. Уточните имена перед загрузкой.": "Several variants have this name. Rename them before importing.",
   "В табло": "Add to Watch",
   "В тексте нет запроса.": "No query in the text.",

@@ -66,17 +66,24 @@ class RoleMatrix(Browser):
         rows = [dict(name=row["name"], revision=row["revision"], changes={"Read": True, "Update": True})
                 for row in batch]
         original = project_writes.put
+        block_rollback = False
 
-        def fail_second(path, *args, **kwargs):
+        def fail_second(path, old, new, **kwargs):
             if path == self.root / location(names[1]):
                 raise OSError("second role")
-            return original(path, *args, **kwargs)
+            if block_rollback and new == before[path]:
+                raise PermissionError("locked")
+            return original(path, old, new, **kwargs)
 
         ws = SimpleNamespace(runtime=runtime(self.folder.resolve()), state={"projects": []})
         with workspace_scope(ws), patch("project_writes.put", side_effect=fail_second):
             with self.assertRaisesRegex(OSError, "second role"):
                 save(self.dump, self.body(rows))
         self.assertEqual(self.snapshot(), before)
+        block_rollback = True
+        with workspace_scope(ws), patch("project_writes.put", side_effect=fail_second):
+            with self.assertRaisesRegex(ValueError, "Не удалось вернуть прежние файлы: Roles/Менеджер/Ext/Rights.xml"):
+                save(self.dump, self.body(rows))
 
     def test_save_and_cancel(self):
         before = self.snapshot()
