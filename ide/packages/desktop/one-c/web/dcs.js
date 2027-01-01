@@ -83,6 +83,81 @@ window.dcsEditor = (() => {
     };
   }
 
+  function selectError(input, finding) {
+    // Python indexes characters, the textarea uses UTF-16 code units.
+    const chars = Array.from(input.value);
+    const offset = i => chars.slice(0, i).join("").length;
+    input.setSelectionRange(offset(finding.start), offset(finding.start + finding.length));
+  }
+
+  function expressionTools(t, input) {
+    if (!input.matches(".dcs-cell-editor")) return;
+    const cell = input.parentElement;
+    const field = cell.querySelector('[data-prop="expression"]');
+    if (!/^calc:\d+$/.test(field?.dataset.edit)) return;
+    const message = cell.querySelector(".dcs-cell-message");
+    const button = input.ownerDocument.createElement("button");
+    button.type = "button";
+    button.className = "dcs-button dcs-pick-button";
+    button.textContent = tr("Проверить выражение");
+    button.title = button.textContent + " (Ctrl+Enter)";
+    button.style.maxWidth = "100%";
+    message.style.cssText = "white-space:normal;width:max-content;max-width:min(360px,50vw);overflow-wrap:anywhere";
+    message.setAttribute("role", "status");
+    button.onmousedown = e => e.preventDefault(); // Keep the cell open. Blur would commit the draft.
+    button.onclick = async e => {
+      e.stopPropagation();
+      const schema = source(t), expression = input.value;
+      button.disabled = true;
+      try {
+        const { finding } = await metadataTools.post("check-object", { action: "dcs-expression", schema, expression });
+        if (!input.isConnected || source(t) !== schema || input.value !== expression) return;
+        const path = cell.closest("[data-id]").querySelector('[data-prop="dataPath"]').textContent;
+        const text = finding?.message || tr("В проверенной части выражения ошибок нет.");
+        message.style.color = finding ? "" : "#185c24";
+        message.style.background = finding ? "" : "#e4f6e8";
+        message.style.borderColor = finding ? "" : "#529254";
+        message.textContent = [t.title, tr("Вычисляемые поля"), path, text].join(" → ");
+        if (finding) selectError(input, finding);
+      } catch (error) {
+        status(error.message, true);
+      } finally {
+        button.disabled = false;
+      }
+    };
+    input.addEventListener("keydown", e => {
+      if (e.key === "Enter" && e.ctrlKey) {
+        e.preventDefault();
+        button.click();
+      }
+    });
+    input.addEventListener("blur", () => button.remove(), {once: true});
+    cell.append(button);
+  }
+
+  function reveal(t, finding) {
+    const frame = t.dcsFrame;
+    const core = frame.contentWindow.DcsPreview;
+    const host = frame.contentDocument.getElementById("form-preview");
+    if (!core || !host?.firstElementChild) {
+      frame.addEventListener("load", () => {
+        if (active === t && frame.contentWindow?.DcsPreview) reveal(t, finding);
+      }, {once: true});
+      return;
+    }
+    const fields = core.parse(source(t)).model?.calculated;
+    const item = fields?.[finding.index];
+    const target = item?.dataPath === finding.field ? item : fields?.find(f => f.dataPath === finding.field);
+    if (!target) return status(tr("Поле изменилось. Повторите проверку объекта."), true);
+    host.querySelector(".dcs-crumb")?.click();
+    const row = core.highlight(host, target.id);
+    const field = row?.querySelector('[data-prop="expression"]');
+    if (!field) return;
+    field.dispatchEvent(new frame.contentWindow.MouseEvent("dblclick", {bubbles: true}));
+    const input = row.querySelector(".dcs-cell-editor");
+    if (input) selectError(input, finding);
+  }
+
   function draw(t) {
     const frame = t.dcsFrame;
     const core = frame.contentWindow.DcsPreview;
@@ -144,6 +219,7 @@ window.dcsEditor = (() => {
         }
       }, true);
       frame.contentDocument.addEventListener("keyup", ideSettings.released, true);
+      frame.contentDocument.addEventListener("focusin", event => expressionTools(t, event.target));
       codeHistory.listen(frame.contentDocument);
       draw(t);
     };
@@ -162,5 +238,5 @@ window.dcsEditor = (() => {
   function refreshSupport(t) {
     if (t.dcsFrame?.contentWindow.DcsPreview && !t.pendingQuery) draw(t);
   }
-  return { prepare, render, history, flush, refreshSupport, frameSource };
+  return { prepare, render, history, flush, refreshSupport, frameSource, reveal };
 })();

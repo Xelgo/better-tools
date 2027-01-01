@@ -93,6 +93,72 @@ class MergeSelection(unittest.TestCase):
         self.assertTrue((self.root / OWNER).exists())
         self.assertTrue((self.root / "Catalogs/Goods.xml").exists())
 
+    def test_manual_match(self):
+        module = "Catalogs/Items/Ext/ObjectModule.bsl"
+        other = module.replace("Items", "Goods")
+        child = "Catalogs/Items/Forms/Main/Ext/Form/Module.bsl"
+        left = form() | {module: b"old", child: b"own"}
+        right = form("Goods", n=4) | {other: b"new", child.replace("Items", "Goods"): b"foreign"}
+        review = self.compare(left, right)
+        ids = {r["kind"]: r["id"] for r in review.rows if r.get("candidate")}
+        first = review.token
+        original = review.view()
+        for invalid in [True, -1, ids["add"], 1000]:
+            with self.assertRaises(ValueError):
+                review.match_objects(invalid, ids["add"])
+        review.match_objects(ids["remove"], ids["add"])
+        self.assertNotEqual(review.token, first)
+        with self.assertRaises(ValueError):
+            review.match_objects(ids["remove"], ids["add"])
+        matches = {r["file"]: r for r in review.rows}
+        self.assertTrue(matches[child]["locked"])  # Same form name, different UUID.
+        with self.assertRaises(ValueError):
+            review.apply([matches[OWNER]["id"]])
+        self.assertEqual(self.files(), left)
+        restored = review.unmatch_objects()
+        self.assertEqual(restored["rows"], original["rows"])
+        self.assertEqual(restored["groups"], original["groups"])
+        self.assertNotEqual(restored["token"], first)
+        review.match_objects(ids["remove"], ids["add"])
+        self.assertEqual(available(review), [matches[module]["id"]])
+        self.assertEqual(review.detail(matches[module]["id"]), dict(left="old", right="new"))
+        review.apply(available(review), [dict(index=matches[module]["id"], text="manual")])
+        self.assertEqual(self.files(), left | {module: b"manual"})
+
+    def test_matched_form_and_stale_identity(self):
+        child = "Catalogs/Items/Forms/Main/Ext/Form/Module.bsl"
+        source = child.replace("Items", "Goods")
+        same = "Catalogs/Items/Ext/ObjectModule.bsl"
+        left = form() | {child: b"old", same: b"text\n"}
+        right = form("Goods", n=4) | {source: b"new", same.replace("Items", "Goods"): b"text\r\n",
+                                      "Catalogs/Goods/Forms/Main.xml": obj("Form", "Main", 12)}
+        review = self.compare(left, right)
+        ids = {r["kind"]: r["id"] for r in review.rows if r.get("candidate")}
+        review.match_objects(ids["remove"], ids["add"])
+        self.assertNotIn(same, {r["file"] for r in review.rows})
+        self.assertEqual([r["file"] for r in review.rows if not r["locked"]], [child])
+        peer = self.root.parent / "source/Catalogs/Goods.xml"
+        peer.write_bytes(obj("Catalog", "Goods", 5))
+        with self.assertRaises(ValueError):
+            review.apply(available(review))
+        self.assertEqual(self.files(), left)
+        peer.write_bytes(right["Catalogs/Goods.xml"])
+        review.apply(available(review))
+        self.assertEqual(self.files(), left | {child: b"new"})
+
+    def test_manual_match_rejects_other_kind_and_locked_module(self):
+        left = catalog() | {"Catalogs/Items/Ext/ObjectModule.bsl": b"old", RULES: rules(0)}
+        right = {CONFIG: obj("Configuration", "Sample", 1, "<Document>Sale</Document><Catalog>Goods</Catalog>"),
+                 "Documents/Sale.xml": obj("Document", "Sale", 8),
+                 "Catalogs/Goods.xml": obj("Catalog", "Goods", 7), "Catalogs/Goods/Ext/ObjectModule.bsl": b"new"}
+        review = self.compare(left, right)
+        ids = {r["candidate"]["name"]: r["id"] for r in review.rows if r.get("candidate")}
+        with self.assertRaises(ValueError):
+            review.match_objects(ids["Items"], ids["Sale"])
+        review.match_objects(ids["Items"], ids["Goods"])
+        self.assertEqual(available(review), [])
+        self.assertFalse(any("candidate" in r for r in self.compare(catalog(), right, database=True).rows))
+
     def test_removed_folders(self):
         module = "CommonModules/Code/Ext/Module.bsl"
         left = {CONFIG: obj("Configuration", "Sample", 1, "<CommonModule>Code</CommonModule>"),

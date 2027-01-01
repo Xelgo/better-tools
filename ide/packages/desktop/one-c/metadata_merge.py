@@ -81,6 +81,14 @@ def scoped_files(root, only):
     return files
 
 
+def same_contents(rel, left, right):
+    return left == right or (
+        left and right and rel.lower().endswith((".xml", ".bsl"))
+        and left.removeprefix(BOM_UTF8).replace(b"\r\n", b"\n")
+        == right.removeprefix(BOM_UTF8).replace(b"\r\n", b"\n")
+    )
+
+
 def different_files(root, other, names, local, incoming, progress):
     # Bound both the number and size of in-flight batches. Consume in path order
     # so that the change IDs are independent of thread scheduling.
@@ -111,11 +119,7 @@ def different_files(root, other, names, local, incoming, progress):
         for rel in chunk:
             a = load(left_base, rel) if rel in local else None
             b = load(right_base, rel) if rel in incoming else None
-            if a != b and not (
-                a and b and rel.lower().endswith((".xml", ".bsl"))
-                and a.removeprefix(BOM_UTF8).replace(b"\r\n", b"\n")
-                == b.removeprefix(BOM_UTF8).replace(b"\r\n", b"\n")
-            ):
+            if not same_contents(rel, a, b):
                 changed.append((rel, a, b))
         return changed
 
@@ -164,6 +168,10 @@ def summary(el):
 
 def digest(raw):
     return sha256(raw).digest() if raw is not None else None
+
+
+def file_size(raw):
+    return "—" if raw is None else tr("{size} Б", {"size": f"{len(raw):,}".replace(",", " ")})
 
 
 def matches_loaded(rel, raw, checksum, expected):
@@ -665,6 +673,35 @@ class Change:
     locked: bool
     rule_id: str = ""
     exact: bool = False
+    source_rel: str = ""
+
+
+def matched_files(changes, local, incoming):
+    """Use only the two one-sided subtrees already inspected by the ordinary comparison."""
+    files = defaultdict(dict)
+    for change in changes:
+        for prefix, side in ((local, "left"), (incoming, "right")):
+            if change.rel != prefix + ".xml" and not change.rel.startswith(prefix + "/"):
+                continue
+            checksum = getattr(change, side)
+            if change.position is not None or checksum is None or (change.left and change.right):
+                raise ValueError(tr("Выберите два разных объекта одного вида из текущего сравнения."))
+            files[change.rel[len(prefix):]][side] = checksum
+    return sorted(files.items())
+
+
+def match_obstacle(suffix, change, before, after, form_owners, dump, rules):
+    if before is None or after is None:
+        return tr("Файл есть только с одной стороны. Добавление и удаление в паре недоступны.")
+    if not suffix.endswith(".bsl"):
+        return tr("Описание, формы и ресурсы доступны для сравнения без замены.")
+    direct = suffix.startswith("/Ext/") and suffix.count("/") == 2 and Path(change.rel).stem in MODULES
+    form = suffix.endswith("/Ext/Form/Module.bsl") and suffix.removesuffix("/Ext/Form/Module.bsl") in form_owners
+    if not direct and not form:
+        return tr("Не подтверждено соответствие владельцев модуля. Проверьте описания и UUID.")
+    if rules.error or rules.locked or not dump.permission(change.rel, before, rules)[0]:
+        return tr("Объект закрыт правилами поддержки или его описание не найдено.")
+    return ""
 
 
 class Comparison:
@@ -689,6 +726,8 @@ class Comparison:
         self.extensions = set()
         self.form_pictures = {}
         self.other = None
+        self.matched = self.unmatched = None
+        self.match_guards = []
 
     @property
     def can_resume(self):
@@ -709,6 +748,7 @@ class Comparison:
             title=self.caption or self.title,
             rows=self.rows,
             groups=self.groups,
+            matched=self.matched,
             outgoing=self.outgoing,
             database=self.can_resume,
             updateProjects=[p["id"] for p in self.update.projects.values()] if self.update else None,
@@ -886,10 +926,7 @@ class Comparison:
                 if exact:
                     reason = ""
 
-                def value(raw):
-                    return "—" if raw is None else tr("{size} Б", {"size": f"{len(raw):,}".replace(",", " ")})
-
-                items = [([], None, value(left), value(right), False)]
+                items = [([], None, file_size(left), file_size(right), False)]
             owner = descriptor_path(rel)
             if not reason:
                 reason = structure.form_issue(owner)
@@ -967,6 +1004,11 @@ class Comparison:
                     uid = obj.get("uuid", "").lower() if obj is not None else ""
                     if len(parts) >= 2 and UUID.fullmatch(uid):
                         renamed[parts[-2], uid][kind] = positions[None]
+                        if (not database and not supplier and not ext and only is None and len(parts) == 2
+                                and obj.tag in LABELS and plural(obj.tag) == parts[0]
+                                and obj.findtext("Properties/Name") == parts[1][:-4]):
+                            self.rows[positions[None]]["candidate"] = dict(
+                                type=obj.tag, name=parts[1][:-4], uuid=uid)
                     old, new = (obj, None) if right is None else (None, obj)
                 else:
                     old, new = (xml(raw)[0] if b"ChildObjects" in raw or b"Default" in raw else None
@@ -986,9 +1028,67 @@ class Comparison:
         link_choices(self.changes, self.rows, [*pairs, *(list(g) for g in groups.values()),
                                               *(support.groups.values() if support else [])], self.groups, needs)
 
+    def match_objects(self, target, source):
+        """A separate review prevents ordinary remove/add groups from being selected with a pair."""
+        error = tr("Выберите два разных объекта одного вида из текущего сравнения.")
+        if (self.matched or self.update or len(self.targets) != 1
+                or any(type(i) is not int or not 0 <= i < len(self.rows) for i in (target, source))):
+            raise ValueError(error)
+        left, right = self.rows[target], self.rows[source]
+        a, b = left.get("candidate"), right.get("candidate")
+        if (not a or not b or left["kind"] != "remove" or right["kind"] != "add"
+                or a["type"] != b["type"] or a["uuid"] == b["uuid"]):
+            raise ValueError(error)
+        rows, changes, guards = self.compare_pair(left, right)
+        self.unmatched = self.rows, self.changes, self.groups
+        self.matched = dict(target=a, source=b)
+        self.rows, self.changes, self.groups, self.match_guards = rows, changes, [], guards
+        self.token = uuid4().hex  # IDs now refer to a different plan.
+        return self.view()
+
+    def compare_pair(self, left, right):
+        local, incoming = left["file"][:-4], right["file"][:-4]
+        project = self.changes[left["id"]].project
+        dump, _, rules, _ = self.targets[project]
+        rows, changes, guards = [], [], []
+        form_owners = set()
+        # A form descriptor sorts before the module in its directory.
+        for suffix, hashes in matched_files(self.changes, local, incoming):
+            rel = local + suffix
+            change = Change(project, rel, None, hashes.get("left"), hashes.get("right"), True,
+                            source_rel=incoming + suffix)
+            before, after = self.pair(change)
+            if suffix == ".xml":
+                guards.append(change)
+            elif (re.fullmatch(r"/Forms/[^/]+\.xml", suffix) and before and after
+                  and valid_added_owner(rel, before) and valid_added_owner(change.source_rel, after)
+                  and xml(before)[0].get("uuid").lower() == xml(after)[0].get("uuid").lower()):
+                form_owners.add(suffix[:-4])
+                guards.append(change)
+            if same_contents(rel, before, after):
+                continue
+            reason = match_obstacle(suffix, change, before, after, form_owners, dump, rules)
+            change.locked = bool(reason)
+            path = [left["path"][0], *tree_path(rel)]
+            if "/Ext/" not in rel:
+                path.append(tr("Описание"))
+            rows.append(dict(id=len(changes), path=path, file=rel, locked=change.locked, reason=reason,
+                             kind="edit", left=file_size(before), right=file_size(after)))
+            changes.append(change)
+        return rows, changes, guards
+
+    def unmatch_objects(self):
+        if not self.unmatched:
+            raise ValueError(tr("Сравнение устарело. Повторите его."))
+        self.rows, self.changes, self.groups = self.unmatched
+        self.matched = self.unmatched = None
+        self.match_guards = []
+        self.token = uuid4().hex
+        return self.view()
+
     def pair(self, change):
         dump, other, rules, _ = self.targets[change.project]
-        a, b = read(dump.root, change.rel), read(other, change.rel)
+        a, b = read(dump.root, change.rel), read(other, change.source_rel or change.rel)
         if (digest(a), digest(b)) != (change.left, change.right) or dump.support is not rules:
             raise ValueError(tr(STALE))
         return a, b
@@ -1138,6 +1238,8 @@ class Comparison:
                 raise ValueError(tr(STALE))
         if activity:
             activity.step(tr("Проверка выбранных файлов и объединение"))
+        for owner in self.match_guards:
+            self.pair(owner)
         for (project, rel), changes in groups.items():
             first = changes[0]
             a, b = self.pair(first)
