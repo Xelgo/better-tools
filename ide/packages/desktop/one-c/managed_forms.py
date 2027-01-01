@@ -447,12 +447,16 @@ def _write_default(raw, owner, prop, value):
     return raw[:start] + text + raw[end:]
 
 
-def default_slots(owner):
+def default_slots_by_purpose(owner):
     purposes = purposes_for(owner.tag)
     if owner.tag == "Table":
         purposes = ("OBJECT", "LIST", "CHOICE") if owner.findtext("Properties/TableDataType") == "ObjectData" else ("RECORD", "LIST")
     order = ("OBJECT", "FOLDER", "RECORD", "LIST", "CHOICE", "FOLDER_CHOICE", "SAVE", "LOAD")
-    return list(dict.fromkeys(slot(owner.tag, p) for p in order if p in purposes))
+    return {p: slot(owner.tag, p) for p in order if p in purposes}
+
+
+def default_slots(owner):
+    return list(dict.fromkeys(default_slots_by_purpose(owner).values()))
 
 
 def patch_forms(raw, settings, ancestors):

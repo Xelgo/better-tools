@@ -465,6 +465,12 @@ window.queryModel = (() => {
     batch.rest = rest;
     return batch;
   }
+  function subquery(text, inventory) {
+    if (!text.trim()) return null;
+    const batch = decode(text, inventory);
+    if (!batch || batch.length !== 1 || batch[0][0].mode || batch.rest?.includes(";")) return null;
+    return batch[0][0];
+  }
   function decode(text, inventory) {
     try {
       return read(text, inventory);
@@ -677,9 +683,11 @@ window.queryModel = (() => {
     sources,
     read,
     decode,
+    subquery,
     encode,
     copy,
     parse,
+    write,
     chunks,
     appends,
     autoNames,

@@ -34,6 +34,67 @@ window.catalogFormFields = (() => {
       title.append(clear);
     }
     if (!names.length && !optional.length) box.append(tr("Нет доступных полей."));
+    else multiSelect(box, title);
+  }
+
+  function multiSelect(box, title) {
+    const picked = new Set();
+    const rows = () => [...box.querySelectorAll(".formField")];
+    const input = row => row.querySelector("input");
+    let anchor;
+    const hint = tr("Ctrl или ⌘ выделяет отдельные поля, Shift выделяет диапазон.");
+    const note = document.createElement("span");
+    note.setAttribute("role", "status");
+    box.title = hint;
+
+    function action(text, checked) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = text;
+      button.title = hint;
+      button.disabled = true;
+      button.onclick = () => {
+        const batch = [...picked].map(input);
+        if (checked && selected(box).length + batch.filter(field => !field.checked).length > LIMIT) {
+          note.textContent = tr("Можно отметить не более 128 полей.");
+          return;
+        }
+        note.textContent = "";
+        for (const field of batch) field.checked = checked;
+      };
+      title.append(button);
+      return button;
+    }
+
+    const include = action(tr("Отметить выделенные"), true);
+    const exclude = action(tr("Снять отметки с выделенных"), false);
+    title.append(note);
+    function pick(row, event) {
+      const visible = rows();
+      formSelection.extend(picked, row, anchor, visible, event);
+      if (!event.shiftKey || !anchor) anchor = row;
+      for (const item of visible) item.classList.toggle("selectedFormField", picked.has(item));
+      include.disabled = exclude.disabled = !picked.size;
+      note.textContent = "";
+    }
+    for (const row of rows()) {
+      row.querySelector("label").onclick = event => {
+        if (event.ctrlKey || event.metaKey || event.shiftKey) {
+          event.preventDefault();
+          input(row).focus({preventScroll:true});
+        }
+        pick(row, event);
+      };
+      input(row).onkeydown = event => {
+        if (!event.shiftKey || !["ArrowUp", "ArrowDown"].includes(event.key)) return;
+        event.preventDefault();
+        anchor ??= row;
+        const next = event.key === "ArrowUp" ? row.previousElementSibling : row.nextElementSibling;
+        if (!next?.matches(".formField")) return;
+        pick(next, event);
+        input(next).focus();
+      };
+    }
   }
 
   function mover(row, name, step) {

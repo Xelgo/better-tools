@@ -343,7 +343,7 @@ def document(dump, rel, raw, *, renames=(), copied=None, form_paths=None, defer_
     elif spreadsheet.is_template(Path(rel)):
         schema = dcs.read(raw)
         if schema is None:
-            doc['sheet'] = spreadsheet.project(raw)
+            doc['sheet'] = spreadsheet.project(raw, min_rows=spreadsheet.EDITOR_ROWS)
             doc['sheet']['styleColors'] = dump.preview_colors(
                 fmt[key] for fmt in doc['sheet']['formats']
                 for key in ('textColor', 'backColor', 'borderColor') if key in fmt)
@@ -364,7 +364,17 @@ def document(dump, rel, raw, *, renames=(), copied=None, form_paths=None, defer_
         if not dump.external and doc['nodes'][0]['kind'] == 'ScheduledJob' and scheduled_jobs.matches(rel):
             doc['schedule'] = scheduled_jobs.read(dump, rel)
         if 'Form' in creation.SEPARATE.get(doc['nodes'][0]['kind'], ()):
-            doc['formSlots'] = managed_forms.default_slots(creation.xml(raw)[0])
+            owner = creation.xml(raw)[0]
+            slots = managed_forms.default_slots_by_purpose(owner)
+            doc['formSlots'] = list(dict.fromkeys(slots.values()))
+            doc['formSlotsByPurpose'] = slots
+            if owner.findtext("Properties/ObjectBelonging") == "Adopted":
+                base = getattr(dump, "base_dump", None)
+                original = base.preview_object(owner.findtext("Properties/Name"), owner.tag) if base else None
+                # Do not suggest overriding an inherited setting if the base isn't available.
+                doc['inheritedFormDefaults'] = [
+                    key for key in doc['formSlots'] if original is None or original.findtext("Properties/" + key)
+                ]
         if rel.replace('\\','/').endswith('/Ext/Form.xml'):
             doc['stamp'] = metadata_stamp(dump, rel)
             doc['canRemoveFormItems'] = True

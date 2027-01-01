@@ -526,8 +526,13 @@ class KeyLayout(Browser):
                 self.assertFalse(self.press(page, "KeyV", "v", "#sheetViewport", **keys))
                 self.assertTrue(enabled("paste"))
                 self.assertTrue(transfer("paste"))
-                self.assertEqual(page.evaluate("active.changes"),
-                                 {"0:4": dict(value="Строка 1"), "1:4": dict(value="Строка 2")})
+                # This is an internal copy. The first cell in Плотный has a thin red border.
+                edges = {side + "Border": "thin" for side in ("left", "right", "top", "bottom")}
+                self.assertEqual(page.evaluate("active.changes"), {
+                    "0:4": dict(value="Строка 1", borders=edges, borderColor="#FF0000"),
+                    "1:4": dict(value="Строка 2"),
+                })
+                expect(page.locator('[data-cell="0:4"]')).to_have_css("border-left-color", "rgb(255, 0, 0)")
                 self.assertTrue(self.press(page, "KeyX", "x", "#sheetViewport", **keys))
                 self.assertFalse(enabled("cut"))
                 self.assertTrue(self.press(page, "KeyZ", "z", "#sheetViewport", **keys))

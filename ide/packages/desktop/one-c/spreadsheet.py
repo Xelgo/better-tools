@@ -14,6 +14,7 @@ CORE = 'http://v8.1c.ru/8.1/data/core'
 UI = 'http://v8.1c.ru/8.1/data/ui'
 XSI = 'http://www.w3.org/2001/XMLSchema-instance'
 SPARE = 2
+EDITOR_ROWS = 48
 MAX_ROWS, MAX_COLUMNS, MAX_CELLS = 100000, 16384, 180000
 EDGES = 'leftBorder topBorder rightBorder bottomBorder'.split()
 FIELDS = ['font', *EDGES, 'border'] + (
@@ -82,7 +83,30 @@ def grid_cells(height, rows, widths):
             + sum(max(1, widths.get(row['grid'], default)) for row in rows.values()))
 
 
-def project(raw):
+def drawing_layer(root, language):
+    """Project only static drawings. No external picture references are fetched."""
+    drawings = []
+    for node in root.findall('drawing'):
+        kind = node.findtext('drawingType', '')
+        if kind not in ('Text', 'Rectangle', 'Picture') and not node.findtext('pictureIndex'):
+            continue
+        coords = {k: integer(node, k) for k in (
+            'beginRow', 'beginColumn', 'endRow', 'endColumn', 'beginRowOffset', 'beginColumnOffset',
+            'endRowOffset', 'endColumnOffset', 'pictureIndex', 'formatIndex', 'zOrder')}
+        drawings.append(dict(coords, kind=kind, size=node.findtext('pictureSize', ''),
+                             text=sheet_text(node, 'text', language)))
+    pictures = {}
+    if drawings:
+        for node in root.findall('picture'):
+            data = ''.join(node.findtext('picture', '').split())
+            mime = next((mime for prefix, mime in [('iVBOR', 'png'), ('/9j', 'jpeg'), ('R0lG', 'gif'), ('Qk', 'bmp')]
+                         if data.startswith(prefix)), None)
+            if mime and re.fullmatch(r'[A-Za-z0-9+/]+=*', data):
+                pictures[integer(node, 'index')] = f'data:image/{mime};base64,{data}'
+    return sorted(drawings, key=lambda d: d['zOrder']), pictures
+
+
+def project(raw, *, min_rows=0):
     if b'<!DOCTYPE' in raw or b'\0' in raw or NS.encode() not in raw[:4096]:
         raise ValueError(tr('Ожидался макет табличного документа'))
     root = ET.fromstring(raw)
@@ -104,7 +128,7 @@ def project(raw):
     for node in root.findall('columns'):
         cols = {integer(c,'index'):integer(c,'column/formatIndex') for c in node.findall('columnsItem')}
         size=integer(node,'size',max(cols,default=-1)+1)
-        grids[node.findtext('id','')] = dict(cols=cols, size=size, declaredSize=size)
+        grids[node.findtext('id','')] = dict(cols=cols, size=size, declaredSize=size, f=integer(node, 'formatIndex'))
     grids.setdefault('',dict(cols={},size=0))
     rows = {}
     for item in root.findall('rowsItem'):
@@ -123,7 +147,7 @@ def project(raw):
                 continue
             f = integer(cell,'f')
             kind = 'Parameter' if cell.find('parameter') is not None else 'Text'
-            for idx in (default, grid['cols'].get(col,0),rf,f):
+            for idx in (default, grid.get('f', 0), grid['cols'].get(col,0),rf,f):
                 if 0 < idx < len(formats):
                     kind = formats[idx].get('fillType',kind)
             value = cell.findtext('parameter','') if kind=='Parameter' else sheet_text(cell, 'tl', language)
@@ -165,14 +189,18 @@ def project(raw):
     used=grid_cells(height,rows,{gid:g['size'] for gid,g in grids.items()})
     default_width=max(1,grids['']['size'])
     remaining=max(0,MAX_CELLS-used)
-    extra_rows=min(SPARE,MAX_ROWS-height,remaining//default_width)
+    # Show a useful working grid on short templates without materializing blank rows in XML.
+    extra_rows=min(max(SPARE,min_rows-height),MAX_ROWS-height,remaining//default_width)
     view_height=height+extra_rows
     extra_cols=min(SPARE,(remaining-extra_rows*default_width)//view_height)
     for g in grids.values():
         g['viewSize']=min(MAX_COLUMNS,max(1,g['size'])+extra_cols)
     writable=(bool(re.search(rb'<document[\s>]',raw[:4096]))
               and all(rec['grid'] in grids for rec in rows.values()))
-    return dict(rows=rows,grids=grids,formats=formats,fonts=fonts,lines=lines,default=default,writable=writable,
+    drawings, pictures = drawing_layer(root, language)
+    unmerges = [{k: integer(node, k) for k in ('r', 'c', 'w')} for node in root.findall('verticalUnmerge')]
+    return dict(drawingItems=drawings, pictures=pictures, unmerges=unmerges,
+                rows=rows,grids=grids,formats=formats,fonts=fonts,lines=lines,default=default,writable=writable,
                 lineKinds=LINES,otherNames=other_names,language=language,
                 height=height,viewHeight=view_height,merges=merges,areas=areas,drawings=len(root.findall('drawing')))
 
@@ -248,7 +276,7 @@ class SheetWriter:
     """Preserve the root and untouched XML records including prefix declarations and BOM."""
     def __init__(self, raw, doc):
         self.raw=raw
-        self.sheet=project(raw)
+        self.sheet=project(raw, min_rows=EDITOR_ROWS)
         self.doc=doc
         self.root=doc.documentElement
         if self.root.namespaceURI!=NS or self.root.prefix or not self.sheet['writable']:
@@ -359,10 +387,11 @@ class SheetWriter:
         """Copy-on-write for shared fonts and formats. Index zero means no explicit format."""
         props=updates.get('borders',{}).copy()
         for key, attr in [('align','horizontalAlignment'),('wrap','textPlacement'),('type','fillType'),
-                          ('height','height'),('width','width'),('numberFormat','format')]:
+                          ('height','height'),('width','width'),('numberFormat','format'),('vertical','verticalAlignment'),
+                          ('textColor','textColor'),('backColor','backColor'),('borderColor','borderColor'), ('indent','indent')]:
             if key in updates:
                 props[attr]=updates[key]
-        attrs={k:updates[k] for k in ('bold','italic','underline','size') if k in updates}
+        attrs={k:updates[k] for k in ('bold','italic','underline','strikeout','size','face') if k in updates}
         if not props and not attrs:
             return
         if attrs:
@@ -375,7 +404,8 @@ class SheetWriter:
                     for k,v in dict(faceName='Arial',height='8',kind='Absolute',scale='100').items():
                         face.setAttribute(k,v)
                 for k,v in attrs.items():
-                    face.setAttribute('height' if k=='size' else k,str(v).lower())
+                    attr = {'size': 'height', 'face': 'faceName'}.get(k, k)
+                    face.setAttribute(attr, v if k == 'face' else str(v).lower())
                 self.cache[fk]=len(self.fonts)
                 self.fonts.append(face)
                 self.add(face)
@@ -387,7 +417,9 @@ class SheetWriter:
                 for tag_name in [*EDGES,'border']:
                     remove(node,tag_name)
             for k,v in props.items():
-                if v is not None:
+                if k == 'height' and v == 0:
+                    remove(node, k)
+                elif v is not None:
                     before = FIELDS[FIELDS.index(k)+1:]
                     if k == 'format':
                         self.localized_text(node, k, v, before)
@@ -488,15 +520,26 @@ class SheetWriter:
                 self.changed.add(node)
 
     def cell(self, r, c, updates):
-        if updates.keys()-{'type','value','align','wrap','detail','bold','italic','underline','size','borders','numberFormat'}:
+        allowed = {'type','value','align','wrap','detail','bold','italic','underline','size','borders','numberFormat',
+                   'face','strikeout','textColor','backColor','borderColor','vertical','indent'}
+        if updates.keys() - allowed:
             raise ValueError(tr('Неизвестное свойство ячейки'))
-        if 'numberFormat' in updates and not 1 <= len(verify_text(updates['numberFormat'])) <= 1024:
+        if 'numberFormat' in updates and len(verify_text(updates['numberFormat'])) > 1024:
             raise ValueError(tr('Укажите формат длиной от 1 до 1024 символов'))
-        for k,modes in [('type',('Text','Parameter','Template')),('align',('Left','Center','Right')),
+        for name in ('textColor', 'backColor', 'borderColor'):
+            if name in updates and not re.fullmatch(r'#[0-9a-fA-F]{6}|auto', verify_text(updates[name])):
+                raise ValueError(tr('Недопустимое свойство ячейки'))
+        if 'indent' in updates:
+            bounded(updates['indent'], 0, 100)
+        if 'face' in updates:
+            name = verify_text(updates['face'])
+            if not name.strip() or not re.fullmatch(r'[^\r\n\t]{1,128}', name):
+                raise ValueError(tr('Недопустимое свойство ячейки'))
+        for k,modes in [('vertical',('Top','Center','Bottom')),('type',('Text','Parameter','Template')),('align',('Left','Center','Right')),
                         ('wrap',('Wrap','Cut','Auto'))]:
             if k in updates and updates[k] not in modes:
                 raise ValueError(tr('Недопустимое свойство ячейки'))
-        for k in ('bold','italic','underline'):
+        for k in ('bold','italic','underline','strikeout'):
             if k in updates and type(updates[k]) is not bool:
                 raise ValueError(tr('Неверный признак шрифта'))
         if 'size' in updates:
@@ -512,7 +555,7 @@ class SheetWriter:
                 return False
         gid=info.get('grid','')
         grid=self.sheet['grids'][gid]
-        inherited=[self.sheet['default'],grid['cols'].get(c,0),info.get('f',0)]
+        inherited=[self.sheet['default'],grid.get('f',0),grid['cols'].get(c,0),info.get('f',0)]
         if 'borders' in updates:
             if any(m['grid']==gid and m['c']<=c<=m['c']+m['w'] for m in self.column_merges):
                 raise ValueError(tr('Нельзя менять границы в объединённых колонках'))
@@ -641,7 +684,7 @@ class SheetWriter:
             gid=info.get('grid','')
             grid=self.sheet['grids'][gid]
             if kind=='row' and match[3] is None and v.keys()=={'height'}:
-                bounded(v['height'],1,6000)
+                bounded(v['height'],0,6000)
                 self.style(self.row(r),'formatIndex',v,info.get('f',0))
                 height=max(height,r+1)
                 continue

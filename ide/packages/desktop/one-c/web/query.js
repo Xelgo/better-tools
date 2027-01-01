@@ -1,5 +1,5 @@
 window.queryEditor = (() => {
-  const { types, ident, read, encode, sources, split } = window.queryModel;
+  const { ident, read, encode, sources, split } = window.queryModel;
   const { capture, quote } = window.bslLiteral;
 
   function withProcessing(target, text) {
@@ -104,6 +104,7 @@ window.queryEditor = (() => {
     preview,
     removeField,
     joinCandidates,
+    designNested,
     get draft() {
       return draft;
     },
@@ -309,7 +310,8 @@ window.queryEditor = (() => {
     let result = findings.length ? tr("Найдено ошибок: {length}.", { length: (findings.length) + "" }) : tr("Ошибок не найдено.");
     if (shown.length < findings.length) result += tr(" Показаны первые {length}.", { length: (shown.length) + "" });
     if (partial) result += tr(" Часть текста не проверена: в нём есть подстановки или запрос не удалось разобрать.");
-    if (!metadata.complete) result += tr(" Таблицы и поля не сверены: в проекте не вся конфигурация.");
+    if (metadata.linked) result += tr(" Поля проверены по доступным таблицам проекта и расширений.");
+    else if (!metadata.complete) result += tr(" Таблицы и поля не сверены: в проекте не вся конфигурация.");
     message(result);
   }
   function preview() {
@@ -412,14 +414,14 @@ window.queryEditor = (() => {
   }
   function start(source = active.n, title = tabCaption(active)) {
     const extra = new Map(projects.contextProjects(source).map(n => [n.workspaceId, n.label]));
-    inventory = Object.entries(types).flatMap(([kind, prefix]) =>
-      bslContext.group(kind, source).map((node) => ({ node, name: prefix + "." + node.label,
-        tip: extra.has(node.workspaceId) ? tr("Из расширения «{value}» · наличие в ИБ не проверено", { value: (extra.get(node.workspaceId)) + "" }) : "" })),
-    );
-    // An extension holds only a part of the metadata, and a visible extension can add fields to any table.
+    inventory = window.queryMetadata.inventory(source);
+    // A linked extension can validate known tables, but it cannot prove that
+    // a table absent from its IDE context is absent from the infobase.
     const project = projects.forPath(source.path)?.project;
     metadata = {
       complete: !!inventory.length && !extra.size && (project?.kind === "configuration" || (project?.kind === "external" && !!project.owner)),
+      linked: !!project?.owner && (project.kind === "extension" || extra.size > 0) &&
+        projects.nodes.some(n => n.workspaceId === project.owner && !!n.cfg && !n.error && !n.offline),
       common: bslContext.group("CommonAttribute", source).map((node) => node.label),
     };
     clearFindings();
@@ -450,8 +452,56 @@ window.queryEditor = (() => {
       $("queryText").focus();
     } else load(target.source, true);
   }
+  // Reuse the full wizard for a subquery. Keep the parent model itself,
+  // including temporary sources, attached comments and the active branch.
+  const parents = [];
+  function designNested(area, value) {
+    const sub = $("querySub");
+    const labels = ["queryHeading", "queryApply", "queryHint", "querySourceFile"];
+    const parent = {
+      batch, stmt, draft, inventory, original, area, text: ctx.text,
+      children: [...sub.childNodes], keydown: sub.onkeydown,
+      labels: labels.map(id => [id, $(id).textContent]),
+      processing: $("queryProcessingOption").hidden,
+      disabled: $("queryApply").disabled, message: $("queryMessage").textContent,
+    };
+    parents.push(parent);
+    sub.close();
+    $("queryHeading").textContent = tr("Вложенный запрос");
+    $("querySourceFile").textContent = sub.querySelector("textarea:last-of-type").value;
+    $("queryApply").textContent = tr("ОК");
+    $("queryHint").textContent = tr("Вернуться к внешнему запросу");
+    $("queryProcessingOption").hidden = true;
+    inventory = catalog;
+    $("queryText").value = value;
+    clearFindings();
+    load(value, true);
+  }
+  function returnToParent(save) {
+    const parent = parents.at(-1), value = ctx.text;
+    if (save && !window.queryModel.subquery(value, inventory))
+      return message(tr("Нужен один вложенный запрос выборки"));
+    parents.pop();
+    ++loading;
+    ({ batch, inventory, original } = parent);
+    textMode(false);
+    clearFindings();
+    activate(parent.stmt, parent.draft, "sources");
+    $("queryText").value = parent.text;
+    $("queryProcessingOption").hidden = parent.processing;
+    $("queryApply").disabled = parent.disabled;
+    message(parent.message);
+    for (const [id, text] of parent.labels) $(id).textContent = text;
+    const sub = $("querySub");
+    sub.replaceChildren(...parent.children);
+    sub.onkeydown = parent.keydown;
+    if (save) parent.area.value = value;
+    sub.showModal();
+    parent.area.focus();
+  }
   function apply() {
     if (!target || target.readOnly || $("queryApply").disabled) return;
+    if (parents.length) return returnToParent(true);
     if (target.project) {
       drafts.set(target.project, $("queryText").value);
       dialog.close();
@@ -501,11 +551,18 @@ window.queryEditor = (() => {
       keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyMod.Alt | monaco.KeyCode.KeyQ],
       run: open,
     });
-    $("queryClose").onclick = $("queryCancel").onclick = () => dialog.close();
+    $("queryClose").onclick = $("queryCancel").onclick = () => parents.length ? returnToParent(false) : dialog.close();
+    dialog.oncancel = e => {
+      if (parents.length && e.target === dialog) {
+        e.preventDefault();
+        returnToParent(false);
+      }
+    };
     dialog.onclose = () => {
       // The event comes with the next frame, the dialog can be open again by then.
       if (dialog.open) return;
       loading++;
+      parents.length = 0;
       const focusEditor = target?.model;
       target = draft = catalog = batch = stmt = inventory = null;
       tables.reset();
@@ -546,6 +603,7 @@ window.queryEditor = (() => {
         empty(
           tr("Дважды щёлкните по таблице, затем по полю. Перетащите таблицу на другую для настройки связи. Стрелки переносят один или все элементы."),
         ),
+        empty(tr("Ctrl или ⌘ добавляет поле к выделению, Shift выделяет диапазон. Дважды щёлкните по табличной части, чтобы выбрать колонки или добавить её как отдельную таблицу.")),
         empty(
           tr("В «Дополнительно» задайте тип запроса. Для создания временной таблицы доступна вкладка «Индекс». Добавьте следующий запрос на вкладке «Пакет запросов» и переключайтесь справа."),
         ),

@@ -26,6 +26,8 @@ var BslQueryBuilderCore = (() => {
   __export(stdin_exports, {
     formatExpression: () => formatExpression,
     formatSdbl: () => formatSdbl,
+    getStandardAttributes: () => getStandardAttributes,
+    getVirtualTables: () => getVirtualTables,
     parseSdbl: () => parseSdbl,
     semanticAst: () => semanticAst,
     tokenizeSdbl: () => tokenizeSdbl
@@ -2743,6 +2745,484 @@ var BslQueryBuilderCore = (() => {
         operator: result.operator,
         operands: [result.left, result.right].flatMap((x) => x?.type === "BooleanChain" && x.operator === result.operator ? x.operands : [x])
       };
+    }
+    return result;
+  }
+
+  // standardAttributesCatalog.ts
+  var ATTRIBUTE_DATA_TYPES = {
+    Ссылка: "Ref",
+    Порядок: "Number",
+    ПометкаУдаления: "Boolean",
+    Предопределенный: "Boolean",
+    Код: "String",
+    Наименование: "String",
+    Родитель: "Ref",
+    Владелец: "Ref",
+    ЭтоГруппа: "Boolean",
+    Дата: "Date",
+    Номер: "String",
+    Проведен: "Boolean",
+    Вид: "Ref",
+    Период: "Date",
+    Регистратор: "Ref",
+    НомерСтроки: "Number",
+    Активность: "Boolean",
+    ВидДвижения: "AccumulationRecordType",
+    СчетДт: "Ref",
+    СчетКт: "Ref"
+  };
+  function normalizeMetadataType(type) {
+    const clean = type.trim().toLowerCase();
+    switch (clean) {
+      case "catalog":
+      case "catalogs":
+      case "справочник":
+      case "справочники":
+        return "Catalog";
+      case "document":
+      case "documents":
+      case "документ":
+      case "документы":
+        return "Document";
+      case "chartofcharacteristictypes":
+      case "chartsofcharacteristictypes":
+      case "планвидовхарактеристик":
+      case "планывидовхарактеристик":
+        return "ChartOfCharacteristicTypes";
+      case "chartofaccounts":
+      case "chartsofaccounts":
+      case "плансчетов":
+      case "планысчетов":
+        return "ChartOfAccounts";
+      case "informationregister":
+      case "informationregisters":
+      case "регистрсведений":
+      case "регистрысведений":
+        return "InformationRegister";
+      case "accumulationregister":
+      case "accumulationregisters":
+      case "регирнакопления":
+      case "регистрнакопления":
+      case "регистрынакопления":
+        return "AccumulationRegister";
+      case "accountingregister":
+      case "accountingregisters":
+      case "регистрбухгалтерии":
+      case "регистрыбухгалтерии":
+        return "AccountingRegister";
+      case "enum":
+      case "enums":
+      case "перечисление":
+      case "перечисления":
+        return "Enum";
+      case "tabularsection":
+      case "tabularsections":
+      case "табличнаячасть":
+      case "табличныечасти":
+        return "TabularSection";
+      default:
+        return type;
+    }
+  }
+  function getStandardAttributes(metadataType, options) {
+    const normalized = normalizeMetadataType(metadataType);
+    const isHierarchical = options?.isHierarchical ?? true;
+    const hasOwner = options?.hasOwner ?? true;
+    const isPeriodic = options?.isPeriodic ?? true;
+    let attributeNames = [];
+    switch (normalized) {
+      case "Catalog":
+        attributeNames = [
+          "Ссылка",
+          "ПометкаУдаления",
+          "Предопределенный",
+          "Код",
+          "Наименование",
+          ...isHierarchical ? ["Родитель"] : [],
+          ...hasOwner ? ["Владелец"] : [],
+          ...isHierarchical ? ["ЭтоГруппа"] : []
+        ];
+        break;
+      case "Document":
+        attributeNames = ["Ссылка", "ПометкаУдаления", "Дата", "Номер", "Проведен"];
+        break;
+      case "ChartOfCharacteristicTypes":
+        attributeNames = [
+          "Ссылка",
+          "ПометкаУдаления",
+          "Предопределенный",
+          "Код",
+          "Наименование",
+          ...isHierarchical ? ["Родитель"] : [],
+          ...isHierarchical ? ["ЭтоГруппа"] : []
+        ];
+        break;
+      case "ChartOfAccounts":
+        attributeNames = [
+          "Ссылка",
+          "ПометкаУдаления",
+          "Код",
+          "Наименование",
+          ...isHierarchical ? ["Родитель"] : [],
+          "Вид"
+        ];
+        break;
+      case "InformationRegister":
+        if (isPeriodic) {
+          attributeNames = ["Период", "Регистратор", "НомерСтроки", "Активность"];
+        } else {
+          attributeNames = [];
+        }
+        break;
+      case "AccumulationRegister":
+        attributeNames = ["Период", "Регистратор", "НомерСтроки", "Активность", "ВидДвижения"];
+        break;
+      case "AccountingRegister":
+        attributeNames = ["Период", "Регистратор", "НомерСтроки", "Активность", "СчетДт", "СчетКт"];
+        break;
+      case "Enum":
+        attributeNames = ["Ссылка", "Порядок"];
+        break;
+      case "TabularSection":
+        attributeNames = ["НомерСтроки", "Ссылка"];
+        break;
+      default:
+        attributeNames = [];
+        break;
+    }
+    return attributeNames.map((name) => {
+      const id = options?.parentId ? `${options.parentId}.${name}` : `${normalized}.${name}`;
+      const fullName = options?.parentFullName ? `${options.parentFullName}.${name}` : name;
+      const parentTableFullName = options?.parentTableFullName ?? options?.parentFullName;
+      const parentTableName = options?.parentTableName ?? (parentTableFullName ? parentTableFullName.split(".").pop() : void 0);
+      return {
+        id,
+        name,
+        fullName,
+        label: name,
+        nodeType: "field",
+        dataType: ATTRIBUTE_DATA_TYPES[name] ?? "String",
+        isVirtual: false,
+        parentTableFullName,
+        parentTableName,
+        fieldName: name
+      };
+    });
+  }
+
+  // virtualTablesCatalog.ts
+  function resolveRegisterType(registerType) {
+    const clean = registerType.trim().toLowerCase();
+    if (clean === "informationregister" || clean === "informationregisters" || clean === "регистрсведений" || clean === "регистрысведений") {
+      return {
+        canonicalType: "InformationRegister",
+        russianPrefix: "РегистрСведений"
+      };
+    }
+    if (clean === "accumulationregister" || clean === "accumulationregisters" || clean === "регистрнакопления" || clean === "регистрынакопления") {
+      return {
+        canonicalType: "AccumulationRegister",
+        russianPrefix: "РегистрНакопления"
+      };
+    }
+    if (clean === "accountingregister" || clean === "accountingregisters" || clean === "регистрбухгалтерии" || clean === "регистрыбухгалтерии") {
+      return {
+        canonicalType: "AccountingRegister",
+        russianPrefix: "РегистрБухгалтерии"
+      };
+    }
+    return null;
+  }
+  function makeFieldNode(parentVtId, parentVtFullName, name, dataType = "String", label = name, parentTableName, fieldName) {
+    return {
+      id: `${parentVtId}.${name}`,
+      name,
+      fullName: `${parentVtFullName}.${name}`,
+      label,
+      nodeType: "field",
+      dataType,
+      isVirtual: true,
+      parentTableFullName: parentVtFullName,
+      parentTableName: parentTableName ?? (parentVtFullName ? parentVtFullName.split(".").slice(1).join(".") : void 0),
+      fieldName: fieldName ?? name
+    };
+  }
+  function cloneFieldsWithParent(fields, parentVtId, parentVtFullName, suffix = "", parentTableName) {
+    return fields.map((f) => {
+      const fieldName = `${f.name}${suffix}`;
+      return {
+        id: `${parentVtId}.${fieldName}`,
+        name: fieldName,
+        fullName: `${parentVtFullName}.${fieldName}`,
+        label: `${f.label || f.name}${suffix}`,
+        nodeType: "field",
+        dataType: f.dataType ?? "String",
+        isVirtual: true,
+        parentTableFullName: parentVtFullName,
+        parentTableName: parentTableName ?? (parentVtFullName ? parentVtFullName.split(".").slice(1).join(".") : void 0),
+        fieldName
+      };
+    });
+  }
+  function getVirtualTables(registerType, registerName, dimensions = [], resources = [], attributes = [], options) {
+    const regInfo = resolveRegisterType(registerType);
+    if (!regInfo) {
+      return [];
+    }
+    const { canonicalType, russianPrefix } = regInfo;
+    const result = [];
+    function createVt(vtShortName, params, buildFields) {
+      const id = `${canonicalType}.${registerName}.${vtShortName}`;
+      const fullName = `${russianPrefix}.${registerName}.${vtShortName}`;
+      const name = `${registerName}.${vtShortName}`;
+      const label = vtShortName;
+      const fields = buildFields(id, fullName);
+      return {
+        id,
+        name,
+        fullName,
+        label,
+        nodeType: "virtualTable",
+        isVirtual: true,
+        params,
+        children: fields,
+        hasChildren: fields.length > 0
+      };
+    }
+    if (canonicalType === "InformationRegister") {
+      if (options?.isPeriodic === false) {
+        return [];
+      }
+      const sliceParams = [
+        { name: "Период", description: "Момент времени на который получается срез" },
+        { name: "Условие", description: "Условие отбора записей" }
+      ];
+      const makeSliceFields = (vtId, vtFullName) => [
+        ...cloneFieldsWithParent(dimensions, vtId, vtFullName),
+        ...cloneFieldsWithParent(resources, vtId, vtFullName),
+        ...cloneFieldsWithParent(attributes, vtId, vtFullName),
+        makeFieldNode(vtId, vtFullName, "Период", "Date")
+      ];
+      result.push(
+        createVt("СрезПервых", sliceParams, makeSliceFields),
+        createVt("СрезПоследних", sliceParams, makeSliceFields)
+      );
+    } else if (canonicalType === "AccumulationRegister") {
+      const regKind = options?.registerTypeKind?.trim().toLowerCase();
+      const isTurnoversOnly = regKind === "turnovers" || regKind === "обороты";
+      if (!isTurnoversOnly) {
+        const balancesParams = [
+          { name: "Период", description: "Момент времени на который рассчитываются остатки" },
+          { name: "Условие", description: "Условие отбора записей" }
+        ];
+        result.push(
+          createVt("Остатки", balancesParams, (vtId, vtFullName) => [
+            ...cloneFieldsWithParent(dimensions, vtId, vtFullName),
+            ...cloneFieldsWithParent(resources, vtId, vtFullName, "Остаток")
+          ])
+        );
+      }
+      const turnoversParams = [
+        { name: "НачалоПериода", description: "Начало периода формирования оборотов" },
+        { name: "КонецПериода", description: "Конец периода формирования оборотов" },
+        { name: "Периодичность", description: "Периодичность группировки (Запись, День, Месяц и т.д.)" },
+        { name: "Условие", description: "Условие отбора записей" }
+      ];
+      result.push(
+        createVt("Обороты", turnoversParams, (vtId, vtFullName) => [
+          ...cloneFieldsWithParent(dimensions, vtId, vtFullName),
+          ...cloneFieldsWithParent(resources, vtId, vtFullName, "Оборот"),
+          makeFieldNode(vtId, vtFullName, "Период", "Date"),
+          makeFieldNode(vtId, vtFullName, "Регистратор", "Ref"),
+          makeFieldNode(vtId, vtFullName, "НомерСтроки", "Number")
+        ])
+      );
+      if (!isTurnoversOnly) {
+        const boParams = [
+          { name: "НачалоПериода", description: "Начало периода формирования" },
+          { name: "КонецПериода", description: "Конец периода формирования" },
+          { name: "Периодичность", description: "Периодичность группировки" },
+          { name: "МетодДополнения", description: "Метод дополнения периодов" },
+          { name: "Условие", description: "Условие отбора записей" }
+        ];
+        result.push(
+          createVt("ОстаткиИОбороты", boParams, (vtId, vtFullName) => {
+            const resourceFields = [];
+            for (const res of resources) {
+              resourceFields.push(
+                makeFieldNode(vtId, vtFullName, `${res.name}НачальныйОстаток`, res.dataType ?? "Number"),
+                makeFieldNode(vtId, vtFullName, `${res.name}КонечныйОстаток`, res.dataType ?? "Number"),
+                makeFieldNode(vtId, vtFullName, `${res.name}Приход`, res.dataType ?? "Number"),
+                makeFieldNode(vtId, vtFullName, `${res.name}Расход`, res.dataType ?? "Number"),
+                makeFieldNode(vtId, vtFullName, `${res.name}Оборот`, res.dataType ?? "Number")
+              );
+            }
+            return [
+              ...cloneFieldsWithParent(dimensions, vtId, vtFullName),
+              ...resourceFields,
+              makeFieldNode(vtId, vtFullName, "Период", "Date"),
+              makeFieldNode(vtId, vtFullName, "Регистратор", "Ref"),
+              makeFieldNode(vtId, vtFullName, "НомерСтроки", "Number")
+            ];
+          })
+        );
+      }
+    } else if (canonicalType === "AccountingRegister") {
+      const acctBalancesParams = [
+        { name: "Период", description: "Момент времени расчета остатков" },
+        { name: "УсловиеСчета", description: "Условие отбора счетов" },
+        { name: "Субконто", description: "Список субконто" },
+        { name: "Условие", description: "Условие отбора записей" }
+      ];
+      result.push(
+        createVt("Остатки", acctBalancesParams, (vtId, vtFullName) => {
+          const resFields = [];
+          for (const res of resources) {
+            resFields.push(
+              makeFieldNode(vtId, vtFullName, `${res.name}Остаток`, res.dataType ?? "Number"),
+              makeFieldNode(vtId, vtFullName, `${res.name}ОстатокДт`, res.dataType ?? "Number"),
+              makeFieldNode(vtId, vtFullName, `${res.name}ОстатокКт`, res.dataType ?? "Number")
+            );
+          }
+          return [
+            makeFieldNode(vtId, vtFullName, "Счет", "Ref"),
+            ...cloneFieldsWithParent(dimensions, vtId, vtFullName),
+            makeFieldNode(vtId, vtFullName, "Субконто1", "Ref"),
+            makeFieldNode(vtId, vtFullName, "Субконто2", "Ref"),
+            makeFieldNode(vtId, vtFullName, "Субконто3", "Ref"),
+            ...resFields
+          ];
+        })
+      );
+      const acctTurnoversParams = [
+        { name: "НачалоПериода", description: "Начало периода" },
+        { name: "КонецПериода", description: "Конец периода" },
+        { name: "Периодичность", description: "Периодичность группировки" },
+        { name: "УсловиеСчета", description: "Условие счета" },
+        { name: "Субконто", description: "Субконто" },
+        { name: "Условие", description: "Условие отбора" },
+        { name: "УсловиеКорСчета", description: "Условие корреспондирующего счета" },
+        { name: "КорСубконто", description: "Корреспондирующее субконто" }
+      ];
+      result.push(
+        createVt("Обороты", acctTurnoversParams, (vtId, vtFullName) => {
+          const resFields = [];
+          for (const res of resources) {
+            resFields.push(
+              makeFieldNode(vtId, vtFullName, `${res.name}Оборот`, res.dataType ?? "Number"),
+              makeFieldNode(vtId, vtFullName, `${res.name}ОборотДт`, res.dataType ?? "Number"),
+              makeFieldNode(vtId, vtFullName, `${res.name}ОборотКт`, res.dataType ?? "Number")
+            );
+          }
+          return [
+            makeFieldNode(vtId, vtFullName, "Счет", "Ref"),
+            makeFieldNode(vtId, vtFullName, "КорСчет", "Ref"),
+            ...cloneFieldsWithParent(dimensions, vtId, vtFullName),
+            makeFieldNode(vtId, vtFullName, "Субконто1", "Ref"),
+            makeFieldNode(vtId, vtFullName, "Субконто2", "Ref"),
+            makeFieldNode(vtId, vtFullName, "Субконто3", "Ref"),
+            makeFieldNode(vtId, vtFullName, "КорСубконто1", "Ref"),
+            makeFieldNode(vtId, vtFullName, "КорСубконто2", "Ref"),
+            makeFieldNode(vtId, vtFullName, "КорСубконто3", "Ref"),
+            ...resFields,
+            makeFieldNode(vtId, vtFullName, "Период", "Date"),
+            makeFieldNode(vtId, vtFullName, "Регистратор", "Ref"),
+            makeFieldNode(vtId, vtFullName, "НомерСтроки", "Number")
+          ];
+        })
+      );
+      const acctBoParams = [
+        { name: "НачалоПериода", description: "Начало периода" },
+        { name: "КонецПериода", description: "Конец периода" },
+        { name: "Периодичность", description: "Периодичность группировки" },
+        { name: "МетодДополнения", description: "Метод дополнения периодов" },
+        { name: "УсловиеСчета", description: "Условие счета" },
+        { name: "Субконто", description: "Субконто" },
+        { name: "Условие", description: "Условие отбора" }
+      ];
+      result.push(
+        createVt("ОстаткиИОбороты", acctBoParams, (vtId, vtFullName) => {
+          const resFields = [];
+          for (const res of resources) {
+            resFields.push(
+              makeFieldNode(vtId, vtFullName, `${res.name}НачальныйОстаток`, res.dataType ?? "Number"),
+              makeFieldNode(vtId, vtFullName, `${res.name}НачальныйОстатокДт`, res.dataType ?? "Number"),
+              makeFieldNode(vtId, vtFullName, `${res.name}НачальныйОстатокКт`, res.dataType ?? "Number"),
+              makeFieldNode(vtId, vtFullName, `${res.name}КонечныйОстаток`, res.dataType ?? "Number"),
+              makeFieldNode(vtId, vtFullName, `${res.name}КонечныйОстатокДт`, res.dataType ?? "Number"),
+              makeFieldNode(vtId, vtFullName, `${res.name}КонечныйОстатокКт`, res.dataType ?? "Number"),
+              makeFieldNode(vtId, vtFullName, `${res.name}Оборот`, res.dataType ?? "Number"),
+              makeFieldNode(vtId, vtFullName, `${res.name}ОборотДт`, res.dataType ?? "Number"),
+              makeFieldNode(vtId, vtFullName, `${res.name}ОборотКт`, res.dataType ?? "Number")
+            );
+          }
+          return [
+            makeFieldNode(vtId, vtFullName, "Счет", "Ref"),
+            ...cloneFieldsWithParent(dimensions, vtId, vtFullName),
+            makeFieldNode(vtId, vtFullName, "Субконто1", "Ref"),
+            makeFieldNode(vtId, vtFullName, "Субконто2", "Ref"),
+            makeFieldNode(vtId, vtFullName, "Субконто3", "Ref"),
+            ...resFields,
+            makeFieldNode(vtId, vtFullName, "Период", "Date"),
+            makeFieldNode(vtId, vtFullName, "Регистратор", "Ref"),
+            makeFieldNode(vtId, vtFullName, "НомерСтроки", "Number")
+          ];
+        })
+      );
+      const acctSubcontoParams = [
+        { name: "НачалоПериода", description: "Начало периода" },
+        { name: "КонецПериода", description: "Конец периода" },
+        { name: "Условие", description: "Условие отбора" },
+        { name: "Периодичность", description: "Периодичность группировки" }
+      ];
+      result.push(
+        createVt("ДвиженияССубконто", acctSubcontoParams, (vtId, vtFullName) => [
+          makeFieldNode(vtId, vtFullName, "Счет", "Ref"),
+          makeFieldNode(vtId, vtFullName, "КорСчет", "Ref"),
+          ...cloneFieldsWithParent(dimensions, vtId, vtFullName),
+          makeFieldNode(vtId, vtFullName, "Субконто1", "Ref"),
+          makeFieldNode(vtId, vtFullName, "Субконто2", "Ref"),
+          makeFieldNode(vtId, vtFullName, "Субконто3", "Ref"),
+          makeFieldNode(vtId, vtFullName, "КорСубконто1", "Ref"),
+          makeFieldNode(vtId, vtFullName, "КорСубконто2", "Ref"),
+          makeFieldNode(vtId, vtFullName, "КорСубконто3", "Ref"),
+          ...cloneFieldsWithParent(attributes, vtId, vtFullName),
+          ...cloneFieldsWithParent(resources, vtId, vtFullName),
+          makeFieldNode(vtId, vtFullName, "Период", "Date"),
+          makeFieldNode(vtId, vtFullName, "Регистратор", "Ref"),
+          makeFieldNode(vtId, vtFullName, "НомерСтроки", "Number"),
+          makeFieldNode(vtId, vtFullName, "Активность", "Boolean"),
+          makeFieldNode(vtId, vtFullName, "ВидДвижения", "String")
+        ])
+      );
+      const dtKtParams = [
+        { name: "НачалоПериода", description: "Начало периода" },
+        { name: "КонецПериода", description: "Конец периода" },
+        { name: "Периодичность", description: "Периодичность" },
+        { name: "УсловиеСчетаДт", description: "Условие счета Дт" },
+        { name: "СубконтоДт", description: "Субконто Дт" },
+        { name: "УсловиеСчетаКт", description: "Условие счета Кт" },
+        { name: "СубконтоКт", description: "Субконто Кт" },
+        { name: "Условие", description: "Условие отбора" }
+      ];
+      result.push(
+        createVt("ОборотыДтКт", dtKtParams, (vtId, vtFullName) => [
+          makeFieldNode(vtId, vtFullName, "СчетДт", "Ref"),
+          makeFieldNode(vtId, vtFullName, "СчетКт", "Ref"),
+          ...cloneFieldsWithParent(dimensions, vtId, vtFullName),
+          makeFieldNode(vtId, vtFullName, "СубконтоДт1", "Ref"),
+          makeFieldNode(vtId, vtFullName, "СубконтоДт2", "Ref"),
+          makeFieldNode(vtId, vtFullName, "СубконтоДт3", "Ref"),
+          makeFieldNode(vtId, vtFullName, "СубконтоКт1", "Ref"),
+          makeFieldNode(vtId, vtFullName, "СубконтоКт2", "Ref"),
+          makeFieldNode(vtId, vtFullName, "СубконтоКт3", "Ref"),
+          ...cloneFieldsWithParent(resources, vtId, vtFullName, "Оборот"),
+          makeFieldNode(vtId, vtFullName, "Период", "Date"),
+          makeFieldNode(vtId, vtFullName, "Регистратор", "Ref"),
+          makeFieldNode(vtId, vtFullName, "НомерСтроки", "Number")
+        ])
+      );
     }
     return result;
   }

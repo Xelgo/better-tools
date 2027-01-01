@@ -111,7 +111,14 @@ window.queryCompletion = (() => {
     return copy.fields;
   }
   const scalar = (f) => !f.sub && !f.virtual;
-  const fieldItem = (f, prefix = "") => ({ label: prefix + f.name, metadataKind: f.kind || "Attribute", detail: f.type || f.tip });
+  const fieldItem = (f, prefix = "") => ({ label: prefix + f.name, metadataKind: f.kind || "Attribute", detail: f.tip || f.type });
+  function suggestions(list, kind, prefix = "") {
+    return list.filter(f => scalar(f) || (kind === "field" && f.sub)).map(f => {
+      const item = fieldItem(f, prefix);
+      if (f.sub) item.template = item.label + ".(|)";
+      return item;
+    });
+  }
   async function members(path, scope, fetchTable, value) {
     const { tables, catalog, kind } = scope;
     let table = tables.find((t) => same(t.alias, path[0]));
@@ -126,11 +133,8 @@ window.queryCompletion = (() => {
       table = catalog.find((t) => same(t.name, path.slice(0, 2).join(".")));
       if (!table?.node) return [];
       if (value) {
-        const children = await bslContext.expandMetadata(table.node);
-        const values = bslContext
-          .children({ children })
-          .filter((n) => n.kind === "EnumValue")
-          .map(n => ({ label: n.label, metadataKind: n.kind }));
+        const { fields } = await window.queryMetadata.members(table);
+        const values = fields.filter(n => n.kind === "EnumValue").map(n => ({ label: n.name, metadataKind: n.kind }));
         if (!values.length) values.push({ label: "ПустаяСсылка", metadataKind: table.node.kind });
         return [{ title: table.name, items: values }];
       }
@@ -145,15 +149,17 @@ window.queryCompletion = (() => {
     for (const part of path.slice(1)) {
       const member = (await fields(table, fetchTable)).find((f) => same(f.name, part));
       if (member && same(part, "Ссылка") && !member.type && table.node) continue;
-      table =
-        member?.sub ||
-        (member?.type && catalog.find((t) => same(t.name, member.type.replace("Ссылка.", "."))));
-      if (!table) return [];
+      if (member?.sub) table = member.sub;
+      else {
+        const refs = member && window.queryMetadata.references(member, catalog);
+        if (!refs?.length) return [];
+        table = refs.length === 1 ? refs[0] : { name: part, fields: await window.queryMetadata.referenceFields(refs) };
+      }
     }
     return [
       {
         title: table.alias || table.name,
-        items: (await fields(table, fetchTable)).filter(scalar).map((f) => fieldItem(f)),
+        items: suggestions(await fields(table, fetchTable), kind),
       },
     ];
   }
@@ -182,7 +188,24 @@ window.queryCompletion = (() => {
     const type = fn === "ТИП" || (fn === "ВЫРАЗИТЬ" && /КАК\s+$/iu.test(before));
     const path = /([\p{L}\d_]+(?:\s*\.\s*[\p{L}\d_]+)*)\s*\.\s*$/u.exec(before);
     let groups = [];
-    if (path) {
+    // Inside Д.Товары.(...) a bare name belongs to the section, even
+    // inside a function. Do not leak it into a nested SELECT or past ')'.
+    let projection;
+    for (let call = state.call; call; call = call.parent) {
+      if (state.tokens.find(t => t.parent === call)?.word === "ВЫБРАТЬ") break;
+      const match = /([\p{L}\d_]+)\s*\.\s*([\p{L}\d_]+)\s*\.\s*$/u.exec(text.slice(0, call.at));
+      if (!match) continue;
+      const table = tables.find(t => same(t.alias, match[1]));
+      if (table) projection = (await fields(table, fetchTable)).find(f => same(f.name, match[2]))?.sub;
+      break;
+    }
+    if (projection && !type && !reference && fn !== "ЗНАЧЕНИЕ") {
+      const parts = path ? path[1].split(/\s*\.\s*/) : [];
+      const section = projection.name.split(".").at(-1);
+      if (same(parts[0], section)) parts.shift();
+      groups = await members([section, ...parts], { ...scope, tables: [{ ...projection, alias: section }] }, fetchTable);
+      if (!path) groups.push(...expressions(kind));
+    } else if (path) {
       groups = await members(path[1].split(/\s*\.\s*/), scope, fetchTable, fn === "ЗНАЧЕНИЕ");
     } else if (kind === "source" || type || fn === "ЗНАЧЕНИЕ" || reference) {
       const roots = new Map();
@@ -215,9 +238,7 @@ window.queryCompletion = (() => {
       const items = await Promise.allSettled(
         tables.map(async (t) => ({
           title: t.alias,
-          items: (await fields(t, fetchTable))
-            .filter(scalar)
-            .map((f) => fieldItem(f, t.alias + ".")),
+          items: suggestions(await fields(t, fetchTable), kind, options.unqualified ? "" : t.alias + "."),
         })),
       );
       for (const item of items) if (item.status === "fulfilled") groups.push(item.value);

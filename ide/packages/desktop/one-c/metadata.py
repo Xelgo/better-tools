@@ -925,6 +925,21 @@ class Dump:
                 return [item for items in groups.values() for item in items]
             return [group(t,groups[t]) for t in sorted(groups,key=lambda t:SECTION_ORDER.get(t,999))]
         result.extend(inline(obj,base,'0.0'))
+        # Keep the query properties with the attribute group. A refreshed or draft
+        # branch then replaces the fields and their table options in one step.
+        attributes = next((g for g in result if g.get("type") == "Attribute"), None)
+        if attributes is not None and obj.tag in ("Catalog", "InformationRegister", "AccumulationRegister"):
+            props = obj.find("Properties")
+            if props is not None:
+                if obj.tag == "Catalog":
+                    attributes["queryOptions"] = dict(isHierarchical=props.findtext("Hierarchical") == "true",
+                                                      hasOwner=props.find("Owners/Item") is not None)
+                elif obj.tag == "InformationRegister":
+                    period = props.findtext("InformationRegisterPeriodicity") or props.findtext("Periodicity")
+                    attributes["queryOptions"] = dict(isPeriodic=period not in ("Nonperiodical", "Nonperiodic"),
+                                                      recorder=props.findtext("WriteMode") == "RecorderSubordinate")
+                else:
+                    attributes["queryOptions"] = dict(registerTypeKind=props.findtext("RegisterType", ""))
         ext=self.path(base+'/Ext/X.xml').parent
         template = obj.findtext('Properties/TemplateType') if obj.tag in ('Template','CommonTemplate') else None
         for file, kind, label in templates.entries(template, ext):
