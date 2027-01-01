@@ -3,7 +3,9 @@
 import re
 import unittest
 
-from test_module_panel import ROOT, Browser, descriptor, expect, write
+from test_copy_attributes import edit, install_menu
+from test_key_layout import FIRE, GTK, MAC
+from test_module_panel import ROOT, Browser, descriptor, expect, wait_for_ide, write
 
 SCHEMA = "http://v8.1c.ru/8.1/data-composition-system/"
 FILE = "Reports/Продажи/Templates/Схема/Ext/Template.xml"
@@ -199,6 +201,146 @@ class DcsDefaults(Browser):
         page.evaluate("saveActive()")
         self.assertEqual(page.evaluate("[active.dirty, !!active.saving]"), [False, False])
         return self.file.read_bytes().decode("utf-8-sig").replace("\r\n", "\n")
+
+    def test_query_history_keys(self):
+        for platform in (GTK, MAC):
+            mac = platform == MAC
+            with self.subTest(mac=mac), self.session() as page:
+                # The second session can restore the frame before open(). Install the shell at startup.
+                page.add_init_script(f"if (window === window.top) ({platform})()")
+                page.reload()
+                wait_for_ide(page)
+                frame = self.open(page, schema(), "sets")
+                field = frame.locator(".dcs-host-query")
+                original = field.input_value()
+                field.evaluate("""el => {
+                    el.focus();
+                    window.queryField = el;
+                    el.setSelectionRange(el.value.length, el.value.length);
+                    window.calls = [];
+                    const run = document.execCommand.bind(document);
+                    document.execCommand = name => { calls.push(name); return run(name); };
+                }""")
+                page.keyboard.insert_text("1")
+                expect(field).to_have_value(original + "1")
+                self.assertTrue(field.evaluate("el => el === window.queryField && el === document.activeElement"))
+                # Synthetic keys have no Chromium default action. Only the frame can undo the typing.
+                fire = f"(el, args) => ({FIRE})(args)"
+                keys = {"metaKey": mac, "ctrlKey": not mac}
+                redo = ["KeyZ", "Я", 0, dict(keys, shiftKey=True)] if mac else ["KeyY", "н", 0, keys]
+                undo = ["KeyZ", "я", 0, keys]
+                self.assertFalse(field.evaluate(fire, undo)[2])
+                expect(field).to_have_value(original)
+                self.assertFalse(field.evaluate(fire, redo)[2])
+                expect(field).to_have_value(original + "1")
+                expect(field).to_be_focused()
+                self.assertEqual(field.evaluate("() => calls"), ["undo", "redo"])
+                self.assertEqual(page.evaluate("[active.history.length, active.redo.length]"), [0, 0])
+                field.blur()
+                body = frame.locator("body")
+                self.assertFalse(body.evaluate(fire, undo)[2])
+                expect(field).to_have_value(original)
+                self.assertFalse(body.evaluate(fire, redo)[2])
+                expect(field).to_have_value(original + "1")
+                self.assertEqual(body.evaluate("() => calls"), ["undo", "redo"])
+                if not mac:
+                    page.evaluate("flushTabs()")
+
+    def test_query_does_not_undo_commit_message(self):
+        with self.session() as page:
+            page.evaluate(GTK)
+            page.evaluate("keyLayout.install(window)")
+            frame = self.open(page, schema(), "sets")
+            message = page.locator("#gitMessage")
+            message.evaluate("el => { document.body.append(el); el.disabled = false; el.focus(); }")
+            page.keyboard.insert_text("msg")
+            field = frame.locator(".dcs-host-query")
+            field.evaluate("""el => {
+                el.focus();
+                el.setSelectionRange(1, 4);
+                // WebKit shares the last edit with the parent. Chromium has separate stacks.
+                document.execCommand = command => {
+                    parent.document.getElementById("gitMessage").focus();
+                    return parent.document.execCommand(command);
+                };
+            }""")
+            undo = ["KeyZ", "я", 0, {}]
+            self.assertFalse(field.evaluate(f"(el, args) => ({FIRE})(args)", undo)[2])
+            self.assertEqual(message.input_value(), "msg")
+            expect(field).to_be_focused()
+            self.assertEqual(field.evaluate("el => [el.selectionStart, el.selectionEnd]"), [1, 4])
+            message.focus()
+            self.assertFalse(page.evaluate(FIRE, undo)[2])
+            self.assertEqual(message.input_value(), "")
+
+    def test_filter_does_not_redo_query(self):
+        with self.session() as page:
+            page.evaluate(GTK)
+            page.evaluate("keyLayout.install(window)")
+            frame = self.open(page, schema(), "sets")
+            field = frame.locator(".dcs-host-query")
+            original = field.input_value()
+            field.evaluate("el => { el.focus(); el.setSelectionRange(0, 0); }")
+            page.keyboard.insert_text("abc")
+            field.evaluate("el => el.ownerDocument.execCommand('undo')")
+            self.assertEqual(field.input_value(), original)
+            # Give the page the frame's next step, as in WebKit.
+            field.evaluate("""el => {
+                window.inputs = [];
+                el.addEventListener("input", e => inputs.push(e.inputType));
+                parent.document.execCommand = name => {
+                    el.focus();
+                    return document.execCommand(name);
+                };
+            }""")
+            search = page.locator("#filter")
+            search.focus()
+            self.assertFalse(page.evaluate(FIRE, ["KeyY", "y", 89, {}])[2])
+            expect(search).to_be_focused()
+            self.assertEqual(field.input_value(), original)
+            self.assertEqual(field.evaluate("() => inputs"), [])
+            self.assertEqual(page.evaluate("[active.history.length, active.redo.length]"), [0, 0])
+            field.focus()
+            self.assertFalse(field.evaluate(f"(el, args) => ({FIRE})(args)", ["KeyY", "y", 89, {}])[2])
+            self.assertEqual(field.input_value(), "abc" + original)
+            self.assertEqual(field.evaluate("() => inputs"), ["historyRedo"])
+
+    def test_query_menu_redo_after_key(self):
+        with self.session() as page:
+            install_menu(page)
+            page.evaluate("window.btDesktop = {}")
+            frame = self.open(page, schema(), "sets")
+            field = frame.locator(".dcs-host-query")
+            original = field.input_value()
+            field.evaluate("el => { el.focus(); el.setSelectionRange(0, 0); }")
+            page.keyboard.insert_text("abc")
+            self.assertFalse(field.evaluate(f"(el, args) => ({FIRE})(args)", ["KeyZ", "z", 90, {}])[2])
+            self.assertEqual(field.input_value(), original)
+            # Model a WebView that clears the inner focus when the menu focuses the iframe.
+            page.locator("#dcs iframe").evaluate("""frame => {
+                frame.focus = () => frame.contentDocument.activeElement.blur();
+            }""")
+            edit(page, "Redo")
+            self.assertEqual(field.input_value(), "abc" + original)
+            expect(field).to_be_focused()
+            self.assertEqual(page.evaluate("[active.history.length, active.redo.length]"), [0, 0])
+
+    def test_query_closes_window_menu(self):
+        for action in ("left", "right", "Escape"):
+            with self.subTest(action=action), self.session() as page:
+                frame = self.open(page, schema(), "sets")
+                install_menu(page)
+                field = frame.locator(".dcs-host-query")
+                menu = page.locator("#btMenuEditItems")
+                field.focus()
+                page.click("#btMenuEdit")
+                expect(menu).to_be_visible()
+                if action == "Escape":
+                    expect(field).to_be_focused()
+                    page.keyboard.press(action)
+                else:
+                    field.click(button=action)
+                expect(menu).to_be_hidden()
 
     def test_link_required(self):
         with self.session() as page:

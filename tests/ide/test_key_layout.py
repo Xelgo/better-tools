@@ -10,6 +10,8 @@ import sys
 import unittest
 
 from test_module_panel import Browser, COMMON, DOCUMENT, expect, open_module
+from test_copy_attributes import BRIDGE, edit
+from test_sheet_borders import SAMPLES, open_sheet, select, write_sheet
 
 GTK = """() => {
     Object.defineProperty(window, "btDesktop", {value: {clipboardKeys: [],
@@ -150,6 +152,154 @@ class KeyLayout(Browser):
                         page.evaluate("selector => { commands.length = 0; $(selector.slice(1)).focus(); }", selector)
                         self.assertFalse(self.fire(page, code, key, key_code, **init)[2])
                         self.assertEqual(page.evaluate("commands"), [command])
+
+    def test_field_history_stops_at_the_next_field(self):
+        with self.session() as page:
+            self.native(page, GTK)
+            page.evaluate("""() => {
+                const a = document.createElement("textarea"), b = document.createElement("input");
+                b.value = "text";
+                document.body.append(a, b);
+                window.fields = [a, b];
+                a.focus();
+            }""")
+            page.keyboard.insert_text("msg")
+            page.evaluate("""() => {
+                window.events = [];
+                fields[0].oninput = e => events.push(e.inputType);
+                fields[1].focus();
+                fields[1].setSelectionRange(1, 3, "backward");
+            }""")
+
+            def state():
+                return page.evaluate("""() => {
+                    const [a, b] = fields;
+                    return [a.value, b.value, document.activeElement === b,
+                            b.selectionStart, b.selectionEnd, b.selectionDirection];
+                }""")
+
+            before = state()
+            self.assertFalse(self.fire(page, "KeyZ", "я")[2])
+            self.assertEqual(state(), before)
+            page.keyboard.insert_text("abc")
+            self.assertEqual(state()[:2], ["msg", "tabct"])
+            page.evaluate("fields[1].setSelectionRange(0, 0)")
+            page.keyboard.insert_text("1")
+            self.assertEqual(state()[:2], ["msg", "1tabct"])
+            self.assertFalse(self.fire(page, "KeyZ", "z")[2])
+            self.assertEqual(state()[:3], ["msg", "tabct", True])
+            self.assertFalse(self.fire(page, "KeyZ", "z")[2])
+            self.assertEqual(state()[:3], ["msg", "text", True])
+            before = state()
+            for _ in range(2):
+                self.assertFalse(self.fire(page, "KeyZ", "z")[2])
+                self.assertEqual(state(), before)
+            self.assertEqual(page.evaluate("events"), [])
+            # Undo in the first field, then try to redo its step in the second one.
+            page.evaluate("fields[0].focus()")
+            self.assertFalse(self.fire(page, "KeyZ", "z")[2])
+            self.assertEqual(state()[:2], ["", "text"])
+            self.assertEqual(page.evaluate("events"), ["historyUndo"])
+            page.evaluate("fields[1].focus()")
+            before = state()
+            self.assertFalse(self.fire(page, "KeyY", "y")[2])
+            self.assertEqual(state(), before)
+            page.evaluate("fields[0].focus()")
+            self.assertFalse(self.fire(page, "KeyY", "y")[2])
+            self.assertEqual(state()[:2], ["msg", "text"])
+            self.assertEqual(page.evaluate("events"), ["historyUndo", "historyRedo"])
+            self.assertFalse(self.fire(page, "KeyY", "y")[2])
+            self.assertEqual(state()[:3], ["msg", "text", False])
+            page.evaluate("fields[1].focus()")
+            self.assertFalse(self.fire(page, "KeyY", "y")[2])
+            self.assertEqual(state()[:3], ["msg", "tabct", True])
+            self.assertFalse(self.fire(page, "KeyY", "y")[2])
+            self.assertEqual(state()[:3], ["msg", "1tabct", True])
+
+    def test_script_input_does_not_block_undo(self):
+        with self.session() as page:
+            self.window(page)
+            search, other = page.locator("#filter"), page.locator("#filterProps")
+            search.focus()
+            page.keyboard.insert_text("abc")
+            # A script can notify the filter without adding a step to the browser's history.
+            other.evaluate("""el => {
+                el.value = "xyz";
+                el.dispatchEvent(new InputEvent("input", {bubbles: true, inputType: "insertText"}));
+            }""")
+            self.assertFalse(self.fire(page, "KeyZ", "z")[2])
+            self.assertEqual(search.input_value(), "")
+            self.assertEqual(other.input_value(), "xyz")
+
+    def test_menu_fallback_respects_field_history(self):
+        with self.session() as page:
+            # WebView2 handles real keys itself. A synthetic menu key has no default action.
+            self.native(page, GTK.replace("Linux x86_64", "Win32"))
+            open_module(page, COMMON)
+            page.add_script_tag(path=str(BRIDGE.with_name("menu.js")))
+            page.evaluate('createApplicationMenu(() => {}, "test")')
+            search, other = page.locator("#filter"), page.locator("#filterProps")
+            search.focus()
+            page.keyboard.insert_text("abc")
+            other.focus()
+            edit(page, "Undo")
+            self.assertEqual(search.input_value(), "abc")
+            expect(other).to_be_focused()
+            page.evaluate("""() => {
+                const box = document.createElement("div");
+                box.contentEditable = "true";
+                box.textContent = "text";
+                document.body.append(box);
+                box.focus();
+                getSelection().setBaseAndExtent(box.firstChild, 3, box.firstChild, 1);
+            }""")
+            edit(page, "Undo")
+            self.assertEqual(search.input_value(), "abc")
+            self.assertEqual(page.evaluate("""() => {
+                const s = getSelection();
+                return [s.anchorNode.parentNode === document.activeElement, s.anchorOffset, s.focusOffset, s.toString()];
+            }"""), [True, 3, 1, "ex"])
+            # Monaco's find box uses native text history even though the editor does not.
+            page.evaluate('editor.trigger("test", "actions.find", null)')
+            find = page.locator("#editor .find-widget.visible :is(input, textarea):focus")
+            expect(find).to_be_visible()
+            edit(page, "Undo")
+            self.assertEqual(search.input_value(), "abc")
+            expect(find).to_be_visible()
+            search.focus()
+            edit(page, "Undo")
+            self.assertEqual(search.input_value(), "")
+            other.focus()
+            edit(page, "Redo")
+            self.assertEqual(search.input_value(), "")
+            search.focus()
+            edit(page, "Redo")
+            self.assertEqual(search.input_value(), "abc")
+
+    def test_panel_history_after_redraw(self):
+        with self.session() as page:
+            self.mac(page)
+            panel = self.panel(page)
+            panel.locator("#filter").focus()
+            panel.keyboard.insert_text("abc")
+            panel.evaluate("""() => {
+                const input = document.createElement("input");
+                input.id = "changing";
+                document.body.append(input);
+                input.focus();
+            }""")
+            panel.keyboard.insert_text("xyz")
+            panel.evaluate("""() => {
+                const old = document.querySelector("#changing"), next = old.cloneNode();
+                old.replaceWith(next);
+                next.focus();
+            }""")
+            self.assertFalse(self.meta(panel, "KeyZ", "z"))
+            self.assertEqual(panel.locator("#filter").input_value(), "abc")
+            expect(panel.locator("#changing")).to_be_focused()
+            panel.locator("#filter").focus()
+            self.assertFalse(self.meta(panel, "KeyZ", "z"))
+            self.assertEqual(panel.locator("#filter").input_value(), "")
 
     def mac(self, page):
         self.native(page, MAC)
@@ -344,6 +494,62 @@ class KeyLayout(Browser):
                 with self.subTest(key=key):
                     self.press(page, code, key, metaKey=True)
             self.assertEqual(self.calls(page), [])
+
+    def test_sheet_clipboard_keys(self):
+        write_sheet(self.root, SAMPLES["Плотный"])
+        for shell, keys in ((GTK, {"ctrlKey": True}), (MAC, {"metaKey": True})):
+            with self.subTest(keys=keys), self.session() as page:
+                self.native(page, shell)
+                open_sheet(page)
+                select(page, 'cell="0:0"', 'cell="1:0"')
+                expect(page.locator("#sheetViewport")).to_be_focused()
+                self.assertTrue(page.evaluate("getSelection().isCollapsed"))
+
+                # WebKit asks whether the command is enabled before sending the clipboard event.
+                def enabled(command):
+                    return page.evaluate("""command => !document.activeElement.dispatchEvent(
+                        new Event("before" + command, {bubbles: true, cancelable: true}))""", command)
+
+                def transfer(command):
+                    return page.evaluate("""command => {
+                        if (command === "copy") window.clip = new DataTransfer();
+                        return !document.activeElement.dispatchEvent(new ClipboardEvent(command,
+                            {clipboardData: window.clip, bubbles: true, cancelable: true}));
+                    }""", command)
+
+                self.assertFalse(self.press(page, "KeyC", "c", "#sheetViewport", **keys))
+                self.assertTrue(enabled("copy"))
+                self.assertTrue(transfer("copy"))
+                self.assertEqual(page.evaluate("clip.getData('text/plain')"), "Строка 1\nСтрока 2")
+                self.assertTrue(page.evaluate("clip.getData('application/x-bettertools-sheet-tsv')"))
+                select(page, 'cell="0:4"')
+                self.assertFalse(self.press(page, "KeyV", "v", "#sheetViewport", **keys))
+                self.assertTrue(enabled("paste"))
+                self.assertTrue(transfer("paste"))
+                self.assertEqual(page.evaluate("active.changes"),
+                                 {"0:4": dict(value="Строка 1"), "1:4": dict(value="Строка 2")})
+                self.assertTrue(self.press(page, "KeyX", "x", "#sheetViewport", **keys))
+                self.assertFalse(enabled("cut"))
+                self.assertTrue(self.press(page, "KeyZ", "z", "#sheetViewport", **keys))
+                self.assertEqual(page.evaluate("active.changes"), {})
+                # Both web views can deliver a native Paste, including custom clipboard types.
+                page.add_script_tag(path=str(BRIDGE.with_name("menu.js")))
+                page.evaluate("""() => {
+                    window.commands = [];
+                    createApplicationMenu(command => commands.push(command), "test");
+                }""")
+                select(page, 'cell="0:4"')
+                edit(page, "Paste")
+                if shell == GTK:
+                    # GTK needs the native editing command for a non-Latin layout as well.
+                    for code, key in (("KeyC", "с"), ("KeyV", "м"), ("KeyX", "ч")):
+                        self.assertFalse(self.fire(page, code, key)[2])
+                    self.assertEqual(page.evaluate("btDesktop.clipboardKeys"), ["v", "c", "v"])
+                else:
+                    self.assertEqual(page.evaluate("commands"), ["paste"])
+                page.locator("#sheetValue").focus()
+                self.assertFalse(enabled("copy"))
+                self.assertFalse(enabled("paste"))
 
     def test_empty_copy_keeps_the_clipboard(self):
         """A copy or a cut of nothing would wipe the clipboard: the page stops it, and only it."""

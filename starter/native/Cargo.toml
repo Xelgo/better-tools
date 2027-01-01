@@ -61,6 +61,10 @@ harness = false
 name = "mac_close"
 harness = false
 
+[[test]]
+name = "mac_open"
+harness = false
+
 # Post key events and drive the sheet from the modal run loop.
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 objc2-app-kit = { version = "0.3", default-features = false, features = ["NSGraphicsContext"] }

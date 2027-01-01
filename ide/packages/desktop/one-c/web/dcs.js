@@ -209,6 +209,7 @@ window.dcsEditor = (() => {
     frame.style.cssText = "width:100%;height:100%;border:0";
     frame.onload = () => {
       if (!frame.isConnected) return;
+      keyLayout.frame(frame.contentWindow, { textHistory: true });
       frame.contentDocument.addEventListener("keydown", (e) => {
         if (active !== t) return;
         ideSettings.dispatch(e);

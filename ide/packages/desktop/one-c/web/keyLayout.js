@@ -89,11 +89,44 @@ window.keyLayout = (() => {
     return true;
   }
 
+  // WebKit shares history with the frames of a page, but not with a detached panel.
+  function fieldHistory(field, name) {
+    const doc = field.ownerDocument;
+    if (!doc.defaultView || doc.activeElement !== field || field.readOnly ||
+        !(field.matches("input, textarea") || field.isContentEditable)) return;
+    const { selectionStart: start, selectionEnd: end, selectionDirection: direction } = field;
+    const selection = field.isContentEditable && doc.getSelection();
+    const { anchorNode, anchorOffset, focusNode, focusOffset } = selection || {};
+    const page = doc.defaultView.top, controller = new AbortController();
+    let elsewhere = false;
+    const watch = win => win?.addEventListener("input", event => {
+      if (event.target === field || !["historyUndo", "historyRedo"].includes(event.inputType)) return;
+      event.stopPropagation();
+      elsewhere = true;
+    }, { capture: true, signal: controller.signal });
+    try {
+      watch(page);
+      for (const frame of page.document.querySelectorAll("iframe")) watch(frame.contentDocument?.defaultView);
+      doc.execCommand(name);
+      if (!elsewhere) return;
+      // Both inputs are synchronous. Chromium rejects a command inside the first one.
+      doc.execCommand(name === "undo" ? "redo" : "undo");
+      field.focus({ preventScroll: true });
+      if (start != null) field.setSelectionRange(start, end, direction);
+      else if (anchorNode) selection.setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset);
+    } finally {
+      controller.abort();
+    }
+  }
+
   function undo(event, mac) {
     const field = event.target.closest?.("input, textarea");
     if (!field || field.readOnly || field.closest(".monaco-editor")) return;
     const name = command(event, mac);
-    if (name && field.ownerDocument.execCommand(name)) event.preventDefault();
+    if (!name) return;
+    // A blocked step must not fall through to the native key or the menu's fallback.
+    event.preventDefault();
+    fieldHistory(field, name);
   }
 
   /**
@@ -107,6 +140,8 @@ window.keyLayout = (() => {
     const focused = event.target.ownerDocument.activeElement;
     const frame = focused?.tagName === "IFRAME" ? focused.contentDocument : null;
     const target = frame ? frame.activeElement || frame.body : event.target;
+    // The sheet copies its own range without a DOM selection. It has no Cut command.
+    if (key === "c" && target === focused && target.id === "sheetViewport") return false;
     // A checkbox, a radio button or a list has no text to copy.
     if (target.closest?.("input:not([type=checkbox], [type=radio]), textarea, [contenteditable], .monaco-editor")) return false;
     const selection = target.ownerDocument.getSelection();
@@ -134,22 +169,45 @@ window.keyLayout = (() => {
   function linuxEditorClipboard(event) {
     const key = keyLetter(event);
     if (!/^[cxv]$/.test(key) || event.shiftKey || !letter(event.key) || latin(event.key) ||
-        !event.target.closest?.(".monaco-editor") || !window.btDesktop.linuxEditorClipboard) return false;
+        !event.target.closest?.(".monaco-editor, #sheetViewport") || !window.btDesktop.linuxEditorClipboard) return false;
     event.preventDefault();
     window.btDesktop.linuxEditorClipboard(key);
     return true;
   }
 
+  const webKit = () => window.btDesktop && /Mac|Linux/.test(navigator.platform);
+  const ignored = event => event.isComposing || event.keyCode === 229 || event.altKey;
+  const shortcut = (event, mac) => mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+
+  /** Frame events never bubble to the window that owns the menu. */
+  function frame(win, { textHistory = false } = {}) {
+    const controller = new AbortController();
+    const capture = { capture: true, signal: controller.signal };
+    win.addEventListener("pagehide", () => controller.abort(), { once: true });
+    const close = () => window.oneCCloseMenu?.();
+    win.addEventListener("click", close, capture);
+    win.addEventListener("contextmenu", close, capture);
+    win.addEventListener("keydown", event => {
+      if (event.key === "Escape") close();
+    }, capture);
+    // The form preview forwards keys to the page. DCS handles document history in the frame.
+    if (!textHistory || !webKit()) return;
+    const mac = /Mac/.test(navigator.platform);
+    win.addEventListener("keydown", event => {
+      if (!event.defaultPrevented && !ignored(event) && shortcut(event, mac)) undo(event, mac);
+    }, { signal: controller.signal });
+  }
+
   /** `panel` is the id of the detached panel that the window shows. */
   function install(win, panel) {
+    if (!webKit()) return;
     const mac = /Mac/.test(navigator.platform);
-    if (!window.btDesktop || (!mac && !/Linux/.test(navigator.platform))) return;
     const state = {};
     win.addEventListener("keydown", event => {
-      if (event.isComposing || event.keyCode === 229 || event.altKey) return;
+      if (ignored(event)) return;
       if (letter(event.key)) state.latin = latin(event.key);
       // Cmd on a Mac, Ctrl on Linux.
-      if (!(mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey)) return;
+      if (!shortcut(event, mac)) return;
       // The layout of the window of a Mac is not touched: WebKit gives the key code itself.
       if (!mac) correct(event, state);
       // The page comes first: it may take the key for the history of the document. A listener
@@ -170,5 +228,5 @@ window.keyLayout = (() => {
   }
 
   install(window);
-  return { install };
+  return { install, frame, fieldHistory };
 })();

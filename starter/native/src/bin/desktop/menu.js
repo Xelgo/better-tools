@@ -26,7 +26,9 @@ function createApplicationMenu(notify, version) {
   `;
   document.head.append(css);
   document.querySelector("body > header").before(bar);
-  let previous, openMenu;
+  let previous, frameField, openMenu;
+  // Clicks and Escape in the form preview do not reach the popover's document.
+  window.oneCCloseMenu = () => openMenu?.hidePopover();
   const menus = new Map();
   function register(button, menu) {
     menus.set(button, menu);
@@ -40,7 +42,11 @@ function createApplicationMenu(notify, version) {
     menu.addEventListener("beforetoggle", event => {
       const opening = event.newState === "open";
       if (opening) {
-        if (!openMenu && !bar.contains(document.activeElement)) previous = document.activeElement;
+        if (!openMenu && !bar.contains(document.activeElement)) {
+          previous = document.activeElement;
+          const inner = previous?.contentDocument?.activeElement;
+          frameField = inner?.matches("input, textarea") && !inner.readOnly ? inner : null;
+        }
         openMenu = menu;
       } else if (openMenu === menu) openMenu = null;
       button.setAttribute("aria-expanded", String(opening));
@@ -66,7 +72,7 @@ function createApplicationMenu(notify, version) {
       cmd.id = "bt" + id;
       cmd.setAttribute("role", "menuitem");
       cmd.textContent = label;
-      if (["Cut", "Copy", "Paste"].includes(id)) cmd.onmousedown = e => e.preventDefault();
+      if (["Cut", "Copy", "Paste", "Undo", "Redo"].includes(id)) cmd.onmousedown = e => e.preventDefault();
       const key = document.createElement("small");
       cmd.append(key);
       refresh.push(() => {
@@ -75,7 +81,12 @@ function createApplicationMenu(notify, version) {
       });
       cmd.onclick = () => {
         menu.hidePopover();
-        previous?.focus({ preventScroll: true });
+        // Focusing the iframe itself can send the history key to its body instead of the query.
+        if (frameField && (id === "Undo" || id === "Redo")) {
+          if (!frameField.isConnected || frameField.ownerDocument !== previous.contentDocument) return;
+          frameField.focus({ preventScroll: true });
+          if (document.activeElement !== previous || previous.contentDocument?.activeElement !== frameField) return;
+        } else previous?.focus({ preventScroll: true });
         action();
       };
       menu.append(cmd);
@@ -97,6 +108,11 @@ function createApplicationMenu(notify, version) {
     const doc = target.contentDocument || document;
     const focus = doc.activeElement || target;
     if (focus.closest(".monaco-editor")) return false;
+    if (target.id === "sheetViewport" && op !== "paste") {
+      // The grid owns Copy without selected text. Cut has no action on cells.
+      if (op === "copy") doc.execCommand(op);
+      return true;
+    }
     const field = focus.closest("input,textarea,select,[contenteditable]");
     // Read-only preview fields represent form items unless we are copying selected text.
     const previewItem = target.matches("#preview iframe") && field?.readOnly &&
@@ -123,20 +139,39 @@ function createApplicationMenu(notify, version) {
     if (selected) doc.execCommand(op);
     return true;
   }
+  function historyCommand(target, op) {
+    if (target.closest(".monaco-editor")) {
+      if (editor?.hasTextFocus()) editor.trigger("menu", op, null);
+      else window.keyLayout.fieldHistory(target, op);
+      return;
+    }
+    // DCS handles keys in its frame. The form preview forwards them to the page.
+    const doc = target.contentDocument || document;
+    const event = new KeyboardEvent("keydown", {
+      code: op === "redo" && !mac ? "KeyY" : "KeyZ", shiftKey: mac && op === "redo",
+      ctrlKey: !mac, metaKey: mac, bubbles: true, cancelable: true,
+    });
+    const focus = doc.activeElement || target;
+    if (focus.dispatchEvent(event)) window.keyLayout.fieldHistory(focus, op);
+  }
   const edit = op => async () => {
     const target = document.activeElement;
+    if (op === "undo" || op === "redo") return historyCommand(target, op);
     if (["cut", "copy", "paste"].includes(op) && clipboard(target, op)) return;
     // WebKit shows its own "Paste" bubble when the page reads the clipboard.
     if (op === "paste" && mac) return notify("paste");
     if (op === "paste") {
       try {
+        if (target.id === "sheetViewport") {
+          if (/Linux/.test(navigator.platform) && window.btDesktop?.linuxEditorClipboard)
+            return window.btDesktop.linuxEditorClipboard("v");
+          return await window.sheetEditor.pasteFromClipboard();
+        }
         const value = await navigator.clipboard.readText();
         if (document.activeElement !== target) return;
         if (target.closest(".monaco-editor") && editor?.hasTextFocus()) editor.trigger("menu", "paste", { text: value });
         else document.execCommand("insertText", false, value);
       } catch { target.focus(); status(text("Для вставки нажмите Ctrl+V", "Press Ctrl+V to paste")); }
-    } else if (target.closest(".monaco-editor") && editor?.hasTextFocus() && ["undo", "redo"].includes(op)) {
-      editor.trigger("menu", op, null);
     } else document.execCommand(op);
   };
 

@@ -45,11 +45,13 @@ window.visualShortcut = function visualShortcut(t, event) {
   const search = { rights:"roleSearch", predefined:"preSearch", exchange:"exchangeSearch", xdto:"xdtoSearch", sheet:"sheetSearch" };
   const input = $(search[t?.mode] || "subsystemSearch");
   if (event.code === "KeyF" && input) return () => { input.focus(); input.select(); };
-  // Поиск ничего не меняет в документе. В полях свойств отмена по-прежнему относится к документу.
-  if (["KeyZ","KeyY"].includes(event.code) && event.target.matches?.("input[type=search], #filter")) return;
-  const undoable = t?.mode === "rights" ? !event.target.matches("input[type=search],textarea") :
+  if (!["KeyZ","KeyY"].includes(event.code)) return;
+  // Поиск и поля вне редактора хранят свою историю. Панели свойств и структуры можно отсоединить.
+  const field = event.target.closest?.("input:not([type=checkbox], [type=radio]), textarea, [contenteditable]");
+  if (field && (field.matches("input[type=search], #filter") || !field.closest("#work, #inspector, #structure"))) return;
+  const undoable = t?.mode === "rights" ? !event.target.matches("textarea") :
     t?.doc || t?.mode === "dcs" || (search[t?.mode] && event.target !== input);
-  if (undoable && ["KeyZ","KeyY"].includes(event.code))
+  if (undoable)
     return () => window.historyStep(event.shiftKey || event.code === "KeyY");
 };
 

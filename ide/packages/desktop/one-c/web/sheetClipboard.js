@@ -2,6 +2,10 @@
 window.bindSheetClipboard = function({viewport,valid,readOnly,range,selection,extent,checkSelection,
     row,columns,key,model,display,change}) {
   const sheetTsv="application/x-bettertools-sheet-tsv";
+  const marker='id="bettertools-sheet-tsv"';
+  const needsMarker=text=>text==="" || text.endsWith("\n") ||
+    !text.includes("\t") && (text.includes("\n") || text.startsWith('"'));
+  const focused=t=>document.activeElement===viewport && valid(t);
   function encodeField(value) {
     return /["\t\n\r]/.test(value) ? '"'+value.replaceAll('"','""')+'"' : value;
   }
@@ -26,8 +30,15 @@ window.bindSheetClipboard = function({viewport,valid,readOnly,range,selection,ex
     }
     return rows.join("\n");
   }
+  // WebKit validates menu commands even though the grid has no editable text selection.
+  document.addEventListener("beforecopy",e=>{
+    if (focused(active)) e.preventDefault();
+  });
+  document.addEventListener("beforepaste",e=>{
+    if (focused(active) && !readOnly(active)) e.preventDefault();
+  });
   document.addEventListener("copy",e=>{
-    if (!valid(active) || document.activeElement!==viewport || !e.clipboardData) return;
+    if (!focused(active) || !e.clipboardData) return;
     e.preventDefault();
     const text=copyRange(active);
     if (text===undefined) return;
@@ -35,11 +46,12 @@ window.bindSheetClipboard = function({viewport,valid,readOnly,range,selection,ex
       e.clipboardData.setData("text/plain",text);
       // Disambiguate a single column from unstructured multiline text.
       e.clipboardData.setData(sheetTsv,"1");
+      // Clipboard.read() cannot see DataTransfer custom types. Keep a marker with the same copy.
+      if (needsMarker(text)) e.clipboardData.setData("text/html",htmlTable(text));
     } catch { status(tr("Не удалось скопировать ячейку"),true); }
   });
-  function decodeRange(data,height,width) {
-    const text=data.getData("text/plain").replace(/\r\n?/g,"\n");
-    const internal=data.getData(sheetTsv);
+  function decodeRange(text,internal,height,width) {
+    text=text.replace(/\r\n?/g,"\n");
     if (!internal && !text.includes("\t")) return [[text]];
     const rows=[[]], token=/"((?:[^"]|"")*)"(?=\t|\n|$)|[^\t\n]*/y;
     let start=0;
@@ -56,12 +68,14 @@ window.bindSheetClipboard = function({viewport,valid,readOnly,range,selection,ex
     }
     return rows;
   }
-  viewport.onpaste=e=>{
-    const t=active;
-    if (!valid(t) || readOnly(t) || e.target!==viewport || !e.clipboardData?.types.includes("text/plain")) return;
-    e.preventDefault();
+  function htmlTable(text) {
+    const cell=value=>"<td>"+esc(value).replaceAll("\n",'<br style="mso-data-placement:same-cell">')+"</td>";
+    const rows=decodeRange(text,true,Infinity,Infinity);
+    return "<table "+marker+">"+rows.map(values=>"<tr>"+values.map(cell).join("")+"</tr>").join("")+"</table>";
+  }
+  function paste(t,text,internal) {
     const {r,c}=range(t), gid=row(t,r).grid, updates={};
-    const rows=decodeRange(e.clipboardData,t.sheet.viewHeight-r,columns(t,r).viewSize-c);
+    const rows=decodeRange(text,internal,t.sheet.viewHeight-r,columns(t,r).viewSize-c);
     if (!rows) return status(tr("Диапазон выходит за границы листа"),true);
     const single=rows.length===1 && rows[0].length===1;
     const spans=t.sheet.merges.filter(m=>m.r===-1 && m.grid===gid);
@@ -85,5 +99,33 @@ window.bindSheetClipboard = function({viewport,valid,readOnly,range,selection,ex
       }
     }
     if (Object.keys(updates).length) change(t,updates);
+  }
+  document.addEventListener("paste",e=>{
+    const data=e.clipboardData;
+    if (!focused(active) || readOnly(active) || !data) return;
+    // GTK can omit the plain text target for an empty cell.
+    const text=data.getData("text/plain");
+    const internal=data.types.includes(sheetTsv) || needsMarker(text) && data.getData("text/html").includes(marker);
+    if (!internal && !data.types.includes("text/plain")) return;
+    e.preventDefault();
+    paste(active,text,internal);
+  });
+  // The WebView2 menu has no native Paste command. A late read must not follow the cursor.
+  return async function pasteFromClipboard() {
+    const t=active;
+    if (!focused(t) || readOnly(t)) return;
+    const {selection,end,band}=t;
+    const current=()=>focused(t) && !readOnly(t) && t.selection===selection && t.end===end && t.band===band;
+    for (const item of await navigator.clipboard.read()) {
+      const read=async type=>(await item.getType(type)).text();
+      const plain=item.types.includes("text/plain");
+      const text=plain ? await read("text/plain") : "";
+      const internal=item.types.includes(sheetTsv) ||
+        needsMarker(text) && item.types.includes("text/html") && (await read("text/html")).includes(marker);
+      if (!plain && !internal) continue;
+      if (current()) paste(t,text,internal);
+      return;
+    }
+    if (current()) status(tr("Вставка невозможна."));
   };
 };
