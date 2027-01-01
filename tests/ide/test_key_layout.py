@@ -90,6 +90,14 @@ class KeyLayout(Browser):
             expect(page.locator("#editor .find-widget.visible")).to_be_visible()
 
     @unittest.skipIf(sys.platform == "darwin", "Monaco takes Cmd instead of Ctrl there")
+    def test_russian_ctrl_alt_opens_query_builder(self):
+        with self.session() as page:
+            self.window(page)
+            page.evaluate('editor.getModel().setValue("")')
+            self.fire(page, "KeyQ", "й", altKey=True)
+            expect(page.locator("#queryDialog")).to_be_visible()
+
+    @unittest.skipIf(sys.platform == "darwin", "Monaco takes Cmd instead of Ctrl there")
     def test_first_sign_with_the_english_interface(self):
         with self.session() as page:
             self.window(page)
@@ -110,13 +118,31 @@ class KeyLayout(Browser):
                 ("KeyA", "q", 81, {}),  # AZERTY
                 ("Digit2", "é", 50, {}),
                 ("Slash", "-", 189, {}),  # German, after a Latin letter
-                ("KeyZ", "я", 0, {"altKey": True}),
+                ("KeyZ", "я", 0, {"altKey": True, "ctrlKey": False}),
+                ("KeyZ", "я", 0, {"altKey": True, "modifierAltGraph": True}),
+                ("KeyE", "€", 0, {"altKey": True}),
+                ("KeyZ", "я", 229, {"altKey": True}),
+                ("KeyZ", "я", 0, {"altKey": True, "isComposing": True}),
                 ("KeyZ", "я", 229, {}),
                 ("KeyZ", "я", 0, {"isComposing": True}),
             ):
                 with self.subTest(code=code, key=key):
                     self.assertEqual(self.fire(page, code, key, key_code, **init)[0], key_code)
             self.assertEqual(self.text(page), "А = 1;")
+
+    def test_linux_ctrl_alt_letters(self):
+        with self.session() as page:
+            self.window(page)
+            page.locator("#filter").focus()
+            for latin, key in zip("MLQFEZ", "ьдйауя", strict=True):
+                for shift in (False, True):
+                    with self.subTest(key=key, shift=shift):
+                        result = self.fire(page, "Key" + latin, key.upper() if shift else key,
+                                           altKey=True, shiftKey=shift)
+                        self.assertEqual(result, [ord(latin), ord(latin), True])
+            page.evaluate("editor.focus()")
+            self.fire(page, "KeyV", "м", altKey=True)
+            self.assertEqual(page.evaluate("btDesktop.clipboardKeys"), [])
 
     def test_other_engines_are_left_alone(self):
         with self.session() as page:

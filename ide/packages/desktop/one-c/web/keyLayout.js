@@ -176,7 +176,7 @@ window.keyLayout = (() => {
   }
 
   const webKit = () => window.btDesktop && /Mac|Linux/.test(navigator.platform);
-  const ignored = event => event.isComposing || event.keyCode === 229 || event.altKey;
+  const ignored = event => event.isComposing || event.keyCode === 229 || event.getModifierState("AltGraph");
   const shortcut = (event, mac) => mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
 
   /** Frame events never bubble to the window that owns the menu. */
@@ -194,7 +194,7 @@ window.keyLayout = (() => {
     if (!textHistory || !webKit()) return;
     const mac = /Mac/.test(navigator.platform);
     win.addEventListener("keydown", event => {
-      if (!event.defaultPrevented && !ignored(event) && shortcut(event, mac)) undo(event, mac);
+      if (!event.defaultPrevented && !event.altKey && !ignored(event) && shortcut(event, mac)) undo(event, mac);
     }, { signal: controller.signal });
   }
 
@@ -205,6 +205,11 @@ window.keyLayout = (() => {
     const state = {};
     win.addEventListener("keydown", event => {
       if (ignored(event)) return;
+      // Only Monaco needs the code of a Ctrl+Alt letter. Leave Alt out of the page fallback.
+      if (event.altKey) {
+        if (!mac && shortcut(event, mac) && letter(event.key)) correct(event, state);
+        return;
+      }
       if (letter(event.key)) state.latin = latin(event.key);
       // Cmd on a Mac, Ctrl on Linux.
       if (!shortcut(event, mac)) return;
