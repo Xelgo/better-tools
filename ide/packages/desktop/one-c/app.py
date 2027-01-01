@@ -70,7 +70,7 @@ import stop_rules
 from projects import Workspace, prefix, qualify
 from sources import configuration_descriptor, encode_text
 from storage import (checked, project_data, project_lock, publication_dir, publish_new, remember_source, root_key, temporary_directory,
-                     workspace_scope, write_json)
+                     workspace_path, workspace_scope, write_json)
 import syntax_help
 from platform1c import choose_path
 from properties import clean_external_fields, configuration_changes, inspect_xml, translate_properties
@@ -1714,6 +1714,8 @@ def notify_debug_window(*, error_view=False):
 
 
 def run(root,port=None,stdio_parent=False,electron_bsl=False,native=False):
+    if sys.platform == "darwin":
+        root = workspace_path(Path(root).resolve(strict=True))
     dump=Dump(root)
     enabled = True
     desktop = native or electron_bsl

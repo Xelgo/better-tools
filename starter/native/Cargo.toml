@@ -37,6 +37,7 @@ webkit2gtk = "3.1"
 # Also used by tao and wry.
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"
+libc = "0.2"
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["block2", "NSAlert", "NSApplication", "NSButton", "NSControl", "NSEvent", "NSMenu", "NSMenuItem", "NSPasteboard", "NSResponder", "NSView", "NSWindow"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["NSArray", "NSDate", "NSDictionary", "NSGeometry", "NSLocale", "NSNotification", "NSObjCRuntime", "NSRunLoop", "NSString", "NSTimer", "NSURL", "NSValue", "objc2-core-foundation"] }

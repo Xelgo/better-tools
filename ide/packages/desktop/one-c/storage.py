@@ -15,11 +15,59 @@ from pathlib import Path
 import re
 import tempfile
 import time
+from unicodedata import normalize
 from uuid import uuid4
 
 
 def profile():
     return Path(os.environ.get("ZCODE_DATA_BASE_DIR") or Path.home() / ".zcode").resolve() / "one-c"
+
+
+def same_name(left, right, *, ignore_case=False):
+    """Only accept spelling variants that the volume treats as one path."""
+    a, b = normalize("NFD", str(left)), normalize("NFD", str(right))
+    if ignore_case:
+        a, b = a.casefold(), b.casefold()
+    return a == b and left.samefile(right)
+
+
+def disk_path(path):
+    """Finder can decompose a name that APFS stored composed, or vice versa."""
+    if sys.platform != "darwin" or str(path).isascii():
+        return path
+    import fcntl
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+        try:
+            raw = fcntl.fcntl(fd, fcntl.F_GETPATH, bytes(1024))  # Darwin PATH_MAX
+            return Path(os.fsdecode(raw.split(b"\0", 1)[0]))
+        finally:
+            os.close(fd)
+    except OSError:
+        return path
+
+
+def workspace_path(root):
+    if sys.platform != "darwin" or str(root).isascii():
+        return root
+    disk = disk_path(root)
+    # Existing workspaces use the exact path in the marker for the registry and locks.
+    try:
+        marker = checked(root / ".BetterTools/workspace-id.json")
+        if marker.is_file():
+            saved = Path(json.loads(marker.read_bytes())["workspacePath"])
+            if saved == root or same_name(saved, disk):
+                return saved
+        else:
+            # The profile snapshot can outlive the entire .BetterTools folder.
+            indices = profile() / "workspaces"
+            variants = (root, Path(normalize("NFC", str(disk))), Path(normalize("NFD", str(disk))))
+            for path in dict.fromkeys(variants):
+                if (indices / (root_key(path) + ".json")).is_file() and (path == root or root.samefile(path)):
+                    return path
+    except (OSError, ValueError, TypeError, KeyError):
+        pass  # open_registry validates damaged or unrelated markers.
+    return disk
 
 
 def root_key(root):

@@ -176,7 +176,13 @@ pub fn checked(path: &Path) -> Result<PathBuf> {
 }
 
 /// `root_key` in storage.py for a resolved path. Another key would give the workspace a second port.
-pub fn key(root: &Path) -> Result<String> {
+pub fn key(_home: &Path, root: &Path) -> Result<String> {
+    #[cfg(target_os = "macos")]
+    let root = &crate::mac_path::workspace(_home, root.to_path_buf());
+    resolved_key(root)
+}
+
+fn resolved_key(root: &Path) -> Result<String> {
     Ok(format!("{:x}", Sha256::digest(normcase(root)?)))
 }
 
@@ -295,7 +301,9 @@ fn free_port(db: &Transaction, port: Option<i64>) -> Result<i64> {
 }
 
 fn save(home: &Path, root: &Path, options: &Options) -> Result<Value> {
-    let key = key(root)?;
+    #[cfg(target_os = "macos")]
+    let root = &crate::mac_path::workspace(home, root.to_path_buf());
+    let key = resolved_key(root)?;
     change(home, |db| {
         let saved: Option<i64> = db
             .query_row(
@@ -465,6 +473,6 @@ pub fn config(home: &Path, root: &Path, script: &Path) -> Result<Value> {
         tr!("MCP отключён. Включите его в настройках рабочей области.")
     );
     let address = format!("http://127.0.0.1:{}", options["port"]);
-    let args = json!([script.to_string_lossy(), address, key(&resolve(root)?)?]);
+    let args = json!([script.to_string_lossy(), address, key(home, &resolve(root)?)?]);
     Ok(json!({"mcpServers":{"better-tools":{"command":"node","args":args}}}))
 }

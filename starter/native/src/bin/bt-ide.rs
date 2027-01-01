@@ -3,6 +3,9 @@
 #[path = "desktop/dialogs.rs"]
 mod dialogs;
 #[cfg(target_os = "macos")]
+#[path = "../mac_path.rs"]
+mod mac_path;
+#[cfg(target_os = "macos")]
 #[path = "desktop/menu.rs"]
 mod menu;
 #[path = "desktop/panels.rs"]
@@ -263,7 +266,10 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
     // be opened must not take them with it.
     let others = || for rest in &spread { launch_file(rest); };
     let initial = if file.is_dir() {
-        json!({"root":dunce::canonicalize(&file)?})
+        let root = dunce::canonicalize(&file)?;
+        #[cfg(target_os = "macos")]
+        let root = mac_path::workspace(&profile.join("one-c"), root);
+        json!({"root":root})
     } else {
         reader.locate(&file).inspect_err(|_| others())?
     };

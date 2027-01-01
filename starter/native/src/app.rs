@@ -593,7 +593,7 @@ impl App {
                             // Otherwise the settings could outlive the folder, or the path without
                             // its folder could give another key.
                             areas::check(&self.cat.home)?;
-                            area = areas::key(&areas::resolve(path)?)?;
+                            area = areas::key(&self.cat.home, &areas::resolve(path)?)?;
                         }
                         let mut next = self.cat.entries.clone();
                         next.remove(index);
@@ -767,7 +767,7 @@ mod tests {
 
         let index = home
             .join("workspaces")
-            .join(areas::key(&root).unwrap() + ".json");
+            .join(areas::key(&home, &root).unwrap() + ".json");
         std::fs::create_dir(index.parent().unwrap()).unwrap();
         std::fs::write(&index, "{}").unwrap();
         let db = rusqlite::Connection::open(home.join("workspace-mcp.sqlite3")).unwrap();

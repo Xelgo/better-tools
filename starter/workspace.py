@@ -15,7 +15,7 @@ BASE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BASE / "ide/packages/desktop/one-c"))
 import proxy
 from platform_paths import executable
-from storage import prepare_private_dir, profile, root_key, runtime, workspace_scope
+from storage import prepare_private_dir, profile, root_key, runtime, workspace_path, workspace_scope
 from workspace_mcp import client_config, reader_lock, settings
 
 
@@ -155,7 +155,7 @@ def main():
     args = parser.parse_args()
     root = args.root.resolve()
     if getattr(args, "forget", False):
-        settings(root, forget=True)
+        settings(workspace_path(root), forget=True)
         return {}
     create = args.action == "create" or getattr(args, "create", False) and not root.exists()
     if create:
@@ -165,6 +165,7 @@ def main():
             raise ValueError("Такая папка уже есть. Используйте «Добавить» или измените название.") from None
     elif not root.is_dir():
         raise ValueError(f"Нет папки рабочей области: {root}")
+    root = workspace_path(root)
     if args.action == "analyzer":
         return analyzer(root, args.install)
     in_args = getattr(args, "designer_password_in_args", None)

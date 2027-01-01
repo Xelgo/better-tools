@@ -23,7 +23,7 @@ fn choose(win: &Window, mode: Mode, suggested: &Path, extensions: &[&str]) -> Op
     if !extensions.is_empty() {
         dialog = dialog.add_filter(extensions.join(", "), extensions);
     }
-    match mode {
+    let selected = match mode {
         Mode::Folder => dialog.pick_folder(),
         Mode::Open => dialog.pick_file(),
         Mode::Save => {
@@ -32,7 +32,12 @@ fn choose(win: &Window, mode: Mode, suggested: &Path, extensions: &[&str]) -> Op
             }
             dialog.save_file()
         }
+    };
+    #[cfg(target_os = "macos")]
+    if mode != Mode::Save {
+        return selected.map(crate::mac_path::disk);
     }
+    selected
 }
 
 #[cfg(target_os = "linux")]

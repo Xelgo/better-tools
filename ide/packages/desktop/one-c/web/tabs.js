@@ -677,7 +677,9 @@ window.createTabBar = function createTabBar(closeOwners) {
   function openDocument(project, path) {
     opening = opening.then(async () => {
       const root = projects.nodes.find(n => n.project.path === project);
-      const node = root?.cfg && await resolveFileNode(root.project.prefix + path);
+      // На Mac имя в Configuration.xml и на диске может отличаться формой Unicode.
+      const spelling = /Mac/.test(navigator.platform) ? p => p?.normalize("NFC") : undefined;
+      const node = root?.cfg && await resolveFileNode(root.project.prefix + path, true, spelling);
       if (!node) return status(tr("Откройте папку выгрузки или рабочую область с этим проектом."), true);
       await showInTree(node, true);
     }).catch(error => status(error.message, true));

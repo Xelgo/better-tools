@@ -1,5 +1,6 @@
 """workspace.py and the native starter keep the settings of the same workspaces in one database."""
 from contextlib import closing
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -60,10 +61,10 @@ class StarterAreas(contract.Native):
         self.assertEqual(process.returncode, 0, err)
         return json.loads(out)
 
-    def assert_key(self, root):
+    def assert_key(self, root, expected=None):
         """Whoever saves the record, the other side finds it."""
         with self.subTest(root=str(root)):
-            key = root_key(Path(root).resolve())
+            key = root_key(expected or Path(root).resolve())
             self.db.unlink(missing_ok=True)
             for first, second in (SIDES, reversed(SIDES)):
                 saved = self.call(first, "settings", root)
@@ -80,6 +81,62 @@ class StarterAreas(contract.Native):
             root.mkdir(parents=True)
             self.assert_key(root)
 
+    @unittest.skipUnless(sys.platform == "darwin", "macOS workspace aliases on APFS")
+    def test_workspace_spelling(self):
+        ports = {}
+        for form, other in (("NFC", "NFD"), ("NFD", "NFC")):
+            with self.subTest(form=form):
+                root = self.root / unicodedata.normalize(form, "Мой учёт " + form)
+                root.mkdir()
+                alias = Path(unicodedata.normalize(other, str(root)))
+                key = sha256(os.fsencode(root)).hexdigest()
+                saved = self.call("rust", "settings", alias)
+                self.assertEqual(saved["workspacePath"], str(root))
+                ports[key] = saved["port"]
+                self.assertEqual(self.both("settings", root), [saved, saved])
+                self.assertEqual(self.call("python", "settings", alias), saved)
+                for path in (alias, root):
+                    reader = self.start(SCRIPT, "serve", path)
+                    self.assertEqual(reader.stdout.readline().strip(), f"http://127.0.0.1:{saved['port']}/")
+                    self.stop(reader)
+                self.assertEqual(self.rows(), ports)
+                self.assertEqual({p.stem for p in (self.home / "workspaces").glob("*.json")}, set(ports))
+                self.assertEqual(len(list((root / ".BetterTools").glob("*/workspace.json"))), 1)
+
+    @unittest.skipUnless(sys.platform == "darwin", "case-insensitive APFS")
+    def test_mixed_case_and_normalization(self):
+        root = self.root / "Projects" / "Мой учёт"
+        root.mkdir(parents=True)
+        alias = self.root / "projects" / unicodedata.normalize("NFD", root.name)
+        self.assertTrue(alias.samefile(root))
+        saved = self.call("rust", "settings", root)
+        self.assertEqual(self.both("settings", alias), [saved, saved])
+        self.assertEqual(self.rows(), {root_key(root): saved["port"]})
+        created = self.call("python", "create", alias / "New")
+        self.assertEqual(created["workspacePath"], str(root / "New"))
+        self.assertEqual(self.call("rust", "settings", root / "New"), created)
+
+    @unittest.skipUnless(sys.platform == "darwin", "macOS workspace marker with a decomposed path")
+    def test_existing_workspace_key(self):
+        root = self.root / "Мой учёт"
+        local = root / ".BetterTools"
+        local.mkdir(parents=True)
+        saved = unicodedata.normalize("NFD", str(root))
+        marker = dict(workspacePath=saved, storageId="ab" * 16)
+        (local / "workspace-id.json").write_text(json.dumps(marker), "utf8")
+        key = sha256(os.fsencode(saved)).hexdigest()
+        first, second = self.both("settings", root)
+        self.assertEqual(first, second)
+        self.assertEqual(first["workspacePath"], saved)
+        self.assertEqual(self.rows(), {key: first["port"]})
+        index = self.home / "workspaces" / (key + ".json")
+        index.parent.mkdir()
+        index.write_text(json.dumps(dict(marker, projects=[])), "utf8")
+        local.rename(self.root / "moved")
+        for path in (root, saved, str(root).upper()):
+            self.assertEqual(self.both("settings", path), [first, first])
+        self.assertEqual(self.rows(), {key: first["port"]})
+
     def test_key_of_paths(self):
         link(self.root / "link", self.parent)
         long = self.root.joinpath(*["д" * 60] * 5)
@@ -92,10 +149,11 @@ class StarterAreas(contract.Native):
                      self.root / "link" / self.area.name, self.root / "link", self.root.anchor, tempfile.gettempdir(),
                      *paths, prefix + str(long)):
             self.assert_key(root)
-        if sys.platform != "linux":
+        if os.name == "nt":
             self.assert_key(str(self.area).upper())
         if sys.platform == "darwin":
-            self.assert_key(unicodedata.normalize("NFD", str(self.area)))
+            self.assert_key(str(self.area).upper(), self.area)
+            self.assert_key(unicodedata.normalize("NFD", str(self.area)), self.area)
         if os.name != "nt":
             for number, target in enumerate(("link/../Йога", "./Йога", ".//./link")):
                 os.symlink(target, self.root / f"relative{number}")
