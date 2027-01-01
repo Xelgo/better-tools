@@ -50,7 +50,7 @@ window.bindSheetInteraction=function({viewport,grid,field,valid,readOnly,columns
     };
     input.onkeydown=e=>finish(e,t);
     input.oninput=()=>{
-      if (!valid(t) || t.selection.r!==r || t.selection.c!==c) return;
+      if (!input.isConnected || !valid(t) || t.selection.r!==r || t.selection.c!==c) return;
       field.value=input.value;
       cellChange({value:input.value},session);
       fit();

@@ -130,7 +130,10 @@ window.bindSheetClipboard = function({viewport,valid,readOnly,selection,extent,c
     const rich=saved && text.replace(/\r\n?/g,"\n")===saved.text &&
       (token===saved.token || html.includes('data-copy="'+saved.token+'"'));
     const origin=selection(t);
-    const r=Math.max(0,origin.r), c=Math.max(0,origin.c);
+    let r=Math.max(0,origin.r);
+    // A column header belongs to one column set: start at its first row.
+    if (origin.r<0) while (r<t.sheet.viewHeight-1 && row(t,r).grid!==origin.grid) r++;
+    const c=Math.max(0,origin.c);
     const gid=row(t,r).grid, updates={};
     const rows=decodeRange(text,internal,t.sheet.viewHeight-r,columns(t,r).viewSize-c);
     if (!rows) return status(tr("Диапазон выходит за границы листа"),true);

@@ -122,6 +122,17 @@ class SheetEditor(Browser):
                 page.keyboard.press("Control+z")
                 expect(page.locator(f'[data-cell="{first}"]')).to_have_text("")
 
+    def test_paste_from_header_of_own_columns(self):
+        self.file.write_bytes(SAMPLES["Сетки"])
+        with self.session() as page:
+            open_sheet(page)
+            select(page, 'cell="5:3"')
+            select(page, 'col="3"')
+            clipboard_event(page, "paste", {"text/plain": "x"})
+            expect(page.locator('[data-cell="4:3"]')).to_have_text("x")
+            expect(page.locator('[data-cell="0:3"]')).to_have_text("")
+            expect(page.locator('[data-cell="5:3"]')).to_have_text("")
+
     def test_copy_attributes_only_with_matching_clipboard(self):
         self.file.write_bytes(patch(SAMPLES["Новый"], {
             "0:0": dict(value="Сумма", type="Parameter", detail="Код", bold=True,
