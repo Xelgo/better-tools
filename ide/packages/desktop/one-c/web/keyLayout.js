@@ -90,54 +90,33 @@ window.keyLayout = (() => {
   }
 
   // WebKit shares history with the frames of a page, but not with a detached panel.
-  const histories = new WeakMap();
-  const historyWindow = win => webKit() ? win.top : win;
-  const editable = field => field.matches?.("input, textarea") || field.isContentEditable;
-
-  function owner(stack, win) {
-    while (stack.length) {
-      const field = stack.at(-1).field.deref();
-      const view = field?.ownerDocument.defaultView;
-      if (field?.isConnected && view && historyWindow(view) === win) return field;
-      // A redraw can remove a field, and docking a panel moves it to another window.
-      stack.pop();
-    }
-  }
-
-  // One entry per run of edits in the same field. The browser can group several input
-  // events into one step, so only reaching the initial value ends the run.
-  function watchHistory(win, capture) {
-    const root = historyWindow(win);
-    const before = new WeakMap();
-    const value = field => field.type === "password" ? field.value.length : field.value ?? field.textContent;
-    const remember = ({ target }) => {
-      if (editable(target)) before.set(target, value(target));
-    };
-    win.addEventListener("focusin", remember, capture);
-    win.addEventListener("beforeinput", remember, capture);
-    win.addEventListener("input", event => {
-      const field = event.target;
-      if (!event.inputType || !editable(field)) return;
-      let history = histories.get(root);
-      if (!history) {
-        history = { undo: [], redo: [] };
-        histories.set(root, history);
-      }
-      const undo = event.inputType === "historyUndo", redo = event.inputType === "historyRedo";
-      const from = undo ? history.undo : history.redo, to = undo ? history.redo : history.undo;
-      if (!undo && !redo) from.length = 0;
-      else if (owner(from, root) === field && from.at(-1).start === value(field)) from.pop();
-      if (owner(to, root) !== field) to.push({ field: new WeakRef(field), start: before.get(field) });
-      remember(event);
-    }, capture);
-  }
-
   function fieldHistory(field, name) {
     const doc = field.ownerDocument;
-    if (!editable(field) || field.readOnly || !doc.defaultView || doc.activeElement !== field) return;
-    const root = historyWindow(doc.defaultView);
-    const history = histories.get(root);
-    if (!history || owner(history[name], root) === field) doc.execCommand(name);
+    if (!doc.defaultView || doc.activeElement !== field || field.readOnly ||
+        !(field.matches("input, textarea") || field.isContentEditable)) return;
+    const { selectionStart: start, selectionEnd: end, selectionDirection: direction } = field;
+    const selection = field.isContentEditable && doc.getSelection();
+    const { anchorNode, anchorOffset, focusNode, focusOffset } = selection || {};
+    const page = doc.defaultView.top, controller = new AbortController();
+    let elsewhere = false;
+    const watch = win => win?.addEventListener("input", event => {
+      if (event.target === field || !["historyUndo", "historyRedo"].includes(event.inputType)) return;
+      event.stopPropagation();
+      elsewhere = true;
+    }, { capture: true, signal: controller.signal });
+    try {
+      watch(page);
+      for (const frame of page.document.querySelectorAll("iframe")) watch(frame.contentDocument?.defaultView);
+      doc.execCommand(name);
+      if (!elsewhere) return;
+      // Both inputs are synchronous. Chromium rejects a command inside the first one.
+      doc.execCommand(name === "undo" ? "redo" : "undo");
+      field.focus({ preventScroll: true });
+      if (start != null) field.setSelectionRange(start, end, direction);
+      else if (anchorNode) selection.setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset);
+    } finally {
+      controller.abort();
+    }
   }
 
   function undo(event, mac) {
@@ -212,9 +191,7 @@ window.keyLayout = (() => {
       if (event.key === "Escape") close();
     }, capture);
     // The form preview forwards keys to the page. DCS handles document history in the frame.
-    if (!textHistory) return;
-    if (window.btDesktop) watchHistory(win, capture);
-    if (!webKit()) return;
+    if (!textHistory || !webKit()) return;
     const mac = /Mac/.test(navigator.platform);
     win.addEventListener("keydown", event => {
       if (!event.defaultPrevented && !ignored(event) && shortcut(event, mac)) undo(event, mac);
@@ -223,7 +200,6 @@ window.keyLayout = (() => {
 
   /** `panel` is the id of the detached panel that the window shows. */
   function install(win, panel) {
-    if (window.btDesktop) watchHistory(win, true);
     if (!webKit()) return;
     const mac = /Mac/.test(navigator.platform);
     const state = {};

@@ -165,6 +165,8 @@ class KeyLayout(Browser):
             }""")
             page.keyboard.insert_text("msg")
             page.evaluate("""() => {
+                window.events = [];
+                fields[0].oninput = e => events.push(e.inputType);
                 fields[1].focus();
                 fields[1].setSelectionRange(1, 3, "backward");
             }""")
@@ -189,12 +191,15 @@ class KeyLayout(Browser):
             self.assertFalse(self.fire(page, "KeyZ", "z")[2])
             self.assertEqual(state()[:3], ["msg", "text", True])
             before = state()
-            self.assertFalse(self.fire(page, "KeyZ", "z")[2])
-            self.assertEqual(state(), before)
+            for _ in range(2):
+                self.assertFalse(self.fire(page, "KeyZ", "z")[2])
+                self.assertEqual(state(), before)
+            self.assertEqual(page.evaluate("events"), [])
             # Undo in the first field, then try to redo its step in the second one.
             page.evaluate("fields[0].focus()")
             self.assertFalse(self.fire(page, "KeyZ", "z")[2])
             self.assertEqual(state()[:2], ["", "text"])
+            self.assertEqual(page.evaluate("events"), ["historyUndo"])
             page.evaluate("fields[1].focus()")
             before = state()
             self.assertFalse(self.fire(page, "KeyY", "y")[2])
@@ -202,6 +207,7 @@ class KeyLayout(Browser):
             page.evaluate("fields[0].focus()")
             self.assertFalse(self.fire(page, "KeyY", "y")[2])
             self.assertEqual(state()[:2], ["msg", "text"])
+            self.assertEqual(page.evaluate("events"), ["historyUndo", "historyRedo"])
             self.assertFalse(self.fire(page, "KeyY", "y")[2])
             self.assertEqual(state()[:3], ["msg", "text", False])
             page.evaluate("fields[1].focus()")
@@ -209,6 +215,21 @@ class KeyLayout(Browser):
             self.assertEqual(state()[:3], ["msg", "tabct", True])
             self.assertFalse(self.fire(page, "KeyY", "y")[2])
             self.assertEqual(state()[:3], ["msg", "1tabct", True])
+
+    def test_script_input_does_not_block_undo(self):
+        with self.session() as page:
+            self.window(page)
+            search, other = page.locator("#filter"), page.locator("#filterProps")
+            search.focus()
+            page.keyboard.insert_text("abc")
+            # A script can notify the filter without adding a step to the browser's history.
+            other.evaluate("""el => {
+                el.value = "xyz";
+                el.dispatchEvent(new InputEvent("input", {bubbles: true, inputType: "insertText"}));
+            }""")
+            self.assertFalse(self.fire(page, "KeyZ", "z")[2])
+            self.assertEqual(search.input_value(), "")
+            self.assertEqual(other.input_value(), "xyz")
 
     def test_menu_fallback_respects_field_history(self):
         with self.session() as page:
@@ -224,6 +245,20 @@ class KeyLayout(Browser):
             edit(page, "Undo")
             self.assertEqual(search.input_value(), "abc")
             expect(other).to_be_focused()
+            page.evaluate("""() => {
+                const box = document.createElement("div");
+                box.contentEditable = "true";
+                box.textContent = "text";
+                document.body.append(box);
+                box.focus();
+                getSelection().setBaseAndExtent(box.firstChild, 3, box.firstChild, 1);
+            }""")
+            edit(page, "Undo")
+            self.assertEqual(search.input_value(), "abc")
+            self.assertEqual(page.evaluate("""() => {
+                const s = getSelection();
+                return [s.anchorNode.parentNode === document.activeElement, s.anchorOffset, s.focusOffset, s.toString()];
+            }"""), [True, 3, 1, "ex"])
             # Monaco's find box uses native text history even though the editor does not.
             page.evaluate('editor.trigger("test", "actions.find", null)')
             find = page.locator("#editor .find-widget.visible :is(input, textarea):focus")

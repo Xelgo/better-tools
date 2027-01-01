@@ -273,6 +273,38 @@ class DcsDefaults(Browser):
             self.assertFalse(page.evaluate(FIRE, undo)[2])
             self.assertEqual(message.input_value(), "")
 
+    def test_filter_does_not_redo_query(self):
+        with self.session() as page:
+            page.evaluate(GTK)
+            page.evaluate("keyLayout.install(window)")
+            frame = self.open(page, schema(), "sets")
+            field = frame.locator(".dcs-host-query")
+            original = field.input_value()
+            field.evaluate("el => { el.focus(); el.setSelectionRange(0, 0); }")
+            page.keyboard.insert_text("abc")
+            field.evaluate("el => el.ownerDocument.execCommand('undo')")
+            self.assertEqual(field.input_value(), original)
+            # Give the page the frame's next step, as in WebKit.
+            field.evaluate("""el => {
+                window.inputs = [];
+                el.addEventListener("input", e => inputs.push(e.inputType));
+                parent.document.execCommand = name => {
+                    el.focus();
+                    return document.execCommand(name);
+                };
+            }""")
+            search = page.locator("#filter")
+            search.focus()
+            self.assertFalse(page.evaluate(FIRE, ["KeyY", "y", 89, {}])[2])
+            expect(search).to_be_focused()
+            self.assertEqual(field.input_value(), original)
+            self.assertEqual(field.evaluate("() => inputs"), [])
+            self.assertEqual(page.evaluate("[active.history.length, active.redo.length]"), [0, 0])
+            field.focus()
+            self.assertFalse(field.evaluate(f"(el, args) => ({FIRE})(args)", ["KeyY", "y", 89, {}])[2])
+            self.assertEqual(field.input_value(), "abc" + original)
+            self.assertEqual(field.evaluate("() => inputs"), ["historyRedo"])
+
     def test_query_menu_redo_after_key(self):
         with self.session() as page:
             install_menu(page)
