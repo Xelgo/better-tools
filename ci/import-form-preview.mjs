@@ -41,9 +41,16 @@ function skipDisjointPairs(code) {
   const test = `{const ra=${a},rb=${b};if(ra.y+ra.height<=rb.y||rb.y+rb.height<=ra.y||ra.x+ra.width<=rb.x||rb.x+rb.width<=ra.x){${i}++;continue}}`;
   return code.replace(head, () => head + test);
 }
+// The form XML revision does not decide the presentation of these automatic table commands.
+function useTableMoveIcons(code) {
+  const commands = /("_std(?:Up|Down)","Переместить (?:вверх|вниз)",)(\w+)\?"(StdPicture\.Move(?:Up|Down))":"",\2\?"Picture":"Text"/g;
+  if ([...code.matchAll(commands)].length !== 2)
+    throw Error("Check the automatic table move commands");
+  return code.replace(commands, '$1"$3","Picture"');
+}
 function bundle(loader, code) {
   const result = transformSync(code, { loader, minify: true, target: "es2022", charset: "utf8", legalComments: "inline" });
-  const updated = loader === "js" ? skipDisjointPairs(result.code) : result.code;
+  const updated = loader === "js" ? useTableMoveIcons(skipDisjointPairs(result.code)) : result.code;
   writeFileSync(new URL("core.min." + loader, output), notice + "\n" + updated);
 }
 

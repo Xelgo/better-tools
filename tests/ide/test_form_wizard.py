@@ -490,6 +490,9 @@ class FormWizard(Browser):
                              ["Объект.Date", "Объект.Number", "Объект.Склад", "Объект.Позиции"])
             self.assertEqual([column.findtext("DataPath") for column in items.find("Table/ChildItems")],
                              ["Объект.Позиции." + name for name in ("LineNumber", "Товар", "Цена")])
+            preview = page.frame_locator("#preview iframe")
+            for direction in ("Up", "Down"):
+                expect(preview.locator(f'img[data-std-picture="StdPicture.Move{direction}"]')).to_be_visible()
             self.same_as_mcp(page, ORDER, "OBJECT", ["Дата", "Номер", "Склад", "Позиции"], "Карточка")
 
     def test_empty_choice(self):
@@ -505,6 +508,85 @@ class FormWizard(Browser):
             box = self.wizard(page, GOODS, "OBJECT")
             expect(box.locator("label")).to_have_count(5)
             expect(box.locator("input:checked")).to_have_count(0)
+
+    def test_save_document_before_creating_form(self):
+        with self.session() as page:
+            page.evaluate("path => openReference(path)", ORDER)
+            page.wait_for_function("() => active?.mode === 'object' && active.ready")
+            page.locator("#objectTabs").get_by_role("tab", name="Данные", exact=True).click()
+            page.click("#outline [data-add=Attribute]")
+            page.fill("#metadataName", "Сумма")
+            page.click("#metadataDone")
+            page.wait_for_function("() => active.dirty && !active.previewing")
+
+            box = self.wizard(page, ORDER, "OBJECT")
+            expect(box.get_by_label("Сумма", exact=True)).to_be_checked()
+            expect(page.locator("#metadataDefault")).to_be_checked()
+            page.fill("#metadataName", "Карточка")
+            requests = []
+            page.on("request", lambda r: requests.append(r.url.rsplit("/", 1)[-1]) if r.method == "POST" else None)
+            with self.polled(page, "**/api/save", lambda route: route.fulfill(status=409, json={"error": "Конфликт записи"})):
+                page.click("#metadataDone")
+                expect(page.locator("#metadataError")).to_have_text("Конфликт записи")
+                self.assertTrue(page.evaluate("active.dirty"))
+                self.assertNotIn("create", requests)
+            self.create(page, "Карточка")
+            self.assertEqual([op for op in requests if op in ("save", "create")], ["save", "save", "create"])
+            owner = xml((self.root / ORDER).read_bytes())[0]
+            self.assertIn("Сумма", [obj.findtext("Properties/Name") for obj in owner.findall("ChildObjects/Attribute")])
+            self.assertEqual(owner.findtext("Properties/DefaultObjectForm"), "Document.Заказ.Form.Карточка")
+            paths = [item.findtext("DataPath") for item in xml(self.form(ORDER, "Карточка")).find("ChildItems")]
+            self.assertIn("Объект.Сумма", paths)
+
+    def test_default_is_suggested_per_purpose(self):
+        with self.session() as page:
+            self.wizard(page, GOODS, "OBJECT")
+            default = page.locator("#metadataDefault")
+            expect(default).to_be_checked()
+            default.uncheck()
+            self.create(page, "Дополнительная")
+            self.assertFalse(xml((self.root / GOODS).read_bytes())[0].findtext("Properties/DefaultObjectForm"))
+            self.wizard(page, GOODS, "OBJECT")
+            expect(default).to_be_checked()
+            self.create(page, "Основная")
+            self.wizard(page, GOODS, "OBJECT")
+            expect(default).not_to_be_checked()
+            page.check('#metadataPurpose input[value="LIST"]')
+            expect(default).to_be_checked()
+            page.check('#metadataPurpose input[value="CUSTOM"]')
+            expect(default).to_be_hidden()
+            page.check('#metadataPurpose input[value="OBJECT"]')
+            expect(default).not_to_be_checked()
+            self.create(page, "Вторая")
+            self.assertEqual(xml((self.root / GOODS).read_bytes())[0].findtext("Properties/DefaultObjectForm"),
+                             "Catalog.Товары.Form.Основная")
+
+    def test_select_fields_in_batches(self):
+        with self.session() as page:
+            box = self.wizard(page, ORDER, "OBJECT")
+            include = box.get_by_role("button", name="Отметить выделенные")
+            exclude = box.get_by_role("button", name="Снять отметки с выделенных")
+            expect(exclude).to_be_disabled()
+            number = box.get_by_label("Номер", exact=True)
+            place = box.get_by_label("Склад", exact=True)
+            comment = box.get_by_label("Комментарий", exact=True)
+            number.click(modifiers=["ControlOrMeta"])
+            place.click(modifiers=["Shift"])
+            expect(box.locator(".selectedFormField")).to_have_count(3)
+            expect(box.locator("input:checked")).to_have_count(5)
+            exclude.click()
+            expect(box.locator("input:checked")).to_have_count(2)
+            include.click()
+            expect(box.locator("input:checked")).to_have_count(5)
+            place.click(modifiers=["ControlOrMeta"])
+            comment.click(modifiers=["ControlOrMeta"])
+            expect(box.locator(".selectedFormField")).to_have_count(3)
+            exclude.click()
+            expect(place).to_be_checked()
+            expect(comment).not_to_be_checked()
+            self.create(page, "Группа")
+            items = xml(self.form(ORDER, "Группа")).find("ChildItems")
+            self.assertEqual([node.findtext("DataPath") for node in items], ["Объект.Склад", "Объект.Позиции"])
 
     def test_document_above_the_limit(self):
         with self.session() as page:
