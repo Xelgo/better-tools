@@ -148,6 +148,9 @@ class KeyLayout(Browser):
         with self.session() as page:
             self.window(page, gtk=False)
             self.assertEqual(self.fire(page, "KeyZ", "я")[0], 0)
+            page.evaluate('formatEditor.open("")')
+            page.locator("#formatText").focus()
+            self.assertTrue(self.fire(page, "KeyZ", "z", 90)[2])
 
     def test_linux_editor_clipboard_uses_physical_keys_for_cyrillic(self):
         with self.session() as page:
@@ -178,6 +181,35 @@ class KeyLayout(Browser):
                         page.evaluate("selector => { commands.length = 0; $(selector.slice(1)).focus(); }", selector)
                         self.assertFalse(self.fire(page, code, key, key_code, **init)[2])
                         self.assertEqual(page.evaluate("commands"), [command])
+
+    def test_dialog_field_history(self):
+        for selector in ("#queryText", "#querySub textarea", "#formatText"):
+            with self.subTest(selector=selector), self.session() as page:
+                self.native(page, GTK)
+                if selector == "#formatText":
+                    page.evaluate('formatEditor.open("")')
+                else:
+                    page.evaluate('queryEditor.openProject(projects.nodes.find(n => n.workspaceId === "main"))')
+                    expect(page.locator("#queryWorkspace:not([inert])")).to_be_visible()
+                    page.click("#queryPreview" if selector == "#queryText" else "#queryNested")
+                field = page.locator(selector).first
+                field.focus()
+                page.keyboard.insert_text("1")
+                field.evaluate("f => f.setSelectionRange(0, 0)")
+                before = field.input_value()
+                page.keyboard.insert_text("zzz")
+                self.assertEqual(field.input_value(), "zzz" + before)
+                page.evaluate("""() => {
+                    window.escapedKeys = [];
+                    document.addEventListener("keydown", e => escapedKeys.push(e.code));
+                }""")
+                for code, key, shift in (("KeyZ", "Я", True), ("KeyY", "н", False)):
+                    self.assertFalse(self.fire(page, "KeyZ", "я")[2])
+                    self.assertEqual(field.input_value(), before)
+                    self.assertFalse(self.fire(page, code, key, shiftKey=shift)[2])
+                    self.assertEqual(field.input_value(), "zzz" + before)
+                    expect(field).to_be_focused()
+                self.assertEqual(page.evaluate("escapedKeys"), [])
 
     def test_field_history_stops_at_the_next_field(self):
         with self.session() as page:

@@ -215,9 +215,11 @@ window.keyLayout = (() => {
       if (!shortcut(event, mac)) return;
       // The layout of the window of a Mac is not touched: WebKit gives the key code itself.
       if (!mac) correct(event, state);
-      // The page comes first: it may take the key for the history of the document. A listener
-      // added now is the last one of the bubbling phase and is not called for a stopped event:
-      // then it must not take the next key either.
+      // These dialogs stop every key before it reaches the window. Run field history after
+      // the nearest dialog's own handler, which can still cancel the key.
+      const dialog = event.target.closest?.("#queryDialog, #querySub, #formatDialog");
+      const scope = dialog && command(event, mac) ? dialog : win;
+      // Let the page take the key first. A stopped event must not leave a fallback for the next key.
       const fallback = next => {
         if (next !== event || event.defaultPrevented) return;
         if (mac && fieldBoundary(event)) return;
@@ -227,8 +229,8 @@ window.keyLayout = (() => {
         if (mac && panel && menuKey(event, panel)) return;
         undo(event, mac);
       };
-      win.addEventListener("keydown", fallback, { once: true });
-      setTimeout(() => win.removeEventListener("keydown", fallback));
+      scope.addEventListener("keydown", fallback, { once: true });
+      setTimeout(() => scope.removeEventListener("keydown", fallback));
     }, true);
   }
 
