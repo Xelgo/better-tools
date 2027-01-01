@@ -83,7 +83,7 @@ class Writes(unittest.TestCase):
             self.new.write_bytes(b"their new")
             self.gone.write_bytes(b"their gone")
             self.last.write_bytes(b"their last")
-        with self.between(change), self.assertRaisesRegex(ValueError, "другая программа.*Прежние версии"):
+        with self.between(change), self.assertRaisesRegex(ValueError, "другая программа.*Folder/New.xml.*Прежние версии"):
             self.commit()
         self.assertEqual(self.content(), {"Configuration.xml": b"their root", "New.xml": b"their new", "Gone.xml": b"their gone",
                                           "Last.xml": b"their last"})

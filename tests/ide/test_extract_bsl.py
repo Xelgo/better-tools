@@ -79,6 +79,25 @@ class ExtractBSL(Browser):
                 expect(page.locator("#status")).to_contain_text(reason)
                 self.assertEqual(page.evaluate("editor.getValue()"), before)
 
+    def test_intermediate_read_on_next_iteration(self):
+        code = """Процедура Расчёт(А)
+    Для К = 1 По 3 Цикл
+        Если К = 1 Тогда В = 0; КонецЕсли; Сообщить(В);
+        В = А + К;
+        И = В * 2;
+    КонецЦикла;
+КонецПроцедуры"""
+        with self.session() as page:
+            before = self.open(page, code)
+            page.evaluate("extract('method', 4, 5)")
+            expect(page.locator("#wsDialog")).to_be_hidden()
+            expect(page.locator("#status")).to_contain_text("несколько значений")
+            self.assertEqual(page.evaluate("editor.getValue()"), before)
+            page.evaluate("""editor.setValue(editor.getValue().replace(/Если К.*;/, 'Сообщить("В"); // В'))""")
+            page.evaluate("extract('method', 4, 5)")
+            expect(page.locator("#wsDialog")).to_be_visible()
+            page.click("#wsCancel")
+
     def test_intermediate_in_function_and_changed_draft(self):
         code = BASE.replace("    Сумма = Количество * Цена;",
                             "    Стоимость = Количество * Цена;\n    Сумма = Стоимость - 10;")

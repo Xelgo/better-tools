@@ -305,9 +305,9 @@ def commit(writes, token, activity=None, update_identities=None, identities=None
                     checked(path)
                     put(path, new, old, mode=before, original=after)
                 except Changed:
-                    changed.append(path.name)
+                    changed.append(paths[path][1])
                 except (OSError, ValueError):
-                    failed.append(path.name)
+                    failed.append(paths[path][1])
             remove_empty(created)
             if not failed and not changed:
                 (folder / JOURNAL).rename(folder / "cancelled.json")

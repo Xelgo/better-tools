@@ -38,6 +38,15 @@ def apply(raw, changes, dump):
 def shift(writer, rows, at, count, delete):
     root, sheet = writer.root, writer.sheet
     columns = first(root, "columns")
+    if any(value(group, key).strip() not in ("", "-1")
+           for group in children(root, "vg" if rows else "hg") for key in ("b", "e")):
+        raise ValueError(tr("Сдвиг недоступен. В макете есть группы строк или колонок."))
+    for name in ("printArea", "repeatRows" if rows else "repeatColumns"):
+        if any(value(area, key).strip() not in ("", "-1") for area in children(root, name)
+               for key in (("beginRow", "endRow") if rows else ("beginColumn", "endColumn"))):
+            if name == "printArea":
+                raise ValueError(tr("Сдвиг недоступен. В макете задана область печати."))
+            raise ValueError(tr("Сдвиг недоступен. При печати повторяются строки или колонки."))
     unsupported = ("drawing", "verticalUnmerge", "pageBreak", "horizontalPageBreak", "verticalPageBreak")
     if (len(children(root, "columns")) != 1 or len(sheet["grids"]) != 1
             or any(first(root, name) is not None for name in unsupported)

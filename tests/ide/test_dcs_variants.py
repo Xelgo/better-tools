@@ -92,6 +92,28 @@ class ReportVariants(Browser):
         with self.session() as page:
             self.assertEqual(self.export(page, self.open(page)), data)
 
+    def test_field_paths_and_unknown_fields(self):
+        self.file.write_bytes(self.file.read_bytes().replace(
+            "<dataPath>Товар</dataPath>".encode(), "<dataPath>Товары.Ссылка</dataPath>".encode()))
+        with self.session() as page:
+            frame = self.open(page)
+            data = self.export(page, frame).decode().replace("По складам", "Другой")
+            field = '<dcsset:item xsi:type="dcsset:GroupItemField"><dcsset:field>Склад</dcsset:field></dcsset:item>'
+            names = ("Склад.Код", "Товары.Ссылка.Артикул", "ПараметрыДанных.Период",
+                     "DataParameters.Date", "СистемныеПоля.НомерПоПорядку", "SystemFields.Number")
+            paths = "".join(field.replace("Склад", name) for name in names)
+            self.assertIn(field, data)
+            upload(frame, data.replace(field, paths).encode())
+            expect(frame.locator(".dcs-variant-list .dcs-current")).to_contain_text("Другой")
+            page.click("#undoDraft")
+            unknown = "".join(field.replace("Склад", f"Нет{i}.Код") for i in range(21))
+            upload(frame, data.replace(field, unknown).encode())
+            question = page.locator("#questionText")
+            expect(question).to_contain_text("Нет19.Код")
+            expect(question).not_to_contain_text("Нет20.Код")
+            page.locator("dialog.question").get_by_role("button", name="Загрузить").click()
+            expect(frame.locator(".dcs-variant-list .dcs-current")).to_contain_text("Другой")
+
     def test_reject_cancel_copy_replace(self):
         before = self.file.read_bytes()
         with self.session() as page:
@@ -101,10 +123,13 @@ class ReportVariants(Browser):
                 upload(frame, raw)
                 expect(page.locator("#status")).to_contain_text("одним вариантом")
             upload(frame, data.replace("Склад".encode(), "СкладУдалён".encode()))
-            expect(page.locator("#status")).to_contain_text("СкладУдалён")
+            dialog = page.locator("dialog.question")
+            expect(dialog.locator("#questionText")).to_contain_text("СкладУдалён")
+            dialog.get_by_role("button", name="Отмена").click()
+            self.assertFalse(page.evaluate("active.dirty"))
+            expect(frame.locator(".dcs-variant-list tr[data-id]")).to_have_count(2)
             changed = data.replace(b">Asc<", b">Desc<")
             upload(frame, changed)
-            dialog = page.locator("dialog.question")
             dialog.get_by_role("button", name="Отмена").click()
             self.assertFalse(page.evaluate("active.dirty"))
             upload(frame, changed)
