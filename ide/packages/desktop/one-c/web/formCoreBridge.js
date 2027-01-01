@@ -290,11 +290,13 @@ window.formCoreBridge = (() => {
       });
     });
     doc.addEventListener("click", event => {
+      window.oneCCloseMenu?.();
       if (event.target.closest("a")) event.preventDefault();
       frame.click = event;
       setTimeout(() => { if (frame.click === event) frame.click = null; }, 0);
     }, true);
     doc.addEventListener("keydown", event => {
+      if (event.key === "Escape") return window.oneCCloseMenu?.();
       if (!frame.t.ready) {
         if (event.key === "F4" && !event.altKey && !event.ctrlKey && !event.metaKey) {
           event.preventDefault();
@@ -308,7 +310,6 @@ window.formCoreBridge = (() => {
         }
         return;
       }
-      if (event.key === "Escape") return;
       if (event.key === "Delete" || event.ctrlKey || event.metaKey) {
         const forwarded = new KeyboardEvent("keydown", event);
         if (!$("preview").dispatchEvent(forwarded)) event.preventDefault();

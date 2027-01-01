@@ -27,6 +27,8 @@ function createApplicationMenu(notify, version) {
   document.head.append(css);
   document.querySelector("body > header").before(bar);
   let previous, openMenu;
+  // Clicks and Escape in the form preview do not reach the popover's document.
+  window.oneCCloseMenu = () => openMenu?.hidePopover();
   const menus = new Map();
   function register(button, menu) {
     menus.set(button, menu);
@@ -66,7 +68,7 @@ function createApplicationMenu(notify, version) {
       cmd.id = "bt" + id;
       cmd.setAttribute("role", "menuitem");
       cmd.textContent = label;
-      if (["Cut", "Copy", "Paste"].includes(id)) cmd.onmousedown = e => e.preventDefault();
+      if (["Cut", "Copy", "Paste", "Undo", "Redo"].includes(id)) cmd.onmousedown = e => e.preventDefault();
       const key = document.createElement("small");
       cmd.append(key);
       refresh.push(() => {
@@ -123,8 +125,23 @@ function createApplicationMenu(notify, version) {
     if (selected) doc.execCommand(op);
     return true;
   }
+  function historyCommand(target, op) {
+    if (target.closest(".monaco-editor")) {
+      if (editor?.hasTextFocus()) editor.trigger("menu", op, null);
+      else document.execCommand(op);
+      return;
+    }
+    // DCS handles keys in its frame. The form preview forwards them to the page.
+    const doc = target.contentDocument || document;
+    const event = new KeyboardEvent("keydown", {
+      code: op === "redo" && !mac ? "KeyY" : "KeyZ", shiftKey: mac && op === "redo",
+      ctrlKey: !mac, metaKey: mac, bubbles: true, cancelable: true,
+    });
+    if (doc.activeElement.dispatchEvent(event)) doc.execCommand(op);
+  }
   const edit = op => async () => {
     const target = document.activeElement;
+    if (op === "undo" || op === "redo") return historyCommand(target, op);
     if (["cut", "copy", "paste"].includes(op) && clipboard(target, op)) return;
     // WebKit shows its own "Paste" bubble when the page reads the clipboard.
     if (op === "paste" && mac) return notify("paste");
@@ -135,8 +152,6 @@ function createApplicationMenu(notify, version) {
         if (target.closest(".monaco-editor") && editor?.hasTextFocus()) editor.trigger("menu", "paste", { text: value });
         else document.execCommand("insertText", false, value);
       } catch { target.focus(); status(text("Для вставки нажмите Ctrl+V", "Press Ctrl+V to paste")); }
-    } else if (target.closest(".monaco-editor") && editor?.hasTextFocus() && ["undo", "redo"].includes(op)) {
-      editor.trigger("menu", op, null);
     } else document.execCommand(op);
   };
 
