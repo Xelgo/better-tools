@@ -137,7 +137,7 @@ function createApplicationMenu(notify, version) {
       code: op === "redo" && !mac ? "KeyY" : "KeyZ", shiftKey: mac && op === "redo",
       ctrlKey: !mac, metaKey: mac, bubbles: true, cancelable: true,
     });
-    if (doc.activeElement.dispatchEvent(event)) doc.execCommand(op);
+    if ((doc.activeElement || target).dispatchEvent(event)) doc.execCommand(op);
   }
   const edit = op => async () => {
     const target = document.activeElement;
