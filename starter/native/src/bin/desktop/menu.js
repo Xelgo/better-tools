@@ -99,6 +99,11 @@ function createApplicationMenu(notify, version) {
     const doc = target.contentDocument || document;
     const focus = doc.activeElement || target;
     if (focus.closest(".monaco-editor")) return false;
+    if (target.id === "sheetViewport" && op !== "paste") {
+      // The grid owns Copy without selected text. Cut has no action on cells.
+      if (op === "copy") doc.execCommand(op);
+      return true;
+    }
     const field = focus.closest("input,textarea,select,[contenteditable]");
     // Read-only preview fields represent form items unless we are copying selected text.
     const previewItem = target.matches("#preview iframe") && field?.readOnly &&
@@ -147,6 +152,11 @@ function createApplicationMenu(notify, version) {
     if (op === "paste" && mac) return notify("paste");
     if (op === "paste") {
       try {
+        if (target.id === "sheetViewport") {
+          if (/Linux/.test(navigator.platform) && window.btDesktop?.linuxEditorClipboard)
+            return window.btDesktop.linuxEditorClipboard("v");
+          return await window.sheetEditor.pasteFromClipboard();
+        }
         const value = await navigator.clipboard.readText();
         if (document.activeElement !== target) return;
         if (target.closest(".monaco-editor") && editor?.hasTextFocus()) editor.trigger("menu", "paste", { text: value });

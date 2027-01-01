@@ -567,7 +567,7 @@ window.sheetEditor = (() => {
     }
   };
   let editSession;
-  window.bindSheetClipboard({viewport,valid,readOnly,range,selection,extent,checkSelection,
+  const pasteFromClipboard=window.bindSheetClipboard({viewport,valid,readOnly,range,selection,extent,checkSelection,
     row,columns,key,model,display,change});
   field.onfocus=()=>{editSession={};};
   field.oninput=()=>cellChange({value:field.value},editSession);
@@ -744,5 +744,5 @@ window.sheetEditor = (() => {
     search.focus();
   };
   search.onkeydown=e=>{if (e.key==="Enter") $("sheetNext").click();};
-  return {prepare,render,sync,remember,history};
+  return {prepare,render,sync,remember,history,pasteFromClipboard};
 })();

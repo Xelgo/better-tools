@@ -107,6 +107,8 @@ window.keyLayout = (() => {
     const focused = event.target.ownerDocument.activeElement;
     const frame = focused?.tagName === "IFRAME" ? focused.contentDocument : null;
     const target = frame ? frame.activeElement || frame.body : event.target;
+    // The sheet copies its own range without a DOM selection. It has no Cut command.
+    if (key === "c" && target === focused && target.id === "sheetViewport") return false;
     // A checkbox, a radio button or a list has no text to copy.
     if (target.closest?.("input:not([type=checkbox], [type=radio]), textarea, [contenteditable], .monaco-editor")) return false;
     const selection = target.ownerDocument.getSelection();
@@ -134,7 +136,7 @@ window.keyLayout = (() => {
   function linuxEditorClipboard(event) {
     const key = keyLetter(event);
     if (!/^[cxv]$/.test(key) || event.shiftKey || !letter(event.key) || latin(event.key) ||
-        !event.target.closest?.(".monaco-editor") || !window.btDesktop.linuxEditorClipboard) return false;
+        !event.target.closest?.(".monaco-editor, #sheetViewport") || !window.btDesktop.linuxEditorClipboard) return false;
     event.preventDefault();
     window.btDesktop.linuxEditorClipboard(key);
     return true;
