@@ -81,6 +81,8 @@ window.formDrag = (() => {
     const row = e.button === 0 && active?.mode === "form" && e.target.closest?.('[draggable="true"]');
     // Новое нажатие заканчивает прежний перенос, но отложенную панель повторит конец нового.
     if (!row) return finish();
+    // У перетаскиваемого элемента может остаться старое выделение. Новое браузер создаст после нажатия.
+    if (e.detail === 1 && row.hasAttribute("data-control")) row.ownerDocument.getSelection()?.removeAllRanges();
     reset();
     protect(e);
   }

@@ -212,6 +212,90 @@ class KeyLayout(Browser):
             self.meta(page, "KeyZ", "z")
             self.assertEqual(page.evaluate("commands"), [])
 
+    def test_mac_home_and_end_in_fields(self):
+        with self.session() as page:
+            self.mac(page)
+            page.evaluate("""() => {
+                const area = document.createElement("textarea");
+                area.id = "lines";
+                document.body.append(area);
+            }""")
+            selection = "field => [field.selectionStart, field.selectionEnd, field.selectionDirection]"
+            for frame, selector, value in (
+                (page, "#wsQuery", "abcdef"), (page, "#lines", "ab\ncd\nef"),
+                (self.panel(page), "#filter", "abcdef"),
+            ):
+                with self.subTest(selector=selector):
+                    field = frame.locator(selector)
+                    field.evaluate("(field, text) => { field.value = text; field.setSelectionRange(4, 4); }", value)
+                    for key, shift, expected in (
+                        ("Home", True, [0, 4, "backward"]),
+                        ("End", True, [4, len(value), "forward"]),
+                        ("Home", True, [0, 4, "backward"]),
+                        ("End", False, [len(value), len(value)]),
+                        ("Home", False, [0, 0]),
+                    ):
+                        self.assertTrue(self.press(frame, key, key, selector, metaKey=True, shiftKey=shift))
+                        self.assertEqual(field.evaluate(selection)[:len(expected)], expected)
+                    self.assertEqual(field.input_value(), value)
+            self.assertEqual(self.calls(page), [])
+
+    def test_mac_home_and_end_scroll_the_field(self):
+        with self.session() as page:
+            self.mac(page)
+            # Dispatch to unfocused fields so Chromium cannot reveal the selection for us.
+            page.evaluate("""() => {
+                for (const tag of ["input", "textarea"]) {
+                    const field = document.createElement(tag);
+                    field.id = "long-" + tag;
+                    field.style.cssText = "position:fixed; top:0; width:120px; height:48px; white-space:pre";
+                    if (tag === "textarea") field.wrap = "off";
+                    document.body.append(field);
+                }
+            }""")
+            for tag, value in (("input", "x" * 200), ("textarea", "a\n" * 50 + "x" * 200)):
+                selector = "#long-" + tag
+                field = page.locator(selector)
+                right, bottom = field.evaluate("""(f, value) => {
+                    f.value = value;
+                    f.setSelectionRange(3, 3);
+                    f.scrollLeft = f.scrollWidth;
+                    f.scrollTop = f.scrollHeight;
+                    const limits = [f.scrollLeft, f.scrollTop];
+                    f.scrollLeft = f.scrollTop = 0;
+                    return limits;
+                }""", value)
+                self.assertGreater(right, 0)
+                if tag == "textarea":
+                    self.assertGreater(bottom, 0)
+                for shift in (False, True):
+                    with self.subTest(tag=tag, shift=shift):
+                        for key, left, top in (("End", right, bottom), ("Home", 0, 0)):
+                            self.assertTrue(self.press(page, key, key, selector, metaKey=True, shiftKey=shift))
+                            self.assertEqual(field.evaluate("f => [f.scrollLeft, f.scrollTop]"), [left, top])
+            # The widest line may be above the caret.
+            selector = "#long-textarea"
+            field = page.locator(selector)
+            field.evaluate(r"""f => { f.value += "\nend"; f.scrollLeft = f.scrollWidth; }""")
+            self.assertGreater(field.evaluate("f => f.scrollLeft"), 0)
+            self.assertTrue(self.press(page, "End", "End", selector, metaKey=True))
+            self.assertEqual(field.evaluate("f => f.scrollLeft"), 0)
+
+    def test_mac_home_and_end_leave_other_keys_and_monaco_alone(self):
+        with self.session() as page:
+            self.mac(page)
+            page.evaluate("""() => {
+                const box = document.createElement("div");
+                box.className = "monaco-editor";
+                box.innerHTML = '<textarea id="editorInput"></textarea>';
+                document.body.append(box);
+            }""")
+            for key in ("Home", "End"):
+                self.assertFalse(self.press(page, key, key, "#editorInput", metaKey=True))
+                self.assertFalse(self.press(page, key, key, "#searchWord", metaKey=True))
+                for extra in ({"metaKey": False}, {"ctrlKey": True}, {"altKey": True}, {"isComposing": True}):
+                    self.assertFalse(self.press(page, key, key, "#filter", **({"metaKey": True} | extra)))
+
     def test_panel_menu_keys(self):
         """The window of a detached panel has no menu of its own: its keys go to the shell."""
         with self.session() as page:
@@ -276,6 +360,13 @@ class KeyLayout(Browser):
                     # A field keeps its own copy of nothing, and so does a selected text.
                     self.assertFalse(self.press(page, "KeyC", "c", "#filter", **keys))
                     self.assertFalse(self.press(page, "KeyX", "x", "#filterProps", **keys))
+                    # A checkbox, a radio button and a list have no text.
+                    page.evaluate("""() => document.body.insertAdjacentHTML("beforeend",
+                        `<input id="keyCheck" type="checkbox"><input id="keyRadio" type="radio">
+                         <select id="keyList"><option>One</option></select>`)""")
+                    for control in ("#keyCheck", "#keyRadio", "#keyList"):
+                        self.assertTrue(self.press(page, "KeyC", "c", control, **keys), control)
+                        self.assertTrue(self.press(page, "KeyX", "x", control, **keys), control)
                     self.select_all(page)
                     self.assertFalse(self.press(page, "KeyC", "c", **keys))
                     self.assertFalse(self.press(page, "KeyX", "x", **keys))

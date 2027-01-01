@@ -2,16 +2,19 @@
 
 import json
 import os
+import socket
 import sys
 import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor, wait
-from contextlib import nullcontext
-from http.client import HTTPConnection
+from contextlib import ExitStack, nullcontext, redirect_stderr
+from http.client import HTTPConnection, HTTPResponse, IncompleteRead
+from io import StringIO
 from pathlib import Path
+from queue import Queue
 from tempfile import TemporaryDirectory
 from time import sleep
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from urllib.parse import urlencode
 from uuid import uuid4
 from xml.etree import ElementTree
@@ -190,8 +193,6 @@ class Reader(unittest.TestCase):
                 browser.close()
 
     def test_replacement_rechecks_revision_on_each_retry(self):
-        from unittest.mock import Mock
-
         busy = PermissionError()
         busy.winerror = 32
         verify, release = Mock(), Mock()
@@ -297,6 +298,173 @@ class Reader(unittest.TestCase):
             return json.loads(data)
         finally:
             client.close()
+
+    def test_static_scripts_share_connection(self):
+        tree = self.api("tree")
+        client = HTTPConnection("127.0.0.1", self.server.server_port, timeout=10)
+        self.addCleanup(client.close)
+        for last, mode, body in (("ide.js", "close", None), ("ide.js", "keep-alive", b"x"),
+                                 ("api/tree", "keep-alive", None)):
+            client.connect()
+            connection = client.sock
+            for script in ("treeOperations.js", "formatEditor.js"):
+                client.request("GET", "/" + script, headers={"Connection": "keep-alive"})
+                response = client.getresponse()
+                self.assertEqual(response.status, 200)
+                self.assertEqual(response.read(), (app.WEB / script).read_bytes())
+                self.assertIs(client.sock, connection)
+            client.request("GET", "/" + last, body, {"Connection": mode})
+            response = client.getresponse()
+            self.assertEqual(response.status, 200)
+            if last == "api/tree":
+                self.assertEqual(json.loads(response.read()), tree)
+            else:
+                self.assertEqual(response.read(), (app.WEB / last).read_bytes())
+            self.assertIsNone(client.sock)
+
+    def test_failed_static_write_closes_connection(self):
+        self.api("tree")
+        script = (app.WEB / "ide.js").read_bytes()
+
+        class Probe(app.Handler):
+            def reply_file(self, file, content):
+                write = self.wfile.write
+
+                def fail_body(data):
+                    if data == script:
+                        write(data[:-1])
+                        raise error
+                    return write(data)
+
+                with patch.object(self.wfile, "write", fail_body):
+                    super().reply_file(file, content)
+
+        self.server.RequestHandlerClass = Probe
+        for error in (OSError(10055, "No buffer space"), BrokenPipeError(), RuntimeError()):
+            with self.subTest(error=error), ExitStack() as stack:
+                self.server.handle_error = Mock()
+                client = HTTPConnection(*self.server.server_address, timeout=10)
+                stack.callback(client.close)
+                client.request("GET", "/ide.js", headers={"Connection": "keep-alive"})
+                response = client.getresponse()
+                self.assertEqual(response.status, 200)
+                self.assertEqual(response.length, len(script))
+                with self.assertRaises(IncompleteRead) as failure:
+                    response.read()
+                self.assertEqual(failure.exception.partial, script[:-1])
+                self.assertEqual(client.sock.recv(1), b"")
+                self.assertEqual(self.server.handle_error.call_count, int(isinstance(error, RuntimeError)))
+
+    def test_static_connection_rechecks_host_and_workspace(self):
+        self.api("tree")
+        self.server.mcp_enabled = True
+        self.server.workspace_key = uuid4().hex
+        keep = {"Connection": "keep-alive", "X-Better-Tools-Workspace": self.server.workspace_key}
+        for headers, status in (({"Host": "foreign.invalid"}, 403),
+                                ({"X-Better-Tools-Workspace": "wrong"}, 403), ({}, 400)):
+            with self.subTest(headers=headers), ExitStack() as stack:
+                client = HTTPConnection(*self.server.server_address, timeout=10)
+                stack.callback(client.close)
+                client.request("GET", "/ide.js", headers=keep)
+                connection = client.sock
+                self.assertEqual(client.getresponse().read(), (app.WEB / "ide.js").read_bytes())
+                self.assertIs(client.sock, connection)
+                client.request("GET", "/api/current-workspace", headers={"Connection": "keep-alive", **headers})
+                # Read directly so HTTPConnection cannot close our end before the EOF check.
+                with HTTPResponse(connection) as response:
+                    response.begin()
+                    self.assertEqual(response.status, status)
+                    response.read()
+                self.assertEqual(connection.recv(1), b"")
+
+    def test_post_on_static_connection(self):
+        self.api("tree")
+        idle, uploads = [], []
+
+        class Probe(app.Handler):
+            def handle_one_request(self):
+                if not self.close_connection:
+                    idle.append((self.connection, self.connection.gettimeout()))
+                super().handle_one_request()
+
+            def do_POST(self):
+                uploads.append((self.connection, self.connection.gettimeout()))
+                super().do_POST()
+
+        self.server.RequestHandlerClass = Probe
+        port = self.server.server_port
+        client = HTTPConnection("127.0.0.1", port, timeout=10)
+        self.addCleanup(client.close)
+        client.request("GET", "/ide.js", headers={"Connection": "keep-alive"})
+        self.assertEqual(client.getresponse().read(), (app.WEB / "ide.js").read_bytes())
+        self.assertIsNotNone(client.sock)
+        with patch.object(app, "write_pins", wraps=app.write_pins) as save:
+            client.request("POST", "/api/pins", json.dumps({"pins": [self.pin]}), {
+                "Connection": "keep-alive", "Origin": f"http://127.0.0.1:{port}",
+                "Content-Type": "application/json", "X-1C-Editor": "1",
+            })
+            response = client.getresponse()
+            self.assertEqual(response.status, 200)
+            self.assertEqual(json.load(response), {"count": 1})
+            save.assert_called_once_with(self.workspace, [self.pin])
+        self.assertIsNone(client.sock)
+        self.assertEqual(len(idle), 1)
+        connection, timeout = idle[0]
+        self.assertGreater(timeout, 300)
+        self.assertEqual(uploads, [(connection, None)])
+
+    def test_static_idle_workers(self):
+        idle = Queue()
+
+        class Probe(app.Handler):
+            def handle_one_request(self):
+                if not self.close_connection:
+                    # macOS returns the flag itself, not 1.
+                    nodelay = bool(self.connection.getsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY))
+                    idle.put((threading.current_thread(), nodelay))
+                super().handle_one_request()
+
+        for daemon in (True, False):
+            with app.WorkspaceServer(("127.0.0.1", 0), Probe) as server, ExitStack() as clients:
+                server.workspace = self.workspace
+                server.daemon_threads = daemon
+                server.timeout = 10
+                workers = set()
+                for _ in range(6):
+                    client = HTTPConnection(*server.server_address, timeout=10)
+                    clients.callback(client.close)
+                    client.request("GET", "/ide.js", headers={"Connection": "keep-alive"})
+                    server.handle_request()
+                    self.assertEqual(client.getresponse().read(), (app.WEB / "ide.js").read_bytes())
+                    worker, nodelay = idle.get(timeout=10)
+                    self.assertEqual(nodelay, 1)
+                    self.assertEqual(worker.daemon, daemon)
+                    workers.add(worker)
+                self.assertEqual(len(workers), 6)
+                self.assertTrue(all(worker.is_alive() for worker in workers))
+                if daemon:
+                    # Non-daemon browser tests close clients first so server_close can join.
+                    server.server_close()
+            for worker in workers:
+                worker.join(timeout=10)
+                self.assertFalse(worker.is_alive())
+
+    def test_reset_between_static_requests_is_quiet(self):
+        self.api("tree")
+        client = Mock()
+        request = [b"GET /ide.js HTTP/1.1\r\n", f"Host: 127.0.0.1:{self.server.server_port}\r\n".encode(),
+                   b"Connection: keep-alive\r\n", b"\r\n"]
+        reader = client.makefile.return_value
+        reader.readline.side_effect = [*request, ConnectionResetError]
+        with redirect_stderr(StringIO()) as errors:
+            self.server.process_request_thread(client, ("127.0.0.1", 0))
+        self.assertEqual(reader.readline.call_count, len(request) + 1)
+        self.assertEqual(errors.getvalue(), "")
+
+        reader.readline.side_effect = request
+        with patch.object(app.Handler, "do_GET", side_effect=ConnectionResetError):
+            with self.assertRaises(ConnectionResetError):
+                app.Handler(client, ("127.0.0.1", 0), self.server)
 
     def test_saved_attribute_precedes_sections_and_forms_after_draft_edits(self):
         key = name()

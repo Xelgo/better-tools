@@ -3,10 +3,9 @@ import argparse
 import codecs
 from contextlib import ExitStack, nullcontext
 import hashlib
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import ThreadingHTTPServer
 from socketserver import TCPServer
 import json
-import mimetypes
 import os
 from pathlib import Path
 import re
@@ -90,11 +89,7 @@ import subsystem_memberships
 import git_workspace
 import workspace_mcp
 import mcp_proxy
-
-WEB = Path(__file__).resolve().parent / 'web'
-mimetypes.add_type('application/wasm', '.wasm')
-mimetypes.add_type('text/javascript', '.js')
-mimetypes.add_type('image/svg+xml', '.svg')
+from web_files import WEB, WebFileHandler
 
 
 class Conflict(ValueError):
@@ -883,7 +878,7 @@ def request_language(method):
     return dispatch
 
 
-class Handler(BaseHTTPRequestHandler):
+class Handler(WebFileHandler):
     def handle(self):
         with workspace_scope(self.server.workspace):
             super().handle()
@@ -1627,7 +1622,7 @@ class Handler(BaseHTTPRequestHandler):
                 content = file.read_bytes()
                 if file == WEB/'index.html':
                     content = ide_settings.page(self.server.workspace, content, self.preferred_language())
-                self.reply(content,200,mimetypes.guess_type(file.name)[0] or 'application/octet-stream')
+                self.reply_file(file, content)
         except FileNotFoundError as exc:
             if path in ("/api/document", "/api/module"):
                 self.failure(exc, 404, tr("Файл не найден."))
@@ -1658,7 +1653,7 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(data)
         except (ConnectionResetError,BrokenPipeError,ConnectionAbortedError):
-            pass
+            self.close_connection = True
 
 
 class WorkspaceServer(ThreadingHTTPServer):
