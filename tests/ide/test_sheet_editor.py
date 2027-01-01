@@ -104,6 +104,35 @@ class SheetEditor(Browser):
             page.keyboard.press("Delete")
             expect(page.locator(".mxCell.filled")).to_have_count(0)
 
+    def test_paste_from_headers(self):
+        with self.session() as page:
+            open_sheet(page)
+            select(page, 'cell="0:0"')
+            clipboard_event(page, "paste", {"text/plain": "a\tb\nc\td"})
+            for header, first, second, value in (
+                ("col", "0:3", "1:3", "c"), ("row", "3:0", "3:1", "b")
+            ):
+                select(page, 'cell="4:4"')
+                select(page, f'{header}="0"')
+                formats = clipboard_event(page, "copy")
+                select(page, f'{header}="3"')
+                self.assertTrue(clipboard_event(page, "paste", formats))
+                expect(page.locator(f'[data-cell="{first}"]')).to_have_text("a")
+                expect(page.locator(f'[data-cell="{second}"]')).to_have_text(value)
+                page.keyboard.press("Control+z")
+                expect(page.locator(f'[data-cell="{first}"]')).to_have_text("")
+
+    def test_paste_from_header_of_own_columns(self):
+        self.file.write_bytes(SAMPLES["Сетки"])
+        with self.session() as page:
+            open_sheet(page)
+            select(page, 'cell="5:3"')
+            select(page, 'col="3"')
+            clipboard_event(page, "paste", {"text/plain": "x"})
+            expect(page.locator('[data-cell="4:3"]')).to_have_text("x")
+            expect(page.locator('[data-cell="0:3"]')).to_have_text("")
+            expect(page.locator('[data-cell="5:3"]')).to_have_text("")
+
     def test_copy_attributes_only_with_matching_clipboard(self):
         self.file.write_bytes(patch(SAMPLES["Новый"], {
             "0:0": dict(value="Сумма", type="Parameter", detail="Код", bold=True,

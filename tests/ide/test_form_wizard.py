@@ -594,6 +594,23 @@ class FormWizard(Browser):
             expect(box.locator("input")).to_have_count(133)
             expect(box.locator("input:checked")).to_have_count(128)
             expect(box.get_by_label("Позиции", exact=True)).to_be_checked()
+            expect(box).to_have_css("overflow", "visible")
+            self.assertLessEqual(box.bounding_box()["height"], 170)
+            rows = box.locator(":scope > div")
+            expect(rows).to_have_css("overflow-y", "auto")
+            box.locator("input").first.focus()
+            top = box.locator("legend").bounding_box()["y"]
+            for _ in range(12):
+                page.keyboard.press("Shift+ArrowDown")
+            expect(box.locator("input").nth(12)).to_be_focused()
+            self.assertGreater(rows.evaluate("el => el.scrollTop"), 0)
+            self.assertEqual(box.locator("legend").bounding_box()["y"], top)
+            box.get_by_role("button", name="Снять все", exact=True).click()
+            expect(box.locator("input:checked")).to_have_count(0)
+            box.get_by_role("button", name="Отметить выделенные").click()
+            expect(box.locator("input:checked")).to_have_count(13)
+            box.get_by_role("button", name="Снять отметки с выделенных").click()
+            expect(box.locator("input:checked")).to_have_count(0)
 
     def test_list_of_a_borrowed_catalog(self):
         """The extension does not repeat the length of the code, the main configuration knows it."""

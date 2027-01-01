@@ -495,6 +495,56 @@ class KeyLayout(Browser):
                     self.press(page, code, key, metaKey=True)
             self.assertEqual(self.calls(page), [])
 
+    def test_sheet_shift_tab(self):
+        write_sheet(self.root, SAMPLES["Новый"])
+        with self.session() as page:
+            self.native(page, GTK)
+            open_sheet(page)
+            select(page, 'cell="0:2"')
+            for target, address in (("#sheetViewport", "R1C2"), (".mxInput", "R1C1")):
+                if target == ".mxInput":
+                    page.keyboard.press("F2")
+                    page.keyboard.insert_text("abc")
+                self.assertFalse(self.press(page, "Tab", "Unidentified", target, shiftKey=True, altKey=True))
+                expect(page.locator(target)).to_be_focused()
+                self.assertTrue(self.press(page, "Tab", "Unidentified", target, shiftKey=True))
+                expect(page.locator("#sheetAddress")).to_have_text(address)
+            expect(page.locator('[data-cell="0:1"]')).to_have_text("abc")
+
+    def test_sheet_field_history(self):
+        write_sheet(self.root, SAMPLES["Новый"])
+        with self.session() as page:
+            self.native(page, GTK)
+            open_sheet(page)
+            page.add_script_tag(path=str(BRIDGE.with_name("menu.js")))
+            page.evaluate('createApplicationMenu(() => {}, "test")')
+            select(page, 'cell="0:0"')
+            inline = page.locator(".mxInput")
+            page.keyboard.press("F2")
+            page.keyboard.insert_text("old")
+            inline.press("Enter")
+            for start, finish in (("F2", "Enter"), ("a", "Tab")):
+                page.keyboard.press(start)
+                if start == "F2":
+                    page.keyboard.insert_text("a")
+                for redo in ("Control+Shift+z", "Control+y"):
+                    page.keyboard.press("Control+z")
+                    expect(inline).to_be_focused()
+                    expect(inline).to_have_value("old")
+                    page.keyboard.press(redo)
+                    expect(inline).to_have_value("a")
+                edit(page, "Undo")
+                expect(inline).to_be_focused()
+                expect(inline).to_have_value("old")
+                edit(page, "Redo")
+                expect(inline).to_have_value("a")
+                inline.press("End")
+                page.keyboard.insert_text("bc")
+                inline.press(finish)
+                expect(page.locator('[data-cell="0:0"]')).to_have_text("abc")
+                page.keyboard.press("Control+z")
+                expect(page.locator('[data-cell="0:0"]')).to_have_text("old")
+
     def test_sheet_clipboard_keys(self):
         write_sheet(self.root, SAMPLES["Плотный"])
         for shell, keys in ((GTK, {"ctrlKey": True}), (MAC, {"metaKey": True})):

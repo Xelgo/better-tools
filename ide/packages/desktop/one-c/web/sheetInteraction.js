@@ -13,7 +13,8 @@ window.bindSheetInteraction=function({viewport,grid,field,valid,readOnly,columns
   }
   function finish(e,t) {
     if (e.isComposing || e.key==="Enter" && (e.altKey || e.shiftKey)) return;
-    if (!["Tab","Enter","Escape"].includes(e.key)) return;
+    const isTab=(e.key==="Tab" || e.code==="Tab") && !e.ctrlKey && !e.metaKey && !e.altKey;
+    if (!isTab && e.key!=="Enter" && e.key!=="Escape") return;
     e.preventDefault();
     e.stopPropagation();
     if (e.key==="Escape" && session && t.history.at(-1)?.session===session) {
@@ -23,7 +24,7 @@ window.bindSheetInteraction=function({viewport,grid,field,valid,readOnly,columns
     }
     focus();
     refresh(t);
-    if (e.key==="Tab") tab(t,e.shiftKey);
+    if (isTab) tab(t,e.shiftKey);
   }
   function edit(t,initial) {
     if (!valid(t) || field.disabled || grid.querySelector(".mxInput")) return;
@@ -49,7 +50,7 @@ window.bindSheetInteraction=function({viewport,grid,field,valid,readOnly,columns
     };
     input.onkeydown=e=>finish(e,t);
     input.oninput=()=>{
-      if (!valid(t) || t.selection.r!==r || t.selection.c!==c) return;
+      if (!input.isConnected || !valid(t) || t.selection.r!==r || t.selection.c!==c) return;
       field.value=input.value;
       cellChange({value:input.value},session);
       fit();
@@ -58,6 +59,8 @@ window.bindSheetInteraction=function({viewport,grid,field,valid,readOnly,columns
     input.focus({preventScroll:true});
     input.select();
     if (initial!==undefined) {
+      // The first keystroke also belongs to the textarea's undo history.
+      if (document.execCommand("insertText",false,initial)) return;
       input.value=initial;
       input.setSelectionRange(initial.length,initial.length);
       input.oninput();
@@ -87,7 +90,7 @@ window.bindSheetInteraction=function({viewport,grid,field,valid,readOnly,columns
     const dest={ArrowDown:[r+1+(m?.h||0),c],ArrowUp:[r-1,c],ArrowRight:[r,c+1+(m?.w||0)],
       ArrowLeft:[r,c-1],Home:[mod?0:r,0],End:[lastRow,mod?columns(t,lastRow).size-1:columns(t,r).viewSize-1]}[e.key];
     if (dest) select(t,...dest,e.shiftKey,"cell");
-    else if (e.key==="Tab") tab(t,e.shiftKey);
+    else if ((e.key==="Tab" || e.code==="Tab") && !mod && !e.altKey) tab(t,e.shiftKey);
     else if (mod && e.code==="KeyA") all(t);
     else if (mod && format) $(format).click();
     else if (e.key==="Escape" && drag) cancel();

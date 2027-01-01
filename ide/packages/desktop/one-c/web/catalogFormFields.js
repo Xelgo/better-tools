@@ -6,7 +6,8 @@ window.catalogFormFields = (() => {
       .map(n => [n.name, n.kind]));
     const title = document.createElement("legend");
     title.textContent = tr("Поля формы");
-    box.replaceChildren(title);
+    const list = document.createElement("div");
+    box.replaceChildren(title, list);
     // Tabular sections go last, so the attributes beyond the limit stay unchecked instead of them.
     const sections = names.filter(name => fields.get(name) === "TabularSection").length;
     const plain = names.length - sections;
@@ -22,7 +23,7 @@ window.catalogFormFields = (() => {
       label.insertAdjacentHTML("beforeend", nodeIcon(fields.get(name) || "StandardAttribute"));
       label.append(name);
       row.append(label, mover(row, name, -1), mover(row, name, 1));
-      box.append(row);
+      list.append(row);
     });
     if (checked && names.length) {
       const clear = document.createElement("button");
@@ -33,7 +34,7 @@ window.catalogFormFields = (() => {
       };
       title.append(clear);
     }
-    if (!names.length && !optional.length) box.append(tr("Нет доступных полей."));
+    if (!names.length && !optional.length) list.append(tr("Нет доступных полей."));
     else multiSelect(box, title);
   }
 
