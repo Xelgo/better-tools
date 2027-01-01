@@ -1,11 +1,13 @@
 """Запуск IDE с файлом не создаёт рабочую область в подключённом проекте."""
 
 from contextlib import ExitStack
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import sys
+from unicodedata import normalize
 import unittest
 from unittest.mock import patch
 
@@ -15,7 +17,7 @@ from check_forms import descriptor, project, write
 sys.path.insert(0, str(browser.ROOT / "ide/packages/desktop/one-c"))
 from app import Dump, Workspace
 from desktop_file import locate
-from storage import EXTERNAL_FOLDER_MARKER, exclusive_lock
+from storage import EXTERNAL_FOLDER_MARKER, exclusive_lock, profile, root_key
 from workspace_mcp import reader_lock, window_file, window_open
 
 
@@ -43,6 +45,41 @@ class DesktopFile(unittest.TestCase):
         write(self.folder, report.name, descriptor("ExternalReport", report.stem))
         ws.change(dict(op="project", revision=ws.state["revision"], kind="external", path=str(report)))
         self.assertEqual(locate(report), dict(root=str(area), project=str(report), path=report.name))
+
+    @unittest.skipUnless(sys.platform == "darwin", "macOS preserves canonically equivalent APFS names")
+    def test_disk_spelling(self):
+        for disk, incoming in (("NFC", "NFD"), ("NFD", "NFC")):
+            with self.subTest(disk=disk):
+                source = self.folder / normalize(disk, "Мой учёт " + disk)
+                area = self.folder / normalize(disk, "Рабочий отчёт " + disk)
+                area.mkdir()
+                project(source)
+                rel = normalize(disk, "Мой отдел/Новый отчёт.bsl")
+                write(source, rel, "// Текст")
+                file = Path(normalize(incoming, str(source / rel)))
+                self.assertTrue(file.samefile(source / rel))
+                expected = dict(root=str(source), project=str(source), path=rel)
+                self.assertEqual(locate(file), expected)
+                ws = Workspace(Dump(area))
+                self.addCleanup(ws.close)
+                ws.change(dict(op="project", revision=0, kind="configuration", path=str(source)))
+                with reader_lock(area, desktop=True):
+                    self.assertEqual(locate(file), dict(expected, root=str(area)))
+                    self.assertTrue(window_open(Path(normalize(incoming, str(area)))))
+
+    @unittest.skipUnless(sys.platform == "darwin", "macOS workspace saved with a decomposed path")
+    def test_saved_spelling(self):
+        area = self.folder / "Мой учёт"
+        area.mkdir()
+        saved = Path(normalize("NFD", str(area)))
+        key = sha256(os.fsencode(saved)).hexdigest()
+        ws = Workspace(Dump(saved), profile() / "workspaces" / (key + ".json"))
+        self.addCleanup(ws.close)
+        old_source = normalize("NFD", str(self.source))
+        ws.change(dict(op="project", revision=0, kind="configuration", path=old_source))
+        self.assertEqual(root_key(area), key)
+        self.assertEqual(locate(self.source / "Configuration.xml"),
+                         dict(root=str(saved), project=old_source, path="Configuration.xml"))
 
     def test_ambiguous_project(self):
         for name in ("Первая", "Вторая"):
@@ -106,3 +143,23 @@ class DesktopFile(unittest.TestCase):
                 write(self.folder, name, "")
                 self.assertIsNone(locate(self.folder / name))
         self.assertIsNone(locate(self.source / "Нет.xml"))
+
+
+@unittest.skipUnless(sys.platform == "darwin", "macOS open document event")
+class DesktopTabs(browser.Browser):
+    def test_reuse_navigator_tab(self):
+        name = "НовыйОтчёт"
+        write(self.root, "Configuration.xml", descriptor("Configuration", "Пример",
+              f"<CommonModule>{name}</CommonModule><CommonModule>Другой</CommonModule>"))
+        for module in (name, "Другой"):
+            write(self.root, f"CommonModules/{module}.xml", descriptor("CommonModule", module))
+            write(self.root, f"CommonModules/{module}/Ext/Module.bsl", "// " + module)
+        rel = f"CommonModules/{name}/Ext/Module.bsl"
+        with self.session() as page, patch.dict(os.environ, ZCODE_DATA_BASE_DIR=str(self.folder / "profile")):
+            browser.open_module(page, rel)
+            browser.open_module(page, "CommonModules/Другой/Ext/Module.bsl")
+            target = locate(Path(normalize("NFD", str(self.root / rel))))
+            self.assertEqual(target["path"], rel)
+            page.evaluate("t => tabBar.openDocument(t.project, t.path)", target)
+            page.wait_for_function("path => active?.ready && active.path === path", arg=rel)
+            browser.expect(page.locator("#tabs .tab")).to_have_count(2)

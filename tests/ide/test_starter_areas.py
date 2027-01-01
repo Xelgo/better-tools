@@ -1,5 +1,6 @@
 """workspace.py and the native starter keep the settings of the same workspaces in one database."""
 from contextlib import closing
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -79,6 +80,21 @@ class StarterAreas(contract.Native):
             root = self.root / str(number) / name
             root.mkdir(parents=True)
             self.assert_key(root)
+
+    @unittest.skipUnless(sys.platform == "darwin", "macOS workspace aliases on APFS")
+    def test_workspace_spelling(self):
+        for form, other in (("NFC", "NFD"), ("NFD", "NFC")):
+            with self.subTest(form=form):
+                root = self.root / unicodedata.normalize(form, "Мой учёт " + form)
+                root.mkdir()
+                alias = Path(unicodedata.normalize(other, str(root)))
+                key = sha256(os.fsencode(root)).hexdigest()
+                self.assertEqual(root_key(alias), key)
+                saved = self.call("rust", "settings", alias)
+                self.assertEqual(saved["workspacePath"], str(root))
+                self.assertEqual(self.rows()[key], saved["port"])
+                self.assertEqual(self.both("settings", root), [saved, saved])
+                self.assertEqual(self.call("python", "settings", alias), saved)
 
     def test_key_of_paths(self):
         link(self.root / "link", self.parent)
