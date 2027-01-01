@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from check_forms import descriptor, expect, project, reader, sync_playwright, write
 from clean_dump import launch
 from metadata import xml
+from test_copy_attributes import edit, install_menu
 from test_thumbnails import png
 
 
@@ -269,6 +270,49 @@ class FormPreview(unittest.TestCase):
                 self.save_from_panel(page, page.locator("#wsApply"), "Enter")
         self.assertEqual(xml(self.source).find("ChildItems/InputField").get("name"), "Номер")
         self.assertIn("Элементы.Номер.", (self.source.with_suffix("") / "Module.bsl").read_text("utf-8-sig"))
+
+    def git_message(self):
+        from test_toolbar import SNAPSHOT
+
+        page, _, _ = self.inspector(detached=False, git=True)
+        page.route("**/api/git", lambda route: route.fulfill(json=SNAPSHOT))
+        page.click("#perspective button[value=git]")
+        message = page.locator("#gitMessage")
+        expect(message).to_be_enabled()
+        page.click("#tabs .tab.dirty")
+        self.assertTrue(page.evaluate('$("gitDiff").hidden && active.dirty'))
+        message.press_sequentially("draft")
+        expect(message).to_have_value("draft")
+        return page, message
+
+    def test_git_message_history_keys(self):
+        page, message = self.git_message()
+        message.press("ControlOrMeta+z")
+        self.assertTrue(page.evaluate("active.dirty"))
+        expect(message).to_have_value("")
+        message.press("Meta+Shift+z" if sys.platform == "darwin" else "Control+y")
+        expect(message).to_have_value("draft")
+        self.assertTrue(page.evaluate("active.dirty"))
+
+    def test_git_message_history_menu(self):
+        page, message = self.git_message()
+        install_menu(page)
+        edit(page, "Undo")
+        self.assertTrue(page.evaluate("active.dirty"))
+        expect(message).to_have_value("")
+        edit(page, "Redo")
+        expect(message).to_have_value("draft")
+        self.assertTrue(page.evaluate("active.dirty"))
+
+    def test_menu_undo_without_frame_focus(self):
+        page, _, _ = self.inspector(detached=False)
+        install_menu(page)
+        frame = page.locator("#preview iframe")
+        frame.focus()
+        expect(frame).to_be_focused()
+        frame.evaluate('el => Object.defineProperty(el.contentDocument, "activeElement", {value: null})')
+        edit(page, "Undo")
+        self.assertFalse(page.evaluate("active.dirty"))
 
     def test_detached_git_message_history(self):
         from test_toolbar import SNAPSHOT
