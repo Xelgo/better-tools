@@ -281,7 +281,8 @@ class FormPreview(unittest.TestCase):
         expect(message).to_be_enabled()
         page.click("#tabs .tab.dirty")
         self.assertTrue(page.evaluate('$("gitDiff").hidden && active.dirty'))
-        message.press_sequentially("draft")
+        message.focus()
+        page.keyboard.insert_text("draft")
         expect(message).to_have_value("draft")
         return page, message
 
@@ -326,7 +327,9 @@ class FormPreview(unittest.TestCase):
         page.evaluate('panelDock.switchTo("development")')
         self.assertTrue(page.evaluate('$("gitDiff").hidden && active.dirty'))
         message = popup.value.locator("#gitMessage")
-        message.press_sequentially("draft")
+        message.focus()
+        popup.value.keyboard.insert_text("draft")
+        expect(message).to_have_value("draft")
         message.press("ControlOrMeta+z")
         self.assertTrue(page.evaluate("active.dirty"))
         expect(message).to_have_value("")

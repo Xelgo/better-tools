@@ -262,6 +262,18 @@ def select(page, start, end=None):
         page.locator(f'#sheetGrid [data-{end}]').click(modifiers=["Shift"])
 
 
+def clipboard_event(page, action, formats=None):
+    return page.locator("#sheetViewport").evaluate("""(el, [action, formats]) => {
+        const data = new DataTransfer();
+        for (const [type, value] of Object.entries(formats)) data.setData(type, value);
+        const handled = !el.dispatchEvent(new ClipboardEvent(action, {
+            clipboardData: data, bubbles: true, cancelable: true
+        }));
+        if (action === "paste") return handled;
+        return Object.fromEntries(data.types.map(type => [type, data.getData(type)]));
+    }""", [action, formats or {}])
+
+
 def borders(page, side, line="thin"):
     page.click("#sheetBorders")
     page.select_option("#sheetLine", line)
@@ -321,9 +333,20 @@ class SheetCommands(Browser):
             page.context.grant_permissions(["clipboard-read", "clipboard-write"])
             install_menu(page)
             open_sheet(page)
+            for end, text, cells in ((None, "", ["0:0"]), ('cell="1:3"', "\n", ["0:0", "1:0"])):
+                with self.subTest(end=end):
+                    page.evaluate("navigator.clipboard.writeText('Марка')")
+                    select(page, 'cell="0:3"', end)
+                    edit(page, "Copy")
+                    self.assertEqual(page.evaluate("navigator.clipboard.readText()").replace("\r\n", "\n"), text)
+                    select(page, 'cell="0:0"')
+                    edit(page, "Paste")
+                    expect(page.locator('[data-cell="0:0"]')).to_have_text("")
+                    self.assertEqual(page.evaluate("active.changes"), {k: dict(value="") for k in cells})
+                    edit(page, "Undo")
+                    self.assertEqual(page.evaluate("active.changes"), {})
+
             page.evaluate("navigator.clipboard.writeText('Марка')")
-            select(page, 'cell="0:1"')
-            edit(page, "Copy")
             select(page, 'cell="0:0"')
             edit(page, "Cut")
             self.assertEqual(page.evaluate("navigator.clipboard.readText()"), "Марка")
@@ -331,6 +354,73 @@ class SheetCommands(Browser):
             page.locator("#sheetValue").evaluate("f => { f.focus(); f.setSelectionRange(0, 3); }")
             edit(page, "Copy")
             self.assertEqual(page.evaluate("navigator.clipboard.readText()"), "Стр")
+
+    def test_sheet_clipboard_html(self):
+        quoted, multiline = 'Текст "А" & <b>', "Б\nВ"
+        (self.root / PATH).write_bytes(patch(SAMPLES["Новый"], {
+            "0:0": dict(value=quoted), "1:0": dict(value=multiline)}))
+        with self.session() as page:
+            open_sheet(page)
+            for start, end, values in (("0:0", None, [quoted]), ("1:0", None, [multiline]),
+                                       ("0:0", "1:0", [quoted, multiline])):
+                with self.subTest(start=start, end=end):
+                    select(page, f'cell="{start}"', end and f'cell="{end}"')
+                    html = clipboard_event(page, "copy")["text/html"]
+                    rows = page.evaluate(r"""html => {
+                        const doc = new DOMParser().parseFromString(html, "text/html");
+                        const table = doc.querySelector("table#bettertools-sheet-tsv");
+                        for (const br of table.querySelectorAll('br[style="mso-data-placement:same-cell"]'))
+                            br.replaceWith("\n");
+                        return Array.from(table.rows, row => Array.from(row.cells, cell => cell.textContent));
+                    }""", html)
+                    self.assertEqual(rows, [[value] for value in values])
+
+    def test_sheet_paste_without_plain_text(self):
+        (self.root / PATH).write_bytes(SAMPLES["Плотный"])
+        with self.session() as page:
+            def menu_paste(mime, value):
+                page.evaluate("""([type, value]) => {
+                    navigator.clipboard.read = async () => [{
+                        types: [type], getType: async () => new Blob([value], {type})
+                    }];
+                }""", [mime, value])
+                edit(page, "Paste")
+
+            install_menu(page)
+            open_sheet(page)
+            select(page, 'cell="0:3"')
+            copy = clipboard_event(page, "copy")
+            self.assertEqual(copy["text/plain"], "")
+            for i, mime in enumerate(("text/html", "application/x-bettertools-sheet-tsv")):
+                with self.subTest(mime=mime):
+                    select(page, f'cell="{i}:0"')
+                    self.assertTrue(clipboard_event(page, "paste", {mime: copy[mime]}))
+                    select(page, f'cell="{i + 2}:0"')
+                    menu_paste(mime, copy[mime])
+                    expect(page.locator(f'[data-cell="{i + 2}:0"]')).to_have_text("")
+            cleared = {f"{i}:0": dict(value="") for i in range(4)}
+            self.assertEqual(page.evaluate("active.changes"), cleared)
+            select(page, 'cell="4:0"')
+            self.assertFalse(clipboard_event(page, "paste", {"text/html": "<p>А</p>"}))
+            menu_paste("text/html", "<p>А</p>")
+            expect(page.locator("#status")).to_have_text("Вставка невозможна.")
+            self.assertEqual(page.evaluate("active.changes"), cleared)
+
+    def test_sheet_late_paste_keeps_new_selection(self):
+        with self.session() as page:
+            open_sheet(page)
+            select(page, 'cell="0:0"')
+            page.evaluate("""() => {
+                navigator.clipboard.read = () => new Promise(resolve => { window.finishRead = resolve; });
+                window.pendingPaste = sheetEditor.pasteFromClipboard();
+            }""")
+            select(page, 'cell="0:1"')
+            page.evaluate("""() => {
+                finishRead([new ClipboardItem({"text/plain": new Blob(["А"], {type: "text/plain"})})]);
+                return pendingPaste;
+            }""")
+            self.assertEqual(page.evaluate("active.selection"), dict(r=0, c=1))
+            self.assertEqual(page.evaluate("active.changes"), {})
 
     def test_parameter_in_spare_column(self):
         (self.root / PATH).write_bytes(PARAMETER_ROW)
@@ -626,6 +716,14 @@ class SheetCommands(Browser):
             select(page, 'row="0"')
             for button in ("sheetAssign", "sheetBorders", "sheetRemove", "sheetRename"):
                 expect(page.locator("#" + button)).to_be_disabled()
+            select(page, 'cell="0:0"')
+            self.assertEqual(clipboard_event(page, "copy")["text/plain"], "")
+            self.assertFalse(clipboard_event(page, "paste", {"text/plain": "А"}))
+            page.evaluate("""() => {
+                navigator.clipboard.read = () => { throw Error("Unexpected clipboard read"); };
+                return sheetEditor.pasteFromClipboard();
+            }""")
+            self.assertEqual(page.evaluate("active.changes"), {})
             self.assertFalse(page.evaluate("active.dirty"))
             headers = {"Origin": page.url.rstrip("/"), "X-1C-Editor": "1"}
             reply = page.request.post(page.url + "api/save", headers=headers,
