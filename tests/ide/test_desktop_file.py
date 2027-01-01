@@ -86,6 +86,49 @@ class DesktopFile(unittest.TestCase):
         self.assertEqual(locate(self.source / "Configuration.xml"),
                          dict(root=str(saved), project=old_source, path="Configuration.xml"))
 
+    @unittest.skipUnless(sys.platform == "darwin", "macOS workspace with two profile indices")
+    def test_duplicate_workspace_indices(self):
+        area = self.folder / "Мой учёт"
+        area.mkdir()
+        ws = Workspace(Dump(area))
+        self.addCleanup(ws.close)
+        ws.change(dict(op="project", revision=0, kind="configuration", path=str(self.source)))
+        old = Path(normalize("NFD", str(area)))
+        indices = profile() / "workspaces"
+        snapshot = json.loads((indices / (root_key(area) + ".json")).read_bytes())
+        snapshot.update(workspacePath=str(old), storageId="ab" * 16)
+        (indices / (root_key(old) + ".json")).write_text(json.dumps(snapshot), "utf8")
+        self.assertEqual(workspace_path(old), area)
+        file = self.source / "Configuration.xml"
+        expected = dict(root=str(area), project=str(self.source), path=file.name)
+        self.assertEqual(locate(file), expected)
+        with reader_lock(area, desktop=True):
+            self.assertTrue(window_open(old))
+            self.assertEqual(locate(file), expected)
+
+    def test_current_workspace_skips_other_folders(self):
+        current = self.source
+        variant = Path(normalize("NFD", str(current)))
+        entries = [(self.folder / "Другая", "Другая"), (variant, "Старая"), (current, "Моя")]
+        with patch("workspace_mcp.known_workspaces", return_value=entries), \
+                patch("workspace_mcp.workspace_path", side_effect=AssertionError), \
+                patch.object(Path, "samefile", side_effect=OSError) as compare:
+            self.assertEqual(current_workspace(current)["name"], "Моя")
+            compare.assert_called_once_with(current)
+
+    @unittest.skipUnless(sys.platform == "darwin", "macOS project registered with different case")
+    def test_registered_project_case(self):
+        source = self.source.with_name(self.source.name.lower())
+        if not source.exists():
+            self.skipTest("case-sensitive volume")
+        area = self.folder / "Область"
+        area.mkdir()
+        ws = Workspace(Dump(area))
+        self.addCleanup(ws.close)
+        ws.change(dict(op="project", revision=0, kind="configuration", path=str(source)))
+        file = source / "Configuration.xml"
+        self.assertEqual(locate(file), dict(root=str(area), project=str(source), path=file.name))
+
     def test_root_key_does_not_inspect_folders(self):
         expected = sha256(os.fsencode(os.path.normcase(str(self.source)))).hexdigest()
         with patch("storage.sys.platform", "darwin"), patch.object(Path, "is_dir", side_effect=AssertionError):

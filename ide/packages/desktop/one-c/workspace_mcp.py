@@ -12,7 +12,7 @@ import threading
 import time
 from uuid import uuid4
 
-from storage import checked, exclusive_lock, known_workspaces, load_registry, profile, root_key, workspace_path
+from storage import checked, exclusive_lock, known_workspaces, load_registry, profile, root_key, same_name, workspace_path
 
 DEFAULT_HASH_THREADS = 16
 
@@ -23,8 +23,11 @@ def workspace_info(root, name=None):
 
 
 def current_workspace(current):
-    name = next((name for root, name in known_workspaces() if workspace_path(root) == current), None)
-    return workspace_info(current, name)
+    for root, name in known_workspaces():
+        with suppress(OSError):
+            if root == current or same_name(root, current):
+                return workspace_info(current, name)
+    return workspace_info(current)
 
 
 def workspaces(current):

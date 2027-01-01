@@ -23,7 +23,7 @@ def address(file, project):
         prefix = Path(*file.parts[:len(source.parts)])
         if project.get("kind") == "external" and prefix != file:
             prefix = prefix.with_name(prefix.name + source.suffix)
-        if source != prefix and same_name(source, prefix):
+        if source != prefix and same_name(source, prefix, ignore_case=True):
             source = prefix
     if project.get("kind") == "external":
         if file == source or file.is_relative_to(source.with_suffix("")):
@@ -42,6 +42,8 @@ def registered(file):
             _, state = load_registry(index)
             root = Path(state["workspacePath"])
             if not root.is_absolute() or index.stem != root_key(root) or not checked(root).is_dir():
+                continue
+            if root != workspace_path(root):
                 continue
             for project in state["projects"]:
                 rel = address(file, project)

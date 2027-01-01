@@ -23,9 +23,12 @@ def profile():
     return Path(os.environ.get("ZCODE_DATA_BASE_DIR") or Path.home() / ".zcode").resolve() / "one-c"
 
 
-def same_name(left, right):
-    """Only accept canonical variants that the volume treats as one path."""
-    return normalize("NFD", str(left)) == normalize("NFD", str(right)) and left.samefile(right)
+def same_name(left, right, *, ignore_case=False):
+    """Only accept spelling variants that the volume treats as one path."""
+    a, b = normalize("NFD", str(left)), normalize("NFD", str(right))
+    if ignore_case:
+        a, b = a.casefold(), b.casefold()
+    return a == b and left.samefile(right)
 
 
 def disk_path(path):
