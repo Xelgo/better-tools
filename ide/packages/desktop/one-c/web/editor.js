@@ -518,6 +518,7 @@ async function createEditor() {
   syntaxHelp.install(editor);
   queryEditor.install(editor);
   formatEditor.install(editor);
+  bslLiteral.install(editor);
   editor.addAction({
     id: "one-c.usages", label: tr("Найти использования"), contextMenuGroupId: "navigation",
     contextMenuOrder: 1.5, precondition: "editorLangId == bsl", run: () => usageSearch.start(),
