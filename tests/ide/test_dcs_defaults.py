@@ -5,7 +5,7 @@ import unittest
 
 from test_copy_attributes import install_menu
 from test_key_layout import FIRE, GTK, MAC
-from test_module_panel import ROOT, Browser, descriptor, expect, write
+from test_module_panel import ROOT, Browser, descriptor, expect, wait_for_ide, write
 
 SCHEMA = "http://v8.1c.ru/8.1/data-composition-system/"
 FILE = "Reports/Продажи/Templates/Схема/Ext/Template.xml"
@@ -206,12 +206,16 @@ class DcsDefaults(Browser):
         for platform in (GTK, MAC):
             mac = platform == MAC
             with self.subTest(mac=mac), self.session() as page:
-                page.evaluate(platform)
+                # The second session can restore the frame before open(). Install the shell at startup.
+                page.add_init_script(f"if (window === window.top) ({platform})()")
+                page.reload()
+                wait_for_ide(page)
                 frame = self.open(page, schema(), "sets")
                 field = frame.locator(".dcs-host-query")
                 original = field.input_value()
                 field.evaluate("""el => {
                     el.focus();
+                    window.queryField = el;
                     el.setSelectionRange(el.value.length, el.value.length);
                     window.calls = [];
                     const run = document.execCommand.bind(document);
@@ -219,6 +223,7 @@ class DcsDefaults(Browser):
                 }""")
                 page.keyboard.insert_text("1")
                 expect(field).to_have_value(original + "1")
+                self.assertTrue(field.evaluate("el => el === window.queryField && el === document.activeElement"))
                 # Synthetic keys have no Chromium default action. Only the frame can undo the typing.
                 fire = f"(el, args) => ({FIRE})(args)"
                 keys = {"metaKey": mac, "ctrlKey": not mac}
@@ -238,6 +243,8 @@ class DcsDefaults(Browser):
                 self.assertFalse(body.evaluate(fire, redo)[2])
                 expect(field).to_have_value(original + "1")
                 self.assertEqual(body.evaluate("() => calls"), ["undo", "redo"])
+                if not mac:
+                    page.evaluate("flushTabs()")
 
     def test_query_closes_window_menu(self):
         for action in ("left", "right", "Escape"):
