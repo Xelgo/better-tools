@@ -93,6 +93,32 @@ function align(left, center, right) {
 let leftLines, rightLines;
 if (typeof window !== "undefined") window.moduleLineChanges = changes;
 else self.onmessage = ({ data }) => {
+  if (data.base) {
+    // A common EndProcedure at EOF may belong to a newly appended routine.
+    // Anchor it to the declaration so the preceding edit stays a separate hunk.
+    function anchors(lines) {
+      let name = "";
+      return lines.map(line => {
+        const declaration = /^\s*(?:(?:Асинх|Async)\s+)?(?:Процедура|Функция|Procedure|Function)\s+([\p{L}\d_]+)/iu.exec(line);
+        if (declaration) name = declaration[1].toLowerCase();
+        if (name && /^\s*(?:КонецПроцедуры|EndProcedure|КонецФункции|EndFunction)\s*;?\s*(?:\/\/.*)?$/i.test(line)) {
+          const anchored = line + "\0" + name;
+          name = "";
+          return anchored;
+        }
+        return line;
+      });
+    }
+    const blocks = align(anchors(data.left), anchors(data.base), anchors(data.right));
+    for (const b of blocks) {
+      const same = b.counts[0] === b.counts[2] &&
+        data.left.slice(b.starts[0], b.starts[0] + b.counts[0]).every((line, i) => line === data.right[b.starts[2] + i]);
+      b.conflict = b.changed[0] && b.changed[2] && !same;
+      b.choice = b.conflict ? null : b.changed[0] ? 0 : 2;
+    }
+    self.postMessage({ blocks });
+    return;
+  }
   if (data.left) {
     leftLines = data.left;
     rightLines = data.right;
