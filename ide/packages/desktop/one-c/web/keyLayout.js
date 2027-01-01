@@ -89,11 +89,44 @@ window.keyLayout = (() => {
     return true;
   }
 
+  // WebKit shares history with the frames of a page, but not with a detached panel.
+  function fieldHistory(field, name) {
+    const doc = field.ownerDocument;
+    if (!doc.defaultView || doc.activeElement !== field || field.readOnly ||
+        !(field.matches("input, textarea") || field.isContentEditable)) return;
+    const { selectionStart: start, selectionEnd: end, selectionDirection: direction } = field;
+    const selection = field.isContentEditable && doc.getSelection();
+    const { anchorNode, anchorOffset, focusNode, focusOffset } = selection || {};
+    const page = doc.defaultView.top, controller = new AbortController();
+    let elsewhere = false;
+    const watch = win => win?.addEventListener("input", event => {
+      if (event.target === field || !["historyUndo", "historyRedo"].includes(event.inputType)) return;
+      event.stopPropagation();
+      elsewhere = true;
+    }, { capture: true, signal: controller.signal });
+    try {
+      watch(page);
+      for (const frame of page.document.querySelectorAll("iframe")) watch(frame.contentDocument?.defaultView);
+      doc.execCommand(name);
+      if (!elsewhere) return;
+      // Both inputs are synchronous. Chromium rejects a command inside the first one.
+      doc.execCommand(name === "undo" ? "redo" : "undo");
+      field.focus({ preventScroll: true });
+      if (start != null) field.setSelectionRange(start, end, direction);
+      else if (anchorNode) selection.setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset);
+    } finally {
+      controller.abort();
+    }
+  }
+
   function undo(event, mac) {
     const field = event.target.closest?.("input, textarea");
     if (!field || field.readOnly || field.closest(".monaco-editor")) return;
     const name = command(event, mac);
-    if (name && field.ownerDocument.execCommand(name)) event.preventDefault();
+    if (!name) return;
+    // A blocked step must not fall through to the native key or the menu's fallback.
+    event.preventDefault();
+    fieldHistory(field, name);
   }
 
   /**
@@ -195,5 +228,5 @@ window.keyLayout = (() => {
   }
 
   install(window);
-  return { install, frame };
+  return { install, frame, fieldHistory };
 })();

@@ -153,6 +153,154 @@ class KeyLayout(Browser):
                         self.assertFalse(self.fire(page, code, key, key_code, **init)[2])
                         self.assertEqual(page.evaluate("commands"), [command])
 
+    def test_field_history_stops_at_the_next_field(self):
+        with self.session() as page:
+            self.native(page, GTK)
+            page.evaluate("""() => {
+                const a = document.createElement("textarea"), b = document.createElement("input");
+                b.value = "text";
+                document.body.append(a, b);
+                window.fields = [a, b];
+                a.focus();
+            }""")
+            page.keyboard.insert_text("msg")
+            page.evaluate("""() => {
+                window.events = [];
+                fields[0].oninput = e => events.push(e.inputType);
+                fields[1].focus();
+                fields[1].setSelectionRange(1, 3, "backward");
+            }""")
+
+            def state():
+                return page.evaluate("""() => {
+                    const [a, b] = fields;
+                    return [a.value, b.value, document.activeElement === b,
+                            b.selectionStart, b.selectionEnd, b.selectionDirection];
+                }""")
+
+            before = state()
+            self.assertFalse(self.fire(page, "KeyZ", "я")[2])
+            self.assertEqual(state(), before)
+            page.keyboard.type("abc")
+            self.assertEqual(state()[:2], ["msg", "tabct"])
+            page.evaluate("fields[1].setSelectionRange(0, 0)")
+            page.keyboard.insert_text("1")
+            self.assertEqual(state()[:2], ["msg", "1tabct"])
+            self.assertFalse(self.fire(page, "KeyZ", "z")[2])
+            self.assertEqual(state()[:3], ["msg", "tabct", True])
+            self.assertFalse(self.fire(page, "KeyZ", "z")[2])
+            self.assertEqual(state()[:3], ["msg", "text", True])
+            before = state()
+            for _ in range(2):
+                self.assertFalse(self.fire(page, "KeyZ", "z")[2])
+                self.assertEqual(state(), before)
+            self.assertEqual(page.evaluate("events"), [])
+            # Undo in the first field, then try to redo its step in the second one.
+            page.evaluate("fields[0].focus()")
+            self.assertFalse(self.fire(page, "KeyZ", "z")[2])
+            self.assertEqual(state()[:2], ["", "text"])
+            self.assertEqual(page.evaluate("events"), ["historyUndo"])
+            page.evaluate("fields[1].focus()")
+            before = state()
+            self.assertFalse(self.fire(page, "KeyY", "y")[2])
+            self.assertEqual(state(), before)
+            page.evaluate("fields[0].focus()")
+            self.assertFalse(self.fire(page, "KeyY", "y")[2])
+            self.assertEqual(state()[:2], ["msg", "text"])
+            self.assertEqual(page.evaluate("events"), ["historyUndo", "historyRedo"])
+            self.assertFalse(self.fire(page, "KeyY", "y")[2])
+            self.assertEqual(state()[:3], ["msg", "text", False])
+            page.evaluate("fields[1].focus()")
+            self.assertFalse(self.fire(page, "KeyY", "y")[2])
+            self.assertEqual(state()[:3], ["msg", "tabct", True])
+            self.assertFalse(self.fire(page, "KeyY", "y")[2])
+            self.assertEqual(state()[:3], ["msg", "1tabct", True])
+
+    def test_script_input_does_not_block_undo(self):
+        with self.session() as page:
+            self.window(page)
+            search, other = page.locator("#filter"), page.locator("#filterProps")
+            search.focus()
+            page.keyboard.insert_text("abc")
+            # A script can notify the filter without adding a step to the browser's history.
+            other.evaluate("""el => {
+                el.value = "xyz";
+                el.dispatchEvent(new InputEvent("input", {bubbles: true, inputType: "insertText"}));
+            }""")
+            self.assertFalse(self.fire(page, "KeyZ", "z")[2])
+            self.assertEqual(search.input_value(), "")
+            self.assertEqual(other.input_value(), "xyz")
+
+    def test_menu_fallback_respects_field_history(self):
+        with self.session() as page:
+            # WebView2 handles real keys itself. A synthetic menu key has no default action.
+            self.native(page, GTK.replace("Linux x86_64", "Win32"))
+            open_module(page, COMMON)
+            page.add_script_tag(path=str(BRIDGE.with_name("menu.js")))
+            page.evaluate('createApplicationMenu(() => {}, "test")')
+            search, other = page.locator("#filter"), page.locator("#filterProps")
+            search.focus()
+            page.keyboard.insert_text("abc")
+            other.focus()
+            edit(page, "Undo")
+            self.assertEqual(search.input_value(), "abc")
+            expect(other).to_be_focused()
+            page.evaluate("""() => {
+                const box = document.createElement("div");
+                box.contentEditable = "true";
+                box.textContent = "text";
+                document.body.append(box);
+                box.focus();
+                getSelection().setBaseAndExtent(box.firstChild, 3, box.firstChild, 1);
+            }""")
+            edit(page, "Undo")
+            self.assertEqual(search.input_value(), "abc")
+            self.assertEqual(page.evaluate("""() => {
+                const s = getSelection();
+                return [s.anchorNode.parentNode === document.activeElement, s.anchorOffset, s.focusOffset, s.toString()];
+            }"""), [True, 3, 1, "ex"])
+            # Monaco's find box uses native text history even though the editor does not.
+            page.evaluate('editor.trigger("test", "actions.find", null)')
+            find = page.locator("#editor .find-widget.visible :is(input, textarea):focus")
+            expect(find).to_be_visible()
+            edit(page, "Undo")
+            self.assertEqual(search.input_value(), "abc")
+            expect(find).to_be_visible()
+            search.focus()
+            edit(page, "Undo")
+            self.assertEqual(search.input_value(), "")
+            other.focus()
+            edit(page, "Redo")
+            self.assertEqual(search.input_value(), "")
+            search.focus()
+            edit(page, "Redo")
+            self.assertEqual(search.input_value(), "abc")
+
+    def test_panel_history_after_redraw(self):
+        with self.session() as page:
+            self.mac(page)
+            panel = self.panel(page)
+            panel.locator("#filter").focus()
+            panel.keyboard.insert_text("abc")
+            panel.evaluate("""() => {
+                const input = document.createElement("input");
+                input.id = "changing";
+                document.body.append(input);
+                input.focus();
+            }""")
+            panel.keyboard.insert_text("xyz")
+            panel.evaluate("""() => {
+                const old = document.querySelector("#changing"), next = old.cloneNode();
+                old.replaceWith(next);
+                next.focus();
+            }""")
+            self.assertFalse(self.meta(panel, "KeyZ", "z"))
+            self.assertEqual(panel.locator("#filter").input_value(), "abc")
+            expect(panel.locator("#changing")).to_be_focused()
+            panel.locator("#filter").focus()
+            self.assertFalse(self.meta(panel, "KeyZ", "z"))
+            self.assertEqual(panel.locator("#filter").input_value(), "")
+
     def mac(self, page):
         self.native(page, MAC)
         open_module(page, COMMON)

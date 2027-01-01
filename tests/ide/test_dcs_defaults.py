@@ -3,7 +3,7 @@
 import re
 import unittest
 
-from test_copy_attributes import install_menu
+from test_copy_attributes import edit, install_menu
 from test_key_layout import FIRE, GTK, MAC
 from test_module_panel import ROOT, Browser, descriptor, expect, wait_for_ide, write
 
@@ -245,6 +245,85 @@ class DcsDefaults(Browser):
                 self.assertEqual(body.evaluate("() => calls"), ["undo", "redo"])
                 if not mac:
                     page.evaluate("flushTabs()")
+
+    def test_query_does_not_undo_commit_message(self):
+        with self.session() as page:
+            page.evaluate(GTK)
+            page.evaluate("keyLayout.install(window)")
+            frame = self.open(page, schema(), "sets")
+            message = page.locator("#gitMessage")
+            message.evaluate("el => { document.body.append(el); el.disabled = false; el.focus(); }")
+            page.keyboard.insert_text("msg")
+            field = frame.locator(".dcs-host-query")
+            field.evaluate("""el => {
+                el.focus();
+                el.setSelectionRange(1, 4);
+                // WebKit shares the last edit with the parent. Chromium has separate stacks.
+                document.execCommand = command => {
+                    parent.document.getElementById("gitMessage").focus();
+                    return parent.document.execCommand(command);
+                };
+            }""")
+            undo = ["KeyZ", "я", 0, {}]
+            self.assertFalse(field.evaluate(f"(el, args) => ({FIRE})(args)", undo)[2])
+            self.assertEqual(message.input_value(), "msg")
+            expect(field).to_be_focused()
+            self.assertEqual(field.evaluate("el => [el.selectionStart, el.selectionEnd]"), [1, 4])
+            message.focus()
+            self.assertFalse(page.evaluate(FIRE, undo)[2])
+            self.assertEqual(message.input_value(), "")
+
+    def test_filter_does_not_redo_query(self):
+        with self.session() as page:
+            page.evaluate(GTK)
+            page.evaluate("keyLayout.install(window)")
+            frame = self.open(page, schema(), "sets")
+            field = frame.locator(".dcs-host-query")
+            original = field.input_value()
+            field.evaluate("el => { el.focus(); el.setSelectionRange(0, 0); }")
+            page.keyboard.insert_text("abc")
+            field.evaluate("el => el.ownerDocument.execCommand('undo')")
+            self.assertEqual(field.input_value(), original)
+            # Give the page the frame's next step, as in WebKit.
+            field.evaluate("""el => {
+                window.inputs = [];
+                el.addEventListener("input", e => inputs.push(e.inputType));
+                parent.document.execCommand = name => {
+                    el.focus();
+                    return document.execCommand(name);
+                };
+            }""")
+            search = page.locator("#filter")
+            search.focus()
+            self.assertFalse(page.evaluate(FIRE, ["KeyY", "y", 89, {}])[2])
+            expect(search).to_be_focused()
+            self.assertEqual(field.input_value(), original)
+            self.assertEqual(field.evaluate("() => inputs"), [])
+            self.assertEqual(page.evaluate("[active.history.length, active.redo.length]"), [0, 0])
+            field.focus()
+            self.assertFalse(field.evaluate(f"(el, args) => ({FIRE})(args)", ["KeyY", "y", 89, {}])[2])
+            self.assertEqual(field.input_value(), "abc" + original)
+            self.assertEqual(field.evaluate("() => inputs"), ["historyRedo"])
+
+    def test_query_menu_redo_after_key(self):
+        with self.session() as page:
+            install_menu(page)
+            page.evaluate("window.btDesktop = {}")
+            frame = self.open(page, schema(), "sets")
+            field = frame.locator(".dcs-host-query")
+            original = field.input_value()
+            field.evaluate("el => { el.focus(); el.setSelectionRange(0, 0); }")
+            page.keyboard.insert_text("abc")
+            self.assertFalse(field.evaluate(f"(el, args) => ({FIRE})(args)", ["KeyZ", "z", 90, {}])[2])
+            self.assertEqual(field.input_value(), original)
+            # Model a WebView that clears the inner focus when the menu focuses the iframe.
+            page.locator("#dcs iframe").evaluate("""frame => {
+                frame.focus = () => frame.contentDocument.activeElement.blur();
+            }""")
+            edit(page, "Redo")
+            self.assertEqual(field.input_value(), "abc" + original)
+            expect(field).to_be_focused()
+            self.assertEqual(page.evaluate("[active.history.length, active.redo.length]"), [0, 0])
 
     def test_query_closes_window_menu(self):
         for action in ("left", "right", "Escape"):
