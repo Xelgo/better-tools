@@ -139,18 +139,22 @@ window.roleEditor = (() => {
     mark(t);
     refresh(t);
   }
-  function setRight(t, key, right, v) {
+  function dependentChanges(deps, current, right, v) {
     const delta = {};
     const change = (r, state) => {
-      const id = key + "/" + r;
-      if (Object.hasOwn(delta, id)) return;
-      delta[id] = state;
-      if (state) for (const base of t.rights.deps[r] || []) change(base, true);
+      if (Object.hasOwn(delta, r)) return;
+      delta[r] = state;
+      if (state) for (const base of deps[r] || []) change(base, true);
       else
-        for (const [other, bases] of Object.entries(t.rights.deps))
-          if (bases.includes(r) && value(t, key + "/" + other) === true) change(other, false);
+        for (const [other, bases] of Object.entries(deps))
+          if (bases.includes(r) && current(other) === true) change(other, false);
     };
     change(right, v);
+    return delta;
+  }
+  function setRight(t, key, right, v) {
+    const changed = dependentChanges(t.rights.deps, r => value(t, key + "/" + r), right, v);
+    const delta = Object.fromEntries(Object.entries(changed).map(([r, state]) => [key + "/" + r, state]));
     t.roleView.selected = key;
     apply(t, delta);
     if (Object.keys(delta).length > 1)
@@ -768,6 +772,12 @@ window.roleEditor = (() => {
       if (select.value) open(select.value).catch(err => status(err.message, true));
     };
     host.append(select);
+    if (roles.length && t.n.top && !project.project.externalFolder) {
+      const button = document.createElement("button");
+      button.textContent = tr("Изменить права ролей…");
+      button.onclick = () => openRoleMatrix(t, roles, items, {label, dependentChanges, prepare}).catch(err => status(err.message, true));
+      host.append(button);
+    }
     for (const item of items) objectLink(host, item.name, item.detail, () => open(item.target), { kind: "Role" });
     if (!items.length) objectNote(host, tr("Нет явно заданных прав"));
   }

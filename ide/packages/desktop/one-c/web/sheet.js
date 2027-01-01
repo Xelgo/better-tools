@@ -438,7 +438,8 @@ window.sheetEditor = (() => {
     if (!h) return;
     (redo?t.history:t.redo).push(h);
     t.changes=redo?h.after:h.before;
-    t.selection=h.selection;
+    if (h.sheet) t.sheet=redo?h.nextSheet:h.sheet;
+    t.selection=redo && h.nextSelection ? h.nextSelection : h.selection;
     t.end=t.band=t.areaIndex=null;
     remember(t);
     render(t);
@@ -466,6 +467,55 @@ window.sheetEditor = (() => {
     }
     select(t,first,area.c,false,"area",null,area.index);
   }
+  async function shift(t,band,after,remove,label) {
+    if (!valid(t) || readOnly(t) || t.previewing || t.band!==band) return;
+    const {axis,start,end}=band;
+    const at=after?Math.max(start,end)+1:Math.min(start,end), count=Math.abs(start-end)+1;
+    const before=t.changes, sheet=t.sheet;
+    const current=()=>valid(t) && !readOnly(t) && t.band===band && t.changes===before && t.sheet===sheet;
+    if (remove && !await ask(tr("Удалить диапазон {from}–{to} вместе с содержимым?",{
+      from:at+1,to:at+count
+    }),{title:label,yes:tr("Удалить"),danger:true})) return;
+    if (!current()) return;
+    const {shifts=[],...edits}=before;
+    const changes={shifts:[...shifts,{axis,at,count,remove,edits}]};
+    try {
+      t.previewing=metadataTools.post("preview",{path:t.path,revision:t.revision,changes});
+      const {sheet:nextSheet}=await t.previewing;
+      if (!current()) return;
+      const nextSelection=axis==="row" ? {r:Math.min(at,nextSheet.height-1),c:0}
+        : {r:0,c:Math.min(at,nextSheet.grids[""].size-1)};
+      t.history.push({before,after:changes,selection:t.selection,nextSelection,sheet,nextSheet});
+      t.redo=[];
+      t.changes=changes;
+      t.sheet=nextSheet;
+      t.selection=nextSelection;
+      t.end=t.band=t.areaIndex=null;
+      remember(t);
+      render(t);
+      mark(t);
+      viewport.focus({preventScroll:true});
+    } catch (error) {
+      if (valid(t)) status(error.message,true);
+    } finally {
+      t.previewing=null;
+      refreshActions();
+    }
+  }
+  grid.oncontextmenu=e=>{
+    const t=active, header=e.target.closest("[data-row],[data-col]");
+    if (!header || !valid(t)) return;
+    const axis=header.dataset.row===undefined?"col":"row", index=+header.dataset[axis];
+    if (t.band?.axis!==axis || index<Math.min(t.band.start,t.band.end) || index>Math.max(t.band.start,t.band.end))
+      select(t,+(header.dataset.row??t.selection.r),+(header.dataset.col??0),false,"none",{axis,start:index,end:index});
+    const band=t.band;
+    const labels=axis==="row"
+      ? [tr("Вставить строки выше"),tr("Вставить строки ниже"),tr("Удалить строки")]
+      : [tr("Вставить колонки слева"),tr("Вставить колонки справа"),tr("Удалить колонки")];
+    projects.menuAt(e,labels.map((label,i)=>[
+      label,i===2?"trash-2":"plus",()=>shift(t,band,i===1,i===2,label),readOnly(t) || !!t.previewing,
+    ]));
+  };
   let drag;
   grid.onpointerdown=e=>{
     drag=null;
@@ -503,13 +553,10 @@ window.sheetEditor = (() => {
     if (dest) {
       e.preventDefault();
       select(t,...dest,e.shiftKey,"cell");
-    } else if (e.ctrlKey && e.code==="KeyC") {
-      e.preventDefault();
-      navigator.clipboard.writeText(display(model(t,r,c))).catch(()=>status(tr("Не удалось скопировать ячейку"),true));
     } else if (!field.disabled && (e.key==="Delete" || e.key==="Backspace")) {
       e.preventDefault();
       cellChange({value:"",type:"Text"});
-    } else if (!field.disabled && (e.key==="F2" || e.key==="Enter" || e.key.length===1 && !e.ctrlKey && !e.altKey)) {
+    } else if (!field.disabled && (e.key==="F2" || e.key==="Enter" || e.key.length===1 && !e.ctrlKey && !e.metaKey && !e.altKey)) {
       e.preventDefault();
       field.focus();
       field.select();
@@ -520,11 +567,8 @@ window.sheetEditor = (() => {
     }
   };
   let editSession;
-  viewport.onpaste=e=>{
-    if (!valid(active) || field.disabled || e.target!==viewport) return;
-    e.preventDefault();
-    cellChange({value:e.clipboardData.getData("text/plain").replace(/\r\n?/g,"\n")});
-  };
+  window.bindSheetClipboard({viewport,valid,readOnly,range,selection,extent,checkSelection,
+    row,columns,key,model,display,change});
   field.onfocus=()=>{editSession={};};
   field.oninput=()=>cellChange({value:field.value},editSession);
   field.onkeydown=e=>{

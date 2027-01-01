@@ -81,8 +81,8 @@ function readBslVariables(text, line, children, continuing, scope) {
   return continuing;
 }
 
-window.openHandler = async function openHandler(t, name, command = false) {
-  const m = t.n.children?.find((n) => n.kind === "bsl");
+window.openHandler = async function openHandler(t, name, command = false, form = t.n) {
+  const m = form.children?.find((n) => n.kind === "bsl");
   if (command) {
     // 先在当前模型中查找过程，避免在绑定失效时切换到空编辑器。
     const tab = m && getDraft(m, "bsl");
@@ -518,6 +518,7 @@ async function createEditor() {
   syntaxHelp.install(editor);
   queryEditor.install(editor);
   formatEditor.install(editor);
+  bslLiteral.install(editor);
   editor.addAction({
     id: "one-c.usages", label: tr("Найти использования"), contextMenuGroupId: "navigation",
     contextMenuOrder: 1.5, precondition: "editorLangId == bsl", run: () => usageSearch.start(),
@@ -525,6 +526,7 @@ async function createEditor() {
   bslIndents.install(editor);
   codeFolding.install(editor);
   gitBlame.install(editor);
+  bslExtract.install(editor);
   if (window.objectCheck) editor.addAction({
     id: "one-c.checkObject",
     label: objectCheck.title,

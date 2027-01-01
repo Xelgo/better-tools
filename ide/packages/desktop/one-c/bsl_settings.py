@@ -20,6 +20,7 @@ PARAMETERS = json.loads(Path(__file__).with_name("bsl_parameters.json").read_byt
 RULES.update({
     "AwaitOutsideAsync": ["Ждать вне асинхронного метода", "Await outside an async method", True],
     "QueryParameterNotSet": ["Параметр запроса не установлен", "Unset query parameter", True],
+    "FormDataObjectMethod": ["Вызов метода объекта у данных формы", "Object method called on form data", True],
     "BuiltinMethodConflict": ["Конфликт с методом платформы", "Platform method conflict", True],
 })
 DEFAULTS = dict(

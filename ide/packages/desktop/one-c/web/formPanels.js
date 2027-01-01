@@ -337,6 +337,7 @@ function attributeActions(t, node, member) {
     .catch(err => status(err.message, true));
   return [
     [tr("Добавить реквизит"), "plus", $("addFormAttribute").disabled, () => metadataTools.add(t, "Attribute")],
+    [tr("Добавить динамический список…"), "plus", $("addFormAttribute").disabled || !!t.previewing, () => formList.create(t)],
     [tr("Добавить колонку реквизита"), "plus", !writable || !(table || section), () => metadataTools.addFormColumn(t, section ? {name: member.path} : root)],
     local && formList.settings(t, node)
       ? [tr("Настройки списка…"), "pencil", !writable, () => formList.open(t, node), "F2"]

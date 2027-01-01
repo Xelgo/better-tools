@@ -68,6 +68,10 @@ def rename(raw, names, parts):
             suffix[2] = parts.get((kind, name.casefold(), suffix[1], suffix[2].casefold()), suffix[2])
         return value[:len(value) - len(name) - len(tail)] + new + ".".join(suffix)
 
+    return rewrite(raw, update)
+
+
+def rewrite(raw, update):
     def change(match):
         return match[1] + update(match[2]) + match[3]
 

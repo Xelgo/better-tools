@@ -1457,7 +1457,7 @@ class Workspace:
             if not sync and self.parallel:
                 if any(p.review for p in self.platforms()):
                     raise ValueError(tr("Сначала завершите открытые сравнения"))
-                if op != "previewBorrow":
+                if op not in ("previewBorrow", "previewObjectCopy"):
                     self.parallel.clear()
             s = deepcopy(self.state)
             projects, apps, defaults = s["projects"], s["apps"], s["defaults"]
@@ -1471,6 +1471,9 @@ class Workspace:
                     raise ValueError(tr("У формы нет связанной основной конфигурации"))
                 result = refresh_form(extension.base_dump, extension, rel, b)
                 return qualify(dict(result, project=target["id"]), scope)
+            if op in ("previewObjectCopy", "copyObject"):
+                import external_copy
+                return external_copy.execute(self, b)
             if op in ("borrow", "previewBorrow"):
                 source, rel, scope = self.resolve(b["path"])
                 owner = self.require(projects, scope[1:-1] if scope else "main")

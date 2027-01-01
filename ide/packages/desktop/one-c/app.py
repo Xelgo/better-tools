@@ -554,6 +554,9 @@ def save(dump, body, preview=False):
     if preview and "formContext" in body:
         import form_preview
         return form_preview.batch(dump, rel, body["formContext"])
+    if "roleMatrix" in body:
+        import role_matrix
+        return role_matrix.process(dump, body, preview)
     sheet_owner = None
     if 'sheetChanges' in body:
         if preview or set(body) != {'path', 'revision', 'sheetChanges'}:
@@ -695,6 +698,10 @@ def save(dump, body, preview=False):
         return member_clipboard.copy_members(dump, rel, raw, body["copyMembers"])
     if not mode:
         raise ValueError(data.error or read_only_message(rel))
+    if (preview and spreadsheet.is_template(path) and set(body) == {"path", "revision", "changes"}
+            and isinstance(body["changes"], dict) and "shifts" in body["changes"]):
+        updated = spreadsheet.patch(raw, body["changes"], dump)
+        return dict(sheet=document(dump, rel, updated)["sheet"], revision=revision(raw))
     if sheet_owner is not None:
         updated = sheet_template.patch(raw, body['sheetChanges'], dump)
         commit(dump, rel, path, raw, updated, data, conflict, sheet_owner)

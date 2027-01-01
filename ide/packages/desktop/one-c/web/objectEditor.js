@@ -620,6 +620,7 @@ window.renderObjectEditor = function renderObjectEditor(t, moduleNode = null) {
     const links = prop(movements ? "RegisterRecords" : "BasedOn");
     const unlink = doc && t.support && links?.items && metadataTools.documentLinks(t, group, links);
     objectReferences(group, links?.items || [], null, unlink);
+    if (doc) documentWizard.render(t, group, links);
   } else if (page === "Формы") {
     objectForms(t, host, related("Form"), members.includes("Form"));
   } else if (page === "Макеты") {

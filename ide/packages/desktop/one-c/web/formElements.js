@@ -87,8 +87,14 @@ window.formElementsDraft = (() => {
     if (rename && (t.moduleTab?.dirty || t.moduleTab?.saving || t.moduleTab?.loading))
       throw Error(tr("Сначала сохраните модуль формы."));
     const { purpose, move, attribute, attributeType, removeAttribute, renameAttribute, dynamicList } = operation;
-    const step = { changes: before.changes, orders: t.orders, removed: t.removed, ...operation };
-    const structure = { formSteps: [...(t.structure?.formSteps || []), step] };
+    const formSteps = [...(t.structure?.formSteps || [])];
+    const pending = { changes: before.changes, orders: t.orders, removed: t.removed };
+    // As in form_dynamic_list, create the attribute before setting its source. One preview, one undo.
+    const creatingList = attribute && dynamicList;
+    if (creatingList) formSteps.push({ ...pending, attribute });
+    const step = creatingList ? { dynamicList } : { ...pending, ...operation };
+    formSteps.push(step);
+    const structure = { formSteps };
     const card = tabs.find((tab) => tab.mode === "object" && tab.n === owner(t));
     const ownerDraft = card?.structure;
     const doc = await metadataTools.post("preview", {
@@ -592,7 +598,9 @@ window.formElementsDraft = (() => {
     ownerDraft: t => tabs.find(tab => tab.mode === "object" && tab.n === owner(t))?.structure,
     removeAttribute: (t, removeAttribute) => change(t, { removeAttribute }),
     changeAppearance: (t, appearance) => change(t, { appearance }),
-    changeList: (t, dynamicList) => change(t, { dynamicList }),
+    changeList: (t, dynamicList, create = false) => change(t, create
+      ? { attribute: { name: dynamicList.name, type: "DynamicList" }, dynamicList }
+      : { dynamicList }),
     changeKind: (t, changeKind) => change(t, { changeKind }),
     changeDataPath: (t, changeDataPath) => change(t, { changeDataPath }),
     changeVisibility: (t, changeVisibility) => change(t, { changeVisibility }),
