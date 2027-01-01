@@ -20,8 +20,9 @@ pub fn new(mtm: MainThreadMarker, warning: &str, cancel: &str, discard: &str) ->
     let alert = NSAlert::new(mtm);
     alert.setMessageText(&NSString::from_str("Better Tools IDE"));
     alert.setInformativeText(&NSString::from_str(warning));
-    // AppKit moves "Cancel" to the bottom during layout, even with Return assigned.
-    let stay = alert.addButtonWithTitle(&NSString::from_str(""));
+    // An empty title hides the button. Reserve its width without matching
+    // AppKit's special "Cancel" title during layout.
+    let stay = alert.addButtonWithTitle(&NSString::from_str(&format!("{cancel} ")));
     let discard = alert.addButtonWithTitle(&NSString::from_str(discard));
     if objc2::available!(macos = 11.0) {
         discard.setHasDestructiveAction(true);
