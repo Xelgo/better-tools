@@ -340,8 +340,9 @@ class Reader(unittest.TestCase):
                     super().reply_file(file, content)
 
         self.server.RequestHandlerClass = Probe
-        for error in (OSError(10055, "No buffer space"), BrokenPipeError()):
+        for error in (OSError(10055, "No buffer space"), BrokenPipeError(), RuntimeError()):
             with self.subTest(error=error), ExitStack() as stack:
+                self.server.handle_error = Mock()
                 client = HTTPConnection(*self.server.server_address, timeout=10)
                 stack.callback(client.close)
                 client.request("GET", "/ide.js", headers={"Connection": "keep-alive"})
@@ -352,6 +353,7 @@ class Reader(unittest.TestCase):
                     response.read()
                 self.assertEqual(failure.exception.partial, script[:-1])
                 self.assertEqual(client.sock.recv(1), b"")
+                self.assertEqual(self.server.handle_error.call_count, int(isinstance(error, RuntimeError)))
 
     def test_static_connection_rechecks_host_and_workspace(self):
         self.api("tree")

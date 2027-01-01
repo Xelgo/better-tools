@@ -1653,7 +1653,7 @@ class Handler(WebFileHandler):
             self.end_headers()
             self.wfile.write(data)
         except (ConnectionResetError,BrokenPipeError,ConnectionAbortedError):
-            pass
+            self.close_connection = True
 
 
 class WorkspaceServer(ThreadingHTTPServer):

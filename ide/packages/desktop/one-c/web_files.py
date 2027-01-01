@@ -34,7 +34,13 @@ class WebFileHandler(BaseHTTPRequestHandler):
                 and "Content-Length" not in self.headers and "Transfer-Encoding" not in self.headers):
             headers = (("Connection", "keep-alive"),)
         mime = mimetypes.guess_type(file.name)[0] or "application/octet-stream"
-        self.reply(content, 200, mime, headers)
-        if not self.close_connection:
-            # Chromium can reuse an idle socket for a POST for up to 300 s.
-            self.connection.settimeout(360)
+        try:
+            self.reply(content, 200, mime, headers)
+            if not self.close_connection:
+                # Chromium can reuse an idle socket for a POST for up to 300 s.
+                self.connection.settimeout(360)
+        except Exception as exc:
+            # The response may already be on the wire. Do not let do_GET append another.
+            self.close_connection = True
+            if not isinstance(exc, OSError):
+                self.server.handle_error(self.request, self.client_address)
