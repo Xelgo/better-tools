@@ -184,6 +184,33 @@ class McpCheck(unittest.TestCase):
         self.assertEqual([[d[k] for k in ("code", "line", "column", "severity")] for d in reply["diagnostics"]],
                          [["AwaitOutsideAsync", 2, 2, "error"]])
 
+    def test_external_form_data_method(self):
+        self.serve()
+        root = self.folder / "Внешние"
+        form = "Проба/Forms/Карточка/Ext/Form/Module.bsl"
+        check_forms.write(root, "Проба.xml", check_forms.descriptor("ExternalDataProcessor", "Проба", "<Form>Карточка</Form>"))
+        check_forms.write(root, "Проба/Forms/Карточка.xml", check_forms.descriptor("Form", "Карточка"))
+        check_forms.write(root, "Проба/Forms/Карточка/Ext/Form.xml", '<Form><Attributes><Attribute name="Объект">'
+                          '<Type><Type>cfg:ExternalDataProcessorObject.Проба</Type></Type>'
+                          '<MainAttribute>true</MainAttribute></Attribute></Attributes></Form>')
+        check_forms.write(root, "Проба/Ext/ObjectModule.bsl", "Функция НайтиДубли() Экспорт\nВозврат 1;\nКонецФункции")
+        text = "&НаСервере\nПроцедура Чтение()\n    Объект.НайтиДубли();\nКонецПроцедуры"
+        check_forms.write(root, form, text)
+        self.attach("external", root / "Проба.xml", owner=self.ws.state["projects"][0]["id"])
+        project = self.ws.state["projects"][-1]
+        answer = self.check(projectName=project["label"], modulePath=form)
+        self.assertEqual(self.codes(answer), ["FormDataObjectMethod"])
+        self.assertEqual([answer["diagnostics"][0][k] for k in ("severity", "line", "column")], ["error", 3, 12])
+        server = self.ws.language(self.ws.resolve(prefix(project["id"]) + form)[0])
+
+        def draft(code):
+            response = server.assist(dict(action="diagnostic", path=form, text=code))
+            return [d["code"] for d in response["items"]]
+
+        self.assertEqual(draft(text), ["FormDataObjectMethod"])
+        fixed = text.replace("Объект.Найти", 'Значение = РеквизитФормыВЗначение("Объект"); Значение.Найти')
+        self.assertEqual(draft(fixed), [])
+
     def test_external_form_builtin(self):
         self.serve()
         root = self.folder / "Обработки"

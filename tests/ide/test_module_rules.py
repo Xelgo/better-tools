@@ -393,5 +393,77 @@ class ThisObject(unittest.TestCase):
         self.assertTrue(self.left("ЭтотОбъект", code="UnresolvedBareCall"))
 
 
+class FormDataObjectMethod(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(TemporaryDirectory()))
+        self.dump = Dump(self.root)
+        self.form = "Documents/Заказ/Forms/Карточка/Ext/Form"
+        self.owner = "Documents/Заказ/Ext/ObjectModule.bsl"
+        self.write(self.owner, "Функция НайтиДубли() Экспорт\nВозврат Истина;\nКонецФункции")
+        self.markup("DocumentObject.Заказ")
+
+    def write(self, rel, text):
+        path = self.root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8-sig")
+
+    def markup(self, kind, name="Данные"):
+        self.write(self.form + ".xml", f'<Form><Attributes><Attribute name="{name}">'
+                   f'<Type><Type>cfg:{kind}</Type></Type><MainAttribute>true</MainAttribute>'
+                   '</Attribute></Attributes></Form>')
+
+    def check(self, *lines, **options):
+        return module_rules.check(method(*lines), self.form + "/Module.bsl", self.dump, **options)
+
+    def test_export_and_type(self):
+        call = 'Сообщить("😀"); Результат = Данные.НайтиДубли();'
+        item, = self.check(call)
+        self.assertEqual((item["code"], item["severity"]), ("FormDataObjectMethod", 1))
+        self.assertEqual(item["range"]["start"], {"line": 1, "character": call.index("Найти") + 1})
+        self.assertIn("РеквизитФормыВЗначение", item["message"])
+        self.assertEqual(self.check(call, disabled={"FormDataObjectMethod"}), [])
+        self.assertEqual(self.check(call, existing=[dict(item, code="UnresolvedMethodCall")]), [])
+        self.markup("DocumentRef.Заказ")
+        self.assertEqual(self.check(call), [])
+        self.markup("DocumentObject.Другой")
+        self.assertEqual(self.check(call), [])
+        self.markup("DocumentObject.Заказ")
+        self.write(self.owner, "Функция НайтиДубли()\nВозврат Истина;\nКонецФункции")
+        self.assertEqual(self.check(call), [])
+
+    def test_silence(self):
+        for line in ['// Данные.НайтиДубли()', 'Строка = "Данные.НайтиДубли()";', "Данные.НайтиДубли;",
+                     "Объект.Данные.НайтиДубли();", "Данные.Несуществующий();", "Данные.Свойство();",
+                     'Данные = РеквизитФормыВЗначение("Данные"); Данные.НайтиДубли();']:
+            with self.subTest(line=line):
+                self.assertEqual(self.check(line), [])
+        for code in ["&НаСервереБезКонтекста\n" + method("Данные.НайтиДубли();"),
+                     method("Данные.НайтиДубли();").replace("(Условие)", "(Данные)")]:
+            self.assertEqual(module_rules.check(code, self.form + "/Module.bsl", self.dump), [])
+        self.write(self.form + ".xml", "<broken>")
+        self.assertEqual(self.check("Данные.НайтиДубли();"), [])
+
+    def test_report_and_data_processor(self):
+        for kind in ("Report", "DataProcessor"):
+            with self.subTest(kind=kind):
+                root = kind + "s/Проба"
+                self.form = root + "/Forms/Основная/Ext/Form"
+                self.markup(kind + "Object.Проба", "Объект")
+                self.write(root + "/Ext/ObjectModule.bsl", "Процедура Чтение() Экспорт\nКонецПроцедуры")
+                hit, = self.check("Объект.Чтение();")
+                self.assertEqual(hit["code"], "FormDataObjectMethod")
+
+    def test_catalog_cache_and_skip_unrelated(self):
+        self.form = "Catalogs/Товары/Forms/Item/Ext/Form"
+        self.markup("CatalogObject.Товары", "Item")
+        self.write("Catalogs/Товары/Ext/ObjectModule.bsl", "Procedure DoSomething() Export\nEndProcedure")
+        hit, = self.check("item.DOSomething();")
+        self.assertEqual(hit["code"], "FormDataObjectMethod")
+        with patch("metadata.xml", side_effect=AssertionError), patch("bsl_dependencies.interface", side_effect=AssertionError):
+            self.assertEqual(self.check("item.DOSomething();"), [hit])
+        with patch.object(self.dump, "path", side_effect=AssertionError):
+            self.assertEqual(module_rules.check(method("item.DOSomething();"), self.owner, self.dump), [])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -66,6 +66,22 @@ git log --all --fixed-strings --grep="BSL-Link: builtin " --format="%H %s%n%(tra
 | `events` | [33876c23] | [1379](https://github.com/itrous/bsl-analyzer/issues/1379) / [1388](https://github.com/itrous/bsl-analyzer/pull/1388) / [b9dea4e5] | `module_slots.py` → `UnusedLocalMethod`, `check_module_events.py`. Сверить события задач, бизнес-процессов и планов обмена. Проверить неверные сигнатуры и обработчики из XML форм отдельно. |
 | `help` | [#450](https://github.com/Xelgo/better-tools/issues/450) [9e3b1e16] [7c21ab4d] | [1380](https://github.com/itrous/bsl-analyzer/issues/1380) / [1391](https://github.com/itrous/bsl-analyzer/pull/1391) / [a882edf1] | `bsl_service.py` → `_wait_initialize`, `test_mcp_check.py`. Холодный старт со справкой, прогресс, первый полезный ответ после `initialize`, зависание и отмена. Сохранить общий кеш. |
 | `selection` | [33876c23] | [1381](https://github.com/itrous/bsl-analyzer/issues/1381) / [1393](https://github.com/itrous/bsl-analyzer/pull/1393) / [616d256f] | `web/bslContext.js` → `selectionOwner`, `check_bsl_analyzer.py`. Поля и методы после `Выбрать()`, повторное присваивание, Ctrl+Space с LSP и без него. |
+| `form-object-call` | [#399](https://github.com/Xelgo/better-tools/issues/399) | — | `form_method_calls.py` → `FormDataObjectMethod`, `McpCheck.test_external_form_data_method`. Прямой вызов `Объект.НайтиДубли()` у данных управляемой формы при экспорте метода объекта и допустимый вызов после `РеквизитФормыВЗначение()`. |
+
+Проверка 31.12.2026 для #399, версия 0.4.11. Решение для `form-object-call` — `add`. В CLI `analyze` оба варианта проходят без замечаний. Отдельной задачи движка не найдено. [855](https://github.com/itrous/bsl-analyzer/issues/855) охватывает только `Метаданные()`. Повторять поиск по `РеквизитФормыВЗначение`, `FormDataStructure`, `UnresolvedMethodCall` и экспортным методам модуля объекта при каждом обновлении.
+
+Восемь прежних PR объединены после выпуска 0.4.11. Для каждого итогового SHA сравнение с v0.4.11 дало `behind`. Версия и решения `keep` не меняются.
+
+| PR | HEAD | Итоговый SHA |
+| --- | --- | --- |
+| [1384](https://github.com/itrous/bsl-analyzer/pull/1384) | `ca97a156864fab411b56bebf92a9b49143bc1b21` | `f339c40d2b90978055bf162ae28bd6b4fa8b11c2` |
+| [1385](https://github.com/itrous/bsl-analyzer/pull/1385) | `ee665df4fdce2b8182bed2f8dc8caf29ed1d32ad` | `2f7e30130a9dc3fc32aaa61b52915fc06ea36490` |
+| [1386](https://github.com/itrous/bsl-analyzer/pull/1386) | `b7c72ab7211031f845a17f09d6d4d5eae520d142` | `bc81e59af4b8c9ddab404599cc776bafa994b4c0` |
+| [1387](https://github.com/itrous/bsl-analyzer/pull/1387) | `7293b24e4faf3b8861e9b470b61e51bfb50d2e4c` | `6504d49ff51c06c96602c2b6aa692fd26f4f3f11` |
+| [1390](https://github.com/itrous/bsl-analyzer/pull/1390) | `a350894ac2eeaf83905dafdce554125617282190` | `2af95226407eebe9baad288268958f1788d886e1` |
+| [1388](https://github.com/itrous/bsl-analyzer/pull/1388) | `a5a897b33410a01a58179192e97898200b940ba9` | `2f309e0569e644ab3f1e29635c26c91aac27bb60` |
+| [1391](https://github.com/itrous/bsl-analyzer/pull/1391) | `1ffecc336bd87d7bcf8f3420b09fb12bd227a612` | `95634616b5da47a35397d087a7a74c7d1715cd5d` |
+| [1393](https://github.com/itrous/bsl-analyzer/pull/1393) | `bde532d244bb5b0e34b1399074b2e254c870a5f7` | `34276fd3ff7a5e68463ebdc3a53f987e53daf311` |
 
 [33876c23]: https://github.com/Xelgo/better-tools/commit/33876c230d4f257f7bf457572cdfaa03bed22507
 [6b34cf9c]: https://github.com/Xelgo/better-tools/commit/6b34cf9c568ac2621e3b2e8faf0ad56bc645866e

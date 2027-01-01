@@ -975,7 +975,7 @@ class LanguageServer:
         fixes = self._fixable(uri, items)
         # The analyzer has no quick fixes for our own rules.
         return dict(items=[dict({k: d[k] for k in ('range','severity','message','code','tags') if k in d},
-                                quickFix=self._key(d) in fixes) for d in items + check(text, rel, self.dump, disabled=self.disabled)])
+                                quickFix=self._key(d) in fixes) for d in items + check(text, rel, self.dump, disabled=self.disabled, existing=items)])
 
     def _check_file(self, uri, rel, path, saved=False):
         """MCP checks disk under the document lock. The last LSP buffer may lag even a clean tab."""
