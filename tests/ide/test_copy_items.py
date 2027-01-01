@@ -618,6 +618,7 @@ class CopyItems(unittest.TestCase):
                 expect(box).to_be_focused()
                 edit(page, "Paste")
                 expect(page.locator("#outline .part").get_by_text(name + "1", exact=True)).to_be_visible()
+                expect(frame.locator(f'[data-name="{name}1"][data-control] {tag}')).to_be_visible()
 
     def test_window_menu_preserves_clipboard_and_edits_text(self):
         page = self.editor()

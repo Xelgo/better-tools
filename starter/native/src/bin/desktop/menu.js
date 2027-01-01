@@ -98,7 +98,10 @@ function createApplicationMenu(notify, version) {
     const focus = doc.activeElement || target;
     if (focus.closest(".monaco-editor")) return false;
     const field = focus.closest("input,textarea,select,[contenteditable]");
-    if (op !== "cut" && !field && target.closest("#tree,#outline,#preview")) {
+    // Read-only preview fields represent form items unless we are copying selected text.
+    const previewItem = target.matches("#preview iframe") && field?.readOnly &&
+      (op === "paste" || field.selectionStart === field.selectionEnd);
+    if (op !== "cut" && (!field || previewItem) && target.closest("#tree,#outline,#preview")) {
       // The preview forwards its keys to the page in the same way. A handled key cancels the text command.
       // A menu command has no typed letter for keyLayout to learn from.
       const event = new KeyboardEvent("keydown", {
@@ -110,8 +113,9 @@ function createApplicationMenu(notify, version) {
     // WebKitGTK replaces the clipboard even when there is no text to copy.
     let selected;
     if (field?.matches("input,textarea")) {
-      // Number fields do not expose their selection. Leave the command to the browser.
-      selected = field.selectionStart == null || field.selectionStart !== field.selectionEnd;
+      // Number and email fields can hold selected text without exposing its range.
+      selected = field.selectionStart == null ? ["number", "email"].includes(field.type) :
+        field.selectionStart !== field.selectionEnd;
     } else {
       const text = doc.getSelection()?.toString();
       selected = !field && target.closest("#preview") ? text?.trim() : text;
