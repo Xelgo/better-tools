@@ -66,6 +66,7 @@ function createApplicationMenu(notify, version) {
       cmd.id = "bt" + id;
       cmd.setAttribute("role", "menuitem");
       cmd.textContent = label;
+      if (["Cut", "Copy", "Paste"].includes(id)) cmd.onmousedown = e => e.preventDefault();
       const key = document.createElement("small");
       cmd.append(key);
       refresh.push(() => {
@@ -92,8 +93,39 @@ function createApplicationMenu(notify, version) {
 
   const click = id => () => byId(id).click();
   const zoom = delta => () => notify("zoom", delta);
+  function clipboard(target, op) {
+    const doc = target.contentDocument || document;
+    const focus = doc.activeElement || target;
+    if (focus.closest(".monaco-editor")) return false;
+    const field = focus.closest("input,textarea,select,[contenteditable]");
+    // Read-only preview fields represent form items unless we are copying selected text.
+    const previewItem = target.matches("#preview iframe") && field?.readOnly &&
+      (op === "paste" || field.selectionStart === field.selectionEnd);
+    if (op !== "cut" && (!field || previewItem) && target.closest("#tree,#outline,#preview")) {
+      // The preview forwards its keys to the page in the same way. A handled key cancels the text command.
+      // A menu command has no typed letter for keyLayout to learn from.
+      const event = new KeyboardEvent("keydown", {
+        code: op === "copy" ? "KeyC" : "KeyV", ctrlKey: !mac, metaKey: mac, bubbles: true, cancelable: true,
+      });
+      if (!target.dispatchEvent(event) || op === "paste") return true;
+    }
+    if (op === "paste") return false;
+    // WebKitGTK replaces the clipboard even when there is no text to copy.
+    let selected;
+    if (field?.matches("input,textarea")) {
+      // Number and email fields can hold selected text without exposing its range.
+      selected = field.selectionStart == null ? ["number", "email"].includes(field.type) :
+        field.selectionStart !== field.selectionEnd;
+    } else {
+      const text = doc.getSelection()?.toString();
+      selected = !field && target.closest("#preview") ? text?.trim() : text;
+    }
+    if (selected) doc.execCommand(op);
+    return true;
+  }
   const edit = op => async () => {
     const target = document.activeElement;
+    if (["cut", "copy", "paste"].includes(op) && clipboard(target, op)) return;
     // WebKit shows its own "Paste" bubble when the page reads the clipboard.
     if (op === "paste" && mac) return notify("paste");
     if (op === "paste") {

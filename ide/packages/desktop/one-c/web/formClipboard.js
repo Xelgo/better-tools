@@ -43,12 +43,28 @@ window.formClipboard = (() => {
       action(tr("Вставить"), "clipboard-paste", locked, () => run(t, host, false), ideSettings.commandKey("Ctrl+V"));
   }
 
+  function previewTextDocument(host) {
+    const frame = document.activeElement;
+    const doc = frame.matches("#preview iframe") ? frame.contentDocument : document;
+    const selection = doc.getSelection();
+    if (!selection?.toString().trim()) return;
+    if (doc !== document || (host.contains(selection.anchorNode) && host.contains(selection.focusNode))) return doc;
+  }
+
   for (const host of [$("outline"), $("preview")]) {
     host.addEventListener("keydown", e => {
       if (active?.mode !== "form" || !active.ready || (active.saving && e.code !== "KeyC") || e.defaultPrevented ||
           !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.isComposing ||
           !["KeyC", "KeyV"].includes(e.code) || document.querySelector("dialog[open]") ||
           e.target.closest("input,textarea,select,[contenteditable],.monaco-editor")) return;
+      if (host === $("preview") && e.code === "KeyC") {
+        const doc = previewTextDocument(host);
+        if (doc) {
+          // WebKitGTK can miss the shortcut in a non-Latin layout.
+          if (doc.execCommand("copy")) e.preventDefault();
+          return;
+        }
+      }
       actions(active, host, (label, glyph, disabled, execute, shortcut) => {
         if (!shortcut.endsWith(e.code.slice(-1))) return;
         e.preventDefault();
