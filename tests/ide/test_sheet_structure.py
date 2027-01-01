@@ -52,6 +52,24 @@ class SheetStructure(unittest.TestCase):
         for source in [SAMPLES["Сетки"], SAMPLES["Новый"].replace(b"</document>", b"<drawing/></document>")]:
             with self.assertRaises(ValueError):
                 patch(source, dict(shifts=[step("row", 0)]))
+        for axis, part, reason in [
+            ("row", b"<vg><b>5</b><e>6</e></vg>", "группы"),
+            ("col", b"<hg><b>0</b><e>1</e></hg>", "группы"),
+            ("row", b"<printArea><beginRow>0</beginRow><endRow>8</endRow></printArea>", "область печати"),
+            ("row", b"<repeatRows><beginRow>0</beginRow><endRow>0</endRow></repeatRows>", "повтор"),
+            ("col", b"<repeatColumns><beginColumn>0</beginColumn><endColumn>0</endColumn></repeatColumns>", "повтор"),
+        ]:
+            raw = SAMPLES["Новый"].replace(b"</document>", part + b"</document>")
+            for delete in (False, True):
+                with self.subTest(part=part, delete=delete), self.assertRaisesRegex(ValueError, reason):
+                    patch(raw, dict(shifts=[step(axis, 0, delete=delete)]))
+        defaults = (b"<vg/><hg/><printArea><beginRow>-1</beginRow><endRow>-1</endRow></printArea>"
+                    b"<repeatRows/><repeatColumns><beginColumn>-1</beginColumn></repeatColumns>")
+        for axis, other in [("row", b"hg"), ("col", b"vg")]:
+            group = b"<%s><b>1</b><e>2</e></%s>" % (other, other)
+            raw = SAMPLES["Новый"].replace(b"</document>", defaults + group + b"</document>")
+            result = project(patch(raw, dict(shifts=[step(axis, 0)])))
+            self.assertEqual(result["height"] if axis == "row" else result["grids"][""]["size"], 11)
 
 
 class SheetStructureEditor(Browser):

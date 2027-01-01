@@ -9,6 +9,7 @@ from dcs_expressions import check, draft
 
 def calculations():
     base = schema().replace("Товар", "Выручка").replace("Остатки", "Затраты")
+    base = base.replace("<query>", "<autoFillFields>false</autoFillFields><query>")
     first, other = base.split("<name>Затраты</name>")
     base = first + "<name>Затраты</name>" + other.replace("Выручка", "Себестоимость")
     fields = [("СуммаТест", "Выручка - Себестоимость"),
@@ -38,6 +39,14 @@ class ExpressionCheck(unittest.TestCase):
         self.assertEqual(check("НетТакогоПоля + 1", names)["code"], "dcs-name")
 
     def test_incomplete_schema(self):
+        disabled = "<autoFillFields>false</autoFillFields>"
+        source = calculations().replace("</query>", ", 3 КАК Скидка</query>", 1)
+        for setting in ("", "<autoFillFields>true</autoFillFields>", disabled):
+            with self.subTest(setting=setting):
+                mixed = source.replace(disabled, setting, 1)
+                self.assertIsNone(draft(dict(schema=mixed, expression="Выручка - Себестоимость"))["finding"])
+                result = draft(dict(schema=mixed, expression="Скидка * 2"))["finding"]
+                self.assertEqual(result["code"], "dcs-name" if setting == disabled else "dcs-partial")
         body = {"schema": calculations().replace("DataSetQuery", "DataSetObject"), "expression": "ЧтоУгодно + 1"}
         self.assertEqual(draft(body)["finding"]["code"], "dcs-partial")
         body["expression"] = "ЧтоУгодно + )"

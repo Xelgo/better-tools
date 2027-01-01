@@ -26,6 +26,8 @@ def available(root):
         if not fields or source.get(TYPE, "").split(":")[-1] != "DataSetQuery":
             return None
         names.update(fields)
+        if source.findtext("autoFillFields", "").strip().casefold() != "false":
+            names.add(None)  # The query can supply additional fields beyond the explicit paths.
     names.update(p.text.strip().casefold() for p in root.findall("calculatedField/dataPath") if p.text)
     return names
 
@@ -49,6 +51,10 @@ def field_problem(match, names, function_argument):
                        tr("Состав набора данных неизвестен. Имена полей не проверены."))
     if key in names:
         return None
+    if None in names:
+        return finding("dcs-partial", start, len(token),
+                       tr("Поле {name} может добавляться из запроса при автозаполнении. Проверьте его вручную.",
+                          {"name": token[:160]}))
     # A qualifier or a function argument can name a property or an enumeration value.
     if "." in key or function_argument:
         return skip(start, len(token))
