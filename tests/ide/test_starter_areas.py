@@ -109,6 +109,13 @@ class StarterAreas(contract.Native):
         self.assertEqual(first, second)
         self.assertEqual(first["workspacePath"], saved)
         self.assertEqual(self.rows(), {key: first["port"]})
+        index = self.home / "workspaces" / (key + ".json")
+        index.parent.mkdir()
+        index.write_text(json.dumps(dict(marker, projects=[])), "utf8")
+        local.rename(self.root / "moved")
+        for path in (root, saved):
+            self.assertEqual(self.both("settings", path), [first, first])
+        self.assertEqual(self.rows(), {key: first["port"]})
 
     def test_key_of_paths(self):
         link(self.root / "link", self.parent)

@@ -17,8 +17,8 @@ from check_forms import descriptor, project, write
 sys.path.insert(0, str(browser.ROOT / "ide/packages/desktop/one-c"))
 from app import Dump, Workspace
 from desktop_file import locate
-from storage import EXTERNAL_FOLDER_MARKER, exclusive_lock, profile, root_key
-from workspace_mcp import reader_lock, window_file, window_open
+from storage import EXTERNAL_FOLDER_MARKER, exclusive_lock, profile, root_key, workspace_path
+from workspace_mcp import reader_lock, settings, window_file, window_open
 
 
 class DesktopFile(unittest.TestCase):
@@ -80,6 +80,35 @@ class DesktopFile(unittest.TestCase):
         self.assertEqual(root_key(area), key)
         self.assertEqual(locate(self.source / "Configuration.xml"),
                          dict(root=str(saved), project=old_source, path="Configuration.xml"))
+
+    @unittest.skipIf(os.name == "nt", "POSIX workspace paths")
+    def test_missing_workspace_marker(self):
+        root = self.folder / "Мой учёт"
+        saved = Path(normalize("NFD", str(root)))
+        root.mkdir()
+        if sys.platform != "darwin":
+            saved.mkdir()
+        index = profile() / "workspaces" / (sha256(os.fsencode(saved)).hexdigest() + ".json")
+        index.parent.mkdir(parents=True)
+        projects = [dict(id="main", path=str(self.source), owner="", kind="configuration", label="Проект")]
+        apps = [dict(id="db", owner="main", base=dict(kind="file", folder=str(self.folder / "db")))]
+        state = dict(workspacePath=str(saved), revision=2, projects=projects, apps=apps, defaults={})
+        index.write_text(json.dumps(dict(state, storageId="ab" * 16)), "utf8")
+        original = settings(saved)
+        with ExitStack() as stack:
+            if sys.platform != "darwin":
+                # Simulate APFS returning NFC for an NFD input in the Linux job.
+                stack.enter_context(patch("storage.sys.platform", "darwin"))
+                stack.enter_context(patch("storage.disk_path", return_value=root))
+            else:
+                self.assertEqual(workspace_path(root), saved)
+            chosen = workspace_path(saved)
+        self.assertEqual(chosen, saved)
+        self.assertEqual(settings(chosen), original)
+        ws = Workspace(Dump(chosen))
+        self.addCleanup(ws.close)
+        self.assertEqual(ws.state, state)
+        self.assertEqual(list(index.parent.glob("*.json")), [index])
 
     def test_ambiguous_project(self):
         for name in ("Первая", "Вторая"):
@@ -145,8 +174,8 @@ class DesktopFile(unittest.TestCase):
         self.assertIsNone(locate(self.source / "Нет.xml"))
 
 
-@unittest.skipUnless(sys.platform == "darwin", "macOS open document event")
 class DesktopTabs(browser.Browser):
+    @unittest.skipUnless(sys.platform == "darwin", "macOS open document event")
     def test_reuse_navigator_tab(self):
         name = "НовыйОтчёт"
         write(self.root, "Configuration.xml", descriptor("Configuration", "Пример",
@@ -163,3 +192,27 @@ class DesktopTabs(browser.Browser):
             page.evaluate("t => tabBar.openDocument(t.project, t.path)", target)
             page.wait_for_function("path => active?.ready && active.path === path", arg=rel)
             browser.expect(page.locator("#tabs .tab")).to_have_count(2)
+
+    def test_decomposed_module_tab(self):
+        name = "НовыйОтчёт"
+        rel = f"CommonModules/{name}/Ext/Module.bsl"
+        disk = normalize("NFD", rel)
+        write(self.root, "Configuration.xml", descriptor("Configuration", "Пример",
+              f"<CommonModule>{name}</CommonModule>"))
+        write(self.root, normalize("NFD", f"CommonModules/{name}.xml"), descriptor("CommonModule", name))
+        write(self.root, disk, "// " + name)
+        if sys.platform != "darwin":
+            # Separate files on Linux and Windows. The XML spelling must still be readable.
+            write(self.root, f"CommonModules/{name}.xml", descriptor("CommonModule", name))
+            write(self.root, rel, "// " + name)
+        with self.session() as page, patch.dict(os.environ, ZCODE_DATA_BASE_DIR=str(self.folder / "profile")):
+            target = locate(self.root / (rel if sys.platform == "darwin" else disk))
+            self.assertEqual(target["path"], disk)
+            if sys.platform != "darwin":
+                self.assertIsNone(page.evaluate("async p => (await resolveFileNode(p))?.path", disk))
+                page.evaluate("Object.defineProperty(navigator, 'platform', {value: 'MacIntel'})")
+            page.evaluate("t => tabBar.openDocument(t.project, t.path)", target)
+            page.wait_for_function("() => active?.ready || $('status').classList.contains('error')")
+            self.assertEqual(page.evaluate("active?.path"), rel)
+            browser.open_module(page, rel)
+            browser.expect(page.locator("#tabs .tab")).to_have_count(1)
