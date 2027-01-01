@@ -8,7 +8,7 @@ import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import ExitStack, nullcontext, redirect_stderr
-from http.client import HTTPConnection
+from http.client import HTTPConnection, HTTPResponse, IncompleteRead
 from io import StringIO
 from pathlib import Path
 from queue import Queue
@@ -321,6 +321,59 @@ class Reader(unittest.TestCase):
             else:
                 self.assertEqual(response.read(), (app.WEB / last).read_bytes())
             self.assertIsNone(client.sock)
+
+    def test_failed_static_write_closes_connection(self):
+        self.api("tree")
+        script = (app.WEB / "ide.js").read_bytes()
+
+        class Probe(app.Handler):
+            def reply_file(self, file, content):
+                write = self.wfile.write
+
+                def fail_body(data):
+                    if data == script:
+                        write(data[:-1])
+                        raise error
+                    return write(data)
+
+                with patch.object(self.wfile, "write", fail_body):
+                    super().reply_file(file, content)
+
+        self.server.RequestHandlerClass = Probe
+        for error in (OSError(10055, "No buffer space"), BrokenPipeError()):
+            with self.subTest(error=error), ExitStack() as stack:
+                client = HTTPConnection(*self.server.server_address, timeout=10)
+                stack.callback(client.close)
+                client.request("GET", "/ide.js", headers={"Connection": "keep-alive"})
+                response = client.getresponse()
+                self.assertEqual(response.status, 200)
+                self.assertEqual(response.length, len(script))
+                with self.assertRaises(IncompleteRead) as failure:
+                    response.read()
+                self.assertEqual(failure.exception.partial, script[:-1])
+                self.assertEqual(client.sock.recv(1), b"")
+
+    def test_static_connection_rechecks_host_and_workspace(self):
+        self.api("tree")
+        self.server.mcp_enabled = True
+        self.server.workspace_key = uuid4().hex
+        keep = {"Connection": "keep-alive", "X-Better-Tools-Workspace": self.server.workspace_key}
+        for headers, status in (({"Host": "foreign.invalid"}, 403),
+                                ({"X-Better-Tools-Workspace": "wrong"}, 403), ({}, 400)):
+            with self.subTest(headers=headers), ExitStack() as stack:
+                client = HTTPConnection(*self.server.server_address, timeout=10)
+                stack.callback(client.close)
+                client.request("GET", "/ide.js", headers=keep)
+                connection = client.sock
+                self.assertEqual(client.getresponse().read(), (app.WEB / "ide.js").read_bytes())
+                self.assertIs(client.sock, connection)
+                client.request("GET", "/api/current-workspace", headers={"Connection": "keep-alive", **headers})
+                # Read directly so HTTPConnection cannot close our end before the EOF check.
+                with HTTPResponse(connection) as response:
+                    response.begin()
+                    self.assertEqual(response.status, status)
+                    response.read()
+                self.assertEqual(connection.recv(1), b"")
 
     def test_post_on_static_connection(self):
         self.api("tree")
