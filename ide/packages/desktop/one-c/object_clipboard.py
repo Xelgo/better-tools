@@ -328,21 +328,27 @@ def execute(workspace, body):
         if group := body.get("group"):
             if any(e["kind"] != group for e in data["items"]):
                 raise ValueError(tr("Для вставки выберите группу нужного вида или конфигурацию."))
-        paths = {dump.root / p: pair for p, pair in writes.items()}
-        git_restore.check_names(dump.root, writes)
-        guard = git_restore.publication_guard(workspace, [dump.root], paths)
-        git_restore.check(workspace, project, dump, writes, target, limit=project_writes.PASTE_LIMIT)
-        view["path"] = scope + target
-        view["digest"] = digest(json.dumps([digest(writes[target][0]), view, source]).encode())
-        view["publication"] = render(view["publication"])
-        if body["op"] == "preview":
-            return view
-        if view["blocked"]:
-            raise ValueError(tr("Вставка невозможна. {details}", {"details": "\n".join(view["blocked"])}))
-        if body.get("digest") != view["digest"]:
-            raise ValueError(tr(CHANGED))
-        token = uuid4().hex
-        workspace.release_indexer(dump)
-        project_writes.commit(paths, token, title=project_writes.PASTE_TITLE, source=dump.root, held=True,
-                              guard=guard, parent=target, paste=True)
-        return dict(view, token=token, paths=[scope + p for p in writes])
+        return publish(workspace, dump, scope, target, writes, view, source,
+                       preview=body["op"] == "preview", expected=body.get("digest"))
+
+
+def publish(workspace, dump, scope, target, writes, view, source, *, preview, expected):
+    project = scope[1:-1] if scope else "main"
+    paths = {dump.root / p: pair for p, pair in writes.items()}
+    git_restore.check_names(dump.root, writes)
+    guard = git_restore.publication_guard(workspace, [dump.root], paths)
+    git_restore.check(workspace, project, dump, writes, target, limit=project_writes.PASTE_LIMIT)
+    view["path"] = scope + target
+    view["digest"] = digest(json.dumps([digest(writes[target][0]), view, source]).encode())
+    view["publication"] = render(view["publication"])
+    if preview:
+        return view
+    if view["blocked"]:
+        raise ValueError(tr("Вставка невозможна. {details}", {"details": "\n".join(view["blocked"])}))
+    if expected != view["digest"]:
+        raise ValueError(tr(CHANGED))
+    token = uuid4().hex
+    workspace.release_indexer(dump)
+    project_writes.commit(paths, token, title=project_writes.PASTE_TITLE, source=dump.root, held=True,
+                          guard=guard, parent=target, paste=True)
+    return dict(view, token=token, paths=[scope + p for p in writes])

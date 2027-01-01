@@ -800,7 +800,7 @@ window.projects = (() => {
     ...extensions,
     compareSupplier: () => merge.choose(current, true),
     settings,
-    modal,
+    modal, field, select,
     replacing: (id) => merge.refreshing(id),
     busy,
   };
