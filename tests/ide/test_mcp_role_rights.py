@@ -15,6 +15,7 @@ from uuid import uuid4
 IDE = Path(__file__).resolve().parents[2] / "ide/packages/desktop/one-c"
 sys.path.insert(0, str(IDE))
 from app import Conflict, save
+from language import using
 from metadata import Dump, object_path
 from projects import Workspace
 from rights import DEPS, Rights, empty
@@ -128,6 +129,7 @@ class RoleRightsTest(unittest.TestCase):
             ([flag(self.catalog, "FutureRight")], "Неизвестное право"),
             ([flag(self.accumulation, "Posting")], "Неизвестное право"),
             ([flag(self.main_objects[0], "Read")], "Объект не зарегистрирован"),
+            ([unset(self.main_objects[0], "Read")], "Объект не зарегистрирован"),
             ([flag(self.document, "Read"), flag(self.document, "Read", False)], "Повторное"),
             ([flag(self.information, "Read", "true")], "true или false"),
             ([flag(self.document, "InteractivePosting")], "требует Posting"),
@@ -145,6 +147,24 @@ class RoleRightsTest(unittest.TestCase):
         with self.assertRaises(Conflict):
             self.edit(flag(self.catalog, "Read", False), revision=revision)
         self.assertEqual(self.source.read_bytes(), raw + b"\n")
+
+    def test_mcp_change_error_stays_russian(self):
+        with using("en"), self.assertRaisesRegex(ValueError, r"changes\[0\].*true или false"):
+            self.edit(flag(self.field, "Edit", None))
+        self.assertFalse(self.source.exists())
+
+    def test_unset_and_add_in_indented_crlf_object(self):
+        def document(first, last, added=""):
+            block = (
+                f"\t<object>\r\n\t\t<name>{self.catalog}</name>\r\n"
+                f"\t\t{first}\r\n\t\t{entry('Read', 'true')}\r\n"
+                f"\t\t{last}\r\n\t\t<!-- сохранить -->\r\n{added}\t</object>\r\n"
+            )
+            return empty("2.20").replace(b"</Rights>", block.encode() + b"</Rights>")
+
+        write(self.external, self.rel, document(entry("Update", "true"), entry("Delete", "false")))
+        self.edit(unset(self.catalog, "Update"), flag(self.catalog, "Insert"), unset(self.catalog, "Delete"))
+        self.assertEqual(self.source.read_bytes(), document("", "", "\t\t" + entry("Insert", "true") + "\r\n"))
 
     def test_absent_file_and_dependencies(self):
         before = self.role_document()
@@ -253,11 +273,16 @@ class RoleRightsTest(unittest.TestCase):
             client.call("get_role_rights", **(args | {"roleFqn": args["roleFqn"] + ".Attribute.X"}), error=True)
             item = dict(objectFqn=self.field, right="Edit")
             for invalid in [item, item | {"value": None}, item | {"op": "remove"},
+                            flag(self.catalog + ".Attribute", "Edit"),
                             item | {"op": "unset", "value": False}]:
                 with self.subTest(invalid=invalid):
                     batch = [flag(self.document, "Read"), invalid]
                     error = client.call("edit_role_rights", **args, revision=revision, changes=batch, error=True)
                     self.assertRegex(error, r"changes(?:\.1|\[1\])")
+                    self.assertIn("Вид.Имя", error)
+                    self.assertIn("value", error)
+                    self.assertIn("true или false", error)
+                    self.assertIn('op: "unset"', error)
                     self.assertEqual(self.source.read_bytes(), raw)
                     with self.assertRaisesRegex(ValueError, r"changes\[1\]"):
                         self.edit(*batch)
@@ -266,16 +291,23 @@ class RoleRightsTest(unittest.TestCase):
             for invalid, message in [
                 ([unset(self.catalog + ".Attribute.Нет", "Edit")], "Attribute.Нет"),
                 ([flag(self.field, "Read")], "Неизвестное право"),
+                ([unset(self.field, "Read")], "Неизвестное право"),
                 ([flag(self.catalog + ".Command.Открыть", "Edit")], "Неизвестное право"),
                 ([flag(self.field, "Edit"), unset(self.field, "Edit")], "Повторное"),
                 ([unset(self.main_objects[0] + ".Attribute.Идентификатор", "Edit")], "Объект не зарегистрирован"),
-                ([unset(self.catalog, "Read")], "ограничениями"),
             ]:
                 with self.subTest(invalid=invalid):
                     error = client.call("edit_role_rights", **args, revision=revision, error=True,
                                         changes=[flag(self.document, "Read"), *invalid])
                     self.assertIn(message, error)
                     self.assertEqual(self.source.read_bytes(), raw)
+
+            error = client.call("edit_role_rights", **args, revision=revision, error=True,
+                                changes=[flag(self.document, "Read"), unset(self.catalog, "Read")])
+            self.assertIn("ограничениями", error)
+            self.assertIn(self.catalog + "/Read", error)
+            self.assertNotIn("явное значение", error)
+            self.assertEqual(self.source.read_bytes(), raw)
 
             change = unset(self.field, "Edit")
             self.source.write_bytes(raw + b"\n")
@@ -290,8 +322,22 @@ class RoleRightsTest(unittest.TestCase):
         args = dict(projectName=self.external.name, roleFqn="Role." + self.role)
         with self.stdio(self.external) as client:
             revision = client.call("get_role_rights", **args)["revision"]
+            path.write_bytes(descriptor(kind, name).encode("utf-8-sig"))
+            for change in [flag(self.field, "Edit"), flag(self.field, "Edit", False), unset(self.field, "Read")]:
+                error = client.call("edit_role_rights", **args, revision=revision, error=True,
+                                    changes=[unset(self.field, "View"), change])
+                self.assertIn(self.field, error)
+                self.assertEqual(self.source.read_bytes(), raw)
+            saved = client.call("edit_role_rights", **args, revision=revision, changes=[unset(self.field, "Edit")])
+            self.assertEqual(saved["changes"], [flag(self.field, "Edit", None)])
+            raw = raw.replace(entry("Edit", "false").encode(), b"")
+            self.assertEqual(self.source.read_bytes(), raw)
+            revision = saved["revision"]
+            error = client.call("edit_role_rights", **args, revision=revision, error=True,
+                                changes=[unset(self.field, "Edit")])
+            self.assertIn(self.field, error)
+            self.assertEqual(self.source.read_bytes(), raw)
             for desc, message in [
-                (descriptor(kind, name), self.field),
                 (descriptor(kind, name + "X"), "Неверное описание"),
                 (descriptor("Document", name), "Неверное описание"),
                 (None, "нет описания"),
@@ -302,9 +348,32 @@ class RoleRightsTest(unittest.TestCase):
                     else:
                         path.write_bytes(desc.encode("utf-8-sig"))
                     error = client.call("edit_role_rights", **args, revision=revision, error=True,
-                                        changes=[flag(self.document, "Read"), unset(self.field, "Edit")])
+                                        changes=[flag(self.document, "Read"), unset(self.field, "View")])
                     self.assertIn(message, error)
                     self.assertEqual(self.source.read_bytes(), raw)
+
+    def test_stdio_unset_right_outside_types(self):
+        register = "CalculationRegister.Начисления"
+        child = register + ".Recalculation.Перерасчёт"
+        self.seed(self.main, [register])
+        assigned = object_rights(child, entry("Read", "true")) + object_rights(register, entry("FutureRight", "false"))
+        raw = empty("2.20").replace(b"</Rights>", assigned.encode() + b"</Rights>")
+        path = write(self.main, self.rel, raw)
+        args = dict(projectName=self.main.name, roleFqn="Role." + self.role)
+        with self.stdio(self.main) as client:
+            before = client.call("get_role_rights", **args)
+            pairs = [(child, "Read"), (register, "FutureRight")]
+            for key, right in pairs:
+                for value in (True, False):
+                    error = client.call("edit_role_rights", **args, revision=before["revision"], error=True,
+                                        changes=[flag(key, right, value)])
+                    self.assertIn("Неизвестное право", error)
+                    self.assertEqual(path.read_bytes(), raw)
+            saved = client.call("edit_role_rights", **args, revision=before["revision"],
+                                changes=[unset(key, right) for key, right in pairs])
+            self.assertEqual(saved["changes"], [flag(key, right, None) for key, right in pairs])
+            expected = raw.replace(entry("Read", "true").encode(), b"").replace(entry("FutureRight", "false").encode(), b"")
+            self.assertEqual(path.read_bytes(), expected)
 
     def test_stdio_unset_dependencies_and_extra_data(self):
         args = dict(projectName=self.external.name, roleFqn="Role." + self.role)
@@ -324,6 +393,7 @@ class RoleRightsTest(unittest.TestCase):
             original = entry("Edit", "false")
             for protected_entry, message in [
                 (entry("Edit", "false", "<!-- сохранить -->"), "комментариями"),
+                (entry("Edit", "false", "<?keep me?>"), "инструкциями обработки"),
                 (entry("Edit", "false", "<future/>"), "ограничениями"),
                 (original.replace("<value>", '<value extra="1">'), "ограничениями"),
                 (original.replace("</name>", "<future/></name>"), "ограничениями"),
@@ -332,7 +402,10 @@ class RoleRightsTest(unittest.TestCase):
                 with self.subTest(protected_entry=protected_entry):
                     protected = raw.replace(original.encode(), protected_entry.encode())
                     self.source.write_bytes(protected)
-                    self.assertIn(message, edit(flag(self.document, "Read"), unset(self.field, "Edit"), error=True))
+                    error = edit(flag(self.document, "Read"), unset(self.field, "Edit"), error=True)
+                    self.assertIn(message, error)
+                    self.assertIn(self.field + "/Edit", error)
+                    self.assertNotIn("явное значение", error)
                     self.assertEqual(self.source.read_bytes(), protected)
 
     def test_stdio_project_selection_and_direct_open(self):
@@ -352,6 +425,7 @@ class RoleRightsTest(unittest.TestCase):
             self.assertIn("get_role_rights", {tool["name"] for tool in tools})
             guide = client.call("get_tool_guide", toolName="edit_role_rights")
             self.assertIn("revision", guide["schema"]["required"])
+            self.assertRegex(guide["description"], r"снятия .*false.*открыть доступ.*flags")
 
             args = dict(projectName=self.external.name, roleFqn="Role." + self.role)
 
