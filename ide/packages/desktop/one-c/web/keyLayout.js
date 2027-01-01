@@ -176,7 +176,7 @@ window.keyLayout = (() => {
   }
 
   const webKit = () => window.btDesktop && /Mac|Linux/.test(navigator.platform);
-  const ignored = event => event.isComposing || event.keyCode === 229 || event.altKey;
+  const ignored = event => event.isComposing || event.keyCode === 229 || event.getModifierState("AltGraph");
   const shortcut = (event, mac) => mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
 
   /** Frame events never bubble to the window that owns the menu. */
@@ -194,7 +194,7 @@ window.keyLayout = (() => {
     if (!textHistory || !webKit()) return;
     const mac = /Mac/.test(navigator.platform);
     win.addEventListener("keydown", event => {
-      if (!event.defaultPrevented && !ignored(event) && shortcut(event, mac)) undo(event, mac);
+      if (!event.defaultPrevented && !event.altKey && !ignored(event) && shortcut(event, mac)) undo(event, mac);
     }, { signal: controller.signal });
   }
 
@@ -205,14 +205,21 @@ window.keyLayout = (() => {
     const state = {};
     win.addEventListener("keydown", event => {
       if (ignored(event)) return;
+      // Only Monaco needs the code of a Ctrl+Alt letter. Leave Alt out of the page fallback.
+      if (event.altKey) {
+        if (!mac && shortcut(event, mac) && letter(event.key)) correct(event, state);
+        return;
+      }
       if (letter(event.key)) state.latin = latin(event.key);
       // Cmd on a Mac, Ctrl on Linux.
       if (!shortcut(event, mac)) return;
       // The layout of the window of a Mac is not touched: WebKit gives the key code itself.
       if (!mac) correct(event, state);
-      // The page comes first: it may take the key for the history of the document. A listener
-      // added now is the last one of the bubbling phase and is not called for a stopped event:
-      // then it must not take the next key either.
+      // These dialogs stop every key before it reaches the window. Run field history after
+      // the nearest dialog's own handler, which can still cancel the key.
+      const dialog = event.target.closest?.("#queryDialog, #querySub, #formatDialog");
+      const scope = dialog && command(event, mac) ? dialog : win;
+      // Let the page take the key first. A stopped event must not leave a fallback for the next key.
       const fallback = next => {
         if (next !== event || event.defaultPrevented) return;
         if (mac && fieldBoundary(event)) return;
@@ -222,8 +229,8 @@ window.keyLayout = (() => {
         if (mac && panel && menuKey(event, panel)) return;
         undo(event, mac);
       };
-      win.addEventListener("keydown", fallback, { once: true });
-      setTimeout(() => win.removeEventListener("keydown", fallback));
+      scope.addEventListener("keydown", fallback, { once: true });
+      setTimeout(() => scope.removeEventListener("keydown", fallback));
     }, true);
   }
 

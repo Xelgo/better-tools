@@ -8,10 +8,11 @@ function roleFile(roleFqn) {
 export function registerRoleRightsTools(tool, fqn) {
   const object = fqn.refine((value) => value.split(".").length === 2, "Укажите Вид.Имя объекта");
   const roleFqn = object.refine((value) => value.startsWith("Role."), "Укажите Role.Имя роли");
+  const address = { objectFqn: fqn, right: z.string().min(1) };
 
   tool(
     "get_role_rights",
-    "Прочитать сохранённые права роли в конфигурации или расширении из list_projects. С objectFqn ответ ограничен объектом и его подчинёнными правами. objects и types показывают допустимые адреса и права, assigned содержит явные true и false, conditions — ограничения. Для записи используйте revision.",
+    "Прочитать права роли в конфигурации или расширении из list_projects. Фильтр objectFqn принимает объект верхнего уровня и включает его подчинённые объекты. В objects перечислены объекты верхнего уровня, в types — права по видам, в assigned — явные назначения по полным адресам, включая реквизиты. false означает явный запрет. В conditions сохранены ограничения и шаблоны. Для edit_role_rights используйте revision из ответа.",
     { roleFqn, objectFqn: object.optional() },
     async ({ projectName, roleFqn, objectFqn }, { api }) => {
       const doc = await api("document", roleFile(roleFqn));
@@ -45,16 +46,17 @@ export function registerRoleRightsTools(tool, fqn) {
 
   tool(
     "edit_role_rights",
-    "Записать отдельные флаги прав роли в выбранном проекте. Сначала вызовите get_role_rights. Передайте revision из ответа и changes с точными objectFqn, right и value (true или false). Если нужны связанные права из deps, укажите их явно в том же пакете. Весь пакет проверяется до записи. Меняются исходники проекта.",
+    "Изменить права роли в исходниках проекта. Передайте revision из get_role_rights. Для каждого элемента changes укажите objectFqn и right. Добавьте value (true разрешает, false явно запрещает) или op: \"unset\" для удаления назначения. После снятия запрета false настройки роли по умолчанию могут открыть доступ (см. flags). Поддерживаются объекты и их подчинённые элементы из редактора прав, включая обычные и стандартные реквизиты, табличные части и их поля, измерения, ресурсы, команды и операции. Пример адреса — Catalog.Товары.Attribute.Артикул. Укажите связанные изменения из deps явно. Весь пакет проверяется до записи. В ответе value равен null, если явного назначения нет.",
     {
       roleFqn,
       revision: z.string().regex(/^[a-f0-9]{64}$/u),
       changes: z
         .array(
-          z.strictObject({
-            objectFqn: object,
-            right: z.string().min(1),
-            value: z.boolean(),
+          z.xor([
+            z.strictObject({ ...address, value: z.boolean() }),
+            z.strictObject({ ...address, op: z.literal("unset") }),
+          ], {
+            error: 'Укажите адрес objectFqn из пар Вид.Имя через точку и право right. Добавьте либо value (true или false), либо op: "unset".',
           }),
         )
         .min(1)
@@ -69,7 +71,7 @@ export function registerRoleRightsTools(tool, fqn) {
         changes: changes.map(({ objectFqn, right }) => ({
           objectFqn,
           right,
-          value: doc.rights.assigned[objectFqn][right],
+          value: doc.rights.assigned[objectFqn]?.[right] ?? null,
         })),
       };
     },

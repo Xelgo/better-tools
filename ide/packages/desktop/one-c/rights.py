@@ -131,6 +131,14 @@ def empty(version):
     return codecs.BOM_UTF8 + "\r\n".join([*lines, "</Rights>"]).encode()
 
 
+class ProtectedRight(ValueError):
+    def __init__(self, addr, *, markup=False):
+        self.addr = addr
+        self.markup = markup
+        super().__init__(tr("Нельзя удалить право с комментариями") if markup else
+                         tr("Нельзя убрать запись с ограничениями. Укажите явное значение."))
+
+
 class Rights:
     def __init__(self, dump, rel, *, configuration=None):
         self.dump = dump
@@ -238,7 +246,7 @@ class Rights:
         expanded = set()
         values = {}
         additions = defaultdict(list)
-        remove = set()
+        remove = {}
         for addr, value in changes.items():
             el = self.cells.get(addr)
             if addr.startswith("#"):
@@ -274,7 +282,7 @@ class Rights:
                         )
                     ):
                         raise ValueError(tr("Нельзя убрать объект с ограничениями или дополнительными данными"))
-                    remove.add(self.paths[block])
+                    remove[self.paths[block]] = addr
                 else:
                     raise ValueError(tr("Проверьте состав роли"))
                 continue
@@ -282,9 +290,11 @@ class Rights:
                 raise ValueError(tr("Неизвестный объект или право — {addr}", {'addr': addr}))
             if value is None and el is not None:
                 entry = next(x for x in self.blocks[key].findall("right") if x.find("value") is el)
-                if entry.attrib or [x.tag for x in entry] != ["name", "value"]:
-                    raise ValueError(tr("Нельзя убрать запись с ограничениями. Укажите явное значение."))
-                remove.add(self.paths[entry])
+                if (entry.attrib or [x.tag for x in entry] != ["name", "value"]
+                        or (entry.text or "").strip()
+                        or any(x.attrib or len(x) or (x.tail or "").strip() for x in entry)):
+                    raise ProtectedRight(addr)
+                remove[self.paths[entry]] = addr
                 continue
             if type(value) is not bool:
                 raise ValueError(tr("Проверьте значение права"))
@@ -309,17 +319,17 @@ class Rights:
         edits = []
         for p, (start, end, left, right) in _spans(raw, values).items() if values else ():
             edits.append((start, end, left + values[p].replace("\n", newline).encode() + right))
-        targets = remove | set(inserts)
+        targets = remove.keys() | inserts.keys()
         first = self.root.find("restrictionTemplate")
         anchor = self.paths[first] if first is not None else "0"
         if new_objects:
             targets.add(anchor)
         if targets:
             spans = _spans(raw, targets, whole=True)
-            for p in remove:
+            for p, addr in remove.items():
                 start, end = spans[p]
-                if b"<!--" in raw[start:end]:
-                    raise ValueError(tr("Нельзя удалить право с комментариями"))
+                if raw.find(b"<!--", start, end) >= 0 or raw.find(b"<?", start, end) >= 0:
+                    raise ProtectedRight(addr, markup=True)
                 edits.append((start, end, b""))
             for p, entries in inserts.items():
                 start, end = spans[p]
