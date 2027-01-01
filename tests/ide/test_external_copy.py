@@ -116,6 +116,20 @@ class ExternalCopy(McpArea):
             with self.assertRaisesRegex(ValueError, "вне проекта"):
                 self.transfer(request)
 
+    def test_external_folder_inside_configuration(self):
+        self.transfer(self.request, self.transfer(self.request))
+        folder = self.main / "external"
+        with workspace_scope(self.ws):
+            create_external_folder(folder, "8.3.27.2130")
+        target = self.attach("externalFolder", folder, owner="main")
+        request = dict(path="DataProcessors/Проба.xml", target=target)
+        self.transfer(request, self.transfer(request))
+        self.assertTrue((folder / "Проба/Проба.xml").is_file())
+        plain = self.main / "plain"
+        plain.mkdir()
+        with self.assertRaisesRegex(ValueError, "вне проекта"):
+            self.transfer(dict(path="DataProcessors/Проба.xml", folder=str(plain)))
+
     def test_decomposed_form_and_existing_destination(self):
         name = normalize("NFD", "Май")
         write(self.outer, "Проба.xml", self.text(self.outer, "Проба.xml").replace(

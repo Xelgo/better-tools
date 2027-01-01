@@ -65,8 +65,14 @@ class SheetStructure(unittest.TestCase):
                     patch(raw, dict(shifts=[step(axis, 0, delete=delete)]))
         defaults = (b"<vg/><hg/><printArea><beginRow>-1</beginRow><endRow>-1</endRow></printArea>"
                     b"<repeatRows/><repeatColumns><beginColumn>-1</beginColumn></repeatColumns>")
+        printed = {
+            "row": b"<printArea><beginColumn>0</beginColumn><endColumn>1</endColumn></printArea>"
+                   b"<repeatColumns><beginColumn>0</beginColumn><endColumn>0</endColumn></repeatColumns>",
+            "col": b"<printArea><beginRow>0</beginRow><endRow>8</endRow></printArea>"
+                   b"<repeatRows><beginRow>0</beginRow><endRow>0</endRow><beginColumn>0</beginColumn></repeatRows>",
+        }
         for axis, other in [("row", b"hg"), ("col", b"vg")]:
-            group = b"<%s><b>1</b><e>2</e></%s>" % (other, other)
+            group = b"<%s><b>1</b><e>2</e></%s>" % (other, other) + printed[axis]
             raw = SAMPLES["Новый"].replace(b"</document>", defaults + group + b"</document>")
             result = project(patch(raw, dict(shifts=[step(axis, 0)])))
             self.assertEqual(result["height"] if axis == "row" else result["grids"][""]["size"], 11)

@@ -237,13 +237,13 @@ def externalize(workspace, source, file, project, group, request, view, preview)
         if (sources.external_bin(parent) or any(p.casefold() == ".git" for p in parent.parts)
                 or (parent / sources.EXTERNAL_FOLDER_MARKER).exists()):
             raise ValueError(tr("Выберите отдельную папку вне проекта."))
-    for entry in workspace.state["projects"]:
-        if entry["kind"] == "external" or entry == group:
-            continue
-        root = Path(entry["path"])
-        if parent.is_relative_to(root) or root.exists() and any(
-                path.exists() and os.path.samefile(path, root) for path in (parent, *parent.parents)):
-            raise ValueError(tr("Выберите отдельную папку вне проекта."))
+        for entry in workspace.state["projects"]:
+            if entry["kind"] == "external":
+                continue
+            root = Path(entry["path"])
+            if parent.is_relative_to(root) or root.exists() and any(
+                    path.exists() and os.path.samefile(path, root) for path in (parent, *parent.parents)):
+                raise ValueError(tr("Выберите отдельную папку вне проекта."))
     file = normalize("NFC", file)
     old = existing_name(Path(file).stem)
     kind = next((k for k in KINDS if object_path(k, old) == file), None)
