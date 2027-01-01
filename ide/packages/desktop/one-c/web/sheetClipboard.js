@@ -3,7 +3,8 @@ window.bindSheetClipboard = function({viewport,valid,readOnly,range,selection,ex
     row,columns,key,model,display,change}) {
   const sheetTsv="application/x-bettertools-sheet-tsv";
   const marker='id="bettertools-sheet-tsv"';
-  const needsMarker=text=>text.endsWith("\n") || !text.includes("\t") && (text.includes("\n") || text.startsWith('"'));
+  const needsMarker=text=>text==="" || text.endsWith("\n") ||
+    !text.includes("\t") && (text.includes("\n") || text.startsWith('"'));
   const focused=t=>document.activeElement===viewport && valid(t);
   function encodeField(value) {
     return /["\t\n\r]/.test(value) ? '"'+value.replaceAll('"','""')+'"' : value;
@@ -40,14 +41,13 @@ window.bindSheetClipboard = function({viewport,valid,readOnly,range,selection,ex
     if (!focused(active) || !e.clipboardData) return;
     e.preventDefault();
     const text=copyRange(active);
-    if (!text || !/[^\t\n]/.test(text)) return;
+    if (text===undefined) return;
     try {
       e.clipboardData.setData("text/plain",text);
       // Disambiguate a single column from unstructured multiline text.
       e.clipboardData.setData(sheetTsv,"1");
       // Clipboard.read() cannot see DataTransfer custom types. Keep a marker with the same copy.
-      if (needsMarker(text))
-        e.clipboardData.setData("text/html","<pre "+marker+">"+esc(text)+"</pre>");
+      if (needsMarker(text)) e.clipboardData.setData("text/html",htmlTable(text));
     } catch { status(tr("Не удалось скопировать ячейку"),true); }
   });
   function decodeRange(text,internal,height,width) {
@@ -67,6 +67,11 @@ window.bindSheetClipboard = function({viewport,valid,readOnly,range,selection,ex
       }
     }
     return rows;
+  }
+  function htmlTable(text) {
+    const cell=value=>"<td>"+esc(value).replaceAll("\n",'<br style="mso-data-placement:same-cell">')+"</td>";
+    const rows=decodeRange(text,true,Infinity,Infinity);
+    return "<table "+marker+">"+rows.map(values=>"<tr>"+values.map(cell).join("")+"</tr>").join("")+"</table>";
   }
   function paste(t,text,internal) {
     const {r,c}=range(t), gid=row(t,r).grid, updates={};
@@ -97,22 +102,30 @@ window.bindSheetClipboard = function({viewport,valid,readOnly,range,selection,ex
   }
   document.addEventListener("paste",e=>{
     const data=e.clipboardData;
-    if (!focused(active) || readOnly(active) || !data?.types.includes("text/plain")) return;
-    e.preventDefault();
+    if (!focused(active) || readOnly(active) || !data) return;
+    // GTK can omit the plain text target for an empty cell.
     const text=data.getData("text/plain");
-    paste(active,text,data.getData(sheetTsv) || needsMarker(text) && data.getData("text/html").includes(marker));
+    const internal=data.types.includes(sheetTsv) || needsMarker(text) && data.getData("text/html").includes(marker);
+    if (!internal && !data.types.includes("text/plain")) return;
+    e.preventDefault();
+    paste(active,text,internal);
   });
   // The WebView2 menu has no native Paste command. A late read must not follow the cursor.
   return async function pasteFromClipboard() {
     const t=active;
     if (!focused(t) || readOnly(t)) return;
     const {selection,end,band}=t;
-    const item=(await navigator.clipboard.read()).find(i=>i.types.includes("text/plain"));
-    if (!item) return;
-    const read=async type=>(await item.getType(type)).text();
-    const text=await read("text/plain");
-    const internal=needsMarker(text) && item.types.includes("text/html") && (await read("text/html")).includes(marker);
-    if (focused(t) && !readOnly(t) && t.selection===selection && t.end===end && t.band===band)
-      paste(t,text,internal);
+    const current=()=>focused(t) && !readOnly(t) && t.selection===selection && t.end===end && t.band===band;
+    for (const item of await navigator.clipboard.read()) {
+      const read=async type=>(await item.getType(type)).text();
+      const plain=item.types.includes("text/plain");
+      const text=plain ? await read("text/plain") : "";
+      const internal=item.types.includes(sheetTsv) ||
+        needsMarker(text) && item.types.includes("text/html") && (await read("text/html")).includes(marker);
+      if (!plain && !internal) continue;
+      if (current()) paste(t,text,internal);
+      return;
+    }
+    if (current()) status(tr("Вставка невозможна."));
   };
 };
