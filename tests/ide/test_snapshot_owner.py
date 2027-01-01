@@ -712,6 +712,30 @@ class SnapshotOwner(unittest.TestCase):
         self.assertEqual(self.update(ws, key), ("done", []))
         self.assertEqual(self.db.reads, reads)
 
+    def test_locked_row_does_not_hide_the_replacement(self):
+        ws = self.workspace()
+        key = self.bind(ws)
+        # A file of no object cannot be taken from the base: its row is locked.
+        write(self.root, "Catalogs/Товары/readme.txt", "Заметка")
+        write(self.root, MODULE, LOCAL)
+        write(self.db.trees[""], MODULE, REMOTE)
+        job = self.mcp_update(ws, action="start", confirm=True, applicationId=key)
+        self.assertEqual(job["state"], "review", job)
+        view = ws.platform.review
+        free = [i for i, change in enumerate(view.changes) if not change.locked]
+        self.assertEqual([view.rows[i]["file"] for i in free], [MODULE])
+        self.assertGreater(len(view.rows), len(free))
+        request = dict(op="databaseUpdate", projectName=job["projectName"], action="resolve",
+                       operationId=job["operationId"], reviewToken=job["reviewToken"], decision="project",
+                       confirm=True, selected=free)
+        preview = ws.change(request)
+        self.assertTrue(preview.get("nothingStarted"), preview)
+        self.assertEqual([row["path"] for row in preview["files"]], [MODULE])
+        self.assertEqual((self.root / MODULE).read_text("utf-8-sig"), LOCAL)
+        self.mcp_update(ws, **{k: v for k, v in request.items() if k not in ("op", "projectName")},
+                        replacementToken=preview["replacementToken"])
+        self.assertEqual((self.root / MODULE).read_text("utf-8-sig"), REMOTE)
+
     def test_changed_address_of_the_base(self):
         ws = self.workspace(self.outside)
         key, = self.synchronized(ws)

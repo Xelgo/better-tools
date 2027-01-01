@@ -343,6 +343,11 @@ export function addExamples(entry) {
     if (target?.kind === "slist" && target.tag === what)
       examples.push({ op: "add", what, id, value });
   }
+  if (owner?.kind === "snode" && entry.item.kind === "root") {
+    if (!entry.model.prefix)
+      examples.push({ op: "add", what: "total", value: { dataPath: "Количество", expression: "Сумма(Количество)" } });
+    examples.push({ op: "add", what: "group", id: entry.id, value: { field: "Товар" } });
+  }
   return examples;
 }
 
