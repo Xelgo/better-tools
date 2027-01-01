@@ -73,3 +73,24 @@
 #sheetProperties label {display:grid;grid-template-columns:1fr 180px;align-items:center;gap:15px}
 #sheetProperties>div {display:flex;gap:12px;justify-content:flex-end}
 #sheetProperties button[type=submit]{background:var(--accent);color:var(--bg);padding-inline:12px}
+#sheetPrintDialog {
+  width:min(1220px,95vw); height:92vh; padding:0; color:var(--fg); background:var(--bg);
+  border:1px solid var(--line); border-radius:8px;
+}
+#sheetPrintDialog[open] {display:flex;flex-direction:column}
+#sheetPrintDialog::backdrop {background:#17233755}
+#sheetPrintDialog .sheetBar {gap:8px}
+#printSetup {column-gap:12px}
+#sheetPrintDialog label {display:flex;gap:6px;align-items:center}
+#printSetup input[type=number] {width:68px}
+#printArea {width:108px}
+#printRepeat {width:70px}
+#printViewport {flex:1;min-height:0;overflow:auto;background:var(--sidebg);padding:16px}
+#printPage {position:relative;background:white;color:#111;box-shadow:0 2px 9px #17233733;margin-inline:auto;font:10pt Arial,sans-serif}
+#printContent {position:absolute;overflow:hidden;outline:1px dashed #838d9a}
+.printBand {position:absolute;overflow:hidden;transform-origin:top left;pointer-events:none}
+.printBand .mxCell {box-shadow:none}
+.printBand .mxCell.changed::before {display:none}
+#printPosition {font-variant-numeric:tabular-nums}
+#printError {margin:20px auto;text-align:center}
+.printNote {font-size:var(--control);color:var(--muted);padding:8px 12px;margin:0}

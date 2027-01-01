@@ -341,6 +341,7 @@
                 <button id="sheetBorders" aria-haspopup="dialog">Границы…</button>
                 <button id="sheetMerge" data-icon="table-cells-merge" title="Объединить выделенные ячейки (Shift и щелчок)"></button>
                 <button id="sheetSplit" data-icon="table-cells-split" title="Разделить ячейки"></button>
+                <button id="sheetPrint" aria-haspopup="dialog" title="Предварительный просмотр печати">Предпросмотр</button>
                 <button id="sheetProps" data-icon="table-properties" title="Размеры и расшифровка"></button>
                 <div class="fill"></div>
                 <input id="sheetSearch" type="search" placeholder="Найти в макете" aria-label="Найти в макете"/>
@@ -1124,6 +1125,37 @@
       <p id="preQuestion"></p>
       <div class="preButtons"><button id="preKeep" autofocus>Отмена</button><button id="preConfirm">Удалить</button></div>
     </dialog>
+    <dialog id="sheetPrintDialog" aria-labelledby="sheetPrintTitle">
+      <div class="wsBar">
+        <strong id="sheetPrintTitle">Предварительный просмотр печати</strong>
+        <div class="fill"></div>
+        <button id="sheetPrintClose" data-icon="x" title="Закрыть просмотр" aria-label="Закрыть просмотр"></button>
+      </div>
+      <div id="printSetup" class="sheetBar">
+        <label>Бумага<select id="printPaper"><option>A4</option><option>A3</option></select></label>
+        <label>Ориентация<select id="printSide"><option value="portrait">Книжная</option><option value="landscape">Альбомная</option></select></label>
+        <label>Поля, мм<input id="printMargin" type="number" min="0" max="90" value="10" required/></label>
+        <label>Масштаб печати, %<input id="printScale" type="number" min="25" max="400" value="100" required/></label>
+        <label>Область печати<input id="printArea" type="text" placeholder="Весь макет" maxlength="24"/></label>
+        <button id="printSelection">По выделению</button>
+        <label>Повторять строки<input id="printRepeat" type="text" placeholder="1:2" maxlength="14"/></label>
+      </div>
+      <div id="printViewport" tabindex="0">
+        <div id="printPage"><div id="printContent"></div></div>
+        <p id="printError" role="alert" hidden></p>
+      </div>
+      <div class="sheetBar">
+        <button id="printBack" data-icon="chevron-left" title="Предыдущая страница"></button>
+        <output id="printPosition" aria-live="polite"></output>
+        <button id="printForward" data-icon="chevron-right" title="Следующая страница"></button>
+        <div class="fill"></div>
+        <label>Масштаб просмотра<select id="printZoom">
+          <option value="fit">По ширине</option><option>50%</option><option>75%</option><option>100%</option>
+          <option>125%</option><option>150%</option><option>200%</option>
+        </select></label>
+      </div>
+      <p class="printNote">Показаны текущие ячейки макета без выполнения кода и подстановки параметров. Разбиение страниц в 1С и на принтере может отличаться.</p>
+    </dialog>
     <dialog id="sheetBorderDialog" aria-labelledby="sheetBorderHeading">
       <b id="sheetBorderHeading">Границы</b>
       <label>Линия
@@ -1595,6 +1627,7 @@
     <script src="support.js"></script>
     <script src="dcsVariants.js"></script>
     <script src="dcs.js"></script>
+    <script src="sheetPrint.js"></script>
     <script src="sheet.js"></script>
     <script src="roleMatrix.js"></script>
     <script src="rights.js"></script>
