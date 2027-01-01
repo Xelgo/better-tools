@@ -52,6 +52,43 @@ window.keyLayout = (() => {
     return !mac && key === "y" ? "redo" : "";
   }
 
+  /** An earlier line can be wider than the last one in an unwrapped textarea. */
+  function lastLineScroll(field) {
+    if (field.scrollWidth <= field.clientWidth) return 0;
+    const doc = field.ownerDocument, style = doc.defaultView.getComputedStyle(field);
+    const line = doc.createElement("span");
+    line.style.cssText = "position:fixed; visibility:hidden; white-space:pre; width:max-content";
+    for (const name of ["font", "letterSpacing", "tabSize", "paddingLeft", "paddingRight"]) line.style[name] = style[name];
+    line.textContent = field.value.slice(field.value.lastIndexOf("\n") + 1);
+    doc.body.append(line);
+    const width = line.offsetWidth;
+    line.remove();
+    return Math.max(0, width + 1 - field.clientWidth);
+  }
+
+  /** Cmd+Home and Cmd+End reach the ends of the whole text. Shift keeps the selection anchor. */
+  function fieldBoundary(event) {
+    if (event.key !== "Home" && event.key !== "End") return false;
+    const field = event.target.closest?.("input, textarea");
+    if (!field || field.closest(".monaco-editor") || field.selectionStart == null) return false;
+    const end = event.key === "End" ? field.value.length : 0;
+    const anchor = field.selectionDirection === "backward" ? field.selectionEnd : field.selectionStart;
+    if (event.shiftKey) {
+      field.setSelectionRange(Math.min(anchor, end), Math.max(anchor, end), end < anchor ? "backward" : "forward");
+    } else {
+      field.setSelectionRange(end, end);
+    }
+    // WebKit does not scroll a scripted selection into view.
+    if (field.tagName === "TEXTAREA") {
+      field.scrollTop = end ? field.scrollHeight : 0;
+      field.scrollLeft = end ? lastLineScroll(field) : 0;
+    } else {
+      field.scrollLeft = end ? field.scrollWidth : 0;
+    }
+    event.preventDefault();
+    return true;
+  }
+
   function undo(event, mac) {
     const field = event.target.closest?.("input, textarea");
     if (!field || field.readOnly || field.closest(".monaco-editor")) return;
@@ -119,6 +156,7 @@ window.keyLayout = (() => {
       // then it must not take the next key either.
       const fallback = next => {
         if (next !== event || event.defaultPrevented) return;
+        if (mac && fieldBoundary(event)) return;
         if (emptyCopy(event)) return;
         if (!mac && !panel && linuxEditorClipboard(event)) return;
         // In the main window the keys reach the menu by themselves.

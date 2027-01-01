@@ -90,6 +90,10 @@ pub fn folder(win: &Window, initial: &Path) -> Option<PathBuf> {
     choose(win, Mode::Folder, initial, &[])
 }
 
+#[cfg(target_os = "macos")]
+#[path = "close_alert.rs"]
+mod close_alert;
+
 struct ClosePrompt {
     warning: &'static str,
     cancel: &'static str,
@@ -121,14 +125,14 @@ impl ClosePrompt {
         }
     }
 
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     fn buttons(&self) -> rfd::MessageButtons {
         // The first button is the default. On Windows common-controls-v6
         // keeps the second custom button distinct from Escape and Alt+F4.
         rfd::MessageButtons::OkCancelCustom(self.cancel.into(), self.discard.into())
     }
 
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     fn show(&self, win: &Window) -> bool {
         use rfd::{MessageDialog, MessageLevel};
         let answer = MessageDialog::new().set_title("Better Tools IDE").set_parent(win)
@@ -137,9 +141,15 @@ impl ClosePrompt {
         self.discards(answer)
     }
 
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     fn discards(&self, answer: rfd::MessageDialogResult) -> bool {
         matches!(answer, rfd::MessageDialogResult::Custom(label) if label == self.discard)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn show(&self, win: &Window) -> bool {
+        let Some(mtm) = objc2::MainThreadMarker::new() else { return false };
+        close_alert::new(mtm, self.warning, self.cancel, self.discard).run(win)
     }
 
     #[cfg(target_os = "linux")]
@@ -484,7 +494,7 @@ mod tests {
                 assert_ne!(normal.warning, timeout.warning);
                 for prompt in [normal, timeout] {
                     assert_eq!((prompt.cancel, prompt.discard), (cancel, discard));
-                    #[cfg(not(target_os = "linux"))]
+                    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
                     {
                         use rfd::MessageDialogResult::*;
                         assert!(matches!(prompt.buttons(),
