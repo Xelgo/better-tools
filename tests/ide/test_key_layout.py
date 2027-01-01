@@ -153,6 +153,81 @@ class KeyLayout(Browser):
                         self.assertFalse(self.fire(page, code, key, key_code, **init)[2])
                         self.assertEqual(page.evaluate("commands"), [command])
 
+    def test_field_history_stops_at_the_next_field(self):
+        with self.session() as page:
+            self.native(page, GTK)
+            page.evaluate("""() => {
+                const a = document.createElement("textarea"), b = document.createElement("input");
+                b.value = "text";
+                document.body.append(a, b);
+                window.fields = [a, b];
+                a.focus();
+            }""")
+            page.keyboard.insert_text("msg")
+            page.evaluate("""() => {
+                fields[1].focus();
+                fields[1].setSelectionRange(1, 3, "backward");
+            }""")
+
+            def state():
+                return page.evaluate("""() => {
+                    const [a, b] = fields;
+                    return [a.value, b.value, document.activeElement === b,
+                            b.selectionStart, b.selectionEnd, b.selectionDirection];
+                }""")
+
+            before = state()
+            self.assertFalse(self.fire(page, "KeyZ", "я")[2])
+            self.assertEqual(state(), before)
+            page.keyboard.type("abc")
+            self.assertEqual(state()[:2], ["msg", "tabct"])
+            self.assertFalse(self.fire(page, "KeyZ", "z")[2])
+            self.assertEqual(state()[:3], ["msg", "text", True])
+            before = state()
+            self.assertFalse(self.fire(page, "KeyZ", "z")[2])
+            self.assertEqual(state(), before)
+            # Undo in the first field, then try to redo its step in the second one.
+            page.evaluate("fields[0].focus()")
+            self.assertFalse(self.fire(page, "KeyZ", "z")[2])
+            self.assertEqual(state()[:2], ["", "text"])
+            page.evaluate("fields[1].focus()")
+            before = state()
+            self.assertFalse(self.fire(page, "KeyY", "y")[2])
+            self.assertEqual(state(), before)
+            page.evaluate("fields[0].focus()")
+            self.assertFalse(self.fire(page, "KeyY", "y")[2])
+            self.assertEqual(state()[:2], ["msg", "text"])
+            self.assertFalse(self.fire(page, "KeyY", "y")[2])
+            self.assertEqual(state()[:3], ["msg", "text", False])
+            page.evaluate("fields[1].focus()")
+            self.assertFalse(self.fire(page, "KeyY", "y")[2])
+            self.assertEqual(state()[:3], ["msg", "tabct", True])
+
+    def test_panel_history_after_redraw(self):
+        with self.session() as page:
+            self.mac(page)
+            panel = self.panel(page)
+            panel.locator("#filter").focus()
+            panel.keyboard.insert_text("abc")
+            panel.evaluate("""() => {
+                const input = document.createElement("input");
+                input.id = "changing";
+                document.body.append(input);
+                input.focus();
+            }""")
+            panel.keyboard.insert_text("xyz")
+            panel.evaluate("""() => {
+                const old = document.querySelector("#changing"), next = old.cloneNode();
+                old.replaceWith(next);
+                next.focus();
+            }""")
+            self.assertFalse(self.meta(panel, "KeyZ", "z"))
+            self.assertEqual(panel.locator("#filter").input_value(), "abc")
+            expect(panel.locator("#changing")).to_be_focused()
+            panel.locator("#filter").focus()
+            self.assertFalse(self.meta(panel, "KeyZ", "z"))
+            self.assertEqual(panel.locator("#filter").input_value(), "")
+
     def mac(self, page):
         self.native(page, MAC)
         open_module(page, COMMON)
