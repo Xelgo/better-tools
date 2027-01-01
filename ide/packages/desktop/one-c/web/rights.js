@@ -775,7 +775,7 @@ window.roleEditor = (() => {
     if (roles.length && t.n.top && !project.project.externalFolder) {
       const button = document.createElement("button");
       button.textContent = tr("Изменить права ролей…");
-      button.onclick = () => openRoleMatrix(t, roles, items, {label, dependentChanges, prepare});
+      button.onclick = () => openRoleMatrix(t, roles, items, {label, dependentChanges, prepare}).catch(err => status(err.message, true));
       host.append(button);
     }
     for (const item of items) objectLink(host, item.name, item.detail, () => open(item.target), { kind: "Role" });

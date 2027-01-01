@@ -1,4 +1,4 @@
-window.openRoleMatrix = function (t, roles, items, {label, dependentChanges, prepare}) {
+window.openRoleMatrix = async function (t, roles, items, {label, dependentChanges, prepare}) {
   const dialog = document.createElement("dialog");
   dialog.id = "roleMatrix";
   dialog.innerHTML = '<header><b></b><select></select><button data-more></button></header>' +
@@ -124,7 +124,10 @@ window.openRoleMatrix = function (t, roles, items, {label, dependentChanges, pre
   find("p").textContent = tr("Прочерк означает, что право не задано. Внизу показаны все изменения, включая зависимые.");
   picker.add(new Option(tr("Добавить роль…"), ""));
   for (const role of roles) picker.add(new Option(role.label, role.path));
-  picker.onchange = () => { if (picker.value) load([roles.find(r => r.path === picker.value)]); };
+  picker.onchange = async () => {
+    const role = roles.find(r => r.path === picker.value);
+    if (role) await load([role]);
+  };
   more.textContent = tr("Ещё роли");
   more.onclick = () => load(pending.slice(0, 20));
   close.textContent = tr("Отмена");
@@ -164,5 +167,5 @@ window.openRoleMatrix = function (t, roles, items, {label, dependentChanges, pre
   document.body.append(dialog);
   dialog.showModal();
   refresh();
-  load(pending.slice(0, 20));
+  await load(pending.slice(0, 20));
 };
