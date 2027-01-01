@@ -265,34 +265,37 @@ window.queryCheck = (() => {
   const index = (names) => new Map(names.map((name) => [low(name), name]));
 
   // The table of a query: its fields when all of them are known, or the part of the name that is missing.
-  async function describe(name, { inventory, complete, common }) {
+  async function describe(name, { inventory, complete, linked, common }) {
     const [kind, object, part, more] = name.split(".");
     // The first word is always a kind of a table, so a kind with a wrong letter is a mistake in any project.
     if (object && !kinds.has(low(kind)) && nearest(kind, Object.values(types))) return { missing: 0, names: Object.values(types) };
-    if (!complete || !object || more || !kinds.has(low(kind)) || /^[a-z]/i.test(kind)) return {};
+    if ((!complete && !linked) || !object || more || !kinds.has(low(kind)) || /^[a-z]/i.test(kind)) return {};
     const same = low(kind + "." + object), own = low(kind) + ".";
-    const node = inventory.find((t) => low(t.name) === same)?.node;
+    const table = inventory.find((t) => low(t.name) === same);
+    const node = table?.node;
+    if (!node && !complete) return {};
     if (!node) return { missing: 1, names: inventory.filter((t) => low(t.name).startsWith(own)).map((t) => t.name.slice(own.length)) };
-    let groups;
+    let members;
     try {
-      groups = await bslContext.expandMetadata(node);
+      members = (await window.queryMetadata.members(table)).fields;
     } catch {
       return {};
     }
-    const labels = (list) => (list || []).filter((g) => !["Form", "Command", "Template"].includes(g.type)).flatMap((g) => g.children || []);
-    const members = labels(groups), sections = members.filter((n) => n.kind === "TabularSection");
+    const sections = members.filter(n => n.columns);
     const known = (...names) => ({ fields: index([...englishFields, ...common, ...names.flat()]) });
-    const fields = members.map((n) => n.label);
+    const sectionFields = s => known(["Ссылка", "НомерСтроки", "Представление"], [...s.columns.values()].map(f => f.name));
+    const fields = members.map((n) => n.name);
     if (node.kind === "Enum" && !part) return { values: index(fields) };
     if (objects.has(node.kind)) {
-      if (!part) return known(objectFields, fields);
-      const section = sections.find((n) => low(n.label) === low(part));
-      if (section) return known(["Ссылка", "НомерСтроки", "Представление"], labels(section.children).map((n) => n.label));
+      if (!part) return { ...known(objectFields, fields), sections: new Map(sections.map(s =>
+        [low(s.name), sectionFields(s)])) };
+      const section = sections.find((n) => low(n.name) === low(part));
+      if (section) return sectionFields(section);
       // The documentation gives no list of the tables of a business process.
-      return node.kind === "BusinessProcess" || objectTables.has(low(part)) || /^[a-z]/i.test(part) ? {} : { missing: 2, names: sections.map((n) => n.label) };
+      return node.kind === "BusinessProcess" || objectTables.has(low(part)) || /^[a-z]/i.test(part) ? {} : { missing: 2, names: sections.map((n) => n.name) };
     }
     if (!virtual[node.kind] || (part && !virtual[node.kind].includes(low(part)))) return {};
-    const resources = part && node.kind === "AccumulationRegister" ? members.filter((n) => n.kind === "Resource").map((n) => n.label) : [];
+    const resources = part && node.kind === "AccumulationRegister" ? members.filter((n) => n.kind === "Resource").map((n) => n.name) : [];
     return known(registerFields, fields, periods.map((p) => "Период" + p), resources.flatMap((r) => suffixes.map((s) => r + s)));
   }
 
@@ -374,7 +377,23 @@ window.queryCheck = (() => {
       const target = (x) => (x?.type === "CompoundIdentifier" ? object(x.parts.map(read)) : {});
       if (node.type === "Select") select(node, scope);
       else if (node.type === "Identifier" || node.type === "CompoundIdentifier") field(node, scope);
-      else if (node.type === "TableProjection") walk(node.expression, scope);
+      else if (node.type === "TableProjection") {
+        walk(node.expression, scope);
+        const parts = node.expression.parts?.map(read);
+        if (parts?.length !== 2) return;
+        const [owner, section] = parts.map(p => low(p.name));
+        const source = scope.sources.get(owner)?.sections?.get(section);
+        if (!source) return;
+        // A bare column belongs to the nested table, a qualified expression
+        // may also refer to the outer query. Skip ambiguous computed paths.
+        for (const { expression } of node.fields) {
+          const path = expression.parts?.map(read);
+          const column = expression.type === "Identifier" ? read(expression.name) :
+            path?.length === 2 && low(path[0].name) === section ? path[1] : null;
+          if (column && column.name !== "*" && !source.fields.has(low(column.name)))
+            unknown(tr("Поле не найдено:"), column, source.fields.values());
+        }
+      }
       else if (node.type === "BinaryOp" && node.operator === "REFS") {
         walk(node.left, scope);
         target(node.right);

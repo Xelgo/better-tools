@@ -354,7 +354,7 @@ class DynamicList(unittest.TestCase):
         row.dblclick()
         page.check("#listManual")
         page.click("#listBuilder")
-        expect(page.locator("#queryTables button")).to_have_count(1)
+        expect(page.locator("#queryTables .qtable")).to_have_count(1)
         page.click("#queryCancel")
         page.uncheck("#listRead")
         page.click("#listText")
@@ -366,7 +366,7 @@ class DynamicList(unittest.TestCase):
         page.click("#queryApply")
         expect(page.locator("#listQuery")).to_have_value(QUERY)
         page.click("#listBuilder")
-        expect(page.locator("#queryTables button")).to_have_count(2)
+        expect(page.locator("#queryTables .qtable")).to_have_count(2)
         page.click("#queryCancel")
         expect(page.locator("#listQuery")).to_have_value(QUERY)
         with page.expect_request(lambda req: req.url.endswith("/api/events") and req.method == "POST") as event:

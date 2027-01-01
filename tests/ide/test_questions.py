@@ -519,7 +519,7 @@ class Questions(Browser):
             page.fill("#querySearch", CATALOG)
             page.locator("#queryDialog").get_by_text("Справочник." + CATALOG, exact=True).first.dblclick()
             page.locator("#queryFields").get_by_text("Ссылка", exact=True).dblclick()
-            tables = page.locator("#queryTables button")
+            tables = page.locator("#queryTables .qtable")
             expect(tables).to_have_count(1)
             page.click("#queryDeleteSource")
             found = self.question(page, "Конструктор запроса")
