@@ -37,7 +37,7 @@ window.createQueryControls = (ctx) => {
     };
     return node;
   }
-  function moveButtons(list, item, remove, paint) {
+  function moveButtons(list, item, remove, paint, commit = true) {
     const box = el("div", "buttons");
     for (const dir of [-1, 1]) {
       const b = button(
@@ -47,7 +47,7 @@ window.createQueryControls = (ctx) => {
           list.splice(i, 1);
           list.splice(i + dir, 0, item);
           paint();
-          preview();
+          if (commit) preview();
         },
         dir < 0 ? "arrow-up" : "arrow-down",
         dir < 0 ? tr("Выше") : tr("Ниже"),
@@ -61,7 +61,7 @@ window.createQueryControls = (ctx) => {
         () => {
           remove();
           paint();
-          preview();
+          if (commit) preview();
         },
         "x",
         tr("Убрать"),

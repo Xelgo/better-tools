@@ -43,6 +43,7 @@ window.createQueryHints = (ctx, ui, fetchTable) => {
     const { node, result } = request;
     const { start, end, selected } = result;
     let template = item.template ?? item.label;
+    if (template.endsWith(".(|)") && /^\s*\./.test(node.value.slice(end))) template = item.label;
     if (template.includes("(") && !selected && node.value[end] === "(")
       template = template.split("(")[0].trimEnd();
     const [left, right] = template.split("|");
@@ -52,6 +53,7 @@ window.createQueryHints = (ctx, ui, fetchTable) => {
     node.setRangeText(left + argument + (right ?? ""), start, end, "end");
     node.setSelectionRange(caret, caret);
     node.dispatchEvent(new Event("input", { bubbles: true }));
+    if (template.endsWith(".(|)")) show(node);
   }
   function highlight(i, scroll) {
     choices[index]?.row.setAttribute("aria-selected", "false");

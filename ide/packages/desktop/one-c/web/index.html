@@ -1394,11 +1394,11 @@
             <button id="queryUnused" title="Удалить неиспользуемые таблицы" data-icon="list-minus"></button>
             <button id="queryParams" title="Параметры виртуальной таблицы">ƒ</button>
             <button id="queryDeleteSource" title="Удалить таблицу" data-icon="trash-2"></button></div>
-            <div id="queryTables" class="qlist"></div>
-            <div class="qbar"><b>Поля таблицы</b><div class="fill"></div>
-              <button id="queryAddAll">Все</button><button id="queryAddField" title="Добавить поле" data-icon="arrow-right"></button>
+            <div class="qbar qfilter">
+              <input type="search" id="queryFieldSearch" placeholder="Найти поле" aria-label="Найти поле">
+              <button id="queryAddAll" title="Добавить все поля">Все</button><button id="queryAddField" title="Добавить поле" data-icon="arrow-right"></button>
             </div>
-            <div id="queryFields" class="qlist"></div>
+            <div id="queryFields" class="qlist"><div id="queryTables"></div></div>
           </div>
           <div class="qtransfer" id="queryFieldActions"></div>
           <div class="qcol">
@@ -1568,10 +1568,13 @@
     <script src="queryCheck.js"></script>
     <script src="queryBatch.js"></script>
     <script src="querySyntax.js"></script>
+    <script src="queryMetadata.js"></script>
     <script src="queryCompletion.js"></script>
     <script src="queryHints.js"></script>
     <script src="queryControls.js"></script>
     <script src="queryPages.js"></script>
+    <script src="queryFieldPicker.js"></script>
+    <script src="queryProjection.js"></script>
     <script src="querySources.js"></script>
     <script src="query.js"></script>
     <script src="moduleEvents.js"></script>
