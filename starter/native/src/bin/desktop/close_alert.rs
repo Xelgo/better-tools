@@ -34,6 +34,8 @@ pub fn new(mtm: MainThreadMarker, warning: &str, cancel: &str, discard: &str) ->
     // NSAlert returns the button's tag, even if AppKit rearranges the buttons.
     stay.setTag(10);
     discard.setTag(11);
+    // With keyboard navigation on, Space presses the focused button.
+    alert.window().setInitialFirstResponder(Some(&stay));
     CloseAlert {
         alert,
         cancel: stay,

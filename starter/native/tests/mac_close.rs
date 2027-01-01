@@ -151,6 +151,8 @@ fn exercise(
     let owner = parent.ns_window().cast::<objc2_app_kit::NSWindow>();
     let positions = Rc::new(Cell::new(None));
     let seen = positions.clone();
+    let safe_focus = Rc::new(Cell::new(false));
+    let focused = safe_focus.clone();
     let sheet = prompt.clone();
     let drive = timer(0.0, move || {
         let app = NSApplication::sharedApplication(mtm);
@@ -169,6 +171,12 @@ fn exercise(
         window.contentView().unwrap().layoutSubtreeIfNeeded();
         let position = |button: &NSButton| button.convertRect_toView(button.bounds(), None).origin;
         seen.set(Some((position(&sheet.cancel), position(&sheet.discard))));
+        focused.set(window.initialFirstResponder().is_some_and(|view| {
+            std::ptr::eq(
+                Retained::as_ptr(&view).cast::<NSButton>(),
+                Retained::as_ptr(&sheet.cancel),
+            )
+        }));
         match answer {
             Answer::Key(key, code) => {
                 let key = NSString::from_str(key);
@@ -191,6 +199,7 @@ fn exercise(
     assert!(deadline.isValid(), "No response to {answer:?}");
     deadline.invalidate();
     let (a, b) = positions.get().expect("Expected a sheet on the IDE window");
+    assert!(safe_focus.get(), "Focus must start on the safe button");
     // Window coordinates grow upwards. The default is above or to the right.
     assert!(
         a.y > b.y || (a.y == b.y && a.x > b.x),
