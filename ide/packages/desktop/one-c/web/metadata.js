@@ -493,7 +493,10 @@ window.metadataTools = (() => {
       purposeOptions(box, purposes, ["Catalog","Document"].includes(t?.n.kind) ? "OBJECT" : "CUSTOM");
       box.onchange = () => {
         const purpose = box.querySelector(":checked").value;
-        field("Default").checked = false;
+        const slot = form && t.doc.formSlotsByPurpose?.[purpose];
+        const assigned = slot && property(slot);
+        const currentDefault = assigned && valueOfProp(t, assigned);
+        field("Default").checked = !!slot && !currentDefault && !t.doc.inheritedFormDefaults?.includes(slot);
         const fields = field("Fields");
         const names = form && t.doc.formFields?.[purpose];
         fields.hidden = !names;
@@ -502,7 +505,7 @@ window.metadataTools = (() => {
           const optional = purpose === "LIST" || purpose.endsWith("CHOICE") ? t.doc.optionalChoiceFields : [];
           catalogFormFields.render(fields, names, t.doc, checked, optional);
         }
-        showField("Default", form && !["CUSTOM","RECORD_SET"].includes(purpose));
+        showField("Default", !!slot);
         if (form && t.n.kind === "Document" && (!name.value || name.value === suggested)) {
           const base = {OBJECT:"ФормаДокумента",LIST:"ФормаСписка",CHOICE:"ФормаВыбора",CUSTOM:"Форма"}[purpose];
           const used = new Set((t.n.children.find(g => g.type === "Form")?.children || []).map(n => n.label.toLowerCase()));
@@ -555,6 +558,10 @@ window.metadataTools = (() => {
         }
         const file = upload.disabled ? null : upload.files[0];
         if (separate()) {
+          if (spec.kind === "Form" && t.dirty && !t.saving) {
+            const error = await saveTab(t);
+            if (error) throw Error(error);
+          }
           if (t.dirty || t.saving) throw Error(tr("Сначала сохраните изменения владельца."));
           t.saving = true;
           try {

@@ -179,6 +179,8 @@ window.ideSettings = (() => {
       return;
     }
     const [id] = command;
+    // The spreadsheet owns Bold only while the grid has keyboard focus.
+    if (id === "sidebar" && bindings[id] === defaults[id] && e.target.id === "sheetViewport") return;
     // Keep Monaco's built-in navigation and choice of definitions on the default key.
     if (id === "definition" && key === defaults.definition) return;
     if ((id === "definition" || id === "findUsages" && !navigator) && !module) return;

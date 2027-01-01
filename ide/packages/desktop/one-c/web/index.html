@@ -329,20 +329,8 @@
                 <button id="sheetRename" title="Переименовать область" data-icon="pencil"></button>
                 <button id="sheetRemove" title="Удалить имя области" data-icon="trash-2"></button>
                 <span class="sep"></span>
-                <input id="sheetSize" type="number" title="Размер шрифта" aria-label="Размер шрифта" min="1" max="200"/>
-                <button id="sheetBold" data-icon="bold" title="Полужирный"></button>
-                <button id="sheetItalic" data-icon="italic" title="Курсив"></button>
-                <button id="sheetUnderline" data-icon="underline" title="Подчёркнутый"></button>
-                <span class="sep"></span>
-                <button id="sheetLeft" data-meaning="align" data-icon="align-left" title="Слева"></button>
-                <button id="sheetCenter" data-icon="align-center" title="По центру"></button>
-                <button id="sheetRight" data-meaning="align" data-icon="align-right" title="Справа"></button>
-                <button id="sheetWrap" data-icon="wrap-text" title="Переносить текст"></button>
-                <button id="sheetBorders" aria-haspopup="dialog">Границы…</button>
-                <button id="sheetMerge" data-icon="table-cells-merge" title="Объединить выделенные ячейки (Shift и щелчок)"></button>
-                <button id="sheetSplit" data-icon="table-cells-split" title="Разделить ячейки"></button>
-                <button id="sheetPrint" aria-haspopup="dialog" title="Предварительный просмотр печати">Предпросмотр</button>
-                <button id="sheetProps" data-icon="table-properties" title="Размеры и расшифровка"></button>
+                <button id="sheetGridLines" data-icon="grid-3x3" title="Показать сетку"></button>
+                <button id="sheetPrint" aria-haspopup="dialog" title="Предварительный просмотр печати"><span data-icon="printer"></span>Предпросмотр</button>
                 <div class="fill"></div>
                 <input id="sheetSearch" type="search" placeholder="Найти в макете" aria-label="Найти в макете"/>
                 <button id="sheetNext" data-icon="arrow-down" title="Найти далее (Enter)"></button>
@@ -354,6 +342,34 @@
                   <option value="125">125%</option><option value="150">150%</option><option value="200">200%</option>
                 </select>
               </div>
+              <div class="sheetBar" id="sheetFormat">
+                <input id="sheetFace" list="sheetFonts" aria-label="Шрифт" title="Шрифт" maxlength="128"/>
+                <datalist id="sheetFonts">
+                  <option>Arial</option><option>Calibri</option><option>Courier New</option><option>Georgia</option>
+                  <option>Microsoft Sans Serif</option><option>Tahoma</option><option>Times New Roman</option><option>Verdana</option>
+                </datalist>
+                <input id="sheetSize" type="number" title="Размер шрифта" aria-label="Размер шрифта" min="1" max="200"/>
+                <button id="sheetBold" data-icon="bold" title="Полужирный"></button>
+                <button id="sheetItalic" data-icon="italic" title="Курсив"></button>
+                <button id="sheetUnderline" data-icon="underline" title="Подчёркнутый"></button>
+                <button id="sheetStrikeout" data-icon="strikethrough" title="Зачёркнутый"></button>
+                <label class="mxColor" title="Цвет текста"><span data-icon="baseline"></span><input id="sheetTextColor" type="color" aria-label="Цвет текста"/></label>
+                <label class="mxColor" title="Цвет фона"><span data-icon="paint-bucket"></span><input id="sheetBackColor" type="color" aria-label="Цвет фона"/></label>
+                <span class="sep"></span>
+                <button id="sheetLeft" data-meaning="align" data-icon="align-left" title="Слева"></button>
+                <button id="sheetCenter" data-icon="align-center" title="По центру"></button>
+                <button id="sheetRight" data-meaning="align" data-icon="align-right" title="Справа"></button>
+                <span class="sep"></span>
+                <button id="sheetTop" data-icon="align-vertical-justify-start" title="По верхнему краю"></button>
+                <button id="sheetMiddle" data-icon="align-vertical-justify-center" title="По середине"></button>
+                <button id="sheetBottom" data-icon="align-vertical-justify-end" title="По нижнему краю"></button>
+                <button id="sheetWrap" data-icon="wrap-text" title="Переносить текст"></button>
+                <span class="sep"></span>
+                <button id="sheetBorders" aria-haspopup="dialog" title="Границы"><span data-icon="grid-2x2"></span>Границы…</button>
+                <button id="sheetMerge" data-icon="table-cells-merge" title="Объединить выделенные ячейки (Shift и щелчок)"></button>
+                <button id="sheetSplit" data-icon="table-cells-split" title="Разделить ячейки"></button>
+                <button id="sheetProps" title="Размеры и расшифровка"><span data-icon="table-properties"></span>Свойства</button>
+              </div>
               <div class="sheetBar">
                 <output id="sheetAddress"></output>
                 <select id="sheetType" aria-label="Заполнение">
@@ -361,6 +377,7 @@
                   <option value="Template">Шаблон</option>
                 </select>
                 <textarea id="sheetValue" aria-label="Значение ячейки" rows="1" spellcheck="false"></textarea>
+                <output id="sheetSelection"></output>
                 <span id="sheetLock" hidden></span>
               </div>
               <div id="sheetViewport" tabindex="0" aria-label="Табличный документ">
@@ -1180,6 +1197,8 @@
         <label>Имя области<input id="sheetName" required pattern="[a-zA-Zа-яА-ЯёЁ_][a-zA-Zа-яА-ЯёЁ_0-9]*"/></label>
         <label>Высота строки<input id="sheetHeight" type="number" min="1" max="6000" placeholder="Авто"/></label>
         <label>Ширина колонки<input id="sheetWidth" type="number" min="1" max="6000"/></label>
+        <label>Отступ<input id="sheetIndent" type="number" min="0" max="100"/></label>
+        <label>Формат значения<input id="sheetNumberFormat" maxlength="1024" placeholder="ЧДЦ=2"/></label>
         <label>Расшифровка<input id="sheetDetail"/></label>
         <div><button type="button" id="sheetCancel">Отмена</button><button type="submit">Применить</button></div>
       </form>
@@ -1631,6 +1650,8 @@
     <script src="dcsVariants.js"></script>
     <script src="dcs.js"></script>
     <script src="sheetPrint.js"></script>
+    <script src="sheetLayout.js"></script>
+    <script src="sheetInteraction.js"></script>
     <script src="sheet.js"></script>
     <script src="roleMatrix.js"></script>
     <script src="rights.js"></script>

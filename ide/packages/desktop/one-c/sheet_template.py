@@ -75,7 +75,7 @@ def read(dump, body, revision):
 def cell_view(sheet, grid, row, cell, y, x, length):
     number_format = ''
     formats = sheet['formats']
-    for index in (sheet['default'], grid['cols'].get(x, 0), row.get('f', 0), cell['f']):
+    for index in (sheet['default'], grid.get('f', 0), grid['cols'].get(x, 0), row.get('f', 0), cell['f']):
         if 0 <= index < len(formats):
             number_format = formats[index].get('format', number_format)
     result = dict(row=y + 1, column=x + 1, type=cell['type'], readOnly=cell['special'])
