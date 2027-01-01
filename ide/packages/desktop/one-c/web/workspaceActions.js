@@ -299,7 +299,7 @@ window.workspaceActions = ({
     const image = nodeIcon(glyph, cls);
     return adopted(n) ? borrowedIcon(image, tr("Заимствовано из основной конфигурации")) : image;
   }
-  async function openOriginal(n) {
+  async function resolveOriginal(n) {
     const serial = ++treeRequest;
     const path = n.owner || n.path;
     const result = await post({op:"original", path, ref:n.ref || "", kind:n.kind, name:n.label});
@@ -315,7 +315,11 @@ window.workspaceActions = ({
     if (!target || target.kind !== result.kind || target.label !== result.name ||
         (target.supportId && result.uuid && target.supportId !== result.uuid))
       throw Error(tr("Исходный объект изменился. Обновите навигатор и повторите переход."));
-    await showInTree(target, true);
+    return target;
+  }
+  async function openOriginal(n) {
+    const target = await resolveOriginal(n);
+    if (target) await showInTree(target, true);
   }
   function originalAction(n) {
     if (!adopted(n)) return;
@@ -430,6 +434,6 @@ window.workspaceActions = ({
     else if (kind !== "configuration" && owners.length) $("wsParent").focus();
   }
   return {detail, menuAt, gitActions, contextSettings, contextGroup, contextProjects, metadataLabel, metadataTitle, metadataIcon, adopted, projectSettings,
-    originalAction, offerLanguage, borrowTargets, borrow, borrowType, borrowFormAttribute, borrowMenu, borrowShortcut,
+    originalAction, resolveOriginal, offerLanguage, borrowTargets, borrow, borrowType, borrowFormAttribute, borrowMenu, borrowShortcut,
     borrowHandler};
 };

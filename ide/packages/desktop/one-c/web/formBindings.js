@@ -435,6 +435,37 @@ window.formBindings = (() => {
     if (active !== t || t.doc !== doc) throw Error(tr("Форма изменилась. Повторите действие."));
     await formElementsDraft.editCommand(t, {name: node.name, remove: true});
   }
+  async function openSourceAction(t, name) {
+    const doc = t.doc;
+    const source = await projects.resolveOriginal(t.n);
+    if (!source || active !== t || t.doc !== doc) return;
+    if (!source.children) await bslContext.expandMetadata(source);
+    if (active !== t || t.doc !== doc) return;
+    await openHandler(t, name, true, source);
+  }
+
+  function buttonActions(t, button, add) {
+    if (button.kind !== "Button") return;
+    const match = /^Form\.Command\.([^.]+)$/i.exec(formProp(t, button, "CommandName"));
+    if (!match) return;
+    const linked = n => n.kind === "Command" && n.name.toLowerCase() === match[1].toLowerCase();
+    const node = t.doc.nodes.find(linked) || t.doc.baseFormMembers?.find(linked);
+    if (!node) return;
+    const inherited = node.extensionOrigin === "source";
+    add(tr("Перейти к команде формы"), "arrow-up-right", false, () => {
+      t.dataPane = "Команды";
+      t.dataQuery = "";
+      t.changedFormOnly = false;
+      if (inherited) selectItem(t, node.parent, true, true, null, node);
+      else selectItem(t, node.id);
+      $("formData").querySelector('[data-field="' + CSS.escape(node.id) + '"]')?.focus();
+    });
+    const handler = formProp(t, node, "Action");
+    add(tr("Перейти к обработчику"), "code", !handler, () => {
+      if (inherited) openSourceAction(t, handler).catch(error);
+      else openHandler(t, handler, true).catch(error);
+    });
+  }
   function commandActions(t, node) {
     const locked = !writable(t, node) || t.previewing || t.saving;
     const handler = node && formProp(t, node, "Action");
@@ -481,5 +512,5 @@ window.formBindings = (() => {
     }
     host.prepend(bar);
   }
-  return { toolbar, commands, launch, syncModule, callFields, actionField, commandActions };
+  return { toolbar, commands, launch, syncModule, callFields, actionField, commandActions, buttonActions };
 })();

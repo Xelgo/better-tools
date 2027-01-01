@@ -967,6 +967,28 @@ class BorrowForm(McpArea):
             '<Command name="Проба" id="1">', '<Command name="Проба" id="1"><Action>ОбработкаПробы</Action>'))
         write(self.src, MODULE, "&НаКлиенте\nПроцедура ОбработкаПробы(Команда)\nКонецПроцедуры\n")
 
+    def test_button_navigation(self):
+        self.command_form()
+        write(self.src, BODY, self.text(self.src, BODY).replace(
+            '<Button name="Проба" id="3">', '<Button name="Кнопка" id="3"><CommandName>Form.Command.Проба</CommandName>'))
+        self.add(fqn=FQN, mainAttribute="Layout")
+        before = files(self.ext), files(self.src)
+        with self.page() as page:
+            for prefix in (f"@{self.target}/", ""):
+                page.evaluate("path => window.openReference(path)", prefix + FORM + ".xml")
+                page.wait_for_function("path => active?.mode === 'form' && active.ready && active.path === path",
+                                       arg=prefix + BODY)
+                button = page.locator("#outline [data-ref]").filter(has_text="Кнопка").last
+                button.click(button="right")
+                page.locator("#context").get_by_text("Перейти к команде формы", exact=True).click()
+                expect(page.locator("#formData .picked [data-field]")).to_have_text("Проба")
+                button.click(button="right")
+                page.locator("#context").get_by_text("Перейти к обработчику", exact=True).click()
+                page.wait_for_function("p => active?.path === p && editor.getPosition()?.lineNumber === 2", arg=MODULE)
+                self.assertFalse(page.evaluate("tabs.some(t => t.dirty)"))
+                page.evaluate("editor.setPosition({lineNumber:1, column:1})")
+        self.assertEqual((files(self.ext), files(self.src)), before)
+
     def designer_menu(self, page):
         """The context menu of the selected command in the form designer of the source configuration."""
         page.evaluate("path => window.openReference(path)", FORM + ".xml")

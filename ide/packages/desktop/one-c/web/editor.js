@@ -81,8 +81,8 @@ function readBslVariables(text, line, children, continuing, scope) {
   return continuing;
 }
 
-window.openHandler = async function openHandler(t, name, command = false) {
-  const m = t.n.children?.find((n) => n.kind === "bsl");
+window.openHandler = async function openHandler(t, name, command = false, form = t.n) {
+  const m = form.children?.find((n) => n.kind === "bsl");
   if (command) {
     // 先在当前模型中查找过程，避免在绑定失效时切换到空编辑器。
     const tab = m && getDraft(m, "bsl");
