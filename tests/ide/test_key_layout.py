@@ -181,7 +181,7 @@ class KeyLayout(Browser):
             before = state()
             self.assertFalse(self.fire(page, "KeyZ", "я")[2])
             self.assertEqual(state(), before)
-            page.keyboard.type("abc")
+            page.keyboard.insert_text("abc")
             self.assertEqual(state()[:2], ["msg", "tabct"])
             page.evaluate("fields[1].setSelectionRange(0, 0)")
             page.keyboard.insert_text("1")
