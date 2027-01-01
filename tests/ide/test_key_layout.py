@@ -360,6 +360,13 @@ class KeyLayout(Browser):
                     # A field keeps its own copy of nothing, and so does a selected text.
                     self.assertFalse(self.press(page, "KeyC", "c", "#filter", **keys))
                     self.assertFalse(self.press(page, "KeyX", "x", "#filterProps", **keys))
+                    # A checkbox, a radio button and a list have no text.
+                    page.evaluate("""() => document.body.insertAdjacentHTML("beforeend",
+                        `<input id="keyCheck" type="checkbox"><input id="keyRadio" type="radio">
+                         <select id="keyList"><option>One</option></select>`)""")
+                    for control in ("#keyCheck", "#keyRadio", "#keyList"):
+                        self.assertTrue(self.press(page, "KeyC", "c", control, **keys), control)
+                        self.assertTrue(self.press(page, "KeyX", "x", control, **keys), control)
                     self.select_all(page)
                     self.assertFalse(self.press(page, "KeyC", "c", **keys))
                     self.assertFalse(self.press(page, "KeyX", "x", **keys))

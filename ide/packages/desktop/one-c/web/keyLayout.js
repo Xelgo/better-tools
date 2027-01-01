@@ -107,7 +107,8 @@ window.keyLayout = (() => {
     const focused = event.target.ownerDocument.activeElement;
     const frame = focused?.tagName === "IFRAME" ? focused.contentDocument : null;
     const target = frame ? frame.activeElement || frame.body : event.target;
-    if (target.closest?.("input, textarea, select, [contenteditable], .monaco-editor")) return false;
+    // A checkbox, a radio button or a list has no text to copy.
+    if (target.closest?.("input:not([type=checkbox], [type=radio]), textarea, [contenteditable], .monaco-editor")) return false;
     const selection = target.ownerDocument.getSelection();
     if (selection && !selection.isCollapsed) return false;
     event.preventDefault();
