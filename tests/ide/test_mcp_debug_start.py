@@ -385,7 +385,7 @@ class Launch(debug.Debugger):
         self.ws = self.server.workspace = app.Workspace(app.Dump(area))
         self.addCleanup(self.ws.close)
         self.server.writer = self.ws.writer
-        self.server.workspace_key = root_key(area)
+        self.server.workspace_key = root_key(self.ws.dump.root)  # Windows may give a short temporary path.
         self.ws.change(dict(op="project", revision=0, kind="configuration", path=str(self.root)))
         self.prepare("attach")
         self.start()
