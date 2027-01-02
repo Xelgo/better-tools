@@ -455,7 +455,7 @@ tool(
 );
 tool(
   "edit_dcs",
-  'Изменить СКД по revision из read_dcs. Операции идут по порядку, при ошибке не пишется ничего. Изменённая СКД внешнего объекта запускает автосборку, состояние в build и get_external_build_status. set: value как в props. Строка, число и булево пишутся со своим типом, несколько значений — массивом, дата — {"type":"xs:dateTime","value":"2026-12-31T00:00:00"}, ссылка — {"type":"dcscor:DesignTimeValue","value":"Перечисление.Виды.Опт"}. add: field добавляет поле набора, selection к variant:0/s|selection с value {"field":"Номенклатура"} выбирает колонку. filter к variant:0/s|filter — {"field":"Вид","comparisonType":"InList","value":["а",1]}, "use":false сразу отключит отбор, param без id создаёт параметр схемы {"name":"Дата","type":"ДатаВремя"}. Включить его в настройки варианта — {"op":"add","what":"param","id":"variant:0/s|dataParameters","value":{"parameter":"Дата","value":{"type":"xs:dateTime","value":"2026-12-31T00:00:00"},"use":true,"userSetting":{"include":true,"viewMode":"QuickAccess"}}}. move: up или down. autofill: поля из запроса.',
+  'Изменить СКД по revision из read_dcs. Операции идут по порядку, при ошибке не пишется ничего. Изменённая СКД внешнего объекта запускает автосборку, состояние в build и get_external_build_status. set: value как в props. Строка, число и булево пишутся со своим типом, несколько значений — массивом, дата — {"type":"xs:dateTime","value":"2026-12-31T00:00:00"}, ссылка — {"type":"dcscor:DesignTimeValue","value":"Перечисление.Виды.Опт"}. add: field добавляет поле набора, selection к variant:0/s|selection с value {"field":"Номенклатура"} выбирает колонку. filter к variant:0/s|filter — {"field":"Вид","comparisonType":"InList","value":["а",1]}, "use":false сразу отключит отбор, param без id создаёт параметр схемы {"name":"Дата","type":"ДатаВремя"}. Включить его в настройки варианта — {"op":"add","what":"param","id":"variant:0/s|dataParameters","value":{"parameter":"Дата","value":{"type":"xs:dateTime","value":"2026-12-31T00:00:00"},"use":true,"userSetting":{"include":true,"viewMode":"QuickAccess"}}}. move: up или down. autofill: поля из запроса. При autoFillFields=false без {ВЫБРАТЬ …} или {SELECT …} правка сохранится с предупреждением dcs-autofill в warnings.',
   {
     ...schemaAddress,
     revision: z.string().min(1),
@@ -574,10 +574,16 @@ tool(
 );
 tool(
   "check_module",
-  "Проверить сохранённый модуль тем же BSL Analyzer, что и в редакторе. Черновики проверке не мешают. В tabs показано, где текст совпадает (current), вкладка ещё не обновилась (pending), есть правки пользователя (edited) или окно не ответило (unknown). Проверка выполнена только при state=checked, иначе следуйте message. includeAll=false скрывает info и hint, их число в hidden. В platform версия и источник сведений о платформе (installed или builtin), null, если источник неизвестен. Читайте до nextOffset=null. Для расширения укажите его имя в projectName.",
+  "Проверить сохранённый модуль тем же BSL Analyzer, что и в редакторе. Для отбора укажите startLine и endLine с единицы включительно или имя метода в method. В ответ войдут замечания, которые пересекают этот участок. Можно указать уровень severity. В total число совпадений, в hidden — число остальных замечаний, в hiddenBySeverity — их распределение по уровням. includeAll=false скрывает info и hint. Читайте до nextOffset=null. Проверка выполнена только при state=checked, иначе следуйте message. В tabs видны совпадения с файлом (current), ожидание обновления (pending), черновики (edited) и окна без ответа (unknown). В platform версия и источник сведений о платформе (installed или builtin), null, если источник неизвестен. Для расширения укажите его имя в projectName.",
   {
-    projectName: z.string(),
-    modulePath,
+    ...moduleAddress,
+    startLine: z.int().positive().optional(),
+    endLine: z.int().positive().optional(),
+    ranges: z.array(z.array(z.int().positive()).length(2)).min(1).optional()
+      .describe("Для нескольких участков передайте пары [начало, конец]."),
+    method: z.string().trim().min(1).optional(),
+    important: z.boolean().optional().describe("Ошибки, предупреждения и сообщения info о возможных ошибках компиляции. После записи проверьте так весь модуль."),
+    severity: z.enum(["error", "warning", "info", "hint"]).optional(),
     includeAll: z.boolean().default(true),
     ...page,
     waitSeconds: z.int().min(0).max(30).default(20),
@@ -587,7 +593,7 @@ tool(
 );
 tool(
   "check_object",
-  "Ошибки в XML объекта метаданных (Catalog.Имя) вместе с его формами или одной формы (Catalog.Имя.Form.ИмяФормы, CommonForm.Имя) без запуска 1С: ссылки, типы, имена, UUID и id, обработчики. severity=warning — возможно ложное срабатывание. У отчёта с макетом СКД без основной схемы и основной формы появится предупреждение missing-main-dcs. Не заменяет validate_configuration. Проверяет конфликты имён со встроенными методами. Для остальных замечаний по BSL вызовите check_module. Читайте до nextOffset=null. Для расширения или внешнего объекта укажите его имя в projectName.",
+  "Ошибки в XML объекта метаданных (Catalog.Имя) вместе с его формами или одной формы (Catalog.Имя.Form.ИмяФормы, CommonForm.Имя) без запуска 1С: ссылки, типы, имена, UUID и id, обработчики. severity=warning — возможно ложное срабатывание. У отчёта с макетом СКД без основной схемы и основной формы появится предупреждение missing-main-dcs. Для запроса СКД отчёта с autoFillFields=false без {ВЫБРАТЬ …} или {SELECT …} появится dcs-autofill. Не заменяет validate_configuration. Проверяет конфликты имён со встроенными методами. Для остальных замечаний по BSL вызовите check_module. Читайте до nextOffset=null. Для расширения или внешнего объекта укажите его имя в projectName.",
   { projectName: z.string(), fqn, ...page },
   (args) => checkObject(api, args),
   false,
@@ -651,15 +657,28 @@ tool(
 registerMethodTools(tool, api, modulePath, page);
 tool(
   "search_in_code",
-  "Ищет текст в сохранённых модулях BSL одного проекта. Передайте modulePath в read_module_source с тем же projectName. При readOnly=true правила поддержки запрещают запись. Непрочитанные файлы указаны в unread.",
+  'Ищет строки в сохранённых модулях BSL. Для группировки по модулям укажите output или фильтр. Передайте nextOffset как offset. В unread указаны пропуски, readOnly запрещает запись. Примеры {"projectName":"Учёт","query":"Печать","wholeWord":true,"contextLines":2} и {"projectName":"Учёт","query":"Цена|Сумма","regex":true,"objects":["Document"],"output":"files"}.',
   {
     projectName: z.string(),
-    query: z.string().min(1),
+    query: z.string().min(1).describe("Поиск идёт по строкам. Укажите текст или выражение без перевода строки."),
     caseSensitive: z.boolean().default(false),
     limit: page.limit,
+    offset: z.int().nonnegative().optional().describe("Страница до 128 КиБ. Для продолжения передайте nextOffset."),
+    regex: z.boolean().optional().describe("Выражение Python re в пределах строки, до 512 знаков."),
+    wholeWord: z.boolean().optional().describe("Слово целиком. Цифры и _ входят в имя."),
+    contextLines: z.int().min(0).max(5).optional().describe("Строки до и после совпадения."),
+    modulePath: z.string().trim().min(1).optional().describe("Путь модуля или его часть."),
+    objects: z.array(z.string().trim().min(1)).min(1).optional().describe("Виды или полные имена, например Document, Документы, Документ.Заказ."),
+    moduleTypes: z.array(z.string().trim().min(1)).min(1).optional().describe(
+      "object, manager, form, common, command, recordSet, valueManager, session, managedApplication, ordinaryApplication, externalConnection, HTTPService, webService, integrationService, webSocketClient, bot.",
+    ),
+    skipComments: z.boolean().optional().describe("Пропустить комментарии //, искать внутри строковых литералов."),
+    includeExtensions: z.boolean().optional().describe("Только для конфигурации. Искать и в её расширениях."),
+    output: z.enum(["matches", "files", "count"]).optional().describe("Строки, модули с числом строк или только итоги."),
   },
-  (args) => searchCode(api, args),
+  (args, _, { mcpReq }) => searchCode(api, args, mcpReq?.signal),
   false,
+  { readOnlyHint: true },
 );
 tool(
   "find_definition",

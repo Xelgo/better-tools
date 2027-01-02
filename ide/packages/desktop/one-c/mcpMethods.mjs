@@ -16,7 +16,7 @@ export function registerMethodTools(tool, api, modulePath, page) {
 
   tool(
     "search_methods",
-    'Ищет объявления BSL в сохранённых модулях одного проекта без учёта регистра. Точные совпадения идут первыми. Для расширения укажите его projectName. В unread перечислены пропущенные каталоги и модули. Искомый метод может быть там. Проверьте модуль через get_module_structure. Передайте nextOffset как offset. Пример: {"projectName":"Учёт","query":"Печать","exportOnly":true}.',
+    'Ищет объявления BSL в сохранённых модулях одного проекта без учёта регистра. Первый поиск частого имени в большой конфигурации может занять десятки секунд. Точные совпадения идут первыми. Для расширения укажите его projectName. В unread перечислены пропущенные каталоги и модули. Проверьте их через get_module_structure. Передайте nextOffset как offset. Пример запроса {"projectName":"Учёт","query":"Печать","exportOnly":true}.',
     {
       projectName,
       query: z.string().trim().min(1),

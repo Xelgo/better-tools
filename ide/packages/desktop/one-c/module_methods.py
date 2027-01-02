@@ -334,7 +334,7 @@ def insertion(module, after, region):
     return pos
 
 
-def edit(raw, change):
+def edit(raw, change, *, line_map=None):
     """Return the updated bytes and the changed lines. Deleted lines are numbered in the old text."""
     if not isinstance(change, dict) or change.keys() - {"action", "name", "source", "after", "region"}:
         raise ValueError("Некорректная правка метода.")
@@ -391,6 +391,16 @@ def edit(raw, change):
                 block += eol
         first = line_number(text, start) + line_breaks(block, 0, block.index(source))
         last = first + line_breaks(source)
-    updated = (text[:start] + block + text[end:]).encode("utf-8")
+    updated = text[:start] + block + text[end:]
+    if line_map is not None:
+        # Insertion after a method starts at the end of its last line. Deletion may take a blank line too.
+        prefix = line_breaks(text, 0, start) + int(action == "add" and start > 0)
+        suffix = line_breaks(text, end)
+        if (not end or text[end - 1] in "\r\n") and (not block or block.endswith(("\r", "\n"))):
+            suffix += 1
+        if prefix:
+            line_map.append((0, 0, prefix))
+        if suffix:
+            line_map.append((line_breaks(text) + 1 - suffix, line_breaks(updated) + 1 - suffix, suffix))
     bom = codecs.BOM_UTF8 if raw.startswith(codecs.BOM_UTF8) else b""
-    return bom + updated, dict(startLine=first, endLine=last)
+    return bom + updated.encode("utf-8"), dict(startLine=first, endLine=last)

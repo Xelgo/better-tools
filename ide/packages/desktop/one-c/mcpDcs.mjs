@@ -5,7 +5,7 @@ import { addDataParameter, replace, together, confirm, besides, step, idOf, coun
 import { lines, forget, print, missing, compare, child, childrenOf, kindOf, only } from "./mcpDcsXml.mjs";
 import { findProject } from "./mcpCheck.mjs";
 
-import { readDcs as readSchema } from "./mcpDcsRead.mjs";
+import { queriesOf, queryWarning, readDcs as readSchema } from "./mcpDcsRead.mjs";
 
 export async function readDcs(api, args) {
   if (!args.previewAutofill) {
@@ -291,8 +291,6 @@ function apply(schema, operation) {
   return { copy, move, remove, autofill }[op](schema, entry, value);
 }
 
-const queriesOf = ({ entries }) =>
-  [...entries.values()].filter((e) => e.item.kind === "DataSetQuery").map((e) => ({ id: e.id, text: valueOf(e, "query") ?? "" }));
 /** Syntax by the grammar of the query builder. Tables and fields are not checked. */
 function checkQuery({ id, text }) {
   if (!text.trim()) return { id, syntax: "empty" };
@@ -315,7 +313,7 @@ export async function editDcs(api, { projectName, fqn, revision, operations }) {
   if (!doc.support) await api("save", path, { revision, changes: { schema: doc.schema } });
   forget();
   let schema = open(doc.schema);
-  const before = new Map(queriesOf(schema).map((q) => [q.id, q.text])),
+  const before = new Map(queriesOf(schema).map((q) => [q.id, q])),
     ids = [],
     warnings = [],
     autofill = [],
@@ -332,10 +330,14 @@ export async function editDcs(api, { projectName, fqn, revision, operations }) {
       throw Error(`Ничего не записано. Операция ${i + 1} (${operation.op}): ${error.message}`);
     }
   });
-  const { source } = schema,
-    queries = queriesOf(schema)
-      .filter((q) => before.get(q.id) !== q.text)
-      .map(checkQuery);
+  const { source } = schema, queries = [];
+  for (const q of queriesOf(schema)) {
+    const old = before.get(q.id);
+    if (old?.text !== q.text) queries.push(checkQuery(q));
+    else if (old.autoFill === q.autoFill) continue;
+    const warning = queryWarning(q);
+    if (warning) warnings.push(warning);
+  }
   const saved = source === doc.schema ? doc : await api("save", path, { revision, changes: { schema: source } });
   return {
     fqn,
