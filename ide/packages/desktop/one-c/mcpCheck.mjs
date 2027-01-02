@@ -58,6 +58,9 @@ export async function checkObject(api, { projectName, ...args }) {
   return reportWarning((route, path) => api(route, prefix + path), result, args, entry);
 }
 
+// One failed comparison per stdio connection. Never share the old source with another agent.
+let retry;
+
 export async function checkModule(api, args) {
   const { method, ranges, startLine, endLine } = args;
   if ([method, ranges, startLine || endLine].filter(Boolean).length > 1)
@@ -65,7 +68,20 @@ export async function checkModule(api, args) {
   if (startLine > endLine || ranges?.some(([start, end]) => start > end))
     throw Error("Конец диапазона не может быть раньше начала.");
   const owner = await findProject(api, args.projectName);
-  return checkFile(api, owner.prefix + args.modulePath, owner.kind, args);
+  const path = owner.prefix + args.modulePath;
+  if (!args.afterWrite) return checkFile(api, path, owner.kind, args);
+  if (!args.important || method || ranges || startLine || endLine || args.severity || args.offset ||
+      args.includeAll === false || (args.limit ?? 100) !== 100)
+    throw Error(FULL_LIST);
+  const revision = args.afterWrite;
+  const saved = retry?.api === api && retry.path === path && retry.revision === revision ? JSON.parse(retry.data) : {};
+  const result = await checkFile(api, path, owner.kind, args, {
+    revision, before: saved.before, changesKnown: !!saved.changesKnown,
+    changed: changedRange(saved.ranges ?? [], saved.changedLines),
+  });
+  if (result.state === "checked" && result.revision !== revision)
+    return { state: "stale", message: MESSAGES.stale };
+  return result;
 }
 
 // The bitmap includes replacements beyond the first 20. Merge once, even for thousands of edits.
@@ -105,10 +121,10 @@ export async function checkSaved(api, path, result, action, changedLines, projec
   const signal = AbortSignal.timeout(20000);
   const request = (route, file, body) => api(route, file, body, signal);
   let check;
+  const ranges = edits?.flatMap((edit) => edit.ranges) ?? [];
+  if (action === "add" || action === "replace") ranges.push(result);
+  const changesKnown = !!(action || edits || changedLines !== undefined);
   try {
-    const ranges = edits?.flatMap((edit) => edit.ranges) ?? [];
-    if (action === "add" || action === "replace") ranges.push(result);
-    const changesKnown = !!(action || edits || changedLines !== undefined);
     check = await checkFile(request, path, project, { modulePath, waitSeconds: 15 },
       { revision, deadline, before, changesKnown, changed: changedRange(ranges, changedLines) });
     if (check.state === "checked" && check.revision !== revision)
@@ -118,7 +134,14 @@ export async function checkSaved(api, path, result, action, changedLines, projec
     check = { state: signal.aborted ? "timeout" : "failed", message };
   }
   if (["starting", "busy", "timeout"].includes(check.state)) {
-    const args = { projectName, modulePath, important: true };
+    const args = { projectName, modulePath, important: true, afterWrite: revision };
+    clearTimeout(retry?.timer);
+    retry = undefined;
+    const data = JSON.stringify({ before, changedLines, ranges, changesKnown });
+    if (Buffer.byteLength(data) <= 2 * 1024 * 1024) {
+      const timer = setTimeout(() => { retry = undefined; }, 120000).unref();
+      retry = { api, path, revision, data, timer };
+    }
     const reason = check.reason ? check.reason + "." : {
       starting: "BSL Analyzer запускается.",
       busy: "Анализатор занят.",
@@ -178,32 +201,41 @@ function byPriority(a, b, baseline = false) {
 }
 
 // Count occurrences, but measure the serialized groups.
-function bounded(rows, format) {
+function bounded(rows, format, budget = 19000) {
   const page = rows.slice(0, 100).map(row => row.message?.length > 2000 || row.code.length > 256
     ? { ...row, code: row.code.slice(0, 256), message: row.message?.slice(0, 2000), truncated: true }
     : row);
-  if (JSON.stringify(format(page)).length <= 19000) return page;
+  if (JSON.stringify(format(page)).length <= budget) return page;
   let low = 0, high = page.length - 1;
   while (low < high) {
     const mid = Math.ceil((low + high) / 2);
-    if (JSON.stringify(format(page.slice(0, mid))).length <= 19000) low = mid;
+    if (JSON.stringify(format(page.slice(0, mid))).length <= budget) low = mid;
     else high = mid - 1;
   }
-  return page.slice(0, low);
+  return page.slice(0, Math.max(1, low));
 }
 
-function writeReport(rows, baseline, changesKnown) {
+function byCode(rows) {
+  const totals = new Map();
+  for (const { code } of rows) totals.set(code, (totals.get(code) ?? 0) + 1);
+  const top = [...totals].sort((a, b) => b[1] - a[1]).filter(([code]) => code.length <= 64).slice(0, 16);
+  return Object.fromEntries(top);
+}
+
+function writeReport(rows, baseline, changesKnown, brief) {
   const candidates = rows.filter(row => row.changed || row.new || row.severity === "error" ||
-    !changesKnown || (!baseline && important(row)));
-  const selected = bounded(candidates.sort((a, b) => byPriority(a, b, baseline)), grouped);
+    (!brief && !changesKnown) || (!baseline && important(row)));
+  const selected = bounded(candidates.sort((a, b) => byPriority(a, b, baseline)), grouped, brief ? 3500 : undefined);
   const hidden = rows.length - selected.length;
   const omitted = candidates.slice(selected.length);
+  const shown = new Set(candidates.slice(0, selected.length));
   const hiddenNew = omitted.filter(row => row.new).length;
   const hiddenChanged = omitted.filter(row => row.changed).length;
   return {
     baseline, ...(!changesKnown && { changesKnown }),
     ...(hiddenNew && { hiddenNew }), ...(hiddenChanged && { hiddenChanged }),
     total: rows.length, shown: selected.length, hidden, hiddenBySeverity: counts(rows, selected),
+    ...(brief && hidden && { topHiddenCodes: byCode(rows.filter(row => !shown.has(row))) }),
     diagnostics: grouped(selected),
     ...((hidden || selected.some(row => row.truncated)) && { hint: FULL_LIST }),
   };
@@ -223,11 +255,14 @@ function readReport(rows, args, { methodRange, lineCount }) {
   for (const row of selected) delete row.endLine;
   selected.sort(args.important ? byPriority : byPosition);
   let diagnostics = selected.slice(offset, offset + limit);
-  if (args.important) diagnostics = bounded(diagnostics, page => page);
+  if (args.important) diagnostics = bounded(diagnostics, page => page, 3500);
   const end = offset + diagnostics.length;
   return {
     total: selected.length, hidden: rows.length - selected.length,
     ...((startLine || endLine || severity || ranges || args.important) && { hiddenBySeverity: counts(rows, selected) }),
+    ...(args.important && end < selected.length && {
+      remainingBySeverity: counts(selected.slice(end), []), topRemainingCodes: byCode(selected.slice(end)),
+    }),
     ...(diagnostics.some(row => row.truncated) && { hint: FULL_LIST }),
     diagnostics,
     nextOffset: end < selected.length ? end : null,
@@ -248,7 +283,7 @@ async function checkFile(api, path, project, args, write) {
   const reply = await api("bsl", path, { action: "checkFile", saved: true,
     ...(compare && { before }),
     ...(method && { method }),
-    ...(write && { revision: write.revision, checkDeadline: write.deadline }) });
+    ...(write && { revision: write.revision, checkDeadline: write.deadline ?? Date.now() + 20000 }) });
   const tabs = moduleTabs(reply.tabs);
   const file = { modulePath, project, tabs };
   // Without a result there is no total: an agent must not read it as a module without errors.
@@ -283,6 +318,6 @@ async function checkFile(api, path, project, args, write) {
     }),
     platform: reply.platform,
     revision: reply.revision,
-    ...(write ? writeReport(rows, baseline, write.changesKnown) : readReport(rows, args, reply)),
+    ...(write ? writeReport(rows, baseline, write.changesKnown, !!args.afterWrite) : readReport(rows, args, reply)),
   };
 }

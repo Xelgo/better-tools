@@ -963,7 +963,57 @@ class EditModuleSource(McpArea):
     def retry_args(self, result):
         message = result["check"]["message"]
         self.assertIn("check_module(", message)
-        return json.loads(message.split("check_module(", 1)[1].removesuffix(")."))
+        args = json.loads(message.split("check_module(", 1)[1].removesuffix(")."))
+        self.assertEqual(args, dict(self.address, important=True, afterWrite=result["revision"]))
+        return args
+
+    def test_retry_compares_only_own_saved_revision(self):
+        server = self.ws.language(self.ws.resolve(COMMON)[0])
+        server.state, server.diagnostics = "ready", True
+        before = self.file.read_text("utf-8-sig")
+        with patch.object(server, "assist", return_value=dict(state="busy")):
+            saved = self.change(dict(oldText="Сумма", newText="Цена"), check=True)
+        args = self.retry_args(saved)
+        old = [remark(1, "Old", message=str(i) * 50) for i in range(915)]
+        new = [remark(3, "New"), remark(2, "SemicolonPresence", 3)]
+
+        def report(uri, rel, text, check):
+            return dict(items=old if "Сумма" in text else old + new)
+
+        with patch.object(server, "_send"), patch.object(server, "_diagnose", side_effect=report) as diagnose:
+            result = self.mcp.call("check_module", **args)
+            self.assertTrue(result["baseline"])
+            self.assertEqual(diagnose.call_args.args[2], before)
+            self.assertEqual([(d["code"], d["new"]) for d in result["diagnostics"]],
+                             [("SemicolonPresence", True), ("New", True)])
+            self.assertTrue(result["diagnostics"][0]["changed"])
+            self.assertEqual(result["topHiddenCodes"], {"Old": 915})
+            self.assertLess(len(json.dumps(result)), 2000)
+            with client(self.origin, self.key) as other:
+                fallback = other.call("check_module", **args)
+            self.assertFalse(fallback["baseline"])
+            self.assertFalse(fallback["changesKnown"])
+            self.assertEqual(fallback["diagnostics"][0]["code"], "SemicolonPresence")
+            self.assertEqual(fallback["hiddenBySeverity"]["warning"], 917 - fallback["shown"])
+            self.assertLess(len(json.dumps(fallback)), 6000)
+            self.file.write_bytes(b"another revision")
+            self.assertEqual(self.mcp.call("check_module", **args)["state"], "stale")
+            self.assertEqual(diagnose.call_count, 3)
+
+    def test_important_counts_errors_beyond_the_short_page(self):
+        items = [remark(1, "Old") for _ in range(417)] + [
+            remark(2, "ParseError", 1, message=str(i) * 200) for i in range(50)]
+        revision = self.read()["revision"]
+        replies = [dict(state="ready"), dict(items=items, revision=revision)] * 2
+        with patch.object(bsl_service.LanguageServer, "assist", side_effect=replies):
+            page = self.mcp.call("check_module", **self.address, important=True)
+            retry = self.mcp.call("check_module", **self.address, important=True, afterWrite=revision)
+        self.assertLess(len(json.dumps(page)), 6000)
+        self.assertEqual(page["nextOffset"], len(page["diagnostics"]))
+        self.assertEqual(page["remainingBySeverity"]["error"], 50 - page["nextOffset"])
+        self.assertEqual(page["topRemainingCodes"], {"Old": 417, "ParseError": 50 - page["nextOffset"]})
+        self.assertEqual(retry["hiddenBySeverity"]["error"], 50 - retry["shown"])
+        self.assertEqual(retry["topHiddenCodes"], {"Old": 417, "ParseError": 50 - retry["shown"]})
 
     def test_retry_for_disjoint_changes_and_deletions(self):
         self.file.write_bytes(b"// x\n// other\n" * 4000)
@@ -972,23 +1022,23 @@ class EditModuleSource(McpArea):
             args = self.retry_args(result)
             self.assertNotIn("этим модулем", result["check"]["message"])
             self.assertFalse(result["check"]["baseline"])
-            self.assertEqual(args, dict(self.address, important=True))
             self.assertLess(len(result["check"]["message"]), 250)
         items = [remark(1, "Style", 3), remark(2, "UnresolvedName"), remark(500, "SemicolonPresence", 3),
                  remark(8000, "ParseError", 1), remark(8, "OtherWarning")]
-        with patch.object(bsl_service.LanguageServer, "assist", side_effect=[dict(state="ready"), dict(items=items)]):
-            page = self.mcp.call("check_module", **args)
+        replies = [dict(state="ready"), dict(items=items, revision=result["revision"])]
+        with patch.object(bsl_service.LanguageServer, "assist", side_effect=replies), client(self.origin, self.key) as other:
+            page = other.call("check_module", **args)
         self.assertEqual([d["line"] for d in page["diagnostics"]], [8000, 2, 500, 8])
         self.assertEqual(page["hiddenBySeverity"], dict(error=0, warning=0, info=1, hint=0))
         with patch.object(bsl_service.LanguageServer, "assist", return_value=dict(state="busy")):
             source = self.read()["source"].replace("// y", "// z", 1)
             whole = self.mcp.call(WHOLE, **self.address, revision=result["revision"], source=source, check=True)
-            self.assertEqual(self.retry_args(whole), args)
+            self.retry_args(whole)
             inserted = self.mcp.call(WHOLE, **self.address, revision=whole["revision"], check=True,
                                      source=source.replace("// other", "// a\n// b\n// other", 1))
-            self.assertEqual(self.retry_args(inserted), args)
+            self.retry_args(inserted)
             removed = self.change(dict(startLine=1, endLine=1, newText=""), check=True)
-            self.assertEqual(self.retry_args(removed), args)
+            self.retry_args(removed)
 
     def test_inflight_check_expires_and_restores_draft(self):
         server = self.ws.language(self.ws.resolve(COMMON)[0])
@@ -1009,7 +1059,7 @@ class EditModuleSource(McpArea):
             waiting.assert_called_once()
         self.assertTrue(result["saved"])
         self.assertEqual(result["check"]["state"], "timeout")
-        self.assertEqual(self.retry_args(result), dict(self.address, important=True))
+        self.retry_args(result)
         calls = [call.kwargs for call in send.call_args_list]
         self.assertEqual([c["method"] for c in calls], ["textDocument/didChange", "textDocument/diagnostic",
                                                        "$/cancelRequest", "textDocument/didChange"])
@@ -1075,7 +1125,7 @@ class EditModuleSource(McpArea):
             assert.equal(result.check.state, "starting");
             assert.match(result.check.message, /запускается/);
             assert.equal(result.check.baseline, false);
-            assert.ok(result.check.message.includes('check_module({"projectName":"Проект","modulePath":"Module.bsl","important":true})'));
+            assert.ok(result.check.message.includes('check_module({"projectName":"Проект","modulePath":"Module.bsl","important":true,"afterWrite":"saved"})'));
         """
         subprocess.run(["node", "--input-type=module", "-e", script, (APP / "mcpCheck.mjs").as_uri()], check=True)
 
@@ -1089,7 +1139,7 @@ class EditModuleSource(McpArea):
         self.assertTrue(result["saved"])
         self.assertEqual(result["check"]["state"], "timeout")
         self.assertIn("check_module", result["check"]["message"])
-        self.assertEqual(self.retry_args(result), dict(self.address, important=True))
+        self.retry_args(result)
         self.assertEqual(result["revision"], self.read()["revision"])
         self.assertIn("Цена", self.read()["source"])
 

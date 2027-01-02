@@ -583,6 +583,7 @@ tool(
       .describe("Для нескольких участков передайте пары [начало, конец]."),
     method: z.string().trim().min(1).optional(),
     important: z.boolean().optional().describe("Ошибки, предупреждения и сообщения info о возможных ошибках компиляции. После записи проверьте так весь модуль."),
+    afterWrite: z.string().min(1).optional(),
     severity: z.enum(["error", "warning", "info", "hint"]).optional(),
     includeAll: z.boolean().default(true),
     ...page,
